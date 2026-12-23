@@ -147,6 +147,7 @@
 - [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
 - [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
+- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (S): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
