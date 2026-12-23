@@ -84,7 +84,8 @@ type Request struct {
 // status reads, replication lag only on successful lag reads (R21),
 // readiness only on successful readiness reads (R22) and transitions only on
 // successful transition reads (W1) and nfs only on successful nfs reads
-// (task 855); loss carries a served loss operation's reply (W2) and
+// (task 855) and placement only on successful placement reads (W6); loss
+// carries a served loss operation's reply (W2) and
 // snapshot a served snapshot barrier operation's (W10).
 type Response struct {
 	Version        int             `json:"version"`
@@ -94,10 +95,12 @@ type Response struct {
 	Readiness      *Readiness      `json:"readiness,omitempty"`
 	Transitions    *Transitions    `json:"transitions,omitempty"`
 	NFS            *NFS            `json:"nfs,omitempty"`
+	Placement      *Placement      `json:"placement,omitempty"`
 	Loss           *LossReply      `json:"loss,omitempty"`
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
+	metrics   []byte          // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -127,7 +130,8 @@ type Event struct {
 // Readiness, nil by default, admits the Read-level "readiness" observation
 // (R22) on the same terms, and Transition, nil by default, the Read-level
 // "transition" observation (RC09 Status, W1), and NFS, nil by default, the
-// Read-level "nfs" observation (task 855, NFS5). Loss, nil by default,
+// Read-level "nfs" observation (task 855, NFS5), and Placement, nil by
+// default, the Read-level "placement" observation (W6). Loss, nil by default,
 // serves the accept-loss operations (W2, loss_serve.go); nil leaves them
 // unrecognized, denied and audited, and keeps the admin1.0 frame bound.
 type Config struct {
@@ -142,6 +146,7 @@ type Config struct {
 	Readiness                    func(context.Context) (Readiness, error)
 	Transition                   func(context.Context) (Transitions, error)
 	NFS                          func(context.Context) (NFS, error)
+	Placement                    func(context.Context) (Placement, error)
 	Loss                         LossHandler
 	// Emergency, nil by default, serves the operations it names (EW1,
 	// emergency_serve.go); nil keeps the admin1.0 denial.
@@ -149,4 +154,8 @@ type Config struct {
 	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
 	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
 	Snapshot SnapshotService
+	// Metrics, nil by default, admits the Read-level "metrics" operation
+	// (p15, metrics.go) and returns its complete reply object; nil keeps the
+	// admin1.0 denial.
+	Metrics func(context.Context) ([]byte, error)
 }

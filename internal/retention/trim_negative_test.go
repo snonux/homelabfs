@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -135,8 +136,20 @@ func TestTrimOfCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A release of H's own stream that a replica misses does not hold up the
+	// copy's (review ib5, N1).
+	f.blockers = []record.Launch{trimReplica}
+	if res, err := f.trim(); !errors.Is(err, ErrNotDischarged) || res.Release.Sequence != 9 {
+		t.Fatalf("own trim %+v %v", res, err)
+	}
 	f.leases.stream = &copyStream
 	cfg := f.config(f.sim)
+	cfg.Discharge = DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
+		if release.Sequence == 9 {
+			return f.blockers, nil
+		}
+		return nil, nil
+	})
 	cfg.Target, cfg.TargetStream = cp, copyStream
 	res, err := Trim(f.ctx, cfg)
 	if err != nil || res.Through != 6 || res.Release.Stream != trimStream || res.Anchor == nil || res.Anchor.Index != 2 {

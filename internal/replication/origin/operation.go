@@ -2,9 +2,11 @@ package origin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 const (
@@ -78,10 +80,15 @@ func (o *Origin) encodeAt(position uint64, id record.UUID, payload any) ([]byte,
 // and calls the encoder under its own lock, so a sequencer frame placed just
 // before cannot make the origin's frame stale. A non-nil encoded sees each
 // frame once it is encoded, before its sync, so a send can overlap the sync.
-// An encoding failure (encErr) writes nothing; any other error is uncertain.
+// An encoding failure and a frame without room (encErr, wrapping
+// segment.ErrNoRoom) write nothing; any other error is uncertain. Room is
+// asked for before encoded runs: M must never hold a frame this stream has not.
 func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded func([]byte)) (frame []byte, ref record.NormalRef, encErr, err error) {
 	encode := func(position uint64) ([]byte, error) {
 		frame, encErr = o.encodeAt(position, id, payload)
+		if encErr == nil {
+			encErr = o.room(frame)
+		}
 		if encErr == nil && encoded != nil {
 			encoded(frame)
 		}
@@ -98,6 +105,8 @@ func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded
 	switch {
 	case encErr != nil:
 		return nil, record.NormalRef{}, encErr, nil
+	case errors.Is(err, segment.ErrNoRoom) && encoded == nil:
+		return nil, record.NormalRef{}, err, nil
 	case err != nil:
 		return nil, record.NormalRef{}, nil, err
 	}
@@ -105,14 +114,38 @@ func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded
 	return frame, ref, nil, nil
 }
 
+// room returns segment.ErrNoRoom when the stream says that it would refuse
+// frame unwritten.
+func (o *Origin) room(frame []byte) error {
+	var stream any = o.cfg.Source
+	if o.cfg.Shared != nil {
+		stream = o.cfg.Shared
+	}
+	if a, ok := stream.(interface{ Admits([]byte) error }); ok {
+		if err := a.Admits(frame); errors.Is(err, segment.ErrNoRoom) {
+			return err
+		}
+	}
+	return nil // Append decides about everything else
+}
+
+// unwritten is the error for a frame that place did not write.
+func unwritten(err error) error {
+	if errors.Is(err, segment.ErrNoRoom) {
+		return fmt.Errorf("%w: %w", ErrFull, err)
+	}
+	return fmt.Errorf("%w: %v", ErrRefused, err)
+}
+
 // append encodes and syncs one frame of op. A refused encoding writes
-// nothing and is ErrRefused. Any sync failure, including cancellation and a
+// nothing and is ErrRefused, a full stream ErrFull; the op keeps its state.
+// Any sync failure, including cancellation and a
 // frame the shared stream refuses, is uncertain: the op and the origin are
 // gated, and nothing is retried or reversed.
 func (o *Origin) append(ctx context.Context, op *operation, payload any, encoded func([]byte)) ([]byte, record.NormalRef, error) {
 	frame, ref, encErr, err := o.place(ctx, op.id, payload, encoded)
 	if encErr != nil {
-		return nil, record.NormalRef{}, fmt.Errorf("%w: %v", ErrRefused, encErr)
+		return nil, record.NormalRef{}, unwritten(encErr)
 	}
 	if err != nil {
 		op.state = Uncertain
@@ -160,6 +193,7 @@ func (o *Origin) stage(ctx context.Context, op *operation) error {
 		return err
 	}
 	op.fragment, op.state = ref, Staged
+	o.expected-- // the source counted it off with the fragment
 	if serr == nil {
 		serr = o.durable(ctx, ref)
 	}

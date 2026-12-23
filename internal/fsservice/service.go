@@ -248,7 +248,7 @@ func (s *Service) Close() error {
 func (s *Service) run() {
 	defer close(s.done)
 	ctx := context.Background()
-	for cmd := range s.queue {
+	for cmd := range s.commands() {
 		if cmd.controlled != nil {
 			s.tail.busy.Add(1)
 			cmd.controlled(ctx)

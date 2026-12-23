@@ -7,15 +7,22 @@ homelabfs_up{volume="01010101-0101-0101-0101-010101010101"} 1
 # HELP homelabfs_snapshot_age_seconds Age of the published snapshot the exposition was built from.
 # TYPE homelabfs_snapshot_age_seconds gauge
 homelabfs_snapshot_age_seconds{volume="01010101-0101-0101-0101-010101010101"} 3
+# HELP homelabfs_operation_age_seconds Time the volume's worker has been in its present operation, 0 when idle.
+# TYPE homelabfs_operation_age_seconds gauge
+homelabfs_operation_age_seconds{volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_frontend_serving 1 when the NFS front end listens and its authority admits volume calls.
+# TYPE homelabfs_frontend_serving gauge
+homelabfs_frontend_serving{volume="01010101-0101-0101-0101-010101010101"} 1
 # HELP homelabfs_metrics_dropped_series_total Series not emitted from this volume's reply because of a bound.
 # TYPE homelabfs_metrics_dropped_series_total counter
 homelabfs_metrics_dropped_series_total{reason="origin_cap",volume="01010101-0101-0101-0101-010101010101"} 0
 homelabfs_metrics_dropped_series_total{reason="reply_bound",volume="01010101-0101-0101-0101-010101010101"} 0
 homelabfs_metrics_dropped_series_total{reason="series_budget",volume="01010101-0101-0101-0101-010101010101"} 0
-# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness).
+# HELP homelabfs_readiness Readiness conditions of the volume's closure (recovery.Status.Readiness), and whether the node admits serving.
 # TYPE homelabfs_readiness gauge
 homelabfs_readiness{condition="alive",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_readiness{condition="recovery_ready",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_readiness{condition="serving_admitted",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_readiness{condition="serving_ready",volume="01010101-0101-0101-0101-010101010101"} 1
 # HELP homelabfs_admin_state One-hot admin state of the volume's closure.
 # TYPE homelabfs_admin_state gauge

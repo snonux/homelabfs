@@ -52,6 +52,11 @@ func newPipeline(t *testing.T) *pipeline {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, l := range launches[1:] {
+		if err := col.SetHost(l, id(0x71)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p.col = col
 	return p
 }
@@ -167,7 +172,7 @@ func TestPipelineDemandShiftAndReporterRestart(t *testing.T) {
 	// B restarts without a checkpoint: no round is complete until B's
 	// counters cover a whole window again, so nothing confirms meanwhile.
 	b2 := record.Launch{Node: p.hosts[1].launch.Node, Incarnation: id(0x62)}
-	if err := p.col.SetLaunch(b2); err != nil {
+	if err := p.col.SetHost(b2, id(0x71)); err != nil {
 		t.Fatal(err)
 	}
 	p.hosts[1].launch = b2
