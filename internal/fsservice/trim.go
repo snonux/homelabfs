@@ -62,8 +62,8 @@ type trimState struct {
 	mu     sync.Mutex
 	status TrimStatus
 	// ready opens T2 once the service serves: commits of the start's
-	// replay or redo raise floors but unlink nothing; the first trim
-	// after the start unlinks everything at or below its floor.
+	// replay or redo raise floors but unlink nothing. Then the start
+	// itself trims to its anchor (trimLeftovers).
 	ready bool
 }
 
@@ -155,6 +155,19 @@ func (s *Service) openTrim() {
 	s.trim.mu.Lock()
 	s.trim.ready = true
 	s.trim.mu.Unlock()
+}
+
+// trimLeftovers unlinks, before the first command, what is left below the
+// start's anchor: a clean stop commits a floor and unlinks nothing, and a
+// killed trim leaves files too. They count against the journal's limits
+// (segment.Writer.Usage). In a volume near a limit they would refuse the
+// commands whose commits lead to the next trim. The kept record names the
+// anchor, so this is the trim that the last run did not finish. A failure
+// is one of a trim: it is reported (TrimStatus), and the files still count.
+func (s *Service) trimLeftovers(ctx context.Context) {
+	if s.config.Storage.Trim {
+		_ = s.trimJournal(ctx, s.anchor)
+	}
 }
 
 func (s *Service) closeTrim() {

@@ -201,12 +201,29 @@ key). With it off nothing below applies. With it on
   the floor and its trim unlinks up to it; the receipts below it go at
   C(k+3). Each step waits for the one before, so at most four steps are
   held, and five are assumed. A step is at most one command longer than its
-  share. A start with Trim on whose limits cannot hold five steps below the
-  growing commands' share (7/8) is refused; the error names the limit. A
+  share. So no command gets `NO_SPACE` from history alone when each limit
+  holds five steps below the growing commands' share (7/8). A
   kill leaves at most two steps to redo. The redo bound holds them while a
   command, with a SEAL, is at most five checkpoint intervals. A configuration with a
   smaller `IntervalBytes` than that is not refused: a start after a kill may
   then need a larger `IntervalBytes` (the operator rule above).
+- **Small limits** (2026-12-23). A limit too small for that bound does not
+  refuse the start: a volume that works with Trim off must not become one
+  that cannot start because Trim is switched on. It is as safe as with Trim
+  off, where the same reserves hold and nothing ever makes room. The start
+  logs the limit and the smallest value that is enough (for bytes about 9 MiB
+  with 1 MiB commands). Below it a command may get `NO_SPACE` before a trim,
+  and at fewer than 13 segments a volume may fill. A volume that Trim off
+  had filled allows at most one remove fewer in the smallest limits, and may
+  stay full, as with Trim off (`TestTrimWithSmallLimits`).
+- **Leftovers count.** A clean stop commits a floor and unlinks nothing, and
+  a killed trim leaves files. Every discovery counts these files against the
+  limits of segments and bytes, but the writer did not: a volume that filled
+  before the next trim was blocked, or never started again. Now the writer
+  counts them, with Trim on and off, and with Trim on a start unlinks them
+  before it serves, after it synced the workspace and its pointer
+  (`TestFullVolumeWithLeftoversStarts`, `TestWriterCountsLeftovers`). A
+  volume already stopped in that state starts with a larger limit.
 - **What it does not cover.** A failed trim or commit, a floor holder that
   blocks (none exists today), and the limits that do not count history
   (space, objects, reservations) still end in their own errors. A volume
@@ -221,7 +238,7 @@ key). With it off nothing below applies. With it on
   `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
   `TestKilledRunsNeverFillHistory`, `TestKilledLargeWritesReopen` (the redo
   bound), `TestPaceTakesFewCheckpoints`, `TestStepGivesWayNearLimit`,
-  `TestTrimRefusesLimitsWithoutRoom`. The loads check the bound after every command.
+  `TestTrimNamesSmallLimits`. The loads check the bound after every command.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
 

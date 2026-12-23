@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -26,7 +27,7 @@ import (
 //
 // At the cut of step k the floor is at the SEAL of step k-3 or later, so the
 // journal and the receipts hold at most paceHeld steps, each longer by at
-// most one command. checkTrimLimits refuses limits in which that does not fit.
+// most one command. trimLimits names the limits in which that does not fit.
 
 const (
 	// paceShare: a step is due each 1/paceShare of a limit.
@@ -71,29 +72,46 @@ func (c *Config) historyLimits() history {
 // paceStep is the growth after which a step is due.
 func paceStep(limit, share int64) int64 { return max(1, limit/share) }
 
-// checkTrimLimits refuses a configuration with Trim on in which a growing
-// command could meet a history limit before the trim that makes room.
-func (c *Config) checkTrimLimits() error {
+// trimLimits returns one line for each limit in which, with Trim on, a
+// growing command could meet the limit before the trim that makes room. It
+// names the smallest value from which none does. The start logs the lines and
+// goes on: such a volume is as safe as with Trim off, where the same limits
+// hold and nothing makes room (docs, "Small limits").
+func (c *Config) trimLimits() []string {
 	l := c.historyLimits()
 	bytesName := "Apply.MaxBytes"
 	if c.Segment.Recovery.Limits.Bytes < c.Apply.MaxBytes {
 		bytesName = "Segment.Recovery.Limits.Bytes"
 	}
 	growing := func(limit int64) int64 { return limit - limit/8 } // growingTier's share
+	segments := func(limit int64) int64 { return int64(growingTier.segmentsFor(int(limit))) }
+	var short []string
 	for _, v := range []struct {
-		name                  string
-		limit, share, command int64
+		name           string
+		limit, command int64
+		share          func(int64) int64
 	}{
-		{"Apply.MaxFrames", l.frames, growing(l.frames), paceFrames},
-		{bytesName, l.bytes, growing(l.bytes), int64(c.Limits.IOBytes) + paceBytes},
-		{"Storage.Limits.Operations", l.effects, growing(l.effects), 1},
-		{"Segment.Recovery.Limits.Segments", l.segments, int64(growingTier.segmentsFor(int(l.segments))), 1},
+		{"Apply.MaxFrames", l.frames, paceFrames, growing},
+		{bytesName, l.bytes, int64(c.Limits.IOBytes) + paceBytes, growing},
+		{"Storage.Limits.Operations", l.effects, 1, growing},
+		{"Segment.Recovery.Limits.Segments", l.segments, 1, segments},
 	} {
-		if need := paceHeld * (paceStep(v.limit, paceShare) + v.command); need > v.share {
-			return fmt.Errorf("%w: Storage.Trim with %s %d: growing commands may use %d and up to %d can be held before a trim (task ub5)", fsapi.Invalid, v.name, v.limit, v.share, need)
+		if enough := roomFor(v.command, v.share); v.limit < enough {
+			short = append(short, fmt.Sprintf("%s is %d: below %d a command can get NO_SPACE before a trim makes room", v.name, v.limit, enough))
 		}
 	}
-	return nil
+	return short
+}
+
+// roomFor is the smallest limit whose share holds paceHeld steps, each longer
+// by one command. The search starts at a value that is never too large:
+// 7/8 of the limit less paceHeld/paceShare of it is 9/16.
+func roomFor(command int64, share func(int64) int64) int64 {
+	limit := paceHeld * command * 16 / 9
+	for paceHeld*(paceStep(limit, paceShare)+command) > share(limit) {
+		limit++
+	}
+	return limit
 }
 
 // startPace opens the account at a start: everything retained counts as
@@ -101,6 +119,13 @@ func (c *Config) checkTrimLimits() error {
 func (s *Service) startPace(ctx context.Context) error {
 	if !s.config.Storage.Trim {
 		return nil
+	}
+	logf := s.config.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	for _, line := range s.config.trimLimits() {
+		logf("fsservice: start: Storage.Trim: %s", line)
 	}
 	held, err := s.heldHistory(ctx)
 	s.pace = historyPace{limits: s.config.historyLimits(), grown: held}

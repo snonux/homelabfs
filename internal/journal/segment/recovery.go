@@ -59,9 +59,17 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 		}
 		r.Next = previous.Position.Sequence + 1
 	}
-	names, err := discoverRetained(ctx, backend, stream.Directory(), options)
+	names, err := discover(ctx, backend, stream.Directory(), options.Limits)
 	if err != nil {
 		return r, state, err
+	}
+	names, leftovers, err := retained(names, options)
+	if err != nil {
+		return r, state, err
+	}
+	r.leftovers = make(map[uint64]int64, len(leftovers))
+	for _, n := range leftovers {
+		r.leftovers[n.first] = n.size
 	}
 	var tail *Tail
 	identities := make(map[record.UUID]struct{}, len(names))

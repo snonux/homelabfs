@@ -150,8 +150,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err = s.workspaceReady(ctx); err != nil {
 		return nil, err
 	}
-	s.setState(Serving, "")
 	s.openTrim()
+	s.trimLeftovers(ctx)
+	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
 	s.startPass()
@@ -790,13 +791,8 @@ func configure(c *Config) error {
 			c.Segment.MaximumBytes = trimSegmentBytes
 		}
 	}
-	if c.Storage.Trim {
-		if c.Segment.Recovery.Limits.Bytes == 0 {
-			c.Segment.Recovery.Limits.Bytes = trimWindowBytes
-		}
-		if err := c.checkTrimLimits(); err != nil {
-			return err
-		}
+	if c.Storage.Trim && c.Segment.Recovery.Limits.Bytes == 0 {
+		c.Segment.Recovery.Limits.Bytes = trimWindowBytes
 	}
 	c.Selection = cloneSelection(c.Selection)
 	return nil

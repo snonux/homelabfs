@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Task ub5: with Trim on no journal history limit is reached by a workload
@@ -81,7 +80,7 @@ func (l *historyLoad) run(c fsapi.Command) fsapi.Result {
 	return r
 }
 
-// bounded requires what checkTrimLimits assumes: at most paceHeld steps of
+// bounded requires what trimLimits assumes: at most paceHeld steps of
 // each limit are held. It reads the worker's state between two commands.
 func (l *historyLoad) bounded() {
 	l.f.t.Helper()
@@ -280,36 +279,6 @@ func TestTrimAfterFullWithoutTrim(t *testing.T) {
 		if code := f.try(fsapi.Command{Operation: fsapi.Setattr, Object: f.c.Storage.Root, Attributes: fsapi.Attributes{Mode: &mode}}).Code; code != fsapi.OK {
 			t.Fatalf("setattr %d on the full history: %v, %+v, trim %+v", i, code, f.service.writer.Usage(), f.service.Trim())
 		}
-	}
-}
-
-// TestTrimRefusesLimitsWithoutRoom: a start with Trim on refuses limits so
-// small that a trim could not come before them, names the limit, and
-// accepts the same limits with Trim off.
-func TestTrimRefusesLimitsWithoutRoom(t *testing.T) {
-	for _, s := range []paceSizes{
-		{name: "Apply.MaxFrames", configure: func(c *Config) { c.Apply.MaxFrames = 40 }},
-		{name: "Storage.Limits.Operations", configure: func(c *Config) { c.Storage.Limits.Operations = 4 }},
-		{name: "Apply.MaxBytes", configure: func(c *Config) { c.Apply.MaxBytes = 4 << 20 }},
-		{name: "Segment.Recovery.Limits.Bytes", configure: func(c *Config) { c.Segment.Recovery.Limits.Bytes = 4 << 20 }},
-		{name: "Segment.Recovery.Limits.Segments", configure: func(c *Config) { c.Segment.Recovery.Limits.Segments = 8 }},
-	} {
-		t.Run(s.name, func(t *testing.T) {
-			c := fixtureConfig("sim")
-			c.Workspace.ID = uid(1)
-			c.Storage.Limits = storage.Limits{}
-			c.Segment.MaximumBytes = 0
-			s.configure(&c)
-			off := c
-			if err := configure(&off); err != nil {
-				t.Fatalf("Trim off: %v", err)
-			}
-			c.Storage.Reuse, c.Storage.Trim = true, true
-			err := configure(&c)
-			if errno(err) != fsapi.Invalid || !bytes.Contains([]byte(err.Error()), []byte(s.name)) {
-				t.Fatalf("Trim on: %v", err)
-			}
-		})
 	}
 }
 

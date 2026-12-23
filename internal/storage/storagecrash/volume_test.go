@@ -86,6 +86,8 @@ type node struct {
 	reuseOff bool
 	// onFresh, when set, runs when a Reuse start asks for that workspace.
 	onFresh func()
+	// settle, when set, runs on the client before each command (lockstep).
+	settle func()
 }
 
 func baseConfig() fsservice.Config {
@@ -254,6 +256,9 @@ func (n *node) stop() error {
 // try dispatches one command and waits for its reply; a dispatch refusal
 // is the result's code.
 func (n *node) try(c fsapi.Command) (fsapi.Result, error) {
+	if n.settle != nil {
+		n.settle()
+	}
 	ctx := context.Background()
 	c.Mount = n.c.Storage.Volume
 	if (c.Handle != 0 || c.DirectoryRevision != 0) && !c.Generation.Valid() {
