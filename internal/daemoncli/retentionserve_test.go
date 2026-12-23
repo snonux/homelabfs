@@ -2,11 +2,16 @@ package daemoncli
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -212,4 +217,105 @@ func TestRetentionServeCatchesUpAfterDowntime(t *testing.T) {
 	s.restart(retentionServeOptions)
 	s.converged(0, a, 30)
 	s.converged(1, b, 30)
+}
+
+// files lists what daemon m has in its journal directory.
+func (s *catchUpCluster) files(m int) map[string]bool {
+	s.t.Helper()
+	out := map[string]bool{}
+	root := filepath.Join(s.configs[m].ControlDir, "normal-journal")
+	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+		// A spool file is renamed to its frame.
+		if err == nil && !d.IsDir() && !strings.Contains(name, segment.OriginSpool) {
+			out[name] = true
+		}
+		return err
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+func (s *catchUpCluster) keptAll(m int, before map[string]bool) {
+	s.t.Helper()
+	now := s.files(m)
+	for name := range before {
+		if !now[name] {
+			s.t.Fatalf("daemon %d lost %s", m, name)
+		}
+	}
+}
+
+// retention is what the admin socket of daemon m answers.
+func (s *catchUpCluster) retention(m int) admin.Retention {
+	s.t.Helper()
+	response, err := admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+	if err != nil || response.ReplicationLag == nil || response.ReplicationLag.Retention == nil {
+		s.t.Fatalf("daemon %d: %+v %v", m, response, err)
+	}
+	return *response.ReplicationLag.Retention
+}
+
+// sealedFrames fill one instance of retentionServeOptions and begin a second.
+const sealedFrames = 600
+
+// The key alone unlinks nothing, says why, and prepares no trim: the daemon has
+// no lease holder. A restart keeps the files too.
+func TestRetentionServeKeyAloneKeepsEverything(t *testing.T) {
+	opts := retentionServeOptions
+	s := newCatchUpCluster(t)
+	earlier := s.writeEarlier(0, uuidN(200), sealedFrames)
+	s.run(opts)
+	s.converged(0, earlier, sealedFrames)
+	before := [3]map[string]bool{}
+	for m := range before {
+		before[m] = s.files(m)
+		r := s.retention(m)
+		if len(r.Refused) != 1 || !strings.Contains(r.Refused[0], "no lease holder") || len(r.Streams) != 0 {
+			t.Fatalf("daemon %d: %+v", m, r)
+		}
+	}
+	s.restart(opts)
+	for m := range before {
+		s.keptAll(m, before[m])
+		if _, err := os.Lstat(filepath.Join(s.configs[m].ControlDir, "normal-journal", "origin-reclaim-v3")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("daemon %d prepared a trim: %v", m, err)
+		}
+	}
+}
+
+// refusingLeases is a lease holder that cannot survey.
+type refusingLeases struct{ asked atomic.Int64 }
+
+var errNoSurvey = errors.New("no survey")
+
+func (l *refusingLeases) Acquire(context.Context, record.UUID) (normalnode.RetentionLease, error) {
+	l.asked.Add(1)
+	return nil, errNoSurvey
+}
+
+// With a lease holder the daemon's loop runs passes over all its streams; one
+// that refuses keeps every file, and the admin socket names the refusal.
+func TestRetentionServeRefusedLease(t *testing.T) {
+	leases := &refusingLeases{}
+	opts := retentionServeOptions
+	opts.retention = &normalnode.CatchUpRetention{Leases: leases, Interval: 20 * time.Millisecond}
+	s := newCatchUpCluster(t)
+	earlier := s.writeEarlier(0, uuidN(200), sealedFrames)
+	s.run(opts)
+	s.converged(0, earlier, sealedFrames)
+	before := s.files(1)
+	asked := leases.asked.Load()
+	s.await("more passes", func() bool { return leases.asked.Load() > asked+20 })
+	s.keptAll(1, before)
+	r := s.retention(1)
+	if len(r.Refused) != 0 || len(r.Streams) < 2 {
+		t.Fatalf("retention: %+v", r)
+	}
+	for _, o := range r.Streams {
+		if o.Trims != 0 || !strings.Contains(o.Error, errNoSurvey.Error()) {
+			t.Fatalf("stream: %+v", o)
+		}
+	}
 }

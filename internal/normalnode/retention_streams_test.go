@@ -405,6 +405,9 @@ func TestTrimLoop(t *testing.T) {
 	})
 	cancel()
 	loop.Wait()
+	if got := adminRefusals(t, svc); len(got) != 0 {
+		t.Fatalf("the admin's refusals: %q", got)
+	}
 	for s := range w.streams {
 		if !w.trimmed(s) {
 			t.Fatalf("journal %s is counted but not trimmed", s.Journal)
@@ -494,7 +497,7 @@ func trimAfterFault(t *testing.T, kind int, k int64, crash bool) (reached bool) 
 func TestTrimCopyKeepsOwnCheckpoint(t *testing.T) {
 	w := newTrimWorld(t, 350)
 	s, others := w.kind(kindCopy), []int{roleA, roleC}
-	w.write(roleC, trimFrames) // B's copy now has two sealed instances
+	w.write(roleC, trimFrames)                     // B's copy now has two sealed instances
 	w.await("the frames at A and B", func() bool { // one checkpoint for all of them
 		for _, m := range []int{roleA, roleB} {
 			if w.svc[m].current().receiver.Status(s).Through <= 2*trimFrames {
@@ -538,6 +541,9 @@ func TestTrimRefusals(t *testing.T) {
 	round := svc.current()
 	round.unknown = errTooManyJournals
 	svc.trimAll(ctx)
+	if got := adminRefusals(t, svc); len(got) != 1 || !strings.Contains(got[0], errTooManyJournals.Error()) {
+		t.Fatalf("the admin's refusals: %q", got)
+	}
 	o := svc.RetentionObservation()
 	if len(o) != 1 || !errors.Is(o[0].Err, errTooManyJournals) || w.leases.Load() != 0 {
 		t.Fatalf("an unknown earlier journal: %+v, %d leases", o, w.leases.Load())

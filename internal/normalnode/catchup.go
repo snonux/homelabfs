@@ -22,7 +22,6 @@ import (
 	"sync"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -81,7 +80,8 @@ type catchUpRound struct {
 	unknown  error
 	receiver *receiver.Receiver // nil on a node outside R(v)
 	delivery *asyncDelivery
-	trims    *retentionGC    // nil without a lease holder
+	trims    *retentionGC    // nil without a lease holder, or when refused
+	refused  error           // why this round has no trims
 	replicas []record.Launch // as delivery has them
 }
 
@@ -242,7 +242,8 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	if c.o.Retention != nil {
 		if err := c.startTrims(ctx, r); err != nil {
-			c.o.Report("retention", err) // the round runs without it
+			r.refused = err // the round runs without it
+			c.o.Report("retention", err)
 		}
 	}
 	c.mu.Lock()
@@ -328,13 +329,4 @@ func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
 		return DeliveryObservation{}, false
 	}
 	return r.delivery.observe(), true
-}
-
-// AdminReplicationLag is the admin.Config.ReplicationLag hook.
-func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, error) {
-	o, ok := c.DeliveryObservation()
-	if !ok {
-		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
-	}
-	return adminLagOf(o), nil
 }

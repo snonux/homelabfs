@@ -4,7 +4,9 @@ package daemoncli
 // docs/spec/Checkpoints-W3-daemon-wiring.md), off by default:
 // all_origin_retention turns it on. This node then writes rolling journals,
 // keeps copies of every other node's streams, sends its own, and opens
-// sessions with every node instead of only the one it depends on.
+// sessions with every node instead of only the one it depends on. It unlinks
+// nothing: that needs a lease holder, which this daemon does not have
+// (serveOptions.retention).
 
 import (
 	"context"
@@ -37,7 +39,7 @@ func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
 	if !c.AllOriginRetention {
 		return nil, nil
 	}
-	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report})
+	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention})
 }
 
 // dialBulk opens a bulk connection to peer on their current session.

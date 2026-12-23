@@ -59,6 +59,10 @@ type serveOptions struct {
 	// the journals with all_origin_retention. Only tests set them.
 	grants   promise.GrantReader
 	journals segment.OriginLimits
+	// retention supplies the lease holder that all_origin_retention needs to
+	// trim anything. No configuration sets it: nobody surveys what the frames
+	// are still needed for, so outside tests the daemon keeps them all.
+	retention *normalnode.CatchUpRetention
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
