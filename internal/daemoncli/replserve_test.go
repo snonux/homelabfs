@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,6 +33,9 @@ type serveCluster struct {
 	cancels [3]func()
 	logs    [3]*syncBuffer
 	pairs   uint64 // earlier pairs: each new one takes a new epoch
+	// published: an A that published closes with Busy, as its view still
+	// retains published claims (normalnode.Replication.Close).
+	published bool
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -126,7 +130,7 @@ func (s *serveCluster) stopOne(m int) {
 		return
 	}
 	s.cancels[m]()
-	if err := <-s.done[m]; err != nil {
+	if err := <-s.done[m]; err != nil && (!s.published || !errors.Is(err, fsapi.Busy)) {
 		s.t.Errorf("daemon %d closed with %v", m, err)
 	}
 	s.done[m] = nil

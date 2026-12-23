@@ -20,8 +20,9 @@ import (
 type View struct {
 	Volume csirecord.ID
 	Name   string
-	// ReadOnly and Subtree describe the view in the canary mapping. Until the
-	// daemon enforces them (D8), Stage and Publish of such a view are refused.
+	// ReadOnly and Subtree describe the view in the canary mapping. A read-only one is
+	// staged and published only as MULTI_NODE_READER_ONLY, and no other one is. Until the
+	// daemon serves subtrees (D8), Stage and Publish of one are refused.
 	ReadOnly, Subtree bool
 }
 
@@ -80,7 +81,9 @@ var defaultLimits = limits{handshake: 5 * time.Second, idle: 2 * time.Minute, re
 var testLoopback, testAnyPort bool
 
 // AdmitLoopbackForTest lets another package's tests run a Server on loopback
-// with an unprivileged client. It panics outside a test binary.
+// with an unprivileged client. A Client of such a test that is not root takes any
+// source port, so that the test runs for every user; root's still takes a reserved
+// one. It panics outside a test binary.
 func AdmitLoopbackForTest(on bool) {
 	if !testing.Testing() {
 		panic("csihostapi: AdmitLoopbackForTest outside a test")

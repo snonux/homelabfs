@@ -119,7 +119,12 @@ func (r *Replication) pinFirst(peer cluster.Identity) {
 // negotiation.
 type endpointAuthorizer struct{ r *Replication }
 
+// Check leaves a live message that arrives before the peer's READY to the
+// carrier, which holds it and checks it then (SessionCarrier.receive).
 func (e endpointAuthorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	if d == transport.Incoming && e.r.auth.AwaitsReady(peer, f) {
+		return nil
+	}
 	return e.r.auth.Check(peer, f, d)
 }
 

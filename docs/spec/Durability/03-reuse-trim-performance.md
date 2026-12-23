@@ -9,7 +9,7 @@
 > journal before it reads it (J0, also on the default path); Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18), with the
 > operator rule on `IntervalBytes` after a crash; Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with Operation IDs under
+> (storage step S6, task k55 part 2, 2026-12-18), with The pace of the history (task ub5), Operation IDs under
 > Trim (task q65) and Redo of a torn block
 > (storage step S6b: durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, a blocked stop and the undo of a failed
@@ -85,6 +85,16 @@ With it on:
   redo can meet a block that a lost interval changed in part. That block
   fails its checksum, and the reuse is refused. Redo never merges
   unverified bytes, with Trim on or off.
+- **Unfinished identity file (task 4d5).** A power cut between the creation
+  of an object's `identity.json` and its fsync can leave it empty, short or
+  missing. Redo completes the file only when both hold: it applies the
+  frame that creates the object, which the kept checkpoint therefore does
+  not hold, and the file is private, shorter than what redo writes and a
+  beginning of it. Any other file (complete with other contents, a wrong
+  byte, zeros at the end) is damage: it stays as it is and the reuse is
+  refused, which with a floor means that the volume does not start. The
+  identity file of an object in the checkpoint is never written. A reuse
+  does not read it either, so damage there is not reported at a start.
 - **Do not lower `IntervalBytes` after a crash (operator rule, task 0c5).**
   The byte bound is ten times the `storage.Config.IntervalBytes` of the
   **new** start (0 is 16 MiB), not of the run that crashed. A start with a
@@ -126,6 +136,19 @@ key). With it off nothing below applies. With it on
   the floor starts with an OPEN naming the floor (`segment.TrimClosed`;
   the only other unlink is recovery's abandoned rotation file). A failed
   trim leaves the files for the next one.
+- **The first trim of a start waits for the workspace's name (task dc5).**
+  A trimmed journal can be opened only with the workspace whose checkpoint
+  covers the trimmed part. So a caller that remembers which workspace the
+  next start reuses makes that durable in `Config.WorkspaceReady`, which the
+  service calls before the first trim may run; an error fails the start with
+  the journal untrimmed. nfsdev syncs the workspace's directories there,
+  then writes and syncs `workspaces/REUSE`. It does so whenever `Reuse` is
+  on, also with Trim off, unlike the rest of this section. Before, it
+  wrote the pointer after the start had allowed trims. With orphans to reclaim, the start
+  sweep's last commit could trim in between, and a kill there left a volume
+  that no start could open. Without orphans nothing is committed at that
+  point: the start's index verification has waited for every earlier commit
+  (`TestKillBeforeReusePointer`).
 - **What a trimmed start trusts.** The journal starts after the kept
   record's floor, or after its `next_floor` when the commit that raised
   the floor was lost (R2). Leftovers of a cut-short trim at or below that
@@ -162,25 +185,80 @@ key). With it off nothing below applies. With it on
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
-- **Open: small writes can reach a limit before the first trim** (found by
-  q65, measured by its review; to be fixed before Trim goes on anywhere).
-  The floor rises only after several checkpoints, and a checkpoint is cut
-  per `Storage.IntervalBytes` (default 16 MiB) or every 60 s, so fast small
-  writes make too few of them. Growing commands then get `NO_SPACE` with no
-  trim at all, whichever limit comes first: the frame limit
-  (`Apply.MaxFrames`, default 4,096) or the operation limit (7/8 of 16,384
-  receipts). One-byte writes to one file, as fast as they go:
 
-  | Sizes | `NO_SPACE` at write | Trims |
-  | --- | --- | --- |
-  | all defaults | 1,788 | 0 |
-  | default frame limit, 64 KiB segments | 1,763 | 0 |
-  | defaults, frame limit 131,072 | 14,334 | 0 |
-  | the 64 MiB NFS volume budget's sizes | 14,334 | 0 |
-  | the same with a 4 MiB interval | none in 17,000 | 10 |
+### The pace of the history (task ub5, 2026-12-23)
 
-  So neither a smaller segment nor the NFS budget's 131,072 frames is
-  enough; the interval must fit the limits.
+- **The problem** (found by q65, measured by its review). A floor needs a
+  SEAL and three checkpoints after it. Segments rotate by bytes and
+  checkpoints are cut by catalog bytes, keys or 60 s, but the history limits
+  count frames, journal bytes, receipts and segments. One-byte writes, as
+  fast as they go, got `NO_SPACE` with no trim at write 1,788 (all
+  defaults), 1,763 (64 KiB segments) and 14,334 (frame limit 131,072, or the
+  64 MiB NFS budget); 64 KiB writes with all defaults at write 883.
+- **Why not other default sizes.** No fixed pair of sizes fits every load:
+  4,096 frames of small writes are about 2 MiB of journal, 64 MiB of large
+  writes about 2 MiB of catalog. So the limits set the pace, and the sizes
+  and all defaults stay as they are.
+- **The rule.** With Trim on the service takes a *step* before a journal
+  command once the history grew, since the last step, by 1/16 of any limit
+  (frames, journal bytes, receipts, segments) or by 1/4 of the redo bound
+  (R5). A step waits for the pending commit and its trim, closes the
+  segment, and has the store cut at the next applied operation. While more
+  than half of a limit is held a step is due at 1/256. At a start everything
+  retained counts as grown, so runs shorter than a step still take steps.
+- **Bound.** Write S(k) for the SEAL of step k and C(k) for the cut right
+  after it. C(k) covers S(k); C(k+1) names it `next_floor`; C(k+2) makes it
+  the floor and its trim unlinks up to it; the receipts below it go at
+  C(k+3). Each step waits for the one before, so at most four steps are
+  held, and five are assumed. A step is at most one command longer than its
+  share. So no command gets `NO_SPACE` from history alone when each limit
+  holds five steps below the growing commands' share (7/8). A
+  kill leaves at most two steps to redo. The redo bound holds them while a
+  command, with a SEAL, is at most five checkpoint intervals. A configuration with a
+  smaller `IntervalBytes` than that is not refused: a start after a kill may
+  then need a larger `IntervalBytes` (the operator rule above).
+- **Small limits** (2026-12-23). A limit too small for that bound does not
+  refuse the start: a volume that works with Trim off must not become one
+  that cannot start because Trim is switched on. It is as safe as with Trim
+  off, where the same reserves hold and nothing ever makes room. The start
+  logs the limit and the smallest value that is enough (for bytes about 9 MiB
+  with 1 MiB commands). Below it a command may get `NO_SPACE` before a trim,
+  and at fewer than 13 segments a volume may fill. A volume that Trim off
+  had filled allows at most one remove fewer in the smallest limits
+  (`TestTrimWithSmallLimits`), and may stay full (below).
+- **Leftovers count.** A clean stop commits a floor and unlinks nothing, and
+  a killed trim leaves files. Every discovery counts these files against the
+  limits of segments and bytes, but the writer did not: a volume that filled
+  before the next trim was blocked, or never started again. Now the writer
+  counts them, with Trim on and off, and with Trim on a start unlinks them
+  before it serves, after it synced the workspace and its pointer
+  (`TestFullVolumeWithLeftoversStarts`, `TestWriterCountsLeftovers`). A
+  volume already stopped in that state starts with a larger limit. With Trim
+  switched off again leftovers stay and also count against `Apply.MaxBytes`,
+  which a start does not ask of them: the volume takes less than it could
+  until Trim is on.
+- **What it does not cover.** A failed trim or commit, a floor holder that
+  blocks (none exists today), and the limits that do not count history
+  (space, objects, reservations) still end in their own errors.
+- **A volume filled with Trim off** and then opened with Trim on. Filled by
+  growing commands it needs a few freeing commands before it grows again
+  (`TestTrimAfterFullWithoutTrim`). Filled by its removes too, it stays full
+  at any limit: a step needs a SEAL, and removes may use the history to its
+  end. Then no command is admitted, no step comes and no trim, over any
+  number of starts. It can be read as before. The way out is one run with a
+  larger limit: the start logs the limit, what is used and a value that is
+  enough. After a few changes the history is trimmed, and the old limit holds
+  again (`TestVolumeFilledWithoutTrimStaysFull`).
+- **Cost.** One extra segment and one checkpoint per step: with the
+  defaults one per about 128 small writes.
+- **With Trim off** nothing is counted, waited for or cut
+  (`TestPaceOffWithoutTrim`).
+- Tests: `TestSmallWritesNeverFillHistory` (each limit as the first one),
+  `TestMixedHistoryOverRestarts`, `TestShortRunsNeverFillHistory`,
+  `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
+  `TestKilledRunsNeverFillHistory`, `TestKilledLargeWritesReopen` (the redo
+  bound), `TestPaceTakesFewCheckpoints`, `TestStepGivesWayNearLimit`,
+  `TestTrimNamesSmallLimits`. The loads check the bound after every command.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
 
@@ -214,8 +292,8 @@ key). With it off nothing below applies. With it on
   restart at the new floor would drop. It never lacks one a restart keeps.
 - Tests: `TestTrimmedRunPastIDBudget`, `TestLiveIDSetEqualsRestart`,
   `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. They keep the
-  default limits but set a 1 KiB interval and 4 KiB segments, so they do not
-  show that a run with the default sizes works (see above). With Trim off
+  default limits but set a 1 KiB interval and 4 KiB segments; runs with the
+  default sizes are the tests of the section above. With Trim off
   every issued ID is kept, except one of a command refused before its first
   append (task 2c5).
 

@@ -28,7 +28,7 @@ TestSilent) echo "testing: warning: no tests to run"; echo PASS ;;
 TestLate) echo "--- PASS: $name (0.1s)"; exit 3 ;;
 TestKilled) kill -9 $$ ;;
 TestOther) echo "--- PASS: TestOtherName (0.1s)" ;;
-TestLong*) sleep 300 & echo $$ $! >"$PIDS/$name"; trap '' $DEAF; wait; wait ;;
+TestLong*) trap '' $DEAF; sleep 300 & echo $$ $! >"$PIDS/$name"; wait; wait ;;
 esac
 """
 
@@ -117,7 +117,8 @@ class Result(unittest.TestCase):
         self.assertEqual((code, lines), (0, ["PASS TestPass", "total: 1 passed, 0 failed, 0 skipped"]))
         self.assertNotIn("logs/TestFail.log", self.left)
 
-    # N7: xargs went on with the remaining cases.
+    # N7: xargs went on with the remaining cases. With DEAF=TERM a case and its child
+    # ignore SIGTERM, so only the final SIGKILL to the group ends them.
     def test_a_signal_to_the_script_alone_ends_the_cases(self):
         for sig, deaf in ((signal.SIGTERM, "CHLD"), (signal.SIGINT, "CHLD"), (signal.SIGHUP, "CHLD"), (signal.SIGTERM, "TERM")):
             with self.subTest(sig=sig.name, deaf=deaf), tempfile.TemporaryDirectory() as d:
@@ -141,6 +142,10 @@ class Result(unittest.TestCase):
                 p.send_signal(sig)
                 _, err = p.communicate(timeout=30)
                 self.assertEqual(p.returncode, 128 + sig, err)
+                # A killed process can be there for a moment longer than the script.
+                deadline = time.monotonic() + 10
+                while any(alive(x) for x in pids) and time.monotonic() < deadline:
+                    time.sleep(0.05)
                 self.assertEqual([x for x in pids if alive(x)], [])
                 self.assertEqual(len(list((d / "pids").iterdir())), 2, "another case was started")
                 self.assertFalse((d / "result.txt").exists())

@@ -2,7 +2,6 @@ package fsservice
 
 import (
 	"context"
-	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -84,7 +83,7 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		return result, err
 	}
 	s.released(ctx, issued, true)
-	maps.Copy(s.orphans, orphans)
+	s.owe(orphans)
 
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		var flags *fsapi.OpenFlags

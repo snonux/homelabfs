@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/container-storage-interface/spec/lib/go/csi"
+
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
@@ -27,6 +29,8 @@ type export struct {
 	config    string
 	port, api int
 	sup       *proc
+	csi       map[string]any        // the nfs_csi file
+	mode      *csi.VolumeCapability // of the PV that the cases use
 }
 
 // volume makes a synthetic volume with a claim that nobody holds, served at every
@@ -51,7 +55,7 @@ func (w *worker) newExport(name string, id csirecord.ID) *export {
 	l := w.l
 	l.t.Helper()
 	n := len(w.exports)
-	e := &export{w: w, name: name, volume: id, dir: l.path(w.name, name), port: 20490 + n, api: 7443 + n}
+	e := &export{w: w, name: name, volume: id, dir: l.path(w.name, name), port: 20490 + n, api: 7443 + n, mode: writer}
 	e.config = filepath.Join(e.dir, "config.json")
 	must(l.t, os.Mkdir(e.dir, 0o700))
 	must(l.t, os.Mkdir(filepath.Join(e.dir, "mount"), 0o700))
@@ -63,9 +67,10 @@ func (w *worker) newExport(name string, id csirecord.ID) *export {
 	e.write("config.json", map[string]any{"format_version": 1, "node_id": node.NodeID, "volume_id": id.String(), "control_dir": in("control"),
 		"volume_dir": in("volume"), "mountpoint": in("mount"), "nfs_listen": netip.AddrPortFrom(w.host, uint16(e.port)).String(),
 		"nfs_client": w.guest.String(), "nfs_logical_bytes": 64 << 20, "nfs_csi": in("csi.json")})
-	e.write("csi.json", map[string]any{"format_version": 1, "cluster_id": l.cluster.String(), "worker": w.name, "view": viewName, "dir": in("csi"),
+	e.csi = map[string]any{"format_version": 1, "cluster_id": l.cluster.String(), "worker": w.name, "view": viewName, "dir": in("csi"),
 		"api_port": e.api, "api_cert": w.apiCert, "api_key": w.apiKey, "api_client_ca": l.pki.ca, "etcd_endpoints": []string{etcdEndpoint},
-		"etcd_ca": l.pki.ca, "etcd_cert": l.pki.etcdCert, "etcd_key": l.pki.etcdKey})
+		"etcd_ca": l.pki.ca, "etcd_cert": l.pki.etcdCert, "etcd_key": l.pki.etcdKey}
+	e.write("csi.json", e.csi)
 	e.homelabfs("volume-init", "--config", e.config, "--disposable-validation")
 	e.homelabfs("nfs-csi-init", "--config", e.config, "--disposable-validation")
 	w.exports = append(w.exports, e)

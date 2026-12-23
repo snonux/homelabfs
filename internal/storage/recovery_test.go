@@ -95,97 +95,45 @@ func (f *faultFile) Sync(ctx context.Context) error {
 	return f.File.Sync(ctx)
 }
 
-func TestDurableCheckpointPublication(t *testing.T) {
+// TestOpenIgnoresOldCheckpointFiles (S8): the store layout still admits the
+// files of the removed 1.0 publication helpers (CURRENT, its temporary, and
+// catalog and manifest under checkpoints/ and staging/). No code reads them:
+// Open serves the image it is given, whatever they hold, and leaves them as
+// they are.
+func TestOpenIgnoresOldCheckpointFiles(t *testing.T) {
 	for _, backend := range []string{"simulator", "os"} {
 		t.Run(backend, func(t *testing.T) {
 			f := fixtureFor(t, backend)
 			id := objectID(2)
 			f.apply(f.create("x", fsapi.Regular, id))
-			f.apply(f.write(id, 0, []byte("checkpoint")))
+			f.apply(f.write(id, 0, []byte("live")))
 			image := f.image()
-			checkpoint := uuid(500)
-			for range 2 {
-				if err := f.store.StageCheckpoint(t.Context(), checkpoint, image, []byte("retained external decision evidence")); err != nil {
+			published, staged := "checkpoints/"+uuid(500).String(), "staging/"+uuid(501).String()
+			for _, dir := range []string{published, staged} {
+				if err := f.store.mkdirPrivate(t.Context(), dir); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := f.store.Apply(t.Context(), f.write(id, 0, []byte("blocked"))); !errors.Is(err, fsapi.Busy) {
-				t.Fatalf("checkpoint did not freeze cut: %v", err)
-			}
-			for range 2 {
-				if err := f.store.PublishCheckpoint(t.Context(), checkpoint); err != nil {
+			old := []string{"CURRENT", "CURRENT.tmp-" + uuid(502).String(), published + "/catalog.json", published + "/manifest.json", staged + "/catalog.json", staged + "/manifest.json"}
+			for _, name := range old {
+				if err := writeExclusive(t.Context(), f.data, name, []byte("old "+name)); err != nil {
 					t.Fatal(err)
 				}
-			}
-			for range 2 {
-				if err := f.store.PublishCurrent(t.Context(), checkpoint, uuid(501)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if sim, ok := f.data.(*vfs.Simulator); ok {
-				sim.Crash()
-				f.journal.(*vfs.Simulator).Crash()
 			}
 			opened, err := Open(t.Context(), f.data, f.journal, f.config, image)
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.store = opened
-			selected, got, err := f.store.ReadCurrent(t.Context())
-			if err != nil || selected != checkpoint || got.Position != image.Position {
-				t.Fatalf("CURRENT: %v %v", selected, err)
+			if got := f.read(id); string(got) != "live" {
+				t.Fatalf("read %q", got)
 			}
-			f.apply(f.write(id, 0, []byte("new")))
-			if err = f.store.PublishCurrent(t.Context(), checkpoint, uuid(502)); !errors.Is(err, fsapi.Stale) {
-				t.Fatalf("published older cut over later payload: %v", err)
-			}
-		})
-	}
-}
-
-func TestPublicationCrashWindows(t *testing.T) {
-	for at := 1; at <= 50; at++ {
-		t.Run(fmt.Sprint(at), func(t *testing.T) {
-			f := fixtureFor(t, "simulator")
-			id := objectID(2)
-			f.apply(f.create("x", fsapi.Regular, id))
-			f.apply(f.write(id, 0, []byte("baseline")))
-			image := f.image()
-			old, newID := uuid(600), uuid(601)
-			if err := f.store.StageCheckpoint(t.Context(), old, image, nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.store.PublishCheckpoint(t.Context(), old); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.store.PublishCurrent(t.Context(), old, uuid(602)); err != nil {
-				t.Fatal(err)
-			}
-			fault := &faultFS{Filesystem: f.data, at: at}
-			f.store.data = fault
-			err := f.store.StageCheckpoint(t.Context(), newID, image, []byte("new evidence"))
-			if err == nil {
-				err = f.store.PublishCheckpoint(t.Context(), newID)
-			}
-			if err == nil {
-				err = f.store.PublishCurrent(t.Context(), newID, uuid(603))
-			}
-			succeeded := err == nil
-			f.data.(*vfs.Simulator).Crash()
-			f.journal.(*vfs.Simulator).Crash()
-			opened, e := Open(t.Context(), f.data, f.journal, f.config, image)
-			if e != nil {
-				t.Fatal("lost clean baseline", e)
-			}
-			selected, _, e := opened.ReadCurrent(t.Context())
-			if e != nil {
-				t.Fatal("lost predecessor or published incomplete pointer", e)
-			}
-			if selected != old && selected != newID {
-				t.Fatal("unexpected pointer")
-			}
-			if succeeded && selected != newID {
-				t.Fatal("successful publication not durable")
+			f.apply(f.write(id, 0, []byte("next")))
+			for _, name := range old {
+				raw, err := readPrivate(t.Context(), f.data, name, f.config.OwnerUID, 1<<20)
+				if err != nil || string(raw) != "old "+name {
+					t.Fatalf("%s changed: %q %v", name, raw, err)
+				}
 			}
 		})
 	}
@@ -334,34 +282,6 @@ func TestAllocationCollisionAndPersistentReservation(t *testing.T) {
 	}
 }
 
-func TestDurablePublicationRetryAfterParentSyncFailure(t *testing.T) {
-	f := fixtureFor(t, "simulator")
-	image := f.image()
-	id := uuid(800)
-	if err := f.store.StageCheckpoint(t.Context(), id, image, nil); err != nil {
-		t.Fatal(err)
-	}
-	fault := &faultFS{Filesystem: f.data, failDir: "checkpoints"}
-	f.store.data = fault
-	if err := f.store.PublishCheckpoint(t.Context(), id); !errors.Is(err, fsapi.IO) {
-		t.Fatalf("expected sync failure: %v", err)
-	}
-	if !fault.failed {
-		t.Fatal("fault not reached")
-	}
-	f.store.data = f.data
-	if err := f.store.PublishCheckpoint(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
-	f.data.(*vfs.Simulator).Crash()
-	if _, err := f.data.Stat(t.Context(), "checkpoints/"+id.String()); err != nil {
-		t.Fatal("successful retry lost renamed directory", err)
-	}
-	if _, err := f.data.Stat(t.Context(), "staging/"+id.String()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("successful retry left old name", err)
-	}
-}
-
 func TestDurableAllocationRetryAfterSyncFailure(t *testing.T) {
 	for _, kind := range []string{"file", "directory"} {
 		t.Run(kind, func(t *testing.T) {
@@ -438,23 +358,4 @@ func TestDurableCreationRetryAfterIdentitySyncFailure(t *testing.T) {
 	if _, err = Open(t.Context(), f.data, f.journal, f.config, image); err != nil {
 		t.Fatal("successful retry lost identity", err)
 	}
-}
-
-func TestCheckpointIdentityCannotBeReused(t *testing.T) {
-	f := fixtureFor(t, "simulator")
-	id := uuid(820)
-	base := f.image()
-	if err := f.store.StageCheckpoint(t.Context(), id, base, []byte("original")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.PublishCheckpoint(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.PublishCurrent(t.Context(), id, uuid(821)); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.StageCheckpoint(t.Context(), id, base, []byte("conflict")); !errors.Is(err, fsapi.Stale) {
-		t.Fatal("checkpoint identity reused", err)
-	}
-	f.apply(f.create("still-live", fsapi.Regular, objectID(2)))
 }

@@ -180,8 +180,8 @@ retirement does not grant permission to boot or modify a received sink.
 
 Support RW/RO and subtree views of one canonical volume with fresh
 permissions and cache coherence. Over the NFS guest path this is limited for now:
-RO and subtree views are refused until the daemon serves them, and an RO
-mount is refused while another mount holds the UUID RW
+subtree views are refused until the daemon serves them, an RO view is served to one
+worker at a time, and an RO mount is refused while another mount holds the UUID RW
 ([CSI decisions](CSI.md#decisions) D7, D8). Reject malformed/escaping subtree paths, absent
 required subdirectories, conflicting UUID mappings and a second history for one UUID before
 publication, with an explicit reason and no usable partial mount set. Read-only
@@ -222,7 +222,7 @@ current PoC. P5 remains an explicitly unsupported initial publication pattern.
 
 Access from several workers follows the [CSI access modes](CSI.md#access-modes):
 read-only views may be published on several workers while no mount holds the UUID
-RW; writers on several workers (RWX) are refused. Supporting them would
+RW (built for one worker at a time); writers on several workers (RWX) are refused. Supporting them would
 need a separate read-freshness, locks, cache and fencing design; read-only flags
 alone do not supply that design. An ownership transfer moves no workload. Moving
 a workload to another worker restarts it, rather than migrating open handles.

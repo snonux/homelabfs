@@ -164,7 +164,8 @@ are further keys allowed only with `all_origin:true` and read only by
   - *B answers nothing useful.* A logs only that B did not store or returned no
     item. The cause is in B's log, as `snapshot records, as the owner partner
     (fetch|store|decide)`: once, then hourly while it lasts, and at most four
-    such lines an hour for each operation. `suppressed_before` counts the failures
+    such lines an hour for each operation. Beyond that an outage gets its first
+    line once it has lasted 5 minutes. `suppressed_before` counts the failures
     not logged since the last line. `replication-serve fault ended` follows
     when the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
@@ -213,10 +214,13 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields but `guest_vm` are required:
+All fields but `read_only` and `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
-  view is the read-write whole volume, the only kind served (D8).
+  view is the whole volume; there is no key for a subtree (D8).
+- `read_only` (optional, default false): the view is read-only, and the front end refuses
+  every mutation. It never changes while a stage is recorded: the start is refused
+  ([how to switch](CSI-views.md#read-only-views)).
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
@@ -241,7 +245,7 @@ All fields but `guest_vm` are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds), and `read_only` if it is set;
 `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
 in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
 exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
@@ -249,7 +253,7 @@ makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
-for `homelabfs metrics` and `homelabfs health`
+for `homelabfs metrics` and `homelabfs health`, and adds `history` to the status
 ([daemon wiring](Observability-daemon-wiring.md)).
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is

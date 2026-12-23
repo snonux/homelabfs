@@ -289,12 +289,10 @@ func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, f
 	if lookup && s.lookupCount >= uint64(s.config.Limits.Lookups) || flags != nil && (len(s.handles) >= s.config.Limits.Handles || s.nextHandle == fsapi.OpenHandle(math.MaxUint64)) {
 		return fsapi.NoSpace
 	}
-	life := s.lifetimes[id]
-	if life == nil {
-		var err error
-		if life, err = s.newLifetime(ctx, id); err != nil {
-			return err
-		}
+	reads := !lookup && flags != nil && flags.Access == fsapi.ReadOnly
+	life, err := s.referenced(ctx, id, reads)
+	if err != nil {
+		return err
 	}
 	if lookup {
 		life.lookups++
@@ -308,34 +306,70 @@ func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, f
 	return nil
 }
 
-// newLifetime registers the first reference of id in this serving
-// generation. Every object but the volume root first journals a HandlePin:
-// a conservative pin covers lookup and open obligations together, and each
-// pin command gets its own operation UUID; it never aliases the creating
-// COMMIT. The root's lifetime is pinless (pinlessLifetime).
-func (s *Service) newLifetime(ctx context.Context, id fsapi.ObjectID) (*lifetime, error) {
-	life := &lifetime{}
-	if !s.pinlessLifetime(id) {
-		if err := s.pinRoom(); err != nil {
-			return nil, err
-		}
-		op, err := s.newUUID()
-		if err != nil {
-			return nil, err
-		}
-		pin, err := s.newUUID()
-		if err != nil {
-			s.unused(op)
-			return nil, err
-		}
-		if err = s.protect(ctx, op, s.pinOf(pin, id)); err != nil {
-			s.unused(op, pin)
-			return nil, err
-		}
-		life.pin = pin
+// referenced returns the lifetime of id in this serving generation for one
+// more reference, and registers it for the first. Every object but the volume
+// root first journals a HandlePin: a conservative pin covers lookup and open
+// obligations together. The root's lifetime is pinless (pinlessLifetime).
+//
+// A reader for whose pin there is no room goes without it (task xc5,
+// docs/spec/Durability/04-reads-of-a-full-history.md), or a full volume could
+// not be read. The lifetime alone keeps the object while this generation
+// serves, and nothing it names outlives the generation. Without a reclaim
+// policy it would be as safe, since nothing is ever reclaimed; the reader is
+// refused there only to keep the controlled views, which run without one,
+// exactly as they were. The next reference tries for the pin again.
+func (s *Service) referenced(ctx context.Context, id fsapi.ObjectID, reads bool) (*lifetime, error) {
+	life := s.lifetimes[id]
+	if life != nil && !life.unpinned {
+		return life, nil
 	}
-	s.lifetimes[id] = life
-	return life, nil
+	next := &lifetime{}
+	if !s.pinlessLifetime(id) {
+		var err error
+		next.pin, err = s.pin(ctx, id)
+		full := errors.Is(err, fsapi.NoSpace) && s.State() == Serving
+		next.unpinned = full && reads && s.config.Reclamation != nil
+		if err != nil && !next.unpinned {
+			return nil, err
+		}
+	}
+	if life != nil {
+		next.lookups, next.handles = life.lookups, life.handles
+		s.unpinned--
+	}
+	if next.unpinned {
+		s.unpinned++
+	}
+	s.lifetimes[id] = next
+	return next, nil
+}
+
+// pin journals a HandlePin of id. Each pin command gets its own operation
+// UUID; it never aliases the creating COMMIT.
+func (s *Service) pin(ctx context.Context, id fsapi.ObjectID) (fsapi.UUID, error) {
+	if err := s.pinRoom(); err != nil {
+		return fsapi.UUID{}, err
+	}
+	op, err := s.newUUID()
+	if err != nil {
+		return fsapi.UUID{}, err
+	}
+	pin, err := s.newUUID()
+	if err != nil {
+		s.unused(op)
+		return fsapi.UUID{}, err
+	}
+	undo, err := s.oweCitation(op, id)
+	if err != nil {
+		s.unused(op, pin)
+		return fsapi.UUID{}, err
+	}
+	if err = s.protect(ctx, op, s.pinOf(pin, id)); err != nil {
+		undo()
+		s.unused(op, pin)
+		return fsapi.UUID{}, err
+	}
+	return pin, nil
 }
 
 // pinRoom admits one more pin of this serving generation (storage step S4a,
@@ -358,9 +392,10 @@ func (s *Service) pinRoom() error {
 	return nil
 }
 
-// heldPins is the number of active pins of this serving generation.
+// heldPins is the number of active pins of this serving generation: its
+// lifetimes but the root's and those of readers without a pin.
 func (s *Service) heldPins() int {
-	held := len(s.lifetimes)
+	held := len(s.lifetimes) - s.unpinned
 	if s.lifetimes[s.config.Storage.Root] != nil {
 		held--
 	}
@@ -386,7 +421,8 @@ func (s *Service) pinlessLifetime(id fsapi.ObjectID) bool {
 }
 
 // drop releases count references of id; the last one journals the
-// HandleRelease of its pin, except for a pinless lifetime.
+// HandleRelease of its pin, except for a pinless lifetime and one that never
+// got a pin.
 func (s *Service) drop(ctx context.Context, id fsapi.ObjectID, lookup bool, count uint64) error {
 	life := s.lifetimes[id]
 	if life == nil || count == 0 {
@@ -404,7 +440,11 @@ func (s *Service) drop(ctx context.Context, id fsapi.ObjectID, lookup bool, coun
 		}
 		remainingHandles--
 	}
-	if remainingLookups == 0 && remainingHandles == 0 && !s.pinlessLifetime(id) {
+	last := remainingLookups == 0 && remainingHandles == 0
+	if last && life.unpinned {
+		delete(s.lifetimes, id)
+		s.unpinned--
+	} else if last && !s.pinlessLifetime(id) {
 		op, err := s.newUUID()
 		if err != nil {
 			return err

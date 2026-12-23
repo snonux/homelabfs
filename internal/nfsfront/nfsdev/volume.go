@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -120,7 +121,16 @@ func Init(ctx context.Context, dir string, rootMode uint16) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(vfs.PublishFile(ctx, root, manifestName+".tmp", manifestName, raw, nil), root.Close())
+	if err := errors.Join(vfs.PublishFile(ctx, root, manifestName+".tmp", manifestName, raw, nil), root.Close()); err != nil {
+		return err
+	}
+	// The volume's own directory holds the entries of the manifest and of
+	// source, reservations and workspaces; its parent holds the volume's
+	// (task dc5). A volume that Init reported is there after a power cut.
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(dir))
 }
 
 func serviceConfig(m manifest) (fsservice.Config, error) {
@@ -256,30 +266,43 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	c.Source, c.Reservations = v.roots[0], v.roots[1]
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
 	if c.Storage.Reuse {
-		c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
-			id, e := freshID()
-			if e != nil {
-				return fsservice.Workspace{}, e
-			}
-			nb, roots, e := v.newWorkspace(ctx, dir, id)
-			if e != nil {
-				return fsservice.Workspace{}, e
-			}
-			base = nb
-			return fsservice.Workspace{ID: id, Data: roots[0], Journal: roots[1], Progress: roots[2]}, nil
-		}
+		v.keepWorkspace(dir, &c, &base)
 	}
 	v.Service, err = fsservice.New(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("nfsdev: replay into workspace %s: %w", base, err)
 	}
-	if c.Storage.Reuse {
-		if err = writeReusePointer(dir, filepath.Base(base)); err != nil {
-			return nil, err
-		}
-	}
 	v.Info = v.Service.FrontendInfo()
 	return v, nil
+}
+
+// keepWorkspace sets what Reuse needs: a new workspace after a refusal, and
+// the pointer to the one that serves (base). The pointer is durable before
+// the service may trim (task dc5): the start sweep's last commit can trim as
+// soon as the service allows it, and without genesis a start that finds no
+// pointer, or one to an older workspace, could never open the volume.
+func (v *Volume) keepWorkspace(dir string, c *fsservice.Config, base *string) {
+	c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
+		id, e := freshID()
+		if e != nil {
+			return fsservice.Workspace{}, e
+		}
+		nb, roots, e := v.newWorkspace(ctx, dir, id)
+		if e != nil {
+			return fsservice.Workspace{}, e
+		}
+		*base = nb
+		return fsservice.Workspace{ID: id, Data: roots[0], Journal: roots[1], Progress: roots[2]}, nil
+	}
+	fp := c.Storage.Failpoints
+	c.WorkspaceReady = func(ctx context.Context) error {
+		if fp != nil {
+			if err := fp.Hit(ctx, failpoint.NFSDevReusePointer); err != nil {
+				return err
+			}
+		}
+		return writeReusePointer(dir, filepath.Base(*base))
+	}
 }
 
 func readManifest(dir string) (manifest, error) {
@@ -406,8 +429,8 @@ func (v *Volume) newWorkspace(ctx context.Context, dir string, workspace fsapi.U
 }
 
 // reusePointer names the workspace a start with Reuse on serves from
-// (storage step S5, K10). It is written after a successful start; a
-// workspace it no longer names is preserved, never deleted.
+// (storage step S5, K10). It is written when a start can serve, before the
+// first trim; a workspace it no longer names is preserved, never deleted.
 const reusePointer = "REUSE"
 
 func readReusePointer(dir string) (string, error) {
@@ -429,10 +452,27 @@ func readReusePointer(dir string) (string, error) {
 	return name, nil
 }
 
-// writeReusePointer replaces the pointer durably: write, fsync, rename,
-// directory fsync.
+// syncDir makes the entries of a directory durable (a variable so a test can
+// see the order and fail one).
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// writeReusePointer replaces the pointer durably. First the workspace's own
+// directories are synced, so a durable pointer never names a workspace whose
+// roots or index a power cut took; then write, fsync, rename and the fsync of
+// workspaces/, which also holds the workspace's entry.
 func writeReusePointer(dir, name string) error {
 	ws := filepath.Join(dir, "workspaces")
+	for _, d := range []string{"data", "journal", "progress", "."} {
+		if err := syncDir(filepath.Join(ws, name, d)); err != nil {
+			return err
+		}
+	}
 	tmp := filepath.Join(ws, reusePointer+".tmp")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -446,9 +486,5 @@ func writeReusePointer(dir, name string) error {
 	if err = os.Rename(tmp, filepath.Join(ws, reusePointer)); err != nil {
 		return err
 	}
-	d, err := os.Open(ws)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
+	return syncDir(ws)
 }
