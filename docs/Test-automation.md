@@ -382,11 +382,11 @@ nfs11-budget, nfs-cost, nfs5-daemon, nfs6-profile; any new one too) sources `too
    `nfs-serve --refuse-all` for a hung daemon; task 865, [NFS7 window
    plan](lab/NFS7-window-plan.md) section 5).
 
-The one Go test that mounts NFS, `TestRealNFSMount` in `internal/nodemount`
-(task ua5), keeps the same three rules itself: `unshare --mount`, `/var/tmp`, and
-a watchdog (60 s) that stops its own server; its mount is soft. It is skipped
-unless run as root with `HFS_NODEMOUNT_NFS=1`. `HFS_NODEMOUNT_HARD=1` uses the
-library's hard options and is only for a disposable VM.
+The Go tests that mount NFS keep the same three rules themselves: `unshare --mount`, `/var/tmp`, a
+watchdog (60 s) that stops their own servers. Mounts are soft; `…_HARD=1` is only for a disposable VM.
+Without root and their variable they are skipped. `TestRealNFSMount` in `internal/nodemount` (task ua5)
+wants `HFS_NODEMOUNT_NFS=1`. The CSI cases K01–K05 (task xa5, `internal/csiintegration`) have a script:
+`tools/integration/csi-nfs.sh build DIR`, then as root `… run DIR`; `DIR/result.txt` says PASS, FAIL or SKIP by name.
 
 The normal unmount is still the first try; a forced lazy unmount stays a
 failed step. Why: on 2026-12-17 a hung soft loopback mount under

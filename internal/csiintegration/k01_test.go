@@ -151,7 +151,6 @@ func TestK01DaemonKilled(t *testing.T) {
 	_ = f.Close() // it may say so again
 	l.wantError(a.stage(), codes.Unavailable, "")
 	l.wantError(a.publish("pod-2"), codes.Unavailable, "")
-	l.wantError(a.unpublish("pod-1"), codes.Unavailable, "")
 	if n := len(l.mountsAt(a.target("pod-1"))); n != 1 {
 		t.Fatalf("%d mounts at the target", n)
 	}
@@ -165,6 +164,16 @@ func TestK01DaemonKilled(t *testing.T) {
 	a.works("publish again", func() error { return a.publish("pod-1") })
 	a.wantSame(before)
 	l.step("served again in the same mount; the confirmed write is there")
+
+	// Nothing answers for the export's state while the supervisor refuses, so
+	// kubelet cannot end the pod's mount either until the daemon is back.
+	a.killDaemon()
+	l.wantError(a.unpublish("pod-1"), codes.Unavailable, "")
+	if n := len(l.mountsAt(a.target("pod-1"))) + len(l.mountsAt(a.staging())); n != 2 {
+		t.Fatalf("%d of 2 mounts are left", n)
+	}
+	l.step("while it refuses, unpublish is UNAVAILABLE and unmounts nothing")
+	a.hangup()
 	a.down("pod-1")
 	l.end()
 }
@@ -203,5 +212,5 @@ func TestK01BothKilled(t *testing.T) {
 
 // A reboot of the guest needs a guest: namespaces have the machine's boot ID.
 func TestK01GuestReboot(t *testing.T) {
-	t.Skip("needs a VM as the guest and a host that sees its process end; the daemon has no such observer (CSI.md, Open). TestGuestReboot and TestUnseenBootBlocks in internal/csihost have the backend's part")
+	t.Skip("needs a VM as the guest, and a host that sees its process end: guest_vm, FreeBSD only and refused until task cc5. TestGuestReboot and TestUnseenBootBlocks in internal/csihost have the backend's part")
 }

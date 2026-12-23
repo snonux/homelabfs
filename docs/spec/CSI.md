@@ -355,9 +355,9 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
 3. **Retry window.** If the first attempt answers `EBUSY` and the export
    authority has changed since the mount was made or since the last window
    (the server restarted), retry the same normal umount once a second for at
-   most **15 s from that first attempt**. There is one window per mount and
-   server restart. It is recorded durably, so neither a kubelet retry nor a
-   driver restart opens it again.
+   most **15 s from that first attempt**. There is one window per mount and server restart. It is
+   recorded durably, so neither a kubelet retry nor a driver restart opens it again. Measured in `xa5`:
+   behind the guest's filter rules one attempt on a staged mount takes 10.5 s ([open](#open)).
 4. **No restart, no window.** `EBUSY` without a server restart means that
    something uses the mount: one attempt per CSI call.
 5. **After the window**, the call returns `INTERNAL` with reason
@@ -367,8 +367,8 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt. An unmount that waits for a running `mount` is on record first: that
-   generation then only ends, and staging or publishing it again is `UNAVAILABLE`.
+   attempt. An unmount that waits for a running `mount`, or for an answer of the host (rule 2), is
+   on record first: that generation then only ends, and a later publish at the path makes a new one.
    One that times out behind another call (`call-running`) leaves no record.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
@@ -454,13 +454,14 @@ Kubernetes starts no container until every volume of the pod is published, so:
   attributes. A missing one refuses the parent's publication. Not built: the
   driver refuses every PV attribute.
 
-P2 is blocked today on two counts: it needs RO and subtree views, which the
-daemon does not serve yet (D8), and
+**No pod can have two volumes yet.** A daemon serves one volume and has its own host API, and
+`homelabfs-csi node` takes one `--host-api`. Staging a second volume answers `NOT_FOUND`
+(`view-not-allowed`). The rules above are tested with a node service that knows several APIs (`xa5`).
+P2 also needs RO and subtree views, which the daemon does not serve yet (D8), and
 its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 
-Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)).
-Under all-origin, colocating their preferred owners is a locality choice, not a
-publication precondition (D3).
+Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)). Under
+all-origin, colocating their preferred owners is a locality choice, not a publication precondition (D3).
 
 ## RWO exclusivity and the old guest
 
@@ -519,17 +520,17 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. If the volume cannot serve again, that answer stays, and pods are restarted after a normal unmount |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers, so every CSI call is `UNAVAILABLE`, unpublish and unstage too, and nothing is unmounted. If the volume cannot serve again, pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
 | K03 repeated, interrupted or stale calls | — | [Generation rules](#generation-scoped-idempotent-publish-and-unpublish-k03) |
-| K04 NFS mount removed, or daemon stopped | Mount gone: an ordinary directory lies underneath. Daemon stopped: the mount stays and I/O waits | [Identity check](#steps-of-nodestagevolume) before each stage and publish and on the target; mismatch refuses. A bind mount keeps the NFS mount alive even if the staging path is unmounted. Matches gate G10 |
+| K04 NFS mount removed, or daemon stopped | Mount gone: an ordinary directory lies underneath. Daemon paused or hanging: the mount stays and I/O waits. Daemon gone: K01, I/O fails | [Identity check](#steps-of-nodestagevolume) before each stage and publish and on the target; mismatch refuses (`mount-gone`, `stacked-mounts`). The way back is a normal unpublish of every pod, unstage and stage. A bind mount keeps the NFS mount alive even if the staging path is unmounted. Matches gate G10 |
 | K05 several volumes, uneven readiness | — | [Multi-volume rules](#multi-volume-pods-k05-gv3-p2) |
 
-K01–K05 run only on isolated infrastructure under a reviewed plan
-([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)).
-None runs in the native three-guest matrix.
+K01–K05 run on hosts only on isolated infrastructure under a reviewed plan
+([Deployment tests](../Deployment-tests.md#deployment-and-physical-host-acceptance)), not in the native three-guest matrix.
+Off the lab, `tools/integration/csi-nfs.sh` runs all but the guest's reboot on one machine ([how](../Test-automation.md#local-nfs-runs-task-665)).
 
 ## Decisions
 
@@ -563,8 +564,10 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.
-- One daemon serves one volume, so each volume has its own API port and records.
-  D7 between two volumes does not arise; one API for a host with several does.
+- One daemon serves one volume, so each volume has its own API port and records. D7 between two
+  volumes does not arise. Open: one API for a host with several, or a driver that knows several APIs (K05).
+- **A slow umount.** `umount.nfs` first asks the server's portmapper (TCP 111, unreserved source port). The filter rules drop
+  that, so it waits 10 s before the umount itself, and a retry window holds two attempts. `umount -i` skips the helper (0.15 s). Not changed yet.
 - The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
   and a daemon that hangs is not detected.
 - A privileged process on the guest without a certificate can keep the 4

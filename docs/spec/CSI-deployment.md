@@ -31,8 +31,9 @@ modes `controller`, `node-launch` and `node`, with every check named below.
 **It stages nothing by default:** nothing in this repository installs the guest's
 [filter rules](#the-guests-filter-rules), and without exactly those each
 `NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. There is no
-image either. It has run against stand-ins only, never against a kubelet, Rocky or a real
-host.
+image either. Its `node` mode has run over the real daemon and an NFS mount on one machine
+([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`), never against a kubelet, Rocky or a real host.
+**One volume per worker:** it takes one host API, and that serves [one volume](CSI.md#multi-volume-pods-k05-gv3-p2).
 
 ## Decisions
 

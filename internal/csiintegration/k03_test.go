@@ -102,12 +102,13 @@ func TestK03InterruptedStage(t *testing.T) {
 		}
 		return nil
 	})
-	l.wantError(a.stage(), codes.Aborted, "call-running")
+	// UNAVAILABLE for a stage: after any other code kubelet would forget the device.
+	l.wantError(a.stage(), codes.Unavailable, "call-running")
 	l.wantError(a.unstage(), codes.Aborted, "call-running")
 	l.wantError(<-first, codes.DeadlineExceeded, "")
 	st, err := a.status()
 	must(t, err)
-	l.step("the export does not answer: ABORTED beside the running call, then DEADLINE_EXCEEDED")
+	l.step("the export does not answer: a second call is refused as call-running, then the first is DEADLINE_EXCEEDED")
 
 	w.stopDriver(syscall.SIGKILL)
 	w.startDriver()

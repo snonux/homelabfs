@@ -103,7 +103,7 @@ func filterRules(t *testing.T, guest, host string) string {
 // does not answer; mend takes it back.
 func (l *lab) cut(port int) (mend func()) {
 	l.t.Helper()
-	must(l.t, l.hosts.run(fmt.Sprintf("table ip cut { chain in { type filter hook input priority 0; tcp dport %d drop; } }\n", port), "/usr/sbin/nft", "-f", "-"))
+	must(l.t, l.hosts.run(fmt.Sprintf("table ip cut {\nchain in {\ntype filter hook input priority 0;\ntcp dport %d drop\n}\n}\n", port), "/usr/sbin/nft", "-f", "-"))
 	return func() {
 		l.t.Helper()
 		must(l.t, l.hosts.run("", "/usr/sbin/nft", "delete", "table", "ip", "cut"))
