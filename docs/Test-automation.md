@@ -152,40 +152,44 @@ is copied, which is most of the gain and drops nothing.
 ## Which tests run when (Paul, 2026-12-23; replaces parts of task 445)
 
 The tests took too much time and CPU: each change needed a full race run of
-everything that depends on it, and every merge started that again. From now on:
+everything that depends on it, and every merge started that again. From now on a
+change gets a quick set, and the full suite runs once per ten merges:
 
 | When | What runs |
 |---|---|
-| While writing, and in fix rounds | Plain tests of the changed packages; `-race` only on tests added or changed |
+| After every change, and before its merge | **Quick set**, at most 5 minutes: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
 | Review | The reviewer's own attacks and probes; no repeat of the author's runs |
-| Before a merge, once | `-race` on the changed packages and their direct importers; plain tests of all other importers; builds, lint, docs checks |
-| Once a night | `go test -race ./...` on `main`, with the long crash, random and simulation tests |
-| Before a lab window | The full race suite once, on exactly the commit whose program goes to the lab, plus the lab drivers' own tests |
+| After every 10 merges to `main` | **Full suite**: `go test -race ./...` with the long crash, random and simulation tests |
+| Before a lab window, and at the end of the project | The full suite on exactly the commit whose program goes to the lab, plus the lab drivers' own tests. It must pass |
 
-- **Storage-critical changes keep the full run before the merge:** `-race` on the
-  changed packages and all their importers, with the crash tests. A change is
-  storage-critical if it touches what is written to disk or when it is synced, the
-  journal, replay, recovery, trimming, or who may write to a volume (ownership,
-  fencing, takeover). In doubt it is.
-- **Merge in batches.** Finished changes are stacked and tested together, once. If the
-  stack fails, split it. A change that is only merged onto a newer `main` without
-  conflicts needs no new run of its own; the batch run covers it.
-- **The nightly run** is started by the orchestrator when `main` changed that day, not
-  on the laptop. It may cover many merges. If it fails, the cause is fixed or
-  reverted before anything else merges into the packages concerned, and before any
-  lab window that uses them. A failure is never explained as "timing" without a
-  repeat on a quiet machine.
+- **This holds for storage-critical changes too** (disk format, sync, journal, replay,
+  recovery, trimming, ownership, fencing, takeover). Paul accepts that `main` can
+  hold a fault for up to ten merges, because it carries only test data. They keep
+  their independent review. Before HomelabFS holds data anyone wants to keep, this
+  point is decided again.
+- **Counting.** Every merge that changes something other than Markdown counts. A
+  stack counts as the number of changes in it. The orchestrator records the commit,
+  result and wall time of each full run on a task and in its merge note, starts the
+  next run at the tenth merge at the latest, and not on the laptop. Merging may go on
+  while it runs, but a second full run is never overdue at the same time.
+- **When a full run fails,** collect all failures first, then fix them together. Find
+  the merge that caused each one with `git bisect start --first-parent` between the
+  last passing full run and the failing one, running only the failing test. Until it
+  is fixed or reverted, nothing else merges into the packages concerned. A failure is
+  never explained as "timing" without a repeat on a quiet machine.
 - **No test is deleted or weakened** by this rule; it changes only when a test runs.
+- **Until the quick set exists as a script on `main`,** run the plain tests of the
+  changed packages and their direct importers instead.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
-- A pre-merge or nightly run has no `-run` filter (splitting a package into parts
+- A full run has no `-run` filter (splitting a package into parts
   that together cover every test is fine), no `-short` and no early stop. Slow
   packages keep `-timeout 55m`. Record `GOMAXPROCS` and `-p` if you pin them.
-- **Record** the full commit id, the exact command, the package list, the
+- **Record** for each full run the full commit id, the exact command, the package list, the
   wall time and the result (pass, or the failing tests). Put this in the
   task annotation and in the review hand-off note. If a run did not finish,
   record that too; it does not count as the run.
-- **Run the pre-merge run again** after any later change that is not exempt. Only two
+- **Run the quick set again** after any later change that is not exempt. Only two
   kinds of change are exempt:
   - a Markdown file (`.md`) outside `testdata/` whose path no `.go` file
     refers to, through `//go:embed` or as a string. Check it with
@@ -201,7 +205,7 @@ everything that depends on it, and every merge started that again. From now on:
     `// Output:` and `// Unordered output:` comments, and the lines after
     them that `go test` compares, count as non-comment lines.
 
-  Every other change re-runs the pre-merge run, in particular a change to:
+  Every other change re-runs the quick set, in particular a change to:
   a non-comment Go line, in code or in tests (a line with code and a
   trailing comment counts as non-comment, and so does a changed string
   literal); a directive; example output; any non-Markdown file under
@@ -215,9 +219,8 @@ everything that depends on it, and every merge started that again. From now on:
   intermediate round.
 - **"Applies to its final commit"** means the run was made on that commit,
   or on an earlier commit followed only by exempt changes.
-- **Merge gate.** A change merges only with a recorded, passing pre-merge run that
-  applies to its final commit or to the batch it is merged with. The reviewer
-  checks the record. A missing or failed record blocks the merge.
+- **Merge gate.** A change merges only with a passing quick set that applies to its
+  final commit, or to the batch it is merged with, and with its review passed.
 
 To list the changed packages' importers (test imports included; the list
 includes the package itself), with `P` set to a changed package:
@@ -234,8 +237,8 @@ The `sed` turns test binaries (`<pkg>.test`) and external test packages
 name. Checked 2026-12-16 with `P=.../internal/fsservice`: 21 packages, all
 accepted by `go test`. For direct importers use `.Imports`, `.TestImports` and
 `.XTestImports` of plain `go list` instead of `.Deps`. Run it for each changed
-package, take the union and pass it to `go test -timeout 55m`, with `-race`
-where the table says so. If `go.mod` or `go.sum` changed, the recipe cannot tell which packages are affected: the
+package, take the union and pass it to `go test -timeout 55m`, as
+needed. If `go.mod` or `go.sum` changed, the recipe cannot tell which packages are affected: the
 race set is then `./...`.
 
 Defaults chosen without asking (task 445, per AGENTS.md): "importers" without
@@ -251,10 +254,8 @@ that uses it; a changed `go.mod` or `go.sum` makes the race set `./...`.
 (the storage-core steps S2 to S8 and the NFS gates) the rule above changes
 as follows:
 
-- **Before a merge** the 9p packages (`controlledruntime`, `viewcontrol`,
-  `guestbridge`, `runtimeprep`, `controlledvalidation`) run once **without**
-  `-race`, if they import a changed package.
-- **Under `-race`** they run in the nightly run.
+- The 9p packages (`controlledruntime`, `viewcontrol`, `guestbridge`, `runtimeprep`,
+  `controlledvalidation`) run only in the full suite.
 - No test is dropped. Default-path reviews (Direction item 4) keep their
   rules. Runs already in progress when this rule was written may finish.
 - **Order of the runs** (observer, 2026-12-17): first the packages near the
@@ -262,12 +263,10 @@ as follows:
   frozen 9p packages as separate commands, in parallel. `go test` holds back
   the results of every package listed after a slow one, so one slow package
   must never hide the others.
-- **Importers before every merge** (observer, 2026-12-17; main was broken for 3.5 h
-  because `daemoncli` was not run): no importer is left out of the pre-merge run,
-  tests included; most of them run without `-race`.
-- **`replication/simtest`** runs without `-race` before a merge and under `-race` in
-  the nightly run. A change to replication or simulation code itself still runs it
-  under `-race` before its merge.
+- **`go build ./...` and `go vet ./...` before every merge** cover all importers; their
+  tests run in the full suite. On 2026-12-17 `main` was broken for 3.5 h because
+  `daemoncli` was not run; Paul accepts that risk for up to ten merges.
+- **`replication/simtest`** runs in the full suite.
 
 ## No silently lost tests at merge (observer, 2026-12-17)
 
