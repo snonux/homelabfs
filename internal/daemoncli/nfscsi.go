@@ -16,8 +16,8 @@ package daemoncli
 //     unreachable claim store does not: the export answers JUKEBOX;
 //   - a host API that cannot listen is retried and logged; the export goes on;
 //   - without guest_vm nobody observes the guest's VM process, so a stage of an
-//     earlier guest boot stays and blocks (Config.Launches). With it, on another
-//     system than FreeBSD/amd64, nothing starts (task xb5).
+//     earlier guest boot stays and blocks (Config.Launches). With it nothing starts
+//     until task cc5 is done, and then only on FreeBSD/amd64 (task xb5).
 
 import (
 	"context"
@@ -71,7 +71,7 @@ type csiFile struct {
 	EtcdCert      string   `json:"etcd_cert"`
 	EtcdKey       string   `json:"etcd_key"`
 	// GuestVM is bhyve's name of the VM that is this worker. It turns the observer of
-	// the VM's process on.
+	// the VM's process on. Refused for now (errGuestVM).
 	GuestVM string `json:"guest_vm,omitempty"`
 }
 
@@ -94,6 +94,12 @@ var openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (
 	}
 	return claims, client.Close, nil
 }
+
+// guestVMAllowed lets a daemon with guest_vm start. Only tests set it, until task cc5
+// proves at each Stage that the named VM is the NFS client.
+var guestVMAllowed = false
+
+var errGuestVM = errors.New("nfs_csi: guest_vm is refused until task cc5 is done: nothing proves yet that the named VM is the NFS client, and the end of another VM would take the stage from a guest that runs; remove the key")
 
 // openLaunches makes the read-only observer of the VM's process. Tests replace it.
 var openLaunches = func(vm string) (csihost.Launches, error) { return vmproc.New(vm) }
@@ -249,6 +255,9 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	h := &csiHost{}
 	if h.file, h.cluster, err = loadCSI(c); err != nil {
 		return nil, err
+	}
+	if h.file.GuestVM != "" && !guestVMAllowed {
+		return nil, errGuestVM
 	}
 	defer func() {
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 )
 
 // port is one address that Serve accepts on. Its listener is replaced by renew; the
@@ -57,6 +58,12 @@ func (s *Server) replaced(p *port, l net.Listener) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return p.l != l
+}
+
+func (s *Server) listenerLost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.ports, func(p *port) bool { return p.l == nil })
 }
 
 // renew ends every accepted connection with a reset and replaces every listener. The

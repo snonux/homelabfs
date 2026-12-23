@@ -83,6 +83,8 @@ type Backend struct {
 	// another's. It is never readopted, whatever the claim says later. The daemon's
 	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
 	lost uint64
+	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
+	notClosed string
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
@@ -192,7 +194,7 @@ func (b *Backend) reason() csihostapi.Reason {
 		return csihostapi.ReasonBlocked
 	case h != Serving:
 		return csihostapi.ReasonRecovering
-	case failed || broken:
+	case failed || broken || b.c.Authority.ListenerLost():
 		return csihostapi.ReasonNotReady
 	case !adopted:
 		return csihostapi.ReasonUnverified
@@ -224,8 +226,16 @@ func (b *Backend) revokeAll(ctx context.Context) error {
 
 func (b *Backend) revokeWith(ctx context.Context, revoke func(context.Context) error) error {
 	b.c.Gate.set(nfsfront.ClaimRefused)
-	if err := revoke(ctx); err != nil {
-		b.c.Log.Warn("the export is not closed", "volume", b.c.Volume.String(), "error", err)
+	err := revoke(ctx)
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if text != b.notClosed && text != "" { // it is tried again every Config.Retry
+		b.c.Log.Warn("the export is not closed", "volume", b.c.Volume.String(), "listener_lost", b.c.Authority.ListenerLost(), "error", text)
+	}
+	b.notClosed = text
+	if err != nil {
 		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
 	}
 	if err := b.c.Drop(context.WithoutCancel(ctx)); err != nil {

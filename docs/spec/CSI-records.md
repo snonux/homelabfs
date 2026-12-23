@@ -150,11 +150,11 @@ looks at the bhyve process of that VM (`internal/vmproc`). It only reads, with
 `sysctl`; it never signals, starts or stops anything. Without the key an old boot's stage blocks,
 as before. On another system than FreeBSD on amd64 the key refuses the start.
 
-**Do not set `guest_vm` anywhere yet.** Nothing proves that the named VM is the NFS client
-(review 1 of xb5, N1). The name of another VM that runs is accepted, and its end then gives the
-running guest IO and loses its unwritten pages. First the daemon must prove, at each
-`Stage`: client address → MAC → bridge member → tap → the PID of the current launch. That
-is a task of its own. Measured for it on 15.1-RELEASE-p2: `ifconfig tapN` names the VM's
+**`guest_vm` is refused at the start until task `cc5` is done**, on every system. Nothing
+proves that the named VM is the NFS client. The name of another VM that runs would be
+accepted, and its end would then give the running guest IO and lose its unwritten pages.
+`cc5` must prove, at each `Stage`: client address → MAC → bridge member → tap → the PID of
+the current launch. What follows holds from then on; only tests run it now. Measured for it on 15.1-RELEASE-p2: `ifconfig tapN` names the VM's
 PID in "Opened by PID" for both of its taps; the bridge's address table gives MAC, vlan,
 member and an age of up to 1200 s, so an entry can be old.
 
@@ -170,8 +170,10 @@ root `bhyve` whose title names no VM is no answer, and `Stage` is refused
 process of another VM, for example in bhyve's monitor mode (`-M`).
 
 - **Helpers.** One VM shows three processes (measured): `bhyve: rocky`, `bhyve: system.pwd`
-  and `bhyve: system.grp`, the last two most likely its Casper helpers. They count as
-  other VMs' and run no guest, so they neither disturb the look nor keep a launch alive.
+  and `bhyve: system.grp`, the last two most likely its Casper helpers. All three have the
+  program name `bhyve`, effective and real user root and no jail; the helpers' parent is
+  init. So only the title tells them apart. They count as other VMs' and run no guest, so
+  they neither disturb the look nor keep a launch alive.
   `guest_vm` with such a name (`system.*`, `zygote`, `casper`) refuses the start.
 - **A launch from a descriptor** has the program name `4`, not `bhyve`, and is not looked
   at: alone it gives "none", which refuses; beside a `bhyve: NAME` it is not noticed. The
@@ -196,7 +198,11 @@ process of another VM, for example in bhyve's monitor mode (`-M`).
 - **Nothing of the old guest is served later.** Before a stage ends as `rebooted`, every
   accepted connection is reset, used or not, and the listener is reopened, which drops
   what waits in its queue. If the address cannot be opened again the end is not complete
-  and is tried again; until then nobody is served.
+  and is tried again; until then nobody is served. `Status` then says `not-ready`, the
+  volume's ready metric is off, and the log says it once, with `listener_lost`.
+- **A decided end is finished.** Once `rebooted` is recorded, the end is completed without
+  another look, also after a restart that lost `boots` or changed `guest_vm`. An end
+  recorded as `unmounted` still needs the look, or the guest's own `Unstage`.
 - **What an end frees.** The old stage ends as `rebooted`, so its own worker may stage
   the new boot. The old `s` stays in `Unproven` and keeps other workers out: this look is
   no [fence evidence](Takeover/09-v1-authority-and-fence.md).
@@ -218,8 +224,8 @@ process of another VM, for example in bhyve's monitor mode (`-M`).
   process it is served by its old mount until the next look, about 1 s, and then gets IO;
   if another boot staged meanwhile, its old pages can land there.
 - **Equal host UUIDs.** Records copied to a host with the same UUID look like a reboot of
-  this one, and free the stage of a guest that runs on the first. Known shared defaults
-  are refused, but the list is not complete: compare the hosts' UUIDs before the first use.
+  this one, and free the stage of a guest that runs on the first. The defaults that
+  FreeBSD's `/etc/rc.d/hostid` lists are refused, but no list is complete: compare the hosts' UUIDs before the first use.
 - **Releases.** The supported release is FreeBSD 15.1-RELEASE on amd64. The daemon checks the size and
   layout of the process table, not the release. The FreeBSD calls have only been compiled
   and vetted, never run. Before the first use on a host or release, run

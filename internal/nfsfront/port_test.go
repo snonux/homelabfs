@@ -99,6 +99,9 @@ func TestRevokeAllWithoutItsAddress(t *testing.T) {
 		if err := auth.RevokeAll(t.Context()); err == nil {
 			t.Fatal("reopened a taken address")
 		}
+		if !auth.ListenerLost() {
+			t.Fatal("the lost listener is not reported")
+		}
 		if c, err := net.Dial("tcp", ln.Addr().String()); err == nil {
 			_ = c.Close()
 			t.Fatal("the old listener is open")
@@ -107,7 +110,7 @@ func TestRevokeAllWithoutItsAddress(t *testing.T) {
 	s.mu.Lock()
 	p.addr = good
 	s.mu.Unlock()
-	if err := errors.Join(auth.RevokeAll(t.Context()), blocker.Close()); err != nil {
+	if err := errors.Join(auth.RevokeAll(t.Context()), blocker.Close()); err != nil || auth.ListenerLost() {
 		t.Fatal(err)
 	}
 	dial(t, ln.Addr().String())
@@ -136,6 +139,57 @@ func TestServeAfterRevokeAll(t *testing.T) {
 	dial(t, ln.Addr().String())
 	if err := errors.Join(s.Close(), <-done); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRevokeAllUnderLoad: clients connect without a pause while the listener is
+// replaced again and again. No reopen fails, no slot leaks, and the address answers.
+func TestRevokeAllUnderLoad(t *testing.T) {
+	auth, ln := portServer(t)
+	s := auth.servers[0]
+	registered(t, s)
+	address := ln.Addr().String()
+	stop := make(chan struct{})
+	var clients sync.WaitGroup
+	for range 6 {
+		clients.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				c, err := net.DialTimeout("tcp", address, time.Second)
+				if err != nil {
+					continue
+				}
+				_, _ = c.Write([]byte{0x80, 0, 0, 40, 1})
+				time.Sleep(time.Millisecond)
+				_ = c.Close()
+			}
+		})
+	}
+	for i := range 300 {
+		if err := auth.RevokeAll(t.Context()); err != nil {
+			t.Error(i, err)
+		}
+	}
+	close(stop)
+	clients.Wait()
+	if err := auth.RevokeAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, address)
+	_ = c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	var timeout net.Error
+	if _, err := c.Read(make([]byte, 1)); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Error("the new connection ended:", err)
+	}
+	s.mu.Lock()
+	open := len(s.conns)
+	s.mu.Unlock()
+	if len(s.slots) != open || open > 1 {
+		t.Error("slots", len(s.slots), "connections", open)
 	}
 }
 

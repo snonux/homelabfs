@@ -3,6 +3,8 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +17,8 @@ import (
 	"git.buetow.org/homelabfs/internal/csihost"
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/vmproc"
 )
 
@@ -64,6 +68,7 @@ func (r *csiRig) stageBoot(boot csirecord.ID) *csihostapi.Error {
 // knows the old boot's process, waits while it cannot look at it, ends the old stage
 // once it is gone, and stages the new boot. Without guest_vm the old stage blocks.
 func TestCSIGuestReboot(t *testing.T) {
+	allowGuestVM(t)
 	// other claims to be a boot while the first process runs, so it ends with it.
 	other, boot2 := csirecord.ID(uuidN(44)), csirecord.ID(uuidN(43))
 	for _, observed := range []bool{true, false} {
@@ -130,9 +135,104 @@ func TestCSIGuestReboot(t *testing.T) {
 	}
 }
 
-// TestCSIGuestVMRefusesToStart: the key needs a system with an observer and a name
-// that bhyve can have, and nfs-serve then answers nothing at all.
+// takenPort is a listener whose port another process takes in the moment of its close.
+type takenPort struct {
+	net.Listener
+	accepting chan struct{} // gets one value for each Accept
+	thief     chan net.Listener
+}
+
+func (l takenPort) Accept() (net.Conn, error) {
+	l.accepting <- struct{}{}
+	return l.Listener.Accept()
+}
+
+func (l takenPort) Close() error {
+	err := l.Listener.Close()
+	other, lerr := net.Listen("tcp", l.Addr().String())
+	if lerr == nil {
+		l.thief <- other
+	}
+	return errors.Join(err, lerr)
+}
+
+// TestNFSLifetimeLostListener: the ready metric does not call a front end serving that
+// nobody can connect to, although Serve runs and the authority serves.
+func TestNFSLifetimeLostListener(t *testing.T) {
+	l := &nfsLifetime{local: &localService{}, auth: nfsfront.NewAuthority()}
+	volume := fsapi.UUID(uuidN(1))
+	server, err := nfsfront.New(nfsfront.Config{Enabled: true, Service: struct{ fsapi.Filesystem }{}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: fsapi.UUID(uuidN(2))},
+		IOBytes: 1 << 16, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, AllowUnreservedPorts: true, Authority: l.auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := takenPort{inner, make(chan struct{}, 8), make(chan net.Listener, 1)}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(port) }()
+	<-port.accepting
+	l.listening.Store(true)
+	if err := l.auth.RevokeAll(t.Context()); err == nil {
+		t.Fatal("reopened a taken port")
+	}
+	if err := l.auth.Grant(1); err != nil {
+		t.Fatal(err)
+	}
+	if l.serving() {
+		t.Error("serving without a listener")
+	}
+	if err := errors.Join((<-port.thief).Close(), l.auth.RevokeAll(t.Context()), l.auth.Grant(2)); err != nil {
+		t.Fatal(err)
+	}
+	if !l.serving() {
+		t.Error("not serving after the port came back")
+	}
+	if err := errors.Join(server.Close(), <-done); err != nil {
+		t.Error(err)
+	}
+}
+
+// allowGuestVM turns guest_vm on, which the daemon refuses until task cc5 is done.
+func allowGuestVM(t *testing.T) {
+	old := guestVMAllowed
+	t.Cleanup(func() { guestVMAllowed = old })
+	guestVMAllowed = true
+}
+
+// TestCSIGuestVMRefusedUntilCC5: on every system, also with a good name, before the
+// observer is made and before anything is locked, served or written. The message says why.
+func TestCSIGuestVMRefusedUntilCC5(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	old := openLaunches
+	t.Cleanup(func() { openLaunches = old })
+	openLaunches = func(string) (csihost.Launches, error) {
+		t.Error("the observer was made")
+		return nil, errors.New("no")
+	}
+	r.file.GuestVM = "rocky"
+	r.save()
+	_, err := runCLI(t, "nfs-serve", "--config", r.config, "--disposable-validation")
+	if err == nil {
+		t.Fatal("started")
+	}
+	for _, text := range []string{"guest_vm", "cc5", "NFS client", "remove the key"} {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("%q is not in %q", text, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(r.file.Dir, "stop")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("stop file:", err)
+	}
+}
+
+// TestCSIGuestVMRefusesToStart: once allowed, the key needs a system with an observer
+// and a name that bhyve can have, and nfs-serve then answers nothing at all.
 func TestCSIGuestVMRefusesToStart(t *testing.T) {
+	allowGuestVM(t)
 	r := newCSIRig(t)
 	r.init()
 	for _, vm := range []string{"rocky", "two words"} {

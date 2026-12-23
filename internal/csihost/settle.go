@@ -78,18 +78,26 @@ func (b *Backend) enterBoot(ctx context.Context, boot csirecord.ID) error {
 // reports that it has, whether or not the end is complete yet.
 func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	stage, ok := b.current()
-	if !ok || b.c.Launches == nil {
+	if !ok {
 		return false, nil
 	}
-	launch, known := b.launchOf(stage.Boot)
-	if !known {
-		return false, nil
-	}
-	if over, err = b.c.Launches.Ended(ctx, launch); err != nil {
-		return false, errors.Join(errLaunch, err)
-	}
-	if !over {
-		return false, nil
+	// An end that is recorded as "rebooted" is finished without another look: the host
+	// saw the process end before that was written, and the boot can be unknown by now.
+	// For "unmounted" only the look tells that the guest is gone.
+	if stage.End != csirecord.Rebooted {
+		if b.c.Launches == nil {
+			return false, nil
+		}
+		launch, known := b.launchOf(stage.Boot)
+		if !known {
+			return false, nil
+		}
+		if over, err = b.c.Launches.Ended(ctx, launch); err != nil {
+			return false, errors.Join(errLaunch, err)
+		}
+		if !over {
+			return false, nil
+		}
 	}
 	installed, _, _, _ := b.view()
 	ref := csirecord.StageRef{Volume: stage.Volume, View: stage.View, Boot: stage.Boot, Stage: stage.Generation}
@@ -118,6 +126,10 @@ func (b *Backend) warnUnproven(ctx context.Context) {
 func (b *Backend) settle(ctx context.Context) error {
 	if _, adopted, _, _ := b.view(); adopted {
 		_, err := b.endBoot(ctx)
+		// The dead guest's own late Unstage can end the stage before its listener is back.
+		if _, staged := b.current(); err == nil && !staged && b.c.Authority.ListenerLost() {
+			return b.revokeAll(ctx)
+		}
 		return err
 	}
 	if err := b.readopt(ctx); err != nil {

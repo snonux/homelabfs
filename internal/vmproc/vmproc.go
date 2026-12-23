@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -114,24 +115,34 @@ func parseLaunch(s string) (l launch, err error) {
 
 var validUUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
-// sharedUUIDs are defaults that boards of several makers report. With one of them the
-// records of another host cannot be told from this host's own before its reboot. The
-// list is not complete, so the hosts' UUIDs must be compared before the first use.
+// sharedUUIDs are defaults that boards of several makers report, as FreeBSD's own
+// /etc/rc.d/hostid lists them (15.1-RELEASE-p2). With one of them the records of another
+// host cannot be told from this host's own before its reboot. No list is complete, so
+// the hosts' UUIDs must be compared before the first use.
 var sharedUUIDs = map[string]bool{
-	"00000000-0000-0000-0000-000000000000": true,
 	"00020003-0004-0005-0006-000700080009": true,
 	"03000200-0400-0500-0006-000700080009": true,
 	"07090201-0103-0301-0807-060504030201": true,
 	"11111111-1111-1111-1111-111111111111": true,
 	"11111111-2222-3333-4444-555555555555": true,
+	"12345678-1234-5678-90ab-cddeefaabbcc": true,
 	"4c4c4544-0000-2010-8020-80c04f202020": true,
 	"58585858-5858-5858-5858-585858585858": true,
+	"890e2d14-cacd-45d1-ae66-bc80e8bfeb0f": true,
+	"8e275844-178f-44a8-aceb-a7d7e5178c63": true,
+	"dc698397-fa54-4cf2-82c8-b1b5307a6a7f": true,
 	"fefefefe-fefe-fefe-fefe-fefefefefefe": true,
-	"ffffffff-ffff-ffff-ffff-ffffffffffff": true,
+}
+
+// sharedUUID also refuses the list's pattern *-ffff-ffff-ffff-ffffffffffff, and every
+// UUID that is one byte repeated.
+func sharedUUID(uuid string) bool {
+	digits := strings.ReplaceAll(uuid, "-", "")
+	return sharedUUIDs[uuid] || strings.HasSuffix(uuid, "-ffff-ffff-ffff-ffffffffffff") || digits == strings.Repeat(digits[:2], len(digits)/2)
 }
 
 func (h host) check() error {
-	if !validUUID.MatchString(h.uuid) || sharedUUIDs[h.uuid] || h.boot == ([16]byte{}) {
+	if !validUUID.MatchString(h.uuid) || sharedUUID(h.uuid) || h.boot == ([16]byte{}) {
 		return fmt.Errorf("%w: the host's UUID %q or boot ID %x", ErrUnclear, h.uuid, h.boot)
 	}
 	return nil
