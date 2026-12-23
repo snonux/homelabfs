@@ -224,13 +224,17 @@ what it makes weaker:
   earlier, at the pin tier: every serving generation journals a pin and a
   release for each file it reads. The NFS front end then answers a LOOKUP
   without a journaled reference, so a client can still look up what it
-  removes.
+  removes. The front end does the same when the `NO_SPACE` comes from a full
+  request queue, `Limits.Lookups` or `Limits.Pins`; such a handle answers
+  `STALE` once its object has no name.
 - **An object with too many released pins stays an orphan.** A reclaim cites
   every released pin of its object in one frame, which holds at most 4096
   citations and must fit a segment. Beyond that the unlink, rmdir or rename
   still succeeds and owes nothing; the object keeps its space and counts as
   an orphan in the service status. With Trim on a later start reclaims it,
   once a trim has dropped enough of the citations; with Trim off it stays.
+  **A volume with such an orphan does not start with a binary from before task
+  2c5:** its start sweep tries the reclaim, fails and refuses the open.
 - **Not counted as owed:** active pins of an earlier serving generation (after
   a crash). Only a fenced reclaim ends them, and the local policy never
   fences.

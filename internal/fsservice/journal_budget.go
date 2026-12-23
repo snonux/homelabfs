@@ -42,6 +42,11 @@ import (
 //
 // The refused command gets NoSpace before anything is journaled; the
 // volume keeps serving and always reopens.
+//
+// Three parts are extra caution: they only make admission stricter, and no
+// test tells them from their absence (review 2c5-1 N2). They are the rotation
+// margin in within, the segment steps of segmentsFor (3, 2 and 1 where 2 and
+// 1 were), and owed.largest in admitJournal's count of rotations.
 
 type journalTier uint8
 

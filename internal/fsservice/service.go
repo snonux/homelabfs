@@ -452,7 +452,9 @@ func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UU
 // unused forgets operation and pin IDs of a refused effect: while the
 // service still serves, a refusal came before the first append, so nothing
 // names them. Kept, the refusals of a full volume would use up the ID
-// allowance (newUUID) and with it every later remove (task 2c5).
+// allowance (newUUID) and with it every later remove (task 2c5). The check
+// of the state is extra caution, which no test holds: a blocked service
+// journals nothing more, so its IDs no longer matter.
 func (s *Service) unused(ids ...fsapi.UUID) {
 	if s.State() != Serving {
 		return

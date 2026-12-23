@@ -243,6 +243,11 @@ func (s *Server) getattr(ctx context.Context, c *call, e *encoder) bool {
 // before it removes it, so a full volume must still answer. The handle then
 // behaves as one kept across a restart: it needs no reference, and answers
 // STALE once the object has no name.
+//
+// NoSpace also comes from a full request queue, Limits.Lookups and
+// Limits.Pins, so the second lookup also runs on volumes that are not full.
+// That is harmless for the same reason: only the handle's life ends with the
+// name instead of with the last use.
 func (s *Server) lookupName(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string) (res fsapi.Result, referenced bool, err error) {
 	cmd := fsapi.Command{Operation: fsapi.Lookup, Parent: dir, Name: name}
 	res, err = s.do(ctx, cred, cmd)
