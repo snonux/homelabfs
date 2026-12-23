@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/reuseptr"
+	"golang.org/x/sys/unix"
 )
 
 // Task rc5: the trim key through the daemon's own open (trim.go).
@@ -32,9 +33,16 @@ func trimVolume(t *testing.T) Config {
 	return c
 }
 
+// openTrimVolume waits a moment for the volume's lock. The parallel tests start
+// children, and one that was forked while this volume was open holds a copy of the
+// closed lock until its exec is done.
 func openTrimVolume(t *testing.T, c Config) *localService {
 	t.Helper()
 	l, err := openLocal(t.Context(), c)
+	for end := time.Now().Add(5 * time.Second); errors.Is(err, unix.EWOULDBLOCK) && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+		l, err = openLocal(t.Context(), c)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
