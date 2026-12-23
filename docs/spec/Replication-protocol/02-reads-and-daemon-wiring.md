@@ -430,7 +430,9 @@ operations cannot finish in a daemon today.
 
 - *A without B.* Without `all_origin_readiness` A is not READY while it has no
   session with B, also in the tick after an idle timeout. It then closes C's
-  session on C's REQUEST, and C stays gated with that operation in doubt. With
+  session on C's REQUEST, and C stays gated with that operation in doubt. This is
+  easy to hit: after a quiet time both sessions expire almost together, and a write
+  from C as soon as C is READY again can come before B's session is back. With
   the key A does not depend on B (`dependenciesLocked`); not tested here.
 - *An operation in doubt* blocks its caller without a bound, and its origin until
   an install. In a daemon only a restart under a new authority is an install.

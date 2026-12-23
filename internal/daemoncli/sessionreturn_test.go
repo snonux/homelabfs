@@ -32,14 +32,27 @@ func (e *evidenceCluster) next(m, peer int, old fsapi.UUID) {
 	})
 }
 
-// fresh waits until B and C each have another READY session with A than now,
-// which, without traffic, has its whole time before it.
+// fresh waits until B and C each have another READY session with A than now, and
+// both have about half of shortIdle's timeout or more before them. One of them
+// alone is not enough: A refuses C's REQUEST while B has no session, and C then
+// stays gated ("Still open" in the document).
 func (e *evidenceCluster) fresh() {
 	e.t.Helper()
-	b, c := e.sessionOf(1, 0), e.sessionOf(2, 0)
-	e.next(1, 0, b)
-	e.next(2, 0, c)
-	e.await("three daemons READY", e.allReady)
+	var last [2]fsapi.UUID
+	var since [2]time.Time // zero for the session of now
+	for i := range last {
+		last[i] = e.sessionOf(i+1, 0)
+	}
+	e.await("fresh sessions of B and C", func() bool {
+		young := true
+		for i := range last {
+			if id := e.sessionOf(i+1, 0); id != last[i] {
+				last[i], since[i] = id, time.Now()
+			}
+			young = young && last[i].Valid() && time.Since(since[i]) < 1100*time.Millisecond
+		}
+		return young && e.allReady()
+	})
 }
 
 // cut ends daemon m's connections with peer; both nodes stay as they are.
@@ -75,10 +88,8 @@ func TestSessionReturn(t *testing.T) {
 			}
 			e := newEvidenceCluster(t, 0, edits...)
 			for m := 1; m <= 2; m++ {
-				session := e.sessionOf(m, 0)
-				if idle { // a new one has its whole time before it
-					e.next(m, 0, session)
-					session = e.sessionOf(m, 0)
+				if idle {
+					e.fresh()
 				}
 				for round, name := range []string{"first", "second", "third"} {
 					name += e.configs[m].NodeID
@@ -90,13 +101,14 @@ func TestSessionReturn(t *testing.T) {
 						t.Fatalf("a name was made twice: %v", err)
 					}
 					e.patience = 20 * time.Second
-					if !idle {
-						e.cut(m, 0)
+					if idle {
+						e.fresh()
+						continue
 					}
-					lost := time.Now()
+					session, lost := e.sessionOf(m, 0), time.Now()
+					e.cut(m, 0)
 					e.next(m, 0, session)
 					t.Logf("daemon %d: the next session after %v", m, time.Since(lost).Round(time.Millisecond))
-					session = e.sessionOf(m, 0)
 				}
 			}
 		})
