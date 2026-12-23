@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math/rand/v2"
@@ -48,6 +49,9 @@ type zfsFull struct {
 	files     map[string]*zfsState
 	life      int // counts power losses; files opened before one are dead
 	truncates int
+	maximum   uint64        // of the segments, if not bigOptions'
+	hang      chan struct{} // if set, a truncate waits for it: a suspended pool
+	lines     []string      // what the writers logged
 }
 
 type zfsState struct {
@@ -83,6 +87,33 @@ func (z *zfsFull) Open(ctx context.Context, name string, flags int, mode fs.File
 		z.files[name] = &zfsState{}
 	}
 	return &zfsFile{f, z, z.files[name], z.life}, nil
+}
+
+// Rename and Unlink are durable at once, unlike on ZFS, where the log orders
+// them; the cases here need only that a file keeps its records and that a new
+// file of the same name does not get them.
+func (z *zfsFull) Rename(ctx context.Context, from, to string) error {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if err := z.Simulator.Rename(ctx, from, to); err != nil {
+		return err
+	}
+	z.files[to] = z.files[from]
+	delete(z.files, from)
+	return nil
+}
+
+func (z *zfsFull) Unlink(ctx context.Context, name string) error {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	delete(z.files, name)
+	return z.Simulator.Unlink(ctx, name)
+}
+
+func (z *zfsFull) logf(format string, args ...any) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.lines = append(z.lines, fmt.Sprintf(format, args...))
 }
 
 // contents is what a process reads of name.
@@ -151,6 +182,9 @@ func (f *zfsFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error)
 }
 
 func (f *zfsFile) Truncate(ctx context.Context, size int64) error {
+	if f.z.hang != nil {
+		<-f.z.hang
+	}
 	leave, err := f.enter()
 	if err != nil {
 		return err
@@ -250,12 +284,22 @@ func bigOptions(s Stream, from byte) Options {
 	return o
 }
 
+// options are bigOptions with what the case set in z.
+func (z *zfsFull) options(s Stream, from byte) Options {
+	o := bigOptions(s, from)
+	o.Logf = z.logf
+	if z.maximum != 0 {
+		o.MaximumBytes = z.maximum
+	}
+	return o
+}
+
 // fullWriter appends one record, then fails a frame of 512 KiB with room for
 // that many records. onDisk writes a transaction group between that write and
 // its undo, so that the disk holds the half frame.
 func fullWriter(t *testing.T, z *zfsFull, s Stream, room int, onDisk bool) (w *Writer, before []Entry, err error) {
 	t.Helper()
-	o := bigOptions(s, 10)
+	o := z.options(s, 10)
 	o.Failpoint = func(stage string) error {
 		if stage == "before-undo" && onDisk {
 			z.mu.Lock()

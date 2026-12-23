@@ -18,6 +18,11 @@ import (
 // frame to a non-empty stream. The directory hierarchy must already be durable. Append
 // accepts newly authored records only; replica import must preserve creator
 // bytes and structural frames through a separate protocol, not this allocator.
+//
+// Precondition: every earlier writer of the stream has been closed. Nothing
+// here checks it. The product keeps it with the flock on the volume and one
+// service per open volume. A failed writer that is still open goes on cutting
+// its half frame off; it stops when it sees that the file has changed.
 func NewWriter(ctx context.Context, backend Backend, stream Stream, options Options) (*Writer, error) {
 	if options.Structural == nil || options.NewSegment == nil || options.MaximumBytes == 0 || options.MaximumBytes > 268435456 {
 		return nil, fmt.Errorf("invalid writer options")
@@ -104,6 +109,9 @@ func (w *Writer) Append(ctx context.Context, r record.Record) (Receipt, error) {
 	switch r.Payload.(type) {
 	case record.SegmentOpen, record.SegmentSeal:
 		return Receipt{}, fmt.Errorf("structural frames are writer-owned")
+	}
+	if err := w.settle(ctx); err != nil {
+		return Receipt{}, err
 	}
 	if w.current.Seal != nil {
 		if err := w.create(ctx); err != nil {
@@ -206,6 +214,9 @@ func (w *Writer) Seal(ctx context.Context) error {
 	if w.current.Seal != nil {
 		return nil
 	}
+	if err := w.settle(ctx); err != nil {
+		return err
+	}
 	if err := w.seal(ctx); err != nil {
 		return w.fail(err)
 	}
@@ -213,18 +224,19 @@ func (w *Writer) Seal(ctx context.Context) error {
 }
 
 // Close releases the descriptor and fails pending unsynced receipts. It adds no
-// barrier, but ends the undo of a failed write (undo.go). After any uncertain
-// failure, recover through a fresh writer.
+// barrier, but ends the undo of a failed write (undo.go), for which it waits at
+// most undoStop and without w.mu; ErrUndoRunning says that it gave up. After
+// any uncertain failure, recover through a fresh writer.
 func (w *Writer) Close() error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return nil
-	}
+	first, redo := !w.closed, w.redo
 	w.closed = true
 	w.finish(ErrClosed)
-	w.redo.end()
-	if w.file != nil {
+	w.mu.Unlock()
+	if !redo.end() {
+		return ErrUndoRunning
+	}
+	if first && w.file != nil {
 		return w.file.Close()
 	}
 	return nil

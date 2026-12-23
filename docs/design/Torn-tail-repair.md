@@ -7,7 +7,7 @@
 > reviewing it. **Sections:** Problem; Decision; Conditions; No acknowledged
 > write is lost; A lying or failed fsync; Order of steps; What still refuses;
 > Where it is started; Replicated profiles; Test plan; Implementation order;
-> Probes; Not verified. This summary is not normative; the text below decides.
+> Probes; Not verified; Still open. This summary is not normative; the text below decides.
 
 The code was read at main plus three unmerged branches: `candidate-vb5`,
 `0c5-guard-on-blocked-close`, `2c5-remove-when-full`. Functions and tests
@@ -397,3 +397,16 @@ check, to see what today's start does with the result.
 - **gc5** was not readable yet; its behaviour here is its task's contract.
 - Lemmas 1 to 5 were argued from the code; the probes sample them. Messages
   without a probe number were read in the code, not triggered.
+
+## Still open
+
+**A marker that lets a start cut (proposal from gc5, not decided, not built).**
+On a full ZFS dataset an unlink still works and is logged (by reading the source,
+to be measured). So the writer keeps an empty marker file per open segment,
+outside the scanned directory. When a frame write fails it unlinks the marker and
+syncs that directory, which logs none of the half frame's writes, and then cuts.
+Marker gone plus a torn tail at B then proves that the tail is unacknowledged
+(Lemmas 1, 2), and a start may cut it; with the marker there it refuses as today.
+The marker covers only a tail: bytes of a half frame behind an acknowledged one
+stay corruption. So nothing is appended, and no new marker made, before a
+truncate has succeeded (gc5: `Writer.Ready`). Decision 1 would have to change.

@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"context"
+	"errors"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -44,6 +45,10 @@ import (
 //
 // The refused command gets NoSpace before anything is journaled; the
 // volume keeps serving and always reopens.
+//
+// The same answer comes while the writer is not ready (segment.Writer.Ready): a
+// start on a dataset that is still full serves reads, and takes writes once
+// there is room.
 //
 // Three parts are extra caution: they only make admission stricter, and no
 // test tells them from their absence (review 2c5-1 N2). They are the rotation
@@ -126,6 +131,9 @@ func (c *journalCost) add(count, size int64) {
 // the frames the command makes the service owe; they are charged with it.
 // sealed: the segment will be closed before the batch (history_pace.go).
 func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.UUID, payloads, later []any, sealed bool) error {
+	if errors.Is(s.writer.Ready(ctx), segment.ErrNotReady) {
+		return fsapi.NoSpace
+	}
 	var cost, owed journalCost
 	for _, p := range payloads {
 		n, err := s.encodedSize(id, p)

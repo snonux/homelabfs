@@ -112,6 +112,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
 	options.Recovery = s.recovery()
+	options.Logf = s.logf
 	s.writer, err = segment.NewWriter(ctx, c.Source, c.Stream, options)
 	if err != nil {
 		return nil, err

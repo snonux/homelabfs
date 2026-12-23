@@ -323,7 +323,8 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   All 24 reopen. A kill before the truncate leaves half a frame and every
   start refuses it, as before (`TestKilledBeforeUndoRefuses`).
   `TestFullPoolPowerLoss` cuts the power after a failed write on a full ZFS
-  dataset, whose truncate is lost until one has succeeded.
+  dataset, whose truncate is lost until one has succeeded;
+  `TestStartOnFullPool` starts again while it is still full.
   `TestStopSeedsBlocked` also cuts a frame at a random byte. The failed
   command must then be there exactly if its own COMMIT was complete before the
   cut (task rc5): a create journals its handle's pin, and an unlink its

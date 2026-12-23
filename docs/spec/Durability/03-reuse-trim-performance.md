@@ -411,24 +411,36 @@ space count, and a truncate succeeds.
   there, it is done. If the truncate returned an error, it repeats it every
   second in the background, for at most 15 s, and syncs after one succeeded.
   It does not sync before: that would log the half frame's writes without the
-  cut. Nobody waits: the command has its error at once, the blocked service
-  refuses the next ones at once, and a stop makes one last try.
+  cut. Nobody waits: the command has its error at once, and the blocked service
+  refuses the next ones at once. It logs when the cut is put off, durable or
+  given up.
+- **A stop** makes one last try and waits at most 5 s for it. A truncate on a
+  suspended pool cannot be interrupted: the writer then reports
+  `ErrUndoRunning` and leaves the descriptor to that call. The stop still waits
+  in the store's last commit, as before gc5. The process cannot exit before
+  the pool answers, so the volume's lock stays held until then.
 - **The next start** truncates the open segment to the size it has, which cuts
   nothing. Its J0 may just have logged the writes of a half frame; the
   truncate puts the size behind them. Without it a power loss could leave
-  parts of that frame behind a new, acknowledged one.
+  parts of that frame behind a new, acknowledged one: corruption, which no
+  repair may cut. If the dataset is still full, this truncate fails. The start
+  serves reads all the same, and every command that needs a frame gets
+  `ENOSPC` until the repeated truncate has succeeded. This holds for a record,
+  a seal and a rotation; a new segment is a new file and owes nothing.
 - **What is left.** A power loss before that transaction group is written can
-  bring the half frame back, and then every start refuses. No acknowledged
-  write is lost. The same holds for a start within those seconds on a dataset
-  that is still full.
+  bring the half frame back as a torn tail, and then every start refuses. No
+  acknowledged write is lost. It takes the transaction group before the cut's,
+  or something that put the frame's writes into the intent log meanwhile: J0 of
+  a start, and by reading the ZFS source, not measured yet, `sync(8)`, an fsync
+  of the file by another process, and `sync=always` on the dataset.
 - **Other truncates and failed writes** need no change. A payload truncate or
   write that fails (`storage`) blocks the service before the command is in the
   index record. The next start repeats it from the journal, and refuses while
   there is no room. It must not take the cut for done: only a truncate that
   succeeded is durable with the payload's sync. The same holds for the empty
   payload of a new object.
-- **Tests.** `undo_full_test.go` in `segment` (a model of the above),
-  `TestFullPoolPowerLoss`, and `TestZFSFull` on a real dataset; its comment says
+- **Tests.** `undo_full_test.go` and `undo_owed_test.go` in `segment` (a model of
+  the above), `TestFullPoolPowerLoss`, `TestStartOnFullPool`, and `TestZFSFull` on a real dataset; its comment says
   how to run it, also with a power loss.
 
 ## Performance consequence and validation

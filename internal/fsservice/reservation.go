@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -120,6 +122,10 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 	// The files on disk count, not the creates of the volume's life (task
 	// vb5): a start reads at most one more than this.
 	if len(s.reserved) >= s.config.Limits.Reservations {
+		return fsapi.ObjectID{}, fsapi.NoSpace
+	}
+	// Before the reservation's file: on a full disk that fails and blocks.
+	if errors.Is(s.writer.Ready(ctx), segment.ErrNotReady) {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}
 	for range 128 {

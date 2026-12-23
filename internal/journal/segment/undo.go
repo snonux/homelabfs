@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -18,6 +19,21 @@ const (
 	undoEvery = time.Second
 	undoLimit = 15 * time.Second
 )
+
+// undoStop is how long Close waits for the last try. A truncate and a sync
+// take that long only on a pool that is suspended or nearly so.
+const undoStop = 5 * time.Second
+
+// ErrUndoRunning is Close's error when the undo's last try did not return.
+var ErrUndoRunning = errors.New("the undo of a failed write has not returned")
+
+// ErrNotReady is the refusal of a frame while the start's truncate is owed
+// (Ready): nothing was written and the writer is not failed.
+var ErrNotReady = errors.New("the open segment's size is not in the log yet")
+
+// errOvertaken ends an undo whose file has changed since: only a second writer
+// can do that, and its frames are not this one's to cut.
+var errOvertaken = errors.New("another writer changed the file")
 
 // undo takes back a frame write that failed or came up short (task gc5):
 // it cuts the open file to where that write began, so that a full pool leaves
@@ -46,8 +62,9 @@ const (
 //
 // What is left: until the cut's transaction group is written (about 5 s), a
 // power loss can bring the half frame back, if the group before it holds the
-// frame or something synced the file meanwhile (J0 of a start does). If every
-// cut fails, the torn tail stays. The next start refuses both, as before gc5.
+// frame or something synced the file meanwhile: J0 of a start, sync(8) or an
+// fsync by another process, or every write under sync=always. If every cut
+// fails, the torn tail stays. The next start refuses both, as before gc5.
 func (w *Writer) undo(ctx context.Context, cause error) error {
 	// A canceled context may be the cause; it must not stop the undo.
 	ctx = context.WithoutCancel(ctx)
@@ -60,7 +77,7 @@ func (w *Writer) undo(ctx context.Context, cause error) error {
 	cut := w.cut(ctx)
 	if cut != nil {
 		if long, err := w.tooLong(ctx); long || err != nil {
-			w.redoLater(ctx)
+			w.redoLater(ctx, cut)
 			return failed(errors.Join(cut, err))
 		}
 	}
@@ -68,7 +85,7 @@ func (w *Writer) undo(ctx context.Context, cause error) error {
 		return failed(err)
 	}
 	if cut != nil {
-		w.redoLater(ctx)
+		w.redoLater(ctx, cut)
 		return cause
 	}
 	if err := w.file.Sync(ctx); err != nil {
@@ -97,27 +114,45 @@ func (w *Writer) tooLong(ctx context.Context) (bool, error) {
 }
 
 // redoing is the undo's repetition in the background.
-type redoing struct{ stop, done chan struct{} }
+type redoing struct {
+	stop, gone, done chan struct{}
+	once, leave      sync.Once
+
+	fs   Backend
+	file vfs.File
+	path string
+	size int64 // to cut to
+	seen int64 // the file's size when the repetition began, -1 if unknown
+	fail func(string) error
+	logf func(string, ...any)
+}
 
 // redoLater repeats the cut without w.mu: the caller has its error, and
-// Usage, End, reads and a stop must not wait for a transaction group. The
-// failed writer touches the file no more, and Close ends the repetition before
-// it returns, so it can never cut what a later writer appended.
-func (w *Writer) redoLater(ctx context.Context) {
-	w.redo = &redoing{stop: make(chan struct{}), done: make(chan struct{})}
-	go w.redo.run(ctx, w.file, w.state.offset, w.opts.Failpoint)
+// Usage, End and a stop must not wait for a transaction group. The failed
+// writer touches the file no more, and Close ends the repetition.
+func (w *Writer) redoLater(ctx context.Context, cause error) {
+	r := &redoing{stop: make(chan struct{}), gone: make(chan struct{}), done: make(chan struct{}),
+		fs: w.fs, file: w.file, path: w.path, size: w.state.offset, seen: -1, fail: w.opts.Failpoint, logf: w.logf}
+	if info, err := w.fs.Stat(ctx, w.path); err == nil {
+		r.seen = info.Size
+	}
+	w.redo = r
+	w.logf("undo of a failed write in %s: the cut to %d bytes is put off: %v; until it is durable a power loss can bring back half a frame, and every start would refuse it", w.path, r.size, cause)
+	go r.run(ctx)
 }
 
 // run truncates until it succeeds and then syncs. The truncate that succeeds
 // logs the size, so the sync makes the cut durable at once; that is sooner
 // than the transaction group if space was freed or the quota raised. A stop
 // gets one last try.
-func (r *redoing) run(ctx context.Context, f vfs.File, size int64, fail func(string) error) {
+func (r *redoing) run(ctx context.Context) {
 	defer close(r.done)
+	began := time.Now()
 	tick := time.NewTicker(undoEvery)
 	defer tick.Stop()
 	limit := time.NewTimer(undoLimit)
 	defer limit.Stop()
+	var err error
 	for last := false; !last; {
 		select {
 		case <-tick.C:
@@ -126,32 +161,131 @@ func (r *redoing) run(ctx context.Context, f vfs.File, size int64, fail func(str
 		case <-r.stop:
 			last = true
 		}
-		if f.Truncate(ctx, size) == nil {
-			if f.Sync(ctx) == nil {
-				_ = hit(fail, "undo-synced")
-			}
+		var again bool
+		if again, err = r.try(ctx); err == nil {
+			r.logf("undo of a failed write in %s: the cut to %d bytes is durable after %v", r.path, r.size, time.Since(began).Round(time.Millisecond))
+			_ = hit(r.fail, "undo-synced")
 			return
 		}
+		last = last || !again
 	}
+	r.logf("undo of a failed write in %s: given up after %v: %v; the file system may still write the cut by itself", r.path, time.Since(began).Round(time.Millisecond), err)
 }
 
-// end stops the repetition and waits for it: at most one truncate and sync.
-func (r *redoing) end() {
-	if r != nil {
-		close(r.stop)
-		<-r.done
+// try cuts once and syncs; again tells whether another try makes sense after
+// an error. A failed sync is final: a later one that succeeds proves nothing.
+// It leaves alone a file whose size has changed since
+// the undo began, and one whose writer Close has given up waiting: from then on
+// another writer may append. (A writer that appends between this look and the
+// truncate is not seen; NewWriter's precondition excludes it.)
+func (r *redoing) try(ctx context.Context) (again bool, err error) {
+	info, err := r.fs.Stat(ctx, r.path)
+	if err != nil {
+		return true, err
 	}
+	if r.seen >= 0 && info.Size != r.seen {
+		return false, errOvertaken
+	}
+	select {
+	case <-r.gone:
+		return false, ErrUndoRunning
+	default:
+	}
+	if err = r.file.Truncate(ctx, r.size); err != nil {
+		return true, err
+	}
+	return false, r.file.Sync(ctx)
+}
+
+// end stops the repetition and waits for its last try, at most undoStop. It
+// returns false when a call into the file system has not returned by then: the
+// goroutine still uses the file, and closes it when the call returns.
+//
+// Such a call (a suspended pool, failmode=wait) cannot be interrupted. It ends
+// when the pool does resume, and keeps the process from exiting until then, so
+// the volume's flock stays held and no other process opens the volume. If the
+// kernel still does the truncate then, it is older than any later write to the
+// file, which waits for the same pool. The daemon's own stop then still waits
+// in the store's last commit, as it did before there was an undo.
+func (r *redoing) end() bool {
+	if r == nil {
+		return true
+	}
+	r.once.Do(func() { close(r.stop) })
+	wait := time.NewTimer(undoStop)
+	defer wait.Stop()
+	select {
+	case <-r.done:
+		return true
+	case <-wait.C:
+	}
+	r.leave.Do(func() {
+		close(r.gone)
+		r.logf("undo of a failed write in %s: the file system has not answered for %v; the stop goes on without it", r.path, undoStop)
+		go func() {
+			<-r.done
+			_ = r.file.Close()
+		}()
+	})
+	return false
 }
 
 // logSize truncates the recovered open segment to the size it has. That cuts
 // nothing. It makes ZFS log the size: the writer before may have cut half a
 // frame off a moment ago without a log record (see undo), and this start's
 // syncs logged that frame's writes. A power loss would then replay them under
-// the frames appended from here on. A pool that is still full refuses it,
-// which must not refuse the start.
+// the frames appended from here on, with the rest of the half frame behind an
+// acknowledged one: corruption, not a torn tail. A pool that is still full
+// refuses the truncate. That does not refuse the start: reads need nothing of
+// it. It is owed, and Ready repeats it before the first frame.
 func (w *Writer) logSize(ctx context.Context) {
+	if w.owed = w.truncateToSize(ctx); w.owed != nil {
+		w.logf("start: %s cannot be truncated to its own size: %v; writes are refused until it can", w.path, w.owed)
+	}
+}
+
+func (w *Writer) truncateToSize(ctx context.Context) error {
 	info, err := w.fs.Stat(ctx, w.path)
-	if err == nil && info.Size == w.state.offset {
-		_ = w.file.Truncate(ctx, info.Size)
+	if err != nil {
+		return err
+	}
+	if info.Size != w.state.offset {
+		return fmt.Errorf("%s has %d bytes, verified were %d", w.path, info.Size, w.state.offset)
+	}
+	return w.file.Truncate(ctx, info.Size)
+}
+
+// Ready tells whether the writer may append. It may not, for now, when the
+// truncate of its start failed and fails again (logSize). Nothing has been
+// written then, the error is not sticky, and the next call tries again.
+// Append and Seal ask it themselves; a caller that must not fail after its
+// first frame asks before.
+func (w *Writer) Ready(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.usable(ctx); err != nil {
+		return err
+	}
+	return w.settle(ctx)
+}
+
+// settle repeats the truncate the start owes. The frames that follow it are
+// logged after it, so it needs no sync of its own. Only the segment recovered
+// open owes one: a new one is another file, which no half frame was cut from.
+// Callers hold w.mu.
+func (w *Writer) settle(ctx context.Context) error {
+	if w.owed == nil {
+		return nil
+	}
+	if w.owed = w.truncateToSize(ctx); w.owed != nil {
+		return fmt.Errorf("%w: %w", ErrNotReady, w.owed)
+	}
+	w.logf("start: %s is truncated to its own size; writes go on", w.path)
+	return nil
+}
+
+func (w *Writer) logf(format string, args ...any) {
+	if w.opts.Logf != nil {
+		w.opts.Logf("journal: "+format, args...)
 	}
 }

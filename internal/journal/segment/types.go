@@ -83,6 +83,9 @@ type Options struct {
 	GroupCommit  bool
 	Failpoint    func(string) error
 	Recovery     RecoveryOptions
+	// Logf, if set, gets a line when an undo is put off, durable or given up,
+	// also from its goroutine, and when a start's writes have to wait.
+	Logf func(string, ...any)
 }
 
 // Receipt identifies immutable stored bytes. Wait reports local durability only;
@@ -142,6 +145,7 @@ type Writer struct {
 	err     error
 	closed  bool
 	redo    *redoing // the undo of a failed write goes on (undo.go)
+	owed    error    // why the start's truncate failed; settle repeats it
 }
 
 // Directory returns the canonical journal-format path for this stream.
