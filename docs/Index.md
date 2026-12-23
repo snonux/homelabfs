@@ -86,6 +86,7 @@
 - [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (M): W3 bounds and cleanup: room for release frames, retired intents and spool files.
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
+- [docs/spec/Checkpoints-W3-lease-holder.md](spec/Checkpoints-W3-lease-holder.md) (M): W3 lease holder (hb5): design only, order of the open points, survey, archive, checkpoint budget (sc5).
 - [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
@@ -192,8 +193,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/lab/results/](lab/results/) (188 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r4; later runs are live.
 - [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
-- [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
-- [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
+- [docs/spec/](spec/) (13 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`) and design notes (`docs/design/`: et4, hh4, s64, vj4, vv4, xf4).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
