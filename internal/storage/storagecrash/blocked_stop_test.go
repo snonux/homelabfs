@@ -34,8 +34,10 @@ const (
 
 // blockedStop is what one seed reached.
 type blockedStop struct {
-	floored bool // the service blocked and the kept record names a floor
-	applied bool // the failed command was there after the start
+	floored bool   // the service blocked and the kept record names a floor
+	applied bool   // the failed command was there after the start
+	cut     bool   // a write was cut
+	cutKind uint16 // the frame kind of that write
 }
 
 // TestStopSeedsBlocked (task 0c5) is the one family without a kill: a
@@ -66,7 +68,7 @@ func TestStopSeedsBlocked(t *testing.T) {
 			seed := uint64(500 + i)
 			t.Run(fmt.Sprintf("%s/seed-%d", blockedPoints[seed%uint64(len(blockedPoints))], seed), func(t *testing.T) {
 				t.Parallel()
-				r, err := stopBlocked(t, seed)
+				r, err := stopBlocked(t, seed, false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,6 +91,37 @@ func TestStopSeedsBlocked(t *testing.T) {
 	}
 }
 
+// TestStopSeedsCutFrame (task rc5) holds both sides of the rule for a cut
+// write with fixed seeds of TestStopSeedsBlocked. A create journals and syncs
+// its COMMIT, applies it, and then journals its handle's pin; an unlink does
+// the same with the reclaim. If that later frame is cut, the client gets an
+// error although the command is durable, and the undo must leave it alone.
+// If the cut frame is the command's own COMMIT, even one written whole, the
+// undo must take it back and the command must be absent.
+func TestStopSeedsCutFrame(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		seed    uint64
+		whole   bool // the cut write reaches the disk whole, and still fails
+		applied bool
+	}{
+		{"create-pin", 660, false, true},
+		{"unlink-reclaim", 661, false, true},
+		{"own-commit-whole", 684, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, err := stopBlocked(t, c.seed, c.whole)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !r.cut || r.applied != c.applied || c.whole && r.cutKind != cutKinds["commit"] {
+				t.Fatalf("fixture: %+v, want a cut write and applied %v", r, c.applied)
+			}
+		})
+	}
+}
+
 // TestLowerIntervalAfterCrashRefuses is the operator rule in
 // docs/spec/Durability/03-reuse-trim-performance.md: the redo bound (R5)
 // follows the interval size of the start, not of the run that crashed. A
@@ -102,8 +135,9 @@ func TestLowerIntervalAfterCrashRefuses(t *testing.T) {
 	startOpens(t, v).close()
 }
 
-// stopBlocked runs one seed.
-func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
+// stopBlocked runs one seed. With whole, a cut write puts the whole frame on
+// the disk before it fails.
+func stopBlocked(t *testing.T, seed uint64, whole bool) (r blockedStop, err error) {
 	rng := rand.New(rand.NewPCG(seed, 0x0c5))
 	v := format(t, t.TempDir())
 	v.Reuse, v.Trim = true, true
@@ -121,12 +155,22 @@ func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
 		}
 		return nil
 	}
-	n.c.Source = &cutSource{Filesystem: n.c.Source, pick: func(_ uint16, size int) (int, bool) {
+	committed := false // the running command's own COMMIT was written whole
+	n.c.Source = &cutSource{Filesystem: n.c.Source, pick: func(kind uint16, size int) (int, bool) {
 		if !armed || point != cutWrite {
 			return 0, false
 		}
 		nth--
-		return rng.IntN(size + 1), nth == 0
+		keep := rng.IntN(size + 1)
+		if nth == 0 {
+			r.cut, r.cutKind = true, kind
+		} else if kind == cutKinds["commit"] {
+			committed = true
+		}
+		if whole {
+			keep = size
+		}
+		return keep, nth == 0
 	}}
 	if err = n.start(0); err != nil {
 		return r, err
@@ -136,6 +180,7 @@ func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
 	for i, o := range ops {
 		armed = i >= from
 		sent, acked := false, false
+		committed = false
 		runErr := n.run(o, func(s string) { sent, acked = sent || s == "S", acked || s == "A" }, func() {})
 		if acked {
 			o.applyTo(before)
@@ -185,8 +230,16 @@ func stopBlocked(t *testing.T, seed uint64) (r blockedStop, err error) {
 	if r.applied = outcome == outApplied; r.applied && ops[inFlight].Kind == "create" {
 		creates++
 	}
-	if r.applied && point == cutWrite {
-		return r, errors.New("the failed command is there: its cut frame was not undone")
+	// The undo takes back the cut frame and nothing before it
+	// (docs/spec/Journal-format/02-record-kinds-and-segments.md, task gc5), and
+	// an error never promised a rollback (docs/spec/Filesystem-service.md). So
+	// the failed command is there exactly if its own COMMIT was complete before
+	// the cut write, which was then a later frame of it (task rc5).
+	if r.cut && inFlight >= 0 && r.applied != committed {
+		if r.applied {
+			return r, fmt.Errorf("op %d (%v) is there: its cut frame (kind %d) was not undone", inFlight, ops[inFlight], r.cutKind)
+		}
+		return r, fmt.Errorf("op %d (%v) is lost: its COMMIT was complete before the cut frame (kind %d)", inFlight, ops[inFlight], r.cutKind)
 	}
 	if err = checkReclaims(m, got, creates, false); err != nil {
 		return r, err
