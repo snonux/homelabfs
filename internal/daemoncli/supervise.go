@@ -87,9 +87,10 @@ var (
 // superviseState is the line on standard output for every change of state.
 type superviseState struct {
 	// Supervisor is starting or ending (the daemon does, and may not answer),
-	// serving (it answers), refusing (this process answers NFS3ERR_IO), waiting
-	// (another process has the records or the volume) or unanswered (the
-	// refuse-all server cannot listen, or the daemon survives SIGKILL).
+	// serving (it answers), hung (it was ready and no longer answers), refusing
+	// (this process answers NFS3ERR_IO), waiting (another process has the records or
+	// the volume) or unanswered (the refuse-all server cannot listen, or the daemon
+	// survives SIGKILL).
 	Supervisor string `json:"supervisor"`
 	Listen     string `json:"listen"`
 	Client     string `json:"client"`
@@ -694,145 +695,4 @@ func (s *supervisor) checkReady(line []byte) error {
 		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
 	}
 	return nil
-}
-
-// serve runs the daemon until it was reaped, so that nothing of it is left: no
-// listener, no lock. It sets what comes next: the daemon again only if it was
-// asked to end and did so cleanly.
-func (s *supervisor) serve(ctx context.Context) {
-	s.start = false
-	cmd, first, err := s.launch()
-	if err != nil {
-		s.reason = fmt.Sprintf("the daemon was not started: %v", err)
-		return
-	}
-	s.started = true
-	pid := cmd.Process.Pid
-	s.tell("starting", "", pid)
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(s.ready)
-	defer timer.Stop()
-	remind := time.NewTicker(superviseReminder)
-	defer remind.Stop()
-	var ready, ending, restart, survived bool
-	var next []os.Signal // what follows if the daemon does not end in time
-	kill := func(sigs ...os.Signal) {
-		_ = cmd.Process.Signal(sigs[0]) // an error means that it has ended
-		next = sigs[1:]
-		timer.Reset(superviseGrace)
-	}
-	end := func(reason string, sigs ...os.Signal) {
-		ending = true
-		kill(sigs...)
-		s.tell("ending", reason, pid)
-	}
-	why := "" // why the supervisor ends it unasked
-	for {
-		select {
-		case line := <-first.ready:
-			if ending {
-				continue
-			}
-			if err := s.checkReady(line); err != nil {
-				why = err.Error()
-				end(why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-				continue
-			}
-			ready = true
-			timer.Stop()
-			s.tell("serving", "", pid)
-			s.logger.Info("the daemon serves the export under supervision", "pid", pid)
-		case <-timer.C:
-			switch {
-			case !ending:
-				// SIGQUIT leaves a goroutine dump in the log.
-				why = fmt.Sprintf("the daemon was not ready within %s", s.ready)
-				end(why, syscall.SIGQUIT, syscall.SIGKILL)
-			case len(next) > 0:
-				s.logger.Error("the daemon does not end", "pid", pid, "signal", next[0].String())
-				kill(next...)
-			default:
-				// It is blocked in the kernel and still has its locks and maybe the
-				// port. Whatever answered now would be a second server.
-				survived = true
-				s.tell("unanswered", "the daemon survives SIGKILL", pid)
-				s.logger.Error(survives, "pid", pid)
-			}
-		case <-remind.C:
-			switch {
-			case survived:
-				s.logger.Error(survives, "pid", pid)
-			case ending || !ready:
-				s.logger.Error("nothing may answer the export: the daemon is starting or ending", "pid", pid, "ending", ending, "reason", why)
-			}
-		case sig := <-s.sigs:
-			switch {
-			case isStop(sig):
-				if s.stopping || !s.mayStop(ctx) {
-					continue
-				}
-				s.stopping = true
-				if !ending {
-					end("stop", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-				}
-			case !ready || ending:
-				s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
-			case sig == syscall.SIGHUP:
-				if _, err := within(&s.volume, "the check of the configuration", func() (Config, error) { return s.check(ctx) }, nil); err != nil {
-					s.logger.Error("not restarted: the daemon goes on serving, but could not be started again", "pid", pid, "error", err)
-					continue
-				}
-				s.logger.Info("restarting the daemon")
-				restart = true
-				end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
-			case sig == syscall.SIGUSR1: // fail for good (task 865)
-				_ = cmd.Process.Signal(sig)
-			}
-		case err := <-done:
-			if err == nil && (restart || s.stopping) {
-				s.start = true
-				return
-			}
-			s.reason = "the daemon exited: exit status 0"
-			if err != nil {
-				s.reason = fmt.Sprintf("the daemon exited: %v", err)
-			}
-			if why != "" {
-				s.reason = why + "; " + s.reason
-			}
-			return
-		}
-	}
-}
-
-const survives = "NOTHING ANSWERS the export: the daemon survives SIGKILL, so it still has the volume; no second server is started until it has ended"
-
-// launch starts the daemon in a process group of its own, so that a signal to the
-// supervisor's group does not stop it. The daemon also has the reading end of its
-// standard output: should the supervisor die first, the ready line does not kill it.
-func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
-	cmd, err := superviseChild(s.config)
-	if err != nil {
-		return nil, nil, err
-	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, nil, err
-	}
-	cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = w, s.stderr, []*os.File{r}
-	cmd.WaitDelay = superviseGrace
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	err = cmd.Start()
-	_ = w.Close()
-	if err != nil {
-		_ = r.Close()
-		return nil, nil, err
-	}
-	first := newFirstLine()
-	go func() {
-		_, _ = io.Copy(first, r) // until the daemon has ended
-		_ = r.Close()
-	}()
-	return cmd, first, nil
 }

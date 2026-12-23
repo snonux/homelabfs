@@ -35,6 +35,7 @@ const (
 	fakeEnv   = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
 	hangEnv   = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
 	shortEnv  = "HFS_SUPERVISE_SHORT"
+	probeEnv  = "HFS_SUPERVISE_PROBE" // the time between two questions to the daemon
 )
 
 func TestSuperviseHelper(t *testing.T) {
@@ -47,6 +48,12 @@ func TestSuperviseHelper(t *testing.T) {
 	superviseRetry, superviseReminder = 50*time.Millisecond, 200*time.Millisecond
 	if os.Getenv(shortEnv) != "" {
 		superviseReadyTimeout, superviseGrace, superviseCheck = time.Second, 1500*time.Millisecond, 2*time.Second // a -race process needs 1 s to exit
+	}
+	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
+		superviseProbe, superviseAnswer = d, time.Second
+	}
+	if role == "daemon" && os.Getenv(hangEnv) != "" {
+		go func() { _, _ = os.Lstat(os.Getenv(hangEnv)) }() // a thread that SIGKILL does not end
 	}
 	superviseChild = func(string) (*exec.Cmd, error) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSuperviseHelper$")

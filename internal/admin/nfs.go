@@ -33,6 +33,15 @@ type NFS struct {
 	// (nfsfront.Server.LeakedReferences, task q55). They count against the
 	// service's lookup and handle limits until the volume closes.
 	Leaked uint64 `json:"leaked_references"`
+	// CSI is what nfs-supervise asks a daemon under nfs_csi; absent without that key.
+	CSI *NFSCSI `json:"csi,omitempty"`
+}
+
+// NFSCSI is read without the volume's worker or a disk, so it is answered while they hang.
+type NFSCSI struct {
+	// OperationMS is how long the volume's worker has been in its present operation, 0
+	// while it is idle.
+	OperationMS int64 `json:"operation_ms"`
 }
 
 // nfsResponse answers an authorized nfs read. A request with control

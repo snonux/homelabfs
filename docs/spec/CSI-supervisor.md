@@ -3,7 +3,7 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> the host API while it refuses, how long nobody answers, never two servers, the stale admin socket, what the operator
+> the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
 > sees, what the service file must do, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
@@ -107,12 +107,37 @@ While its refuse-all server listens, the supervisor also runs the
 | The look at the volume's lock before refuse-all | 10 s | Refuse-all |
 | The daemon starts | 2 min, or [`nfs_ready_timeout_ms`](Configuration.md#nfs-csi) as the file has it at that start | It is ended |
 | The daemon ends | 30 s to SIGQUIT, 30 s more to SIGKILL | Reaped: refuse-all, or the new daemon |
-| The daemon survives SIGKILL; another daemon hangs; the port is taken | **No bound** | The operator, told every minute |
+| The daemon [hangs](#a-daemon-that-hangs) or survives SIGKILL; another daemon hangs; the port is taken | **No bound** | The operator, told every minute |
 
 A recovery that needs longer than 2 min needs the key: else each SIGHUP ends the same
 way. Each look at a disk has the 10 s bound, so a disk that hangs stops neither the
 supervisor nor its answers. While one look still hangs, the daemon is not started.
 Lines for a log reader that hangs are dropped after 1024.
+
+## A daemon that hangs
+
+From its ready line on, the supervisor asks the daemon every 10 s (task `7c5`,
+`supervise_watch.go`), each answer within 5 s:
+
+1. **the export:** it connects and sends NFS NULL. The export admits only the guest, so it
+   normally closes the connection, which is an answer: the kernel alone would take the
+   connection and keep silent;
+2. **the admin socket,** of exactly that process: how long the volume's worker has been in
+   one operation. Over 60 s, the limit of `HomelabFSSnapshotStale`, is a bad answer. The
+   daemon reads this without its disk.
+
+After more than three intervals (30 to 40 s) without a good answer the state is `hung`, with
+the reason and the PID, and the log says "THE DAEMON HANGS" every minute. This covers a daemon that
+is stuck, one that was killed from outside (out of memory, an operator) but has a thread that hangs
+in the kernel, and one whose close hangs after a SIGTERM from somebody else.
+With the 60 s, a disk that hangs is told after about 100 s.
+
+**It only tells.** Nothing is signalled and nothing answers in the daemon's place: it still has
+the volume and the locks, and a busy daemon may look like this for a while. When it
+answers again, the state is `serving`. SIGHUP is the operator's way to end it, as while it
+serves; if the checks then fail, because the disk hangs for example, it stays. Not seen: an
+export that answers JUKEBOX without end, since that is an answer (`Status` names the
+reason), and a daemon that answers this host but not the guest.
 
 ## Never two servers
 
@@ -164,6 +189,7 @@ too. Never run a copy with the original's `control_dir`.
 - One JSON line on standard output per change: `supervisor`, `listen`, `client`,
   `volume_id`, `pid` of the daemon, `reason`. `supervisor` is one of:
   - `serving`: the daemon answers. `refusing`: this process does.
+  - `hung`: the daemon was ready, still exists and [does not answer](#a-daemon-that-hangs).
   - `starting` (again with `pid` once the daemon runs), `ending`: nobody may answer, for a
     bounded time.
   - `waiting`: another process has the records or the volume. It may answer. `pid` is the
@@ -176,8 +202,7 @@ too. Never run a copy with the original's `control_dir`.
   it starts its first daemon: the supervisor before it may have refused without a usable
   directory. So only a planned restart reports `clean`. A daemon started by hand after such
   a supervisor may still find an old `clean`.
-- `serving` says that the daemon was ready and has not been reaped, not that it answers now
-  (see Open).
+- `serving` is true to within the 40 s, or 100 s, of [the questions](#a-daemon-that-hangs).
 
 To end a supervisor whose records are lost or broken there is only SIGKILL, after the
 operator has made sure that no guest has the export mounted.
@@ -208,13 +233,7 @@ unmount in the guest and unstage first.
 - **No host API without usable records**, in `waiting` or in `unanswered`. The driver then gets
   no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
   and pods stay in `Terminating` until an operator acts.
-- **A daemon that runs but hangs** after it was ready is not detected, and neither is
-  one whose close hangs after a SIGTERM that did not come from the supervisor. A
-  probe that can take a busy daemon for a dead one would itself cut the data path.
-- **`serving` can be false.** A daemon killed from outside (out of memory, an operator)
-  with a thread that hangs in the kernel answers nothing and is not reaped, so the state
-  stays `serving` without a reminder; SIGHUP then gives `unanswered`. For the alarm of
-  task `7c5`: "every state but `serving`" misses this, so it must also ask the export.
+- **A daemon that hangs is only reported.** Until an operator acts, the guest waits.
 - The service files for FreeBSD (`rc.d`), and that alarm, which must exist before any
   canary uses this.
 - FreeBSD: compiled and vetted, not run.
