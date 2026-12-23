@@ -417,8 +417,7 @@ func (s *Service) prefixFailed(err error) {
 	t := &s.tail
 	msg := err.Error()
 	t.failure.Store(&msg)
-	reason := "journal-prefix-check-failed"
-	s.stopReason.CompareAndSwap(nil, &reason)
+	s.stopFor("journal-prefix-check-failed")
 	t.mu.Lock()
 	if t.cursor != nil {
 		t.cursor.Invalidate()

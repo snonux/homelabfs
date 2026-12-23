@@ -3,6 +3,7 @@ package csirecord
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -74,6 +75,40 @@ func TestRefuseOnlyACompleteStage(t *testing.T) {
 	want(t, x.EndRefused(ctx, volA, s+1, true, revoked), ErrUnknownGeneration, "end of a later stage")
 	want(t, x.EndRefused(ctx, volA, 0, true, revoked), ErrInvalid, "no generation")
 	want(t, x.EndRefused(ctx, volA, s, true, nil), ErrInvalid, "no revocation")
+}
+
+// TestRefuseAnEndingStage (task wc5): a stage that was complete gets the mark also while it is
+// ending, and keeps it over a power cut. One that was abandoned never was complete.
+func TestRefuseAnEndingStage(t *testing.T) {
+	ctx, cut := t.Context(), errors.New("cut off")
+	for _, releasing := range []bool{false, true} {
+		claims := memoryClaims(t, volA)
+		x, fs := newHost(t, claims, "r0", 2)
+		s := mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
+		state := Closing
+		revoke := func(context.Context) error { return cut }
+		if releasing {
+			state = Releasing
+			revoke = func(context.Context) error { claims.SetAvailable(false); return nil }
+		}
+		if err := x.Unstage(ctx, StageRef{Volume: volA, View: "music-writer", Boot: boot1, Stage: s}, auth(102, 1), revoke); err == nil {
+			t.Fatal("not cut off")
+		}
+		claims.SetAvailable(true)
+		want(t, x.Refuse(ctx, volA, s), nil, string(state))
+		fs.Crash()
+		x = reopen(t, fs, claims, 103)
+		if cur, _ := x.Current(volA); cur.State != state || !cur.Refused {
+			t.Fatalf("%+v", cur)
+		}
+		want(t, x.EndRefused(ctx, volA, s, false, revoked), ErrClaimNamed, "short")
+		want(t, x.EndRefused(ctx, volA, s, true, revoked), nil, "long")
+	}
+	for _, s := range []Stage{{State: Claiming}, {State: Closing, End: Abandoned}, {State: Releasing, End: Abandoned}} {
+		if s.WasComplete() {
+			t.Errorf("%s %s", s.State, s.End)
+		}
+	}
 }
 
 // TestMarkInTheFile: without a mark the file has no new field. With one, any damage to the

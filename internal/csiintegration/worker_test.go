@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -74,13 +75,40 @@ func (w *worker) export(name string) *export {
 	return nil
 }
 
-// startDriver starts homelabfs-csi's own node service. It takes one host API, so
-// here it is the one of the worker's first volume.
+// startDriver starts homelabfs-csi's own node service as it is by default, with one
+// host API: that of the worker's first volume.
 func (w *worker) startDriver() {
 	w.l.t.Helper()
-	w.run("driver", "node", "--endpoint=unix://"+w.socket(), "--cluster="+w.l.cluster.String(), "--worker="+w.name,
-		"--host-api="+netip.AddrPortFrom(w.host, uint16(w.exports[0].api)).String(), "--credentials="+w.path("credentials"),
-		"--state="+w.path("state"), "--kubelet-dir="+w.path("kubelet"))
+	w.startNode("--host-api=" + w.exports[0].address())
+}
+
+// startDriverForAll starts it with the host API of every volume of the worker, each
+// with a credentials directory of its own.
+func (w *worker) startDriverForAll() {
+	w.l.t.Helper()
+	var list []string
+	for _, e := range w.exports {
+		dir := w.path("credentials", e.volume.String())
+		must(w.l.t, os.MkdirAll(dir, 0o700))
+		for _, name := range []string{"node.crt", "node.key", "host-ca.crt"} {
+			raw, err := os.ReadFile(w.path("credentials", name))
+			must(w.l.t, err)
+			must(w.l.t, os.WriteFile(filepath.Join(dir, name), raw, 0o600))
+		}
+		list = append(list, e.volume.String()+"="+e.address())
+	}
+	w.startNode("--host-apis=" + strings.Join(list, ","))
+}
+
+func (w *worker) startNode(host string) {
+	w.l.t.Helper()
+	w.run("driver", "node", "--endpoint=unix://"+w.socket(), "--cluster="+w.l.cluster.String(), "--worker="+w.name, host,
+		"--credentials="+w.path("credentials"), "--state="+w.path("state"), "--kubelet-dir="+w.path("kubelet"))
+}
+
+// address is where the volume's host API listens.
+func (e *export) address() string {
+	return netip.AddrPortFrom(e.w.host, uint16(e.api)).String()
 }
 
 // run starts a driver process and waits until it answers.
@@ -147,7 +175,7 @@ func (e *export) exchange(body []byte, reply *csihostapi.Response) error {
 	roots.AddCert(w.l.pki.root)
 	w.calls++
 	d := net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: w.guest.AsSlice(), Port: 300 + w.calls%200}} // the driver's are from 512
-	raw, err := d.Dial("tcp", netip.AddrPortFrom(w.host, uint16(e.api)).String())
+	raw, err := d.Dial("tcp", e.address())
 	if err != nil {
 		return err
 	}

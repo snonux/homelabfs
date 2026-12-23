@@ -233,8 +233,11 @@ class NetOnR6Undo(unittest.TestCase):
         self.assertIn('REFUSED Rocky must be stopped to restore rocky.conf (bhyve has no PCI hot-plug)',
                       ev('undo-w3-components.txt'))
         # G1: the byte copy's SHA-256 is checked in the rollback's own dry run, before that refusal.
-        self.assertIn('PASS byte copy %s/rocky.conf.before: SHA-256 %s = its record = --conf-sha' % (self.keep, CONF_SHA),
+        # r6 recorded it as "PASS byte copy ..."; since bc5 review round 1 (N3) a part check
+        # says "ok:", and the refusal is not preceded by a PASS line last on stdout.
+        self.assertIn('ok: byte copy %s/rocky.conf.before: SHA-256 %s = its record = --conf-sha' % (self.keep, CONF_SHA),
                       p.stdout)
+        self.assertNotIn('PASS', p.stdout)
         copy = self.keep / 'rocky.conf.before'
         copy.write_text(CONF_BEFORE + '\n')
         p = self.net('rollback', '--pin-clear', '--conf-sha', CONF_SHA)
@@ -281,7 +284,7 @@ D4 = ['PASS undo-check',                                            # 1: pin, th
       'dry run: admission projected as after stop-rocky',          # 4: the admission, read now
       '+ vms.sh --approved-action start-rocky',
       '+ wait for ssh; uname -r = %s; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check' % KERNEL,  # 5
-      'RESULT PASS undo-w3']
+      W.DRY_END % 'undo-w3']                                         # task bc5: a dry run says so last
 
 
 class UndoW3OnR6Undo(unittest.TestCase):
@@ -295,6 +298,23 @@ class UndoW3OnR6Undo(unittest.TestCase):
 
     def main(self, *args):
         return self.h.bash('main "$@"', *(list(args) + ['--run', UNDO, '--evidence', str(self.h.e)]))
+
+    def test_a_cut_off_apply_points_to_w3s_rollback(self):
+        """bc5 review round 3, N3: the line sent the person to "plan section
+        7", which is the evidence layout; W3's rollback is what to finish."""
+        p = self.h.bash('f3_snapshot() { kill -TERM $$; }\nmain "$@"',
+                        'undo-w3', '--from', R5, '--apply', '--run', UNDO, '--evidence', str(self.h.e))
+        last = p.stdout.rstrip('\n').splitlines()[-1]
+        self.assertEqual(p.returncode, 143, p.stdout[-1500:] + p.stderr[-1500:])
+        logf = self.h.e / 'undo-w3.log'
+        self.assertIn("finish by hand: W3's Rollback in docs/lab/NFS7-window-plan.md (and NFS7-r5-fixes.md, D4)", last,
+                      p.stdout[-2000:] + '\n--log--\n' + (logf.read_text()[-2000:] if logf.exists() else 'none')
+                      + '\n--err--\n' + p.stderr[-2000:])
+        self.assertNotIn('section 7', last)
+        # The signal came inside "f3_snapshot >$snap": the line went into that
+        # file and the action ended without one (fd 9 since this round).
+        self.assertTrue(last.startswith('RESULT STOP undo-w3 SIGTERM: ended by a signal'), last)
+        self.assertNotIn('RESULT', (self.h.e / 'undo-w3-before.txt').read_text())
 
     def dry(self):
         t0 = T.tree(self.h.root)
@@ -312,6 +332,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
         at = [out.find(s) for s in D4]
         self.assertNotIn(-1, at, [s for s, i in zip(D4, at) if i < 0])
         self.assertEqual(at, sorted(at), 'D4 order')
+        self.assertNotIn('RESULT PASS', out)
         # G2: the projected admission number, from the snapshot read now.
         self.assertIn('available = M0 read now with Rocky running', out)
         self.assertIn('admission: available %d bytes' % (m0(SNAP) + 12 * 2 ** 30), out)
@@ -330,7 +351,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
             'wrong config SHA': (lambda: copy.write_text(CONF_BEFORE + '\n'), 'does not match its SHA-256 %s' % CONF_SHA),
             'too little memory': (lambda: (h.t / 'snap').write_text(LOW_MEMORY),
                                   'admission: available %d < 13 GiB' % (m0(LOW_MEMORY) + 12 * 2 ** 30)),
-            'lost SSH': (lambda: (h.t / 'rocky-no-ssh').touch(), 'undo-w3: Rocky runs but does not answer ssh; nothing is done'),
+            'lost SSH': (lambda: (h.t / 'rocky-no-ssh').touch(), 'undo-w3: Rocky runs but does not answer ssh; this call changed nothing'),
         }
         before_stop = {'third NIC', 'wrong slot', 'wrong switch', 'wrong config SHA', 'lost SSH'}
         for name, (edit, msg) in cases.items():
@@ -347,7 +368,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
                 self.assertIn('RESULT STOP undo-w3', out)
                 self.assertNotIn('+ vms.sh --approved-action start-rocky', out)
                 if name in before_stop:
-                    self.assertIn('nothing is done', out)
+                    self.assertIn('this call changed nothing', out)  # bc5 review round 2: was "nothing is done"
                     self.assertNotIn('+ vms.sh --approved-action stop-rocky', out)
                 if name == 'too little memory':
                     self.assertIn('STOP (dry run): the projected Rocky start is not admitted', out)

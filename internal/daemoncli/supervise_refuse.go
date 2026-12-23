@@ -55,6 +55,7 @@ func (s *supervisor) refuse(ctx context.Context) (stopped bool) {
 			}
 		case sig := <-s.sigs:
 			if stopped, done := r.signal(ctx, sig); done {
+				s.conclude("an operator acted before this supervisor could answer")
 				return stopped
 			}
 		}
@@ -71,6 +72,7 @@ func (r *refusal) listen(ctx context.Context) {
 		s.logger.Warn("the volume's lock is unknown", "error", err)
 	}
 	if held {
+		s.conclude(errVolumeHeld.Error())
 		if text := errVolumeHeld.Error(); text != r.failed {
 			r.failed = text
 			pid := s.otherPID(ctx)
@@ -96,6 +98,7 @@ func (r *refusal) answers(ctx context.Context) {
 	if err := s.markKilled(); err != nil {
 		s.logger.Error("the stop file was not written", "error", err)
 	}
+	s.judge(ctx) // before the host API, which can change the stage
 	r.tendAPI(ctx)
 }
 

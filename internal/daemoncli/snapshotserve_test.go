@@ -457,11 +457,12 @@ func TestSnapshotServiceNeedsB(t *testing.T) {
 	a := s.serves[0]
 	next := s.auth
 	next.OwnerPartner.Incarnation = uuidN(0x66) // a launch that never answers
-	before := len(s.logs[0].String())           // A reported while B was not READY at the start
+	a.faults.forget()
+	before := len(s.logs[0].String()) // A reported while B was not READY at the start
 	if err := a.node.Replication().Install(next); err != nil {
 		t.Fatal(err)
 	}
-	s.await("a report", func() bool { return strings.Contains(s.logs[0].String()[before:], "snapshot barrier") })
+	s.await("a report", func() bool { return strings.Contains(s.logs[0].String()[before:], `"error":"snapshot barrier`) })
 	if v, _ := a.snapshot.current(); v != nil {
 		t.Fatal("a service without B")
 	}
@@ -516,7 +517,7 @@ func TestSnapshotBReportsAReturningError(t *testing.T) {
 	bad := record.SnapshotAsk{Op: record.SnapshotStore, Item: record.SnapshotItemRecord, Body: []byte("no record")}
 	reports := func(want int) {
 		t.Helper()
-		if n := strings.Count(s.logs[1].String(), "snapshot records, as the owner partner"); n != want {
+		if n := strings.Count(s.logs[1].String(), `"error":"snapshot records, as the owner partner`); n != want {
 			t.Fatalf("%d reports, not %d:\n%s", n, want, s.logs[1])
 		}
 	}
@@ -539,6 +540,7 @@ func TestSnapshotAReportsAReturningError(t *testing.T) {
 	<-a.done
 	const cause = "snapshot barrier: snapshot book: B returned no item 0"
 	before := strings.Count(s.logs[0].String(), cause)
+	s.serves[0].faults.forget()
 	attempt := func() error {
 		if old, _ := a.current(); old != nil { // as if the authority was installed again
 			a.set(nil, 0, nil)
