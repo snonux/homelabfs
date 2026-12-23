@@ -10,10 +10,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
+	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -423,8 +426,10 @@ func TestLeaseNeedsEverySource(t *testing.T) {
 	}
 	for _, x := range suppliedSurveys {
 		for name, f := range map[string]CheckpointSurvey{
-			"fails":            func(context.Context, record.NormalAuthority) ([]retention.Pin, error) { return nil, errInjected },
-			"another category": func(context.Context, record.NormalAuthority) ([]retention.Pin, error) { return []retention.Pin{{}}, nil },
+			"fails": func(context.Context, record.NormalAuthority) ([]retention.Pin, error) { return nil, errInjected },
+			"another category": func(context.Context, record.NormalAuthority) ([]retention.Pin, error) {
+				return []retention.Pin{{}}, nil
+			},
 		} {
 			if p := with(func(o *CheckpointLeaserOptions) { o.Surveys[x] = f }); p.err == nil {
 				t.Errorf("%v %s: %+v", x, name, p)
@@ -740,6 +745,8 @@ func TestLeaseSurveysOnlyFramesItKnows(t *testing.T) {
 		plain   bool
 	}{
 		{record.OriginOpen{}, true}, {record.NormalGrant{}, true}, {record.SnapshotBarrier{}, true}, {record.SourceRelease{}, true},
+		{record.OriginSeal{}, true}, {record.NormalFrontier{}, true}, {record.NormalBarrier{}, true}, {record.ReplicaPolicy{}, true},
+		{record.SnapshotHoldAck{}, true}, {record.BackupRelease{}, true},
 		{record.OriginChoice{Grant: grant(record.NormalGrantKind)}, true}, {record.OriginChoice{Grant: grant(record.TxnBeginKind)}, false},
 		{record.MemoryAcceptance{Grant: grant(record.NormalGrantKind)}, true}, {record.MemoryAcceptance{Grant: grant(record.TxnPreparedKind)}, false},
 		{record.SlotSelection{Grant: grant(record.NormalGrantKind)}, true}, {record.SlotSelection{Grant: grant(record.TxnDecisionKind)}, false},
@@ -753,28 +760,202 @@ func TestLeaseSurveysOnlyFramesItKnows(t *testing.T) {
 	}
 	c := newLeaseWorld(t)
 	c.trimmedRoom()
-	cl, err := c.a.roles.closureFor(c.a.hash)
-	if err != nil {
-		t.Fatal(err)
-	}
 	last, err := c.lastRef()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.serial.Place(t.Context(), func(at uint64) ([]byte, error) {
-		return record.EncodeNormal(record.NormalRecord{Stream: c.stream(), Sequence: at, Operation: id(7), Creator: c.a.local,
-			Payload: record.TransitionPromise{Transition: id(8), PredecessorAuthority: record.Hash{1}, RegistryRevision: 1, Epoch: 1, Term: 1, Exclusions: []record.NormalRef{last}}})
-	}); err != nil {
+	c.place(record.TransitionPromise{Transition: id(8), PredecessorAuthority: record.Hash{1}, RegistryRevision: 1, Epoch: 1, Term: 1, Exclusions: []record.NormalRef{last}})
+	c.wantUnsurveyed("a frame of an unknown kind")
+}
+
+// Every retained frame counts, not only the last one: an open transaction stays
+// where its frame is, whatever is appended after it.
+func TestLeaseSurveysEveryFrame(t *testing.T) {
+	c := newLeaseWorld(t)
+	c.trimmedRoom()
+	cause, err := c.lastRef()
+	if err != nil {
 		t.Fatal(err)
 	}
+	cause.Kind = record.TxnInstallKind // in name only: the survey follows no reference
+	other := c.w.nodes[roleC]
+	c.place(record.TxnLifetime{Header: record.TxnSlot{Authority: c.in.Authority, Slot: record.OrderedSlot{Authority: c.a.hash, Sequencer: c.a.local, Serial: 1},
+		Baseline: record.Hash{1}, Origin: originStream(c.in.Authority, other.launch.Node, other.r.roles.cfg.Journal), OriginLaunch: other.launch, Recipient: c.a.local,
+		NoEffectResult: record.GrantResult{Code: 1}, Dependencies: []record.NormalRef{cause}},
+		Object: record.ObjectID{Home: c.stream().Volume, Allocation: id(9)}, State: record.TxnLinked, Nlink: 2, Cause: cause})
+	c.wantUnsurveyed("a transaction's frame at the end")
+	last := c.place(record.ReplicaPolicy{Authority: c.a.hash, Volume: c.stream().Volume, Replica: c.w.nodes[roleB].launch.Node, Serial: 1,
+		Policy: record.PolicyIncremental, Reason: record.PolicyReasonOperator, Approval: record.Hash{2}})
+	if got, err := c.lastRef(); err != nil || got != last || !plainFrame(record.ReplicaPolicy{}) {
+		t.Fatalf("the stream does not end with a plain frame: %+v, %v", got, err)
+	}
+	c.wantUnsurveyed("a transaction's frame before a plain one")
+
+	c.retention() // its delivery starts from the present end
+	c.deliver()
+	unlinks := c.own.unlinks.Load()
+	p := c.g.pass(t.Context())
+	if p.err != nil || c.own.unlinks.Load() != unlinks || !slices.ContainsFunc(p.blocked, func(r retention.Reason) bool { return r.Category == retention.CategoryTransaction && r.Unknown }) {
+		t.Fatalf("a pass over a transaction's frame: %+v", p)
+	}
+}
+
+// place appends one frame to A's stream as A's roles do.
+func (c *leaseWorld) place(payload any) record.NormalRef {
+	c.w.t.Helper()
+	cl, err := c.a.roles.closureFor(c.a.hash)
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	ref, err := cl.serial.Place(c.w.t.Context(), func(at uint64) ([]byte, error) {
+		return record.EncodeNormal(record.NormalRecord{Stream: c.stream(), Sequence: at, Operation: id(7), Creator: c.a.local, Payload: payload})
+	})
+	if err != nil {
+		c.w.t.Fatalf("%T: %v", payload, err)
+	}
+	return ref
+}
+
+// wantUnsurveyed checks that the survey says nothing of what a baseline holds.
+func (c *leaseWorld) wantUnsurveyed(why string) {
+	c.w.t.Helper()
 	if err := c.acquire(func(l RetentionLease) {
 		for _, x := range []retention.Category{retention.CategoryHome, retention.CategoryTransaction, retention.CategoryResult} {
 			if slices.Contains(l.Evidence().Surveyed, x) {
-				t.Errorf("%v surveyed over a frame of an unknown kind", x)
+				c.w.t.Errorf("%s: %v surveyed", why, x)
 			}
 		}
 	}); err != nil {
+		c.w.t.Fatal(err)
+	}
+}
+
+// A baseline whose bytes are whole but which is not the leased checkpoint's is
+// refused: reading it is not enough.
+func TestLeaseDecodesTheBaseline(t *testing.T) {
+	c := newLeaseWorld(t)
+	if err := c.acquire(func(l RetentionLease) {
+		lease := l.(*checkpointLease)
+		ref, err := lease.e.store.Put(t.Context(), []byte("whole, but no baseline"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		good := lease.given.Manifest.Baseline
+		lease.given.Manifest.Baseline = ref
+		for range 2 { // a refusal is not remembered as a success
+			if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); !errors.Is(err, baseline.ErrInvalid) {
+				t.Errorf("no baseline: %v", err)
+			}
+		}
+		lease.given.Manifest.Baseline = good
+		if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The latest promise is a fact for the verifier: a checkpoint from before it is
+// refused, and so is a lease while the promise is not known.
+func TestLeaseGivesThePromise(t *testing.T) {
+	c := newLeaseWorld(t)
+	c.deliver()
+	promise, err := c.lastRef()
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, fail := &promise, error(nil)
+	c.p.o.Promise = func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return latest, fail }
+	if p := c.g.pass(t.Context()); p.err == nil || !strings.Contains(p.err.Error(), string(ckpt.RulePromise)) {
+		t.Fatalf("a checkpoint from before the promise: %+v", p)
+	}
+	latest, fail = nil, errInjected
+	if p := c.g.pass(t.Context()); !errors.Is(p.err, errInjected) {
+		t.Fatalf("an unknown promise: %+v", p)
+	}
+	c.wantUntouched("the promise")
+	fail = nil
+	if p := c.g.pass(t.Context()); !errors.Is(p.err, retention.ErrNotDischarged) {
+		t.Fatalf("no promise: %+v", p)
+	}
+}
+
+// hookedStore is a store's disk whose reads a test sees.
+type hookedStore struct {
+	readHook
+	vfs.Locker
+}
+
+// Close waits for a running check of the archive, and none starts after it.
+func TestLeaseCloseWaitsForTheArchive(t *testing.T) {
+	c := newLeaseWorld(t)
+	c.producer()
+	var hook atomic.Pointer[func(string)]
+	c.p.o.Backend = hookedStore{readHook{c.disk, &hook}, c.disk}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	if err := c.acquire(func(l RetentionLease) {
+		hang := func(string) { once.Do(func() { close(entered); <-release }) }
+		hook.Store(&hang)
+		verified, closed := make(chan error, 1), make(chan error, 1)
+		go func() { verified <- l.VerifyArchive(t.Context(), c.stream(), 1, 3) }()
+		<-entered
+		close(c.p.done) // the loop never ran
+		go func() { closed <- c.p.Close() }()
+		<-c.p.ctx.Done()
+		select {
+		case err := <-closed:
+			t.Errorf("closed over a running check: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		close(release)
+		<-verified // refused or not: its context has ended
+		if err := <-closed; err != nil {
+			t.Error(err)
+		}
+		if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); !errors.Is(err, errCheckpointClosed) {
+			t.Errorf("after Close: %v", err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The walk back ends at the release's own prefix, so it reads no more of the
+// chain, and a release of another stream is not this stream's.
+func TestLeaseWalksNoFurtherThanTheRelease(t *testing.T) {
+	c := newLeaseWorld(t)
+	if err := c.barrier(); err != nil {
+		t.Fatal(err)
+	}
+	c.producer()
+	c.g.o.Leases = c.leaser
+	var hook atomic.Pointer[func(string)]
+	c.p.o.Backend = hookedStore{readHook{c.disk, &hook}, c.disk}
+	if err := c.acquire(func(l RetentionLease) {
+		e := l.(*checkpointLease).e
+		m := e.current.Manifest
+		i := slices.IndexFunc(m.Sources, func(s record.SourceCut) bool { return s.Stream == c.stream() })
+		reads := 0
+		count := func(string) { reads++ }
+		hook.Store(&count)
+		for beyond, want := range map[uint64]int{0: 1, 1: 0} { // no checkpoint has this digest
+			reads = 0
+			_, ok, err := e.earlier(t.Context(), record.SourceRelease{Stream: c.stream(), Through: m.Sources[i].Through + beyond, Checkpoint: record.Hash{1}})
+			if ok || err != nil || reads != want {
+				t.Errorf("%d beyond the cut: found %v after %d reads, want %d, %v", beyond, ok, reads, want, err)
+			}
+		}
+		hook.Store(nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.trimmedRoom()
+	other := c.stream()
+	other.Journal = id(78)
+	if got, err := surveyOwn(t.Context(), other, remnantJournal{c.ownSource()}); err != nil || got.unfinished != nil {
+		t.Errorf("another stream's release: %+v, %v", got.unfinished, err)
 	}
 }
 

@@ -239,12 +239,14 @@ type ownSurvey struct {
 	// unfinished is the newest release of the stream while a frame that it
 	// released is still here, else nil.
 	unfinished *record.SourceRelease
-	// known: no retained frame can carry an obligation of a home, a
+	// known: no frame that was read can carry an obligation of a home, a
 	// transaction or a result that the baseline does not hold.
 	known bool
 }
 
-// surveyOwn reads every frame the stream retains when it is called.
+// surveyOwn reads every frame from the stream's anchor to the end it has when
+// this is called. After a half-done trim some frames below the anchor are still
+// on the disk: the pass that released them had surveyed them.
 func surveyOwn(ctx context.Context, stream record.OriginStream, source ownJournal) (ownSurvey, error) {
 	out := ownSurvey{known: true}
 	instances, low := append(source.LowerInstances(), source.Instances()...), uint64(0)
@@ -317,7 +319,9 @@ func plainFrame(payload any) bool {
 // against: the current one, unless a release under an earlier one of the chain
 // is not finished. A release takes two passes under one checkpoint, and the loop
 // may publish in between. The release frame itself says which one it was, so a
-// restart changes nothing. An earlier one that no longer verifies is not kept.
+// restart changes nothing. An earlier one that does not verify against today's
+// facts is not kept: then it is the current one. But a manifest on the way that is
+// damaged or cannot be read is an error, and there is no lease at all.
 func (e *checkpointEvidence) leased(ctx context.Context, unfinished *record.SourceRelease) (closurestore.Checkpoint, ckpt.Inputs, error) {
 	if unfinished != nil && unfinished.Checkpoint != e.current.Digest {
 		c, ok, err := e.earlier(ctx, *unfinished)

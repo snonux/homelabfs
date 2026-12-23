@@ -266,7 +266,7 @@ another category, refuses the lease.
 | Category | Source |
 | --- | --- |
 | CHECKPOINT | the authority lease: no capture runs |
-| HOME, TRANSACTION, RESULT | every retained frame of the stream is read. Surveyed only if each is of a kind on a fixed list (`plainFrame`) and none belongs to a transaction's grant. The leased baseline then holds them; it is read and decoded before anything is trimmed |
+| HOME, TRANSACTION, RESULT | every frame from the stream's anchor on is read; what a half-done trim left below it was read by the pass that released it. Surveyed only if each is of a kind on a fixed list (`plainFrame`) and none belongs to a transaction's grant. The leased baseline then holds them; it is read and decoded before anything is trimmed |
 | SNAPSHOT, BACKUP | `Snapshots`, meant to be `snapshotServe.Pins` |
 | REPLICA (removed ones), CATCHUP, transfer, PITR, MEMBERSHIP | **none in this node**: `Surveys`, from the caller |
 | RECOVERY holds | **none in this node**: `Holds`, from the caller |
@@ -280,7 +280,8 @@ later one, under the same checkpoint. The lease reads the newest release frame o
 the stream. While a frame that it released is still there, the lease gives the
 checkpoint that this frame names, found by walking the published chain back from
 the current one. It must still verify against today's inventory and promise; if
-not, or once the release is finished, the current checkpoint is given. The state is
+not, or once the release is finished, the current checkpoint is given. A manifest on
+the way that is damaged refuses the lease instead. The state is
 the frame itself, so a restart or a crash between the passes changes nothing. This
 also frees a stream that is full at an install.
 
@@ -336,7 +337,8 @@ its mutex over the file. They return the same bytes and errors.
   receivers at B and C, and empty surveys where no source exists. A failed step at
   every step on both disks in both passes, live and with a crash and a new role
   state; two passes with checkpoints published in between; each source missing or
-  failing; the barrier held back from its CUT; damage; an install; a new stream.
+  failing; the barrier held back from its CUT; damage; an install; a new stream; a
+  transaction's frame before a plain one; the promise; `Close` during a check.
 
 ## Not done
 
@@ -346,7 +348,8 @@ its mutex over the file. They return the same bytes and errors.
    of a copy or of an earlier own stream (gb5) needs a lease of another kind.
 2. Wiring in `replication-serve`: a key (off by default), rolling journals (a
    journal of one instance never seals, so it has no archive), the inventory and
-   the promise.
+   the promise. **gb5 (`gb5-retention-wiring`) must land before any wiring**: without
+   it a trim takes the barrier's records out of A's stream (13).
 3. The way of a checkpoint to the other creators, which trim against it.
 4. The first checkpoint after a transition. `closure.Capture` also starts at the
    predecessor's K + 1 there, where the verifier wants 1: it refuses today.
@@ -393,10 +396,14 @@ its mutex over the file. They return the same bytes and errors.
    mutex over each `open`, `rename` and directory sync. A disk that hangs in one of
    those holds back the next append's `open`. Changing that touches every user of
    `vfs.OS` and is no small change.
-10. **A stream that is full at an install.** An install starts with no published
-    cut, and a full stream grants nothing that could be published, so the loop
-    captures nothing. The leaser frees it with the checkpoint from before, if there
-    is one of the same authority and it lists the whole inventory.
+10. **A stream that is full at an install (required before wiring).** An
+    install starts with no published cut, and a full stream grants nothing that could
+    be published, so the loop captures nothing. The leaser frees it with the checkpoint from before, if there
+    is one of the same authority and it lists the whole inventory. If a stream joins
+    the inventory after that checkpoint, every pass ends with "obligated stream … is
+    not listed", the loop still publishes nothing, and the stream stays full until a
+    new epoch (review of slice 4, N2). Restart recovery must give the new install its
+    K, so that the loop can publish.
 11. Limits left from review 3:
     - **A duplicate append still reads under the mutex** of `OriginSource`: it
       compares the frame on the disk with the one given. A read that hangs there
@@ -417,9 +424,20 @@ its mutex over the file. They return the same bytes and errors.
     stream has no room for a CUT or a later record (`barrier.ErrRefused`), the hold
     of the barrier stays, and after the next install the service cannot write its
     final record either. The snapshot pins are then unknown, so no trim makes room:
-    only the stream of a new epoch helps. From reading, not from a test. The barrier
-    needs room that is set aside for its records.
+    only the stream of a new epoch helps. The review of slice 4 tested the first part
+    (a refused CUT: gate closed, pins unknown, nothing trimmed); the rest is from
+    reading. The barrier needs room that is set aside for its records.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
-    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged):
-    a condition for turning on the trim.
+    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).
+    On this code alone a trim removes them (review of slice 4, by test). So **gb5
+    must land before any wiring**.
+14. **One transaction frame stops the trim for good (required before wiring).** A
+    retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
+    RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of
+    slice 4, N3, from reading). This is safe, but the stream fills up. Nothing writes
+    such frames to an own stream yet; whoever does must first add a survey that
+    says which transactions are finished.
+15. **The cost of the survey** (review of slice 4, N8), not measured: each pass reads
+    A's whole stream once more under the authority lease. That holds back a capture of
+    the barrier, up to its cut timeout. Measure it before wiring.
