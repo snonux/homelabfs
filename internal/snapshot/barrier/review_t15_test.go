@@ -121,8 +121,8 @@ func TestRecoverOpensOnlyAfterTheAbort(t *testing.T) {
 	if _, err := w.m.Advance(w.ctx); err != nil || !w.gate.closed {
 		t.Fatalf("advance: %v", err)
 	}
-	file := &faultFile{File: w.m.log.f, failSync: 1}
-	w.m.log.f = file
+	file := &faultFile{File: w.log().f, failSync: 1}
+	w.log().f = file
 	if _, err := Open(w.ctx, w.m.log, w.config()); err == nil || !w.gate.closed {
 		t.Fatalf("open without a durable abort: %v, gate closed %v", err, w.gate.closed)
 	}
@@ -227,8 +227,8 @@ func TestLogReopensAfterAFailedAckAndAShorterAbort(t *testing.T) {
 				if _, err := w.m.Advance(w.ctx); err != nil {
 					t.Fatal(err)
 				}
-				file := &faultFile{File: w.m.log.f}
-				w.m.log.f = file
+				file := &faultFile{File: w.log().f}
+				w.log().f = file
 				if kind == "sync" {
 					file.failSync = 1
 				} else {

@@ -205,6 +205,10 @@ func (w *world) config() Config {
 		Now: func() time.Duration { return w.now }, Crash: w.crash}
 }
 
+// log is the machine's records: a Log, which stands for A's stream with a B
+// that holds and permits everything.
+func (w *world) log() *Log { return w.m.log.(*Log) }
+
 func (w *world) open() {
 	w.t.Helper()
 	l, err := OpenLog(w.ctx, w.sim, "barrier.log", stream(nodeA))
