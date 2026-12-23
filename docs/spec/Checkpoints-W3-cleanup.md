@@ -282,6 +282,10 @@ There are two causes:
 | default, if cause 2 grows as measured | about 8,000 of one peer | **estimate**, not measured |
 
 By that estimate a crash loop with a restart every 10 seconds needs about a day.
+Another bound may come first: a closure checkpoint lists at most 4096 streams
+(`ClosureCheckpoint.Sources`), those of all nodes together. With more no
+checkpoint can be written, so nothing is trimmed any more. This is from reading
+the format, not from a test.
 
 **A node with too many copies cannot begin a new journal (N10).** The first frame
 of a stream passes the check for peers and limits, but the check for room still
