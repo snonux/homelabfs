@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 // fileState is what a read-only open must leave as it was.
@@ -77,7 +77,7 @@ func TestReadOnlyChangesNothing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err = ix.Update(func(Writer) error { return nil }); !errors.Is(err, bolt.ErrDatabaseReadOnly) {
+	if err = ix.Update(func(Writer) error { return nil }); !errors.Is(err, bolterrors.ErrDatabaseReadOnly) {
 		t.Fatalf("update: %v", err)
 	}
 	if err = ix.Close(); err != nil {
