@@ -7,6 +7,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -162,26 +163,82 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 		}
 		releases = append(releases, s.selection.Through)
 	}
-	op, e := s.newUUID()
-	if e != nil {
-		return e
+	return s.journalReclaim(ctx, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases})
+}
+
+// journalReclaim protects the reclaim of an authorized object.
+func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) error {
+	op, err := s.newUUID()
+	if err != nil {
+		return err
 	}
-	reclaim := record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}
-	if _, fits, e := s.reclaimSize(op, reclaim); e != nil {
-		return e
-	} else if !fits {
-		// No frame can hold it (review 2c5-1 B1): the orphan stays and keeps
-		// counting, and the command or start that offered it goes on.
-		s.unused(op)
-		delete(s.orphans, request.Object.Attr.Object)
-		return nil
+	_, fits, err := s.reclaimSize(op, reclaim)
+	if err != nil {
+		return err
 	}
-	if e = s.protect(ctx, op, reclaim); e != nil {
-		return e
+	if fits {
+		err = s.protect(ctx, op, reclaim)
+	} else {
+		var done bool
+		if done, err = s.shortReclaim(ctx, op, reclaim); err == nil && !done {
+			return nil
+		}
 	}
-	delete(s.releases, request.Object.Attr.Object)
-	delete(s.orphans, request.Object.Attr.Object)
+	if err != nil {
+		return err
+	}
+	delete(s.releases, reclaim.Object)
+	delete(s.orphans, reclaim.Object)
 	return nil
+}
+
+// shortReclaim protects a reclaim whose object has more releases than one
+// frame cites, with the newest of them (task ac5). Leaving the older ones
+// out loses no proof: every release is a protected frame of its own, and the
+// store refuses the reclaim while a pin is active. Nobody charged the room
+// for this frame (laterFrames), so it is admitted as a removing command's,
+// beside all that is owed. Without that room done is false: the object stays
+// an orphan, and the command or start that offered it goes on.
+func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim record.Reclaim) (done bool, err error) {
+	delete(s.orphans, reclaim.Object) // it is not owed
+	reclaim, fits, err := s.newestCited(op, reclaim)
+	if err != nil {
+		return false, err
+	}
+	if fits {
+		err = s.protectTier(ctx, removingTier, op, nil, reclaim)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fsapi.NoSpace) || s.State() == Blocked {
+			return false, err
+		}
+	}
+	s.unused(op)
+	return false, nil
+}
+
+// newestCited is r with only the newest of its citations, as many as an
+// array and a segment hold. fits is false when a segment cannot hold the
+// frame even without citations.
+func (s *Service) newestCited(op fsapi.UUID, r record.Reclaim) (_ record.Reclaim, fits bool, err error) {
+	cited := r.PinsReleased[max(0, len(r.PinsReleased)-record.MaxArray):]
+	r.PinsReleased = cited
+	size, fits, err := s.reclaimSize(op, r)
+	if err != nil || fits {
+		return r, fits, err
+	}
+	r.PinsReleased = nil
+	bare, fits, err := s.reclaimSize(op, r)
+	if err != nil || !fits {
+		return r, false, err
+	}
+	// All citations are references to frames of this stream, of one size.
+	each := (size - bare) / int64(len(cited))
+	room := s.writer.Usage().SegmentBytes - segment.RotationBytes - bare
+	r.PinsReleased = cited[len(cited)-int(room/each):]
+	_, fits, err = s.reclaimSize(op, r)
+	return r, fits, err
 }
 func validEvidence(r record.FrameRef) bool {
 	return r.Position.Valid() && r.StreamKind == 1 && r.Reporter == nil && r.ReporterIncarnation == nil && r.SHA256 != ([32]byte{})

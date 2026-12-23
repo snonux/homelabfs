@@ -294,32 +294,27 @@ func removeWorn(t *testing.T, c wornCase, worn *wornVolume) {
 	if gone := l.Code == fsapi.NotFound || c.op == fsapi.RenameOp && l.Code == fsapi.OK && l.Attr.Object != id; !gone {
 		t.Fatalf("the old name after its removal: %v", l.Code)
 	}
-	want := 1
-	if trimmed {
-		want = 0
-	}
-	if n := orphanCount(f); n != want {
-		t.Fatalf("%d orphans after the removal with %d releases retained, want %d", n, retained, want)
+	if n := orphanCount(f); n != 0 {
+		t.Fatalf("%d orphans after the removal with %d releases retained", n, retained)
 	}
 	if len(f.service.orphans) != 0 {
-		t.Fatal("a reclaim that cannot be journaled is owed")
+		t.Fatal("a reclaim is still owed")
 	}
+	synctest.Wait() // no trim runs while the check reads
+	checkCited(f, id)
 	// The explicit sweep and later commands work with it there.
 	f.ok(fsapi.Command{Operation: fsapi.Reap})
 	orphanOf(f, "other")
-	if n := orphanCount(f); n != want {
-		t.Fatalf("%d orphans after another file came and went, want %d", n, want)
+	if n := orphanCount(f); n != 0 {
+		t.Fatalf("%d orphans after another file came and went", n)
 	}
 	service := f.service
 	again(f)
-	if got := service.Status().Catalog.Totals; got.Orphans != want {
-		t.Fatalf("the status after the clean stop shows %d orphans, want %d", got.Orphans, want)
+	if got := service.Status().Catalog.Totals; got.Orphans != 0 {
+		t.Fatalf("the status after the clean stop shows %d orphans", got.Orphans)
 	}
-	if c.trim {
-		want = 0 // now the start's sweep can reclaim it
-	}
-	if n := orphanCount(f); n != want {
-		t.Fatalf("%d orphans after the last start, want %d", n, want)
+	if n := orphanCount(f); n != 0 {
+		t.Fatalf("%d orphans after the last start", n)
 	}
 	orphanOf(f, "last")
 }
