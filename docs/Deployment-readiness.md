@@ -73,6 +73,11 @@ owner ([CSI decision D3](spec/CSI.md#decisions)). Include multi-volume clients i
 tests without changing production scheduling. Earth remote mounts are recorded
 as future context; replacement of remote NFS access is outside this project.
 
+**The disk under a daemon must take flushes.** On the host itself that is ZFS and nothing
+more is needed. A HomelabFS daemon inside a bhyve guest needs `virtio-blk` or `ahci-hd` for
+its data disk: with `nvme` (FreeBSD 15.1) the guest never flushes, and a confirmed write can
+be lost when the host loses power ([measured](lab/Power-cut.md#first-window-power-cut-20261223-r2)).
+
 ## Capacity and resource admission
 
 Use the proposed [bounded canary capacity plan](Capacity-plan.md) for numeric
