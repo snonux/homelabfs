@@ -541,27 +541,33 @@ func (s *supervisor) check(ctx context.Context) (Config, error) {
 	if _, err := readStages(ctx, h.file.Dir); err != nil {
 		return c, fmt.Errorf("the CSI records: %w", err)
 	}
+	return c, s.checkKeys(ctx, c, h)
+}
+
+// checkKeys is the part of check that uses the keys and certificates of both sides, the
+// host API's and etcd's.
+func (s *supervisor) checkKeys(ctx context.Context, c Config, h *csiHost) error {
 	n, err := nfsSettingsOf(c)
 	if err != nil {
-		return c, err
+		return err
 	}
 	volume, err := fsapi.ParseUUID(c.VolumeID)
 	if err != nil {
-		return c, err
+		return err
 	}
 	api, _, err := h.apiConfig(n, volume, s.logger)
 	if err != nil {
-		return c, err
+		return err
 	}
 	api.Backend = struct{ csihostapi.Backend }{} // never called: this server never listens
 	if _, err := csihostapi.New(api); err != nil {
-		return c, err
+		return err
 	}
 	_, closeClaims, err := openCSIClaims(ctx, h.file, h.cluster) // reads the files; needs no answer
 	if err != nil {
-		return c, err
+		return err
 	}
-	return c, closeClaims()
+	return closeClaims()
 }
 
 // prepare makes a start of the daemon possible, or says why there is none. The

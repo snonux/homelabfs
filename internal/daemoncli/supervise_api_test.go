@@ -71,19 +71,13 @@ func TestSuperviseUnstageWhileRefusing(t *testing.T) {
 		st.Stage == nil || st.Stage.Generation != staged.Stage || len(st.Stage.Publications) != 1 || st.Authority.Incarnation == pod.Authority.Incarnation {
 		t.Fatalf("status %+v", st)
 	}
-	refused := func(what string, e *csihostapi.Error, reason string) {
-		t.Helper()
-		if e == nil || e.Code != csihostapi.CodeUnavailable || e.Reason != reason {
-			t.Fatalf("%s: %v, want %s", what, e, reason)
-		}
-	}
 	unstage := csihostapi.UnstageRequest{StageRef: ref, Authority: st.Authority}
 	stale := unstage
 	stale.Authority = pod.Authority
-	refused("an Unstage from the daemon's life", r.again(csihostapi.OpUnstage, stale, &csihostapi.Empty{}), "stale-authority")
+	wantUnavailable(t, "an Unstage from the daemon's life", r.again(csihostapi.OpUnstage, stale, &csihostapi.Empty{}), "stale-authority")
 	pod.Authority = st.Authority
-	refused("Publish", r.again(csihostapi.OpPublish, pod, &published), "not-ready")
-	refused("Stage", r.again(csihostapi.OpStage, csirecord.StageRequest{Volume: r.volume, View: r.file.View, Boot: csiTestBoot, Mode: csirecord.SingleNodeWriter, Authority: st.Authority}, &staged), "not-ready")
+	wantUnavailable(t, "Publish", r.again(csihostapi.OpPublish, pod, &published), "not-ready")
+	wantUnavailable(t, "Stage", r.again(csihostapi.OpStage, csirecord.StageRequest{Volume: r.volume, View: r.file.View, Boot: csiTestBoot, Mode: csirecord.SingleNodeWriter, Authority: st.Authority}, &staged), "not-ready")
 	if e := r.again(csihostapi.OpUnstage, unstage, &csihostapi.Empty{}); e == nil || e.Reason != "live-publications" {
 		t.Fatal("Unstage under a pod:", e)
 	}
@@ -99,20 +93,38 @@ func TestSuperviseUnstageWhileRefusing(t *testing.T) {
 		t.Fatalf("after the end: %+v", st)
 	}
 	g.want("unstaged", nfs3StatusIO)
-	claims, closeClaims, err := openCSIClaims(t.Context(), r.file, csiTestCluster)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = closeClaims() }()
-	if c, err := csirecord.ReadClaim(t.Context(), claims, r.volume); err != nil || c.Claim.Worker != "" {
-		t.Fatalf("claim %+v %v", c, err)
-	}
+	r.claimIsFree()
+	stopsWithAPI(t, r, s)
+}
+
+// stopsWithAPI: a stop is accepted, and the host API is gone with the process.
+func stopsWithAPI(t *testing.T, r *csiRig, s *supervised) {
+	t.Helper()
 	s.signal(syscall.SIGTERM)
 	if err := s.ends(); err != nil {
 		t.Fatal(err)
 	}
 	if r.apiListens() {
 		t.Fatal("the host API still listens")
+	}
+}
+
+func wantUnavailable(t *testing.T, what string, e *csihostapi.Error, reason string) {
+	t.Helper()
+	if e == nil || e.Code != csihostapi.CodeUnavailable || e.Reason != reason {
+		t.Fatalf("%s: %v, want %s", what, e, reason)
+	}
+}
+
+func (r *csiRig) claimIsFree() {
+	r.t.Helper()
+	claims, closeClaims, err := openCSIClaims(r.t.Context(), r.file, csiTestCluster)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = closeClaims() }()
+	if c, err := csirecord.ReadClaim(r.t.Context(), claims, r.volume); err != nil || c.Claim.Worker != "" {
+		r.t.Fatalf("claim %+v %v", c, err)
 	}
 }
 
