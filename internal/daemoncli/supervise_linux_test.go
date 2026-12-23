@@ -15,12 +15,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
+	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +33,7 @@ const (
 	childEnv  = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
 	configEnv = "HFS_SUPERVISE_CONFIG"
 	fakeEnv   = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
+	hangEnv   = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
 	shortEnv  = "HFS_SUPERVISE_SHORT"
 )
 
@@ -41,9 +44,9 @@ func TestSuperviseHelper(t *testing.T) {
 	}
 	withTestLoopback(t)
 	csihostapi.AdmitLoopbackForTest(true)
-	superviseRetry = 50 * time.Millisecond
+	superviseRetry, superviseReminder = 50*time.Millisecond, 200*time.Millisecond
 	if os.Getenv(shortEnv) != "" {
-		superviseReadyTimeout, superviseGrace = time.Second, 500*time.Millisecond
+		superviseReadyTimeout, superviseGrace, superviseCheck = time.Second, 1500*time.Millisecond, 2*time.Second // a -race process needs 1 s to exit
 	}
 	superviseChild = func(string) (*exec.Cmd, error) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSuperviseHelper$")
@@ -85,6 +88,15 @@ func fakeDaemon(config, how string) int {
 		_ = os.WriteFile(filepath.Join(f.Dir, "fake-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		time.Sleep(time.Minute)
 	}
+	if how == "silent" { // never listens, and SIGQUIT ends it
+		time.Sleep(time.Minute)
+	}
+	if how == "slow" { // starts when the test says so
+		_ = os.WriteFile(filepath.Join(f.Dir, "fake-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		for _, err := os.Lstat(filepath.Join(f.Dir, "go")); err != nil; _, err = os.Lstat(filepath.Join(f.Dir, "go")) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	l, err := net.Listen("tcp", c.NFSListen)
 	if err != nil {
 		return 4
@@ -96,6 +108,7 @@ func fakeDaemon(config, how string) int {
 	}
 	raw, _ := json.Marshal(csiReady{nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, "127.0.0.2:1"})
 	fmt.Println(string(raw))
+	_ = os.WriteFile(filepath.Join(f.Dir, "printed"), nil, 0o600)
 	if how == "stuck" { // stops serving, but does not end
 		signal.Ignore(syscall.SIGQUIT)
 		<-terminated
@@ -103,6 +116,12 @@ func fakeDaemon(config, how string) int {
 		time.Sleep(time.Minute)
 	}
 	<-terminated
+	if how == "swap" { // the configuration changes after the look at it
+		_ = os.Rename(config+".next", config)
+	}
+	if how == "blocked" { // hangs in the kernel, where SIGKILL has no effect
+		_, _ = os.Lstat(os.Getenv(hangEnv))
+	}
 	if how == "late" { // a Stage that was under way when the stop came
 		_ = os.Rename(filepath.Join(f.Dir, "late"), filepath.Join(f.Dir, "records", "records"))
 	}
@@ -166,11 +185,15 @@ func supervise(t *testing.T, r *csiRig, child string, env ...string) *supervised
 	return s
 }
 
-// want waits for the state and returns it; another state fails the test.
+// want waits for the state and returns it; another state fails the test. The two
+// passing states, starting and ending, are skipped unless they are asked for.
 func (s *supervised) want(state, reason string) superviseState {
 	s.t.Helper()
 	select {
 	case st := <-s.states:
+		if (st.Supervisor == "starting" || st.Supervisor == "ending") && st.Supervisor != state {
+			return s.want(state, reason)
+		}
 		if st.Supervisor != state || !strings.Contains(st.Reason, reason) || st.Listen != s.r.c.NFSListen {
 			s.t.Fatalf("state %+v, want %s because of %q", st, state, reason)
 		}
@@ -350,6 +373,10 @@ func TestSupervisePlannedRestart(t *testing.T) {
 	g := r.guest()
 	s.signal(syscall.SIGHUP)
 	g.want("restart", 0)
+	if st := s.want("ending", "restart"); st.PID != first.PID {
+		t.Fatalf("%+v", st)
+	}
+	s.want("starting", "")
 	second := s.want("serving", "")
 	g.want("restarted", 0)
 	if st := r.ready(); second.PID == first.PID || st.Stop != csihostapi.StopClean || st.Stage.Generation != staged.Stage {
@@ -483,7 +510,9 @@ func TestSuperviseSupervisorKilled(t *testing.T) {
 	_ = s.ends()
 	g.want("no supervisor", 0)
 	s = supervise(t, r, "daemon")
-	s.want("waiting", "another daemon")
+	if st := s.want("waiting", "another daemon"); st.PID != daemon.PID {
+		t.Fatalf("%+v, want the PID %d", st, daemon.PID)
+	}
 	g.want("the first daemon", 0)
 	s.signal(syscall.SIGHUP)
 	s.signal(syscall.SIGTERM)
@@ -654,7 +683,8 @@ func TestSuperviseChangedConfig(t *testing.T) {
 	r.wantNFS("changed configuration", nfs3StatusIO)
 }
 
-// TestSuperviseNeedsCSI: without nfs_csi or its directory the command does nothing.
+// TestSuperviseNeedsCSI: without nfs_csi the command does nothing; without its
+// directory it refuses and makes none.
 func TestSuperviseNeedsCSI(t *testing.T) {
 	withTestLoopback(t)
 	run := func(config string, extra ...string) error {
@@ -665,16 +695,76 @@ func TestSuperviseNeedsCSI(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newCSIRig(t)
-	if err := run(r.config, "--disposable-validation"); err == nil || !strings.Contains(err.Error(), "nfs-csi-init") {
-		t.Fatal(err)
-	}
 	for _, extra := range [][]string{nil, {"--disposable-validation", "--refuse-all"}, {"--disposable-validation", "--self-client"}} {
 		if err := run(r.config, extra...); err == nil {
 			t.Fatal("accepted", extra)
 		}
 	}
+	s := supervise(t, r, "fake")
+	s.want("refusing", "nfs-csi-init") // the directory may be lost while a guest has a mount
 	if _, err := os.Lstat(r.file.Dir); !os.IsNotExist(err) {
 		t.Fatal("made the directory:", err)
+	}
+}
+
+// TestWithin: work that hangs costs its bound once, blocks its slot until it has ended,
+// and gives back what it then got.
+func TestWithin(t *testing.T) {
+	old := superviseCheck
+	superviseCheck = 50 * time.Millisecond
+	t.Cleanup(func() { superviseCheck = old })
+	var s slot
+	hung, dropped := make(chan struct{}), make(chan int, 1)
+	if v, err := within(&s, "x", func() (int, error) { <-hung; return 7, nil }, func(v int) { dropped <- v }); v != 0 || err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatal(v, err)
+	}
+	quick := func() (int, error) {
+		return within(&s, "x", func() (int, error) { return 8, nil }, func(int) { t.Error("dropped a result in time") })
+	}
+	if v, err := quick(); v != 0 || err == nil || !strings.Contains(err.Error(), "still hangs") {
+		t.Fatal(v, err)
+	}
+	close(hung)
+	if v := <-dropped; v != 7 {
+		t.Fatal(v)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		v, err := quick()
+		if err == nil && v == 8 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the slot stays taken:", v, err)
+		}
+	}
+	if v, err := quick(); v != 8 || err != nil {
+		t.Fatal(v, err)
+	}
+}
+
+// TestOutbox: a reader that hangs delays no writer; one that reads gets everything in order.
+func TestOutbox(t *testing.T) {
+	r, w := io.Pipe()
+	o := newOutbox(w)
+	done := make(chan struct{})
+	go func() {
+		for i := range 2000 {
+			_, _ = fmt.Fprintf(o, "%d\n", i)
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("a writer waits for the reader")
+	}
+	go func() { o.flush(); _ = w.Close() }()
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Fields(string(raw)); len(lines) < 1024 || lines[0] != "0" || lines[1000] != "1000" {
+		t.Fatal(len(lines), "lines")
 	}
 }
 
@@ -725,4 +815,375 @@ func TestRemoveStaleSocket(t *testing.T) {
 	if _, err := os.Lstat(name); !os.IsNotExist(err) {
 		t.Fatal("the stale socket stays:", err)
 	}
+}
+
+// put replaces a private file.
+func put(t *testing.T, name string, raw []byte) {
+	t.Helper()
+	if err := errors.Join(os.WriteFile(name+".new", raw, 0o600), os.Rename(name+".new", name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func get(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// with is the main configuration after a change.
+func (r *csiRig) with(change func(*Config)) []byte {
+	r.t.Helper()
+	c := r.c
+	change(&c)
+	raw, err := json.Marshal(c)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return raw
+}
+
+// TestSuperviseBadConfigKeepsDaemon (review 1, B1): a planned restart that could not
+// start the daemon again leaves the healthy one alone.
+func TestSuperviseBadConfigKeepsDaemon(t *testing.T) {
+	r := etcdRig(t)
+	s := supervise(t, r, "daemon")
+	first := s.want("serving", "")
+	r.stage()
+	g := r.guest()
+	mainFile, csi := get(t, r.config), get(t, r.c.NFSCSI)
+	csiWith := func(change func(*csiFile)) []byte {
+		f := r.file
+		change(&f)
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	gone := filepath.Join(filepath.Dir(r.config), "gone")
+	refused := 0
+	for _, x := range []struct {
+		what, file string
+		raw        []byte
+	}{
+		{"a typo", r.config, []byte("{y")},
+		{"another address", r.config, r.with(func(c *Config) { c.NFSListen = net.JoinHostPort("127.0.0.2", itoa(freePort(t))) })},
+		{"no mount point", r.config, r.with(func(c *Config) { c.Mountpoint = filepath.Join(gone, "mount") })},
+		{"a typo in nfs_csi", r.c.NFSCSI, []byte("{y")},
+		{"no certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APICert = gone })},
+		{"the key of another certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APIKey = f.EtcdKey })},
+		{"the worker's certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APICert, f.APIKey = f.EtcdCert, f.EtcdKey })},
+		{"no claim store CA", r.c.NFSCSI, csiWith(func(f *csiFile) { f.EtcdCA = f.EtcdKey })},
+	} {
+		put(t, x.file, x.raw)
+		s.signal(syscall.SIGHUP)
+		refused++
+		s.logged("goes on serving", refused)
+		g.want(x.what, 0)
+		put(t, r.config, mainFile)
+		put(t, r.c.NFSCSI, csi)
+	}
+	s.signal(syscall.SIGHUP)
+	s.want("ending", "restart") // the first change of state since
+	if again := s.want("serving", ""); again.PID == first.PID {
+		t.Fatal("not restarted")
+	}
+	g.want("the repaired configuration", 0)
+}
+
+// TestSuperviseConfigChangesWhileStopping: between the look and the start the file
+// becomes a bad one. Nobody serves then but refuse-all.
+func TestSuperviseConfigChangesWhileStopping(t *testing.T) {
+	r := fakeRig(t, true)
+	put(t, r.config+".next", []byte("{y"))
+	s := supervise(t, r, "fake", fakeEnv+"=swap")
+	s.want("serving", "")
+	s.signal(syscall.SIGHUP)
+	s.want("refusing", "configuration")
+	r.wantNFS("changed", nfs3StatusIO)
+}
+
+// TestSuperviseMissingParts (review 1, B2 and 9): whatever is missing at the start but
+// the main file, the export refuses, a stop is refused, and SIGHUP serves after the repair.
+func TestSuperviseMissingParts(t *testing.T) {
+	for what, x := range map[string]struct {
+		of     func(*csiRig) string // moved into a directory of its own
+		reason string
+	}{
+		"volume_dir":  {func(r *csiRig) string { return r.c.VolumeDir }, "pool"},
+		"control_dir": {func(r *csiRig) string { return r.c.ControlDir }, "pool"},
+		"mountpoint":  {func(r *csiRig) string { return r.c.Mountpoint }, "pool"},
+		"dir":         {func(r *csiRig) string { return r.file.Dir }, "pool"},
+		"nfs_csi":     {func(r *csiRig) string { return r.c.NFSCSI }, "pool"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			r := fakeRig(t, true)
+			old := x.of(r)
+			pool := filepath.Join(filepath.Dir(old), "pool")
+			if err := errors.Join(os.Mkdir(pool, 0o700), os.Rename(old, filepath.Join(pool, filepath.Base(old)))); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []*string{&r.c.VolumeDir, &r.c.ControlDir, &r.c.Mountpoint, &r.c.NFSCSI, &r.file.Dir} {
+				if *name == old {
+					*name = filepath.Join(pool, filepath.Base(old))
+				}
+			}
+			r.save()
+			put(t, r.config, r.with(func(*Config) {}))
+			if err := os.Rename(pool, pool+"-unmounted"); err != nil {
+				t.Fatal(err)
+			}
+			s := supervise(t, r, "fake")
+			s.want("refusing", x.reason)
+			r.wantNFS("missing", nfs3StatusIO)
+			s.signal(syscall.SIGTERM)
+			s.logged("stop refused", 1)
+			s.signal(syscall.SIGHUP)
+			s.logged("keeps refusing", 1)
+			r.wantNFS("still missing", nfs3StatusIO)
+			if err := os.Rename(pool+"-unmounted", pool); err != nil {
+				t.Fatal(err)
+			}
+			s.signal(syscall.SIGHUP)
+			s.want("serving", "")
+			if got := readStop(r.file.Dir); got != csihostapi.StopKilled {
+				t.Fatal("the daemon is told that the last server stopped:", got)
+			}
+		})
+	}
+	t.Run("a broken nfs_csi", func(t *testing.T) {
+		r := fakeRig(t, true)
+		put(t, r.c.NFSCSI, []byte("{y"))
+		s := supervise(t, r, "fake")
+		s.want("refusing", "nfs_csi")
+		r.wantNFS("broken", nfs3StatusIO)
+		r.save()
+		s.signal(syscall.SIGHUP)
+		s.want("serving", "")
+	})
+}
+
+// TestSuperviseVolumeInUse: without the nfs_csi file the records' lock is unknown. The
+// volume's own lock still says that a daemon lives, and nothing answers beside it.
+func TestSuperviseVolumeInUse(t *testing.T) {
+	r := etcdRig(t)
+	s := supervise(t, r, "daemon")
+	daemon := s.want("serving", "")
+	r.stage()
+	g := r.guest()
+	kill(t, s.cmd.Process.Pid)
+	_ = s.ends()
+	put(t, r.c.NFSCSI, []byte("{y"))
+	s = supervise(t, r, "daemon")
+	if st := s.want("waiting", "volume"); st.PID != daemon.PID {
+		t.Fatalf("%+v, want the PID %d", st, daemon.PID)
+	}
+	g.want("the daemon", 0)
+	kill(t, daemon.PID)
+	s.want("refusing", "nfs_csi")
+	g.want("the daemon killed", nfs3StatusIO)
+	r.save()
+	s.signal(syscall.SIGHUP)
+	s.want("serving", "")
+	g.want("repaired", 0)
+}
+
+// TestSuperviseReadyLimit: the limit comes from the configuration as it is at the
+// start of the daemon, and the log repeats that nothing answers.
+func TestSuperviseReadyLimit(t *testing.T) {
+	r := fakeRig(t, true)
+	put(t, r.config, r.with(func(c *Config) { c.NFSReadyTimeoutMS = 1500 }))
+	s := supervise(t, r, "fake", fakeEnv+"=silent")
+	s.want("starting", "")
+	if st := s.want("starting", ""); st.PID == 0 {
+		t.Fatalf("no PID: %+v", st)
+	}
+	s.logged("nothing may answer the export", 2)
+	s.want("ending", "not ready within 1.5s")
+	s.want("refusing", "not ready within 1.5s")
+	put(t, r.config, r.with(func(c *Config) { c.NFSReadyTimeoutMS = 2500 }))
+	s.signal(syscall.SIGHUP)
+	s.want("refusing", "not ready within 2.5s")
+}
+
+// TestSuperviseKilledDuringStart (review 1, item 2): the daemon prints its ready line
+// although nobody reads it any more, and goes on.
+func TestSuperviseKilledDuringStart(t *testing.T) {
+	r := fakeRig(t, true)
+	s := supervise(t, r, "fake", fakeEnv+"=slow")
+	pidFile := filepath.Join(r.file.Dir, "fake-pid")
+	appears(t, pidFile)
+	s.signal(syscall.SIGKILL)
+	_ = s.ends()
+	pid, err := strconv.Atoi(string(get(t, pidFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	put(t, filepath.Join(r.file.Dir, "go"), nil)
+	appears(t, filepath.Join(r.file.Dir, "printed"))
+}
+
+func appears(t *testing.T, name string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if raw, err := os.ReadFile(name); err == nil && (len(raw) > 0 || filepath.Base(name) == "printed") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("never made:", name)
+		}
+	}
+}
+
+// hangingFS answers for its root only; every lookup in it hangs until released.
+type hangingFS struct {
+	fuse.RawFileSystem
+	release chan struct{}
+	asked   chan struct{}
+}
+
+func (h *hangingFS) GetAttr(_ <-chan struct{}, _ *fuse.GetAttrIn, out *fuse.AttrOut) fuse.Status {
+	out.Ino, out.Mode, out.Nlink = 1, syscall.S_IFDIR|0o755, 2
+	return fuse.OK
+}
+
+func (h *hangingFS) Lookup(<-chan struct{}, *fuse.InHeader, string, *fuse.EntryOut) fuse.Status {
+	select {
+	case h.asked <- struct{}{}:
+	default:
+	}
+	<-h.release
+	return fuse.ENOENT
+}
+
+// hang mounts a file system like a suspended pool. It returns a path in it and the
+// function that ends the hanging.
+func hang(t *testing.T) (path string, h *hangingFS, release func()) {
+	t.Helper()
+	if os.Getenv("HOMELABFS_FUSE_INTEGRATION") != "1" {
+		t.Skip("requires explicit HOMELABFS_FUSE_INTEGRATION=1 run authorization")
+	}
+	dir := shortBase(t)
+	h = &hangingFS{fuse.NewDefaultRawFileSystem(), make(chan struct{}), make(chan struct{}, 1)}
+	server, err := fuse.NewServer(h, dir, &fuse.MountOptions{DirectMount: true, Name: "hfs-hang"})
+	if err != nil {
+		t.Skip("no FUSE mount:", err)
+	}
+	go server.Serve()
+	if err := server.WaitMount(); err != nil {
+		t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { close(h.release) })
+	t.Cleanup(func() {
+		release()
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			err := server.Unmount()
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Error("unmount:", err)
+				return
+			}
+		}
+	})
+	return filepath.Join(dir, "x"), h, release
+}
+
+// TestSuperviseHungDisk (review 1, B3): a disk that does not answer bounds neither the
+// time without an answer nor silences the supervisor.
+func TestSuperviseHungDisk(t *testing.T) {
+	t.Run("start", func(t *testing.T) {
+		path, _, release := hang(t)
+		r := fakeRig(t, true)
+		put(t, r.config, r.with(func(c *Config) { c.VolumeDir = path }))
+		s := supervise(t, r, "fake", shortEnv+"=1")
+		s.want("starting", "")
+		s.want("refusing", "did not finish within")
+		r.wantNFS("hung", nfs3StatusIO)
+		s.signal(syscall.SIGHUP)
+		s.logged("keeps refusing", 1)
+		s.logged("still hangs", 1)
+		s.signal(syscall.SIGTERM) // the records are on another disk
+		s.logged("a stage is recorded", 1)
+		r.wantNFS("hung", nfs3StatusIO)
+		release()
+	})
+	t.Run("nfs_csi", func(t *testing.T) {
+		path, _, _ := hang(t)
+		r := fakeRig(t, true)
+		put(t, r.config, r.with(func(c *Config) { c.NFSCSI = path }))
+		s := supervise(t, r, "fake", shortEnv+"=1")
+		s.want("refusing", "did not finish within")
+		r.wantNFS("hung", nfs3StatusIO)
+		s.signal(syscall.SIGTERM)
+		s.logged("stop refused", 1)
+	})
+	t.Run("restart", func(t *testing.T) {
+		path, _, _ := hang(t)
+		r := fakeRig(t, true)
+		good, bad := get(t, r.config), r.with(func(c *Config) { c.Mountpoint = path })
+		put(t, r.config+".next", bad)
+		s := supervise(t, r, "fake", shortEnv+"=1", fakeEnv+"=swap")
+		s.want("serving", "")
+		s.signal(syscall.SIGHUP)
+		s.want("refusing", "did not finish within")
+		r.wantNFS("hung after the stop", nfs3StatusIO)
+		put(t, r.config, good)
+	})
+	t.Run("restart asked for", func(t *testing.T) {
+		path, _, _ := hang(t)
+		r := fakeRig(t, true)
+		s := supervise(t, r, "fake", shortEnv+"=1")
+		first := s.want("serving", "")
+		good := get(t, r.config)
+		put(t, r.config, r.with(func(c *Config) { c.Mountpoint = path }))
+		s.signal(syscall.SIGHUP)
+		s.logged("goes on serving", 1)
+		put(t, r.config, good)
+		kill(t, first.PID)
+		s.want("refusing", "killed")
+		r.wantNFS("the look still hangs", nfs3StatusIO)
+	})
+	t.Run("survives SIGKILL", func(t *testing.T) {
+		path, h, release := hang(t)
+		r := fakeRig(t, true)
+		s := supervise(t, r, "fake", shortEnv+"=1", fakeEnv+"=blocked", hangEnv+"="+path)
+		daemon := s.want("serving", "")
+		s.signal(syscall.SIGHUP)
+		<-h.asked
+		s.want("ending", "restart")
+		if st := s.want("unanswered", "SIGKILL"); st.PID != daemon.PID {
+			t.Fatalf("%+v, want the PID %d", st, daemon.PID)
+		}
+		s.logged("survives SIGKILL", 3)
+		raw := string(get(t, s.log))
+		if !strings.Contains(raw[strings.LastIndex(raw, "survives SIGKILL"):], strconv.Itoa(daemon.PID)) {
+			t.Fatal("no PID in the reminder")
+		}
+		s.signal(syscall.SIGHUP)
+		s.signal(syscall.SIGTERM)
+		s.logged("stop refused", 1)
+		select {
+		case st := <-s.states:
+			t.Fatalf("a second server beside the daemon? %+v", st)
+		case <-time.After(500 * time.Millisecond):
+		}
+		dir, err := os.Open(r.file.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = dir.Close() }()
+		if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+			t.Fatal("the daemon's lock:", err)
+		}
+		release()
+		s.want("refusing", "the daemon exited") // of SIGQUIT or SIGKILL, whichever came through
+		r.wantNFS("gone at last", nfs3StatusIO)
+	})
 }

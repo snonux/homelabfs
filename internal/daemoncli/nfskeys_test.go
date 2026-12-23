@@ -21,7 +21,7 @@ import (
 )
 
 // nfsKeyNames are the task 855 (NFS5) configuration keys.
-var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi"}
+var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms"}
 
 // shortBase is a private directory with a short path: the admin socket in
 // the control directory must fit a Unix socket address.
@@ -102,6 +102,10 @@ func TestNFSKeysRefused(t *testing.T) {
 		"client only":            func(c *Config) { c.NFSClient = "192.168.250.2" },
 		"budget only":            func(c *Config) { c.NFSLogicalBytes = 64 << 20 },
 		"connections only":       func(c *Config) { c.NFSMaxConnections = 2 },
+		"ready limit only":       func(c *Config) { c.NFSReadyTimeoutMS = 5000 },
+		"ready limit 999 ms":     func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 999 },
+		"ready limit over a day": func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 24*3600*1000 + 1 },
+		"ready limit negative":   func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = -1 },
 		"no budget":              func(c *Config) { validNFS(c); c.NFSLogicalBytes = 0 },
 		"budget below 4 MiB":     func(c *Config) { validNFS(c); c.NFSLogicalBytes = 2 << 20 },
 		"budget above 128 MiB":   func(c *Config) { validNFS(c); c.NFSLogicalBytes = 256 << 20 },

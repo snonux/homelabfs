@@ -79,6 +79,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	if v.command == "nfs-status" {
 		return runNFSStatus(ctx, v.config, output)
 	}
+	if v.command == "nfs-supervise" {
+		return runNFSSupervise(ctx, v.config, output, stderr) // task ta5
+	}
 	c, err := loadConfig(ctx, v.config)
 	if err != nil {
 		return err
@@ -92,9 +95,6 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 		return encodeVolume(output, identity, err)
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
-	if v.command == "nfs-supervise" {
-		return runNFSSupervise(ctx, v.config, c, output, stderr, logger) // task ta5
-	}
 	if v.command == "nfs-serve" && v.refuseAll {
 		return runNFSRefuseAll(ctx, c, output, logger)
 	}
