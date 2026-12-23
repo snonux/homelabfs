@@ -333,6 +333,16 @@ throwaway merge, made before review round 2; it is to be repeated (section 9).
 | Full journal (`TestFillTmpfs`) | tmpfs runs full | here it opens with all 348 commands. Before gc5 half a frame stayed, which is the FAIL of `full` |
 | Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut or under one that hits nothing, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
 
+**Again for the first window** (2026-12-23, build `15ed0ecf` with gc5, ub5 and 4d5, on a
+32-core Linux machine): all four PASS.
+
+| Rehearsal | Result |
+|---|---|
+| `TestKillKeepsEveryAcknowledgement` | PASS, 4 rounds, `--trim` jobs included |
+| `TestKillInUndo` | PASS, held 6 of 6; half a frame in the 2 rounds killed before the undo |
+| `TestLoopCut` | PASS in all, 12 rounds, on 4 CPUs. On all 32 it was INCONCLUSIVE for `tear` only: the 1 MiB streams were full before the cut. Nothing acknowledged was missing in either |
+| `TestFillTmpfs` | PASS, opens with all 348 commands |
+
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.
 
