@@ -31,6 +31,18 @@ type modelProducer struct {
 	refused atomic.Int64
 }
 
+// producerSeeds are the seeds from first on that run with a producer: every step
+// with every fate, its envelope lost or not, each with one of the two holders in
+// turn. All 96 combinations would take over a minute under the race detector.
+func producerSeeds(first uint64) (seeds []uint64) {
+	const half = modelSteps * modelFates * 2
+	for n := range uint64(half) {
+		holder := (n + n/modelSteps + n/(modelSteps*modelFates)) % 2
+		seeds = append(seeds, first+n+half*holder)
+	}
+	return seeds
+}
+
 // produce starts the producers of the seed: at A, and at B and C, where they
 // must never use their disk.
 func (m *model) produce(seed uint64) {

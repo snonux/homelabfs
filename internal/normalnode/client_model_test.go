@@ -390,17 +390,17 @@ func (m *model) judge(tally *modelTally) {
 // 6 steps, 4 fates, the envelope of the step lost or not, either writer as the
 // holder: 96 combinations, each with modelRounds different scripts. In the rounds
 // after those the checkpoint producer runs too (client_checkpoint_model_test.go).
-const (
-	modelRounds         = 2
-	modelProducerRounds = 1
-)
+const modelRounds = 2
 
 func TestHolderLossModel(t *testing.T) {
 	var tally modelTally
 	alone := uint64(modelSteps * modelFates * 4 * modelRounds)
-	seeds := alone + modelSteps*modelFates*4*modelProducerRounds
+	beside := producerSeeds(alone)
 	t.Run("seeds", func(t *testing.T) {
-		for seed := range seeds {
+		for seed := range alone + uint64(len(beside)) {
+			if seed >= alone {
+				seed = beside[seed-alone]
+			}
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
 				m := newModel(t, seed)
@@ -424,7 +424,7 @@ func TestHolderLossModel(t *testing.T) {
 	t.Logf("%d seeds: %d writes done, %d in doubt (%d of them applied), %d calls refused, %d reads", tally.runs.Load(),
 		tally.ok.Load(), tally.doubt.Load(), tally.applied.Load(), tally.refused.Load(), tally.reads.Load())
 	t.Logf("%d checkpoints, %d passes of a producer refused", tally.checkpoints.Load(), tally.passesRefused.Load())
-	if n := int64(seeds - alone); tally.checkpoints.Load() < 3*n || tally.passesRefused.Load() < n {
+	if n := int64(len(beside)); tally.checkpoints.Load() < 3*n || tally.passesRefused.Load() < n {
 		t.Error("the producer was exercised too little")
 	}
 	if runs := tally.runs.Load(); tally.ok.Load() < runs || tally.reads.Load() < runs || tally.applied.Load() == 0 || tally.doubt.Load() == tally.applied.Load() {

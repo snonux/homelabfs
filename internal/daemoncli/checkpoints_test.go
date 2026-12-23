@@ -102,6 +102,10 @@ func TestCheckpointsBesideClients(t *testing.T) {
 		s.must(1, createCommand(s.root(1), fmt.Sprint("more ", n)))
 	}
 	s.await("a second one", func() bool { o := s.checkpoints(0); return o.Published >= 2 && o.Err == nil })
+	// One handle for both would let a slow rename of the producer stop A's journal.
+	if a := s.serves[0]; a.store == nil || a.store == a.journal {
+		t.Fatal("the producer shares the journals' disk handle")
+	}
 	for m := 1; m < 3; m++ {
 		if o := s.checkpoints(m); o.Published != 0 || o.Err != nil {
 			t.Fatalf("daemon %d: %+v", m, o)

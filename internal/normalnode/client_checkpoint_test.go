@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -281,55 +282,102 @@ func clientFailAt(t *testing.T, k int, crash bool) bool {
 	return true
 }
 
-// A disk that hangs at any step, or a copy that cannot be read, keeps the
-// producer and no client: writes and reads of both nodes go on meanwhile. The
-// checkpoint that comes at last is the one of its cut.
+// A producer that hangs at any step of its first pass, on its disk or right after
+// it read the copies, keeps no client: writes and reads of both nodes go on
+// meanwhile. The checkpoint that comes at last is whole.
 func TestClientCheckpointHangs(t *testing.T) {
-	for i, at := range []string{"create", "write", "sync", "rename", "syncdir", "copies"} {
-		t.Run(at, func(t *testing.T) {
-			t.Parallel()
-			c := newClientWorld(t, 8200+uint64(i), time.Second)
-			disk := newStoreDisk(t, vfs.Config{})
-			p := c.producerAt(roleA, disk, 1)
-			defer stopProducer(t, p)
-			c.writes(roleC, "one")
-			hung, release := make(chan struct{}), make(chan struct{})
-			var once atomic.Bool
-			hang := func(op string) error {
-				if strings.HasPrefix(op, at) && once.CompareAndSwap(false, true) {
-					close(hung)
-					<-release
+	const lanes = 4
+	var steps atomic.Int64
+	t.Run("steps", func(t *testing.T) {
+		for lane := range lanes {
+			t.Run(fmt.Sprint(lane), func(t *testing.T) {
+				t.Parallel()
+				for k := lane; clientHangAt(t, k); k += lanes {
+					steps.Add(1)
 				}
-				return nil
-			}
-			disk.step.Store(&hang)
-			// The question for a promise follows the copies' last read.
-			p.o.Promise = func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, hang("copies") }
-			passed := make(chan error, 1)
-			go func() { passed <- p.pass(t.Context()) }()
-			<-hung
-			for _, node := range []int{roleB, roleC} {
-				for n := range 3 {
-					c.writes(node, fmt.Sprintf("%d of %d", n, node))
-				}
-				r, err := c.dispatch(node, fsapi.Command{Operation: fsapi.Getattr, Object: c.rootOf(node)})
-				if err != nil || c.code(r) != fsapi.OK {
-					t.Fatalf("a read: %v", err)
-				}
-			}
-			if len(passed) != 0 {
-				t.Fatal("the pass did not hang")
-			}
-			close(release)
-			if err := <-passed; err != nil {
-				t.Fatal(err)
-			}
-			c.mustPass(p)
-			for _, k := range c.chain(disk.Simulator) {
-				c.holds(k, c.claims())
-			}
-		})
+			})
+		}
+	})
+	if n := steps.Load(); !t.Failed() && n < 14 { // the empty store, the question for a promise, and three files
+		t.Fatalf("only %d steps", n)
 	}
+	t.Logf("%d steps", steps.Load())
+}
+
+// clientHangAt hangs the pass at its step k; false if it has no step k.
+func clientHangAt(t *testing.T, k int) bool {
+	t.Helper()
+	c := newClientWorld(t, 8200+uint64(k), time.Second)
+	disk := newStoreDisk(t, vfs.Config{})
+	p := c.producerAt(roleA, disk, 1)
+	defer stopProducer(t, p)
+	c.writes(roleC, "one")
+	hung, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	var seen atomic.Int64
+	hang := func(string) error {
+		if seen.Add(1) == int64(k+1) {
+			close(hung)
+			<-release
+		}
+		return nil
+	}
+	disk.step.Store(&hang)
+	p.o.Promise = func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, hang("") }
+	passed := make(chan error, 1)
+	go func() { passed <- p.pass(t.Context()) }()
+	select {
+	case <-hung:
+	case err := <-passed:
+		if err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+	failed := c.goOn()
+	if len(passed) != 0 {
+		t.Fatal("the pass did not hang")
+	}
+	free()
+	if err := <-passed; err != nil || failed != "" {
+		t.Fatalf("step %d: %v, %s", k, err, failed)
+	}
+	c.mustPass(p)
+	for _, k := range c.chain(disk.Simulator) {
+		c.holds(k, c.claims())
+	}
+	return true
+}
+
+// goOn writes and reads at B and at C, and says what failed, or that they wait.
+func (c *clientWorld) goOn() string {
+	done := make(chan string, 1)
+	go func() { done <- c.writesAndReads() }()
+	select {
+	case failed := <-done:
+		return failed
+	case <-time.After(10 * time.Second):
+		return "the clients wait"
+	}
+}
+
+func (c *clientWorld) writesAndReads() string {
+	for _, node := range []int{roleB, roleC} {
+		for _, command := range []fsapi.Command{
+			{Operation: fsapi.Create, Parent: c.rootOf(node), Name: fmt.Sprint("of ", node), Mode: 0o644, Flags: clientFlags},
+			{Operation: fsapi.Getattr, Object: c.rootOf(node)},
+		} {
+			r, err := c.dispatch(node, command)
+			if err != nil {
+				return err.Error()
+			}
+			if out, err := r.Completion().Wait(c.t.Context()); err != nil || out.Code != fsapi.OK {
+				return fmt.Sprintf("node %d, operation %d: %v, %v", node, command.Operation, out.Code, err)
+			}
+		}
+	}
+	return ""
 }
 
 func (c *clientWorld) rootOf(i int) fsapi.ObjectID {
@@ -546,6 +594,32 @@ func TestClientCheckpointCarriesRetiredClaims(t *testing.T) {
 		t.Fatal("published without a claim")
 	}
 	c.writes(roleC, "eight")
+	c.carriesOnlyRetired(p, chain[0])
+}
+
+// carriesOnlyRetired wants a claim of the checkpoint before only if the view says
+// that it retired it, and none that contradicts the view's.
+func (c *clientWorld) carriesOnlyRetired(p *checkpointer, last publishedCheckpoint) {
+	c.t.Helper()
+	current, _, err := p.store.Current()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	e, k := &checkpointEvidence{store: p.store, current: &current}, last.manifest.Cut
+	state := last.state
+	state.Claims = slices.DeleteFunc(slices.Clone(state.Claims), func(claim logicalview.Claim) bool { return claim.Stage.Slot.Serial == 1 })
+	if whole, err := e.wholeLedger(c.t.Context(), state, k); err != nil || len(whole.Claims) != 5 {
+		c.t.Fatalf("a retired claim: %v", err)
+	}
+	unknown := state
+	unknown.Identities = nil
+	if _, err := e.wholeLedger(c.t.Context(), unknown, k); !errors.Is(err, errLedger) {
+		c.t.Fatalf("a claim that vanished without a retirement: %v", err)
+	}
+	state.Claims[0].Stage.Claim[0] ^= 1
+	if _, err := e.wholeLedger(c.t.Context(), state, k); !errors.Is(err, errLedger) || !strings.Contains(err.Error(), "another claim") {
+		c.t.Fatalf("another claim for the same slot: %v", err)
+	}
 }
 
 // wholeLedger refuses every ledger that is not one resolved claim for each slot.
@@ -585,6 +659,9 @@ func TestClientCheckpointWholeLedger(t *testing.T) {
 func TestClientCheckpointCutBetweenQueuedSlots(t *testing.T) {
 	c := newClientWorld(t, 8700, 5*time.Second)
 	gates := map[fsapi.UUID]chan struct{}{c.ac: make(chan struct{}), c.sessionOf(roleB): make(chan struct{})}
+	openC, openB := sync.OnceFunc(func() { close(gates[c.ac]) }), sync.OnceFunc(func() { close(gates[c.sessionOf(roleB)]) })
+	defer openB() // a failed test must not leave the world waiting
+	defer openC()
 	arrived := map[fsapi.UUID]chan struct{}{c.ac: make(chan struct{}), c.sessionOf(roleB): make(chan struct{})}
 	c.net.lose = func(f transport.Frame) bool {
 		if r, err := record.DecodeNormal(f.Body); err == nil {
@@ -607,13 +684,13 @@ func TestClientCheckpointCutBetweenQueuedSlots(t *testing.T) {
 	w := &cutWish{authority: c.authority, taken: make(chan clientCut, 1)}
 	c.machine(func(cl *closure) {
 		if err := w.take(t.Context(), cl); !errors.Is(err, errCutSlotOpen) {
-			t.Fatalf("a cut while a slot is open: %v", err)
+			t.Errorf("a cut while a slot is open: %v", err)
 		}
 		cl.wish.Store(w)
 	})
 	second := of(roleB, "second")
 	c.until("B's request", func() bool { return c.net.requestsSent() == 2 })
-	close(gates[c.ac])
+	openC()
 	<-arrived[c.sessionOf(roleB)] // the next slot is open
 	select {
 	case cut := <-w.taken:
@@ -623,7 +700,7 @@ func TestClientCheckpointCutBetweenQueuedSlots(t *testing.T) {
 	default:
 		t.Fatal("no cut between the two slots")
 	}
-	close(gates[c.sessionOf(roleB)])
+	openB()
 	if c.code(first) != fsapi.OK || c.code(second) != fsapi.OK {
 		t.Fatal("the writes failed")
 	}
@@ -674,10 +751,13 @@ func TestClientCheckpointBehindAnOpenSlot(t *testing.T) {
 	p.o.Drain = 30 * time.Millisecond
 	c.writes(roleC, "one")
 	gate, arrived := make(chan struct{}), make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	defer open()
+	there := sync.OnceFunc(func() { close(arrived) })
 	c.net.lose = func(f transport.Frame) bool {
 		if r, err := record.DecodeNormal(f.Body); err == nil {
 			if _, choice := r.Payload.(record.OriginChoice); choice {
-				close(arrived)
+				there()
 				<-gate
 			}
 		}
@@ -696,11 +776,26 @@ func TestClientCheckpointBehindAnOpenSlot(t *testing.T) {
 			t.Error("the ended pass still asks for a cut")
 		}
 	})
-	close(gate)
+	open()
 	if c.code(r) != fsapi.OK {
 		t.Fatal("the write failed")
 	}
 	c.mustPass(p)
+	// A handle, as a read holds it inside A, belongs to no checkpoint either.
+	c.writes(roleC, "three")
+	c.machine(func(cl *closure) {
+		o, err := cl.view.Begin(t.Context())
+		if err == nil {
+			_, err = o.Open(t.Context(), c.rootOf(roleC), fsapi.OpenFlags{Access: fsapi.ReadOnly})
+			err = errors.Join(err, o.Close())
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	if err := p.pass(t.Context()); !errors.Is(err, errCutHandle) {
+		t.Fatalf("with an open handle: %v", err)
+	}
 }
 
 // A copy that is behind the cut refuses the checkpoint; frames of later slots do
@@ -713,7 +808,9 @@ func TestClientCheckpointCopies(t *testing.T) {
 	c.writes(roleC, "one")
 	c.net.settle()
 	files := diskFiles(t, c.disks[roleC])
-	delete(files, slices.Max(slices.DeleteFunc(slices.Collect(maps.Keys(files)), func(name string) bool { return !strings.HasSuffix(name, ".hfsn") })))
+	name := slices.Max(slices.DeleteFunc(slices.Collect(maps.Keys(files)), func(name string) bool { return !strings.HasSuffix(name, ".hfsn") }))
+	last := files[name]
+	delete(files, name)
 	p.o.Streams = func(ctx context.Context, a record.NormalAuthority) ([]CheckpointStream, error) {
 		out, err := c.copies(ctx, a)
 		if err != nil {
@@ -727,14 +824,36 @@ func TestClientCheckpointCopies(t *testing.T) {
 	} else {
 		t.Log(err)
 	}
-	// C goes on between the cut and the read of its copy.
+	// The frame that A still lacks arrives while the pass waits for it.
+	p.o.Streams = func(ctx context.Context, a record.NormalAuthority) ([]CheckpointStream, error) {
+		out, err := c.copies(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		late, err := segment.OpenRollingOriginSource(ctx, diskWith(t, files), out[1].Stream, segment.OriginLimits{})
+		out[1].Source = &lateCopy{OriginSource: late, frame: last}
+		return out, err
+	}
+	c.mustPass(p)
+	if k := c.chain(disk.Simulator); len(k) != 1 {
+		t.Fatalf("%d checkpoints", len(k))
+	}
+	c.coversOnlyItsCut(p, disk)
+}
+
+// coversOnlyItsCut lets C go on between the cut and the read of its copy: the
+// frames after the cut belong to no slot of the checkpoint, so it leaves them out.
+func (c *clientWorld) coversOnlyItsCut(p *checkpointer, disk *gcDisk) {
+	t := c.t
+	t.Helper()
+	c.writes(roleC, "more")
 	more := true
 	p.o.Streams = func(ctx context.Context, a record.NormalAuthority) ([]CheckpointStream, error) {
 		out, err := c.copies(ctx, a)
 		out[1].Source = growingCopy{out[1].Source, func() {
 			if more {
 				more = false
-				c.writes(roleC, "two")
+				c.writes(roleC, "meanwhile")
 			}
 		}}
 		return out, err
@@ -742,7 +861,7 @@ func TestClientCheckpointCopies(t *testing.T) {
 	c.mustPass(p)
 	k := c.chain(disk.Simulator)[0]
 	c.holds(k, c.claims())
-	if k.serial() != 1 || len(k.manifest.Slots) != 1 || more {
+	if k.serial() != 2 || len(k.manifest.Slots) != 1 || more {
 		t.Fatalf("checkpoint at %d lists %d slots", k.serial(), len(k.manifest.Slots))
 	}
 	of := c.nodes[roleC].launch.Node
@@ -752,8 +871,22 @@ func TestClientCheckpointCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := nextSeqOf(copies[1].Source); k.manifest.Sources[i].Through+1 >= end {
-		t.Fatalf("the checkpoint at 1 covers C's stream to %d of %d", k.manifest.Sources[i].Through, end-1)
+		t.Fatalf("the checkpoint at 2 covers C's stream to %d of %d", k.manifest.Sources[i].Through, end-1)
 	}
+}
+
+// lateCopy gets its last frame when it is looked at a second time.
+type lateCopy struct {
+	*segment.OriginSource
+	frame string
+	looks int
+}
+
+func (l *lateCopy) Instances() []segment.OriginInstance {
+	if l.looks++; l.looks == 2 {
+		_, _ = l.Append(context.Background(), []byte(l.frame)) // a failure leaves the copy short
+	}
+	return l.OriginSource.Instances()
 }
 
 // growingCopy gets more frames right before it is read.
