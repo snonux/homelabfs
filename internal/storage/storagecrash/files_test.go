@@ -26,27 +26,40 @@ const rebuildCut = 41
 
 // reuseFileCases are the file steps with Reuse on: in the first start, in a
 // rebuild from genesis after a refused reuse, and in the workload, there
-// also with Trim on after trims.
+// also with Trim on after trims. Each names what its first reopen must do
+// (Reopen, task ic5): a kill before the workspace holds a record leaves
+// nothing to reuse, and after one the reuse must work, or a fault that costs
+// every start a full replay would pass. A case that must reuse runs in
+// lockstep with its committer: a kill inside a free commit can lose an
+// interval that changed a block in part, which refuses the reuse by design.
+// A rebuild killed while it replays has replayed only a part of the
+// journal, so its reopen may be refused for the length of the rest
+// (reopenLost), and for nothing else.
 func reuseFileCases() []crashCase {
 	const ops, trimOps = 60, 120
 	var cs []crashCase
 	for _, p := range startFiles {
 		for nth := uint64(1); nth <= p.hits; nth++ {
-			cs = append(cs, crashCase{Hook: p.hook, Nth: nth, Arm: armFirst, Seed: 1, Ops: ops, Reuse: true},
-				rebuildCase(p.hook, nth, ops))
+			cs = append(cs, crashCase{Hook: p.hook, Nth: nth, Arm: armFirst, Seed: 1, Ops: ops, Reuse: true, Reopen: reopenRebuilt},
+				rebuildCase(p.hook, nth, ops, reopenRebuilt))
 		}
 	}
-	cs = append(cs, rebuildCase(failpoint.StorageObjectPayload, 1, ops), rebuildCase(failpoint.StoragePayloadUnlinked, 1, ops),
-		rebuildCase(failpoint.ApplyBeforeApply, 30, ops), rebuildCase(failpoint.StorageCommitMeta, 2, ops))
-	for _, h := range []failpoint.Name{failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload} {
-		cs = append(cs, crashCase{Hook: h, Nth: 9, Arm: armLive, Seed: 1, Ops: ops, Reuse: true},
-			crashCase{Hook: h, Nth: 20, Arm: armLive, Seed: 1, Ops: trimOps, Reuse: true, Trim: true})
+	cs = append(cs, rebuildCase(failpoint.StorageObjectPayload, 1, ops, reopenRebuilt), rebuildCase(failpoint.StoragePayloadUnlinked, 1, ops, reopenLost),
+		rebuildCase(failpoint.ApplyBeforeApply, 30, ops, reopenLost), rebuildCase(failpoint.StorageCommitMeta, 2, ops, reopenLost))
+	reused := func(h failpoint.Name, nth uint64, arm string) crashCase {
+		return crashCase{Hook: h, Nth: nth, Arm: arm, Seed: 1, Ops: ops, Reuse: true, Lockstep: true, Reopen: reopenReused}
 	}
-	cs = append(cs, crashCase{Hook: failpoint.StoragePayloadUnlinked, Nth: 1, Arm: armLive, Seed: 1, Ops: ops, Reuse: true},
-		crashCase{Hook: failpoint.StoragePayloadUnlinked, Nth: 3, Arm: armLive, Seed: 1, Ops: ops, Reuse: true},
-		crashCase{Hook: failpoint.StoragePayloadUnlinked, Nth: 1, Arm: armReap, Seed: 1, Ops: ops, Reuse: true})
+	for _, h := range []failpoint.Name{failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload} {
+		trimmed := reused(h, 20, armLive)
+		trimmed.Ops, trimmed.Trim = trimOps, true
+		cs = append(cs, reused(h, 9, armLive), trimmed)
+	}
+	cs = append(cs, reused(failpoint.StoragePayloadUnlinked, 1, armLive), reused(failpoint.StoragePayloadUnlinked, 3, armLive),
+		reused(failpoint.StoragePayloadUnlinked, 1, armReap))
 	for _, p := range progressSteps {
-		cs = append(cs, crashCase{Hook: failpoint.ApplyAfterApply, Nth: 3, Arm: armLive, Seed: 1, Ops: ops, Reuse: true, Progress: p})
+		c := reused(failpoint.ApplyAfterApply, 3, armLive)
+		c.Progress = p
+		cs = append(cs, c)
 	}
 	return cs
 }
@@ -64,9 +77,11 @@ var startFiles = []struct {
 // rebuildCase kills a rebuild from genesis at the hook's nth hit. The first
 // child is killed with a journal suffix (armRecover); its index.db is then
 // removed, so the second child refuses the kept workspace and rebuilds in
-// the next one, where it is killed.
-func rebuildCase(hook failpoint.Name, nth uint64, ops int) crashCase {
+// the next one, where it is killed. reopen is what the reopen after that
+// does with the rebuild's workspace (Reopen).
+func rebuildCase(hook failpoint.Name, nth uint64, ops int, reopen string) crashCase {
 	return crashCase{Hook: hook, Nth: nth, Label: fmt.Sprintf("rebuild%d", nth), Arm: armRecover, CutNth: rebuildCut, Seed: 1, Ops: ops, Reuse: true,
+		Reopen: reopen,
 		ExpectEach: func(v volume, child int) error {
 			if child == 1 {
 				return os.Remove(indexPath(v, 1))

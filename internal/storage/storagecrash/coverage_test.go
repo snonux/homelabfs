@@ -62,7 +62,7 @@ func tableCases() []crashCase {
 		}
 	}
 	cs = append(append(cs, fileCases(ops)...), reuseCases()...)
-	return slices.Concat(cs, reuseFileCases(), trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases())
+	return slices.Concat(cs, reuseFileCases(), trimCases(), s6bGuardCases(), s6bJ0Cases(), s6bL0Cases(), s6bRecreateCases(), s6bMergeCases(), s6bGapCases(), undoCases())
 }
 
 // fileCases are task g65's cases: every step of the files the store creates
@@ -170,6 +170,7 @@ func verdict(c crashCase, r result, mustReach bool) error {
 // registered point has no case, if a case does not reach its point, or if
 // any reopen loses an acknowledged byte or shows one never sent.
 func TestCrashCoverage(t *testing.T) {
+	t.Parallel() // beside TestRestartBoundedByHistory
 	cases := tableCases()
 	checkRegistered(t, cases)
 	results := runAll(t, cases, false)
@@ -254,7 +255,7 @@ func coverageTable(cases []crashCase, results map[string]result) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n| Point | Cases | %s | %s | %s | Other |\n|---|---|---|---|---|---|\n", outNone, outApplied, outAbsent)
-	names := append(append(failpoint.StorageNames(), segmentPoints...), removePoints...)
+	names := slices.Concat(failpoint.StorageNames(), segmentPoints, removePoints, undoPoints)
 	for _, p := range progressSteps {
 		names = append(names, failpoint.Name("progress."+p))
 	}
@@ -307,6 +308,7 @@ const defaultSeeds = 200
 // -short). A seed that does not reach its point counts but does not fail;
 // any other result is judged by verdict, as in the table.
 func TestCrashSeeds(t *testing.T) {
+	t.Parallel() // beside TestRestartBoundedByHistory
 	seeds := defaultSeeds
 	if testing.Short() {
 		seeds = 0

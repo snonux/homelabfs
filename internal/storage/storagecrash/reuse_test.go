@@ -164,9 +164,15 @@ func (n *node) startReuse() error {
 	}
 	n.c.Storage.Reuse = true
 	n.c.FreshWorkspace = func(context.Context) (fsservice.Workspace, error) {
+		if n.onFresh != nil {
+			n.onFresh()
+		}
 		// The rebuild serves this workspace's generation from now on.
 		n.c.Workspace = ws(latestWorkspace(n.v.Base)+1, true)
 		return n.c.Workspace, nil
+	}
+	if n.noFresh {
+		n.c.FreshWorkspace = nil
 	}
 	reclaim, err := fsservice.NewLocalReclamation(profile)
 	if err != nil {

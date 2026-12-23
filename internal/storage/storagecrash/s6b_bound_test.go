@@ -1,9 +1,11 @@
 package storagecrash
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // S6b commit 8 (plan section 6): the measurements of a bounded reopen.
@@ -85,8 +88,31 @@ func redoHeaderCount(t *testing.T, v volume) (uint64, bool) {
 	return count, ok
 }
 
+// noSyncFS drops the syncs of a journal root. A SIGKILL keeps the page
+// cache, so the volume it leaves holds the same bytes with and without them;
+// at one or more syncs per command they were most of the package's time on
+// a disk (task ic5, batch review 6 N9). tmpfs, where a sync costs nothing,
+// runs the committer against the worker in the same way.
+type noSyncFS struct{ storage.Filesystem }
+
+func (s noSyncFS) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	f, err := s.Filesystem.Open(ctx, name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return noSyncFile{f}, nil
+}
+
+func (noSyncFS) SyncDir(ctx context.Context, _ string) error { return ctx.Err() }
+
+type noSyncFile struct{ vfs.File }
+
+func (noSyncFile) Sync(ctx context.Context) error     { return ctx.Err() }
+func (noSyncFile) DataSync(ctx context.Context) error { return ctx.Err() }
+
 // killedOneByte runs n one-byte writes with Reuse and Trim on and the
-// given commit interval, killed at the payload write of the last one. With
+// given commit interval, killed at the payload write of the last one; the
+// child does not sync its journal (noSyncFS). With
 // held above 0 the child is in lockstep and the commits are held for the
 // last held writes, so the suffix is the same in every run; with 0 the
 // committer runs free.
@@ -94,7 +120,7 @@ func killedOneByte(t *testing.T, n int, interval int64, held int) (volume, crash
 	t.Helper()
 	v := format(t, t.TempDir())
 	v.Reuse, v.Trim, v.Interval, v.LogicalBytes, v.Operations, v.Handles = true, true, interval, 1<<30, 1<<17, 1<<16
-	c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: uint64(n), Arm: armLive, Ops: n, Reuse: true, Trim: true, Workload: "onebyte"}
+	c := crashCase{Hook: failpoint.StoragePayloadWritten, Nth: uint64(n), Arm: armLive, Ops: n, Reuse: true, Trim: true, Workload: "onebyte", NoJournalSync: true}
 	if held > 0 {
 		c.Lockstep, c.Hold = true, oneByteFiles+n-held
 	}
@@ -184,7 +210,13 @@ func measureBound(t *testing.T, n int) boundRound {
 // writes L0 in exactly one synced transaction, and J0 syncs at least one
 // and at most the retained segments. Wall time is reported, not asserted.
 // Under -race the large N is 16,000; with -short, 500 and 4,000.
+//
+// It is the package's longest test and uses about one CPU, so it runs
+// beside TestCrashCoverage, TestCrashSeeds and
+// TestTrimBoundsJournalAndRestart, whose verdicts do not depend on speed
+// either (task ic5, batch review 6 N9).
 func TestRestartBoundedByHistory(t *testing.T) {
+	t.Parallel()
 	sizes := []int{4000, 64000}
 	switch {
 	case testing.Short():
