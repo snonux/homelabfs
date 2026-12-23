@@ -307,8 +307,13 @@ func (o *Oracle) bumpLink(object fsapi.ObjectID, delta int) {
 	o.expected.Objects[object] = state
 }
 
-// dropLink removes one name of object; it stays live while handles pin it.
+// dropLink removes one name of object; it stays live while handles pin it. A
+// directory has exactly one name, whatever link count the platform reports.
 func (o *Oracle) dropLink(object fsapi.ObjectID) {
+	if state := o.expected.Objects[object]; state.Kind == fsapi.Directory {
+		state.Nlink = 1
+		o.expected.Objects[object] = state
+	}
 	o.bumpLink(object, -1)
 	o.reclaim(object)
 }

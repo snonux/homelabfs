@@ -94,6 +94,9 @@ func (s Stage) validate() error {
 	default:
 		return bad("state")
 	}
+	if s.Refused && !s.WasComplete() {
+		return bad("mark on a stage that was never complete")
+	}
 	if s.State != Staged && len(s.Publications) != 0 {
 		return bad("publications outside a staged state")
 	}

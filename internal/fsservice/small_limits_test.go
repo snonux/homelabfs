@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -261,4 +263,128 @@ func TestTrimNamesSmallLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRoomForIsSmallest: every limit from roomFor on holds the steps, and the
+// one below it does not.
+func TestRoomForIsSmallest(t *testing.T) {
+	growing := func(n int64) int64 { return n - n/8 }
+	segments := func(n int64) int64 { return n - max(3, n/8) }
+	for _, v := range []struct {
+		command int64
+		share   func(int64) int64
+	}{{1, growing}, {1, segments}, {paceFrames, growing}, {paceBytes + 64<<10, growing}, {paceBytes + 1<<20, growing}} {
+		holds := func(n int64) bool { return 5*(max(1, n/16)+v.command) <= v.share(n) }
+		enough := roomFor(v.command, v.share)
+		if holds(enough - 1) {
+			t.Fatalf("command %d: %d is enough too, not only %d", v.command, enough-1, enough)
+		}
+		for n := enough; n < enough+1000; n++ {
+			if !holds(n) {
+				t.Fatalf("command %d: %d is not enough, but %d is named", v.command, n, enough)
+			}
+		}
+	}
+}
+
+// TestAnchorReadUnderSourceLock: a start's trim to its anchor beside the trim
+// of the start sweep's last commit, which moves the anchor (for -race).
+func TestAnchorReadUnderSourceLock(t *testing.T) {
+	v := newSmallVolume(t, paceSizes{configure: func(c *Config) { c.Segment.MaximumBytes, c.Apply.MaxFrames = 5000, 200 }}, true)
+	upTo(40, v.grow)
+	s := v.service
+	s.applied.Store.WaitTrimmed()
+	floor := s.Trim().Anchor
+	if storage.MarkSequence(floor) == 0 {
+		t.Fatal("fixture: no trim")
+	}
+	for i := range 300 {
+		s.sourceCut.Lock()
+		s.anchor = index.Mark{}
+		s.sourceCut.Unlock()
+		start, done := make(chan struct{}), make(chan error)
+		go func() {
+			<-start
+			done <- s.trimJournal(t.Context(), floor)
+		}()
+		close(start)
+		// Only a write that comes first shows an unlocked read.
+		time.Sleep(time.Duration(i) * 5 * time.Microsecond)
+		s.trimLeftovers(t.Context())
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.stop()
+}
+
+// TestVolumeFilledWithoutTrimStaysFull: a volume that Trim off filled, its
+// removes included, stays full with Trim on. The start says so and names a
+// limit; one run with it frees the history for the old limit.
+func TestVolumeFilledWithoutTrimStaysFull(t *testing.T) {
+	for name, set := range map[string]func(*Config){
+		"Apply.MaxFrames":               func(c *Config) { c.Apply.MaxFrames = 512 },
+		"Storage.Limits.Operations":     func(c *Config) { c.Storage.Limits.Operations = 200 },
+		"Apply.MaxBytes":                func(c *Config) { c.Apply.MaxBytes = 155170 },
+		"Segment.Recovery.Limits.Bytes": func(c *Config) { c.Segment.Recovery.Limits.Bytes = 155170 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := newSmallVolume(t, paceSizes{configure: set}, false)
+			upTo(1000, v.grow)
+			upTo(1000, v.remove)
+			for v.setMode() {
+			}
+			var lines []string
+			v.c.Logf = func(format string, args ...any) {
+				if line := fmt.Sprintf(format, args...); strings.Contains(line, "may never come") {
+					lines = append(lines, line)
+				}
+			}
+			v.restart()
+			if len(lines) != 0 {
+				t.Fatalf("Trim off: %q", lines)
+			}
+			v.c.Storage.Trim = true
+			v.restart()
+			if len(lines) != 1 || !strings.Contains(lines[0], name+" is ") {
+				t.Fatalf("lines %q", lines)
+			}
+			old, room := v.c, 0
+			if _, err := fmt.Sscanf(lines[0][strings.Index(lines[0], "start with "):], "start with %d or more", &room); err != nil {
+				t.Fatal(err)
+			}
+			if v.grow() || v.remove() {
+				t.Fatal("fixture: the volume is not full")
+			}
+			switch name {
+			case "Apply.MaxFrames":
+				v.c.Apply.MaxFrames = room
+			case "Storage.Limits.Operations":
+				v.c.Storage.Limits.Operations = room
+			case "Apply.MaxBytes":
+				v.c.Apply.MaxBytes = int64(room)
+			default:
+				v.c.Segment.Recovery.Limits.Bytes = int64(room)
+			}
+			v.restart()
+			if n := upTo(20, v.grow); n != 20 {
+				t.Fatalf("%d creates with the limit %d, want 20: %+v", n, room, v.service.writer.Usage())
+			}
+			v.c.Apply, v.c.Storage.Limits, v.c.Segment.Recovery.Limits = old.Apply, old.Storage.Limits, old.Segment.Recovery.Limits
+			lines = nil
+			v.restart()
+			if n := upTo(100, v.grow); n != 100 || len(lines) != 0 {
+				t.Fatalf("%d creates with the old limit, want 100; lines %q", n, lines)
+			}
+		})
+	}
+}
+
+// setMode changes nothing but the root's mode.
+func (v *smallVolume) setMode() bool {
+	v.t.Helper()
+	mode := uint16(0o700)
+	_, ok := v.command(fsapi.Command{Operation: fsapi.Setattr, Object: v.c.Storage.Root, Attributes: fsapi.Attributes{Mode: &mode}})
+	return ok
 }

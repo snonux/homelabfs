@@ -60,7 +60,8 @@ type child struct {
 // done), so every cut, record and floor falls at the same command on any
 // disk or CPU. The trim matters too: a Reclaim cites only the releases above
 // the journal's start, so its size depends on whether the trim ran, and the
-// service's steps count bytes (task ub5). From the first frame of op Hold on, commits are held at
+// service's steps count bytes (task ub5). So no lockstep case has a command
+// beside a trim; the cases with a free committer have. From the first frame of op Hold on, commits are held at
 // commit-flushed: the kept record stays the last one before that frame,
 // and every frame from it on is in the suffix.
 type lockstep struct {

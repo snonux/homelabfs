@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -90,7 +91,7 @@ func place(dir *os.File, temp string, mode os.FileMode, content io.Reader, name 
 func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics, kubelet string) []string {
 	argv := []string{guestInstallDir + "/" + binary, "node",
 		"--endpoint=unix://" + cmp.Or(kubelet, defaultKubelet) + "/plugins/" + csidriver.DriverName + "/csi.sock",
-		"--cluster=" + cluster.String(), "--worker=" + n.Worker, "--host-api=" + n.HostAPI,
+		"--cluster=" + cluster.String(), "--worker=" + n.Worker, hostArgument(n),
 		"--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"}
 	if metrics != "" {
 		argv = append(argv, "--"+metricsArg+"="+metrics)
@@ -99,6 +100,18 @@ func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics, kubelet
 		argv = append(argv, "--"+kubeletArg+"="+kubelet)
 	}
 	return argv
+}
+
+// hostArgument names the host's one API, or that of each volume.
+func hostArgument(n nodeEntry) string {
+	if len(n.HostAPIs) == 0 {
+		return "--" + hostArg + "=" + n.HostAPI
+	}
+	var list []string
+	for _, x := range n.HostAPIs {
+		list = append(list, x.Volume.String()+"="+x.HostAPI)
+	}
+	return "--" + hostsArg + "=" + strings.Join(list, ",")
 }
 
 func unitName() (string, error) {

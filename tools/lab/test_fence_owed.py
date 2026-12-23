@@ -1,0 +1,243 @@
+"""'Nothing owed' only if everything that could say otherwise was found and read
+(task 7b5, review round 5: W1, W2, X1 to X5, Y1 to Y3). The reviewer's steps are
+those of repro_7b5_9.py and repro_7b5_10.py on the review branch.
+"""
+import shutil
+import subprocess
+import unittest
+
+import test_fence_dry_run as dr
+import test_fence_endings as fe
+import test_fence_two_runs as tr
+import test_fence_window as fw
+
+LOCK = '.hfs-fence.lock'
+
+
+class Owed(tr.TwoRuns):
+    def owed_says(self, rc, at='e'):
+        return self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / at), fw.REPO), rc)
+
+    def gone(self, out):
+        self.assertNotIn('none of the', out)
+        self.assertIn('OWES FINISH %s (its folder ~/e is not there' % fw.RUN, out)
+        for place in ('branch', 'stash', 'checkout'):
+            self.assertIn(place, out)
+
+
+class Found(Owed):  # W1
+    def git(self, *args):
+        r = subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', '-c', 'commit.gpgsign=false', *args],
+                           cwd=self.t, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_evidence_committed_then_another_branch(self):
+        self.two()
+        self.git('init', '-q', '-b', 'main')
+        self.git('commit', '-q', '--allow-empty', '-m', 'main')
+        self.git('switch', '-q', '-c', 'evidence-r1')
+        self.git('add', 'e')
+        self.git('commit', '-q', '-m', 'evidence of r1')
+        self.assertEqual(list(self.look()), [fw.RUN])
+        self.git('switch', '-q', 'main')
+        self.assertFalse((self.t / 'e').exists())
+        self.gone(self.owed_says(1))  # beside another, finished run
+        self.gone(self.ok(self.drive('finish', '--apply'), 2))  # the lost run itself
+        # Neither facts of a new run nor its window lose or pass the pointer.
+        self.plan(tr.NEW, 'new')
+        self.gone(self.ok(self.other(tr.NEW, 'new', 'facts'), 1))
+        self.gone(self.owed_says(1))
+        out = self.ok(self.other(tr.NEW, 'new', 'window'), 2)
+        self.assertIn('no new window', out)
+        self.gone(out)
+        shutil.rmtree(self.t / 'old')
+        shutil.rmtree(self.t / 'new')
+        self.assertIn('OWES FINISH %s (its folder ~/e ' % fw.RUN, self.owed_says(1))  # no other run at all
+        # Found again, it is a run like any other.
+        self.git('switch', '-q', 'evidence-r1')
+        self.assertIn(fe.HEALTHY, self.ok(self.bash(self.look()[fw.RUN])))
+
+    def test_a_run_that_ended_well_may_go_away(self):
+        """Section 8: its evidence is committed on a branch, and main is checked out again."""
+        self.two()
+        self.ok(self.drive('finish', '--apply'))
+        (self.t / 'e').rename(self.t / 'root/e')
+        self.assertIn('none of the', self.owed_says(0))
+
+    def test_every_owing_run_stays_in_the_lock(self):
+        self.two()
+        self.plan(tr.NEW, 'new')
+        self.ok(self.other(tr.NEW, 'new', 'facts'), 1)
+        self.assertIn('owes a finish: %s, log %s/driver.log\n' % (fw.RUN, self.t / 'e'), self.read(LOCK))
+        (self.t / 'e').rename(self.t / 'root/e')
+        self.gone(self.owed_says(1))
+
+    def test_a_folder_without_its_run(self):
+        self.two()
+        shutil.rmtree(self.t / 'e')
+        (self.t / 'e').mkdir()
+        self.assertIn('OWES FINISH %s (its folder ~/e holds no run' % fw.RUN, self.owed_says(1))
+
+    def test_a_lock_that_says_nothing(self):
+        self.two()
+        self.ok(self.drive('finish', '--apply'))
+        good = self.read(LOCK)
+        self.assertIn('none of the', self.owed_says(0))
+        for bad in ('', 'pid 1, fence\n', good + '\0\0\0', 'x' + good):
+            fw.write(self.t / LOCK, bad)
+            out = self.owed_says(1)
+            self.assertIn('OWES FINISH ? (~/%s is empty or damaged' % LOCK, out)
+            self.assertNotIn('none of the', out)
+        self.plan(tr.NEW, 'new')
+        self.assertIn('OWES FINISH ?', self.ok(self.other(tr.NEW, 'new', 'facts'), 1))  # 1: r1 is still installed
+        self.assertIn('OWES FINISH ?', self.owed_says(1))  # not forgotten
+        # 5.1's way out, once Rocky was checked by hand.
+        (self.t / LOCK).rename(self.t / 'lock.old')
+        self.assertIn('NO RECORD', self.owed_says(1))
+        self.ok(self.other(tr.NEW, 'new', 'facts'), 1)
+        self.assertIn('none of the', self.owed_says(0))
+
+    def test_a_first_step_that_was_refused_leaves_no_alarm(self):
+        self.ok(self.drive('facts'), 2)
+        out = self.owed_says(1)
+        self.assertIn('NO RUN', out)
+        self.assertNotIn('OWES', out)
+
+    def test_a_living_driver_is_the_first_line(self):  # X2
+        self.owed()
+        self.fault('start-rocky', 'hang')
+        self.env['HFS_FENCE_VMS_CALL'] = '15'
+        p = self.bg('finish', '--apply')
+        self.until(lambda: "'start-rocky'" in self.read('ssh'), p)
+        self.assertTrue(self.owed_says(1).startswith('A DRIVER LIVES'))
+
+
+class LockThatCannotBeWritten(Owed):  # review round 6, Z1
+    def test_only_finish_goes_on(self):
+        """A full home disk must not keep Rocky down; every other step is still refused."""
+        self.owed()
+        self.plan(tr.NEW, 'new')
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\ncase "$*" in *%s*) exit 1 ;; esac\nexec /usr/bin/sync "$@"\n' % LOCK)
+        self.assertIn('cannot write', self.ok(self.other(tr.NEW, 'new', 'facts'), 2))
+        out = self.ok(self.drive('finish', '--apply'), 1)
+        self.assertIn(fe.HEALTHY, out)
+        self.assertIn('STOP: the step has ended, but ~/%s cannot be written' % LOCK, out)
+        self.assertIn('start rocky', self.calls())
+        self.assertIn('finish passed', self.read('e/state'))
+
+
+class StateAndJournal(Owed):  # X1
+    def test_a_state_older_than_the_journal(self):
+        self.owed()
+        fw.write(self.t / 'e/state', '1 facts passed\n2 install passed\n')
+        self.assertEqual(list(self.look()), [fw.RUN])
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+        self.assertIn('none of the', self.owed_says(0))
+
+    def test_a_folder_older_than_the_lock(self):
+        """The whole folder was put back as it was before the window."""
+        self.to_window()
+        fw.write(self.t / LOCK, 'pid 1, %s window since x, log %s/e/driver.log\n' % (fw.RUN, self.t))
+        self.assertEqual(list(self.look()), [fw.RUN])
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+
+    def test_a_dry_window_owes_nothing(self):
+        self.to_window()
+        self.dry('window')
+        self.assertIn('window (dry run) since', self.read(LOCK))
+        self.assertIn('none of the', self.owed_says(0))
+
+    def test_a_missing_state(self):
+        self.two()
+        self.assertRegex(self.read('e/state'), r'^\d+ plan passed\n')
+        (self.t / 'old/state').unlink()
+        self.assertIn(tr.OLD, self.look())
+
+
+class PowerCut(Owed):
+    """o55's runs lie in the same folder, and its driver uses the same functions."""
+    def test_its_runs_are_named_with_its_driver(self):
+        self.two()
+        self.ok(self.drive('finish', '--apply'))
+        name = 'power-cut-20261225-r2'
+        fw.write(self.t / 'pc/run', name + '\n')
+        fw.write(self.t / 'pc/state', '1 plan passed\n2 window started\n3 cut-01 passed\n')
+        self.assertIn('tools/lab/power-cut-window.sh finish --run %s --evidence ~/pc --apply' % name, self.look()[name])
+        fw.write(self.t / 'pc/state', '1 plan passed\n2 window started\n3 j0 passed\n4 finish passed\n')
+        self.assertIn('none of the', self.owed_says(0))
+
+    def test_the_functions_are_in_one_file(self):
+        text = fw.WINDOW.read_text()
+        for f in ('owing', 'debt_of', 'known_runs', 'take_lock', 'note_lock', 'fence_owed'):
+            self.assertNotIn('\n%s() {' % f, text)
+            self.assertIn('\n%s() {' % f, (fw.HERE / 'fence-owed.sh').read_text())
+        self.assertIn('tools/lab/fence-owed.sh', text.split('FENCE_TOOLS=(')[1].split(')')[0])
+
+
+class Close(tr.CloseByHand):
+    def test_refused_while_a_stop_is_still_to_come(self):  # W2
+        self.owed(down=False)
+        self.journal('intent rocky-stopped', ago=5)
+        self.env['HFS_FENCE_SETTLE'] = '240'
+        self.refused('may still stop')
+        self.vm('stop', 'rocky')
+        self.assertEqual(list(self.look()), [fw.RUN])
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+
+    def test_after_that_time_it_looks_again(self):  # W2
+        self.owed(down=False)
+        self.journal('intent rocky-stopped', ago=300)
+        self.env['HFS_FENCE_SETTLE'] = '240'
+        self.ok(self.close('--apply'))
+
+    def test_a_lost_journal_is_no_proof_that_none_is_to_come(self):  # W2
+        self.owed(down=False)
+        self.env['HFS_FENCE_SETTLE'] = '240'
+        self.refused('may still stop')
+
+    def test_without_hfs_fence(self):  # Y1
+        self.stuck()
+        shutil.rmtree(self.t / ('hfs-' + fw.RUN))
+        self.assertIn('differs from the reviewed fill', self.ok(self.drive('finish', '--apply'), 2))
+        self.ok(self.close('--apply'))
+        self.assertEqual(self.look(0), {})
+
+    def test_a_changed_script_still_refuses(self):  # Y1
+        self.stuck()
+        plan = self.read('e/plan.sha256sums')
+        fw.write(self.t / 'e/plan.sha256sums', '0' * 64 + plan[64:])
+        self.refused('differs from the reviewed fill')
+
+    def test_the_word_of_the_sheet_is_no_reason(self):  # Y3
+        self.owed(down=False)
+        self.refused('needs a reason', why='REASON')
+
+
+class Sheet(unittest.TestCase):
+    def test_5_1(self):
+        part = dr.SHEET.read_text().split('### 5.1 ')[1].split('### 5.2 ')[0]
+        self.assertLess(part.index('another kernel'), part.index('| `Rocky is not healthy`'))  # Y2
+        for want in ('is not there', 'OWES FINISH ?', 'NO RECORD', 'git stash', 'the user who ran the window'):
+            self.assertIn(want, part)
+
+
+class Language(Owed):  # X5
+    def test_sha256sum_speaks_english(self):
+        self.owed()
+        fw.write(self.t / 'bin/sha256sum', '#!/bin/sh\n[ "$LC_ALL" = C ] || exec /usr/bin/sha256sum "$@" 2>&1 | sed s/FAILED/FEHLSCHLAG/\nexec /usr/bin/sha256sum "$@"\n')
+        plan = self.read('e/plan.sha256sums')
+        fw.write(self.t / 'e/plan.sha256sums', '0' * 64 + plan[64:])
+        self.assertIn('git checkout ', self.ok(self.drive('finish', '--apply'), 2))
+
+
+def load_tests(loader, _tests, _pattern):
+    """Close reuses CloseByHand's helpers, not its tests."""
+    suite = unittest.TestSuite()
+    for c in (Found, LockThatCannotBeWritten, StateAndJournal, PowerCut, Close, Sheet, Language):
+        names = [n for n in vars(c) if n.startswith('test')]
+        suite.addTests(c(n) for n in names)
+    return suite
+
+
+if __name__ == '__main__':
+    unittest.main()

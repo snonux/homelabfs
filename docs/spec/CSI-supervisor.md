@@ -3,8 +3,8 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> how long nobody answers, never two servers, the stale admin socket, what the operator
-> sees, what the service file must do, open points.
+> the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
+> sees, the alarms, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
 answering" it implements (task `ta5`, `internal/daemoncli/supervise.go`). **Off by
@@ -32,20 +32,37 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 | The `nfs_csi` file or its directory is missing or broken | Refuse-all: the main file names the address and client. No daemon can be started and a stop is refused until SIGHUP finds it repaired |
 | The main file is missing, broken, not readable within 10 s or names no export, or another supervisor runs | Exit status 1; nothing answers. Repair it, or run `nfs-serve --refuse-all` with a file that names the export |
 | The daemon is not ready in time, or its ready line names another export or records directory | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
-| SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. It forgets an earlier IO: **first [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
-| SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. The new daemon forgets an earlier IO: **first [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
+| SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
+| SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGTERM or SIGINT | Refused while any stage is recorded, in whatever state, or the records cannot be read. Else it ends the daemon, looks again, and exits 0. A stage that was recorded meanwhile brings the daemon back |
 | SIGUSR1 | Passed to a serving daemon (it fails the volume until its next start) |
 | The supervisor is killed | The daemon goes on, also if it was just starting. The next supervisor waits until it ends, then refuses. A killed supervisor that was refusing leaves nobody answering until the next one starts, which starts the daemon |
 
 **Before every SIGHUP, look at the claim.** A stage that got `NFS3ERR_IO` because of its
-claim is refused only as long as that daemon lives
-([IO stays](CSI-records.md#lost-claim-answers)). The new daemon serves it again if the claim
-names it by then, also while another worker still has its own stage: then both write. The
-checks do not look at this, and the state is `serving` although the daemon answers IO.
-So first ask the export or `Status`. If it answers IO, or refuse-all runs and the daemon's
-log says "the stage got IO", make sure at every other host that none has or had a stage since.
-That holds for new certificates too, for a new supervisor and for a reboot of this host.
+claim has [a mark in its record](CSI-records.md#the-mark-fc5) since task `fc5`, so every later
+daemon refuses it too, until an operator [ends it](CSI-records.md#ending-a-refused-stage-fc5).
+The state is `serving` although the daemon answers IO. One case is left: **the mark could
+not be written.** The daemon then answers JUKEBOX (after a crash the refuse-all server
+answers IO all the same) and the log says "the refusal of stage N cannot be recorded".
+The new daemon serves the stage if the claim names it by then, also while another worker
+still has its own stage: then both write. If the stage was ending (task `wc5`), the new daemon
+frees that claim instead, and a later stage here does the same harm. So before SIGHUP look at the log, and if it names
+this, make sure at every other host that none has or had a stage since. That holds for new
+certificates too, for a new supervisor and for a reboot of this host.
+
+**The supervisor warns** (task `7c5`, `supervise_claim.go`). It asks the daemon with the
+[questions of every 10 s](#a-daemon-that-hangs) and once more on SIGHUP, and reads the record:
+
+| Log line | When |
+|---|---|
+| "the export answers IO because of its claim" | While it does, or waits because the mark cannot be written, every minute |
+| "SIGHUP ALTHOUGH THE STAGE GOT IO", then "the new daemon does not serve it either" | On SIGHUP, if the record has the mark |
+| "SIGHUP ALTHOUGH THE STAGE GOT IO", then "its record does not say so" | On SIGHUP without a mark that could be read, if the daemon says so, or a dead one said so last and its stage is still recorded, or the refusing host API sees it. **This is the dangerous one** |
+| "it is not known whether the stage got IO" | On SIGHUP without a mark, if the daemon does not answer, or no host API could check the claim since it ended |
+
+It only warns: the restart goes on as asked. If the second warning comes as a surprise, SIGUSR1
+makes the new daemon answer IO again. **No warning is no proof** that the mark could be written:
+the supervisor forgets what a daemon said when it ends, and misses the daemon's last 10 s.
 
 **The checks:** the configuration and the `nfs_csi` file are valid and name the supervised
 export; the parent directories exist; the keys and certificates can be used; the node's
@@ -70,6 +87,40 @@ them. Default taken: refuse, tell, and let an operator decide. **The refusal is 
 durable:** a new supervisor process starts the daemon. So a service manager must not
 restart the supervisor by itself (`Restart=no`); that would be this loop again.
 
+## The host API while it refuses
+
+While its refuse-all server listens, the supervisor also runs the
+[host API](CSI-host-api.md) on the same port and certificate as the daemon (task `7c5`,
+`supervise_api.go`), so a node can unmount and end its stage without the daemon:
+
+| Call | Answer |
+|---|---|
+| `Status` | The recorded stage and publications; never ready (`not-ready`), the export's answer is `refusing`, the last stop `killed` |
+| `Unpublish`, `Unstage` | As by the daemon: record first, claim last. `Unpublish` is there because `Unstage` refuses a stage with live publications |
+| `Stage`, `Publish` | Refused, `not-ready`. No stage and no claim can begin here |
+
+- **Nothing serves.** This API has an authority that belongs to no front end and is never
+  granted; the only server of the export is refuse-all.
+- **Never a second one.** It runs only under the records' lock and beside this process's own
+  listener. If that listener is lost, an `Unstage` cannot finish, since something else might
+  serve. Before a SIGHUP starts the daemon the API must have ended, all calls
+  included; if one still runs after 10 s, the supervisor goes on refusing.
+- **Every start is a new incarnation**, so a request from the daemon's life is
+  `stale-authority`; the node reads `Status` again, as after a daemon restart.
+- **None without the records:** if the `nfs_csi` file or its directory cannot be used, or a
+  daemon had another directory, an answer "no stage" could be wrong. Then nothing listens
+  there, as before, until SIGHUP finds it repaired.
+- If the claim store cannot be reached or names somebody else, `Status` still answers, without
+  an authority: the node can unmount, and `Unstage` waits. The same for a stage with
+  [the mark](CSI-records.md#the-mark-fc5), which this API also sets if it finds the claim gone:
+  only the operator's command ends it, and that needs the daemon.
+- If the API cannot start (certificate, records, port) the export is refused all the same;
+  the log says so and it is tried again every minute.
+- After the `Unstage` a stop is accepted.
+- **It keeps the settings it began with:** the claim store's address and the certificates. If
+  one was wrong and is repaired, the running API does not see it: `Status` goes on without an
+  authority. SIGHUP is the way, and that starts the daemon, which then takes the `Unstage`.
+
 ## How long nobody answers
 
 | While | At most | Then |
@@ -78,12 +129,37 @@ restart the supervisor by itself (`Restart=no`); that would be this loop again.
 | The look at the volume's lock before refuse-all | 10 s | Refuse-all |
 | The daemon starts | 2 min, or [`nfs_ready_timeout_ms`](Configuration.md#nfs-csi) as the file has it at that start | It is ended |
 | The daemon ends | 30 s to SIGQUIT, 30 s more to SIGKILL | Reaped: refuse-all, or the new daemon |
-| The daemon survives SIGKILL; another daemon hangs; the port is taken | **No bound** | The operator, told every minute |
+| The daemon [hangs](#a-daemon-that-hangs) or survives SIGKILL; another daemon hangs; the port is taken | **No bound** | The operator, told every minute |
 
 A recovery that needs longer than 2 min needs the key: else each SIGHUP ends the same
 way. Each look at a disk has the 10 s bound, so a disk that hangs stops neither the
 supervisor nor its answers. While one look still hangs, the daemon is not started.
 Lines for a log reader that hangs are dropped after 1024.
+
+## A daemon that hangs
+
+From its ready line on, the supervisor asks the daemon every 10 s (task `7c5`,
+`supervise_watch.go`), each answer within 5 s:
+
+1. **the export:** it connects and sends NFS NULL. The export admits only the guest, so it
+   normally closes the connection, which is an answer: the kernel alone would take the
+   connection and keep silent;
+2. **the admin socket,** of exactly that process: how long the volume's worker has been in
+   one operation. Over 60 s, the limit of `HomelabFSSnapshotStale`, is a bad answer. The
+   daemon reads this without its disk.
+
+After more than three intervals (30 to 40 s) without a good answer the state is `hung`, with
+the reason and the PID, and the log says "THE DAEMON HANGS" every minute. This covers a daemon that
+is stuck, one that was killed from outside (out of memory, an operator) but has a thread that hangs
+in the kernel, and one whose close hangs after a SIGTERM from somebody else.
+With the 60 s, a disk that hangs is told after about 100 s.
+
+**It only tells.** Nothing is signalled and nothing answers in the daemon's place: it still has
+the volume and the locks, and a busy daemon may look like this for a while. When it
+answers again, the state is `serving`. SIGHUP is the operator's way to end it, as while it
+serves; if the checks then fail, because the disk hangs for example, it stays. Not seen: an
+export that answers JUKEBOX without end, since that is an answer (`Status` names the
+reason), and a daemon that answers this host but not the guest.
 
 ## Never two servers
 
@@ -135,6 +211,7 @@ too. Never run a copy with the original's `control_dir`.
 - One JSON line on standard output per change: `supervisor`, `listen`, `client`,
   `volume_id`, `pid` of the daemon, `reason`. `supervisor` is one of:
   - `serving`: the daemon answers. `refusing`: this process does.
+  - `hung`: the daemon was ready, still exists and [does not answer](#a-daemon-that-hangs).
   - `starting` (again with `pid` once the daemon runs), `ending`: nobody may answer, for a
     bounded time.
   - `waiting`: another process has the records or the volume. It may answer. `pid` is the
@@ -147,47 +224,104 @@ too. Never run a copy with the original's `control_dir`.
   it starts its first daemon: the supervisor before it may have refused without a usable
   directory. So only a planned restart reports `clean`. A daemon started by hand after such
   a supervisor may still find an old `clean`.
-- `serving` says that the daemon was ready and has not been reaped, not that it answers now
-  (see Open).
+- `serving` is true to within the 40 s, or 100 s, of [the questions](#a-daemon-that-hangs).
 
 To end a supervisor whose records are lost or broken there is only SIGKILL, after the
 operator has made sure that no guest has the export mounted.
 
-## What the service file must do
+## Alarms
+
+**Off by default.** With `nfs-supervise --textfile DIR` the supervisor writes its state to
+`DIR/homelabfs-supervisor-<volume>.prom` for node_exporter: at every change and every 15 s.
+DIR follows the rules of the [metrics bridge](Observability-daemon-wiring.md#turning-it-on).
+If it is missing or overlaps a directory of the daemon, the log says so and the export goes on
+as without the flag. If its disk hangs, only the news stops; the process then cannot exit
+until the disk answers.
+
+| Series, each with `volume` and `node` | Value |
+|---|---|
+| `homelabfs_supervisor_state{state}` | 1 for the present state, 0 for each other: those above and `stopped`, after an accepted stop |
+| `homelabfs_supervisor_last_update_timestamp_seconds` | When it was written |
+
+The rules in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml), all `page`, **installed in
+no Prometheus**:
+
+| Rule | When |
+|---|---|
+| `HomelabFSExportRefused` | `refusing` |
+| `HomelabFSExportUnanswered` | `unanswered` |
+| `HomelabFSExportHung` | `hung` |
+| `HomelabFSExportWaiting` | `starting`, `ending` or `waiting`, together for 5 min. A recovery that `nfs_ready_timeout_ms` allows to take longer pages too: nobody answers meanwhile |
+| `HomelabFSSupervisorSilent` | For 2 min: the last news is over 120 s old, or the series of the last 7 days are gone (supervisor killed, exporter or host down). Not after `stopped` |
+
+What no rule can see: a supervisor that never reported, for example because it was never
+started or the flag is missing, and one that has been silent for more than 7 days without a file. A
+state shorter than the scrape interval may be missed; the log has it.
+
+## The service files
+
+Two examples in `deploy/nfs-supervise/` (task `7c5`), **installed nowhere** and enabled by
+nobody: the FreeBSD `rc.d` script `homelabfs_supervise` and the systemd unit
+`homelabfs-supervise.service`. Each runs one export as root.
+
+| | `rc.d` | systemd |
+|---|---|---|
+| Stop | `service homelabfs_supervise stop` | `systemctl kill --kill-whom=main --signal=TERM homelabfs-supervise`. `systemctl stop` and `restart` are refused: after a refused stop systemd would call the running supervisor failed |
+| New daemon (SIGHUP; first [look at the claim](CSI-records.md#lost-claim-answers)) | `service homelabfs_supervise reload` | `systemctl reload homelabfs-supervise` |
+| Restart of the supervisor | Refused: nobody would answer meanwhile | Refused |
+| Waits for a stop | Until the log says "stop refused", or 120 s; then it says so and fails | At a host shutdown only: 120 s, then a second SIGTERM and 120 s more |
+
+What they do, and any other service file must do:
 
 - **Signal the supervisor only.** The daemon obeys a SIGTERM of its own although the
   supervisor refuses the stop, and the guest gets `NFS3ERR_IO`. systemd: `KillMode=process`,
   not the default; `mixed` still kills the daemon after the timeout. `rc.d`: the PID file
-  of the supervisor, not its process group or name.
-- **Not kill it after a refused stop**, and not restart it by itself. A `service stop`
-  that waits for the end waits until the stages are gone.
+  of the supervisor (`daemon -p`), not its process group or name.
+- **Wait long enough, and never kill.** An accepted stop takes at most 94 s: 10 s for each of up
+  to three looks at a disk, twice 30 s for the daemon's end, 4 s for the log and the textfile. A refused one
+  has no end, so after the timeout nothing is killed (`SendSIGKILL=no`).
+- **Never start it again by itself** (`Restart=no`, no `daemon -r`), and not stop it because
+  the kernel killed the daemon for memory (`OOMPolicy=continue`).
 - **Give it a session of its own** (`daemon(8)`, `setsid`). The kernel sends SIGHUP when a
   terminal is lost, and here that means "start the daemon". `nohup` does not help.
+- **Log to a file, without a reader.** If the reader of a pipe dies, the supervisor goes on,
+  but the daemon writes to the same place: its next line, at the latest in a planned restart,
+  ends it with "broken pipe", and the guest gets `NFS3ERR_IO`. A new start then fails the
+  same way until the supervisor itself is replaced. So neither `daemon -o` or `-S`, which
+  read a pipe, nor the journal. The file is on another disk than the volume.
+- **Rotate the file by copying and truncating it** (`logrotate`: `copytruncate`). Both open it
+  for appending, so that works. Never by a signal: `newsyslog` sends SIGHUP by default
+  to the PID file it is given, and here that starts a daemon.
 
-- **Send the log to something that outlives its reader**, such as a file. If the reader of
-  standard error dies, the supervisor goes on, but the daemon writes to the same place:
-  its next line, at the latest in a planned restart, ends it with "broken pipe", and the
-  guest gets `NFS3ERR_IO`. A new start then fails the same way until the supervisor itself
-  is replaced: stop it (unstage first), then start it with a working log.
+**A host shutdown** ends every process at last, whatever the supervisor refuses. So unmount in
+the guest and unstage first; no setting replaces that. If a stage is still recorded:
 
-A host shutdown kills after its own limit (FreeBSD: `rcshutdown_timeout`, 90 s by default,
-then SIGTERM and SIGKILL to all processes). Only the operator's procedure covers that:
-unmount in the guest and unstage first.
+- **systemd** waits 240 s for this unit, twice `TimeoutStopSec`. Then the final SIGTERM to all
+  processes ends the daemon, which closes cleanly; the supervisor refuses that one too and
+  answers `NFS3ERR_IO` until the final SIGKILL. Nothing to set.
+- **FreeBSD** goes on with the other services as soon as the refusal is in the log. After
+  `rc.shutdown` all processes are ended, as above.
+
+**The operator sets on FreeBSD**, for a stop that is accepted: two limits end `rc.shutdown` as
+a whole, and what has not stopped by then is never stopped in order. The script of this
+service comes late in it (`BEFORE: SERVERS`), so its 94 s come on top of the others:
+
+| Limit | Default | Set, for example |
+|---|---|---|
+| `rcshutdown_timeout` in `rc.conf`: `rc.shutdown` kills itself | 90 s | `rcshutdown_timeout="210"` |
+| `kern.init_shutdown_timeout`, a sysctl that can be set at any time: [`init(8)`](https://man.freebsd.org/cgi/man.cgi?query=init&sektion=8) ends `rc.shutdown` | 120 s | `kern.init_shutdown_timeout=240` in `/etc/sysctl.conf` |
+
+The first alone has no effect above the second. Both were read in the documentation and source
+of FreeBSD, not tried.
 
 ## Open
 
-- **No host API while refusing.** The driver then gets no answer about the export, so it
-  does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)), and pods stay in
-  `Terminating` until the daemon is back. A guest administrator can unmount by hand, but
-  only the daemon can end the stage. A refusing server with `Status` and `Unstage` would
-  solve this.
-- **A daemon that runs but hangs** after it was ready is not detected, and neither is
-  one whose close hangs after a SIGTERM that did not come from the supervisor. A
-  probe that can take a busy daemon for a dead one would itself cut the data path.
-- **`serving` can be false.** A daemon killed from outside (out of memory, an operator)
-  with a thread that hangs in the kernel answers nothing and is not reaped, so the state
-  stays `serving` without a reminder; SIGHUP then gives `unanswered`. For the alarm of
-  task `7c5`: "every state but `serving`" misses this, so it must also ask the export.
-- The service files for FreeBSD (`rc.d`), and that alarm, which must exist before any
-  canary uses this.
-- FreeBSD: compiled and vetted, not run.
+- **No host API without usable records**, in `waiting` or in `unanswered`. The driver then gets
+  no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
+  and pods stay in `Terminating` until an operator acts.
+- **A daemon that hangs is only reported.** Until an operator acts, the guest waits.
+- **An IO because of the claim has no alarm of its own:** the state stays `serving`. If its
+  mark cannot be written, a new supervisor does not know of it.
+- The alarm is a file: before any canary uses this, install the rules and turn `--textfile` on.
+- FreeBSD: compiled and vetted, not run. The `rc.d` script ran under Linux with stand-ins for
+  `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.

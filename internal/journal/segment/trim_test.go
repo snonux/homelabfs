@@ -246,13 +246,14 @@ func TestWriterCountsLeftovers(t *testing.T) {
 
 // TestSegmentUnlinksAreTrimAndAbandonedOnly (S6, plan 6.1): the only
 // unlinks of journal files in this package are TrimClosed's, behind a
-// verified floor, and recovery's removal of an abandoned rotation file.
+// verified floor, and recovery's removal of an abandoned rotation file. The
+// v3 source unlinks only superseded anchors, which are not journal bytes.
 func TestSegmentUnlinksAreTrimAndAbandonedOnly(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"trim.go": 1, "recovery.go": 1}
+	want := map[string]int{"trim.go": 1, "recovery.go": 1, "origin_source_compact.go": 1}
 	got := map[string]int{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {

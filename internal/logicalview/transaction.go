@@ -1,0 +1,260 @@
+package logicalview
+
+import (
+	"context"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// TransactionReservation is the single all-origin transaction of a view. A
+// transaction occupies many slots of the closure's order and becomes visible
+// at one of them (its protected COMPLETE), so it does not fit the one-slot
+// Stage/Select/Publish path. While a reservation exists, no second
+// transaction or recovery export is admitted.
+//
+// The order is ReserveTransaction, Prepare, Gate, then Publish or Discard, and
+// Release once the result of the request is protected.
+// Everything that can fail for lack of capacity fails in the first two, before
+// the caller admits the request. The caller owns the protocol: this type proves
+// neither the decision nor its protection; the Verifier does, in the
+// TransactionPublished phase.
+type TransactionReservation struct {
+	store      *Store
+	claim      fsapi.UUID
+	operations []storage.Operation
+	next       *version
+	gated      bool
+	ended      bool // published or discarded: only Release is left
+	drained    chan struct{}
+}
+
+// TransactionPublication is the evidence of one protected COMPLETE. Cut is
+// COMPLETE's own selected certificate, Complete and Selection the exact
+// creator bytes of its phase grant and of that certificate. Acks must equal
+// the complete current domain inventory.
+type TransactionPublication struct {
+	Cut                 record.SelectedRef
+	Complete, Selection []byte
+	Acks                []Domain
+}
+
+// ClaimTransactionOrder gives the closure's order to one transaction chain, for
+// good. The chain uses slots that this view never sees (sessions, claims,
+// results), so the slot behind the visible cut is no longer free and Stage
+// refuses every ordinary candidate from now on. A view that has another chain
+// or ordinary slots already is refused: the new chain would not contain them.
+func (s *Store) ClaimTransactionOrder() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closed:
+		return fsapi.Unavailable
+	case s.chained || s.pending != nil || s.selected.cut != nil:
+		return fsapi.Unsupported
+	}
+	s.chained = true
+	return nil
+}
+
+// ReserveTransaction excludes every other transaction of the view for claim. It
+// needs the order (ClaimTransactionOrder). Reads continue until Gate. It refuses
+// a claim identity the view already knows.
+func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*TransactionReservation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	switch {
+	case s.closed:
+		return nil, fsapi.Unavailable
+	case !claim.Valid() || !s.chained: // the order excludes ordinary candidates
+		return nil, fsapi.Invalid
+	case s.transaction != nil:
+		return nil, fsapi.Busy
+	case s.identities[claim] != 0:
+		return nil, fsapi.Stale
+	case len(s.versions) >= s.config.Limits.Versions || len(s.identities) >= s.config.Limits.Identities:
+		return nil, fsapi.NoSpace
+	}
+	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {
+		return nil, err
+	}
+	s.transaction = &TransactionReservation{store: s, claim: claim, drained: make(chan struct{})}
+	return s.transaction, nil
+}
+
+// Images returns owned copies of the visible images the transaction plans
+// against. The reservation keeps them current until it ends.
+func (r *TransactionReservation) Images(ctx context.Context) ([]storage.Image, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if err := r.current(ctx); err != nil {
+		return nil, err
+	}
+	var out []storage.Image
+	for _, volume := range r.store.config.Authority.Volumes {
+		out = append(out, storage.CopyImage(r.store.visible.images[volume.Volume].Image))
+	}
+	return out, nil
+}
+
+// Prepare projects the complete effect, at most one operation per home, and
+// keeps the result unselected and invisible. It consumes the claim identity. A
+// creation or a reclamation is no part of a rename or link and is refused.
+func (r *TransactionReservation) Prepare(ctx context.Context, operations []storage.Operation) error {
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := r.current(ctx); err != nil {
+		return err
+	}
+	if r.next != nil {
+		return fsapi.Stale
+	}
+	if err := r.bound(operations); err != nil {
+		return err
+	}
+	next, err := s.project(ctx, operations)
+	if err != nil {
+		return err
+	}
+	for _, op := range operations {
+		r.operations = append(r.operations, storage.CopyOperation(op))
+	}
+	r.next = next
+	s.identities[r.claim] = 3
+	return nil
+}
+
+// bound limits the retained operations and, before anything is decided, the
+// evidence that Publish will have to pass to the verifier.
+func (r *TransactionReservation) bound(operations []storage.Operation) error {
+	s, l := r.store, r.store.config.Limits
+	authority, err := record.EncodeNormalAuthority(s.config.Authority)
+	if err != nil {
+		return err
+	}
+	if 2*int64(len(authority))+int64(len(s.config.Authority.Volumes))*1024+int64(len(s.config.Domains))*64+4096 > l.MaxClaimBytes {
+		return fsapi.NoSpace
+	}
+	homes, total := map[fsapi.UUID]bool{}, int64(0)
+	for _, op := range operations {
+		if op.ID != r.claim || homes[op.Position.Volume] {
+			return fsapi.Stale
+		}
+		homes[op.Position.Volume] = true
+		total += int64(len(op.Data)) + int64(len(op.Objects)+len(op.Entries))*512
+		for _, c := range op.Objects {
+			if c.Before == 0 {
+				return fsapi.Unsupported
+			}
+			total += int64(len(c.After.References))*512 + int64(len(c.After.Text))
+		}
+		if op.Kind == storage.Reclaim || op.Kind == storage.HandlePin || op.Kind == storage.HandleRelease {
+			return fsapi.Unsupported
+		}
+		if total > l.MaxClaimBytes {
+			return fsapi.NoSpace
+		}
+	}
+	return nil
+}
+
+// Gate stops new observations and returns a channel that closes when the last
+// open one has ended. It is idempotent. The gate stays shut until Publish
+// succeeds or Discard.
+func (r *TransactionReservation) Gate() <-chan struct{} {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if !r.ended {
+		r.gated = true
+		r.store.signalDrained()
+	}
+	return r.drained
+}
+
+// Publish makes the prepared effect visible at COMPLETE's cut, in one step, and
+// reopens the gate. The reservation stays until Release.
+// Any refusal leaves the previous cut in place and, once gated, unreadable.
+func (r *TransactionReservation) Publish(ctx context.Context, p TransactionPublication) error {
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := r.current(ctx); err != nil {
+		return err
+	}
+	if r.next == nil || !r.gated || s.readers != 0 {
+		return fsapi.Busy
+	}
+	if !validCut(p.Cut) || p.Cut.Slot.Authority != s.hash || p.Cut.Slot.Sequencer != s.config.Authority.Sequencer || s.selected.cut != nil && p.Cut.Slot.Serial <= s.selected.cut.Slot.Serial {
+		return fsapi.Stale
+	}
+	if len(p.Complete) == 0 || len(p.Selection) == 0 || !sameDomains(p.Acks, s.config.Domains) {
+		return fsapi.Unavailable
+	}
+	stage := Stage{Slot: p.Cut.Slot, Previous: s.selected.cut, Claim: r.claim, Operations: r.operations}
+	if err := s.verify(ctx, TransactionPublished, stage, Evidence{Selected: p.Cut, Proof: p.Complete, Result: p.Selection, Acks: p.Acks}); err != nil {
+		return err
+	}
+	r.next.cut = cloneCut(&p.Cut)
+	s.versions = append(s.versions, r.next)
+	s.selected, s.visible = r.next, r.next
+	s.frontiers.Selected, s.frontiers.Visible = cloneCut(&p.Cut), cloneCut(&p.Cut)
+	r.ended, r.gated = true, false
+	return nil
+}
+
+// Discard drops the effect and reopens the gate. Only a rejected or a
+// protected ABORT outcome allows it. The reservation stays until Release. After
+// Publish it changes nothing in the view.
+func (r *TransactionReservation) Discard() {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	r.ended, r.gated, r.next, r.operations = true, false, nil, nil
+}
+
+// Release ends a published or discarded reservation. The caller has protected
+// the request's result: until then the chain is not at rest, and neither an
+// export nor the next transaction may start.
+func (r *TransactionReservation) Release() error {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if r.store.transaction != r {
+		return fsapi.Stale
+	}
+	if !r.ended {
+		return fsapi.Busy
+	}
+	r.store.transaction = nil
+	return nil
+}
+
+func (r *TransactionReservation) current(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.ended { // until then it is the store's one, which it keeps open
+		return fsapi.Stale
+	}
+	return nil
+}
+
+// gated reports whether a transaction has stopped new observations.
+func (s *Store) gated() bool { return s.transaction != nil && s.transaction.gated }
+
+// signalDrained closes the gate's channel once no observation is open.
+func (s *Store) signalDrained() {
+	if s.gated() && s.readers == 0 {
+		select {
+		case <-s.transaction.drained:
+		default:
+			close(s.transaction.drained)
+		}
+	}
+}
+
+// AuthorityHash names the installed authority every cut of this view binds.
+func (s *Store) AuthorityHash() record.Hash { return s.hash }

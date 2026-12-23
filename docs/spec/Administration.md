@@ -113,12 +113,12 @@ hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
 `max_connections`, `logical_bytes`, the authority's `epoch` and `serving`,
 `domain_closed` (`Authority.Quiesced`: the front end's cache domain, never a
 guest's page cache) and the front end's counters (`open_connections`,
-`accepted_connections`, `refused_connections`, `limited_connections`,
+`accepted_connections`, `refused_connections` (`nfs-supervise` adds 6 a minute by its own question), `limited_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
 (service references the front end failed to drop, task q55; added, no key
-changed). `status` is unchanged.
+changed). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
-Control operation [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) exists too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 
@@ -548,10 +548,10 @@ operation: denied and audited with one `denied` event, the Read-level names
 included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
 request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
-served; `rollback-preview` and `backup-release` stay denied. `replication-serve`
-sets the hook with `all_origin_snapshot_holder`
+served; `rollback-preview` is [refused, naming what it lacks](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). `Config.BackupRelease` serves
+[`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-request with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because it has no checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
@@ -559,7 +559,7 @@ request with `barrier-conflict`, because it has no checkpoint producer.
 | `snapshot-barrier-request` | Control | `requested`, then `applied` (barrier accepted, with `set` and `phase`) or `rejected` (with the refusal reason) |
 | `snapshot-hold-ack` | Control | `requested`, then `applied` or `rejected`, with `set`, `node` and `dataset` |
 | `snapshot-barrier-release` | Control | `requested`, then `applied` or `rejected`, with `set` and the phase reached |
-| `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
+| `rollback-preview` | Read | none (`preview-unavailable` today; later writes a plan, no effect, like `loss-preview`) |
 | `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
 
 - **Fields.** Besides `version` and `operation`: status takes `set`; request
@@ -567,8 +567,8 @@ request with `barrier-conflict`, because it has no checkpoint producer.
   document bytes, base64); release takes `set` and optional `abort`, and
   without `abort` only reports. Controls may add the expected target. A
   foreign, missing, duplicate, null or unknown field is an invalid request.
-- **Frames.** These four operations use frames up to 512 KiB, because a
-  256 KiB allowlist travels with the request; all others keep 16 KiB.
+- **Frames.** These four operations use frames up to 512 KiB, because a 256 KiB
+  allowlist travels with the request; `backup-release` 8 MiB, for its Recovery peers only; others 16 KiB.
 - **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
   events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
   as known; a failure without a named refusal has reason `error`. An abort

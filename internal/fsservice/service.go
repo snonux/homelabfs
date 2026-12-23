@@ -152,6 +152,10 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	s.openTrim()
 	s.trimLeftovers(ctx)
+	if err = s.logFullHistory(ctx); err != nil {
+		s.closeTrim()
+		return nil, errors.Join(err, s.writer.Close(), s.applied.Store.Abandon())
+	}
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()

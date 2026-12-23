@@ -311,12 +311,10 @@ func TestSnapshotWireIsStrict(t *testing.T) {
 	if f.seen() != "" || a.trail() != "" {
 		t.Fatalf("service %q audit %q", f.seen(), a.trail())
 	}
-	for _, op := range []string{OpRollbackPreview, OpBackupRelease} {
-		if _, err := call(t, c, Request{Operation: op}); err == nil {
-			t.Fatalf("%s was served", op)
-		}
+	if _, err := call(t, c, Request{Operation: OpBackupRelease}); err == nil {
+		t.Fatal("backup-release was served without its hook")
 	}
-	if got := a.trail(); got != "rollback-preview:denied backup-release:denied" {
+	if got := a.trail(); got != "backup-release:denied" {
 		t.Fatalf("audit %s", got)
 	}
 	for _, op := range []string{"status", OpAcceptLoss} {
@@ -327,6 +325,35 @@ func TestSnapshotWireIsStrict(t *testing.T) {
 	}
 	if r, err := call(t, c, Request{Operation: "status"}); err != nil || r.Status == nil || r.Snapshot != nil {
 		t.Fatalf("status with the hook: %+v %v", r, err)
+	}
+}
+
+// ab5: rollback-preview is a read that shows nothing and says which parts it
+// lacks. It reaches no service; without the hook it stays denied and audited
+// (TestSnapshotHookAbsent).
+func TestRollbackPreviewNamesTheMissingParts(t *testing.T) {
+	c, f, a := snapConfig(t)
+	testServer(t, c)
+	r, err := CallSnapshot(t.Context(), c.SocketPath, SnapshotRequest{Operation: OpRollbackPreview})
+	if err == nil || r.Refusal != "preview-unavailable" || r.Status != nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, part := range []string{"evidence report", "restore validation", "survey", "nothing"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("the refusal does not name %q: %v", part, err)
+		}
+	}
+	if _, err := rawCall(t, c.SocketPath, `{"version":1,"operation":"rollback-preview","set":"`+snapSet+`"}`); err == nil || err.Error() != "invalid request" {
+		t.Fatalf("with a field: %v", err)
+	}
+	narrow, _, _ := snapConfig(t)
+	narrow.Authorize = func(Peer, Level) bool { return false }
+	testServer(t, narrow)
+	if r, err := CallSnapshot(t.Context(), narrow.SocketPath, SnapshotRequest{Operation: OpRollbackPreview}); err == nil || err.Error() != "permission denied" || r.Refusal != "" {
+		t.Fatalf("without the level: %+v %v", r, err)
+	}
+	if f.seen() != "" || a.trail() != "" {
+		t.Fatalf("service %q audit %q", f.seen(), a.trail())
 	}
 }
 

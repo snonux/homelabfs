@@ -67,6 +67,16 @@ class Case(unittest.TestCase):
         """The same attempt with the planned action at another time."""
         return self.json_edit(gate, case, 'attempt.json', planned=dict(fx.planned(gate, case), **planned))
 
+    def memory_stop(self, gate, case, name, **fields):
+        """The driver stopped the daemon for its memory while NAME ran."""
+        self.result_edit(gate, case, name + '.out', ok=False, **fields)
+        d = self.root / gate / (case + '-01')
+        j = json.loads((d / 'attempt.json').read_text())
+        j.update(acted={'fill': 'none', name: 'phase-c'}, rc=1)
+        (d / 'attempt.json').write_text(json.dumps(j))
+        fx.seal(d)
+        return self.judge(d)
+
     def assertVerdict(self, a, want, text=''):
         self.assertEqual(a.verdict(), want, a.as_dict())
         self.assertRegex(' | '.join(a.fails if want == ev.FAIL else a.gaps), text or '^')
@@ -171,20 +181,13 @@ class Frame(Case):
         fx.seal(d)
         self.assertVerdict(self.judge(d), ev.FAIL, 'data differs')
 
-    def memory_stop(self, gate, case, name, **fields):
-        """The driver stopped the daemon for its memory while NAME ran."""
-        self.result_edit(gate, case, name + '.out', ok=False, **fields)
-        d = self.root / gate / (case + '-01')
-        j = json.loads((d / 'attempt.json').read_text())
-        j.update(acted={'fill': 'none', name: 'phase-c'}, rc=1)
-        (d / 'attempt.json').write_text(json.dumps(j))
-        fx.seal(d)
-        return self.judge(d)
-
     def test_a_stop_for_memory_during_a_check(self):
         """Review 2: G4's remove and G9's integrity text then only hold its EIO."""
         for case in ('objects', 'payload', 'journal'):
             self.assertVerdict(self.memory_stop('G4', case, 'check', remove_ok=False), ev.INCONCLUSIVE, 'does not allow a remove')
+        for case in ('objects', 'payload', 'journal'):
+            shutil.rmtree(self.root / 'G4', True)
+            self.assertVerdict(self.memory_stop('G4', case, 'fill', remove_ok=False), ev.INCONCLUSIVE, 'refused a remove')
         for name in ('check', 'fresh'):
             for text in ('disk I/O error', 'unable to open database file'):
                 a = self.memory_stop('G9', 'between', name, integrity=text, rows=-1)
@@ -192,7 +195,7 @@ class Frame(Case):
 
     def test_a_stop_for_memory_excuses_no_changed_data(self):
         self.assertVerdict(self.memory_stop('G4', 'payload', 'check', data_ok=False), ev.FAIL, 'data differs')
-        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', found=61), ev.FAIL, '61 of 62')
+        self.assertVerdict(self.memory_stop('G4', 'payload', 'check', found=61), ev.FAIL, '61 of 63')
         self.assertVerdict(self.memory_stop('G9', 'between', 'check', integrity='database disk image is malformed', rows=-1), ev.FAIL, 'malformed')
         self.assertVerdict(self.memory_stop('G9', 'between', 'check', rows=490), ev.FAIL, '490 of 500')
         # The same answers without a stop for memory.
@@ -421,23 +424,103 @@ class G1toG7(Case):
 
     def test_g4_budgets(self):
         self.assertVerdict(self.result_edit('G4', 'objects', 'fill.out', error=None), ev.INCONCLUSIVE, 'was not exhausted')
+        # A volume that never refuses can let a file go too.
+        self.assertVerdict(self.result_edit('G4', 'payload', 'fill.out', error=None, ok=False, remove_ok=False), ev.FAIL, 'refused a remove')
+        self.assertVerdict(self.result_edit('G4', 'payload', 'check.out', ok=False, gone_ok=False), ev.FAIL, 'is back')
         self.assertVerdict(self.edit('G4', 'payload', 'restart.txt', 'exit status 0\nFAIL lifetime not ready within 15 s\n'), ev.FAIL, 'did not start again')
         self.assertVerdict(self.result_edit('G4', 'journal', 'check.out', found=51), ev.FAIL, '51 of 52')
+
+    def refused_after(self, case, made, stats=None, **files):
+        """A volume that refused after `made`, with all that this one kept."""
+        shutil.rmtree(self.root / 'G4', True)
+        d = fx.attempt(self.root, 'G4', case, 1)
+        kept = made if case == 'journal' else made - 1
+        texts = {'fill.out': fx.log('fill', made + 1, kind=case, made=made, error='ENOSPC', remove_ok=True), 'fill.mountstats': stats or fx.filled(case, made),
+                 'check.mountstats': fx.mountstats(99, 99 << 20, READDIRPLUS=9),
+                 'check.out': fx.log('fill-check', 3, kind=case, found=kept, data_ok=True, gone_ok=True, remove_ok=True),
+                 **{k.replace('_', '.'): v for k, v in files.items()}}
+        for name, text in texts.items():
+            (d / name).write_text(text)
+        fx.seal(d)
+        return self.judge(d)
+
+    def test_g4_the_rehearsal_of_2c5(self):
+        """Measured on Linux with the daemon of 1ec3769c: 2,868 CREATE, one of
+        them refused, and 2,867 SETATTR; 2,867 files: 5 of 14,336 operations each."""
+        self.assertEqual(self.refused_after('objects', 2867, fx.mountstats(CREATE=2868, SETATTR=2867)).verdict(), ev.PASS)
+        for case, made in (('payload', 64), ('journal', 52)):
+            self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
+
+    def test_g4_a_volume_that_stops_too_early_or_too_late(self):
+        for case, bad in (('objects', (1, 1500, 2600, 2838, 2896, 3400, 4095)), ('payload', (12, 62, 65, 79)), ('journal', (12, 50, 54, 79))):
+            for made in bad:
+                with self.subTest(case=case, made=made):
+                    self.assertVerdict(self.refused_after(case, made), ev.FAIL, 'too early or too late')
+        for case, good in (('objects', (2839, 2895)), ('payload', (63, 64)), ('journal', (51, 53))):
+            for made in good:
+                with self.subTest(case=case, made=made):
+                    self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
+
+    def test_g4_the_refused_call_may_be_the_setattr(self):
+        self.assertVerdict(self.refused_after('objects', 1500, fx.mountstats(CREATE=1501, SETATTR=1501)), ev.FAIL, 'too early or too late')
+
+    def test_g4_a_volume_that_never_refuses(self):
+        for case, made in (('objects', 4200), ('payload', 80), ('journal', 80)):
+            stats = fx.mountstats(CREATE=made, SETATTR=made) if case == 'objects' else None
+            a = self.refused_after(case, made, stats, fill_out=fx.log('fill', made, kind=case, made=made, error=None))
+            self.assertVerdict(a, ev.FAIL, 'too early or too late')
+
+    def test_g4_the_window_is_only_for_the_calls_and_the_volume_it_is_made_of(self):
+        for stats in (fx.mountstats(CREATE=1501, SETATTR=9000), fx.mountstats(CREATE=9000, SETATTR=1500)):
+            self.assertVerdict(self.refused_after('objects', 1500, stats), ev.INCONCLUSIVE, 'operations')
+        self.assertVerdict(self.refused_after('payload', 30, fx.mountstats(WRITE=9000, CREATE=31, sent=31 << 20)), ev.INCONCLUSIVE, 'operations')
+        self.assertVerdict(self.refused_after('payload', 30, server_txt=fx.READY.replace('67108864', '16777216')), ev.INCONCLUSIVE, 'filled volume')
+
+    def ended_after_fill(self, case, made, error, **fields):
+        """The driver or the network ended the attempt before the restart."""
+        fill = fx.log('fill', made + 1, ok=error == 'ENOSPC', kind=case, made=made, error=error, **fields)
+        self.refused_after(case, made, fill_out=fill)
+        d = self.root / 'G4' / (case + '-01')
+        for name in ('restart.txt', 'check.out', 'check.mountstats'):
+            (d / name).unlink()
+        frame = json.loads((d / 'attempt.json').read_text())
+        (d / 'attempt.json').write_text(json.dumps(dict(frame, rc=1, why='ssh')))
+        fx.seal(d)
+        return self.judge(d)
+
+    def test_g4_an_error_of_the_server_is_a_failure_also_without_a_check(self):
+        """Follow-up review of ac5f098c, E1."""
+        for case, made in (('objects', 1500), ('payload', 30), ('journal', 20)):
+            for error in ('EIO', 'ESTALE', 'EDQUOT'):
+                with self.subTest(case=case, error=error):
+                    self.assertVerdict(self.ended_after_fill(case, made, error), ev.FAIL, 'ended with ' + error)
+                    shutil.rmtree(self.root / 'G4', True)
+                    self.assertVerdict(self.memory_stop('G4', case, 'fill', error=error, remove_ok=KeyError), ev.INCONCLUSIVE, 'ended with ' + error)
+
+    def test_g4_too_early_is_a_failure_also_without_a_restart(self):
+        for case, made in (('objects', 1500), ('payload', 30), ('journal', 20)):
+            with self.subTest(case=case):
+                self.assertVerdict(self.ended_after_fill(case, made, 'ENOSPC', remove_ok=True), ev.FAIL, 'too early or too late')
+        for case, made in (('objects', 2867), ('payload', 64), ('journal', 52)):
+            self.assertVerdict(self.ended_after_fill(case, made, 'ENOSPC', remove_ok=True), ev.INCONCLUSIVE, 'restart.txt is missing')
+        self.assertVerdict(self.edit('G4', 'names', 'names.out', lambda t: t), ev.PASS)
+        shutil.rmtree(self.root / 'G4', True)
+        self.assertVerdict(self.edit('G4', 'objects', 'server.txt', None), ev.INCONCLUSIVE, 'server.txt is missing')
+
+    def test_g4_the_full_volume_lets_a_file_go(self):
+        for case in ('objects', 'payload', 'journal'):
+            with self.subTest(case=case):
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'fill.out', ok=False, remove_ok=False), ev.FAIL, 'refused a remove before the restart')
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'fill.out', remove_ok=KeyError), ev.INCONCLUSIVE, 'fill: remove_ok')
+                shutil.rmtree(self.root / 'G4', True)
+                self.assertVerdict(self.result_edit('G4', case, 'check.out', ok=False, gone_ok=False), ev.FAIL, 'is back after it')
 
     def test_g4_the_journal_and_no_other_budget_was_exhausted(self):
         def journal(name, change):
             shutil.rmtree(self.root / 'G4', True)
             return self.edit('G4', 'journal', name, change)
-
-        def made(n):
-            d = fx.attempt(self.root, 'G4', 'journal', 1)
-            for name in ('fill.out', 'check.out'):
-                (d / name).write_text((d / name).read_text().replace('"made": 52', '"made": %d' % n).replace('"found": 52', '"found": %d' % n))
-            fx.seal(d)
-            return self.judge(d)
-        for n in (12, 47, 57, 200):  # another limit came first, or another journal
-            shutil.rmtree(self.root / 'G4', True)
-            self.assertVerdict(made(n), ev.INCONCLUSIVE, 'not the journal')
         self.assertVerdict(journal('restart.txt', fx.RESTARTED), ev.INCONCLUSIVE, 'other settings')
         # 4 KiB calls use up the operations at the same time as the bytes.
         self.assertVerdict(journal('fill.mountstats', fx.mountstats(WRITE=13400, CREATE=1, sent=53 << 20)), ev.INCONCLUSIVE, 'operations')
@@ -455,6 +538,15 @@ class G1toG7(Case):
 
     def test_g5(self):
         self.assertVerdict(self.result_edit('G5', 'mmap', 'mmap.out', msync_ms=[180.0] * 7 + [3000.1]), ev.FAIL, 'limit 3000')
+        # A page that the server does not give kills the workload: no RESULT.
+        for rc, want in (('135', ev.FAIL), ('255', ev.INCONCLUSIVE)):
+            shutil.rmtree(self.root / 'G5')
+            d = fx.attempt(self.root, 'G5', 'mmap', 1)
+            (d / 'mmap.out').write_text('PROGRESS mmap 1 create ok 3.1\n')
+            frame = json.loads((d / 'attempt.json').read_text())
+            (d / 'attempt.json').write_text(json.dumps(dict(frame, rc=1, why='mmap gave no result (rc %s)' % rc)))
+            fx.seal(d)
+            self.assertVerdict(self.judge(d), want, 'SIGBUS' if want == ev.FAIL else '0 RESULT')
         for bad in ([180.0] * 7, [180.0] * 7 + [0], [180.0] * 7 + [None], None):
             shutil.rmtree(self.root / 'G5')
             self.assertVerdict(self.result_edit('G5', 'mmap', 'mmap.out', msync_ms=bad), ev.INCONCLUSIVE, '.')
@@ -474,6 +566,8 @@ class G1toG7(Case):
                 ('pods.out', lambda t: t.replace('container_t', 'spc_t'), ev.INCONCLUSIVE, 'not confined'),
                 ('pods.out', lambda t: t.replace('c30,c39', 'c10,c19'), ev.INCONCLUSIVE, 'same SELinux label'),
                 ('pods.out', lambda t: t + 'POD b FAIL round 3: Permission denied\n', ev.FAIL, 'Permission denied'),
+                # The end of pod a is missing: that hides nothing of pod b.
+                ('pods.out', lambda t: t.replace('POD a DONE', 'POD a GONE') + 'POD b FAIL round 3: write: Input/output error\n', ev.FAIL, 'Input/output'),
                 ('pods.out', lambda t: t.replace('POD b DONE', 'POD b GONE'), ev.INCONCLUSIVE, 'pod b did not finish')):
             shutil.rmtree(self.root / 'G7')
             self.assertVerdict(self.edit('G7', 'pods', name, change), want, text)
@@ -534,6 +628,16 @@ class G8Umounts(Case):
         self.fresh()
         self.assertVerdict(self.edit('G8', 'killed', 'record.json', None), ev.INCONCLUSIVE, 'record.json is missing')
 
+    def test_the_root_that_cannot_be_read(self):
+        for case in ('clean', 'killed'):
+            self.fresh()
+            d = fx.attempt(self.root, 'G8', case, 1)
+            for name in ('acks.out', 'check.out', 'record.json', 'check.mountstats'):
+                (d / name).unlink()
+            (d / 'root-id.out').write_text(fx.log('root-id', 0, ok=False, error='EIO'))
+            fx.seal(d)
+            self.assertVerdict(self.judge(d), ev.FAIL, 'root-id failed: EIO')
+
     def test_data_lost_in_a_run_with_a_good_umount(self):
         self.assertVerdict(self.edit('G8', 'killed', 'check.out', lambda t: t.replace(fx.sha('rec4'), '0' * 64)), ev.FAIL, 'lost or changed')
 
@@ -543,6 +647,12 @@ class G9G10(Case):
         self.assertVerdict(self.result_edit('G9', 'during', 'fresh.out', rows=490, ok=False), ev.FAIL, '490 of 500')
         self.assertVerdict(self.result_edit('G9', 'killed', 'check.out', integrity='row 3 missing', ok=False), ev.FAIL, 'row 3')
         self.assertVerdict(self.result_edit('G9', 'between', 'check.out', integrity=KeyError), ev.INCONCLUSIVE, 'no integrity check')
+        # A damaged log of the old mount hides nothing of the new one.
+        d = fx.attempt(self.root, 'G9', 'between', 2)
+        (d / 'check.out').write_text('PROGRESS')
+        (d / 'fresh.out').write_text(fx.log('sqlite-check', 5, ok=False, integrity='ok', rows=490, direct_integrity='ok', direct_rows=490))
+        fx.seal(d)
+        self.assertVerdict(self.judge(d), ev.FAIL, '490 of 500')
 
     def test_g10_a_probe_that_worked(self):
         for probe in ev.PROBES:
@@ -558,7 +668,23 @@ class G9G10(Case):
 
     def test_g10_no_probe_or_another_error(self):
         self.assertVerdict(self.result_edit('G10', 'revoked', 'acks.out', probes={}), ev.INCONCLUSIVE, 'not probed')
-        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', errors=['ENOSPC']), ev.INCONCLUSIVE, 'not EIO')
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', errors=['ENOSPC']), ev.FAIL, 'ended with ENOSPC')
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', errors=['ESTALE']), ev.INCONCLUSIVE, 'not EIO')
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', errors=[]), ev.INCONCLUSIVE, 'not EIO')
+        probes = {p: ['EIO'] * 3 for p in ev.PROBES}
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', probes=dict(probes, create=['EIO', 'ESTALE', 'EIO'])), ev.PASS)
+        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', probes=dict(probes, create=['EIO', 'ENOSPC', 'EIO'])), ev.FAIL, "create ended with")
+
+    def test_g10_a_stop_for_memory_during_the_check(self):
+        for case in ('revoked', 'stopped'):
+            shutil.rmtree(self.root / 'G10', True)
+            self.result_edit('G10', case, 'check.out', ok=False, error='EIO', probe_files=KeyError, records=KeyError)
+            for acted, want in (('phase-c', ev.INCONCLUSIVE), ('none', ev.FAIL)):
+                d = self.root / 'G10' / (case + '-01')
+                frame = json.loads((d / 'attempt.json').read_text())
+                (d / 'attempt.json').write_text(json.dumps(dict(frame, acted={'check': acted}, rc=1)))
+                fx.seal(d)
+                self.assertVerdict(self.judge(d), want, 'check failed: EIO')
 
     def test_g10_refuse_all_by_the_watchdog_is_planned_only_when_stopped(self):
         self.assertVerdict(self.json_edit('G10', 'stopped', 'attempt.json', acted={'acks': 'nodaemon'}), ev.PASS)
@@ -600,10 +726,25 @@ class BothSides(Case):
         self.assertVerdict(a, ev.PASS)
         self.assertEqual((a.facts['last_acknowledged'], a.facts['first_error']), (fx.START + 11.5, fx.START + 13.1))
         self.assertVerdict(self.moved('G10', 'revoked', **{'from': fx.START - 5, 'to': fx.START - 4}), ev.FAIL, 'began after')
-        for error_at in (KeyError, None, fx.START + 3):
+        for error_at in (KeyError, None):
             self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', error_at=error_at), ev.INCONCLUSIVE, 'error')
-        # The writer had ended by itself before the authority was gone.
-        self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', error_at=fx.START + 12.0), ev.INCONCLUSIVE, 'before the authority')
+        # The server failed while it still had its authority.
+        for error_at in (3, 12.0):
+            self.assertVerdict(self.result_edit('G10', 'stopped', 'acks.out', error_at=fx.START + error_at), ev.FAIL, 'before the authority')
+
+    def test_g10_an_error_before_any_action(self):
+        """The writer ended, so the driver never ended the authority."""
+        for case in ('revoked', 'stopped'):
+            never = {'at': 0, 'from': None, 'to': None}
+            self.assertVerdict(self.moved('G10', case, **never), ev.FAIL, 'before the authority')
+            d = self.root / 'G10' / (case + '-01')
+            (d / 'acks.out').write_text(fx.log('acks', 0, ok=False, acked=0, planned=400, errors=['EIO'], error_at=fx.START + 1.0, probes={}))
+            fx.seal(d)
+            self.assertVerdict(self.judge(d), ev.FAIL, 'before the authority')
+            frame = json.loads((d / 'attempt.json').read_text())
+            (d / 'attempt.json').write_text(json.dumps(dict(frame, acted={'acks': 'phase-c'})))
+            fx.seal(d)
+            self.assertVerdict(self.judge(d), ev.INCONCLUSIVE, 'before the authority')
 
 
 class LostAnswer(Case):

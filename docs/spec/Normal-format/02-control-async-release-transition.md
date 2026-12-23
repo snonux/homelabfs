@@ -54,8 +54,8 @@ destination and session; any mismatch fails before dispatch.
 | 9 `ReadRequest` | `Read uuid` (fresh per observation, not a correlation ID); `Volume, View uuid`; `Credentials Credentials`; `Kind u16 enum=1:6` (LOOKUP, GETATTR, READDIR, READ, ACCESS, READLINK); `Object ObjectID`; `Name *string` (`name` rule, LOOKUP only); `Offset u64`; `Length u32 max=1048576`; `Cookie u64`; `Mask u8 max=7`; `AtLeast *SelectedRef` |
 | 10 `ReadReply` | `Read uuid`; `Cut SelectedRef`; `Generation u64 min=1`; `Code u16 max=15`; `Object *ObjectID`; `Attr *Metadata`; `Entries []ReadEntry` (max 1024, sorted by `Cookie`; `ReadEntry = Name string name, Object ObjectID, EntryRevision u64 min=1, Cookie u64`); `Data bytes max=1048576`; `EOF bool` |
 | 11 `FormationVote` | `Formation uuid` (valid); `Manifest Hash` (SHA-256 of the formation manifest's JSON, nonzero); `Phase u8 min=1 max=2` (PREPARED=1: a member other than A to A; COMMITTED=2: A to a member). Added by task z45 (W1); its origin is the header's `Sender`, which the transport binds to the authenticated session; it names no member ([Replication protocol](../Replication-protocol.md#authenticated-formation-w1-z45)) |
-| 12 `SnapshotAsk` | `Nonce uuid` (valid); `Op u8 enum=1:3` (FETCH=1, STORE=2, DECIDE=3); `Index u64` (FETCH: item number; STORE: how many items B must hold); `Item u8 max=2` (RECORD=1: an exact kind 24–26 frame, DECISION=2: `Epoch u64 min=1; Authority Hash; End SnapshotBarrier` with a terminal phase; STORE only); `Body bytes max=983040` (STORE; DECIDE: a DECISION). A to B, task bb5 ([Backup policy](../Backup-policy.md#records-in-as-stream-and-on-b-bb5)) |
-| 13 `SnapshotAnswer` | `Nonce uuid` (the ask's); `State u8 enum=1:3` (OK=1, END=2: no such item, BUSY=3: not done, for any reason); `Count u64` (items B holds or was told of); `Item u8 max=2` and `Body bytes max=983040` (the fetched item). B to A |
+| 12 `SnapshotAsk` | `Nonce uuid` (valid); `Op u8 enum=1:4` (FETCH=1, STORE=2, DECIDE=3, DECIDE_RELEASE=4); `Index u64` (FETCH: item number; STORE: how many items B must hold); `Item u8 max=3` (RECORD=1: an exact kind 24–26 frame, DECISION=2: `Epoch u64 min=1; Authority Hash; End SnapshotBarrier` with a terminal phase, RELEASE_DECISION=3: `Epoch u64 min=1; Authority Hash; Release BackupRelease`; STORE only); `Body bytes max=983040` (STORE; DECIDE: a DECISION; DECIDE_RELEASE: a RELEASE_DECISION). A to B, tasks bb5 and ab5 ([Backup policy](../Backup-policy.md#records-in-as-stream-and-on-b-bb5)) |
+| 13 `SnapshotAnswer` | `Nonce uuid` (the ask's); `State u8 enum=1:3` (OK=1, END=2: no such item, BUSY=3: not done, for any reason); `Count u64` (items B holds or was told of); `Item u8 max=3` and `Body bytes max=983040` (the fetched item). B to A |
 
 The per-kind field rules:
 
@@ -241,8 +241,10 @@ interval unless blocked. In each instance of r's own stream, checkpoints use at
 most X = 512 frames and Y = 8 MiB, one eighth of the 4096-frame / 64 MiB cap. A
 checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
 new own-stream instance exists (R13 rollover); `8r3` release reclaims only
-closed segments and does not lower an open instance's checkpoint count. So in every instance
-frames other than checkpoints can always use at least 3584 frames and 56 MiB,
+closed segments and does not lower an open instance's checkpoint count. On an
+own stream that is trimmed, a checkpoint may be written again or over the budget
+([rules](../Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Apart
+from that, in every instance frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
 
 ## Release, anchor, policy and staging (RC05 addendum)
