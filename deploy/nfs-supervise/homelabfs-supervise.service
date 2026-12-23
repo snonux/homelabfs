@@ -1,0 +1,41 @@
+# systemd unit of the HomelabFS export supervisor. An example: nothing installs it.
+# Read docs/spec/CSI-supervisor.md ("The service files") before using or changing it.
+#
+# Stop:             systemctl kill --kill-whom=main --signal=TERM homelabfs-supervise
+#                   (refused while a stage is recorded; the log says so. Unstage first)
+# Restart a daemon: systemctl reload homelabfs-supervise
+#                   (first look at the claim, as docs/spec/CSI-supervisor.md says)
+
+[Unit]
+Description=HomelabFS NFS export supervisor
+# The export's address and the parent directories must exist, or the export refuses until
+# an operator reloads. No RequiresMountsFor=: it would stop the supervisor with the mount.
+Wants=network-online.target
+After=network-online.target local-fs.target zfs-mount.service
+# A refused stop would leave a running supervisor in a unit that systemd calls failed, and
+# "systemctl restart" would then start a second one. A host shutdown still stops it.
+RefuseManualStop=yes
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/homelabfs nfs-supervise --config /etc/homelabfs/supervise.json --disposable-validation
+ExecReload=/bin/kill -HUP $MAINPID
+# Only the supervisor is signalled. The daemon would obey a SIGTERM of its own although
+# the supervisor refuses the stop.
+KillMode=process
+KillSignal=SIGTERM
+# An accepted stop may take 92 s. After the timeout nothing is killed.
+TimeoutStopSec=120
+SendSIGKILL=no
+# A new supervisor starts the daemon, whatever the last one refused.
+Restart=no
+# The default stops the whole unit when the kernel kills the daemon for memory; the
+# supervisor must then answer in its place.
+OOMPolicy=continue
+# A file has no reader that can die. The directory must exist, on another disk than the
+# volume. Rotate with copytruncate only; never signal this service for it.
+StandardOutput=append:/var/log/homelabfs/supervise.log
+StandardError=append:/var/log/homelabfs/supervise.log
+
+[Install]
+WantedBy=multi-user.target

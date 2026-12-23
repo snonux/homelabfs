@@ -4,7 +4,7 @@
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
 > the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
-> sees, what the service file must do, open points.
+> sees, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
 answering" it implements (task `ta5`, `internal/daemoncli/supervise.go`). **Off by
@@ -207,26 +207,45 @@ too. Never run a copy with the original's `control_dir`.
 To end a supervisor whose records are lost or broken there is only SIGKILL, after the
 operator has made sure that no guest has the export mounted.
 
-## What the service file must do
+## The service files
+
+Two examples in `deploy/nfs-supervise/` (task `7c5`), **installed nowhere** and enabled by
+nobody: the FreeBSD `rc.d` script `homelabfs_supervise` and the systemd unit
+`homelabfs-supervise.service`. Each runs one export as root.
+
+| | `rc.d` | systemd |
+|---|---|---|
+| Stop | `service homelabfs_supervise stop` | `systemctl kill --kill-whom=main --signal=TERM homelabfs-supervise`. `systemctl stop` and `restart` are refused: after a refused stop systemd would call the running supervisor failed |
+| New daemon (SIGHUP; first [look at the claim](CSI-records.md#lost-claim-answers)) | `service homelabfs_supervise reload` | `systemctl reload homelabfs-supervise` |
+| Restart of the supervisor | Refused: nobody would answer meanwhile | Refused |
+| Waits for a stop | 120 s, then it says so and fails | 120 s, at a host shutdown only |
+
+What they do, and any other service file must do:
 
 - **Signal the supervisor only.** The daemon obeys a SIGTERM of its own although the
   supervisor refuses the stop, and the guest gets `NFS3ERR_IO`. systemd: `KillMode=process`,
   not the default; `mixed` still kills the daemon after the timeout. `rc.d`: the PID file
-  of the supervisor, not its process group or name.
-- **Not kill it after a refused stop**, and not restart it by itself. A `service stop`
-  that waits for the end waits until the stages are gone.
+  of the supervisor (`daemon -p`), not its process group or name.
+- **Wait long enough, and never kill.** An accepted stop takes at most 92 s: 10 s for each of up
+  to three looks at a disk, twice 30 s for the daemon's end, 2 s for the log. A refused one
+  has no end, so after the timeout nothing is killed (`SendSIGKILL=no`).
+- **Never start it again by itself** (`Restart=no`, no `daemon -r`), and not stop it because
+  the kernel killed the daemon for memory (`OOMPolicy=continue`).
 - **Give it a session of its own** (`daemon(8)`, `setsid`). The kernel sends SIGHUP when a
   terminal is lost, and here that means "start the daemon". `nohup` does not help.
-
-- **Send the log to something that outlives its reader**, such as a file. If the reader of
-  standard error dies, the supervisor goes on, but the daemon writes to the same place:
-  its next line, at the latest in a planned restart, ends it with "broken pipe", and the
-  guest gets `NFS3ERR_IO`. A new start then fails the same way until the supervisor itself
-  is replaced: stop it (unstage first), then start it with a working log.
+- **Log to a file, without a reader.** If the reader of a pipe dies, the supervisor goes on,
+  but the daemon writes to the same place: its next line, at the latest in a planned restart,
+  ends it with "broken pipe", and the guest gets `NFS3ERR_IO`. A new start then fails the
+  same way until the supervisor itself is replaced. So neither `daemon -o` or `-S`, which
+  read a pipe, nor the journal. The file is on another disk than the volume.
+- **Rotate the file by copying and truncating it** (`logrotate`: `copytruncate`). Both open it
+  for appending, so that works. Never by a signal: `newsyslog` sends SIGHUP by default
+  to the PID file it is given, and here that starts a daemon.
 
 A host shutdown kills after its own limit (FreeBSD: `rcshutdown_timeout`, 90 s by default,
-then SIGTERM and SIGKILL to all processes). Only the operator's procedure covers that:
-unmount in the guest and unstage first.
+less than a stop may take, so raise it to 150; then SIGTERM and SIGKILL to all processes).
+Under a stage only the operator's procedure covers that: unmount in the guest and unstage
+first.
 
 ## Open
 
@@ -234,6 +253,6 @@ unmount in the guest and unstage first.
   no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
   and pods stay in `Terminating` until an operator acts.
 - **A daemon that hangs is only reported.** Until an operator acts, the guest waits.
-- The service files for FreeBSD (`rc.d`), and that alarm, which must exist before any
-  canary uses this.
-- FreeBSD: compiled and vetted, not run.
+- An alarm, which must exist before any canary uses this.
+- FreeBSD: compiled and vetted, not run. The `rc.d` script ran under Linux with stand-ins for
+  `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.

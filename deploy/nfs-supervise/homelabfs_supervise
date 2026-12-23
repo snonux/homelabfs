@@ -1,0 +1,95 @@
+#!/bin/sh
+#
+# FreeBSD rc.d script of the HomelabFS export supervisor. An example: nothing installs it.
+# Read docs/spec/CSI-supervisor.md ("The service files") before using or changing it.
+#
+# PROVIDE: homelabfs_supervise
+# REQUIRE: FILESYSTEMS NETWORKING
+# BEFORE: SERVERS
+# KEYWORD: shutdown
+#
+# rc.conf:
+#   homelabfs_supervise_enable        NO by default
+#   homelabfs_supervise_config        the daemon's configuration file
+#   homelabfs_supervise_binary        the homelabfs command
+#   homelabfs_supervise_log           a file on another disk than the volume
+#   homelabfs_supervise_pidfile       the supervisor's PID, not that of daemon(8)
+#   homelabfs_supervise_stop_timeout  how long "stop" waits, in seconds
+#
+# "stop" is refused while a stage is recorded: unstage first. "reload" sends SIGHUP, which
+# restarts the daemon: first look at the claim, as docs/spec/CSI-supervisor.md says.
+
+. /etc/rc.subr
+
+name=homelabfs_supervise
+desc="HomelabFS NFS export supervisor"
+rcvar=homelabfs_supervise_enable
+
+load_rc_config $name
+
+: ${homelabfs_supervise_enable:=NO}
+: ${homelabfs_supervise_config:=/usr/local/etc/homelabfs/supervise.json}
+: ${homelabfs_supervise_binary:=/usr/local/bin/homelabfs}
+: ${homelabfs_supervise_log:=/var/log/homelabfs-supervise.log}
+: ${homelabfs_supervise_pidfile:=/var/run/homelabfs_supervise.pid}
+: ${homelabfs_supervise_stop_timeout:=120}
+
+command=$homelabfs_supervise_binary
+pidfile=$homelabfs_supervise_pidfile
+extra_commands=reload
+start_cmd=supervise_start
+stop_cmd=supervise_stop
+restart_cmd=supervise_restart
+
+supervise_start()
+{
+	if [ -n "$rc_pid" ]; then
+		echo "$name already running? (pid=$rc_pid)."
+		return 1
+	fi
+	if [ ! -r "$homelabfs_supervise_config" ]; then
+		warn "$homelabfs_supervise_config is not readable"
+		return 1
+	fi
+	echo "Starting $name."
+	# daemon(8) gives it a session without a terminal, whose loss would be a SIGHUP. It
+	# must not carry the output (-o, -S): its death would then end the daemon at its next
+	# line. It must not start the supervisor again (-r) either. exec keeps the PID.
+	/usr/sbin/daemon -f -p "$pidfile" /bin/sh -c 'log=$1; shift; exec "$@" >>"$log" 2>&1' "$name" \
+	    "$homelabfs_supervise_log" "$command" nfs-supervise --config "$homelabfs_supervise_config" --disposable-validation || return 1
+	sleep 1
+	if [ -z "$(check_pidfile "$pidfile" "$command")" ]; then
+		warn "$name has ended; see $homelabfs_supervise_log"
+		return 1
+	fi
+}
+
+# supervise_stop signals the supervisor alone and never kills: it may refuse the stop, and
+# then a guest needs its answers.
+supervise_stop()
+{
+	if [ -z "$rc_pid" ]; then
+		echo "$name is not running."
+		return 0
+	fi
+	echo "Stopping $name (pid=$rc_pid)."
+	kill -TERM "$rc_pid" || return 1
+	waited=0
+	while kill -0 "$rc_pid" 2>/dev/null; do
+		if [ "$waited" -ge "$homelabfs_supervise_stop_timeout" ]; then
+			warn "$name still runs after $waited s: a stop is refused while a stage is recorded; see $homelabfs_supervise_log"
+			return 1
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	echo "Stopped $name."
+}
+
+supervise_restart()
+{
+	warn "not restarted: nothing would answer the export meanwhile. Use reload for a new daemon, or stop and start once no guest has a mount"
+	return 1
+}
+
+run_rc_command "$1"
