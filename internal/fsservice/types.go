@@ -126,7 +126,14 @@ type Config struct {
 	// plan K3): the service then rebuilds from genesis there and the
 	// refused workspace is preserved untouched by the caller. nil: a
 	// refusal fails closed.
-	FreshWorkspace         func(context.Context) (Workspace, error)
+	FreshWorkspace func(context.Context) (Workspace, error)
+	// WorkspaceReady is called once by New when it can serve from its
+	// workspace (Workspace, or what FreshWorkspace supplied), before the
+	// first journal trim may run (task dc5). A caller that remembers which
+	// workspace the next start reuses makes that durable here: after a trim
+	// no other workspace can be built, for genesis is gone. An error fails
+	// New with the journal untrimmed. nil: nothing is called.
+	WorkspaceReady         func(context.Context) error
 	Selection              apply.Selection
 	Protocol               Protocol
 	Permissions            PermissionPolicy

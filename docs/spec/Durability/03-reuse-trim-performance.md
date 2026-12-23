@@ -87,6 +87,18 @@ key). With it off nothing below applies. With it on
   the floor starts with an OPEN naming the floor (`segment.TrimClosed`;
   the only other unlink is recovery's abandoned rotation file). A failed
   trim leaves the files for the next one.
+- **The first trim of a start waits for the workspace's name (task dc5).**
+  A trimmed journal can be opened only with the workspace whose checkpoint
+  covers the trimmed part. So a caller that remembers which workspace the
+  next start reuses makes that durable in `Config.WorkspaceReady`, which the
+  service calls before the first trim may run; an error fails the start with
+  the journal untrimmed. nfsdev syncs the workspace's directories there,
+  then writes and syncs `workspaces/REUSE`. Before, it wrote the pointer
+  after the start had allowed trims. With orphans to reclaim, the start
+  sweep's last commit could trim in between, and a kill there left a volume
+  that no start could open. Without orphans nothing is committed at that
+  point: the start's index verification has waited for every earlier commit
+  (`TestKillBeforeReusePointer`).
 - **What a trimmed start trusts.** The journal starts after the kept
   record's floor, or after its `next_floor` when the commit that raised
   the floor was lost (R2). Leftovers of a cut-short trim at or below that

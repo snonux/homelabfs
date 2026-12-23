@@ -147,6 +147,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		_ = s.writer.Close()
 		return nil, err
 	}
+	if err = s.workspaceReady(ctx); err != nil {
+		return nil, err
+	}
 	s.setState(Serving, "")
 	s.openTrim()
 	go s.run()
