@@ -38,7 +38,7 @@ again at any time:
   between and during), `dead.txt` (G10, the daemon whose authority had ended) and
   `stop.txt`, the driver's last stop of every attempt. `exit status N` with N other than 0,
   or a daemon that does not end within 15 s of SIGTERM, is a FAIL. No such line, or
-  `exit status unknown`, is INCONCLUSIVE.
+  `exit status unknown`, is INCONCLUSIVE; so is a slow end after a stop for memory.
 - `plan.json` must have the hash in `plan.sha256`, which the review looked at.
   If not, nothing is judged.
 - A gate passes when every one of its cases passes. G1 to G10 are recorded

@@ -30,7 +30,8 @@
 #
 # Exit status: 0 done or PASS, 1 failed or FAIL, 2 refused, 3 PINNED, 4 stopped
 # before the end or INCONCLUSIVE. Without --apply, prepare, run and cleanup end with
-# "RESULT DRY RUN NAME: nothing was changed or tested" and 3, never 0.
+# "RESULT DRY RUN NAME: nothing was changed or tested" and 3, never 0; on a pinned
+# host with 1 and a last line that names the mount.
 set -uo pipefail
 
 SELF=$(realpath "${BASH_SOURCE[0]}")
@@ -785,9 +786,19 @@ locked() {
 	"$@"
 }
 
-# dry_end RC NAME: the last line of a run without --apply. What it found wrong
-# was said before and keeps its code.
+# dry_end RC NAME: the last line of a run without --apply. A pin is 1 and in that
+# line, whatever the action made of it: 3 is a dry run that found nothing. Any
+# other fault was said before and keeps its code.
 dry_end() {
+	local pin='' mounts
+	if ! nothing_mounted; then
+		mounts=$(rocky_tool nfs7-rocky.sh pin-check --run "$RUN" 2>/dev/null | awk '$1 == "PIN" {print $4}' | sort -u | paste -sd' ' -)
+		pin="the mounts on Rocky were not read, so it counts as pinned"
+		[ -z "$mounts" ] || pin="PINNED, a mount is left: $mounts"
+	elif [ "$1" = 3 ]; then
+		pin="no mount is left, but the marker of a pin is on f3 or was not read"
+	fi
+	[ -z "$pin" ] || { say "RESULT DRY RUN $2: $pin; nothing was changed or tested"; return 1; }
 	say "RESULT DRY RUN $2: nothing was changed or tested"
 	[ "$1" = 0 ] || return "$1"
 	return 3

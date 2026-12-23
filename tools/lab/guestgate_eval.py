@@ -126,6 +126,7 @@ class Attempt:
         self.limits, self.run = limits, run
         self.fails, self.gaps, self.facts = [], [], {}
         self.excused = set()  # workloads ended for the daemon's memory, or by a lost answer
+        self.memory = False  # one was ended for the daemon's memory
 
     # -- reading ---------------------------------------------------------------
     def text(self, name):
@@ -223,6 +224,7 @@ def check_frame(a):
     # lost: the driver got no answer to its planned action, so perhaps no new
     # lifetime was started; the watchdog's part after that is no finding.
     a.excused = {name for name, what in acted.items() if what in ('phase-c', 'lost')}
+    a.memory = 'phase-c' in acted.values()
     allowed = {'none'} | ({'nodaemon'} if (a.gate, a.case) == ('G10', 'stopped') else set())
     for name, what in acted.items():
         a.rule(what not in ('fail', 'cap', 'hung', 'nodaemon') or what in allowed, 'the watchdog had to act during %s: %s' % (name, what))
@@ -279,15 +281,20 @@ def check_superblock(a):
     a.facts['superblock'] = lines[-1]
 
 
+# nfs7-serve.sh's stop: the daemon still ran 15 s after SIGTERM.
+LATE = re.compile(r'^FAIL .*did not exit within.*$', re.M)
+
+
 def clean_stop(a, name):
     """NAME holds what nfs7-serve.sh's stop printed. Any other exit status than 0,
     or none after SIGTERM, is the daemon's fault; no status line, or `unknown`,
-    shows nothing."""
+    shows nothing. After a stop for memory a slow end shows nothing either: the
+    daemon may swap."""
     text = a.text(name)
     codes = re.findall(r'^exit status (\d+)$', text, re.M)
     bad = [c for c in codes if int(c) != 0]
     a.rule(not bad, '%s: the daemon ended with exit status %s at a clean stop' % (name, ' '.join(bad)))
-    a.rule(not re.search(r'^FAIL .*did not exit within', text, re.M), '%s: the daemon did not end at a clean stop' % name)
+    (a.need if a.memory else a.rule)(not LATE.search(text), '%s: the daemon did not end at a clean stop' % name)
     a.need(codes, '%s shows no clean stop' % name)
 
 
@@ -431,7 +438,7 @@ def check_killed(a, name='kill.txt'):
 def check_ready(a, name):
     """The ready line of the one new lifetime: complete, serving (no
     refuse-all) and with the same volume size as before. True if it is there."""
-    text = a.text(name)
+    text = LATE.sub('', a.text(name))  # that line is clean_stop's
     if re.search(r'^FAIL', text, re.M):
         a.rule(False, 'the daemon did not start again: see %s' % name)
         return False

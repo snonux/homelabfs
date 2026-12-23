@@ -196,8 +196,13 @@ func TestDeniedClaim(t *testing.T) {
 				if _, ok := h.current(); !ok {
 					t.Fatal("the record is gone")
 				}
-				// The claim is back: served again, under a new epoch.
+				// The claim is back: served again, under a new epoch, unless it got IO.
 				h.claims.ClaimStore = h.memory
+				if c.answer == csihostapi.AnswerRefusing {
+					wantErr(t, "claim back after IO", h.settleNow(), csirecord.ErrClaimMismatch)
+					h.want("claim back after IO", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
+					continue
+				}
 				h.mustSettle()
 				st := h.want("claim back", "", csihostapi.AnswerServing)
 				if st.Stage.Generation != s || !restart && st.Authority.Epoch <= epoch {
