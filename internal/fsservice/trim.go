@@ -46,7 +46,10 @@ type TrimStatus struct {
 	// Window is the sequence the applied history and selection start
 	// after: the worker drops them to Anchor before its next journal
 	// command.
-	Window   uint64
+	Window uint64
+	// Synced is the number of segment files J0 synced at this start (S6b
+	// plan section 6: at most the suffix's segments).
+	Synced   int
 	Trims    int
 	Removed  int
 	Failures int
@@ -175,7 +178,8 @@ func (s *Service) startAnchor(ctx context.Context) error {
 	if kept, err := holdsStore(ctx, s.config.Workspace.Data); err != nil || !kept {
 		return err
 	}
-	floor, next, found, err := storage.KeptFloor(ctx, s.config.Workspace.Data)
+	rec, found, err := storage.KeptRecord(ctx, s.config.Workspace.Data)
+	floor, next := rec.Floor, rec.NextFloor
 	if err != nil || !found || storage.MarkSequence(floor) == 0 {
 		return err
 	}
@@ -196,6 +200,26 @@ func (s *Service) startAnchor(ctx context.Context) error {
 		return fmt.Errorf("%w: a trimmed journal is served only by the disposable validation profile at S6", fsapi.Unavailable)
 	}
 	s.trim.status.Anchor = s.anchor
+	return s.syncSuffix(ctx, rec)
+}
+
+// syncSuffix is J0 of storage step S6b (task m65, plan section 2): with a
+// floor set, every segment that may hold a frame after the kept record's
+// mark, and the journal directory, are synced before the start reads a
+// frame. A frame the killed run wrote but did not sync is then durable
+// before any redo depends on it, and every later start reads the same
+// suffix (Lemma 0). A failed sync fails the start.
+func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
+	synced, err := segment.SyncAfter(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits, storage.MarkSequence(rec.Through))
+	if err != nil {
+		return fmt.Errorf("%w: %w", fsapi.IO, err)
+	}
+	s.trim.mu.Lock()
+	s.trim.status.Synced = synced
+	s.trim.mu.Unlock()
+	if fp := s.config.Storage.Failpoints; fp != nil {
+		return fp.Hit(ctx, failpoint.RecoverJournalSynced)
+	}
 	return nil
 }
 

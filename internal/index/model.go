@@ -41,19 +41,39 @@ func (m *Model) read(bucket, key string) ([]byte, bool) {
 	return []byte(r.raw), ok
 }
 
-// store sets (ok) or deletes one record of the committed data.
+// store sets (ok) or deletes one record of the committed data. A put to
+// a missing optional bucket creates it.
 func (m *Model) store(bucket, key string, raw []byte, ok bool) {
+	t := m.data[bucket]
+	if t == nil {
+		if !ok {
+			return
+		}
+		t = newModelBucket()
+		m.data[bucket] = t
+	}
 	if ok {
-		m.data[bucket].ReplaceOrInsert(modelRec{key, string(raw)})
+		t.ReplaceOrInsert(modelRec{key, string(raw)})
 	} else {
-		m.data[bucket].Delete(modelRec{key: key})
+		t.Delete(modelRec{key: key})
 	}
 }
 
+// HasBucket reports whether the committed data holds the bucket (an
+// optional bucket exists from its first put until DeleteBucket).
+func (m *Model) HasBucket(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.data[name] != nil
+}
+
+// undoRecord restores one record; with bucket set, it restores whether
+// the optional bucket existed (absent: removed again; present: made).
 type undoRecord struct {
 	bucket, key string
 	old         []byte
 	existed     bool
+	bucketOnly  bool
 }
 
 // NewModel returns an empty model index of layout V1 with the format
@@ -90,7 +110,16 @@ func (m *Model) Rollback(n int) {
 		m.undo = m.undo[:len(m.undo)-1]
 		for i := len(last) - 1; i >= 0; i-- {
 			u := last[i]
-			m.store(u.bucket, u.key, u.old, u.existed)
+			switch {
+			case u.bucketOnly && !u.existed:
+				delete(m.data, u.bucket)
+			case u.bucketOnly:
+				if m.data[u.bucket] == nil {
+					m.data[u.bucket] = newModelBucket()
+				}
+			default:
+				m.store(u.bucket, u.key, u.old, u.existed)
+			}
 		}
 	}
 }
@@ -131,14 +160,19 @@ func (m *Model) Update(fn func(Writer) error) error {
 		return ErrClosed
 	}
 	// Changes go into an overlay; readers see none of them until commit.
-	tx := &modelTx{m: m, pending: map[string]map[string]*[]byte{}}
+	tx := &modelTx{m: m, pending: map[string]map[string]*[]byte{}, dropped: map[string]bool{}}
 	if err := fn(tx); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var undo []undoRecord
-	for _, b := range m.layout.Buckets {
+	// Every bucket of the layout, the optional ones included: a put to an
+	// optional bucket must not be dropped at commit (S6b mutant M-o).
+	for _, b := range append(slices.Clone(m.layout.Buckets), m.layout.Optional...) {
+		if m.layout.optional(b) {
+			undo = m.commitBucket(b, tx, undo)
+		}
 		keys := make([]string, 0, len(tx.pending[b]))
 		for k := range tx.pending[b] {
 			keys = append(keys, k)
@@ -147,7 +181,7 @@ func (m *Model) Update(fn func(Writer) error) error {
 		for _, k := range keys {
 			old, existed := m.read(b, k)
 			if m.history {
-				undo = append(undo, undoRecord{b, k, old, existed})
+				undo = append(undo, undoRecord{bucket: b, key: k, old: old, existed: existed})
 			}
 			if v := tx.pending[b][k]; v == nil {
 				m.store(b, k, nil, false)
@@ -162,6 +196,31 @@ func (m *Model) Update(fn func(Writer) error) error {
 	return nil
 }
 
+// commitBucket applies a DeleteBucket of an optional bucket and creates
+// one a put of this transaction needs, keeping undo records for both.
+// Callers hold m.mu.
+func (m *Model) commitBucket(b string, tx *modelTx, undo []undoRecord) []undoRecord {
+	t := m.data[b]
+	if tx.dropped[b] && t != nil {
+		if m.history {
+			t.Ascend(func(r modelRec) bool {
+				undo = append(undo, undoRecord{bucket: b, key: r.key, old: []byte(r.raw), existed: true})
+				return true
+			})
+			undo = append(undo, undoRecord{bucket: b, existed: true, bucketOnly: true})
+		}
+		delete(m.data, b)
+		t = nil
+	}
+	if t == nil && len(tx.pending[b]) > 0 {
+		m.data[b] = newModelBucket()
+		if m.history {
+			undo = append(undo, undoRecord{bucket: b, bucketOnly: true})
+		}
+	}
+	return undo
+}
+
 func (m *Model) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -172,6 +231,9 @@ func (m *Model) Close() error {
 type modelTx struct {
 	m       *Model
 	pending map[string]map[string]*[]byte // nil entry value: deleted
+	// dropped are the optional buckets DeleteBucket removed in this
+	// transaction: their committed records are no longer visible.
+	dropped map[string]bool
 }
 
 func (t *modelTx) raw(bucket, key string) ([]byte, bool) {
@@ -180,6 +242,9 @@ func (t *modelTx) raw(bucket, key string) ([]byte, bool) {
 			return nil, false
 		}
 		return *p, true
+	}
+	if t.dropped[bucket] {
+		return nil, false
 	}
 	return t.m.read(bucket, key)
 }
@@ -238,6 +303,10 @@ func (t *modelTx) scanKeys(bucket, prefix, from string, limit int) []string {
 		}
 	}
 	want := limit + len(keys)
+	if t.dropped[bucket] || t.m.data[bucket] == nil {
+		slices.Sort(keys)
+		return keys
+	}
 	t.m.data[bucket].AscendGreaterOrEqual(modelRec{key: from}, func(r modelRec) bool {
 		if !strings.HasPrefix(r.key, prefix) || want <= 0 {
 			return false
@@ -278,5 +347,18 @@ func (t *modelTx) Delete(bucket string, key []byte) error {
 		t.pending[bucket] = map[string]*[]byte{}
 	}
 	t.pending[bucket][string(key)] = nil
+	return nil
+}
+
+func (t *modelTx) DeleteBucket(bucket string) error {
+	if !t.m.layout.optional(bucket) {
+		return ErrBucket
+	}
+	if t.pending == nil {
+		return ErrClosed
+	}
+	counted(1)
+	t.pending[bucket] = map[string]*[]byte{}
+	t.dropped[bucket] = true
 	return nil
 }

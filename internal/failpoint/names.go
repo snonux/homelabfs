@@ -171,6 +171,52 @@ const (
 	StorageTrimUnlinked Name = "storage.trim-unlinked"
 	// StorageTrimDirSynced follows the directory sync of that unlink.
 	StorageTrimDirSynced Name = "storage.trim-dir-synced"
+
+	// Storage step S6b (task m65, docs/design/Storage-core-S6b-plan.md
+	// sections 2 and 3): the guard of a floored volume.
+
+	// StorageGuardPut follows the guard put of a start whose kept record
+	// names a floor: s6b-open and s6b-epoch are durable, before the writer
+	// appends any frame and before any redo write (U6, U6b).
+	StorageGuardPut Name = "storage.guard-put"
+	// StorageCloseCommitted follows the clean-stop commit (U4): with an
+	// empty suffix it deleted the guard, else it kept it.
+	StorageCloseCommitted Name = "storage.close-committed"
+	// StorageGuardSkip is the S6a switch of the upgrade cases: an error
+	// returned here makes the store act as an S6a binary, which neither
+	// reads nor writes the guard. Never enabled outside the harness.
+	StorageGuardSkip Name = "storage.guard-skip"
+	// RecoverJournalSynced follows J0 (S6b): every segment that may hold a
+	// frame after the kept record's mark, and the journal directory, are
+	// synced, before the start reads any frame. An error returned here
+	// fails the start (in-process power-cut tests).
+	RecoverJournalSynced Name = "recover.journal-synced"
+	// The durable L0 of a floored redo (S6b commit 5, plan section 2
+	// steps 3-5). An error returned at any of them fails the start.
+	// RecoverL0Scanned follows the stat of every object of the plan (Lpass).
+	RecoverL0Scanned Name = "recover.l0-scanned"
+	// RecoverL0Pages is inside the first pass's L0 transaction, before its
+	// commit.
+	RecoverL0Pages Name = "recover.l0-pages"
+	// RecoverL0Committed follows that transaction's (synced) commit.
+	RecoverL0Committed Name = "recover.l0-committed"
+	// RecoverL0Reread follows the byte-for-byte reread of the bucket.
+	RecoverL0Reread Name = "recover.l0-reread"
+	// RecoverL0Reused follows a later pass's raise of the pass counter.
+	RecoverL0Reused Name = "recover.l0-reused"
+	// RecoverPayloadRecreated follows tightened rule 1a's recreation of
+	// an empty payload in a floored redo (S6b commit 6, F2).
+	RecoverPayloadRecreated Name = "recover.payload-recreated"
+	// StorageTruncateCut sits between a payload Truncate's f.Truncate and
+	// its sums' writeGroups, down and up (S6b commit 7, E3, T1, T2), and in
+	// the reset before a floored redo's Write past the end (T2, task db5).
+	StorageTruncateCut Name = "storage.truncate-cut"
+	// RecoverTornMerged follows a floored redo's acceptance of a block
+	// that failed its sums, before the pwrite (S6b commit 7, A1).
+	RecoverTornMerged Name = "recover.torn-merged"
+	// RecoverUnverifiedReported follows the log of a floored redo's total,
+	// before the redo commit (S6b commit 7, K1b).
+	RecoverUnverifiedReported Name = "recover.unverified-reported"
 )
 
 var storageNames = []Name{
@@ -187,6 +233,10 @@ var storageNames = []Name{
 	RecoverSuffixMeasured, RecoverRedoWrite, RecoverRedoCommitted, RecoverServing, RecoverTrustIndex,
 	StorageCommitFloorChosen,
 	StorageTrimBeforeUnlink, StorageTrimUnlinked, StorageTrimDirSynced,
+	StorageGuardPut, StorageCloseCommitted, StorageGuardSkip,
+	RecoverJournalSynced,
+	RecoverL0Scanned, RecoverL0Pages, RecoverL0Committed, RecoverL0Reread, RecoverL0Reused,
+	RecoverPayloadRecreated, StorageTruncateCut, RecoverTornMerged, RecoverUnverifiedReported,
 }
 
 // StorageNames returns a fresh list of the storage crash points, apply
