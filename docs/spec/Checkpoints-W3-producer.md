@@ -480,10 +480,14 @@ its mutex over the file. They return the same bytes and errors.
     final record either. The snapshot pins are then unknown, so no trim makes room:
     only the stream of a new epoch helps. The review of slice 4 tested the first part
     (a refused CUT: gate closed, pins unknown, nothing trimmed); the rest is from
-    reading. That a new pair then ends the set is tested
-    (`TestSnapshotEvidenceFullJournal`). Done with the reserve on (hc5): `REQUESTED`
-    counts [room for the whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set),
-    or it is refused and nothing is closed. Without the reserve this item stays.
+    reading. That a new pair then ends the set is tested without the reserve
+    (`TestSnapshotEvidenceFullJournal`: each record refused in turn; a refused
+    `REQUESTED` began nothing). Done with the reserve on (hc5): `REQUESTED` counts
+    [room for the whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), or it
+    is refused as `no-room` and nothing is closed
+    (`TestSnapshotEvidenceReservedJournal`). Without the reserve this item stays:
+    `all_origin_snapshot_holder` does not need it, and no daemon turns it on before
+    it has a retention lease holder.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
     these records. gb5 pins them (`ownEvidencePins`), since qb5 only from the first
