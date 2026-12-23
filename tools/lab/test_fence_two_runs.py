@@ -166,6 +166,98 @@ class Unread(TwoRuns):  # U1: a state that cannot be read counts as owing
         self.assertEqual(self.look(0), {})
 
 
+class CloseByHand(TwoRuns):
+    """A debt that no finish can end any more, here by Rocky's new kernel."""
+    WHY = 'Rocky got kernel 6.0, checked by hand'
+
+    def close(self, *args, why=WHY):
+        return self.drive('finish', '--close-by-hand', why, *args)
+
+    def stuck(self):
+        self.owed()
+        self.vm('start', 'rocky')
+        fw.write(self.t / 'rocky-look', fw.LOOK.replace('5.14.0-741', '6.0.0-1'))
+        self.assertIn('another kernel', self.ok(self.drive('finish', '--apply'), 1))
+        self.before = (self.calls(), self.pid('rocky'), self.keys.read_bytes())
+
+    def untouched(self):
+        self.assertEqual(self.before, (self.calls(), self.pid('rocky'), self.keys.read_bytes()))
+
+    def refused(self, want, *args, **kw):
+        self.before = (self.calls(), self.pid('rocky'), self.keys.read_bytes())
+        out = self.ok(self.close('--apply', *args, **kw), 2)
+        self.assertIn(want, out)
+        self.untouched()
+        self.assertNotIn('closed', self.read('e/state'))
+
+    def test_it_ends_the_debt_and_says_who_and_why(self):
+        self.stuck()
+        out = self.ok(self.close(), 3)
+        self.assertEqual(out.splitlines()[-1], 'RESULT DRY RUN close-by-hand: nothing was done')
+        self.assertEqual(list(self.look()), [fw.RUN])
+        out = self.ok(self.close('--apply'))
+        self.assertEqual(out.splitlines()[-1], 'RESULT PASS close-by-hand')
+        self.assertNotIn('RESULT PASS finish', out)
+        self.untouched()
+        self.assertRegex(self.read('e/state'), r'(?m)^\d+ finish closed by hand: \S+@\S+: %s$' % self.WHY)
+        self.assertNotIn('finish passed', self.read('e/state'))
+        out = self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'e'), fw.REPO))
+        self.assertRegex(out, r'(?m)^CLOSED BY HAND %s \d{4}-\S+ \S+@\S+: %s$' % (fw.RUN, self.WHY))
+        self.assertIn('none of the 1 runs', out)
+        # Nothing is owed: finish and a second close refuse, a new window is not barred.
+        self.assertIn('closed by hand', self.ok(self.drive('finish', '--apply'), 2))
+        self.assertIn('closed by hand', self.ok(self.close('--apply'), 2))
+        self.plan(NEW, 'new')
+        self.assertNotIn('no new window', self.other(NEW, 'new', 'window').stdout)
+        self.ok(self.drive('uninstall', '--reviewed', '--apply'))
+        self.assertNotIn('restrict', self.keys.read_text())
+
+    def test_a_torn_state_can_be_closed(self):
+        self.stuck()
+        (self.t / 'e/state').write_bytes(b'1 facts passed\n\0\0')
+        self.ok(self.close('--apply'))
+        self.assertEqual(self.look(0), {})
+
+    def test_refused_while_rocky_is_down(self):
+        self.owed()
+        self.refused('Rocky does not run')
+
+    def test_refused_while_rocky_is_stopping(self):
+        self.owed(down=False)
+        fw.write(self.t / 'rocky-stopping', '1')
+        self.refused('Rocky does not run')
+
+    def test_refused_while_a_cut_stop_call_is_left(self):
+        self.owed(down=False)
+        fw.write(self.t / 'extra-ps', "88 /bin/sh -s -- 'stop-rocky'")
+        self.refused('a call that starts or stops')
+
+    def test_refused_without_an_answer(self):
+        self.owed(down=False)
+        self.fault('snapshot', 'fail', 9)
+        self.refused('Rocky does not run')
+
+    def test_refused_while_a_guest_runs(self):
+        self.owed(down=False)
+        self.vm('start', 'hfs-test0')
+        self.refused('a guest is not proven down')
+        self.assertTrue(self.pid('hfs-test0'))
+
+    def test_refused_without_a_debt_or_a_reason(self):
+        self.to_window()
+        self.refused('no window')
+        with open(self.t / 'e/state', 'a') as f:
+            f.write('1 window started\n')
+        for why in ('', '  ', '--apply', 'two\nlines'):
+            self.refused('needs a reason', why=why)
+        self.assertEqual(self.ok(self.drive('window', '--close-by-hand', 'x', '--apply'), 2).count('REFUSED'), 0)
+
+    def test_the_sheet_names_it(self):
+        part = dr.SHEET.read_text().split('### 5.1 ')[1].split('### 5.2 ')[0]
+        self.assertIn("--close-by-hand 'REASON' --apply", part)
+        self.assertIn('another kernel', part)
+
+
 class Small(TwoRuns):
     def test_the_dry_run_prints_the_age(self):  # V1
         self.to_window()

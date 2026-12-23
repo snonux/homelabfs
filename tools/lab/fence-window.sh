@@ -7,6 +7,7 @@
 #   fence-window.sh install   --run RUN [--apply]
 #   fence-window.sh window    --run RUN [--apply]
 #   fence-window.sh finish    --run RUN [--apply]         (repeatable)
+#   fence-window.sh finish    --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)
 #   fence-window.sh uninstall --run RUN [--reviewed] [--apply]
 #   fence-window.sh owed                                  (which run may have left Rocky down; read-only)
 #
@@ -61,6 +62,7 @@ RUN_MAX=300                     # one exercise; its own bound is about 150 s
 LOCK=$HOME/.hfs-fence.lock      # one driver per workstation user, whatever the run or checkout
 FRUN='' PRIV='' REVIEWED=0 FENCE_PID='' FAILS=0 NEWBOOT=0 TAIL='' OWED=0 WHY=''
 SELF='' UNASKED=0 # this run's folder; 1 once Rocky's stop was cancelled before the request
+CLOSING=0 REASON='' # finish --close-by-hand
 exec 8>&1
 
 # say: to the log; to the terminal if the log cannot be written. A reader that
@@ -111,14 +113,16 @@ run_of() {
 		echo "fence-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
 	fi
 }
-# debt_of DIR: none (no window), done (finish passed after it), owes, or unread:
-# a state that is not a file of complete, plain lines. unread counts as owing.
+# debt_of DIR: none (no window), done (finish passed after it), closed (by
+# hand, after it), owes, or unread: a state that is not a file of complete,
+# plain lines. unread counts as owing.
 debt_of() {
 	if [ ! -r "$1" ] || [ ! -x "$1" ]; then
 		echo unread
 	elif [ -f "$1/state" ]; then
 		{ tr '\0' '?' 2>/dev/null <"$1/state" || echo '?'; } 2>/dev/null | awk '
 			/^[0-9]+ finish passed$/ {s = "done"; next}
+			/^[0-9]+ finish closed by hand: [^ ]+: ./ {s = "closed"; next}
 			!/^[0-9]+ [a-z-]+ (started|passed|failed)$/ {s = "unread"; next}
 			$2 == "window" || $2 == "finish" {s = "owes"}
 			END {print s ? s : NR ? "none" : "unread"}'
@@ -154,6 +158,17 @@ owing() {
 		say "OWES FINISH $run ($why): $(finish_command "$d" "$run")"
 	done
 }
+# closed_runs: who closed a run's debt by hand, when and why.
+closed_runs() {
+	local d t rest
+	known_runs | while IFS= read -r d; do
+		[ "$(debt_of "$d")" = closed ] || continue
+		grep -aE '^[0-9]+ finish closed by hand: ' "$d/state" | tail -n 1 | {
+			read -r t rest
+			say "CLOSED BY HAND $(run_of "$d") $(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ) ${rest#finish closed by hand: }"
+		}
+	done
+}
 # fence_owed: first every run's state, then the lock. It takes no lock, writes
 # nothing and needs no unchanged checkout.
 fence_owed() {
@@ -161,6 +176,7 @@ fence_owed() {
 	runs=$(known_runs)
 	list=$(owing)
 	[ -z "$list" ] || say "$list"
+	closed_runs
 	if [ -f "$LOCK" ] && ! flock -s -n "$LOCK" true; then
 		log=$(lock_dirs | head -n 1)
 		say "A DRIVER LIVES ($(head -n 1 "$LOCK")). Start nothing. Follow it to its RESULT line${log:+: tail -F $log/driver.log}"
@@ -238,7 +254,7 @@ end_well() {
 }
 
 fence_usage() {
-	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
+	sed -n '5,12p' "${BASH_SOURCE[0]}" >&2
 	owing >&2
 	exit 2
 }
@@ -249,9 +265,12 @@ fence_parse() {
 		case $1 in
 		--apply) APPLY=1 AF=(--apply) ;;
 		--reviewed) REVIEWED=1 ;;
-		--run | --bin | --evidence | --private)
+		--run | --bin | --evidence | --private | --close-by-hand)
 			[ $# -ge 2 ] || fence_usage
-			case $1 in --run) FRUN=$2 ;; --bin) BIN=$2 ;; --evidence) E=$2 ;; --private) PRIV=$2 ;; esac
+			case $1 in
+			--run) FRUN=$2 ;; --bin) BIN=$2 ;; --evidence) E=$2 ;; --private) PRIV=$2 ;;
+			--close-by-hand) CLOSING=1 REASON=$2 ;;
+			esac
 			shift
 			;;
 		*) fence_usage ;;
@@ -259,6 +278,7 @@ fence_parse() {
 		shift
 	done
 	[ "$ACTION" != owed ] || return 0
+	[ "$CLOSING" = 0 ] || [ "$ACTION" = finish ] || fence_usage
 	[[ $FRUN =~ ^fence-([0-9]{8})-r([0-9]{1,2})$ ]] || fence_usage
 	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-fence-r${BASH_REMATCH[2]}}
 	PRIV=${PRIV:-$HOME/hfs-$FRUN}
@@ -378,15 +398,41 @@ check_step() {
 		[ "$(df -Pk "$E" | awk 'NR == 2 {print $4}')" -ge 102400 ] || die "less than 100 MiB free for $E"
 		;;
 	finish)
-		[ "$APPLY" = 1 ] || return 0
+		[ "$APPLY" = 1 ] || [ "$CLOSING" = 1 ] || return 0
 		[ "$debt" != none ] || die 'this run had no window, so finish has nothing to do; uninstall undoes the install'
 		[ "$debt" != 'done' ] || die 'finish passed already: a guest that runs or a Rocky that is down now is not from this run'
+		[ "$debt" != closed ] || die 'this run was closed by hand already: it owes nothing (see owed)'
+		[ "$CLOSING" = 0 ] || close_ok
 		;;
 	uninstall)
 		[ "$APPLY" = 1 ] && [ "$REVIEWED" = 0 ] || return 0
-		[[ $debt =~ ^(none|done)$ ]] || die 'finish has not passed: Rocky may be down. Run finish --apply first'
+		[[ $debt =~ ^(none|done|closed)$ ]] || die 'finish has not passed: Rocky may be down. Run finish --apply first'
 		;;
 	esac
+}
+
+# close_ok: what a close by hand may never contradict, read now: Rocky runs and
+# answers, no cut call can still stop it, and nothing shows a guest.
+close_ok() {
+	[[ $REASON =~ ^[^-[:space:]] ]] && ! [[ $REASON =~ [[:cntrl:]] ]] || die '--close-by-hand needs a reason: one line of text, in quotes'
+	mkdir -p "$E/finish"
+	[ "$(rocky_now)" = running ] && [[ $("${ROCKY[@]}" 'systemctl is-system-running' </dev/null 2>/dev/null) =~ ^(running|degraded)$ ]] ||
+		die 'Rocky does not run, or it or f3 gives no answer: the debt stays'
+	[[ $(host rocky-down 2>&1) == *'OK no lifecycle call runs'* ]] ||
+		die 'a call that starts or stops Rocky may still run on f3: the debt stays'
+	gone guests 0 >&2 || die 'a guest is not proven down: the debt stays'
+}
+# fence_close: ends the debt without a finish. It only writes who and why.
+fence_close() {
+	local line
+	line="closed by hand: $(id -un)@$(uname -n): $REASON"
+	if [ "$APPLY" = 0 ]; then
+		say "+ $E/state: finish $line"
+		return 0
+	fi
+	mark finish "$line" && sync "$E/state" "$E" || { say "STOP: $E/state does not take the line"; return 1; }
+	say "$FRUN: finish $line"
+	say 'finish has NOT passed. The key and the helper stay on f3 until uninstall --reviewed --apply'
 }
 
 # --- facts: read-only, Rocky running ----------------------------------------------
@@ -562,7 +608,7 @@ key_stays() {
 }
 
 fence_uninstall() {
-	if [ "$REVIEWED" = 0 ] && ! [[ $(debt_of "$E") =~ ^(none|done)$ ]]; then
+	if [ "$REVIEWED" = 0 ] && ! [[ $(debt_of "$E") =~ ^(none|done|closed)$ ]]; then
 		say 'FAIL finish has not passed: Rocky may be down, and uninstall --apply is refused. First: finish --apply'
 		return 1
 	fi
@@ -1036,8 +1082,15 @@ fence_main() {
 	take_lock
 	fence_plan_ok
 	check_step
+	[ "$CLOSING" = 0 ] || ACTION=close-by-hand # its RESULT is not that of a finish
 	start_log
-	if [ "$ACTION" = finish ]; then end_well || rc=1; else "fence_$ACTION" || rc=1; fi
+	if [ "$CLOSING" = 1 ]; then
+		fence_close || rc=1
+	elif [ "$ACTION" = finish ]; then
+		end_well || rc=1
+	else
+		"fence_$ACTION" || rc=1
+	fi
 	owing
 	# facts only reads, so it has no dry run.
 	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
