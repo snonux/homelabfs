@@ -175,8 +175,12 @@ volume that was trimmed before (the pace, below). With it on
   raises (an exception to I7) and that a start with Trim off writes; it
   drops nothing. Later redos then have their guard
   (`TestRC5Review2AfterFirstTrimLostThenKill`). The redo of that one start has
-  none: a torn block from before it, or from a kill during it, refuses this
-  start and every later one. Leftovers of a
+  none, so it is refused, with both keys, and so is every later one, if a block
+  that the kept record has a checksum of was changed in part since that record.
+  **One ordinary acknowledged write is enough, such as an append to a file; no
+  kill is needed** (`TestRC5Review3PartOfBlockInRedo`), because the payload is
+  then newer than its checksum. A torn block and a kill during this redo do the
+  same. So the acceptance helps only a volume without such a write. Leftovers of a
   cut-short trim at or below that anchor are skipped, except when the commit
   of a later trim is lost and that trim was cut short as well: this is
   refused, although nothing is missing (`TestLostCommitInterruptedTrim`).
@@ -448,11 +452,12 @@ are cited by number). With no floor, everything above is unchanged.
      from before the first trim, and knows that going back to it discards every write
      acknowledged since.
   5. A lost commit of the first trim, or one before a start with the key off, leaves a
-     volume that starts, and that survives the next ordinary kill. **Closed** (N1, B1
-     and N7 of the rc5 review). Open, refused, with every file kept: a later trim that
-     was cut short, with its commit lost as well; and a torn block at the start that
-     follows the lost first commit, or a kill during its redo (above). Both need
-     storage that lost a commit it had confirmed.
+     volume that starts, except as below, and that then survives the next ordinary
+     kill. **Closed** (N1, B1 and N7 of the rc5 review). Open, refused, with every file kept: a later trim that
+     was cut short, with its commit lost as well; and, after a lost commit of the first
+     trim, any write to a part of a block since the last kept checkpoint, an ordinary
+     append without a kill included (N9, above). Both need storage that lost a commit
+     it had confirmed.
 
 ## The undo on a full ZFS dataset
 
