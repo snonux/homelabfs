@@ -337,7 +337,7 @@ func (m *model) ledger() (slot map[string]uint64, states [2][]string) {
 	return slot, states
 }
 
-type modelTally struct{ runs, ok, doubt, applied, refused, reads atomic.Int64 }
+type modelTally struct{ runs, ok, doubt, applied, refused, reads, kept, empty atomic.Int64 }
 
 // judge wants for every answer: a success is in the ledger, in a slot after
 // everything known when the command was given; "not done" is not in it; a read
@@ -401,12 +401,14 @@ func TestHolderLossModel(t *testing.T) {
 				m.run()
 				m.finish()
 				m.judge(&tally)
+				m.newAuthority(&tally)
 				if t.Failed() {
 					t.Logf("holder %d, step %d, fate %d, passes %v, slot %d", m.holder, m.step, m.fate, m.passes, m.occurrence)
 				}
 			})
 		}
 	})
+	t.Logf("a new authority: refused on %d disks with data, none of the %d others", tally.kept.Load(), tally.empty.Load())
 	t.Logf("%d seeds: %d writes done, %d in doubt (%d of them applied), %d calls refused, %d reads", tally.runs.Load(),
 		tally.ok.Load(), tally.doubt.Load(), tally.applied.Load(), tally.refused.Load(), tally.reads.Load())
 	if runs := tally.runs.Load(); tally.ok.Load() < runs || tally.reads.Load() < runs || tally.applied.Load() == 0 || tally.doubt.Load() == tally.applied.Load() {

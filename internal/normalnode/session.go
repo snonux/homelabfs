@@ -216,6 +216,10 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 		return err
 	}
 	s.ready = true
+	if r.confirmed == nil {
+		r.confirmed = map[fsapi.UUID]bool{}
+	}
+	r.confirmed[s.peer.Node] = true
 	return nil
 }
 

@@ -10,8 +10,10 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-23. **Slices 1 and 2a are built**, off by default, and have run on loopback
-only; the other slices are design. "Today" below means main before slice 1.
+2026-12-23. **Slices 1, 2a and 6a are built**, off by default, and have run on loopback
+only; the other slices are design. "Today" below means main before slice 1, and from
+"What is lost when" on the state with 6a, except in "Who does each step today".
+**After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
 Roles: **A** is the sequencer (preferred owner), **B** the owner partner, **O** the
 node whose daemon got the call, **M** the memory recipient: A when O is not A, B
 when O is A.
@@ -90,8 +92,9 @@ operation was rolled back." So three answers must stay apart:
 | O stops cleanly | `Unavailable` | done, or `Unavailable`: not done |
 | C (third node) away | go on; its copy falls behind. What it had queued at A is withdrawn | same |
 | A away | `Unavailable` on every node | in doubt |
-| Authority changes | `Unavailable` until the new one is READY | `IO`; nothing is carried over |
-| The daemon restarts | `Unavailable` until a new authority names the new incarnation | gone with the process, in doubt |
+| A new authority on an empty volume | `Unavailable` until every node had one session with A under it | none |
+| A new authority over earlier data | `Unavailable`: refused (6a) | none |
+| The daemon restarts | `Unavailable` on that node; for A on every node | gone with the process, in doubt |
 
 A session also ends after 30 s without traffic. The origin goes on with the next one
 (1d5), and a write that was in flight has ended as in doubt. Setting
@@ -159,8 +162,8 @@ later write of the same client.
 **Blocked on purpose (fail closed).** The killed holder: its journal may hold a COMMIT.
 A reports `WAITING(slot-holder)` with the node and the slot, in the daemon's log, from
 `slotHolderWait` until the slot ends. It is the condition for which a transition has
-`WAITING(origin-close)`, seen without a transition. The way out is a new authority; the
-holder's own restart (`7r3`) needs its predecessor's launch, which no daemon knows yet.
+`WAITING(origin-close)`, seen without a transition. The way out is the transition of `ad5`
+(a new authority over this data is refused, 6a); the holder's own restart (`7r3`) needs its predecessor's launch, which no daemon knows yet.
 Also blocked: an origin with an uncertain sync, or whose A lost a cut it acknowledged
 (`origin: gated`), and a holder that installs the authority again while its slot is open,
 because the new origin object does not know the old one's operations.
@@ -173,13 +176,14 @@ above replaces it. All of this is only with `all_origin_client_io`.
 
 | Lost | Acknowledged writes | Service today |
 |---|---|---|
-| O alone | A's memory has them, its disk soon after | if O held the slot, writes are refused until it is back or a new authority |
-| A alone | on O's disk | nothing until a new authority, then an **empty** volume |
+| O alone | A's memory has them, its disk soon after | if O held the slot, writes are refused until it is back in the same process, else until `ad5` |
+| A alone | on O's disk | nothing until `ad5`; a new authority is refused |
 | O's disk **and** A's memory, before delivery | **lost**; the contract accepts it, with or without takeover | the same |
-| any restart of A or B | on disk, but no daemon shows them | the same |
+| a restart of B | on disk, and A serves them | goes on for C through A; B is not served |
+| a restart of A, or of all three | on disk, but no daemon shows them | nothing until `ad5` |
 
 "On disk" is not "safe": **no tool brings the data back today.** Each authority starts
-from an empty baseline (RC21). Until slice 6 this path is for disposable data only.
+from an empty baseline (RC21). Until 6e this path is for disposable data only.
 
 ## Who does each step today
 
@@ -218,6 +222,8 @@ from an empty baseline (RC21). Until slice 6 this path is for disposable data on
   `sequencer/holder.go` (who holds the slot, the denial of those behind it),
   `normalnode/slot_holder.go` (the bounded wait, repeated frames, CANCEL, the status),
   `published.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
+- 6a: `normalnode/earlier_data.go` (the scan, the refusal, A's wait for every node), called
+  by `Start`, `InstallAuthority` and `daemoncli/authority.go`.
 
 ## Without takeover (task ad5)
 
@@ -226,14 +232,55 @@ when **A is lost**, when **B is lost and A wants to write**, or after **any rest
 of A or B**. "No timeout establishes fencing", so no daemon may choose a new A by
 itself. The daemon then fails closed: no session with A means no grant, no
 certificate and no PUBLISHED, so O cannot reply; a call in flight ends with `IO`,
-a new one with `Unavailable`. There is no local mode. The operator installs a new
-authority, until slice 6 over an empty volume.
+a new one with `Unavailable`. There is no local mode. A new authority is taken over an
+empty volume only (6a); over data it needs `ad5`.
 
-## Restart and retirement (slice 6, design only)
+## Restart and retirement (slice 6; only 6a is built)
+
+### Never an empty volume over earlier data (6a, built)
+
+A's view starts empty under every authority. Over a disk with acknowledged data the volume
+would look empty, and new writes would build on that. So, with `all_origin_client_io`:
+
+- **Each node looks at its own disk before it installs an authority**, before anything is
+  written. It reads the whole of `control_dir/normal-journal`: every tree, generation,
+  configuration and epoch of the volume. **Any file is data**, also a lone grant, a fragment
+  without a COMMIT, a copy of another node's stream or a file nobody knows. Empty
+  directories, and the directories of another volume, are not.
+- **What cannot be read or decoded is refused**, never taken for empty.
+- **The same authority passes.** A frame that names it was written after a check that
+  passed, so the node only restarted.
+- **A grants nothing until every admitted node had one READY session under this authority.**
+  The node with data may be another one than A. A session binds both sides to the same
+  authority, and a node that refuses it never has one. Until then a write gets
+  `Unavailable` and had no effect. A node that goes away later changes nothing.
+- `authority-install` makes the same check, and then does not write the authority file.
+
+The daemon logs the refusal and serves nothing: `WAITING(sequencer-transition)`, or
+`WAITING(partner-transition)` when only B changed. It names the volume, the files found, the
+other authority or the damaged file, and that the data is still on the disk. A without the
+report of a node logs `BLOCKED(missing-report)` with that node's ID.
+
+**The way out** for disposable data is only new, empty directories: a new `control_dir` on
+each node. The old one stays as it is. No option skips the check.
+
+**What worked before and ends here**, only with the key:
+
+1. A new authority over directories in which the volume was written, after any restart. It
+   gave an empty volume. A volume that was never written still takes one.
+2. The first write of an authority while B or C has not been there yet.
+3. A restart under the *same* authority, in one corner: the node holds files, but no
+   readable frame that names an authority (for example only a damaged one).
+
+**What it does not see:** a node without the key makes no check (set it on every node), the
+local volume in `volume_dir` was never part of the distributed one, and files that somebody
+deleted look like files that never were.
+
+### The design of the rest
 
 **Decision.** The spec forbids a small way for a restart of A, of B, or of all three.
 Serving their data again *is* the full transition (`er3`, `fr3`, `gr3`: task `ad5`). So
-slice 6 builds no restart of its own; nothing below is code yet. [Scope](../spec/Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12):
+slice 6 builds no restart of its own; nothing from here on is code yet. [Scope](../spec/Takeover/01-recovery-unit-and-restart.md#restart-scope-for-7r3-g-12):
 
 > A (sequencer): `WAITING(sequencer-transition)` ... Resume only through the full crash
 > transition above (`er3`). [...] Whole cluster, or A and the origin together: `gr3`, or
@@ -284,8 +331,8 @@ older streams of the same epoch only to deliver them. `--restart` only reports `
 | A | on the disks, served by nobody | `Unavailable` everywhere; `WAITING(sequencer-transition)` |
 | All three | the same | the same; `BLOCKED` with `exclusion-unproven` or `missing-report` if a proof is missing |
 
-These are the names of the spec. Today only A and B report theirs, and only with
-`--restart`; C is just not READY.
+These are the names of the spec. Under the old authority only A and B report theirs, and
+only with `--restart`; C is just not READY. Under a new one 6a reports on every node.
 
 **Each crash point.** "What the spec makes of it" is done by the transition or `7r3`, never
 by the start itself. Today every row ends in the refusal above, and nothing is decided.
@@ -329,41 +376,40 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 
 | # | Content | Needs |
 |---|---|---|
-| 6a | *Never an empty volume over earlier data.* With the key, a node refuses to install an authority when its journals or copies hold frames of this volume from another authority, or, on A, from an earlier lifetime. It looks at every generation, configuration and epoch, unlike `EarlierStreams`. Status: `WAITING(sequencer-transition)` or `(partner-transition)` | nothing |
+| 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
 | 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
 
-6a serves nothing. It closes a hole of today: a new authority shows an empty volume while
-the acknowledged data still lies in the journals, and new writes then build on that. It also
-ends the present way out, a new authority over the same directories, on purpose. The goal
-of slice 6, data after a restart of A or of all nodes, is reached only with 6e. The seeded
+6a serves nothing. The goal of slice 6, data after a restart of A or of all nodes, is
+reached only with 6e. The seeded
 simulation with stop, kill and restart at each step belongs to 6d and 6e.
 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID) and 2a (the holder, with 1d5) are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
 
 | # | Content | Proof |
 |---|---|---|
 | 2b | The other mutations, READDIR with kind and revision | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
-| 6 | 6a to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
+| 6 | 6b to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
 
 **Still open**, in this order:
 
-1. *A restart begins empty* (slice 6, before slice 5): no daemon shows the data again.
-   In this order: 6a, 6b, 6c, `ad5` with 6e; 6d can go beside them.
+1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
+   order: 6b, 6c, `ad5` with 6e; 6d can go beside them.
+   **For 6b:** `internal/logicalview/checkpoint.go`, `Store.CheckpointState`, writes only the claims still in the view, so a checkpoint after `Store.Retire` (`store.go`) loses the retired ones; carry them over.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
 3. *A write that waits for ever*: the holder's own call has no limit while its session
    with A lives but A does not answer; it needs a limit or an operator's way out.
 4. *`IO` in doubt at an NFS client*: applications take it as failed, but it may be done.
-5. *A killed holder*: writes are refused until a new authority, which no daemon starts.
+5. *A killed holder*: writes are refused until `ad5`; since 6a no new authority helps.
 6. *A holder that installs the same authority again* with its slot open: the same.
 7. *R2*: a passing planning or staging error of one node's request ends another's step;
    that node's session ends, and it resumes.
@@ -400,4 +446,6 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
 - A read waits at most 5 s for A. A write waits at most about 5.5 s behind another node's
   slot; beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
-- A without B only with this key; without it, and for A's own writes, A needs B as before.
+- 6a acts only with this key: without it a new authority over old journals goes on as before.
+- 6a asks for every admitted node once, not for a majority: any one may hold the only copy.
+- A without B only with this key, after B's first session; without it, and for A's own writes, A needs B as before.

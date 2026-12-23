@@ -45,7 +45,12 @@ func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Pla
 // the request is taken back afterwards in that case. That question takes r.mu,
 // which is never taken inside the stream lock (release waits the other way).
 func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Request) (e sequencer.Event, err error) {
+	unconfirmed := len(r.unconfirmed()) > 0 // it takes r.mu too
 	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
+		if denied, refused, err := cl.refuseFirst(ctx, q, unconfirmed); refused {
+			e = denied
+			return err
+		}
 		if busy, refused, err := r.snapshot.refuse(ctx, cl, q.Launch, q.Wire.Operation); refused {
 			e = busy
 			return err

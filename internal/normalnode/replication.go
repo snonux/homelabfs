@@ -125,6 +125,7 @@ type Replication struct {
 	authority *record.NormalAuthority
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
+	confirmed map[fsapi.UUID]bool // nodes that had a READY session under hash (unconfirmed)
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
@@ -199,6 +200,9 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
 	r.authority, r.reads = nil, nil
+	if r.hash != hash {
+		r.confirmed = nil // what a node showed holds for one authority only
+	}
 	r.resetRolesLocked(hash)                  // the previous install's roles are released first
 	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
