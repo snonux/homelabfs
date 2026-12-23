@@ -12,11 +12,12 @@ import (
 )
 
 // scanOwn advances the own-stream cursor over every frame appended since the
-// last scan. It tracks the open instance's checkpoint count and bytes for the
-// budget, and the latest valid checkpoint per foreign stream. Every top-level
+// last scan. It counts the checkpoints and their bytes per instance for the
+// budget (budget.go), and the latest valid checkpoint per foreign stream. Every top-level
 // NormalFrontier counts for the budget; only valid ones become evidence.
 func (r *Receiver) scanOwn(ctx context.Context) error {
 	instances := r.cfg.Own.Instances()
+	r.forgetTrimmed(instances)
 	for {
 		data, ref, err := r.ownCursor.Next(ctx)
 		if errors.Is(err, io.EOF) {
@@ -27,20 +28,17 @@ func (r *Receiver) scanOwn(ctx context.Context) error {
 				return err
 			}
 			instances = r.cfg.Own.Instances()
+			r.forgetTrimmed(instances)
 			continue
 		}
 		if err != nil {
 			return err
 		}
 		r.ownNext = ref.Sequence + 1
-		if idx := instanceOf(instances, ref.Sequence); idx != r.ownIndex {
-			r.ownIndex, r.ckFrames, r.ckBytes = idx, 0, 0
-		}
 		if ref.Kind != record.NormalFrontierKind {
 			continue
 		}
-		r.ckFrames++
-		r.ckBytes += int64(len(data))
+		r.noteUse(instanceOf(instances, ref.Sequence), int64(len(data)))
 		r.noteCheckpoint(data, ref.Sequence)
 	}
 }
@@ -111,7 +109,7 @@ func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointIn
 }
 
 // Flush writes every pending checkpoint whose interval has elapsed. A
-// checkpoint over the per-instance budget is refused, writes nothing and stays
+// checkpoint over the budget (budget.go) is refused, writes nothing and stays
 // pending as CHECKPOINT_BLOCKED; ingest continues meanwhile. On an own stream
 // that is trimmed (OriginSource.ReserveRelease) it also writes a checkpoint
 // again that would hold back the trim, and while that stream is full it writes
@@ -233,26 +231,4 @@ func (r *Receiver) checkpointRecord(c *copyState) record.NormalRecord {
 	}
 	seq := r.ownNext
 	return record.NormalRecord{Stream: r.cfg.OwnStream, Sequence: seq, Operation: operationID(r.cfg.OwnStream, seq), Creator: r.cfg.Self, Observed: timestamp(r.cfg.Now()), Payload: f}
-}
-
-// budgetAllows reports whether a checkpoint of size bytes fits the open
-// instance's checkpoint ceiling. A frame that will roll into a new instance
-// meets a fresh budget.
-func (r *Receiver) budgetAllows(size int64) bool {
-	instances := r.cfg.Own.Instances()
-	frames, used := r.ckFrames, r.ckBytes
-	if n := len(instances); n > 0 {
-		open := instances[n-1]
-		segs, limitBytes := r.cfg.OwnLimits.Instance.Segments, r.cfg.OwnLimits.Instance.Bytes
-		if segs == 0 {
-			segs = 4096
-		}
-		if limitBytes == 0 {
-			limitBytes = 64 << 20
-		}
-		if open.Sealed || open.Last-open.First+1 >= uint64(segs) || size > limitBytes-open.Bytes {
-			frames, used = 0, 0
-		}
-	}
-	return frames+1 <= r.maxFrames && used+size <= r.maxBytes
 }

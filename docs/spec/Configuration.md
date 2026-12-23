@@ -183,8 +183,8 @@ are further keys allowed only with `all_origin:true` and read only by
   ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
   journals and copies only grow. Set it on every node: one without it gets no
   copies and the others wait for it. Nodes may be restarted one by one. A node
-  that writes nothing itself stops confirming new frames after 512 checkpoints
-  per lifetime
+  that writes nothing itself stops confirming new frames after about 150,000
+  checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by

@@ -41,6 +41,8 @@ type fullModel struct {
 	nodes  []*fullNode
 	lease  int
 	cut    [2]*fullNode // these two do not reach each other
+	loan   bool         // receiver.Config.CheckpointLoan
+	timed  bool         // the test moves the clock, not each look at it
 }
 
 // reserveFor turns the reserve on for self's stream among nodes 2 to 4.
@@ -49,7 +51,12 @@ func reserveFor(src *segment.OriginSource, self record.UUID) error {
 }
 
 func newFullModel(t *testing.T, limits segment.OriginLimits) *fullModel {
-	m := &fullModel{t: t, limits: limits, clock: time.Unix(1000, 0)}
+	return (&fullModel{t: t, limits: limits}).start()
+}
+
+func (m *fullModel) start() *fullModel {
+	t := m.t
+	m.clock = time.Unix(1000, 0)
 	for _, n := range []byte{2, 3, 4} {
 		node := &fullNode{id: id(n), stream: deliveryStream(id(n)), self: record.Launch{Node: id(n), Incarnation: id(99)}, disk: newDisk(t, id(n))}
 		if err := node.disk.Mkdir(context.Background(), gcIntents, 0o700); err != nil {
@@ -75,11 +82,17 @@ func (m *fullModel) open(n *fullNode) {
 		m.t.Fatal(err)
 	}
 	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: deliveryAuthority(), Volume: id(13),
-		Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second,
-		Now: func() time.Time { m.clock = m.clock.Add(time.Hour); return m.clock }})
+		Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second, CheckpointLoan: m.loan, Now: m.now})
 	if err != nil {
 		m.t.Fatal(err)
 	}
+}
+
+func (m *fullModel) now() time.Time {
+	if !m.timed {
+		m.clock = m.clock.Add(time.Hour)
+	}
+	return m.clock
 }
 
 // restart is a crash and a new lifetime.
