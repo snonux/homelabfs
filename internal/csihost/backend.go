@@ -55,6 +55,11 @@ type Config struct {
 	Export     netip.AddrPort
 	RootFileID uint64
 	Health     func() Health
+	// RefuseAll says that the export is a refuse-all server (task 7c5). The Backend
+	// then only reports and ends what is recorded: it grants nothing, and refuses every
+	// Stage and Publish. Health Serving means that this server listens. Drop must fail
+	// while it does not, because something else may then serve the volume.
+	RefuseAll bool
 	// Stop is how the server stopped before this lifetime.
 	Stop csihostapi.Stop
 	// Launches observes the guest's VM process. Without it no reboot is ever
@@ -187,6 +192,9 @@ func (b *Backend) current() (csirecord.Stage, bool) { return b.c.Records.Current
 
 // reason says why the view is not ServingReady, or nothing.
 func (b *Backend) reason() csihostapi.Reason {
+	if b.c.RefuseAll {
+		return csihostapi.ReasonNotReady
+	}
 	_, adopted, failed, broken := b.view()
 	switch h := b.c.Health(); {
 	case h == Blocked:
@@ -311,6 +319,12 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 func (b *Backend) answer() csihostapi.Answer {
 	_, serving := b.c.Authority.Serving()
 	health := b.c.Health()
+	if b.c.RefuseAll {
+		if health == Serving {
+			return csihostapi.AnswerRefusing
+		}
+		return csihostapi.AnswerWaiting
+	}
 	switch state := b.c.Gate.ClaimState(); {
 	case health == Blocked || state == nfsfront.ClaimRefused:
 		return csihostapi.AnswerRefusing

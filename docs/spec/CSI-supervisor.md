@@ -3,7 +3,7 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> how long nobody answers, never two servers, the stale admin socket, what the operator
+> the host API while it refuses, how long nobody answers, never two servers, the stale admin socket, what the operator
 > sees, what the service file must do, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
@@ -69,6 +69,35 @@ that something is wrong, and a loop of crashes would let writes through between
 them. Default taken: refuse, tell, and let an operator decide. **The refusal is not
 durable:** a new supervisor process starts the daemon. So a service manager must not
 restart the supervisor by itself (`Restart=no`); that would be this loop again.
+
+## The host API while it refuses
+
+While its refuse-all server listens, the supervisor also runs the
+[host API](CSI-host-api.md) on the same port and certificate as the daemon (task `7c5`,
+`supervise_api.go`), so a node can unmount and end its stage without the daemon:
+
+| Call | Answer |
+|---|---|
+| `Status` | The recorded stage and publications; never ready (`not-ready`), the export's answer is `refusing`, the last stop `killed` |
+| `Unpublish`, `Unstage` | As by the daemon: record first, claim last. `Unpublish` is there because `Unstage` refuses a stage with live publications |
+| `Stage`, `Publish` | Refused, `not-ready`. No stage and no claim can begin here |
+
+- **Nothing serves.** This API has an authority that belongs to no front end and is never
+  granted; the only server of the export is refuse-all.
+- **Never a second one.** It runs only under the records' lock and beside this process's own
+  listener. If that listener is lost, an `Unstage` cannot finish, since something else might
+  serve. Before a SIGHUP starts the daemon the API must have ended, all calls
+  included; if one still runs after 10 s, the supervisor goes on refusing.
+- **Every start is a new incarnation**, so a request from the daemon's life is
+  `stale-authority`; the node reads `Status` again, as after a daemon restart.
+- **None without the records:** if the `nfs_csi` file or its directory cannot be used, or a
+  daemon had another directory, an answer "no stage" could be wrong. Then nothing listens
+  there, as before, until SIGHUP finds it repaired.
+- If the claim store cannot be reached or names somebody else, `Status` still answers, without
+  an authority: the node can unmount, and `Unstage` waits.
+- If the API cannot start (certificate, records, port) the export is refused all the same;
+  the log says so and it is tried again every minute.
+- After the `Unstage` a stop is accepted.
 
 ## How long nobody answers
 
@@ -176,11 +205,9 @@ unmount in the guest and unstage first.
 
 ## Open
 
-- **No host API while refusing.** The driver then gets no answer about the export, so it
-  does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)), and pods stay in
-  `Terminating` until the daemon is back. A guest administrator can unmount by hand, but
-  only the daemon can end the stage. A refusing server with `Status` and `Unstage` would
-  solve this.
+- **No host API without usable records**, in `waiting` or in `unanswered`. The driver then gets
+  no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
+  and pods stay in `Terminating` until an operator acts.
 - **A daemon that runs but hangs** after it was ready is not detected, and neither is
   one whose close hangs after a SIGTERM that did not come from the supervisor. A
   probe that can take a busy daemon for a dead one would itself cut the data path.

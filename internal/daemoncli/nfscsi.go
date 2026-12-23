@@ -261,21 +261,28 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 		return nil, err
 	}
 	h.stop = readStop(h.file.Dir)
+	return h, h.openRecords(ctx, records)
+}
+
+// openRecords opens the record store under a fresh incarnation, and the claim store. It
+// writes the record file, so the caller holds the lock on the nfs_csi directory. After an
+// error the caller closes h.
+func (h *csiHost) openRecords(ctx context.Context, records string) (err error) {
 	if h.fs, err = vfs.NewOS(ctx, records); err != nil {
-		return nil, err
+		return err
 	}
 	h.closers = append(h.closers, h.fs.Close)
 	var closeClaims func() error
 	if h.claims, closeClaims, err = openCSIClaims(ctx, h.file, h.cluster); err != nil {
-		return nil, err
+		return err
 	}
 	h.closers = append(h.closers, closeClaims)
 	incarnation, err := freshID()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	h.records, err = csirecord.Open(ctx, h.fs, h.claims, csirecord.ID(incarnation))
-	return h, err
+	return err
 }
 
 // stopped takes the outcome of the front end's end: err, and whether its domain is

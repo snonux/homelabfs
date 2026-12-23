@@ -105,7 +105,7 @@ func (b *Backend) settle(ctx context.Context) error {
 	}
 	b.next(true)
 	stage, staged := b.current()
-	if !staged || stage.State != csirecord.Staged {
+	if !staged || stage.State != csirecord.Staged || b.c.RefuseAll {
 		b.c.Gate.set(nfsfront.ClaimRefused)
 		return err
 	}
