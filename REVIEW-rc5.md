@@ -3,7 +3,11 @@
 > **What:** independent review of `origin/rc5-trim-key` 89687880, merge base with
 > `origin/main` 2a268269. **When:** before rc5 is merged, and before the key is set
 > anywhere. **Sections:** Verdict; Blocking; Not blocking; The five questions; Tests;
-> Not checked.
+> Not checked; Round 2 (the cures, at 3c27ddcf).
+
+**Current verdict, round 2 at 3c27ddcf: PASS for the merge, with the key off by
+default.** The acceptance of N1 can stay. N7 and N8 have to be closed before the key is
+set anywhere. See [Round 2](#round-2). The verdict below is that of round 1.
 
 ## Verdict
 
@@ -214,3 +218,174 @@ bb8bc37a has no conflicts.
 - The author's tests were read, not run again.
 - A torn frame at the journal's end after a trim (9c5): known, open, and on the
   branch's own check list.
+
+## Round 2
+
+Review of 3c27ddcf (cures b8cebd7a, dd017f52, 3c27ddcf).
+
+**PASS for the merge, with the key off by default. No blocking finding.** B1 is cured.
+The acceptance of N1 is shown below to need no knowledge of what was lost, so it can
+stay. Two new findings, N7 and N8, are wrong refusals, not loss. They do not block the
+merge and must be closed before the key is set anywhere. Nothing was fixed.
+
+### 1. N1: is every missing frame in the store? Yes
+
+The start decides from two things that are on disk now: the kept record P and the
+journal. How they came about does not enter, so no order of lost commits or removals
+has to be listed. Let `next` be P's next_floor and `T` its mark (`Through`).
+
+1. **`next` is below `T`.** `cut` takes next_floor from the SEAL known at the cut
+   before. `recoverInto` checks it again: it refuses if `T` is at or below the anchor.
+2. **The store holds the effect of every frame up to `T`.** That is what P means:
+   payloads are synced before P is written (C1), and names and sums are in P's own
+   index. It does not depend on the journal, on the floor or on later commits.
+3. **From `next`+1 to the end nothing is missing.** With the anchor at `next` the first
+   segment read must begin at `next`+1, and its OPEN must name that SEAL by its hash.
+   The SEAL's hash covers its segment and, through each OPEN, all before it. So another
+   history does not fit. Every later segment has to join without a gap.
+4. **Store and journal are of one history.** The frame at `T` must be in this journal,
+   with P's hash and P's chain digest.
+
+So what is missing is at or below `next`, by 1 below `T`, and by 2 in the store. The
+code relies on the first file's name only to choose the anchor. A wrong choice ends in
+a refusal at 3 or 4. The cases of the question:
+
+| Case | Why it is safe |
+|---|---|
+| any commits lost, any removals lost, undone or reordered | leftovers up to `next` are skipped; one missing above it is a gap |
+| a store older by several checkpoints | its own `next` counts; a journal trimmed past it is refused |
+| a store of another epoch, or of a history that parted | 3 or 4 fails, unless the common part covers `T`, and then the store is right |
+| only the store restored | as an older store |
+| only the journal restored | refused if it ends before `T` |
+| first segments removed by hand | up to `next` they are in the store; further is refused |
+
+`volume-repair-tail` uses the same choice, reader and check of `T`.
+
+**The attack.** `TestRC5Review2MixedParts` builds volumes from the index of one moment,
+the payloads of a second and the journal of a third, with any subset of the segments
+that ever existed, over two histories that parted and one volume that ran on with the
+key off. In 2,800 mixtures (four seeds):
+
+| Journal without its beginning, record without a floor | Count |
+|---|---|
+| refused | 1,638 |
+| served, and every byte right | 495 |
+| served, and a read fails with an error (payloads of another moment only) | 100 |
+| **served, wrong** | **0** |
+
+No repair plan was given where the start had found the journal gapped, stale or foreign.
+With only segments up to `next` left, no start serves (`TestRC5Review2EndLost`).
+
+**Limits of this proof.**
+
+- It takes P at its word. Storage that kept P and lost payloads which it had confirmed
+  before P breaks premise 2. A changed or missing block then fails its checksum and is
+  not served; that is the same with every trimmed volume.
+- If the journal's **end** is lost beyond `T`, nothing shows it. That is so on every
+  volume and is not new.
+- I tried one mutant of the segment reader that lets a journal begin too late. The test
+  stayed green, because other checks still refused. So the test shows no single check
+  to be necessary; the argument above carries the verdict, not the count.
+
+### N7. A volume accepted by N1 dies at the next ordinary kill, with the key off
+
+`TestRC5Review2AfterFirstTrimLostThenKill`, red. **Does not block the merge. Close it
+before the key is set anywhere.**
+
+1. The commit of the first trim is lost. The start accepts the journal and serves.
+2. Its records keep floor 0 for as long as the key is off (here 480 records later).
+3. A kill between the write of part of a block and its checksum leaves a torn block.
+4. Every later start, with either key, is refused: `redo source sequence 849: IO:
+   payload block checksum mismatch: block 0`.
+
+- **Cause.** The rule that takes such a block (S6b) needs a floor in the record. A
+  volume without a floor is rebuilt from genesis instead, and this one has no genesis.
+- With the key on, the same kill was survived once a commit had raised the floor. Until
+  that commit the gap is open there too (by reading). After a later lost trim (the case
+  of B1) there is a floor, and both keys survived.
+- Nothing is served wrong and the files stay. But writes acknowledged after step 1
+  cannot be reached, and nobody was told that the volume is in this state.
+- The spec has half of it: "the redo is then unguarded, so a torn block refuses the
+  start". It speaks of that one start, not of every later one.
+- **Direction.** Let the redo's commit after such a start write the anchor it used as
+  the floor. The missing frames are below its mark, so it is true. That is an exception
+  to I7 and needs its own look. Otherwise log a warning at such a start, tell the
+  operator to keep the key on, and reopen point 5 of the check list, which says
+  "Closed".
+
+### 2. B1: cured
+
+- A carried next_floor stays true: it is at or below the mark of the record that first
+  named it, and marks never go back. The argument of part 1 does not ask for its age.
+- With the key on again the next commit raises the floor to the old next_floor, whose
+  frames are gone or no longer needed, and new SEALs follow.
+- The mixtures of part 1 include a volume with many records written with the key off.
+
+### 3. N3: the race is closed, and it leaves a mark
+
+- **Both orders:** each side makes its mark before it looks, so at least one stops. Both
+  may stop. No order lets both run.
+- **Trim marked, then killed or stopped:** `REUSE` stays and nothing was dropped. A start
+  with neither key serves and removes it, and then either key is accepted
+  (`TestRC5Review2TrimStartKilledAfterMark`).
+- **Refused for good with neither?** A volume with neither key is never refused by these
+  checks. But one that never replicated can lose `trim` for good:
+
+**N8. A replication that is refused leaves an empty `normal-journal`**
+(`TestRC5Review2RefusedReplicationLeavesMark`, red). It read its configuration before
+`REUSE` was there, made its directory, saw `REUSE` and stopped. The same comes from a
+kill between its mark and its look. From then on every start with `trim` is refused:
+"holds the data of a replication ... do not remove the data". The directory is empty. A
+service that trims now does not come back after its next stop, until the operator
+removes the key, and then its history fills up. Does not block: it needs that race,
+and nothing is lost. **Direction:** remove the directory if this start made it and it
+is empty, or have the runbook say that an empty one may be removed with `rmdir`.
+
+### 4. The runbook again (N2, N4, N5)
+
+N4 is cured: the cost of going back is stated before the snapshot is needed, and the way
+that keeps the writes comes with it. N5 is cured. N2 is cured for the messages I had
+named. Left, all small, none blocks:
+
+- The table's heading says of the first three rows "its journal is whole". The first row
+  ends with "the journal itself has a gap". Say "except where a row says otherwise".
+- A stale index whose record has no floor gives the first row's message, not the second
+  one's: `REUSE` and `index.db` are both fine then. The advice is safe, the cause wrong.
+- Missing: the message of N7, and a last row "any other message: change nothing, keep
+  the volume and ask".
+- The row for `all_origin` beside `REUSE` says "As it says". If nothing was dropped, a
+  start with neither key is the way out; only another row tells that.
+
+### 5. The change to my test is right
+
+`TestRC5ReviewDanglingPointerWhole` had pinned what I saw, a fresh start that leaves the
+link. Refusing is stricter and safer, and the point of the test is still there: the old
+pointer comes back behind the volume and no start serves the old state. The other key
+is covered by `TestDanglingPointerRefusedAtOnce`. The price: a volume with its whole
+journal is now refused too while the target is away. That is a wrong refusal of the
+harmless kind.
+
+3c27ddcf refuses a later trim that was cut short and lost its commit. By part 1 it could
+be accepted as well. Refusing it is safe, and the spec says so.
+
+### Tests of round 2
+
+On `rc5-review-tests`, over 3c27ddcf, on Linux. `MixedParts` is committed with two seeds
+of 150 mixtures; the numbers above are from four seeds of 700.
+
+| Test | Result | Time |
+|---|---|---|
+| `TestRC5Review2MixedParts` | green | 60 s |
+| `TestRC5Review2EndLost` | green | 1 s |
+| `TestRC5Review2AfterFirstTrimLostThenKill` | **red**: N7 (first trim, key off) | 8 s |
+| `TestRC5Review2RefusedReplicationLeavesMark` | **red**: N8 | 1 s |
+| `TestRC5Review2TrimStartKilledAfterMark` | green | 1 s |
+
+### Not checked in round 2
+
+- FreeBSD, ZFS, real power cuts; a lost commit was made by mixing copies of files.
+- The kill of N7 is a copy of the files at that point, not a SIGKILL.
+- `replication-serve` as a whole: its mark and its look were called in its order.
+- The full suite, the race detector, and the author's tests, my round 1 tests among
+  them: not run again.
+- The merge with `main` d0043b91, and 9c5 beyond the choice of the anchor.
