@@ -279,8 +279,8 @@ Per-volume observations include:
   it took longer than its target, or its catalog check was skipped
   (it met an index commit on every attempt) in that many passes in a row
   (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
-- `catalog_checks_skipped`: those consecutive skipped catalog checks; a
-  completed check resets it to 0.
+- `catalog_checks_skipped`: those consecutive skips; a completed check clears it.
+- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and

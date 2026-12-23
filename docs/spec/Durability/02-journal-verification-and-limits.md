@@ -227,12 +227,16 @@ no catalog record (`Store.Allocated`, live or retired) names it.
   directory sync. Files of a volume written before vb5 go the same way. A
   failed unlink or directory sync (`EIO`, a full pool) does **not** refuse
   the start: a leftover file harms nothing. It is logged and counted
-  (`Status.KeptReservations`), counts against the limit, and its identity
+  (`Status.KeptReservations`, `kept_reservations` in the admin status; above 0
+  suspect that directory's disk), counts against the limit, and its identity
   and operation stay taken until a later start removes it. Without the
   directory sync no unlink of that start is proven, so a failed sync keeps
   them all, and a later sync by `reserve` does not prove the failed one. If
   that fills the limit, creates get `NO_SPACE` until a start succeeds in
-  removing them; everything else serves. (An unfinished file, f65 above,
+  removing them; everything else serves. A restart without a power cut
+  forgets a failed directory sync: it finds the names gone and counts 0, and
+  if a later power cut brings the files back, the next start removes them as
+  ordinary leftovers. (An unfinished file, f65 above,
   still refuses the start when its removal fails.)
 - *The limit* counts files on disk (and files a failed sync leaves in doubt),
   not creates of the volume's life. A start accepts one file more: a cut in
@@ -282,10 +286,10 @@ in both directions, and leaves files again, which the next vb5 start removes.
 Two things to know first:
 
 - *It may refuse creates at once.* It counts the root, every creation in the
-  retained journal and every file against `Limits.Reservations`. With 4,096
-  or more creations in the retained journal (all of them with Trim off) the
-  volume opens, reads, writes and deletes, but each create, mkdir and symlink
-  gets `NO_SPACE`. No data is lost; the way out is the newer binary.
+  retained journal and every file against `Limits.Reservations`
+  (4,096). With 4,095 or more creations in the retained journal (all of them
+  with Trim off) the volume opens, reads, writes and deletes, but each create,
+  mkdir and symlink gets `NO_SPACE`. No data is lost; the way out is the newer binary.
 - *With Trim on it no longer knows a trimmed identity.* It draws against
   files and retained frames only, not against the catalog, and vb5 removed
   the files. Only the 122 random bits of a UUID then keep a new identity

@@ -55,10 +55,14 @@ type VolumeStatus struct {
 	// PassOverdue is the overdue alert of the last background pass (too
 	// long, or the catalog check skipped too many passes in a row);
 	// CatalogChecksSkipped counts those consecutive skips (S4b).
-	PassOverdue          bool      `json:"pass_overdue"`
-	CatalogChecksSkipped int       `json:"catalog_checks_skipped"`
-	SyncPosition         *Position `json:"sync_position"`
-	AsyncPosition        *Position `json:"async_position"`
+	PassOverdue          bool `json:"pass_overdue"`
+	CatalogChecksSkipped int  `json:"catalog_checks_skipped"`
+	// KeptReservations counts the reservation files whose removal failed or
+	// was not synced since this start; they count against the reservation
+	// limit until a later start removes them (task vb5).
+	KeptReservations int       `json:"kept_reservations"`
+	SyncPosition     *Position `json:"sync_position"`
+	AsyncPosition    *Position `json:"async_position"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.
