@@ -156,3 +156,138 @@ reboot". The hint in N5 is enough for now. The reason for the exception holds:
 ## Verdict
 
 BLOCKED, for B1 only: a few lines in one function, and one test.
+
+# Round 2: `70e6aca7`
+
+Scope: the hunks since `e18eb7e5`, without the merge of main. Report only; no lab
+host was used. Line numbers are those of `70e6aca7`.
+
+B1 and N1 to N5 of round 1 are fixed. Three new points block. Each has a small fix,
+and I tried all three together in a throwaway worktree.
+
+## BLOCKING
+
+**R2-B1. Ctrl-C in a terminal ends a step with no `RESULT` line and exit 141.**
+`tools/lab/nfs7-window.sh:1895`, with the trap at `:97-120`. A terminal sends SIGINT
+(or SIGHUP) to the whole process group. The `tee` of `run_step` gets it too and dies
+first; the trap then writes into a broken pipe, and SIGPIPE ends the driver. Seen
+with `run --step W1 --apply` and a signal to the group: INT, TERM and HUP all end by
+SIGPIPE, and the last line on stdout and in `W1.log` is `== W1 ... apply`. A signal
+to the driver alone does print the line. `rollback` has no `tee` and prints it both
+ways. So the plan (`NFS7-window-plan.md:241-242`, "a ... signalled one says so") is
+false for the usual way to stop a step, for every step and for W9, and the exit code
+is not 130, 143 or 129.
+Fix: `exec > >(trap '' INT TERM HUP; exec tee -a "$E/$step.log") 2>&1`. `tee` still
+ends when its last writer ends. Tried: all 12 cases print the line, with 130, 143
+or 129. A test must signal the group; the present one signals only the driver.
+
+**R2-B2. A signal during a rollback prints "nothing rolled back".**
+`nfs7-window.sh:102`. The text is fixed, but `rollback`, W9, `undo-w3` and the
+rollback that follows a failed step may be half done. Seen: `rollback --apply`,
+stopped after its first part, ends `RESULT STOP rollback SIGINT: ended by a signal,
+nothing rolled back; inspect`. On f3 the jail may be gone and Rocky still stopped
+then, and the person is told the opposite.
+Fix: say `ended by a signal, not finished; inspect`. `LastLine` has the old text as
+its expected value and must change with it.
+
+**R2-B3. A second W9 removes the volume that the first one kept, and passes.**
+`nfs7-window.sh:1735-1740` and `:1866-1869`. `STOP_FAILED` lives only in one call.
+After a stop that failed because the daemon ended with a status other than 0, the
+next call finds "no live lifetime", which is a good stop. Seen with the real f3
+tools on the fakes and a daemon that exits 1 on SIGTERM:
+
+| Calls | First | Second |
+| --- | --- | --- |
+| W9, W9 | rc 1, `volume w6 kept: its stop failed` | rc 0, `rm -rf .../w6`, `RESULT PASS W9` |
+| `rollback`, W9 | rc 0, `RESULT PASS rollback`, stop failed above | rc 0, `rm -rf .../w6`, `RESULT PASS W9` |
+
+Running W9 again is what a person does after its exit 1. The plan says "a failed
+stop keeps its volume" (`:538`), and failed resources must be preserved.
+How narrow it is: `cleanup` removes only a volume marked passed, and a passed volume
+is normally stopped. It is live again when W7 is repeated (`step_gate` allows it) and
+the driver is cut off. My probe made that state by hand, with `mark --passed` and then
+`start`. This is the same state that batch review 6, N4 is about.
+Fix: in the failure branch of `unwind_mounts`, also run
+`serve mark --name "$v" --failed "${AF[@]}" || true`. `cleanup_ok` then refuses the
+volume in every later call. Tried: in both rows the volume stays.
+
+## NON-BLOCKING
+
+- **R2-N1.** `RESULT PASS rollback` also follows "stop of volume w6 failed (above)"
+  (table above). Rocky must still start, so the exit code can stay, but the line
+  could name the volumes in `STOP_FAILED`.
+- **R2-N2.** A background function that gets a signal in its first moment, before
+  bash has reset the traps, prints a false `RESULT STOP W6 rc 0: ended without its
+  own line` (5 of 5 when killed at once, 0 of 3 after 0.3 s). The driver never kills
+  its workload, so I found no path to it. `[ "$BASHPID" = $$ ] || exit` as the first
+  test in `result_at_exit` would close it (not tried).
+- **R2-N3.** Usage errors found by `parse` (a bad option or run number) come before
+  the trap: exit 2, usage on stderr, no `RESULT` line. The plan's "every end of a
+  driver action" is a little too wide; say "once its arguments are valid".
+- **R2-N4.** A signal to the driver alone now waits for the running child (3 s in my
+  probe; an ssh without a limit can take long). Before, TERM and HUP ended the driver
+  at once, and INT let the step go on to `RESULT PASS`. The new way is better; one
+  line in the header would help a person whose `kill PID` seems to do nothing.
+- **R2-N5.** `guestgate-f3.sh:77` sets `READY_S=100` after `LOCK_S` was computed. A
+  legal start of the gate can hold the lock for 100 s, and `stop --restart` up to
+  220 s, so the "longest legal hold" in `nfs7-serve.sh:92-97` is not true there: an
+  action that waits fails closed after 60 s, and the dead-man may write its "lock
+  held" line. It was the same with 45 s. For b55: compute `LOCK_S` again there.
+
+## The questions
+
+**My rollback cases.** Fixed. Snapshot fails after the jail part: rc 1, last line
+`RESULT STOP rollback rc 1 (dry run: nothing was done)`. Pin held: rc 3, last line
+`RESULT STOP PINNED rollback (dry run: nothing was done)`. A clear dry run: rc 0,
+`RESULT DRY RUN rollback: nothing was done`.
+
+**The exit trap.**
+- *Exit code:* kept in every case but R2-B1. Checked: 2 for a refusal, 7 for a plain
+  failure, 130, 143 and 129 for a signal to the driver.
+- *Twice:* never from the driver itself. `RESULT_SAID` and `trap - EXIT` stop it. A
+  signal after the line gives 143 with the `PASS` line above it: a very short window,
+  and the exit code is right.
+- *Subshell:* `( ... )`, `$( ... )`, `<( ... )`, a pipe and a background function that
+  ends by itself do not run the trap. A `die` inside one leaves the main shell's own
+  line. Only R2-N2 is left.
+- *Sourced:* sourcing sets no trap; `main` does. `guestgate.sh`, `guestgate-rehearse.sh`
+  and `nfs7-rehearse.sh` have their own `main` and traps. None of them uses the new
+  names, except a local `result` variable in `nfs7-rehearse.sh`, which does not touch
+  the function. `guestgate.sh` replaces `run_step`, `rollback_all` and `stop_window`.
+
+**`LOCK_S` 60 s.** Right for the window. The longest hold is `stop --restart`: 15 s
+stop, 5 s exit status, 15 s failed launch, 15 s refuse-all, together 50 s; a dead-man
+tick is 35 s. Every action that takes the lock is covered. On f3 only this changes:
+an action behind a stuck holder fails after 60 s instead of 45 s, and the dead-man's
+"lock held" line comes 15 s later. Its 120 s heartbeat limit is unchanged.
+
+**W9.** The first call does what the commit says, and it still removes the
+table, the connection and the jail, so the end state on the hosts is as before.
+R2-B3 is the second call. A stop that finds no live daemon still counts as good, so a
+normal window's W9 still ends with 0 (the author's test, and window r8's chain).
+
+**`nfs7-net.sh`.** Two texts changed, nothing else. No tool, evaluator or run sheet
+reads the old `PASS rocky.conf` or `PASS byte copy`; the one test that did is updated.
+The driver uses the exit status. `PASS undo-check` and the tool's last lines are as
+they were.
+
+**Merge with `b55-gate-prep` `458516c3`.** No conflict, and its tests pass on the
+merge (below). `Guest-gate-run.md:37` there still says that bc5's review is open.
+
+## Checks run
+
+- On `70e6aca7`: `test_nfs7_[bcfjk]*`, `test_nfs7_[rs]*`, `test_nfs7_tools.py` (1
+  expected failure) and `test_nfs7_window.py`: 401 tests, all OK, 3 skipped.
+- On the merge: `test_guestgate_runner.py`: 62 OK, 1 skipped;
+  `test_guestgate_[ce]*`: 116 OK; `test_*_rehearse.py`: 46 OK, 2 skipped.
+- With the three fixes: `W9FailedStop` and the other `LastLine` test pass. The
+  186-case test differs only in the text of R2-B2, in its signal cases.
+- Docs: `check_doc_size` and `check_links --live` OK.
+- Not run: `shellcheck` is not installed here, there is no `crap-check.sh` in the
+  repository, and f3's `/bin/sh` and `tcsh` were not used. I did not repeat the
+  author's red-first runs for this round.
+
+## Verdict of round 2
+
+BLOCKED: R2-B1, R2-B2 and R2-B3. Three small changes in `nfs7-window.sh`, a test
+that signals the process group, and a test that runs W9 twice.
