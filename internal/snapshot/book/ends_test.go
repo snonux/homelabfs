@@ -52,6 +52,8 @@ type endsWorld struct {
 	late      []func()
 	sets      []record.UUID
 	ends      map[record.UUID]string
+	releases  map[record.UUID]string // the record of every release that was reported
+	approvals uint64
 	trace     []string
 }
 
@@ -68,7 +70,7 @@ type sequencer struct {
 }
 
 func newEndsWorld(t *testing.T) *endsWorld {
-	w := &endsWorld{t: t, ends: map[record.UUID]string{}}
+	w := &endsWorld{t: t, ends: map[record.UUID]string{}, releases: map[record.UUID]string{}}
 	for i := range w.nodes {
 		w.nodes[i] = newNode(t, byte(i+1))
 	}
@@ -136,7 +138,7 @@ func (s *sequencer) Ask(ctx context.Context, ask record.SnapshotAsk) (record.Sna
 			return record.SnapshotAnswer{}, errLost
 		}
 		a, err := s.answer(ctx, ask)
-		if ask.Op == record.SnapshotDecide || err != nil {
+		if ask.Op >= record.SnapshotDecide || err != nil {
 			w.log("  B=%d answers op %d of install %d: state %d %v", s.b, ask.Op, s.in.generation, a.State, err)
 		}
 		return a, nil
@@ -277,6 +279,41 @@ func (s *sequencer) ack(set record.UUID) error {
 	return err
 }
 
+// release discards set at s with a new approval, so that every request asks for
+// another payload. What is reported must be what was reported before, and the
+// pins must be gone.
+func (s *sequencer) release(set record.UUID) error {
+	w := s.w
+	w.t.Helper()
+	st, err := s.m.Status(set)
+	if err != nil || st.Outcome == nil {
+		return err
+	}
+	h, _ := record.NormalAuthorityHash(s.auth)
+	req := admin.BackupReleaseRequest{Schema: admin.BackupReleaseRequestSchema, Closure: closure.String(), Set: set.String(), Mode: admin.BackupDiscard,
+		ExpectedAuthoritySHA256: hex.EncodeToString(h[:]), Outcome: st.Outcome}
+	raw, err := admin.EncodeBackupReleaseRequest(req)
+	if err != nil {
+		return err
+	}
+	w.approvals++
+	d := sha256.Sum256(raw)
+	token, err := admin.EncodeBackupReleaseApproval(admin.BackupReleaseApproval{Schema: admin.BackupReleaseApprovalSchema, Action: admin.OpBackupRelease, Mode: req.Mode,
+		Closure: req.Closure, Set: req.Set, RequestSHA256: hex.EncodeToString(d[:]), Nonce: fmt.Sprintf("%064x", w.approvals)})
+	if err != nil {
+		return err
+	}
+	out, err := s.m.BackupRelease(w.t.Context(), admin.BackupReleaseInput{Request: raw, Approval: token})
+	if err != nil {
+		return err
+	}
+	if old := w.releases[set]; out.Status.Pinned || old != "" && old != out.RecordSHA256 {
+		w.fatal("install %d reports release %s of set %s, pinned %v; reported before: %s", s.in.generation, out.RecordSHA256, set, out.Status.Pinned, old)
+	}
+	w.releases[set] = out.RecordSHA256
+	return nil
+}
+
 // observe compares what every running sequencer reports with what was
 // reported before.
 func (w *endsWorld) observe() {
@@ -333,6 +370,9 @@ func (w *endsWorld) settled() {
 				if err != nil && w.ends[set] != "" {
 					w.fatal("healed pair %v does not know set %s, which was reported %s: %v", p, set, w.ends[set], err)
 				}
+				if err == nil && st.Pinned && w.releases[set] != "" {
+					w.fatal("healed pair %v undoes the reported release of set %s", p, set)
+				}
 			}
 		}
 	}
@@ -373,6 +413,56 @@ func TestSetEndsOneWay(t *testing.T) {
 	}
 }
 
+// B1 of the ab5 review: a release is decided at B, A does not hear it, and
+// another one is decided with the next B, which then goes away before it holds
+// the record. That one is not reported yet, but it is the one that every later
+// pair completes, the pair that knows both decisions included.
+func TestReleaseIsOne(t *testing.T) {
+	w := newEndsWorld(t)
+	first := w.install(0, 1, false)
+	w.must(first.open())
+	w.must(first.request(set))
+	_, err := first.m.Advance(t.Context())
+	w.must(err)
+	_, err = first.m.Abort(t.Context(), set, snapshot.ReasonOperator)
+	w.must(err)
+	w.fault = func(_ *sequencer, ask record.SnapshotAsk) fault {
+		if ask.Op == record.SnapshotDecideRelease {
+			return lostAnswer
+		}
+		return delivered
+	}
+	if first.release(set) == nil || decided(w.nodes[0], placeRelease) || !decided(w.nodes[1], placeRelease) {
+		w.fatal("the first request")
+	}
+	away := false
+	w.fault = func(_ *sequencer, ask record.SnapshotAsk) fault {
+		if away {
+			return lostAsk
+		}
+		away = ask.Op == record.SnapshotDecideRelease
+		return delivered
+	}
+	next := w.install(0, 2, false) // node 1 is away
+	w.must(next.open())
+	if next.release(set) == nil || w.releases[set] != "" {
+		w.fatal("reported a release whose record B does not hold")
+	}
+	if st, err := next.m.Status(set); err != nil || !st.Pinned {
+		w.fatal("status %+v %v", st, err)
+	}
+	w.fault = nil
+	want := w.nodes[2].book.last[place{set, placeRelease}].payload
+	last := w.install(2, 1, false) // node 0, with the record, is away
+	w.must(last.open())
+	w.must(last.release(set)) // with a third approval: it returns the decided one
+	d := sha256.Sum256(want)
+	if w.releases[set] != hex.EncodeToString(d[:]) {
+		w.fatal("another release took effect")
+	}
+	w.healthy()
+}
+
 // A request that only a dead A knew gives way to the later one of the same
 // set, and once that one is decided, every pair takes it for the set.
 func TestDecidedRequestCounts(t *testing.T) {
@@ -405,7 +495,7 @@ func TestSetsEndOneWayUnderFaults(t *testing.T) {
 	if testing.Short() {
 		runs = 160
 	}
-	var released, aborted atomic.Int64
+	var released, aborted, discarded atomic.Int64
 	t.Run("seeds", func(t *testing.T) {
 		for shard := range shards {
 			t.Run(fmt.Sprint(shard), func(t *testing.T) {
@@ -415,6 +505,7 @@ func TestSetsEndOneWayUnderFaults(t *testing.T) {
 					w.log("seed %d", seed)
 					w.random(rand.New(rand.NewPCG(uint64(seed), 0xbb5)))
 					w.settled()
+					discarded.Add(int64(len(w.releases)))
 					for _, e := range w.ends {
 						if e == "RELEASED" {
 							released.Add(1)
@@ -426,10 +517,10 @@ func TestSetsEndOneWayUnderFaults(t *testing.T) {
 			})
 		}
 	})
-	if low := int64(runs / 20); released.Load() < low || aborted.Load() < low {
-		t.Fatalf("the runs prove little: %d sets RELEASED, %d ABORTED", released.Load(), aborted.Load())
+	if low := int64(runs / 20); released.Load() < low || aborted.Load() < low || discarded.Load() < low {
+		t.Fatalf("the runs prove little: %d sets RELEASED, %d ABORTED, %d discarded", released.Load(), aborted.Load(), discarded.Load())
 	}
-	t.Logf("%d sets RELEASED, %d ABORTED in %d runs", released.Load(), aborted.Load(), runs)
+	t.Logf("%d sets RELEASED, %d ABORTED, %d discarded in %d runs", released.Load(), aborted.Load(), discarded.Load(), runs)
 }
 
 func (w *endsWorld) random(r *rand.Rand) {
@@ -437,7 +528,7 @@ func (w *endsWorld) random(r *rand.Rand) {
 	loss := []int{0, 10, 30}[r.IntN(3)]
 	crashes, nested := 0, false
 	w.fault = func(_ *sequencer, ask record.SnapshotAsk) fault {
-		if ask.Op == record.SnapshotDecide && chance(loss) || chance(loss/5) {
+		if ask.Op >= record.SnapshotDecide && chance(loss) || chance(loss/5) {
 			return fault(1 + r.IntN(3))
 		}
 		return delivered
@@ -521,6 +612,8 @@ func (w *endsWorld) random(r *rand.Rand) {
 			}
 		}
 		switch {
+		case running == record.UUID{} && len(w.sets) > 0 && chance(40):
+			try(s, "discard", func() error { return s.release(w.sets[r.IntN(len(w.sets))]) })
 		case running == record.UUID{}:
 			if chance(80) {
 				next++

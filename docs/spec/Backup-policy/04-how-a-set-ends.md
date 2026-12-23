@@ -165,7 +165,10 @@ authority (`record.VerifyNormalLoss`).
 
 ## How a release takes effect
 
-Status: **planned**, task `ab5` (rework after review 1), behind the same key.
+Status: implemented and tested in process, task `ab5`, 2026-12-23, behind the
+same key; not run on the lab. Today's daemon refuses every `RETIRE`, because it
+has no survey. *Decided under the owner's standing rule (fail closed); the owner
+may override.*
 
 A kind 26 record changes a set's pins, so it has the same problem as an end and
 the same solution. A set has two places for a release: the **first** (`REPLACE`
@@ -196,4 +199,26 @@ sequencer never decides otherwise; it writes the same payload again.
 `RETIRE` decision it asks again whether a restore, a catch-up or a transfer
 names the set. If one does, or this node cannot tell, the decision stays open
 and the pins stay; the service still opens. So a decision that only an absent
-node knew cannot end a set that a restore began to use meanwhile.
+node knew cannot end a set that a restore began to use meanwhile. The survey
+that is still to be built has the other half of this duty: no restore may start
+from a set with an open `RETIRE` decision. A `RETIRE` **record** is not surveyed
+again. It is final, because it was written only after the decision was on both
+nodes of its pair, so every pair of three nodes knew of the decision since.
+
+**What an operator can see.** A `DISCARD` whose decision reached only B, which
+then went away, takes effect late: when a pair with that B opens. Until then
+another pair shows the set as pinned and names no open release, because it knows
+of none. A completion by a later sequencer writes no `applied` audit event; the
+audit ends with the `rejected` event of the request (`release-pending`). So
+`release-pending` never means "refused", and the kind 26 record, not the audit,
+says whether the set was released.
+
+**What B's refusal blocks.** Once A asked B, it takes no other release for that
+place until the next install, even if B clearly refused: A treats every answer
+but a yes as "may be recorded". The next install reads both books and knows.
+
+**Where a write fails.** An uncertain write of kind 26 stops A like any other
+record ([above](#how-a-set-ends)). The next install looks the frame up and finds
+the record or writes it, never a second one by the same launch; replay refuses
+that. If A's stream has no room, nothing is written, the decision stands, and
+the next install with room completes it.

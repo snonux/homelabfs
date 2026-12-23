@@ -31,6 +31,7 @@ type serveCluster struct {
 	done    [3]chan error
 	cancels [3]func()
 	logs    [3]*syncBuffer
+	pairs   uint64 // earlier pairs: each new one takes a new epoch
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -144,7 +145,7 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 		return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	}
 	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: ids,
-		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: ids}},
+		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1 + s.pairs, Replicas: ids}},
 		Sequencer: launch(a), OwnerPartner: launch(b), FenceLineage: []record.Hash{{1}}}
 	for _, c := range s.configs {
 		if err := normalnode.InstallAuthorityFile(c.AllOriginAuthority, auth); err != nil {

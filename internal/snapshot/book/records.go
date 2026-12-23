@@ -183,22 +183,53 @@ func (r *Records) Decide(ctx context.Context, end []byte) error {
 	if err != nil {
 		return err
 	}
-	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotDecide, Body: body})
+	return r.decide(ctx, record.SnapshotDecide, item{record.SnapshotItemDecision, body})
+}
+
+// DecideRelease implements barrier.Records, in the order of Decide.
+func (r *Records) DecideRelease(ctx context.Context, release []byte) error {
+	if r.broken != nil {
+		return r.broken
+	}
+	v, err := record.DecodeSnapshotPayload(record.NormalBackupReleaseKind, release)
+	if err != nil {
+		return err
+	}
+	b, _ := v.(record.BackupRelease) // the kind fixes the type
+	body, err := record.EncodeSnapshotReleaseDecision(record.SnapshotReleaseDecision{Epoch: r.epoch, Authority: r.hash, Release: b})
+	if err != nil {
+		return err
+	}
+	return r.decide(ctx, record.SnapshotDecideRelease, item{record.SnapshotItemReleaseDecision, body})
+}
+
+func (r *Records) decide(ctx context.Context, op uint8, i item) error {
+	a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: op, Body: i.body})
 	if err != nil {
 		return err
 	}
 	if a.State != record.SnapshotOK {
 		return errors.New("snapshot book: B did not record the decision")
 	}
-	r.sent[item{record.SnapshotItemDecision, body}.key()] = true
+	r.sent[i.key()] = true
 	r.book.mu.Lock()
 	defer r.book.mu.Unlock()
-	return r.book.decideLocked(context.WithoutCancel(ctx), body, func() (record.NormalAuthority, error) { return r.auth, nil })
+	return r.book.decideLocked(context.WithoutCancel(ctx), i, func() (record.NormalAuthority, error) { return r.auth, nil })
 }
 
 // Decided implements barrier.Records.
-func (r *Records) Decided(set record.UUID) []byte {
+func (r *Records) Decided(set record.UUID) []byte { return r.last(place{set, placeEnd}) }
+
+// DecidedRelease implements barrier.Records.
+func (r *Records) DecidedRelease(set record.UUID, retire bool) []byte {
+	if retire {
+		return r.last(place{set, placeRetire})
+	}
+	return r.last(place{set, placeRelease})
+}
+
+func (r *Records) last(at place) []byte {
 	r.book.mu.Lock()
 	defer r.book.mu.Unlock()
-	return r.book.last[set].end
+	return r.book.last[at].payload
 }

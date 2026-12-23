@@ -17,7 +17,9 @@ import (
 // admin1.0 bound for them (a 256 KiB allowlist travels with the request).
 // The server owns authorization, the expected-target binding and the audit;
 // the service, internal/snapshot/barrier.Service, owns every barrier check.
-// rollback-preview and backup-release stay reserved: denied and audited.
+// It answers rollback-preview itself, with a refusal that names what a preview
+// still lacks. backup-release without its own hook (backup_release_serve.go)
+// stays reserved: denied and audited.
 
 // maxSnapshotFrame bounds one snapshot request or reply frame: the
 // allowlist and request documents in base64, or a status that lists 256
@@ -55,6 +57,12 @@ type SnapshotAudit struct {
 	Reason  string `json:"reason,omitempty"`
 	Node    string `json:"node,omitempty"`
 	Dataset string `json:"dataset,omitempty"`
+	// The fields of backup-release (ab5). With the event's peer they are
+	// everything the approval token holds.
+	Mode           string `json:"mode,omitempty"`
+	RequestSHA256  string `json:"request_sha256,omitempty"`
+	ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	ApprovalNonce  string `json:"approval_nonce,omitempty"`
 }
 
 // SnapshotService runs the barrier. No call waits for a gate, a capture or
@@ -74,7 +82,20 @@ var snapshotFields = map[string][]string{
 	OpSnapshotBarrierRequest: {"request", "allowlist"},
 	OpSnapshotHoldAck:        {"ack"},
 	OpSnapshotBarrierRelease: {"set", "abort"},
+	OpRollbackPreview:        {},
 }
+
+// previewUnavailable is the answer to every rollback-preview (task ab5). A
+// preview shows an operator what a rollback would lose. Without all of these
+// parts it would only look complete, so there is none until they exist.
+type previewUnavailable struct{}
+
+func (previewUnavailable) Error() string {
+	return "admin: rollback-preview: not available: it needs the evidence report of a recovery inspection, the result of a restore validation of the set, " +
+		"and a survey of the present cuts, the suffixes that a rollback excludes, and A and B (task fb5); this daemon has none of them, and nothing was inspected or changed"
+}
+
+func (previewUnavailable) SnapshotRefusal() string { return "preview-unavailable" }
 
 // decodeSnapshotRequest refuses unknown, duplicate, null, missing and
 // foreign fields, trailing data and a partial or invalid expected target.
@@ -140,12 +161,15 @@ func (s *Server) serveSnapshot(ctx context.Context, peer Peer, raw []byte) (Resp
 		return response, true
 	}
 	authorized := s.authorized(peer, snapshotLevels[r.Operation])
-	if r.Operation != OpSnapshotBarrierStatus {
+	if snapshotLevels[r.Operation] != Read {
 		return s.snapshotControl(ctx, peer, r, authorized), true
 	}
 	if !authorized {
 		response.Error = "permission denied"
 		return response, true
+	}
+	if r.Operation == OpRollbackPreview {
+		return snapshotResponse(SnapshotBarrierStatus{}, previewUnavailable{}), true
 	}
 	status, err := s.config.Snapshot.BarrierStatus(ctx, r.Set)
 	return snapshotResponse(status, err), true

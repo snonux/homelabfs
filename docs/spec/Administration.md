@@ -548,10 +548,10 @@ operation: denied and audited with one `denied` event, the Read-level names
 included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
 request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
-served; `rollback-preview` and `backup-release` stay denied. `replication-serve`
-sets the hook with `all_origin_snapshot_holder`
+served; `rollback-preview` is [refused, naming what it lacks](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). `Config.BackupRelease` serves
+[`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-request with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because it has no checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
@@ -559,7 +559,7 @@ request with `barrier-conflict`, because it has no checkpoint producer.
 | `snapshot-barrier-request` | Control | `requested`, then `applied` (barrier accepted, with `set` and `phase`) or `rejected` (with the refusal reason) |
 | `snapshot-hold-ack` | Control | `requested`, then `applied` or `rejected`, with `set`, `node` and `dataset` |
 | `snapshot-barrier-release` | Control | `requested`, then `applied` or `rejected`, with `set` and the phase reached |
-| `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
+| `rollback-preview` | Read | none (`preview-unavailable` today; later writes a plan, no effect, like `loss-preview`) |
 | `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
 
 - **Fields.** Besides `version` and `operation`: status takes `set`; request
@@ -567,8 +567,8 @@ request with `barrier-conflict`, because it has no checkpoint producer.
   document bytes, base64); release takes `set` and optional `abort`, and
   without `abort` only reports. Controls may add the expected target. A
   foreign, missing, duplicate, null or unknown field is an invalid request.
-- **Frames.** These four operations use frames up to 512 KiB, because a
-  256 KiB allowlist travels with the request; all others keep 16 KiB.
+- **Frames.** These four operations use frames up to 512 KiB, because a 256 KiB
+  allowlist travels with the request; `backup-release` 8 MiB, for its Recovery peers only; others 16 KiB.
 - **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
   events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
   as known; a failure without a named refusal has reason `error`. An abort

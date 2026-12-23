@@ -256,7 +256,7 @@ origin D, because owner-origin writes have no origin runtime in that world.
 The journal tree of A, B and C holds an origin-source copy of every closure
 stream, appended from the world's durable frames. Kind 26 REPLACE is
 appended to the barrier log directly, because the `backup-release` operation
-does not exist yet. The restored C catches up by appending the current
+(ab5) is newer than this trace. The restored C catches up by appending the current
 frames to its restored copies (identical bytes are idempotent, different
 bytes are refused), not through R15/R16 transport. The world's machines keep
 running; "stopped" is the validator's node state. The step 5 oracle checks

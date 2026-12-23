@@ -168,6 +168,10 @@ are further keys allowed only with `all_origin:true` and read only by
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node
     cannot go back to one, with or without the key.
+- `all_origin_snapshot_signer` (64 lowercase hex digits, needs
+  `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
+  seals. Without it `backup-release` refuses every REPLACE
+  ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -246,6 +250,18 @@ removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
 removes the temporary name after checking it.
+
+`homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
+[barrier operation](Backup-policy.md#admin-barrier-operations) to the
+`replication-serve` socket of that node, which must be the sequencer, and
+prints the barrier's state as JSON. `barrier` also takes `--closure`,
+`--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
+optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
+`release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
+nothing more. No command waits. `rollback-preview` takes only `--config` and
+[always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
+naming what a preview still lacks. There is no client for `backup-release`.
+
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.
