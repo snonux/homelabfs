@@ -12,17 +12,17 @@
 #
 # RUN is power-cut-YYYYMMDD-rN. --evidence DIR and --private DIR replace
 # docs/lab/results/YYYYMMDD-power-cut-rN and $HOME/hfs-RUN (the two binaries).
-# Lock, log, Rocky's stop and start, the guest's start and stop, `finish` and
-# what a run owes are fence-window.sh's, sourced unchanged; so are the exit
-# codes: 0 passed, 1 STOP, 2 refused, 3 a dry run. judge has its own: 0 PASS, 1 FAIL, 4
-# INCONCLUSIVE.
+# Log, Rocky's stop and start, the guest's start and stop and `finish` are
+# fence-window.sh's, the lock and what a run owes fence-owed.sh's, both sourced
+# unchanged. So are the exit codes: 0 passed, 1 STOP, 2 refused, 3 a dry run.
+# judge has its own: 0 PASS, 1 FAIL, 4 INCONCLUSIVE.
 # The only VM this ever powers off hard is hfs-test0, by power-cut-host.sh.
 # shellcheck disable=SC2034 # fence-window.sh and nfs7-window.sh use them.
 # shellcheck source=tools/lab/fence-window.sh
 source "$(dirname "${BASH_SOURCE[0]}")/fence-window.sh"
 
 FENCE_TOOLS=(tools/lab/power-cut-window.sh tools/lab/power-cut-host.sh tools/lab/power-cut-guest.sh
-	tools/lab/fence-window.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
+	tools/lab/fence-window.sh tools/lab/fence-owed.sh tools/lab/fence-host.sh tools/lab/nfs7-window.sh tools/lab/nfs7-rocky.sh
 	tools/lab/vms.sh tools/lab/rocky-iormesh-check.sh docs/lab/f3-known_hosts docs/lab/rocky-known_hosts)
 LIMIT=${HFS_POWERCUT_LIMIT:-5400} # no new case later than this after Rocky's stop
 READY=${HFS_POWERCUT_READY:-420}  # the recorder has its own, shorter bounds
@@ -31,76 +31,6 @@ GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is
 APPENDS=200
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
 GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
-OWES=$HOME/.hfs-power-cut-owes # "RUN DIR" of each window of this driver that began
-
-# --- which runs owe a finish: fence-window.sh's functions, taught this driver's runs
-
-# noted DIR: the run whose window began with this evidence folder. The note lies
-# outside the checkout, so it outlives the folder.
-noted() {
-	local run d
-	[ -f "$OWES" ] || return 1
-	while read -r run d; do
-		if [ "$d" = "$1" ] || [ "$d" -ef "$1" ]; then
-			echo "$run"
-			return 0
-		fi
-	done <"$OWES"
-	return 1
-}
-# forget: this run owes nothing any more, so its note goes. Kept, it would name
-# a debt as soon as a branch switch takes the folder away.
-forget() {
-	local run d
-	[ -f "$OWES" ] || return 0
-	while read -r run d; do
-		if [ -n "$d" ] && [ "$d" != "$E" ] && ! [ "$d" -ef "$E" ]; then echo "$run $d"; fi
-	done <"$OWES" >"$OWES.new" && sync "$OWES.new" && mv "$OWES.new" "$OWES" || say "NOTE $OWES still names this run"
-}
-eval "base_$(declare -f run_of)"
-run_of() {
-	local run=''
-	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
-	if [[ $run =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ ]]; then
-		echo "$run"
-	elif [[ ${1##*/} =~ ^([0-9]{8})-power-cut-(r[0-9]{1,2})$ ]]; then
-		echo "power-cut-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-	else
-		noted "$1" || base_run_of "$1"
-	fi
-}
-eval "base_$(declare -f known_runs)"
-known_runs() {
-	local d
-	{
-		base_known_runs
-		for d in "$REPO"/docs/lab/results/*-power-cut-r* "$REPO"/docs/lab/results/*-fence-r*; do [ ! -d "$d" ] || echo "$d"; done
-		[ ! -f "$OWES" ] || sed -n 's/^[^ ]* \(\/.*\)$/\1/p' "$OWES"
-	} | sort -u
-}
-# debt_of: a noted window began, whatever is left of its folder. fence-window.sh
-# calls a folder that is gone unread; one without a state is no better.
-eval "base_$(declare -f debt_of)"
-debt_of() {
-	local debt
-	debt=$(base_debt_of "$1")
-	[ "$debt" != none ] || ! noted "$1" >/dev/null || debt=unread
-	echo "$debt"
-}
-eval "base_$(declare -f finish_command)"
-finish_command() {
-	local top=${1%/docs/lab/results/*} priv
-	case $2 in fence-*) base_finish_command "$@"; return ;; esac
-	[ -d "$1" ] || printf 'its folder is gone: bring %q back first (a branch switch or a stash took it?), then ' "$1"
-	if [ "$1" = "$top/docs/lab/results/${2:10:8}-power-cut-${2:19}" ]; then
-		printf 'cd %q && tools/lab/power-cut-window.sh finish --run %s' "$top" "$2"
-	else
-		printf 'cd %q && tools/lab/power-cut-window.sh finish --run %s --evidence %q' "$REPO" "$2" "$1"
-	fi
-	priv=$(sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-powercut\.freebsd$/\1/p' "$1/plan.sha256sums" 2>/dev/null)
-	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
-	echo ' --apply'
-}
 
 fence_usage() {
 	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
@@ -158,13 +88,7 @@ check_step() {
 eval "base_$(declare -f fence_close)"
 fence_close() {
 	base_fence_close || return 1
-	[ "$APPLY" = 0 ] || forget
 	say '(This driver put no key and no helper on f3.)'
-}
-eval "base_$(declare -f fence_finish)"
-fence_finish() {
-	base_fence_finish || return 1
-	[ "$APPLY" = 0 ] || forget
 }
 
 fence_plan() {
@@ -178,7 +102,9 @@ fence_plan() {
 	cp "$BIN" "$TOOL" && cp "$GBIN" "$TOOL.freebsd" || die "cannot copy to $PRIV"
 	echo "$FRUN" >"$E/run"
 	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
-	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}" "$TOOL" "$TOOL.freebsd") >"$E/plan.sha256sums"
+	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}") >"$E/plan.sha256sums"
+	for c in "$TOOL" "$TOOL.freebsd"; do echo "$(sha_of "$c")  ${c/#"$HOME/"/"$TILDE"}" >>"$E/plan.sha256sums"; done
+	note_plan
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 }
 
@@ -350,7 +276,7 @@ case_cut() {
 # sofar: a loss ends the window at once, so that nothing runs over it.
 sofar() {
 	local rc=0
-	"$TOOL" judge "${OPT[@]}" "$E" >"$E/verdict.txt" 2>&1 || rc=$?
+	(cd "$E" && "$TOOL" judge "${OPT[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$? # no local path in the evidence
 	case $rc in
 	0 | 4) return 0 ;;
 	1) LOST=1; say "FAIL the evidence so far (verdict.txt): $(grep -A 1 '^FAIL' "$E/verdict.txt" | sed -n 2p)" ;;
@@ -413,10 +339,6 @@ run_case() {
 eval "base_$(declare -f fence_window)"
 fence_window() {
 	local rc=0
-	if [ "$APPLY" = 1 ]; then
-		# A torn last line must not swallow this one.
-		{ [ -z "$(tail -c 1 "$OWES" 2>/dev/null)" ] || echo; echo "$FRUN $E"; } >>"$OWES" && sync "$OWES" "$HOME" || die "cannot write $OWES"
-	fi
 	base_fence_window || rc=1
 	# "Passed" is that every case ran and Rocky is back. What the evidence
 	# says is the judge's.

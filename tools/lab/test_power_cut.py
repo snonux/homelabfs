@@ -26,6 +26,7 @@ WINDOW = HERE / 'power-cut-window.sh'
 HOST = HERE / 'power-cut-host.sh'
 GUEST = HERE / 'power-cut-guest.sh'
 RUN = 'power-cut-20270102-r1'
+LOCK = 'pid 1, %s window since 2027-01-02T10:00:00Z, log %s/driver.log\n'
 write = fence.write
 
 # What the fake ssh does for the guest: a guest without power gives no answer.
@@ -232,6 +233,17 @@ class Scripts(Lab):
 
 
 class Window(Lab):
+    def assert_no_local_path(self):
+        """The evidence goes to a public repository (the fakes of f3 and the
+        guest live below the same folder and stand for remote paths)."""
+        for p in (self.t / 'e').rglob('*'):
+            if p.is_file():
+                text = p.read_text(errors='replace')
+                for remote in ('groot', 'root', 'f3', 'vm-', 'dev', 'pool'):
+                    text = text.replace('%s/%s' % (self.t, remote), '')
+                at = text.find(str(self.t))
+                self.assertEqual(text[max(0, at - 80):at + 80] if at >= 0 else '', '', p.name)
+
     def judge(self):
         r = subprocess.run([str(BUILT / 'tool'), 'judge', str(self.t / 'e')], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return r.stdout
@@ -261,6 +273,7 @@ class Window(Lab):
         self.assertFalse((self.t / 'e/cut-01/left.json').exists())
         self.assertEqual(json.loads((self.t / 'e/cut-02/left.json').read_text())['outcome'], 'ok')
         self.assertNotIn('nobody opened', verdict)
+        self.assert_no_local_path()
         self.assertNotRegex(self.read('ssh'), r' f2( |$)')
         r = subprocess.run([str(WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
         self.assertEqual((r.returncode, r.stdout), (4, verdict))
@@ -272,7 +285,7 @@ class Window(Lab):
         for action in ('window', 'finish'):
             out = self.ok(self.drive(action), 3)
             self.assertIn('RESULT DRY RUN', out)
-        self.assertEqual((self.calls(), self.pid('rocky'), (self.t / '.hfs-power-cut-owes').exists()), ([], rocky, False))
+        self.assertEqual((self.calls(), self.pid('rocky')), ([], rocky))
 
     def test_a_guest_that_does_not_come_back_is_a_stop(self):
         self.to_window()
@@ -374,8 +387,8 @@ class Window(Lab):
         self.to_window()
         with open(self.t / 'e/state', 'a') as f:
             f.write('%d window started\n' % time.time())
-        write(self.t / 'e/journal', '2027-01-02T10:00:00Z intent rocky-stopped\n')
-        write(self.t / '.hfs-power-cut-owes', '%s %s\n' % (RUN, self.t / 'e'))
+        write(self.t / 'e/journal', '2026-01-02T10:00:00Z intent rocky-stopped\n')
+        write(self.t / '.hfs-fence.lock', LOCK % (RUN, self.t / 'e'))
 
     def told(self, *also):
         """Every way of asking names the run and its folder."""
@@ -385,26 +398,22 @@ class Window(Lab):
         for r, rc in ((self.drive('owed'), 1), (self.drive('finish', '--apply', run=other, evidence='e2'), 2),
                       (self.drive('facts', run=other, evidence='e2'), 2), (self.drive('window', run=other, evidence='e2'), 2)):
             out = self.ok(r, rc)
-            for text in ('OWES FINISH ' + RUN, str(self.t / 'e'), *also):
+            for text in ('OWES FINISH ' + RUN, '~/e', *also):
                 self.assertIn(text, out)
 
     def test_a_gone_folder_still_owes(self):
         self.began()
         (self.t / 'e').rename(self.t / 'away')
-        self.told('its folder is gone')
+        self.told('is not there')
         # Back without its state, as after a partial restore.
         (self.t / 'e').mkdir()
         self.told()
         (self.t / 'e').rmdir()
         (self.t / 'away').rename(self.t / 'e')
-        write(self.t / '.hfs-power-cut-owes', '%s %s\npower-cut-20270102-r7 /gone\n' % (RUN, self.t / 'e'))
         self.ok(self.drive('finish', '--apply'))
-        # A finished run owes nothing, also when its folder goes later. The
-        # note of the other run stays.
+        # A finished run owes nothing, also when its folder goes later.
         (self.t / 'e').rename(self.t / 'away')
-        out = self.ok(self.drive('owed'), 1)
-        self.assertNotIn(RUN, out)
-        self.assertIn('OWES FINISH power-cut-20270102-r7', out)
+        self.assertNotIn(RUN, self.ok(self.drive('owed')))
 
     def test_a_torn_state_still_owes_and_can_be_finished(self):
         self.began()
@@ -418,14 +427,12 @@ class Window(Lab):
         out = self.ok(self.drive('finish', '--close-by-hand', 'Rocky was started at its console', '--apply'))
         self.assertIn('closed by hand', out)
         self.assertIn('CLOSED BY HAND ' + RUN, self.ok(self.drive('owed')))
-        self.assertEqual(self.read('.hfs-power-cut-owes'), '')
 
     def test_every_refusal_names_what_owes_a_finish(self):
         """A mistyped run number must not hide the run that left Rocky down."""
         self.to_window()
         with open(self.t / 'e/state', 'a') as f:
             f.write('%d window started\n' % time.time())
-        write(self.t / '.hfs-power-cut-owes', '%s %s\n' % (RUN, self.t / 'e'))
         owes = 'OWES FINISH %s (' % RUN
         other = 'power-cut-20270102-r2'
         self.assertIn(owes, self.ok(self.drive('finish', '--apply', run=other, evidence='e2'), 2))

@@ -48,8 +48,8 @@ cost per key and freeing under snapshots (5.3).
   made or copied.
 - The lock, `finish`, exit codes, Rocky's stop and start, and the question
   which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
-  sourced unchanged. The lock file is shared, so the two drivers exclude each
-  other.
+  sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
+  shared, so the two drivers exclude each other.
 - **Replication from f3 to f2 goes on during the run.** It sends what the test
   writes, up to about 30 GiB, and both sides keep it for up to 14 days. **Look at
   f2's free space by hand before the run**; no script here asks f2. The transfers
@@ -225,7 +225,9 @@ $W judge  docs/lab/results/YYYYMMDD-power-cut-r1
   evidence folders and judges their rounds together. The first round of a run
   has no `start` job.
 - `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
-  a run of its own, after a PASS without them. Give `judge` the same options.
+  a run of its own, after a PASS without them. Give `judge` the same options, and
+  both evidence folders: the longer rounds of `--trim` rebuild more often, so that
+  a point of `start` may be missing there (2 of 4 rehearsals).
 - Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL,
   4 INCONCLUSIVE, 2 error.
 
@@ -236,15 +238,17 @@ full name and only after `zfs list -r` of it has been read.
 ## 6. If something stops
 
 - **Is Rocky down?** `$W owed` and every refusal of this driver print
-  `OWES FINISH RUN` with the whole command for each run, of this driver or the
-  fence driver, whose window began and whose `finish` has not passed. It can be
-  repeated. No other run starts before that.
-- **The evidence folder is gone or its `state` is empty:** the run still owes. It
-  is noted in `~/.hfs-power-cut-owes`, outside the checkout. Bring the folder back
-  (branch switch, `git stash pop`), then `finish`. If it cannot come back, start
-  Rocky by the fence run-sheet, see it healthy, and only then take the run's line
-  out of that file by hand. A run whose folder is there and whose debt `finish`
-  cannot end is closed with `$W finish --run RUN --close-by-hand REASON --apply`.
+  `OWES FINISH RUN` for each run, of this driver or the fence driver, whose window
+  began and whose `finish` has not passed, with the command where the folder is
+  there. No other run starts before that. What each line means and what to do is
+  the table in 5.1 of the [fence run-sheet](Fence-exercise-sheet.md); it holds for
+  this driver too, with `power-cut` in the names.
+- **The evidence folder is gone or its `state` is empty:** the run still owes; the
+  lock file `~/.hfs-fence.lock` names it. Bring the folder back (branch switch,
+  `git stash pop`), then `finish`.
+- **A debt that `finish` cannot end**, with Rocky up and healthy:
+  `$W finish --run RUN --close-by-hand 'REASON' --apply`. The reason becomes
+  public.
 - **Replication is busy at the end.** Rocky is never started beside a transfer.
   `finish` waits about 10 minutes for it and then stops: `STOP: replication
   busy`, **with Rocky down**. That is likely after `j0`,
@@ -274,6 +278,11 @@ full name and only after `zfs list -r` of it has been read.
 
 All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 
+The folder becomes public. The driver writes `~` for the home directory and names
+neither the local user nor the workstation, but an error of another program may.
+Before the commit, in the folder: `grep -rnF -e "$HOME/" -e "$(uname -n)" .` must
+print nothing.
+
 ## 8. Rehearsal without the lab
 
 "With ub5 and gc5" is a throwaway merge of both branches with this one.
@@ -282,7 +291,7 @@ All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 |---|---|---|
 | Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5 and gc5; pace and pointer held in every round there |
 | Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | with ub5 and gc5: held 6 of 6, nothing missing. Without gc5: the point is never reached, half a frame stays, INCONCLUSIVE |
-| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold. With ub5 and gc5: one run PASS in every case, and one before it INCONCLUSIVE for `start` alone: one of its points got no round that counts |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here: every case PASS but pace and pointer, which this build cannot hold. With ub5 and gc5: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
 | Full journal (`TestFillTmpfs`) | tmpfs runs full | without gc5 half a frame stays, which is the FAIL of `full`; with gc5 it opens with all 348 commands |
 | Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, last volume, early end, lost answer, busy replication, gone folder, closed debt |
 
@@ -299,15 +308,13 @@ it: the repair is part of task 9c5.**
 
 ## 9. Open before the run
 
-1. The fence driver is not merged yet. If `fence-window.sh` changes, run
-   `test_power_cut.py` again: this driver wraps some of its functions.
-2. `fence-window.sh owed` does not know the runs of this driver; `$W owed` knows
-   both. To be added there by 7b5. Until then a fence window is still stopped by
-   its own `facts`, which want Rocky up.
-3. gc5 is not merged. Before that, run with `--only-cuts` or expect the FAIL of
+1. The fence driver is not merged yet. If `fence-window.sh` or `fence-owed.sh`
+   changes, run `test_power_cut.py` again: this driver wraps some of its
+   functions.
+2. gc5 is not merged. Before that, run with `--only-cuts` or expect the FAIL of
    `full`, which comes last, and leave `--undo` out. ub5 is not merged: `--trim`
    is refused until then.
-4. Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
+3. Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
    its virtio threads name the sync call (the first trace line is kept), the
    columns of `iostat -Ixd` in the guest, how long one round takes, whether
    a held start reaches `redo write` often enough, and whether the 1 MiB streams
