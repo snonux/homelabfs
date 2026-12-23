@@ -56,6 +56,12 @@ func TestSuperviseHelper(t *testing.T) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) // as main does
 	defer stop()
 	command := map[string]string{"supervise": "nfs-supervise", "daemon": "nfs-serve"}[role]
+	if os.Getenv(fakeEnv) == "elsewhere" && role == "daemon" {
+		if err := elsewhere(config); err != nil {
+			fmt.Fprintln(os.Stderr, "elsewhere:", err)
+			os.Exit(2)
+		}
+	}
 	if role == "fake" {
 		os.Exit(fakeDaemon(config, os.Getenv(fakeEnv)))
 	}
@@ -64,6 +70,25 @@ func TestSuperviseHelper(t *testing.T) {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+// elsewhere puts NAME.next in the place of the nfs_csi file or of its directory,
+// whichever the test has made.
+func elsewhere(config string) error {
+	c, err := loadConfig(context.Background(), config)
+	if err != nil {
+		return err
+	}
+	f, _, err := loadCSI(c)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{c.NFSCSI, f.Dir} {
+		if _, err := os.Lstat(name + ".next"); err == nil {
+			return errors.Join(os.Rename(name, name+".old"), os.Rename(name+".next", name))
+		}
+	}
+	return nil
 }
 
 // fakeDaemon holds what a daemon under nfs_csi holds, the records' lock and the
@@ -106,7 +131,11 @@ func fakeDaemon(config, how string) int {
 	if how == "wrong" {
 		listen = "127.0.0.3:20490"
 	}
-	raw, _ := json.Marshal(csiReady{nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, "127.0.0.2:1"})
+	id, err := dirID(dir)
+	if err != nil {
+		return 2
+	}
+	raw, _ := json.Marshal(csiReady{nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, "127.0.0.2:1", id})
 	fmt.Println(string(raw))
 	_ = os.WriteFile(filepath.Join(f.Dir, "printed"), nil, 0o600)
 	if how == "stuck" { // stops serving, but does not end
@@ -431,6 +460,12 @@ func TestSuperviseKilledWhileStarting(t *testing.T) {
 	_ = s.ends()
 	s = supervise(t, r, "fake")
 	s.want("waiting", "another daemon")
+	s.signal(syscall.SIGPIPE) // its line would raise the next one if the log reader is dead
+	s.signal(syscall.SIGUSR2)
+	s.logged("user defined signal 2", 1)
+	if strings.Contains(string(get(t, s.log)), "broken pipe") {
+		t.Fatal("SIGPIPE was logged")
+	}
 	kill(t, pid)
 	s.want("refusing", "has ended")
 	r.wantNFS("taken over", nfs3StatusIO)
@@ -654,11 +689,9 @@ func TestSuperviseStop(t *testing.T) {
 	}
 	_ = dir.Close()
 
-	if err := os.WriteFile(filepath.Join(r.file.Dir, "records", "records"), []byte("torn"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	s = supervise(t, r, "fake")
 	s.want("serving", "")
+	put(t, filepath.Join(r.file.Dir, "records", "records"), []byte("torn"))
 	s.signal(syscall.SIGTERM)
 	s.logged("stop refused", 1)
 	s.runs()
@@ -1195,4 +1228,157 @@ func TestSuperviseHungDisk(t *testing.T) {
 		s.want("refusing", "the daemon exited") // of SIGQUIT or SIGKILL, whichever came through
 		r.wantNFS("gone at last", nfs3StatusIO)
 	})
+}
+
+// TestSuperviseOtherRecords (review 2, N1): the daemon read another records directory
+// than the one whose lock the supervisor knows, by another name or behind the same one.
+// A stage there would be unknown here, so the daemon is ended.
+func TestSuperviseOtherRecords(t *testing.T) {
+	for _, what := range []string{"another name", "the same name"} {
+		t.Run(what, func(t *testing.T) {
+			r := etcdRig(t)
+			dir, csi := r.file.Dir, get(t, r.c.NFSCSI)
+			r.file.Dir = dir + ".next"
+			if what == "another name" {
+				r.file.Dir = dir + "-other"
+			}
+			r.save()
+			r.init()
+			if what == "another name" {
+				put(t, r.c.NFSCSI+".next", get(t, r.c.NFSCSI))
+			}
+			r.file.Dir = dir
+			put(t, r.c.NFSCSI, csi)
+			s := supervise(t, r, "daemon", fakeEnv+"=elsewhere")
+			s.want("refusing", "another records directory")
+			r.wantNFS(what, nfs3StatusIO)
+			s.signal(syscall.SIGTERM) // a stage there may have a mount
+			s.logged("stop refused", 1)
+			s.runs()
+			put(t, r.c.NFSCSI, csi)
+			if what == "the same name" {
+				if err := errors.Join(os.Rename(dir, dir+"-was"), os.Rename(dir+".old", dir)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.signal(syscall.SIGHUP)
+			s.want("serving", "")
+			s.signal(syscall.SIGTERM)
+			if err := s.ends(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestSuperviseDamageKeepsDaemon (review 2, N2): damage outside the configuration that
+// would refuse the next start is seen before the healthy daemon is stopped.
+func TestSuperviseDamageKeepsDaemon(t *testing.T) {
+	r := etcdRig(t)
+	s := supervise(t, r, "daemon")
+	first := s.want("serving", "")
+	r.stage()
+	g := r.guest()
+	node, volume := filepath.Join(r.c.ControlDir, "node.json"), filepath.Join(r.c.VolumeDir, "volume.json")
+	records := filepath.Join(r.file.Dir, "records", "records")
+	good := get(t, records)
+	move := func(from, to string) func() error { return func() error { return os.Rename(from, to) } }
+	mode := func(name string, m os.FileMode) func() error { return func() error { return os.Chmod(name, m) } }
+	write := func(raw []byte) func() error { return func() error { put(t, records, raw); return nil } }
+	for i, x := range []struct {
+		what         string
+		damage, mend func() error
+	}{
+		{"no node.json", move(node, node+".away"), move(node+".away", node)},
+		{"volume.json with mode 0644", mode(volume, 0o644), mode(volume, 0o600)},
+		{"torn records", write(good[:len(good)/2]), write(good)},
+		{"records open to others", mode(filepath.Dir(records), 0o755), mode(filepath.Dir(records), 0o700)},
+		{"volume_dir renamed", move(r.c.VolumeDir, r.c.VolumeDir+".away"), move(r.c.VolumeDir+".away", r.c.VolumeDir)},
+	} {
+		if err := x.damage(); err != nil {
+			t.Fatal(x.what, err)
+		}
+		s.signal(syscall.SIGHUP)
+		s.logged("goes on serving", i+1)
+		g.want(x.what, 0)
+		if err := x.mend(); err != nil {
+			t.Fatal(x.what, err)
+		}
+	}
+	s.signal(syscall.SIGHUP)
+	s.want("ending", "restart") // the first change of state since
+	if again := s.want("serving", ""); again.PID == first.PID {
+		t.Fatal("not restarted")
+	}
+	g.want("all repaired", 0)
+}
+
+// TestSuperviseSignals (review 2, N5): a flood of other signals while nobody looks loses
+// no SIGTERM and no SIGHUP, and SIGPIPE is never delivered.
+func TestSuperviseSignals(t *testing.T) {
+	sigs, stop := superviseSignals()
+	defer stop()
+	send := func(sig syscall.Signal) {
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond) // or the kernel makes one of many
+	}
+	for range 40 {
+		send(syscall.SIGUSR2)
+		send(syscall.SIGPIPE)
+	}
+	send(syscall.SIGHUP)
+	send(syscall.SIGTERM)
+	for got := map[os.Signal]bool{}; !got[syscall.SIGHUP] || !got[syscall.SIGTERM]; {
+		select {
+		case sig := <-sigs:
+			if sig == syscall.SIGPIPE {
+				t.Fatal("SIGPIPE delivered")
+			}
+			got[sig] = true
+		case <-time.After(5 * time.Second):
+			t.Fatal("lost; got only", got)
+		}
+	}
+}
+
+// TestSuperviseRefusedIsNotClean (review 2, N7): a supervisor that refused without a
+// usable nfs_csi file could not say so in the stop file. The next one does it.
+func TestSuperviseRefusedIsNotClean(t *testing.T) {
+	r := fakeRig(t, true)
+	clean := func() {
+		t.Helper()
+		if got := readStop(r.file.Dir); got != csihostapi.StopClean {
+			t.Fatal("stop file:", got)
+		}
+	}
+	clean()
+	put(t, r.c.NFSCSI, []byte("{y"))
+	s := supervise(t, r, "fake")
+	s.want("refusing", "nfs_csi")
+	s.signal(syscall.SIGKILL)
+	_ = s.ends()
+	r.save()
+	clean()
+	s = supervise(t, r, "fake")
+	s.want("serving", "")
+	if got := readStop(r.file.Dir); got != csihostapi.StopKilled {
+		t.Error("after a blind supervisor the next daemon is told:", got)
+	}
+	kill(t, s.cmd.Process.Pid)
+	_ = s.ends()
+
+	// The directory is found again, but the daemon still cannot start.
+	r = fakeRig(t, true)
+	put(t, r.c.NFSCSI, []byte("{y"))
+	s = supervise(t, r, "fake")
+	s.want("refusing", "nfs_csi")
+	r.save()
+	put(t, socketPath(r.c), nil) // not a socket, so it stays and refuses a start
+	s.signal(syscall.SIGHUP)
+	s.logged("keeps refusing", 1)
+	if got := readStop(r.file.Dir); got != csihostapi.StopKilled {
+		t.Error("the directory is usable, and the stop file says:", got)
+	}
 }

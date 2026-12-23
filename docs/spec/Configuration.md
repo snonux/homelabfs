@@ -188,8 +188,9 @@ All fields are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this
-daemon and answers in its place when it is gone ([supervisor](CSI-supervisor.md)).
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
+in its place when it is gone ([supervisor](CSI-supervisor.md)).
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket

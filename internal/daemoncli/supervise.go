@@ -110,15 +110,18 @@ type supervisor struct {
 	volume, records slot
 	ready           time.Duration // for the next start
 
-	start    bool   // run the daemon next; otherwise refuse
-	reason   string // why not
-	stopping bool   // a stop was accepted; decide again once the daemon is gone
+	start     bool   // run the daemon next; otherwise refuse
+	started   bool   // this process has started a daemon before
+	reason    string // why not
+	stopping  bool   // a stop was accepted; decide again once the daemon is gone
+	elsewhere bool   // the last daemon that got ready used other records than rec
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
 type csiDir struct {
 	file      csiFile
 	lock, dir *os.File // dir stays open: the daemon's lock on it must need no disk
+	id        csiDirID // dir's
 }
 
 func (d *csiDir) close() {
@@ -150,7 +153,10 @@ func openCSIDir(c Config) (_ *csiDir, err error) {
 	if err := unix.Flock(int(d.lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("%w uses %s: %w", errSupervised, d.file.Dir, err)
 	}
-	d.dir, err = os.Open(d.file.Dir)
+	if d.dir, err = os.Open(d.file.Dir); err != nil {
+		return nil, err
+	}
+	d.id, err = dirID(d.dir)
 	return d, err
 }
 
@@ -236,6 +242,42 @@ func (o *outbox) flush() {
 	}
 }
 
+// superviseSignals delivers every signal, however many others come while nobody looks:
+// each has a place of its own, and only a repetition may be lost. SIGPIPE loses its
+// default effect, since a lost log reader must not end the last server of a hard mount.
+// It is not delivered: a log line about it would raise the next one.
+func superviseSignals() (<-chan os.Signal, func()) {
+	sigs, done := make(chan os.Signal), make(chan struct{})
+	pipe := make(chan os.Signal, 1) // never read
+	signal.Notify(pipe, syscall.SIGPIPE)
+	all := []chan os.Signal{pipe}
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2} {
+		in := make(chan os.Signal, 1)
+		signal.Notify(in, sig)
+		all = append(all, in)
+		go func() {
+			for {
+				select {
+				case <-in:
+				case <-done:
+					return
+				}
+				select {
+				case sigs <- sig:
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
+	return sigs, func() {
+		for _, in := range all {
+			signal.Stop(in)
+		}
+		close(done)
+	}
+}
+
 // runNFSSupervise runs until a stop is accepted. ctx ends with the first SIGTERM,
 // which may be refused, so only its state before the start counts. Only a main file
 // that does not name the export, or another supervisor, ends it with an error.
@@ -243,10 +285,8 @@ func runNFSSupervise(ctx context.Context, config string, output, stderr io.Write
 	out, log := newOutbox(output), newOutbox(stderr)
 	defer out.flush()
 	defer log.flush()
-	// SIGPIPE too: a lost log reader must not end the last server of a hard mount.
-	sigs := make(chan os.Signal, 16)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
-	defer signal.Stop(sigs)
+	sigs, stopSignals := superviseSignals()
+	defer stopSignals()
 	s := &supervisor{config: config, sigs: sigs, output: out, stderr: stderr, logger: slog.New(slog.NewJSONHandler(log, nil)), ready: superviseReadyTimeout}
 	c, err := within(&s.records, "reading the configuration", func() (Config, error) { return loadExportConfig(ctx, config) }, nil)
 	if err != nil {
@@ -294,7 +334,14 @@ func (s *supervisor) run(ctx context.Context) {
 		}
 		if s.start {
 			s.tell("starting", "", 0)
-			if err := s.prepare(ctx); err != nil {
+			err := s.prepare(ctx)
+			if err == nil && !s.started {
+				// The supervisor before this one may have refused and been killed
+				// without a usable nfs_csi file, so "clean" proves nothing. After an
+				// accepted stop no stage exists that needs it.
+				err = s.markKilled()
+			}
+			if err != nil {
 				s.start, s.reason = false, err.Error()
 			}
 		}
@@ -388,15 +435,20 @@ func (s *supervisor) stages(ctx context.Context) ([]csirecord.Stage, error) {
 	if s.rec == nil {
 		return nil, errors.New("the nfs_csi file or its directory could not be used")
 	}
-	dir := filepath.Join(s.rec.file.Dir, "records")
-	return within(&s.records, "reading the records", func() ([]csirecord.Stage, error) {
-		fs, err := vfs.NewOS(ctx, dir)
-		if err != nil {
-			return nil, err
-		}
-		stages, err := csirecord.ReadStages(ctx, fs)
-		return stages, errors.Join(err, fs.Close())
-	}, nil)
+	if s.elsewhere {
+		return nil, errors.New("a daemon used another records directory, and a stage may be recorded there; repair the configuration and send SIGHUP")
+	}
+	dir := s.rec.file.Dir
+	return within(&s.records, "reading the records", func() ([]csirecord.Stage, error) { return readStages(ctx, dir) }, nil)
+}
+
+func readStages(ctx context.Context, dir string) ([]csirecord.Stage, error) {
+	fs, err := vfs.NewOS(ctx, filepath.Join(dir, "records"))
+	if err != nil {
+		return nil, err
+	}
+	stages, err := csirecord.ReadStages(ctx, fs)
+	return stages, errors.Join(err, fs.Close())
 }
 
 // attach makes up for an nfs_csi file or directory that could not be used at the start.
@@ -420,7 +472,7 @@ func (s *supervisor) attach(ctx context.Context) error {
 		return fmt.Errorf("another daemon uses %s: %w", rec.file.Dir, err)
 	}
 	s.rec = rec
-	return nil
+	return s.markKilled() // it could not when refuse-all began
 }
 
 var errOtherExport = errors.New("the configuration names another export than the one supervised")
@@ -432,8 +484,13 @@ func mainExport(c Config) [6]string {
 
 func csiExport(f csiFile) [4]string { return [4]string{f.Dir, f.ClusterID, f.Worker, f.View} }
 
-// check is everything about the configuration that would refuse a start of the daemon,
-// as far as it can be known while a daemon has the volume. It changes nothing.
+// check reads what would refuse a start of the daemon: the configuration, the keys, the
+// node's identity, the volume's record and the stages. It changes nothing and takes no
+// lock, so it also runs beside a daemon that serves. Still unknown after it: whether the
+// volume's journal can be recovered; whether the records belong to this cluster and
+// worker; whether the disk takes writes; whether the ports, the admin socket and the
+// volume's lock will be free; and whatever changes after the look. The daemon finds
+// those itself, and then the export refuses.
 func (s *supervisor) check(ctx context.Context) (Config, error) {
 	c, err := loadConfig(ctx, s.config)
 	if err != nil {
@@ -455,6 +512,17 @@ func (s *supervisor) check(ctx context.Context) (Config, error) {
 	}
 	if err := h.file.checkFiles(); err != nil {
 		return c, err
+	}
+	if _, err := inspectVolume(c); err != nil {
+		return c, fmt.Errorf("the volume at %s cannot be opened: %w", c.VolumeDir, err)
+	}
+	for _, dir := range []string{h.file.Dir, filepath.Join(h.file.Dir, "records")} {
+		if err := privateDir(dir); err != nil {
+			return c, fmt.Errorf("nfs_csi: %w", err)
+		}
+	}
+	if _, err := readStages(ctx, h.file.Dir); err != nil {
+		return c, fmt.Errorf("the CSI records: %w", err)
 	}
 	n, err := nfsSettingsOf(c)
 	if err != nil {
@@ -596,8 +664,9 @@ func (f *firstLine) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// checkReady accepts only a daemon under nfs_csi on exactly this export: the
-// configuration may have changed after prepare read it.
+// checkReady accepts only a daemon under nfs_csi on exactly this export, with the
+// records whose lock this process knows: the configuration may have changed after
+// prepare read it, and a stage in another directory would be unknown here.
 func (s *supervisor) checkReady(line []byte) error {
 	var r csiReady
 	if err := json.Unmarshal(line, &r); err != nil {
@@ -609,6 +678,9 @@ func (s *supervisor) checkReady(line []byte) error {
 	want, werr := fsapi.ParseUUID(s.c.VolumeID)
 	if err := errors.Join(lerr, cerr, verr, werr); err != nil || listen != s.n.listen || client != s.n.client || volume != want || r.CSIListen == "" || r.RefuseAll {
 		return errors.Join(errors.New("the daemon serves another export than the one supervised"), err)
+	}
+	if s.elsewhere = r.CSIDir != s.rec.id; s.elsewhere {
+		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
 	}
 	return nil
 }
@@ -623,6 +695,7 @@ func (s *supervisor) serve(ctx context.Context) {
 		s.reason = fmt.Sprintf("the daemon was not started: %v", err)
 		return
 	}
+	s.started = true
 	pid := cmd.Process.Pid
 	s.tell("starting", "", pid)
 	done := make(chan error, 1)
