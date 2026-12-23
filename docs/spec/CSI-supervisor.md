@@ -4,7 +4,7 @@
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
 > the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
-> sees, the service files, open points.
+> sees, the alarms, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
 answering" it implements (task `ta5`, `internal/daemoncli/supervise.go`). **Off by
@@ -207,6 +207,35 @@ too. Never run a copy with the original's `control_dir`.
 To end a supervisor whose records are lost or broken there is only SIGKILL, after the
 operator has made sure that no guest has the export mounted.
 
+## Alarms
+
+**Off by default.** With `nfs-supervise --textfile DIR` the supervisor writes its state to
+`DIR/homelabfs-supervisor-<volume>.prom` for node_exporter: at every change and every 15 s.
+DIR follows the rules of the [metrics bridge](Observability-daemon-wiring.md#turning-it-on).
+If it is missing or overlaps a directory of the daemon, the log says so and the export goes on
+as without the flag. If its disk hangs, only the news stops; the process then cannot exit
+until the disk answers.
+
+| Series, each with `volume` and `node` | Value |
+|---|---|
+| `homelabfs_supervisor_state{state}` | 1 for the present state, 0 for each other: those above and `stopped`, after an accepted stop |
+| `homelabfs_supervisor_last_update_timestamp_seconds` | When it was written |
+
+The rules in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml), all `page`, **installed in
+no Prometheus**:
+
+| Rule | When |
+|---|---|
+| `HomelabFSExportRefused` | `refusing` |
+| `HomelabFSExportUnanswered` | `unanswered` |
+| `HomelabFSExportHung` | `hung` |
+| `HomelabFSExportWaiting` | `starting`, `ending` or `waiting`, together for 5 min. A recovery that `nfs_ready_timeout_ms` allows to take longer pages too: nobody answers meanwhile |
+| `HomelabFSSupervisorSilent` | For 2 min: the last news is over 120 s old, or the series of the last 7 days are gone (supervisor killed, exporter or host down). Not after `stopped` |
+
+What no rule can see: a supervisor that never reported, for example because it was never
+started or the flag is missing, and one that has been silent for more than 7 days without a file. A
+state shorter than the scrape interval may be missed; the log has it.
+
 ## The service files
 
 Two examples in `deploy/nfs-supervise/` (task `7c5`), **installed nowhere** and enabled by
@@ -226,8 +255,8 @@ What they do, and any other service file must do:
   supervisor refuses the stop, and the guest gets `NFS3ERR_IO`. systemd: `KillMode=process`,
   not the default; `mixed` still kills the daemon after the timeout. `rc.d`: the PID file
   of the supervisor (`daemon -p`), not its process group or name.
-- **Wait long enough, and never kill.** An accepted stop takes at most 92 s: 10 s for each of up
-  to three looks at a disk, twice 30 s for the daemon's end, 2 s for the log. A refused one
+- **Wait long enough, and never kill.** An accepted stop takes at most 94 s: 10 s for each of up
+  to three looks at a disk, twice 30 s for the daemon's end, 4 s for the log and the textfile. A refused one
   has no end, so after the timeout nothing is killed (`SendSIGKILL=no`).
 - **Never start it again by itself** (`Restart=no`, no `daemon -r`), and not stop it because
   the kernel killed the daemon for memory (`OOMPolicy=continue`).
@@ -253,6 +282,6 @@ first.
   no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
   and pods stay in `Terminating` until an operator acts.
 - **A daemon that hangs is only reported.** Until an operator acts, the guest waits.
-- An alarm, which must exist before any canary uses this.
+- The alarm is a file: before any canary uses this, install the rules and turn `--textfile` on.
 - FreeBSD: compiled and vetted, not run. The `rc.d` script ran under Linux with stand-ins for
   `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.

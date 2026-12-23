@@ -108,6 +108,7 @@ type supervisor struct {
 	output io.Writer
 	stderr io.Writer // the daemon's; this process logs through logger
 	logger *slog.Logger
+	report *reporter // nil without --textfile
 
 	// One look at a time: at the configuration and the volume, and at the records.
 	volume, records slot
@@ -297,7 +298,7 @@ func superviseSignals() (<-chan os.Signal, func()) {
 // runNFSSupervise runs until a stop is accepted. ctx ends with the first SIGTERM,
 // which may be refused, so only its state before the start counts. Only a main file
 // that does not name the export, or another supervisor, ends it with an error.
-func runNFSSupervise(ctx context.Context, config string, output, stderr io.Writer) error {
+func runNFSSupervise(ctx context.Context, config, textfile string, output, stderr io.Writer) error {
 	out, log := newOutbox(output), newOutbox(stderr)
 	defer out.flush()
 	defer log.flush()
@@ -330,7 +331,9 @@ func runNFSSupervise(ctx context.Context, config string, output, stderr io.Write
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	s.report = newReporter(textfile, c, s.rec, s.logger)
 	s.run(context.WithoutCancel(ctx))
+	s.report.stopped()
 	return nil
 }
 
@@ -372,6 +375,7 @@ func (s *supervisor) run(ctx context.Context) {
 }
 
 func (s *supervisor) tell(state, reason string, pid int) {
+	s.report.set(state)
 	_ = json.NewEncoder(s.output).Encode(superviseState{Supervisor: state, Listen: s.n.listen.String(), Client: s.n.client.String(), VolumeID: s.c.VolumeID, PID: pid, Reason: reason})
 }
 

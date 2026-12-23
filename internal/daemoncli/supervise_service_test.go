@@ -22,9 +22,10 @@ const (
 )
 
 // longestStop is what an accepted stop may take: the look at the records, SIGTERM,
-// SIGQUIT and SIGKILL, the second look, the end of the refusing host API, and the log.
+// SIGQUIT and SIGKILL, the second look, the end of the refusing host API, the log and the
+// last word in the textfile.
 func longestStop() time.Duration {
-	return 3*superviseCheck + 2*superviseGrace + 2*time.Second
+	return 3*superviseCheck + 2*superviseGrace + 4*time.Second
 }
 
 // unitKeys reads "Key=value" lines by section.
@@ -240,6 +241,15 @@ func TestSuperviseRCStop(t *testing.T) {
 			t.Error("still there:", pid)
 		}
 	}
+
+	dir := textfileDir(t)
+	x = newRCScript(t, fakeRig(t, false), "homelabfs_supervise_textfile="+dir)
+	x.run("start", true, "Starting")
+	x.serving(1)
+	if got := string(x.read(x.args)); !strings.HasSuffix(got, " --disposable-validation --textfile "+dir+"\n") {
+		t.Errorf("started with %q", got)
+	}
+	x.run("stop", true, "Stopped")
 
 	x = newRCScript(t, fakeRig(t, false), "homelabfs_supervise_config=/nonexistent")
 	x.run("start", false, "/nonexistent")

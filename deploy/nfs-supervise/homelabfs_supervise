@@ -14,6 +14,8 @@
 #   homelabfs_supervise_binary        the homelabfs command
 #   homelabfs_supervise_log           a file on another disk than the volume
 #   homelabfs_supervise_pidfile       the supervisor's PID, not that of daemon(8)
+#   homelabfs_supervise_textfile      node_exporter's textfile directory, for the alarms; empty
+#                                     by default: no metrics
 #   homelabfs_supervise_stop_timeout  how long "stop" waits, in seconds
 #
 # "stop" is refused while a stage is recorded: unstage first. "reload" sends SIGHUP, which
@@ -32,6 +34,7 @@ load_rc_config $name
 : ${homelabfs_supervise_binary:=/usr/local/bin/homelabfs}
 : ${homelabfs_supervise_log:=/var/log/homelabfs-supervise.log}
 : ${homelabfs_supervise_pidfile:=/var/run/homelabfs_supervise.pid}
+: ${homelabfs_supervise_textfile:=}
 : ${homelabfs_supervise_stop_timeout:=120}
 
 command=$homelabfs_supervise_binary
@@ -56,7 +59,8 @@ supervise_start()
 	# must not carry the output (-o, -S): its death would then end the daemon at its next
 	# line. It must not start the supervisor again (-r) either. exec keeps the PID.
 	/usr/sbin/daemon -f -p "$pidfile" /bin/sh -c 'log=$1; shift; exec "$@" >>"$log" 2>&1' "$name" \
-	    "$homelabfs_supervise_log" "$command" nfs-supervise --config "$homelabfs_supervise_config" --disposable-validation || return 1
+	    "$homelabfs_supervise_log" "$command" nfs-supervise --config "$homelabfs_supervise_config" --disposable-validation \
+	    ${homelabfs_supervise_textfile:+--textfile "$homelabfs_supervise_textfile"} || return 1
 	sleep 1
 	if [ -z "$(check_pidfile "$pidfile" "$command")" ]; then
 		warn "$name has ended; see $homelabfs_supervise_log"

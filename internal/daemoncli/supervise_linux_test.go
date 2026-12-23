@@ -29,13 +29,14 @@ import (
 // The supervisor and the daemons of these tests are processes of their own, so
 // that they can be killed. HFS_SUPERVISE_ROLE selects what this binary is.
 const (
-	roleEnv   = "HFS_SUPERVISE_ROLE"  // supervise, daemon or fake
-	childEnv  = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
-	configEnv = "HFS_SUPERVISE_CONFIG"
-	fakeEnv   = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
-	hangEnv   = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
-	shortEnv  = "HFS_SUPERVISE_SHORT"
-	probeEnv  = "HFS_SUPERVISE_PROBE" // the time between two questions to the daemon
+	roleEnv     = "HFS_SUPERVISE_ROLE"  // supervise, daemon or fake
+	childEnv    = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
+	configEnv   = "HFS_SUPERVISE_CONFIG"
+	fakeEnv     = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
+	hangEnv     = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
+	shortEnv    = "HFS_SUPERVISE_SHORT"
+	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
+	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
 )
 
 func TestSuperviseHelper(t *testing.T) {
@@ -72,7 +73,12 @@ func TestSuperviseHelper(t *testing.T) {
 	if role == "fake" {
 		os.Exit(fakeDaemon(config, os.Getenv(fakeEnv)))
 	}
-	if err := Run(ctx, []string{command, "--config", config, "--disposable-validation"}, os.Stdout, os.Stderr); err != nil {
+	args := []string{command, "--config", config, "--disposable-validation"}
+	if dir := os.Getenv(textfileEnv); dir != "" && role == "supervise" {
+		superviseReport = 100 * time.Millisecond
+		args = append(args, "--textfile", dir)
+	}
+	if err := Run(ctx, args, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "homelabfs:", err)
 		os.Exit(1)
 	}

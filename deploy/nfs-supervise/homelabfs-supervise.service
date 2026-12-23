@@ -18,13 +18,14 @@ RefuseManualStop=yes
 
 [Service]
 Type=exec
+# For the alarms add: --textfile and node_exporter's textfile directory.
 ExecStart=/usr/local/bin/homelabfs nfs-supervise --config /etc/homelabfs/supervise.json --disposable-validation
 ExecReload=/bin/kill -HUP $MAINPID
 # Only the supervisor is signalled. The daemon would obey a SIGTERM of its own although
 # the supervisor refuses the stop.
 KillMode=process
 KillSignal=SIGTERM
-# An accepted stop may take 92 s. After the timeout nothing is killed.
+# An accepted stop may take 94 s. After the timeout nothing is killed.
 TimeoutStopSec=120
 SendSIGKILL=no
 # A new supervisor starts the daemon, whatever the last one refused.
