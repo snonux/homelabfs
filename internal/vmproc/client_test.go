@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,10 @@ type network struct {
 	fail                  string // the command that fails
 	calls                 int
 	before                func(call int)
+	names                 []string // the interfaces that the kernel has
 }
+
+func (n *network) interfaces(context.Context) ([]string, error) { return n.names, nil }
 
 func (n *network) run(_ context.Context, path string, args ...string) (string, error) {
 	n.calls++
@@ -68,8 +72,8 @@ func onF3(t *testing.T) (*machine, *network, *Observer, string) {
 	m, o := newMachine()
 	m.end(700)
 	m.run(6387, 70*time.Second, "bhyve: rocky\x00")
-	n := &network{arp: f3ARP, links: f3Links, addresses: f3Addresses}
-	o.client, o.run = testClient, n.run
+	n := &network{arp: f3ARP, links: f3Links, addresses: f3Addresses, names: []string{"re0", "lo0", "vm-public", "pflog0", "vm-hfslab", "wg0", "tap0"}}
+	o.client, o.run, o.interfaces = testClient, n.run, n.interfaces
 	return m, n, o, must(t, o)
 }
 
@@ -212,7 +216,8 @@ func TestWrongVMIsNotTheClient(t *testing.T) {
 	m, n, o, rocky := onF3(t)
 	n.links = strings.Replace(n.links, tapMember, tapMember+strings.Replace(tapMember, "tap0", "tap1", 1), 1) +
 		"tap1: flags=1008943<UP> metric 0 mtu 1500\n\tgroups: tap vm-port\n\tOpened by PID 500\n"
-	other := &Observer{vm: "other", sys: m, client: o.client, run: n.run}
+	n.names = append(n.names, "tap1")
+	other := &Observer{vm: "other", sys: m, client: o.client, run: n.run, interfaces: n.interfaces}
 	if err := other.Client(t.Context(), must(t, other)); !errors.Is(err, ErrNotClient) {
 		t.Error("the other VM:", err)
 	}
@@ -252,6 +257,7 @@ func TestChangeDuringTheLook(t *testing.T) {
 func swapTap(n *network) {
 	n.links = strings.ReplaceAll(n.links, "tap0", "tap3")
 	n.addresses = strings.ReplaceAll(n.addresses, "tap0", "tap3")
+	n.names = append(slices.Clone(n.names[:len(n.names)-1]), "tap3")
 }
 
 // TestNewNeedsIPv4: a client that ARP cannot find is refused before anything starts.

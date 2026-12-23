@@ -104,7 +104,8 @@ type fakeLaunches struct {
 	// foreign are launches of a VM that is not observed now.
 	foreign map[string]bool
 	err     error
-	during  func() // runs once, after Current answered
+	during  func() // runs once, after Current answered following a proof: before the tie
+	proved  bool
 	looked  func() // runs at every Ended
 	// notClient is why there is no proof that the VM is the NFS client; asked are the
 	// launches that a proof was asked for.
@@ -114,12 +115,13 @@ type fakeLaunches struct {
 
 func (f *fakeLaunches) Client(_ context.Context, l string) error {
 	f.asked = append(f.asked, l)
+	f.proved = f.notClient == nil
 	return f.notClient
 }
 
 func (f *fakeLaunches) Current(context.Context) (string, error) {
 	now := f.now
-	if f.during != nil {
+	if f.during != nil && f.proved {
 		defer f.during()
 		f.during = nil
 	}
