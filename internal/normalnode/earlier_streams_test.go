@@ -82,7 +82,7 @@ func ownFrame(t *testing.T, stream record.OriginStream, n uint64) []byte {
 
 func ownFrameOf(t *testing.T, stream record.OriginStream, n uint64, creator record.Launch) []byte {
 	t.Helper()
-	r := record.NormalRecord{Stream: stream, Sequence: n, Operation: id(byte(80 + n)),
+	r := record.NormalRecord{Stream: stream, Sequence: n, Operation: id(byte(1 + (79+n)%255)),
 		Creator: creator, Payload: record.OriginOpen{Segment: id(70), MaximumBytes: 1024}}
 	if n > 1 {
 		r.Payload = record.OriginSeal{Segment: id(70), First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}}

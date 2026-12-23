@@ -99,13 +99,8 @@ func (r *Receiver) Flush(ctx context.Context) error {
 	if err := r.scanOwn(ctx); err != nil {
 		return err
 	}
-	streams := make([]*copyState, 0, len(r.streams))
-	for _, c := range r.streams {
-		streams = append(streams, c)
-	}
-	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
 	now := r.cfg.Now()
-	for _, c := range streams {
+	for _, c := range r.sorted() {
 		// A gated copy writes nothing until its install is published. The
 		// exact-Last guard is belt-and-braces: a RESYNC copy whose base ref is
 		// unknown (the pointer's cut lies above the base) and that has no
@@ -122,6 +117,16 @@ func (r *Receiver) Flush(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// sorted needs r.mu held.
+func (r *Receiver) sorted() []*copyState {
+	streams := make([]*copyState, 0, len(r.streams))
+	for _, c := range r.streams {
+		streams = append(streams, c)
+	}
+	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
+	return streams
 }
 
 func streamKey(s record.OriginStream) []byte {

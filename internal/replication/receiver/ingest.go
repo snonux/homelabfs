@@ -54,6 +54,8 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	switch n := ref.Sequence; {
 	case c.state == StateConflict:
 		return Conflict, nil
+	case n < base(c.src):
+		return 0, fmt.Errorf("%w: frame %d of journal %s", ErrReleased, n, c.stream.Journal)
 	case n <= c.through:
 		_, err := c.src.Append(ctx, frame)
 		if errors.Is(err, segment.ErrCorrupt) {
@@ -90,6 +92,14 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		c.pending = true
 	}
 	return Appended, nil
+}
+
+// base is the first sequence a copy still holds or would take.
+func base(src *segment.OriginSource) uint64 {
+	if as := src.Anchors(); len(as) > 0 {
+		return as[len(as)-1].First
+	}
+	return 1
 }
 
 // conflict preserves the arriving bytes beside the untouched copy and stops

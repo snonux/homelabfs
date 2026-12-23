@@ -217,6 +217,9 @@ func (t *catchUpTransport) read(conn *transport.Conn, from record.UUID) error {
 		switch {
 		case errors.Is(err, receiver.ErrRejected) || errors.Is(err, ErrNotReady):
 			return err
+		case errors.Is(err, receiver.ErrReleased):
+			// The creator starts from its first frame until it knows this
+			// replica's checkpoint. What the copy needs comes after these.
 		case err != nil:
 			t.report("copy of journal "+ref.Stream.Journal.String(), err)
 			dropped[ref.Stream] = true

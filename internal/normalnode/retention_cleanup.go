@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/retention"
 )
@@ -22,25 +23,33 @@ type RetentionCleanup struct {
 
 var errRetentionIntentList = errors.New("normalnode: the retention intent directory cannot be listed; intents are kept")
 
-// cleanup runs on the loop's goroutine before a pass trims: once per
-// lifetime, and again after each pass that called Trim or a failure. Every
-// earlier trim is settled here: src was opened or reopened since, or the loop
-// has stopped.
-func (g *retentionGC) cleanup(ctx context.Context, src *segment.OriginSource) {
-	if g.clean {
+// cleanup runs on the loop's goroutine before a pass trims src, which holds
+// stream: once per stream and lifetime, and again after each pass that called
+// Trim or a failure. Every earlier trim is settled here: its stream was opened
+// or reopened since, or the loop has stopped. A copy that did not reopen leaves
+// the loop running, so from then on no spool file is retired.
+func (g *retentionGC) cleanup(ctx context.Context, stream record.OriginStream, src *segment.OriginSource) {
+	if g.clean[stream] {
 		return
 	}
 	var intents int
 	ierr := errRetentionIntentList
 	if fsys, ok := g.o.Intents.(segment.Backend); ok {
-		intents, ierr = retention.RetireIntents(ctx, fsys, g.o.IntentDir, g.o.Stream, src)
+		intents, ierr = retention.RetireIntents(ctx, fsys, g.o.IntentDir, stream, src)
 	}
-	spooled, serr := retention.RetireSpooled(ctx, g.o.Backend)
+	var spooled int
+	var serr error
+	if !g.unsettled {
+		spooled, serr = retention.RetireSpooled(ctx, g.o.Backend)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	c := &g.obs.Cleanup
 	c.Intents += intents
 	c.Spooled += spooled
 	c.Err = errors.Join(ierr, serr)
-	g.clean = c.Err == nil
+	if g.clean == nil {
+		g.clean = map[record.OriginStream]bool{}
+	}
+	g.clean[stream] = c.Err == nil
 }

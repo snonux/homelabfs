@@ -6,6 +6,7 @@ package normalnode
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,13 +53,13 @@ func EarlierStreams(ctx context.Context, journal segment.Backend, a record.Norma
 			out = append(out, s)
 		}
 	}
-	slices.SortFunc(out, func(x, y record.OriginStream) int {
-		if c := bytes.Compare(x.Volume[:], y.Volume[:]); c != 0 {
-			return c
-		}
-		return bytes.Compare(x.Journal[:], y.Journal[:])
-	})
+	slices.SortFunc(out, compareStreams)
 	return out, nil
+}
+
+// compareStreams orders streams of one history.
+func compareStreams(x, y record.OriginStream) int {
+	return cmp.Or(bytes.Compare(x.Volume[:], y.Volume[:]), bytes.Compare(x.Origin[:], y.Origin[:]), bytes.Compare(x.Journal[:], y.Journal[:]))
 }
 
 // journalNames returns the entry names of dir, none when it does not exist.

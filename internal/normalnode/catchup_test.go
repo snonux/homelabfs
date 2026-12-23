@@ -24,8 +24,9 @@ import (
 type catchUpWorld struct {
 	*socketNet
 	disks [roles]*gcDisk
-	svc   [roles]*CatchUp
+	svc   [roles]*CatchUp // set under mu, which only acceptAt needs
 
+	options  CatchUpOptions
 	accepted [roles]chan *transport.Conn
 
 	mu      sync.Mutex
@@ -36,7 +37,14 @@ var catchUpLimits = segment.OriginLimits{Instance: segment.Limits{Segments: 64, 
 
 func newCatchUpWorld(t *testing.T, seed uint64) *catchUpWorld {
 	t.Helper()
-	c := &catchUpWorld{}
+	return newCatchUpWorldWith(t, seed, CatchUpOptions{Interval: time.Millisecond}, catchUpLimits, func(*catchUpWorld) {})
+}
+
+// newCatchUpWorldWith is newCatchUpWorld with o's intervals and retention.
+// before runs once the authority is known and before any service looks at a disk.
+func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits segment.OriginLimits, before func(*catchUpWorld)) *catchUpWorld {
+	t.Helper()
+	c := &catchUpWorld{options: o}
 	w, mem := newCarrierWorldWith(t, seed, true, func(m int, rc *RoleConfig) {
 		sim, err := vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose})
 		if err != nil {
@@ -44,21 +52,13 @@ func newCatchUpWorld(t *testing.T, seed uint64) *catchUpWorld {
 		}
 		c.disks[m] = &gcDisk{faultDisk: &faultDisk{Simulator: sim}}
 		c.disks[m].inTrim.Store(true) // every mutating step runs the hook
-		rc.Journals = NewSharedJournals(c.disks[m], catchUpLimits)
+		rc.Journals = NewSharedJournals(c.disks[m], limits)
 	})
 	c.socketNet = newSocketNetOver(t, w, mem, true, func(int, *transport.Config) {})
-	for m, n := range w.nodes {
-		svc, err := newCatchUp(n.r, c.carriers[m], CatchUpOptions{Interval: time.Millisecond, Report: c.report(m),
-			Dial: func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) { return c.bulk(ctx, m, peer) }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.svc[m] = svc
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		svc.cancel = cancel
-		svc.run(ctx) // one step, then done: Close waits for it
-		t.Cleanup(func() { _ = svc.Close() })
+	before(c)
+	for m := range w.nodes {
+		c.startService(m)
+		t.Cleanup(func() { _ = c.svc[m].Close() })
 		c.accepted[m] = make(chan *transport.Conn, 16)
 		go c.acceptAt(m)
 	}
@@ -71,6 +71,31 @@ func newCatchUpWorld(t *testing.T, seed uint64) *catchUpWorld {
 		}
 	}
 	return c
+}
+
+// startService builds m's service, whose rounds the test steps.
+func (c *catchUpWorld) startService(m int) {
+	c.w.t.Helper()
+	o := c.options
+	o.Report = c.report(m)
+	o.Dial = func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) { return c.bulk(ctx, m, peer) }
+	svc, err := newCatchUp(c.w.nodes[m].r, c.carriers[m], o)
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.cancel = cancel
+	svc.run(ctx) // one step, then done: Close waits for it
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.svc[m] = svc
+}
+
+func (c *catchUpWorld) service(m int) *CatchUp {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.svc[m]
 }
 
 func (c *catchUpWorld) report(m int) func(string, error) {
@@ -105,7 +130,7 @@ func (c *catchUpWorld) acceptAt(m int) {
 			return
 		}
 		if conn.Info().Class == transport.Bulk {
-			c.svc[m].Serve(conn)
+			c.service(m).Serve(conn)
 			continue
 		}
 		c.accepted[m] <- conn

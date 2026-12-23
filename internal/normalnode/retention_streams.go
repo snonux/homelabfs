@@ -1,0 +1,260 @@
+package normalnode
+
+// Trims of every stream a node holds (task gb5;
+// docs/spec/Checkpoints-W3-daemon-wiring.md): its current own stream, the own
+// streams of its earlier lifetimes, and its copies of other nodes' streams. The
+// catch-up service runs them one after another on one goroutine, each as a pass
+// of retention.go under a lease of its own. No daemon has a lease holder yet,
+// so only tests set CatchUpOptions.Retention.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"slices"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/retention"
+)
+
+// reclaimDirectory holds the reclaim intents, beside the stream trees.
+const reclaimDirectory = "origin-reclaim-v3"
+
+// CatchUpRetention turns the trims on. The fields are those of
+// RetentionOptions.
+type CatchUpRetention struct {
+	Leases         RetentionLeaser
+	WindowFrames   uint64
+	Interval       time.Duration
+	ReleaseTimeout time.Duration
+}
+
+// startTrims adds the trims to the round r, whose delivery loop runs already.
+// The reserve stays on in the own stream until the daemon ends.
+func (c *CatchUp) startTrims(ctx context.Context, r *catchUpRound) error {
+	o := c.o.Retention
+	if err := makeReclaimDirectory(ctx, c.journals.backend); err != nil {
+		return err
+	}
+	if err := r.own.Exclusive(ctx, func() error { return r.own.ReserveRelease(ctx) }); err != nil {
+		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
+	}
+	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
+		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout},
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release}
+	return nil
+}
+
+func makeReclaimDirectory(ctx context.Context, b segment.Backend) error {
+	if err := b.Mkdir(ctx, reclaimDirectory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return b.SyncDir(ctx, ".")
+}
+
+// release reads a release frame from the own stream of an earlier lifetime.
+func (r *catchUpRound) release(ctx context.Context, ref record.NormalRef) ([]byte, error) {
+	for _, j := range r.earlier {
+		if j.Stream() == ref.Stream {
+			return j.Read(ctx, ref)
+		}
+	}
+	return nil, fmt.Errorf("normalnode: no own journal %s is open", ref.Stream.Journal)
+}
+
+// targets are the round's streams, those that will not grow any more first.
+func (r *catchUpRound) targets() []gcTarget {
+	var out []gcTarget
+	for _, j := range r.earlier {
+		out = append(out, gcTarget{stream: j.Stream()})
+	}
+	if r.receiver != nil {
+		for _, s := range r.receiver.Copies() {
+			out = append(out, gcTarget{stream: s, copies: r.receiver})
+		}
+	}
+	return append(out, gcTarget{stream: r.own.Stream()})
+}
+
+// trimAll runs one pass on every stream of the round. The round cannot end
+// meanwhile, but an install cancels the pass in flight and the passes that
+// follow refuse to run.
+func (c *CatchUp) trimAll(ctx context.Context) {
+	c.trimming.Lock()
+	defer c.trimming.Unlock()
+	r := c.current()
+	if r == nil || r.trims == nil {
+		return
+	}
+	if r.unknown != nil {
+		// A release needs all of this node's streams: one that is not open may
+		// hold what forbids it.
+		c.recordTrim(r.own.Stream(), gcPass{err: fmt.Errorf("retention needs every earlier journal: %w", r.unknown)})
+		return
+	}
+	for _, target := range r.targets() {
+		if ctx.Err() != nil || c.trimsStopped() {
+			return
+		}
+		c.recordTrim(target.stream, r.trims.passOn(ctx, target))
+	}
+}
+
+func (c *CatchUp) runTrims(ctx context.Context) {
+	every := c.o.Retention.Interval
+	if every == 0 {
+		every = defaultRetentionInterval
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			c.trimAll(ctx)
+		}
+	}
+}
+
+func (c *CatchUp) recordTrim(s record.OriginStream, p gcPass) {
+	c.trimMu.Lock()
+	defer c.trimMu.Unlock()
+	o := c.trims[s]
+	if o == nil {
+		o = &RetentionObservation{}
+		c.trims[s] = o
+	}
+	o.record(p)
+	if p.stop != nil {
+		c.stopped = p.stop
+	}
+}
+
+// trimsStopped reports that an own stream failed. It stays closed until a
+// restart, so nothing is trimmed before that either.
+func (c *CatchUp) trimsStopped() bool {
+	c.trimMu.Lock()
+	defer c.trimMu.Unlock()
+	return c.stopped != nil
+}
+
+// StreamRetention is the retention state of one stream this node holds.
+type StreamRetention struct {
+	Stream record.OriginStream
+	RetentionObservation
+}
+
+// RetentionObservation returns the state of every stream that a pass looked at
+// in this lifetime, in a stable order. It is empty without a lease holder.
+func (c *CatchUp) RetentionObservation() []StreamRetention {
+	c.trimMu.Lock()
+	defer c.trimMu.Unlock()
+	var out []StreamRetention
+	for s, o := range c.trims {
+		v := *o
+		v.Blocked, v.Undischarged = slices.Clone(o.Blocked), slices.Clone(o.Undischarged)
+		out = append(out, StreamRetention{Stream: s, RetentionObservation: v})
+	}
+	slices.SortFunc(out, func(a, b StreamRetention) int { return compareStreams(a.Stream, b.Stream) })
+	return out
+}
+
+// runCopy is run for a copy of another node's stream. in is the evidence about
+// this node's own streams, whose lag decides on the release frame.
+func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) error {
+	rcv := t.target.copies
+	ev, err := rcv.CopyEvidence(t.stream())
+	if err != nil {
+		return err
+	}
+	t.g.cleanup(ctx, t.stream(), ev.Source)
+	if !t.releasable(ev) {
+		return nil // spares a read of the whole copy
+	}
+	if in, err = t.copyInput(ctx, in, ev.Source); err != nil {
+		return err
+	}
+	pin := retention.Pin{Category: retention.CategoryRecovery, Stream: t.stream(), From: ev.Checkpoint, ID: "own receiver checkpoint"}
+	d, err := t.decide(ctx, in, ev.Source, []retention.Pin{pin}, p)
+	if err != nil || d.through == 0 {
+		return err
+	}
+	return t.g.o.Exclusive(ctx, func() error {
+		t.g.clean = nil
+		err := rcv.TrimCopy(ctx, t.stream(), func(src *segment.OriginSource, copies segment.Backend) (bool, error) {
+			var err error
+			p.trim, err = retention.Trim(ctx, t.config(src, copies, d, in.Replicas))
+			return p.trim.Changed, err
+		})
+		if _, failed := rcv.CopyEvidence(t.stream()); p.trim.Changed && failed != nil {
+			t.g.unsettled = true
+		}
+		p.stop = t.g.ownFailed(nil)
+		return errors.Join(err, p.stop)
+	})
+}
+
+// releasable reports whether any instance lies wholly below the frames that
+// this node's own checkpoint and the closure checkpoint allow to go.
+func (t *gcTrim) releasable(ev receiver.CopyEvidence) bool {
+	if ev.Source.Remnant() {
+		return true
+	}
+	i := slices.IndexFunc(t.m.Sources, func(c record.SourceCut) bool { return c.Stream == t.stream() })
+	if i < 0 {
+		return true // decide names it
+	}
+	return slices.ContainsFunc(append(ev.Source.LowerInstances(), ev.Source.Instances()...), func(in segment.OriginInstance) bool {
+		return in.Sealed && in.Last < ev.Checkpoint && in.Last <= t.m.Sources[i].Through
+	})
+}
+
+// copyInput adds the copy's frames and base and the checkpoints that the other
+// replicas reported for its stream. A replica without one blocks the trim.
+func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.OriginSource) (delivery.Input, error) {
+	if as := src.Anchors(); len(as) > 0 {
+		top := as[len(as)-1]
+		in.Bases = append(in.Bases, delivery.Base{Holder: t.g.self, Stream: t.stream(), First: top.First, LastHash: top.LastHash})
+	}
+	for _, l := range in.Replicas {
+		frame := t.g.checkpoints(l, t.stream())
+		if frame == nil {
+			continue
+		}
+		r, err := record.DecodeNormal(frame)
+		if err != nil {
+			return in, err
+		}
+		f, err := receiver.ValidateCheckpoint(r)
+		if err != nil {
+			return in, err
+		}
+		ref, err := record.NormalReference(frame)
+		if err != nil {
+			return in, err
+		}
+		in.Frames = append(in.Frames, delivery.Frame{Ref: ref, Bytes: int64(len(frame))})
+		in.Checkpoints = append(in.Checkpoints, delivery.Checkpoint{Frame: ref, Frontier: f})
+	}
+	cur, err := src.Cursor(ctx, nil)
+	if err != nil {
+		return in, err
+	}
+	for {
+		b, ref, err := cur.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return in, nil
+		}
+		if err != nil {
+			return in, fmt.Errorf("retention: read the copy: %w", err)
+		}
+		in.Frames = append(in.Frames, delivery.Frame{Ref: ref, Bytes: int64(len(b))})
+	}
+}

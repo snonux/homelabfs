@@ -36,10 +36,12 @@ const defaultCatchUpPass = 10 * time.Second
 // CatchUpOptions configures StartCatchUp. Dial opens a bulk connection to a
 // node. Interval spaces the checkpoints, their PROGRESS and the delivery
 // passes (zero: one second). Report gets what goes wrong and must not block.
+// Retention, nil by default, also trims the streams.
 type CatchUpOptions struct {
-	Dial     BulkDialer
-	Interval time.Duration
-	Report   func(what string, err error)
+	Dial      BulkDialer
+	Interval  time.Duration
+	Report    func(what string, err error)
+	Retention *CatchUpRetention
 }
 
 // CatchUp is the running service. The node closes it.
@@ -59,6 +61,13 @@ type CatchUp struct {
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
 	round *catchUpRound
+
+	// trimming is held by the passes over all streams and by the end of a
+	// round, which so waits for them.
+	trimming sync.Mutex
+	trimMu   sync.Mutex // guards the two below
+	trims    map[record.OriginStream]*RetentionObservation
+	stopped  error // the failure of an own stream that ended the trims
 }
 
 // catchUpRound is what one install runs.
@@ -72,6 +81,7 @@ type catchUpRound struct {
 	unknown  error
 	receiver *receiver.Receiver // nil on a node outside R(v)
 	delivery *asyncDelivery
+	trims    *retentionGC    // nil without a lease holder
 	replicas []record.Launch // as delivery has them
 }
 
@@ -82,6 +92,9 @@ type catchUpRound struct {
 func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if n.repl == nil || n.carrier == nil {
 		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
+	}
+	if o.Retention != nil && n.promises == nil {
+		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
 	}
 	c, err := newCatchUp(n.repl, n.carrier, o)
 	if err != nil {
@@ -105,10 +118,17 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if !ok {
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
+	if t := o.Retention; t != nil && (t.Leases == nil || t.Interval < 0 || t.ReleaseTimeout < 0) {
+		return nil, fmt.Errorf("normalnode: invalid retention configuration")
+	} else if t != nil && t.ReleaseTimeout == 0 {
+		t := *t
+		t.ReleaseTimeout = defaultReleaseTimeout
+		o.Retention = &t
+	}
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{})}
+	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
 	return c, nil
@@ -131,6 +151,11 @@ func (c *CatchUp) Serve(conn *transport.Conn) { c.transport.serve(conn) }
 
 func (c *CatchUp) run(ctx context.Context) {
 	defer close(c.done)
+	if c.o.Retention != nil {
+		var trims sync.WaitGroup
+		trims.Go(func() { c.runTrims(ctx) })
+		defer trims.Wait()
+	}
 	t := time.NewTicker(c.o.Interval)
 	defer t.Stop()
 	for {
@@ -203,7 +228,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
 		r.receiver, err = receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-			Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, Interval: c.o.Interval})
+			Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Interval: c.o.Interval})
 		if err != nil {
 			return err
 		}
@@ -215,6 +240,11 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	if err != nil {
 		return err
 	}
+	if c.o.Retention != nil {
+		if err := c.startTrims(ctx, r); err != nil {
+			c.o.Report("retention", err) // the round runs without it
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.round = r
@@ -223,6 +253,8 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 
 // end stops the round; afterwards nobody uses its receiver.
 func (c *CatchUp) end() error {
+	c.trimming.Lock()
+	defer c.trimming.Unlock()
 	c.mu.Lock()
 	r := c.round
 	c.round = nil

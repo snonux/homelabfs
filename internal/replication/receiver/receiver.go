@@ -22,6 +22,11 @@ const DefaultInterval = time.Second
 // receiver outside R(v), origin or forwarder outside S, or bad bytes.
 var ErrRejected = errors.New("receiver: frame rejected")
 
+// ErrReleased marks a frame below the base of a trimmed copy. The copy held it
+// and let it go, so it can no longer be compared, and nothing changed. A sender
+// that does not know this replica's checkpoint yet sends such frames.
+var ErrReleased = errors.New("receiver: frame below the base of a trimmed copy")
+
 // Action is the receiver's verdict for one arriving frame (D5).
 type Action uint8
 
