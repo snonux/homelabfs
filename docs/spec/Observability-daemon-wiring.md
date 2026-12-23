@@ -115,14 +115,14 @@ gives nothing back. What to do depends on the limit:
 
 - `bytes`, `segments`: raise `nfs_logical_bytes` (at most 128 MiB) and restart;
   both limits grow with it. Keep it: a start refuses a history over its limits.
-- `operations`, `frames`: no key changes them. **Stop what writes and copy the
-  data to a new volume at the 80 % warning, without a restart in between.** The
-  first read of each file uses 2 operations of the same history, and after a
-  restart it does so again. At 80 % a volume of small files could still be copied
-  completely; at 95 % the copy of 2,270 files failed for 120 of them, with a
-  restart before it for 1,144, and after one more restart none could be read
-  (review of `ec5`; the fault is task `xc5`). So read nothing twice either: no
-  `grep`, no backup first. At the page, copy the most important files first.
+  At 128 MiB already, copy to a new volume as below.
+- `operations`, `frames`: no key changes them. **Copy the data to a new volume
+  and retire this one.** The copy always works: a full volume can be read
+  completely, as often as needed and also after restarts
+  ([xc5](Durability/04-reads-of-a-full-history.md)). Plan it before the 80 %
+  warning all the same. While there is room, the first read of each file after a
+  start uses 2 operations of the history that writes need, so a copy, a backup
+  or a `grep` of many small files can itself fill the volume for its writers.
 - `reservations`: files the daemon could not remove. Check that disk, restart.
 
 A fast writer fills a volume between two scrapes, and with few segments the last

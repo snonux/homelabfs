@@ -97,7 +97,8 @@ way 1.
   whole path LOOKUP, READ works.
 - The end of such a lifetime journals no release, and nothing is owed for it.
   The reclaim of a file unlinked meanwhile is owed as always and follows the
-  last release.
+  last release. If such a file gets its pin late, its reclaim must cite one
+  release more, and that is owed from the pin on (`oweCitation`).
 - A remove costs what it did: an unlink and a reclaim. So the
   [256 removes](../../NFS-guest-path.md) of a full NFS volume still hold after
   any number of reads. For this reason the unlink does not journal the missing
@@ -118,6 +119,8 @@ restart of a worn volume.
   unlinked file that is still open, without and with a crash.
 - `TestOnlyReadersGoWithoutPin`, `TestReaderOnAPoolWithoutSpaceIsRefused`,
   `TestPinFollowsWhenThereIsRoom`: the limits of the rule.
+- `TestLatePinOfAnOrphanIsOwed`: the last release reclaims the file with the
+  byte limit exactly at what is used and owed.
 - `TestRemoveOnVolumeFullOfEmptyFiles` (`internal/nfsfront`): LOOKUP and READ
   of every file after two starts, then the guaranteed removes.
 

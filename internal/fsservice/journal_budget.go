@@ -242,6 +242,33 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 	return later, sizes, nil
 }
 
+// oweCitation makes the owed reclaim of an orphan, if id is one, larger by the
+// release of the pin about to be journaled for it: it had none when it lost
+// its name, or that one was released since. It comes before the pin, so the
+// pin is admitted with it; undo is for a pin that was refused. A reclaim that
+// would no longer fit a segment is not made larger: it is never appended.
+func (s *Service) oweCitation(op fsapi.UUID, id fsapi.ObjectID) (undo func(), err error) {
+	before, owed := s.orphans[id]
+	if !owed {
+		return func() {}, nil
+	}
+	// Only the difference counts, so any valid revisions do.
+	reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: 1, ExpectedLedgerRevision: 1, Retention: s.selection.Through}
+	without, err := s.encodedSize(op, reclaim)
+	if err != nil {
+		return nil, err
+	}
+	reclaim.PinsReleased = []record.FrameRef{s.selection.Through}
+	with, err := s.encodedSize(op, reclaim)
+	if err != nil {
+		return nil, err
+	}
+	if size := before + with - without; size+segment.RotationBytes <= s.writer.Usage().SegmentBytes {
+		s.owe(map[fsapi.ObjectID]int64{id: size})
+	}
+	return func() { s.owe(map[fsapi.ObjectID]int64{id: before}) }, nil
+}
+
 // reclaimSize is the frame size of a reclaim. fits is false when no frame can
 // hold it: it cites more releases than an array takes, or is larger than a
 // segment. Such an object stays an orphan, counted in the catalog's totals,

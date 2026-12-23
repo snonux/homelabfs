@@ -196,6 +196,9 @@ func TestOnlyReadersGoWithoutPin(t *testing.T) {
 		for _, a := range []fsapi.AccessMode{fsapi.WriteOnly, fsapi.ReadWrite} {
 			assertCode(t, r.try(fsapi.Command{Operation: fsapi.Open, Object: id, Flags: fsapi.OpenFlags{Access: a}}), fsapi.NoSpace)
 		}
+		// A create that finds the file opens it, here for reading, and takes a
+		// lookup reference too: that one must not go without a pin.
+		assertCode(t, r.try(fsapi.Command{Operation: fsapi.Create, Parent: r.root(), Name: name, Mode: 0o666, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly, Create: true}}), fsapi.NoSpace)
 	}
 	ids := len(r.service.ids)
 	refused("while it is read")
@@ -259,6 +262,39 @@ func TestPinFollowsWhenThereIsRoom(t *testing.T) {
 	}
 	if len(r.service.lifetimes) != 0 || r.service.heldPins() != 0 {
 		t.Fatalf("%d lifetimes, %d pins", len(r.service.lifetimes), r.service.heldPins())
+	}
+}
+
+// A file that lost its name while it was read without a pin gets its pin late:
+// its reclaim then cites one release more, and that is owed too. With the byte
+// limit exactly at what is used and owed the last release still reclaims it.
+func TestLatePinOfAnOrphanIsOwed(t *testing.T) {
+	r, name, first := openWithoutPin(t)
+	id, objects := r.lookup(name), liveObjects(r.fixture)
+	r.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: r.root(), Name: name})
+	before := r.service.orphans[id]
+
+	// Refused: the pin was not journaled, so nothing more is owed.
+	second := r.ok(fsapi.Command{Operation: fsapi.Open, Object: id, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}).Handle
+	if n := r.service.orphans[id]; before == 0 || n != before {
+		t.Fatalf("%d bytes owed after an open without a pin, before %d", n, before)
+	}
+	r.service.config.Storage.Limits.Operations = 1 << 14 // the worker is idle
+	third := r.ok(fsapi.Command{Operation: fsapi.Open, Object: id, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}).Handle
+	owed, err := r.service.owed(id.Allocation, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := r.service.writer.Usage()
+	if r.service.heldPins() != 1 || owed.frames != 2 || owed.bytes > usage.Left {
+		t.Fatalf("fixture: %d pins, %+v owed, %d bytes left in the segment", r.service.heldPins(), owed, usage.Left)
+	}
+	r.service.config.Apply.MaxBytes = usage.Bytes + owed.bytes + startBytes // no tier uses the last rotation
+	for _, h := range []fsapi.OpenHandle{first, second, third} {
+		r.ok(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	}
+	if n := liveObjects(r.fixture); n != objects-1 || len(r.service.orphans) != 0 {
+		t.Fatalf("%d live objects after the last release, want %d; %d reclaims owed", n, objects-1, len(r.service.orphans))
 	}
 }
 

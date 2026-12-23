@@ -281,7 +281,7 @@ groups:
           severity: warn
         annotations:
           summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} has used more than 80% of its {{ $labels.limit }} before writes stop"
-          description: "For bytes and segments, raise nfs_logical_bytes. For operations and frames, copy what you need out now, without a restart: the first read of each file uses history too, so late in the filling a copy fails. At 100% writes and creates are refused. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+          description: "For bytes and segments, raise nfs_logical_bytes. For operations and frames, plan the copy to a new volume now: every file stays readable, also on a full volume and after a restart, but while there is room the first read of each file uses history that writes need. At 100% writes and creates are refused. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
       - alert: HomelabFSHistoryFilling
         expr: homelabfs_history_use / homelabfs_history_growth_limit > 0.95
         for: 0m
@@ -289,7 +289,7 @@ groups:
           severity: page
         annotations:
           summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} refuses writes or is about to: more than 95% of its {{ $labels.limit }} used"
-          description: "Stop what writes. For bytes and segments, raise nfs_logical_bytes. For operations and frames, do not restart, and copy the most important files first: the first read of each file uses history too, so a full copy may already fail. Removes still work but do not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+          description: "Stop what writes. For bytes and segments, raise nfs_logical_bytes. For operations and frames, copy the data to a new volume: every file stays readable, also on a full volume and after a restart. Removes still work but do not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
       - alert: HomelabFSOrphansUnreclaimable
         expr: homelabfs_unreclaimable_orphans > 0
         for: 1h

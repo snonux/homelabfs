@@ -314,10 +314,10 @@ func (s *Service) acquire(ctx context.Context, id fsapi.ObjectID, lookup bool, f
 // A reader for whose pin there is no room goes without it (task xc5,
 // docs/spec/Durability/04-reads-of-a-full-history.md), or a full volume could
 // not be read. The lifetime alone keeps the object while this generation
-// serves, and nothing it names outlives the generation. Only a policy that
-// decides on reclaims makes this safe to rely on, so without one, as under
-// the controlled views, the reader is refused. The next reference tries for
-// the pin again.
+// serves, and nothing it names outlives the generation. Without a reclaim
+// policy it would be as safe, since nothing is ever reclaimed; the reader is
+// refused there only to keep the controlled views, which run without one,
+// exactly as they were. The next reference tries for the pin again.
 func (s *Service) referenced(ctx context.Context, id fsapi.ObjectID, reads bool) (*lifetime, error) {
 	life := s.lifetimes[id]
 	if life != nil && !life.unpinned {
@@ -359,7 +359,13 @@ func (s *Service) pin(ctx context.Context, id fsapi.ObjectID) (fsapi.UUID, error
 		s.unused(op)
 		return fsapi.UUID{}, err
 	}
+	undo, err := s.oweCitation(op, id)
+	if err != nil {
+		s.unused(op, pin)
+		return fsapi.UUID{}, err
+	}
 	if err = s.protect(ctx, op, s.pinOf(pin, id)); err != nil {
+		undo()
 		s.unused(op, pin)
 		return fsapi.UUID{}, err
 	}
