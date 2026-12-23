@@ -234,13 +234,71 @@ for good (review round 4, B2).
   refuses one of another epoch, so it goes on with the new one after a restart.
 - *What the operator sees.* `Reserve.Earlier` is the number of streams beyond one
   per peer; it grows with every restart of a peer. When the limits have no room
-  for them, `NoCheckpoints` and `TooManyJournals` are set and new work stops
-  (`Full`); checkpoints and releases go on. `TooManyJournals` means that one
-  stream per peer would fit.
+  for the streams that are counted, `NoCheckpoints` and `TooManyJournals` are set
+  and new work stops (`Full`). `TooManyJournals` means that one stream per peer
+  would fit. **These two flags are often missing**, see the next paragraph.
 - *Way out:* a higher instance bound (`OriginLimits.Instances`) and a restart, or
   a new epoch and a restart. A trim alone does not help.
-- *How far away it is:* each stream costs 4 frames and 8 KiB. Two instances of the
-  default size (4096 frames) have room for 1019 streams, the spare ones included.
+
+**Too many earlier journals: often not named (review round 5, N9).** One peer
+restarts again and again, each time with a new journal; all nodes are there, four
+rounds follow each restart, and there is no burst. At some number of restarts new
+work at another node stops for good. Measured with three nodes, limits as frames
+per instance x instances:
+
+| Limits | Room for, by the code | Stops after | Named |
+|---|---|---|---|
+| 33x2 (minimum) | 0 | 4 to 15 | no |
+| 17x3 (minimum) | 0 | 2 to 8 | not always |
+| 16x5 | 7 | 8 | yes |
+| 48x5 | 39 | 40 to 45 | not always |
+| 64x4 | 39 | 40, 41 | yes |
+| 128x3 | 55 | 59, 76 | no |
+| 16x16 | 51 | 28, 36 | no |
+| 8x16, 16x32, 32x16 | not measured | 12, 31, 61 | no |
+| 128x8 | not measured | not within 129 | |
+
+Where it is not named, `Full` with `UsedUp` above 0 is all there is to see. That
+is also the sign of unseen journals (below); a high `Earlier` points to this one.
+There are two causes:
+
+1. *At the capacity* (33x2, 17x3, 48x5, 128x3). A new stream that finds no room of
+   its own takes the spare room of its peer. The code does not count such a
+   stream, so `NoCheckpoints` and `Earlier` stay as they were and new work goes
+   on. After four of them the spare room is used up, their pins cannot move and no
+   trim comes. After a restart with the same journal the flags are right.
+2. *Below the capacity* (8x16, 16x16, 16x32, 32x16). Two nodes stay full though no
+   pin lies in their oldest instances. It begins when the covered streams reach
+   about twice the frames of one instance. The likely reason, not proven: each
+   uses up its 4 checkpoints for the other's release, because the released prefix
+   moves on in many small steps. This breaks assumption 3 below.
+
+*Restarts of peers that are possible in one epoch:*
+
+| Limits | Restarts | Basis |
+|---|---|---|
+| minimum for two peers (33x2, 17x3) | **none is safe**: the first is already more than there is room for; new work stopped after 2 to 15 | measured |
+| default (4096 x 1024), by the code | more than 300,000 | calculated |
+| default, if cause 2 grows as measured | about 8,000 of one peer | **estimate**, not measured |
+
+By that estimate a crash loop with a restart every 10 seconds needs about a day.
+
+**A node with too many copies cannot begin a new journal (N10).** The first frame
+of a stream passes the check for peers and limits, but the check for room still
+refuses it; the comment at `closed` in `origin_source_ckroom.go` says otherwise
+and is wrong. So checkpoints do **not** always go on. The daemon begins a new
+journal at every start, so this is its normal restart: `Flush` returns
+`ErrNoRoom`, the stream stays empty, and the node writes no checkpoint. Then the
+other nodes are never trimmed either. With 16x5 and 14 earlier journals a busy
+third node was full after 40 rounds with 0 trims, and none of its own flags said
+why. *Way out:* a higher instance bound and a restart of the node with the empty
+stream; with 12 instances all were free again.
+
+**No warning yet (N12).** Nothing says how many more streams fit before new work
+stops. No metric and no alert reads `Reserve`; only `RetentionObservation` has it.
+Until then watch `Earlier` against the tables above.
+
+**Task hc5 fixes N9, N10 and N12. Retention must not be turned on before it.**
 
 **Writing again.** On a stream with the reserve, `Receiver.Flush` writes a
 checkpoint again, with the same claim, when it lies 2 instances behind the open
@@ -287,7 +345,8 @@ before it, which cannot be. This assumes
    holder's checkpoint, not both;
 5. between two trims of a full node, at most 3 new journals of one peer.
 
-Without the 4th or the 5th it is **false**, see the next two paragraphs.
+Without the 3rd, the 4th or the 5th it is **false**: see N9 above for the 3rd,
+where no flag shows it, and the next two paragraphs for the others.
 `TestFullStreamsBeforeFirstCheckpoint` fills one, two and three streams before
 the first round, and cuts two nodes off from each other, with 2 to 16 instances.
 `TestFullStreamsWithEarlierJournals` does it with 0 to 8 earlier journals of one
@@ -296,25 +355,30 @@ two nodes begin up to 3 new journals while all are full. `TestFullStreamModel`
 and `TestFullStreamModelWithNewJournals` walk three nodes with real receivers,
 pins and trims at random, with absences and restarts (24 and 12 seeds).
 
-**Unseen journals of full nodes: a limit that remains.** Two nodes that do not
-reach each other, restart 4 times or more, each time with a new journal, and are
-full, use up each other's spare room with first checkpoints. None is left for the
-one that discharges, and both stay full.
+**Unseen journals of full nodes: a limit that remains.** Two or three nodes
+restart 4 times or more, each time with a new journal that the others have not
+seen, and then all streams fill before the next round. They use up each other's
+spare room with first checkpoints. None is left for the one that discharges, and
+all of them stay full. One looping node alone does no harm, nor do several without
+that burst. The earlier journals need not be full: one frame in each is enough. So
+a common cause, such as a power fault or a bad update, can do it.
 
-- *How it shows:* `Full` with `Reserve.UsedUp` above 0 on both, and it does not
-  end. For a short time that is normal: `UsedUp` counts the rooms that wait for a
-  trim.
-- *Way out:* restart **one** of them, with the same limits. It then finds all
-  copies, and each has its own room (`TestUnseenJournalsOfFullNodes`).
+- *How it shows:* `Full` with `Reserve.UsedUp` above 0 on each of them, and it does
+  not end. For a short time that is normal: `UsedUp` counts the rooms that wait for
+  a trim.
+- *Way out:* restart, with the same limits, **all looping nodes but one**: one of
+  two (`TestUnseenJournalsOfFullNodes`), **two of three** (review round 5, N11). A
+  restarted node finds all copies, and each has its own room.
 
 **Restarts of full nodes: a limit that remains.** After a restart, only a
 checkpoint of the new launch discharges a release (D6). So each restart writes
 one checkpoint per stream into a full stream, and no trim gives that room back
 while a third node is away. In the model (two peers, one stream each) two full
 nodes survive 26 restarts each; after 28 both stay **full for good**, also when
-everybody is back. More instances do not raise that number. It is not exact: a
-trim before or between shifts it, and earlier journals lower it, since each of
-their streams is asserted again too.
+everybody is back. More instances do not raise that number. **26 is the good case,
+not a safe number:** in the reviewer's model, where the nodes were trimmed once
+before, 14 were fine and 16 were not. Earlier journals lower it further, since each
+of their streams is asserted again too.
 
 - *How it shows:* `Reserve.Spent` with `Full` on both nodes, and `Status`
   reports the checkpoints as Blocked. `Spent` on one node alone ends by itself:
@@ -486,7 +550,12 @@ the names of the copies it found.
    `Machine` when a trim made room. Until then an operation refused after its
    grant stays open, and `Origin.Wait` ends only with its context. Due when
    roles and retention are wired together.
-7. **Denials do not reach the origin** (review round 2, N5). Each denied request
+7. **Required before retention is turned on: task hc5** (review round 5). Streams
+   that only have spare room must count in `closed`, `NoCheckpoints` and `Earlier`;
+   the state below the capacity needs a name or a cure (N9); the first frame of a
+   new journal needs room (N10); and `Reserve` needs the number of streams that
+   still fit, with an alert on it (N12).
+8. **Denials do not reach the origin** (review round 2, N5). Each denied request
    keeps its announced room until the `Origin` is replaced. On an empty stream
    with 64 MiB instances 4 of them fill 2 instances, 9 fill 4 and 37 fill 16;
    then every `Submit` is `ErrFull`. A denial is an everyday answer, so this is
