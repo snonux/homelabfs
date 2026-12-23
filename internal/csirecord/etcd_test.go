@@ -3,7 +3,7 @@
 package csirecord
 
 import (
-	"net"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/testport"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/server/v3/embed"
 )
@@ -80,12 +81,7 @@ func startEtcd(t *testing.T) (admin, publisher *clientv3.Client) {
 
 func unusedURL(t *testing.T) url.URL {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listener.Close() }()
-	return url.URL{Scheme: "http", Host: listener.Addr().String()}
+	return url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", testport.Reserve(t))}
 }
 
 func etcdClaims(t *testing.T, client *clientv3.Client, cluster ID) *EtcdClaims {

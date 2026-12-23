@@ -28,6 +28,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // w1KeyNames are the task 155 configuration keys.
@@ -361,7 +362,7 @@ func TestServeAdminSocket(t *testing.T) {
 		response.Readiness != nil || response.Transitions != nil || response.ReplicationLag != nil {
 		t.Fatalf("status: %+v %v", response, err)
 	}
-	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown",
+	denied := []string{"readiness", "transition", "replication-lag", "formation", "test-fault", "unknown", "placement",
 		admin.OpRecoveryEvidence, admin.OpLossPreview, admin.OpLossApprove, admin.OpAcceptLoss, admin.OpLossStatus, admin.OpLossResume}
 	for _, op := range denied {
 		response, err := admin.Call(t.Context(), socket, admin.Request{Version: 1, Operation: op, Fault: "journal-before-sync", Enabled: op == "test-fault"})
@@ -511,15 +512,7 @@ func (p *etcdPKI) client(t *testing.T) (ca, cert, key string) {
 // closedEndpoint is an https etcd endpoint nothing listens on.
 func closedEndpoint(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return "https://" + addr
+	return "https://127.0.0.1:" + itoa(testport.Reserve(t))
 }
 
 // etcdKeys sets promises and the etcd keys for endpoint and an identity.

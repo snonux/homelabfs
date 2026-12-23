@@ -207,6 +207,9 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	if c.AllOriginTransition {
 		config.Transition = node.AdminTransitions
 	}
+	if c.AllOriginPlacement {
+		config.Placement = node.AdminPlacement
+	}
 	if snapshot != nil {
 		config.Snapshot = snapshot
 	}

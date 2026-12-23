@@ -154,8 +154,9 @@ Rules:
 - The minor is not fixed here: each owner takes the next free minor when its
   codec lands, and kinds landing in one release may share it.
 - Emergency 2.0 keeps its own `HFS2OBJ` numbering and needs no range here.
-  `HFSNCTL` control kinds (1–10 in use, 20–22 assigned by SN14 with 23 kept for
-  `lz3`, 32–33 assigned) and `HFSNOBJ` object kinds
+  `HFSNCTL` control kinds (1–11 in use; 20 `PlacementSummary` and 23
+  `PlacementAck` in use (W6, q15); 21–22 assigned by SN14; 32–33 assigned) and
+  `HFSNOBJ` object kinds
   (1–2 in use) are separate number spaces and are not reserved by this table.
 - The legacy v1 transaction records of `internal/transactions` live in the
   v1.0 envelope; the 8w3 range here is a separate normal3 allocation.

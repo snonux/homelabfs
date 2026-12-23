@@ -2,11 +2,14 @@ package count
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"math"
+	"slices"
 	"sort"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -72,7 +75,6 @@ type Config struct{ IdentityCredit, CellCredit int }
 
 type charge struct {
 	closure record.UUID
-	bucket  uint64
 	volumes []int // member indexes, sorted
 }
 
@@ -81,7 +83,13 @@ type bucket struct {
 	cells      bool // false: credit exhausted, flags only
 	identities uint32
 	volumes    []uint32 // per member index
-	ids        map[Identity]struct{}
+	// ids are the bucket's identities in charge order and running their
+	// digest so far, valid until one arrives out of order (unsorted). A
+	// caller that charges ascending serials therefore never pays for a sort
+	// or a hash of the whole set, however many there are.
+	ids      []Identity
+	running  hash.Hash
+	unsorted bool
 }
 
 type closureState struct {
@@ -104,8 +112,11 @@ type Counter struct {
 	newest   uint64
 	cfg      Config
 	closures map[record.UUID]*closureState
-	ids      map[Identity]charge
-	cells    int
+	// ids is the dedup table by charge bucket: at most DedupHorizon+1 maps,
+	// so a bucket expires in one step.
+	ids     map[uint64]map[Identity]charge
+	tracked int // identities over all of ids
+	cells   int
 }
 
 // BucketOf is floor(UTC Unix seconds / 60), or 0 (invalid) before bucket 1.
@@ -137,7 +148,7 @@ func NewCounter(launch record.Launch, domains []record.UUID, opened record.Time,
 		started++
 	}
 	c := &Counter{launch: launch, domains: map[record.UUID]struct{}{}, domList: append([]record.UUID(nil), domains...),
-		started: started, newest: started, cfg: cfg, closures: map[record.UUID]*closureState{}, ids: map[Identity]charge{}}
+		started: started, newest: started, cfg: cfg, closures: map[record.UUID]*closureState{}, ids: map[uint64]map[Identity]charge{}}
 	for _, d := range domains {
 		c.domains[d] = struct{}{}
 	}
@@ -148,7 +159,7 @@ func NewCounter(launch record.Launch, domains []record.UUID, opened record.Time,
 func (c *Counter) Started() uint64 { return c.started }
 
 // Tracked is the number of identities in the dedup table.
-func (c *Counter) Tracked() int { return len(c.ids) }
+func (c *Counter) Tracked() int { return c.tracked }
 
 // Register declares a closure's installed member volumes (sorted, 1 to 64).
 // Registering the same members again is a no-op.
@@ -192,10 +203,12 @@ func (c *Counter) charge(cs *closureState, a Admission, vols []int) Outcome {
 	if _, own := c.domains[id.Domain]; !own {
 		return Foreign
 	}
-	if _, dup := c.ids[id]; dup {
-		return Duplicate
+	for _, ids := range c.ids {
+		if _, dup := ids[id]; dup {
+			return Duplicate
+		}
 	}
-	if len(c.ids) >= c.cfg.IdentityCredit {
+	if c.tracked >= c.cfg.IdentityCredit {
 		c.flag(cs, a.Bucket, FlagDedupBudget)
 		return Flagged
 	}
@@ -204,8 +217,12 @@ func (c *Counter) charge(cs *closureState, a Admission, vols []int) Outcome {
 		b.flags |= FlagCredit
 		return Flagged
 	}
-	c.ids[id] = charge{closure: a.Closure, bucket: a.Bucket, volumes: vols}
-	b.ids[id] = struct{}{}
+	if c.ids[a.Bucket] == nil {
+		c.ids[a.Bucket] = map[Identity]charge{}
+	}
+	c.ids[a.Bucket][id] = charge{closure: a.Closure, volumes: vols}
+	c.tracked++
+	b.add(id)
 	b.identities = b.bump(b.identities)
 	for _, v := range vols {
 		b.volumes[v] = b.bump(b.volumes[v])
@@ -222,8 +239,8 @@ func (c *Counter) Bind(id Identity, closure record.UUID, bucketID uint64, volume
 	if err != nil {
 		return 0, err
 	}
-	ch, ok := c.ids[id]
-	if !ok || ch.closure != closure || ch.bucket != bucketID {
+	ch, ok := c.ids[bucketID][id]
+	if !ok || ch.closure != closure {
 		c.flag(cs, bucketID, FlagLateBinding)
 		return Flagged, nil
 	}
@@ -232,7 +249,7 @@ func (c *Counter) Bind(id Identity, closure record.UUID, bucketID uint64, volume
 		return Duplicate, nil
 	}
 	ch.volumes = mergeSorted(ch.volumes, added)
-	c.ids[id] = ch
+	c.ids[bucketID][id] = ch
 	if bucketID <= cs.published {
 		c.flag(cs, bucketID, FlagLateBinding)
 		return Flagged, nil
@@ -261,8 +278,9 @@ func (c *Counter) Advance(newest uint64) {
 			}
 		}
 	}
-	for id, ch := range c.ids {
-		if newest-ch.bucket > DedupHorizon {
+	for id, ids := range c.ids {
+		if newest > id+DedupHorizon {
+			c.tracked -= len(ids)
 			delete(c.ids, id)
 		}
 	}
@@ -301,7 +319,7 @@ func (c *Counter) bucket(cs *closureState, id uint64) *bucket {
 	}
 	if !b.cells && b.flags&FlagCredit == 0 && c.cells+len(cs.members) <= c.cfg.CellCredit {
 		c.cells += len(cs.members)
-		b.cells, b.volumes, b.ids = true, make([]uint32, len(cs.members)), map[Identity]struct{}{}
+		b.cells, b.volumes, b.running = true, make([]uint32, len(cs.members)), sha256.New()
 	}
 	return b
 }
@@ -323,28 +341,39 @@ func (b *bucket) bump(v uint32) uint32 {
 	return v + 1
 }
 
+// add appends one charged identity.
+func (b *bucket) add(id Identity) {
+	if n := len(b.ids); n > 0 && compareIdentity(b.ids[n-1], id) > 0 {
+		b.unsorted = true
+	}
+	b.ids = append(b.ids, id)
+	if !b.unsorted {
+		hashIdentity(b.running, id)
+	}
+}
+
 // digest is the SHA-256 of the bucket's identities sorted by (domain, serial).
-func (b *bucket) digest() record.Hash {
-	ids := make([]Identity, 0, len(b.ids))
-	for id := range b.ids {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		if c := bytes.Compare(ids[i].Domain[:], ids[j].Domain[:]); c != 0 {
-			return c < 0
+func (b *bucket) digest() (out record.Hash) {
+	h := b.running
+	if h == nil || b.unsorted {
+		h = sha256.New()
+		for _, id := range slices.SortedFunc(slices.Values(b.ids), compareIdentity) {
+			hashIdentity(h, id)
 		}
-		return ids[i].Serial < ids[j].Serial
-	})
-	h := sha256.New()
-	var n [8]byte
-	for _, id := range ids {
-		h.Write(id.Domain[:])
-		binary.BigEndian.PutUint64(n[:], id.Serial)
-		h.Write(n[:])
 	}
-	var out record.Hash
-	copy(out[:], h.Sum(nil))
+	h.Sum(out[:0])
 	return out
+}
+
+func compareIdentity(x, y Identity) int {
+	return cmp.Or(bytes.Compare(x.Domain[:], y.Domain[:]), cmp.Compare(x.Serial, y.Serial))
+}
+
+func hashIdentity(h hash.Hash, id Identity) {
+	var b [24]byte
+	copy(b[:], id.Domain[:])
+	binary.BigEndian.PutUint64(b[16:], id.Serial)
+	h.Write(b[:])
 }
 
 func sortedUUIDs(u []record.UUID) bool {

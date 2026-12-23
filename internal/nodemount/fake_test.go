@@ -205,6 +205,21 @@ func (k *fakeKernel) adopt(key string) (*child, error) {
 	return a, nil
 }
 
+// mountFlags are the options that the kernel keeps for each mount, not for the
+// superblock.
+func mountFlags(opts []string) []string {
+	flags := []string{"rw"}
+	if slices.Contains(opts, "ro") {
+		flags[0] = "ro"
+	}
+	for _, o := range []string{"nosuid", "nodev"} {
+		if slices.Contains(opts, o) {
+			flags = append(flags, o)
+		}
+	}
+	return flags
+}
+
 func (k *fakeKernel) effect(argv []string) {
 	target := argv[len(argv)-1]
 	if filepath.Base(argv[0]) == "umount" {
@@ -215,9 +230,9 @@ func (k *fakeKernel) effect(argv []string) {
 	e := mountEntry{ID: k.nextID, Device: "0:26", Root: "/", Target: target, FSType: "nfs", Source: argv[len(argv)-2]}
 	if argv[1] == "-t" {
 		opts := strings.Split(argv[4], ",")
-		e.Options = []string{opts[0], "relatime"}
+		e.Options = append(mountFlags(opts), "relatime")
 		// The kernel shows two of the options in another form.
-		seen := strings.NewReplacer("actimeo=1", "acregmin=1,acregmax=1,acdirmin=1,acdirmax=1", "lookupcache=positive", "lookupcache=pos").Replace(argv[4])
+		seen := strings.NewReplacer("nosuid,", "", "nodev,", "", "actimeo=1", "acregmin=1,acregmax=1,acdirmin=1,acdirmax=1", "lookupcache=positive", "lookupcache=pos").Replace(argv[4])
 		e.SBOptions = append(strings.Split(seen, ","), "local_lock=all", "addr=10.9.0.1")
 	} else {
 		// Without a mount there, bind takes the local directory.
@@ -228,8 +243,9 @@ func (k *fakeKernel) effect(argv []string) {
 		}
 		e.Device, e.Root, e.FSType = from.Device, from.Root, from.FSType
 		e.Source, e.SBOptions, e.Options = from.Source, from.SBOptions, from.Options
-		if argv[2] == "bind,ro" {
-			e.Options = []string{"ro", "relatime"}
+		// Other options are a remount, which replaces those of the copied mount.
+		if opts := strings.Split(argv[2], ","); len(opts) > 1 {
+			e.Options = append(mountFlags(opts), "relatime")
 		}
 	}
 	if k.mutate != nil {

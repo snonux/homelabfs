@@ -132,12 +132,12 @@ framing and audit are those below. Its target identities are `node_id`,
 `volume_id` and, since the serve path opens no local volume, this lifetime's
 incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
-`readiness` is admitted only with `all_origin_readiness` and `transition`
-only with `all_origin_transition`; `replication-lag` is not admitted (the
-serve path runs no delivery loop). An existing path at the socket name is
-preserved and refuses the start (the node is closed again). No control is
-admitted: `test-fault`,
-`formation` and every other name are denied and audited
+`readiness` is admitted only with `all_origin_readiness`, `transition` only with
+`all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
+only with `all_origin_placement`; `replication-lag` is not admitted (the serve
+path runs no delivery loop). An existing path at the socket name is preserved and
+refuses the start (the node is closed again). No control is admitted:
+`test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence
 source, and the Recovery-level ones are denied for every peer, the daemon
@@ -150,8 +150,8 @@ Each successfully reconstructed local volume has a separate socket at
 private mode 0700 directory owned by the effective daemon UID; the socket is mode
 0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
 are preserved and refused, including stale sockets after a crash. Inspect a stale
-path and confirm no daemon owns it before an administrator removes it. No stale
-socket recovery or automatic deletion is implemented. Keep the absolute socket
+path and confirm no daemon owns it before an administrator removes it. The daemon never
+deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. Keep the absolute socket
 path within the platform's Unix socket pathname limit (typically 104 bytes on
 FreeBSD and 108 bytes on Linux, including the terminating NUL).
 
@@ -279,8 +279,8 @@ Per-volume observations include:
   it took longer than its target, or its catalog check was skipped
   (it met an index commit on every attempt) in that many passes in a row
   (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
-- `catalog_checks_skipped`: those consecutive skipped catalog checks; a
-  completed check resets it to 0.
+- `catalog_checks_skipped`: those consecutive skips; a completed check clears it.
+- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and

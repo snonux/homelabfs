@@ -421,6 +421,8 @@ class Driver(unittest.TestCase):
 FAKE_SSH = r"""#!PYTHON -S
 import hashlib, json, os, sys, time
 T = os.environ['T']
+sys.path.insert(0, 'LABDIR')
+import nfs7_recorded as R  # the chain's bookkeeping: harness_read and harness_write only (p65)
 cmd = sys.argv[-1]
 host = sys.argv[-2]
 data = sys.stdin.buffer.read() if not sys.stdin.isatty() else b''
@@ -432,24 +434,25 @@ if data:
 with open(T + '/ssh.log', 'a') as f:
     f.write(json.dumps({'host': host, 'cmd': cmd, 'stdin': kind,
                         'sha': hashlib.sha256(data).hexdigest() if data else None,
-                        'state': open(T + '/harness/state').read() if os.path.exists(T + '/harness/state') else None}) + '\n')
+                        'state': R.harness_read(T, 'state')}) + '\n')
 # The whole-chain test (B7): while the hosts are in the state the recordings
-# were made in (harness/start), a recorded answer wins; a tool's apply (other
-# than pin-check's marker) moves the hosts to a new state. harness/ is the
-# harness's bookkeeping, never an answer (nfs7_fakescan.HARNESS_FILES).
+# were made in (start), a recorded answer wins; a tool's apply (other than
+# pin-check's marker) moves the hosts to a new state. The bookkeeping holds
+# labels of R.HARNESS only (p65, nfs7_fakescan), never an answer.
 if os.path.exists(T + '/recorded.json'):
-    state = open(T + '/harness/state').read()
-    if state == open(T + '/harness/start').read():
+    state = R.harness_read(T, 'state')
+    if state == R.harness_read(T, 'start'):
         for a in json.load(open(T + '/recorded.json')):
             if a['host'] == host and a['cmd'] == ' '.join(cmd.split()) \
                     and (a['sha'] == (hashlib.sha256(data).hexdigest() if data else None)):
                 sys.stdout.write(a['out'])
                 sys.exit(a['rc'])
-    step = open(T + '/harness/step').read()
+    step = R.harness_read(T, 'step')
     if ' -- ' in cmd and '--apply' in cmd.split() and cmd.split(' -- ', 1)[1].split()[0] != 'pin-check' \
             and not state.startswith('in %s, ' % step):
         # One state per apply from its first change on: poll order never splits it.
-        open(T + '/harness/state', 'w').write('in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0]))
+        # A state outside R.HARNESS is a KeyError: add it to R.STATE_CHANGES.
+        R.harness_write(T, 'state', R.HARNESS['in %s, from %s %s on' % (step, kind, cmd.split(' -- ', 1)[1].split()[0])])
 args = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
 apply = '--apply' in args
 st = T + '/state/'
@@ -591,17 +594,34 @@ elif cmd.startswith('doas -n zfs list'):
 sys.exit(0)
 """
 
-FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1)
+FAKE_SSH = FAKE_SSH.replace('PYTHON', sys.executable, 1).replace('LABDIR', str(HERE), 1)
+
+# vms.sh's log line and, in the whole chain (B7), its state move: Python, so
+# the bookkeeping goes through R.harness_read and R.harness_write only (p65).
+# In the chain, a stop also checks the assumed stopped snapshot: snap-stopped
+# must be fx.snapshot_after_stop(snap-running), the one named ASSUMED helper,
+# and nothing else; any other content stops vms.sh loudly.
+FAKE_VMS_STATE = r"""#!PYTHON -S
+import json, os, sys
+T = os.environ['T']
+sys.path.insert(0, 'LABDIR')
+import nfs7_recorded as R
+args = sys.argv[1:]
+state = R.harness_read(T, 'state')
+with open(T + '/ssh.log', 'a') as f:
+    f.write(json.dumps({'host': 'local', 'cmd': 'vms.sh ' + ' '.join(args), 'stdin': None, 'state': state}) + '\n')
+if args[:1] == ['--approved-action'] and state is not None:
+    step = R.harness_read(T, 'step')
+    if not state.startswith('in %s, ' % step):
+        R.harness_write(T, 'state', R.HARNESS['in %s, from vms.sh %s on' % (step, args[1])])
+    if args[1] in ('stop-rocky', 'stop-lab'):
+        R.check_stopped_snapshot(T)
+"""
+FAKE_VMS_STATE = FAKE_VMS_STATE.replace('PYTHON', sys.executable, 1).replace('LABDIR', str(HERE), 1)
 
 FAKE_VMS = r"""#!/bin/sh
-state=; [ -e "$T/harness/state" ] && state=$(cat "$T/harness/state")
-printf '{"host": "local", "cmd": "vms.sh %s", "stdin": null, "state": "%s"}\n' "$*" "$state" >> "$T/ssh.log"
-# The whole-chain test (B7): an approved action moves the hosts to a new state.
-case "$*" in --approved-action*)
-	if [ -e "$T/harness/state" ]; then
-		case $state in "in $(cat "$T/harness/step"), "*) ;; *) printf 'in %s, from vms.sh %s on' "$(cat "$T/harness/step")" "$2" > "$T/harness/state" ;; esac
-	fi ;;
-esac
+# The log line and the chain's state move (FAKE_VMS_STATE); it stops loudly on a bad label.
+vms-state "$@" || exit 1
 case "$*" in
 "--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;
 "--approved-action start-rocky") if [ -e "$T/state/nic" ]; then cp "$T/snap-C" "$T/snap"; else cp "$T/snap-running" "$T/snap"; fi ;;
@@ -668,7 +688,7 @@ class Hosts:
         for f in HERE.iterdir():
             if f.name.startswith('nfs7-') or f.name == 'rocky-iormesh-check.sh':
                 shutil.copy(f, self.lab / f.name)
-        for name, body in (('vms.sh', FAKE_VMS), ('../bin/ssh', FAKE_SSH)):
+        for name, body in (('vms.sh', FAKE_VMS), ('../bin/ssh', FAKE_SSH), ('../bin/vms-state', FAKE_VMS_STATE)):
             (self.lab / name).write_text(body)
             (self.lab / name).chmod(0o755)
         for name in ('hbin', 'nft'):
