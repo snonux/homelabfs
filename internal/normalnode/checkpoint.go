@@ -64,6 +64,8 @@ type CheckpointOptions struct {
 	Promise  func(context.Context, record.NormalAuthority) (*record.NormalRef, error)
 	Interval time.Duration
 	Drain    time.Duration
+	// Leaser, if set, gives out this producer's checkpoints as retention leases.
+	Leaser *CheckpointLeaser
 }
 
 // CheckpointStream is one origin stream with A's durable copy of it.
@@ -113,7 +115,7 @@ type checkpointer struct {
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
 	closed   bool
-	captures sync.WaitGroup // the barrier's
+	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }
 
 func (n *Node) startCheckpoints(c ReplicationConfig) error {
@@ -148,6 +150,11 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 	}
 	p := &checkpointer{o: o, r: r, done: make(chan struct{})}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
+	if o.Leaser != nil {
+		if err := o.Leaser.bind(p); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -236,8 +243,8 @@ func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out ba
 	return out, err
 }
 
-// begin registers a capture of the barrier: Close ends its context and waits
-// for end.
+// begin registers a capture of the barrier or a call of the leaser: Close ends
+// its context and waits for end.
 func (p *checkpointer) begin(ctx context.Context) (_ context.Context, end func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -383,6 +390,17 @@ type checkpointEvidence struct {
 // It runs before K is read, so an archive never passes the view's end; what is
 // sealed meanwhile is the next checkpoint's.
 func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, generation uint64, hold string) (*checkpointEvidence, error) {
+	e, err := p.gather(ctx, a, generation)
+	if err != nil {
+		return nil, err
+	}
+	e.hold = hold
+	return e, e.archiveAll(ctx)
+}
+
+// gather opens the store and checks the inventory. The caller holds the
+// authority lease, under which the result stays true.
+func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, generation uint64) (*checkpointEvidence, error) {
 	if err := p.r.SnapshotCurrent(generation); err != nil {
 		return nil, err // a promise closes an authority that stays installed
 	}
@@ -390,7 +408,7 @@ func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, ge
 	if err != nil {
 		return nil, err
 	}
-	e := &checkpointEvidence{p: p, a: a, generation: generation, hold: hold, captured: func() {}}
+	e := &checkpointEvidence{p: p, a: a, generation: generation, captured: func() {}}
 	if e.store, err = p.open(ctx, a); err != nil {
 		return nil, err
 	}
@@ -410,10 +428,7 @@ func (p *checkpointer) prepare(ctx context.Context, a record.NormalAuthority, ge
 	if e.others, err = p.o.Streams(ctx, a); err != nil {
 		return nil, err
 	}
-	if err := e.complete(); err != nil {
-		return nil, err
-	}
-	return e, e.archiveAll(ctx)
+	return e, e.complete()
 }
 
 func (e *checkpointEvidence) streams() []CheckpointStream {
@@ -457,13 +472,17 @@ func (e *checkpointEvidence) archiveAll(ctx context.Context) error {
 }
 
 // useful reports whether a checkpoint at k would add anything: the first one,
-// a sealed instance the current one does not archive, or many new slots.
+// a sealed instance the current one does not archive, many new slots, or a
+// stream the current one does not list, without which no trim accepts it.
 func (e *checkpointEvidence) useful(k record.SelectedRef) bool {
 	if e.current == nil {
 		return true
 	}
 	m := e.current.Manifest
-	return k.Slot.Serial-m.Cut.Slot.Serial >= checkpointSlots ||
+	unlisted := func(s CheckpointStream) bool {
+		return !slices.ContainsFunc(m.Sources, func(c record.SourceCut) bool { return c.Stream == s.Stream })
+	}
+	return slices.ContainsFunc(e.streams(), unlisted) || k.Slot.Serial-m.Cut.Slot.Serial >= checkpointSlots ||
 		slices.ContainsFunc(e.archive, func(a record.ArchiveRef) bool { return !slices.Contains(m.Archive, a) })
 }
 
