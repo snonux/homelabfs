@@ -8,8 +8,8 @@
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
 `internal/csidriver` (Linux only, task `va5`) is a library that only the command
 [`homelabfs-csi`](CSI-deployment.md#state-of-the-command) links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
-kubelet or a real NFS server, only to stand-ins; `TestDriverWalks` runs it over the
-daemon's real backend, in one process.
+kubelet, only to stand-ins; `TestDriverWalks` runs it over the daemon's real backend, in one
+process, and [`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665) over the real daemon and a Linux NFS mount (`xa5`).
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
