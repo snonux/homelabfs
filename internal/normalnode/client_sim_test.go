@@ -27,13 +27,18 @@ type clientWorld struct {
 
 func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWorld {
 	t.Helper()
+	return newClientWorldWith(t, seed, ClientOptions{ReadTimeout: timeout})
+}
+
+func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clientWorld {
+	t.Helper()
 	c := &clientWorld{}
 	var nodes [roles]*Node
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
-		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &ClientOptions{ReadTimeout: timeout}})
+		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,6 +353,7 @@ func TestPrepareClientRefuses(t *testing.T) {
 		"another observer": func(c *ReplicationConfig) { c.Carrier.Observe = (&memNet{}).observe },
 		"snapshot gate":    func(c *ReplicationConfig) { c.SnapshotGate = true },
 		"negative timeout": func(c *ReplicationConfig) { c.Client.ReadTimeout = -1 },
+		"negative wait":    func(c *ReplicationConfig) { c.Client.HolderWait = -1 },
 	} {
 		c := good()
 		edit(&c)

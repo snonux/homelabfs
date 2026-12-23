@@ -338,6 +338,9 @@ func (n *Node) close() error {
 	n.closed = true // Attach adds nothing from here on
 	services := n.services
 	n.mu.Unlock()
+	if n.client != nil && n.endpoint != nil {
+		n.client.drain() // needs the sessions, which the endpoint closes
+	}
 	var err error
 	if n.endpoint != nil {
 		err = n.endpoint.Close()

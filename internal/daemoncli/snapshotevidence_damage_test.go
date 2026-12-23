@@ -1,11 +1,10 @@
 package daemoncli
 
 // More faults of the barrier with the real checkpoint producer, from the review of
-// 9b5 (round 2): torn and lost last writes, foreign evidence, and origins that
-// stay gated after the transport's timeout.
+// 9b5 (round 2): torn and lost last writes, foreign evidence, and origins after
+// the transport's timeout.
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -17,61 +16,42 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
-	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
-// evidenceWithTimeout is newEvidenceCluster with a transport timeout.
-func evidenceWithTimeout(t *testing.T, timeout time.Duration) *evidenceCluster {
-	t.Helper()
-	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, data: make([]byte, 5000),
-		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}, copies: map[record.OriginStream]*segment.OriginSource{}}
-	e.published, e.patience = true, 3*time.Second
-	if _, err := rand.Read(e.data); err != nil {
-		t.Fatal(err)
-	}
-	e.edit = func(o *serveOptions) { o.assemble, o.timeout = e.assemble, timeout }
-	e.begin(nil)
-	e.awaitAdmission(0)
-	return e
-}
-
-// No traffic for the transport's timeout: the sessions come back and every node
-// is READY, but no origin takes a write until the next install ("Not done" 16 of
-// Checkpoints-W3-producer.md). Whoever solves 16 turns this test around.
-func TestIdleOriginStaysGated(t *testing.T) {
-	e := evidenceWithTimeout(t, 1500*time.Millisecond)
+// No traffic for several times the transport's timeout: the sessions come back
+// and every origin goes on without an install (1d5), also A's own, whose memory
+// recipient is B. A write on A then fails for another reason: its REQUEST is for
+// the node itself, which no carrier delivers.
+func TestIdleOriginGoesOn(t *testing.T) {
+	e := newEvidenceCluster(t, 0, shortIdle)
+	e.fresh()
 	if err := errors.Join(e.link(0, 1, "b1", "x"), e.link(0, 2, "c1", "x")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(4 * time.Second)
-	e.await("READY again", e.allReady)
+	for range 2 {
+		e.fresh()
+	}
 	for m, name := range []string{"A", "B", "C"} {
-		err := e.link(0, m, "late-"+name, "x")
-		if err == nil || !strings.Contains(err.Error(), "gated") {
+		if err := e.serves[m].node.Replication().OriginGate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := e.link(0, m, "late-"+name, "x"); m > 0 && err != nil || m == 0 && (err == nil || !strings.Contains(err.Error(), "a local delivery is not carried")) {
 			t.Errorf("a write from %s: %v", name, err)
 		}
-	}
-	for _, s := range e.serves {
-		if err := s.node.Replication().Install(e.auth); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.awaitAdmission(0)
-	if err := errors.Join(e.link(0, 1, "b2", "x"), e.link(0, 2, "c2", "x")); err != nil {
-		t.Fatalf("after an install: %v", err)
 	}
 }
 
 // A barrier that is HELD for longer than the transport's timeout completes, and
-// leaves the origins of B and C gated ("Not done" 16).
-func TestOriginGatedAfterALongHold(t *testing.T) {
-	e := evidenceWithTimeout(t, 1500*time.Millisecond)
+// the origins of B and C go on (1d5).
+func TestOriginGoesOnAfterALongHold(t *testing.T) {
+	e := newEvidenceCluster(t, 0, shortIdle)
+	e.fresh()
 	e.write()
 	s := e.set(0x51)
 	e.hold(s.id, e.auth)
-	time.Sleep(4 * time.Second)
+	for range 2 {
+		e.fresh()
+	}
 	for _, x := range e.allow.Entries {
 		if err := s.ack(x); err != nil {
 			t.Fatal(err)
@@ -80,9 +60,10 @@ func TestOriginGatedAfterALongHold(t *testing.T) {
 	if st := e.awaitPhase(s.id, "RELEASED"); *st.Outcome != "CAPTURED" {
 		t.Fatalf("%+v", st)
 	}
+	e.fresh()
 	e.awaitAdmission(0)
 	for m, name := range []string{"B", "C"} {
-		if err := e.link(0, m+1, "late-"+name, "x"); err == nil || !strings.Contains(err.Error(), "gated") {
+		if err := e.link(0, m+1, "late-"+name, "x"); err != nil {
 			t.Errorf("a write from %s after the barrier: %v", name, err)
 		}
 	}

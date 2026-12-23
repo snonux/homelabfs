@@ -57,6 +57,7 @@ type world struct {
 	source    *memorySource
 	peer      *recordingPeer
 	o         *Origin
+	previous  *record.SelectedRef // the slot that complete finished last
 }
 
 func newWorld(t testing.TB) *world {
@@ -105,6 +106,9 @@ func (w *world) grant(op byte, serial uint64, edit func(*record.NormalGrant)) ([
 		Baseline: sha256.Sum256([]byte("verified baseline")), Origin: w.origin, OriginLaunch: w.launch, Recipient: w.authority.Sequencer,
 		Operation: uid(op), Document: grantDocument(op), Credentials: record.Credentials{UID: 1000, GID: 1000, Groups: []uint32{1000}},
 		Mutation: writeMutation(), Result: record.GrantResult{AcceptedBytes: 3}, NoEffectResult: record.GrantResult{Code: 1}}
+	if serial > 1 {
+		g.Predecessor = w.previous
+	}
 	if edit != nil {
 		edit(&g)
 	}
@@ -135,7 +139,11 @@ func (w *world) accept(op byte, serial uint64, grant record.NormalRef, phase uin
 }
 
 func (w *world) selection(op byte, serial uint64, grant, choice, acceptance record.NormalRef, outcome uint8) ([]byte, record.NormalRef) {
-	return w.aFrame(uid(op), record.SlotSelection{Grant: grant, Slot: w.slot(serial), Outcome: outcome, Choice: choice, Acceptance: acceptance, Volumes: []record.UUID{w.origin.Volume}})
+	s := record.SlotSelection{Grant: grant, Slot: w.slot(serial), Outcome: outcome, Choice: choice, Acceptance: acceptance, Volumes: []record.UUID{w.origin.Volume}}
+	if serial > 1 {
+		s.Predecessor = w.previous
+	}
+	return w.aFrame(uid(op), s)
 }
 
 func (w *world) published(grant, result record.NormalRef, selected record.SelectedRef) record.NormalControl {
@@ -208,11 +216,15 @@ type recordingPeer struct {
 	mu       sync.Mutex
 	sent     []sent
 	barriers []barrierCall
+	fail     error // of every send, which is then not recorded
 }
 
 func (p *recordingPeer) Data(_ context.Context, to record.Launch, frame []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
 	p.sent = append(p.sent, sent{to: to, frame: append([]byte(nil), frame...)})
 	return nil
 }
@@ -220,6 +232,9 @@ func (p *recordingPeer) Data(_ context.Context, to record.Launch, frame []byte) 
 func (p *recordingPeer) Control(_ context.Context, to record.Launch, c record.NormalControl) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.fail != nil {
+		return p.fail
+	}
 	p.sent = append(p.sent, sent{to: to, control: &c})
 	return nil
 }
