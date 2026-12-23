@@ -65,6 +65,7 @@ type historyLoad struct {
 	h    fsapi.OpenHandle
 	want []byte
 	i    int
+	peak history
 }
 
 const loadBytes = 16
@@ -72,11 +73,30 @@ const loadBytes = 16
 func (l *historyLoad) run(c fsapi.Command) fsapi.Result {
 	l.f.t.Helper()
 	r := l.f.try(c)
+	st := l.f.service.Trim()
 	if r.Code != fsapi.OK {
-		u := l.f.service.writer.Usage()
-		l.f.t.Fatalf("%s: command %d, operation %d: %v; journal %+v; trim %+v", l.name, l.i, c.Operation, r.Code, u, l.f.service.Trim())
+		l.f.t.Fatalf("%s: command %d, operation %d: %v; journal %+v; %d trims, %d failed %q", l.name, l.i, c.Operation, r.Code, l.f.service.writer.Usage(), st.Trims, st.Failures, st.Last)
 	}
+	l.bounded()
 	return r
+}
+
+// bounded requires what checkTrimLimits assumes: at most paceHeld steps of
+// each limit are held. It reads the worker's state between two commands.
+func (l *historyLoad) bounded() {
+	l.f.t.Helper()
+	s := l.f.service
+	held, err := s.heldHistory(l.f.t.Context())
+	if err != nil {
+		l.f.t.Fatal(err)
+	}
+	most := func(limit, command int64) int64 { return paceHeld * (paceStep(limit, paceShare) + command) }
+	m := s.pace.limits
+	bound := history{most(m.frames, paceFrames), most(m.bytes, int64(s.config.Limits.IOBytes)+paceBytes), most(m.effects, 1), most(m.segments, 1)}
+	if held.anyOf(bound, func(used, most int64) bool { return used > most }) {
+		l.f.t.Fatalf("%s: command %d: held %+v, bound %+v of %+v", l.name, l.i, held, bound, m)
+	}
+	l.peak = history{max(l.peak.frames, held.frames), max(l.peak.bytes, held.bytes), max(l.peak.effects, held.effects), max(l.peak.segments, held.segments)}
 }
 
 func (l *historyLoad) open() {
@@ -150,7 +170,7 @@ func (l *historyLoad) trimmed() {
 	if st.Trims == 0 || st.Failures != 0 {
 		l.f.t.Fatalf("%s: %+v", l.name, st)
 	}
-	l.f.t.Logf("%s: %d commands, %d trims, journal %+v", l.name, l.i, st.Trims, l.f.service.writer.Usage())
+	l.f.t.Logf("%s: %d commands, %d trims, at most %+v held of %+v", l.name, l.i, st.Trims, l.peak, l.f.service.pace.limits)
 }
 
 // TestSmallWritesNeverFillHistory is the table of q65's review: one-byte

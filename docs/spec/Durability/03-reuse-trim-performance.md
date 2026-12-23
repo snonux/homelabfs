@@ -7,8 +7,8 @@
 > block, and the performance consequence. **Sections:** Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18), with the
 > operator rule on `IntervalBytes` after a crash; Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with Operation IDs under
-> Trim (task q65) and Redo of a torn block
+> (storage step S6, task k55 part 2, 2026-12-18), with The pace of
+> the history (task ub5), Operation IDs under Trim (task q65) and Redo of a torn block
 > (storage step S6b: J0, durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, a blocked stop, downgrade, bounded reopen,
 > when Trim may go on); Performance consequence and validation. This summary is not
@@ -123,25 +123,48 @@ key). With it off nothing below applies. With it on
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
-- **Open: small writes can reach a limit before the first trim** (found by
-  q65, measured by its review; to be fixed before Trim goes on anywhere).
-  The floor rises only after several checkpoints, and a checkpoint is cut
-  per `Storage.IntervalBytes` (default 16 MiB) or every 60 s, so fast small
-  writes make too few of them. Growing commands then get `NO_SPACE` with no
-  trim at all, whichever limit comes first: the frame limit
-  (`Apply.MaxFrames`, default 4,096) or the operation limit (7/8 of 16,384
-  receipts). One-byte writes to one file, as fast as they go:
 
-  | Sizes | `NO_SPACE` at write | Trims |
-  | --- | --- | --- |
-  | all defaults | 1,788 | 0 |
-  | default frame limit, 64 KiB segments | 1,763 | 0 |
-  | defaults, frame limit 131,072 | 14,334 | 0 |
-  | the 64 MiB NFS volume budget's sizes | 14,334 | 0 |
-  | the same with a 4 MiB interval | none in 17,000 | 10 |
+### The pace of the history (task ub5, 2026-12-23)
 
-  So neither a smaller segment nor the NFS budget's 131,072 frames is
-  enough; the interval must fit the limits.
+- **The problem** (found by q65, measured by its review). A floor needs a
+  SEAL and three checkpoints after it. Segments rotate by bytes and
+  checkpoints are cut by catalog bytes, keys or 60 s, but the history limits
+  count frames, journal bytes, receipts and segments. One-byte writes, as
+  fast as they go, got `NO_SPACE` with no trim at write 1,788 (all
+  defaults), 1,763 (64 KiB segments) and 14,334 (frame limit 131,072, or the
+  64 MiB NFS budget); 64 KiB writes with all defaults at write 883.
+- **Why not other default sizes.** No fixed pair of sizes fits every load:
+  4,096 frames of small writes are about 2 MiB of journal, 64 MiB of large
+  writes about 2 MiB of catalog. So the limits set the pace, and the sizes
+  and all defaults stay as they are.
+- **The rule.** With Trim on the service takes a *step* before a journal
+  command once the history grew, since the last step, by 1/16 of any limit
+  (frames, journal bytes, receipts, segments) or by 1/4 of the redo bound
+  (R5). A step waits for the pending commit and its trim, closes the
+  segment, and has the store cut at the next applied operation. While more
+  than half of a limit is held a step is due at 1/256. At a start everything
+  retained counts as grown, so runs shorter than a step still take steps.
+- **Bound.** Write S(k) for the SEAL of step k and C(k) for the cut right
+  after it. C(k) covers S(k); C(k+1) names it `next_floor`; C(k+2) makes it
+  the floor and its trim unlinks up to it; the receipts below it go at
+  C(k+3). Each step waits for the one before, so at most four steps are
+  held, and five are assumed. A step is at most one command longer than its
+  share. A start with Trim on whose limits cannot hold five steps below the
+  growing commands' share (7/8) is refused; the error names the limit.
+- **What it does not cover.** A failed trim or commit, a floor holder that
+  blocks (none exists today), and the limits that do not count history
+  (space, objects, reservations) still end in their own errors. A volume
+  filled with Trim off and then opened with Trim on may need a few removes
+  before it grows again (`TestTrimAfterFullWithoutTrim`).
+- **Cost.** One extra segment and one checkpoint per step: with the
+  defaults one per about 128 small writes.
+- **With Trim off** nothing is counted, waited for or cut
+  (`TestPaceOffWithoutTrim`).
+- Tests: `TestSmallWritesNeverFillHistory` (each limit as the first one),
+  `TestMixedHistoryOverRestarts`, `TestShortRunsNeverFillHistory`,
+  `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
+  `TestKilledRunsNeverFillHistory`, `TestTrimRefusesLimitsWithoutRoom`. The
+  loads check the bound after every command.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
 
@@ -175,8 +198,8 @@ key). With it off nothing below applies. With it on
   restart at the new floor would drop. It never lacks one a restart keeps.
 - Tests: `TestTrimmedRunPastIDBudget`, `TestLiveIDSetEqualsRestart`,
   `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. They keep the
-  default limits but set a 1 KiB interval and 4 KiB segments, so they do not
-  show that a run with the default sizes works (see above). With Trim off
+  default limits but set a 1 KiB interval and 4 KiB segments; runs with the
+  default sizes are the tests of the section above. With Trim off
   every issued ID is kept, except one of a command refused before its first
   append (task 2c5).
 
