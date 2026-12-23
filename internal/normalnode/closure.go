@@ -37,6 +37,8 @@ type closure struct {
 	recipient      *memory.Recipient
 	carrier        Carrier
 	early          earlyDurable
+	clients        bool // the client path: REQUESTs reach the Machine
+	ended          endedSessions
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -74,7 +76,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if err != nil {
 		return nil, err
 	}
-	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier()}
+	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
@@ -193,6 +195,7 @@ func (m memoryStream) Next(history record.OriginStream, creator record.Launch) (
 func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, error) {
 	var e sequencer.Event
 	for range 64 {
+		c.withdrawEnded() // a session may end while this step runs
 		var err error
 		e, err = c.machine.Step(ctx)
 		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
@@ -203,13 +206,6 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 		}
 	}
 	return e, nil
-}
-
-// withdraw takes back what a closed session left in the Machine's queue. It
-// does not dispatch: every session may be closing (an install), and a grant
-// would then go to a node that is gone as well.
-func (c *closure) withdraw(session fsapi.UUID) error {
-	return c.serial.Sequence(context.Background(), func(context.Context) error { return c.machine.Withdraw(session) })
 }
 
 // buildOrigin builds this node's origin on its first READY session with M.

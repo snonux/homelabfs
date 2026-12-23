@@ -2,7 +2,6 @@ package normalnode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -59,7 +58,7 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 		return err
 	})
 	if _, gone := r.sessionHeader(q.Session); gone != nil {
-		err = errors.Join(err, cl.withdraw(q.Session))
+		cl.withdraw(q.Session)
 	}
 	return e, err
 }

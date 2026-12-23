@@ -332,6 +332,7 @@ func (r *Replication) dropAllLocked() []fsapi.UUID {
 	ids := make([]fsapi.UUID, 0, len(r.sessions))
 	for id := range r.sessions {
 		r.auth.Drop(id)
+		r.noteEndedLocked(id)
 		ids = append(ids, id)
 	}
 	clear(r.sessions)

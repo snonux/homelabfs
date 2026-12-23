@@ -220,8 +220,9 @@ func (s *roleState) carrier() Carrier {
 
 // sessionClosed revokes the origin bound to a closed session, drops the
 // DURABLE assertions that wait on it and withdraws its queued requests
-// (Replication-protocol, cancellation). The withdrawal comes last: it waits for
-// the stream lock, and so perhaps for a Send of A's to another node.
+// (Replication-protocol, cancellation). The withdrawal comes last: with the
+// client path it waits for the stream lock, and so perhaps for a Send of A's to
+// another node.
 func (s *roleState) sessionClosed(id fsapi.UUID) {
 	s.mu.Lock()
 	o, c := s.origin, s.closure
@@ -233,7 +234,7 @@ func (s *roleState) sessionClosed(id fsapi.UUID) {
 		o.origin.Revoke(fmt.Errorf("session with the memory recipient closed"))
 	}
 	if c != nil {
-		_ = c.withdraw(id) // an error is a lease that was released before
+		c.withdraw(id)
 	}
 }
 

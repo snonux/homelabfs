@@ -174,6 +174,68 @@ func TestClientLostGrantDoesNotEndAnotherStep(t *testing.T) {
 	}
 }
 
+// C's session closes while A is inside B's step, which dispatches C's request
+// next (review finding R1). The closing waits for that step's lock, so the step
+// itself must know: C gets no slot.
+func TestClientSessionClosedInsideAnotherStep(t *testing.T) {
+	c := newClientWorld(t, 825, time.Second)
+	first, resume := c.pausedWrite(roleB)
+	queued := c.queue(roleC, "queued")
+	a := c.nodes[roleA].r
+	closed := make(chan struct{})
+	var once atomic.Bool
+	c.net.sending = func(_ context.Context, f transport.Frame) {
+		m, err := record.DecodeControl(f.Body)
+		if err != nil || f.Source != c.nodes[roleA].launch.Node {
+			return
+		}
+		if _, ok := m.Payload.(record.Published); !ok || once.Swap(true) {
+			return
+		}
+		go func() { a.CloseSession(c.ac); close(closed) }()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, err := c.net.carriers[roleA].link(c.nodes[roleC].launch); err != nil {
+				return // the link is gone; the step goes on
+			}
+		}
+		t.Error("the link to C stays")
+	}
+	resume()
+	c.goesOn(first)
+	<-closed
+	c.nodes[roleC].r.CloseSession(c.ac)
+	if code := c.code(queued); code != fsapi.IO {
+		t.Fatalf("C's call: %v", code)
+	}
+}
+
+// Without the client path no request waits at A, and closing a session does not
+// wait for A's stream lock.
+func TestCloseSessionWithoutTheClientPathTakesNoStreamLock(t *testing.T) {
+	w, n := newCarrierWorld(t, 826, true)
+	w.install()
+	n.open(roleA, roleB)
+	ac := n.open(roleA, roleC)
+	a := w.nodes[roleA].r
+	cl, err := a.roles.closureFor(a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cl.serial.Sequence(t.Context(), func(context.Context) error {
+		closed := make(chan struct{})
+		go func() { a.CloseSession(ac); close(closed) }()
+		select {
+		case <-closed:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("closing a session waits for the stream lock")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A request can pass admission just before its session closes and reach the
 // queue just after the withdrawal. It is taken back then.
 func TestRequestQueuedAfterItsSessionClosed(t *testing.T) {

@@ -141,7 +141,7 @@ from an empty baseline (RC21). Until slice 6 this path is for disposable data on
   claim of the view. With 64 it was full at mutation 22, after the grant.
 - `normalnode/empty_baseline.go`, `daemoncli/replserve.go`: with the key every node
   derives the same root and permission view. Without it both are random.
-- `normalnode/roles.go`, `closure.go`: a closed session withdraws its queued requests,
+- `normalnode/ended_sessions.go`: a closed session withdraws its queued requests,
   and a grant or denial that cannot be sent ends its own session, not another's step.
 
 ## Without takeover (task ad5)
@@ -161,7 +161,7 @@ CREATE, WRITE and reads by object ID), and of 2a the withdrawal and A without B.
 
 | # | Content | Proof |
 |---|---|---|
-| 2a | The origin returns after a reconnect (1d5) **and** resumes what is in doubt: A and O send their last messages again | idle runs; session loss at every step |
+| 2a | The origin returns after a reconnect (1d5) **and** resumes what is in doubt: A and O send their last messages again. That also covers a session that ends inside the one `Step` that grants its request, which still takes the slot. Beside it: a transient planning or staging error of one node's request still ends another's step (R2); a request behind a withdrawn one that waited for journal room goes on only with A's next message (R3) | idle runs; session loss at every step |
 | 2b | The other mutations, READDIR with kind and revision; room given back after a denial | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER and CANCEL on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
