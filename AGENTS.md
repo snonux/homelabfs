@@ -64,6 +64,19 @@ core are worked on side by side; 9p, the custom kernel and zq3 are frozen; new
 wiring stays off by default; measure progress by the furthest NFS gate passed
 and by the parts that run in the real daemon.
 
+Tests: run what the change needs, not everything every time (Paul, 2026-12-23;
+details in `docs/Test-automation.md`, "Which tests run when"). It overrides
+older test instructions in tasks and prompts:
+- While writing: only the changed packages; `-race` only on new or changed tests.
+- Review: the reviewer's own attacks; do not repeat the author's runs.
+- Before a merge, once, for several finished changes together: `-race` on the
+  changed packages and their direct importers, plain tests of all other importers.
+- Storage-critical changes (disk format, sync, journal, recovery, trimming,
+  ownership, fencing) keep the full race run of all importers before the merge.
+- Everything once a night on `main`, and once on the exact commit before a lab
+  window. Heavy runs do not belong on the laptop.
+- No test is deleted or weakened to save time.
+
 Documentation is read by progressive disclosure (Paul, 2026-12-17, tasks
 r55/s55):
 - Start from `README.md` and `docs/Index.md` and load only the parts a task
