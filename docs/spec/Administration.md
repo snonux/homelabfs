@@ -43,9 +43,9 @@ replica that went away after reaching CURRENT, with nothing new owed to it,
 keeps reading CURRENT and is not listed as disconnected. A failing hook
 answers "replication lag unavailable", and an observation that would exceed
 the 16 KiB frame bound (roughly 35-40 entries) is refused rather than
-truncated. It uses
-the admin1.0 framing; status replies are unchanged. No daemon command sets the
-hook yet.
+truncated; with `all_origin_retention`, which sets the hook, it is cut and gains
+[`omitted` and `retention`](Checkpoints-W3-daemon-wiring.md#observation). It uses
+the admin1.0 framing; status replies are unchanged.
 
 ## Readiness (R22)
 
@@ -134,8 +134,8 @@ incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
-only with `all_origin_placement`; `replication-lag` is not admitted (the serve
-path runs no delivery loop). An existing path at the socket name is preserved and
+only with `all_origin_placement`; `replication-lag` only with
+`all_origin_retention`. An existing path at the socket name is preserved and
 refuses the start (the node is closed again). No control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with

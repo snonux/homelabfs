@@ -1,0 +1,388 @@
+# Power-cut test of the storage core on ZFS (o55)
+
+> **Summary (not normative; the text below decides).** What: the plan of S7 of
+> the [storage core](../design/Storage-core.md): `hfs-test0` loses its power
+> while it writes, checkpoints, rotates, trims and starts, and every
+> acknowledged write must be there afterwards. When: for the review of this
+> fill, then for the run. Sections: 1 what it can and cannot show; 2 rules and
+> defaults; 3 cases; 4 PASS, FAIL and INCONCLUSIVE, fixed before any run; 5 the
+> run; 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
+
+Status: **prepared, not run**. The scripts were tested against fakes only.
+The Reuse and Trim switches stay off, whatever a run says, until its evidence
+has been reviewed.
+
+## 1. What it can and cannot show
+
+| Question | Answered by |
+|---|---|
+| Does an acknowledged write survive the loss of the guest's memory? | cut rounds |
+| Is the order of bbolt file, payload and journal on ZFS good enough to start again? | cut rounds, held at each point |
+| How often does a cut inside one `write()` leave half a frame? (task 9c5) | tear streams, a count without a verdict |
+| Does bhyve turn a guest's flush into a sync of the image? | `flush`, by counting system calls on f3 |
+| Does a volume open again after its journal ran out of space inside a frame? (gc5, N4) | `full` |
+| How long does the sync of all segments at start (J0) take? | `j0` |
+| What does the record size cost? (D9) | `bench` |
+
+**A cut here is a hard power-off of the VM, not of f3.** What bhyve has written
+is in f3's memory and survives. So a cut round cannot tell a flush that bhyve
+honours from one it ignores; that is why `flush` counts instead. Nothing here
+shows what f3's own SSD does when f3 loses power.
+
+Not covered, and still open for `o55` or a later run: the time of the index
+check on a volume of canary size with a mounted client (D11, 8.6c), the page
+cost per key and freeing under snapshots (5.3).
+
+## 2. Rules and defaults
+
+- Only `hfs-test0` is ever powered off hard, by `power-cut-host.sh cut`, and
+  only if the process is its exact bhyve: PID, start time, title, executable.
+  The name of the VM is fixed in the script and is no argument.
+- Never beside Rocky. Rocky is stopped with `vm stop` only and never forced;
+  every way out ends in `finish`, which starts it again.
+- In the guest everything lives in the run's own dataset `hfsdata0/pc-RUN`,
+  which must be new. `hfsdata0/data`, `journal` and `control` are not touched.
+  No script destroys a dataset or a volume.
+- f2's received sink is never contacted; iormesh is only looked at.
+- Nothing is installed on f3: its script runs from standard input. No key is
+  made or copied.
+- The lock, `finish`, exit codes, Rocky's stop and start, and the question
+  which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
+  sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
+  shared, so the two drivers exclude each other.
+- **Replication from f3 to f2 goes on during the run.** It sends what the test
+  writes, up to about 30 GiB, and both sides keep it for up to 14 days. **Look at
+  f2's free space by hand before the run**; no script here asks f2. The transfers
+  also disturb the times of `j0` and `bench`. Section 6 says what a transfer at
+  the end does.
+
+Defaults chosen, for the reviewer:
+
+| Choice | Value | Why |
+|---|---|---|
+| Rounds in one window | 12 | each of the 4 checkpoint and start points comes up 2 to 3 times (`index opened` only in rounds 5 and 9), each frame size 48 times. 16 rounds would give it a third chance, but not surely fit the quota and the 90 min: a second run does that |
+| Last new case | 90 min after Rocky's stop | bounds Rocky's downtime; a second run can add rounds |
+| Waits of one round | 4 min until the jobs are ready, then 1 min for the held ones, 2 min for the cut | the recorder ends by itself |
+| One step in the guest | 15 min | |
+| Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
+| Free space on f3 | at least 35 GiB in `facts`; before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
+| Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
+| Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
+| Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; a FAIL of `full` would end the window before the measurements |
+| A question to f3 without an answer | asked again for 5 min | one lost ssh call is no answer, and no reason to end a window |
+| Trim | only with `--trim` | opt-in, as asked; it brings the pace and pointer jobs along, and a build without ub5 is refused before Rocky stops |
+| Undo | only with `--undo` | opt-in; needs gc5, which is on main. An older build cannot be told beforehand: the case is then INCONCLUSIVE and says why |
+| First FAIL | no further case, go to `finish` | nothing writes over the evidence |
+
+**The guest's own system disk has UFS and is cut too.** The driver syncs after
+the setup and writes nothing there later, but the guest might not boot after a
+cut. That is a STOP; its disks stay as they are, and f3 has the snapshots of
+[the replication](../Lab-replication.md).
+
+## 3. Cases
+
+### 3.1 A cut round
+
+One round runs these jobs at once, each with its own files:
+
+| Job | Case | What it does until the cut |
+|---|---|---|
+| `plain`, `reuse` | write | writes on, without and with Reuse |
+| `commit` | checkpoint | stops at `flushed`, `pages`, `meta` or `reread` of a commit, by round |
+| `rotate` | rotation | stops before the rename, before or after the creation of a segment, by round |
+| `left` | start | writes on; this round does not open it after its cut |
+| `start` | start | starts the `left` volume of the round before and stops at `index opened`, `redo write`, `redo committed` or `serving`, by round |
+| `trim` | trim | with `--trim`: stops at one of five points of the trim |
+| `pace` | pace | with `--trim`: stops in a pace step (ub5): in the closing of the segment (before its rename, after the next one's creation), at the step's cut, or in the trim after it, by round. The segments are 8 MiB, so nothing but a step closes one |
+| `pointer` | pointer | with `--trim`: writes 450 commands without Trim, stops cleanly, starts with Trim, and stops when the workspace is ready but `workspaces/REUSE` does not name it yet (dc5). Every second round has a kept index. Unlinked files stay as orphans, so that this start has something to commit |
+| `undo` | undo | with `--undo`: its journal dataset (48 MiB quota) runs full inside a write; stops before the undo of that write, after its truncate or after its sync, by round (gc5). After the restart the quota is raised before the volume is opened |
+| `tear4k`, `tear66k`, `tear1m` | tear | four streams each: append a frame, fsync, acknowledge |
+| `control` | control | the same without fsync: a real cut must hurt it |
+
+1. The guest makes the volumes and syncs.
+2. The writer sends every acknowledgement over ssh to the recorder on the
+   workstation. The recorder writes and syncs its log, and only then answers;
+   one sync may cover several lines that have arrived. **A write counts as
+   acknowledged once it is in that log.** A volume may be at most 8 operations
+   ahead of it.
+3. When every job has its least number of acknowledgements, the points are
+   armed. When the held jobs stand there, the streams start to write, and 0.2 s
+   later the recorder asks for the cut.
+4. f3 powers the guest off. The guest starts again.
+5. A snapshot of the volumes is taken before anything opens them. Then each
+   volume is started and compared, by an independent model, with the state after
+   *k* operations, for a *k* from the acknowledged number to 8 more. It then
+   takes 20 further commands, stops, and starts again.
+6. The evidence so far is judged. A loss ends the window.
+
+**The last round's `left` volume** has no next round. The case `left` opens and
+compares it after the last cut, without a further cut. If the window ends early
+and the guest still runs, that is done as well, except after a loss.
+
+If half a frame refuses the start, a copy is cut at the last whole frame and
+checked the same way: nothing acknowledged may be missing. Such a start is
+counted for 9c5 and is no FAIL here.
+
+The pointer's own write (temporary file, fsync, rename) has no point inside, and
+a power-off from f3 cannot hit it on purpose. The point before it is the one that
+leaves the volume without a name for its new workspace.
+
+### 3.2 The other cases
+
+- **`flush`:** 200 appends with fsync and 200 without, each traced for 20 s with
+  `ktrace` on hfs-test0's bhyve. Counted are `fsync` and `fdatasync` on the
+  descriptor of `disk1.img`. The trace is always switched off again.
+- **`full`** (gc5, N4): five volumes, each with a journal dataset of 48 MiB
+  quota, three with record size 128K and two with 16K. Payload and index have
+  another dataset, so that the journal is what runs full. The volume is filled
+  until a write fails, stopped, the quota is raised to 256 MiB, and it is
+  started and compared as in 3.1. **It needs a build with gc5** (on main):
+  without it a half frame refuses the start and the case is a FAIL, which names
+  gc5.
+- **`j0`:** the sync of a whole journal of 1 GiB in 64 and in 1024 segments:
+  all clean, the last 4 KiB dirty (after a kill), everything dirty (the bound
+  that the disk sets), and one read of the same files to compare with.
+- **`bench`:** record sizes 4K, 16K and 128K, twice each and in the opposite
+  order: 400 random rewrites of 64 KiB, and 4000 small creates, writes, renames
+  and unlinks. Reported are latency (p50, p99, max) and the KiB that `iostat`
+  counts for the guest's disks between two pool syncs.
+
+`j0` and `bench` have no verdict. They are numbers for the design.
+
+## 4. PASS, FAIL and INCONCLUSIVE
+
+The rules are code (`internal/powercut/judge.go`, `flush.go`, `full.go`) with
+tests against made-up evidence. They are not changed after a run has begun.
+
+**A round counts** only if the log exists and holds no error, all jobs were
+ready, the writer fell silent because of the cut, bhyve's PID and start changed,
+and **the control lost a frame**. Otherwise the round proves nothing, except that
+a loss in it is still a FAIL.
+
+| Case | Samples for a PASS | At least |
+|---|---|---|
+| write | 16 | |
+| checkpoint | 8 | 1 at each of 4 points |
+| rotation | 6 | 1 at each of 3 points |
+| start | 6 | 1 at each of 4 points |
+| tear | 96 streams | 24 of each frame size |
+| trim (`--trim`) | 8 | 1 at each of 5 points |
+| pace (`--trim`) | 8 | 1 at each of 4 points |
+| pointer (`--trim`) | 8 | |
+| undo (`--undo`) | 6 | 1 at each of 3 points |
+
+One job of an opt-in group in the evidence asks for the counts of its whole
+group.
+
+**Every volume and every stream that was cut is opened and judged, or the run is
+INCONCLUSIVE at best and names it.** For a `left` volume that means the `start`
+job of a later round of the same run, or the case `left`
+(`TestEveryCutVolumeIsJudged`).
+
+- **FAIL:** a volume does not open, or its state is not one of the allowed ones,
+  or a synced stream has fewer whole frames than were acknowledged. One is
+  enough, in any round. **A `start` or `pointer` job that is refused under the
+  recorder counts as well**, also if a later start opens the volume, and also if
+  its own round never came to its cut or the cut hit nothing.
+- **A round that ended before its cut** is no sample and is named with its error.
+  If a start was under way then, nobody knows how it went: INCONCLUSIVE.
+- **A start that rebuilds has to say why**, under the recorder and after the cut.
+  One reason is harmless: `redo source sequence N: … payload block checksum
+  mismatch: block B`, a block that was written again after the last checkpoint. (A
+  start with no frame to redo passes `redo write` without a rebuild; that is
+  harmless too.) Every other reason, or none, is a `FINDING`: nothing is lost, but
+  the case and the whole are INCONCLUSIVE, and the last verdict names it.
+- **A round that is not in the evidence:** if a round starts a volume whose own round
+  is missing or has an empty folder, or a round has no `acks.json`: INCONCLUSIVE.
+- **Runs of different builds** are INCONCLUSIVE together: `judge` compares the sum
+  of the FreeBSD binary in each `plan.sha256sums`. A folder without that sum is
+  INCONCLUSIVE too, and a run given twice is an error.
+- **Half a frame** at the journal's end is no FAIL, wherever a start meets it: it
+  is counted for 9c5 (3.1).
+- **INCONCLUSIVE:** no FAIL, but fewer than 8 rounds count, or samples are
+  missing, or a result is missing after a cut, or fewer than a quarter of the
+  kept stores were really reused. (A start rebuilds if a block was rewritten
+  after the last checkpoint. That is allowed, but it does not test Reuse, and a
+  `start` job that rebuilds never stands at its point. If a point is missing for
+  that, a second run adds rounds.)
+- **PASS:** everything else.
+- `flush`: PASS with at least 200 syncs for 200 appends and at most 20 in the
+  control; FAIL below 20 syncs; INCONCLUSIVE between, or with a noisy control.
+- `full`: PASS with at least 4 attempts that ran full and opened with every
+  acknowledged command, one of them with a write that failed inside a frame;
+  FAIL if one does not open or lost something.
+
+**Not tested, whatever the verdict says:**
+
+- **A power cut during a rebuild.** A start that rebuilds passes none of the four
+  points, so no round cuts it in its start. The verdict on `start` says how many
+  that were: `N of M starts rebuilt and were not cut in their start`.
+- **Damage to a block that was written again after the last checkpoint.** It gives the
+  same reason as the harmless rebuild, and the start cannot tell them apart. The
+  state after the rebuild is compared all the same.
+- **A cut in the start of a volume that was trimmed before.** The `left` volume of
+  a round has no Trim, also with `--trim`; the `trim` volume is opened after its
+  cut, but not cut again.
+
+The verdict `runs` names each run that was read, its rounds and its build.
+**`judge` cannot know of a folder that it was not given.** So every run that began
+goes into the call, also one that ended early.
+
+The driver's own result is another thing: `RESULT PASS window` says that every
+case ran and Rocky is back. What the evidence says is in `verdict.txt`. After
+`--short` or `--only-cuts` the line goes on with that option and what it left out.
+
+## 5. The run
+
+Build at the reviewed commit, outside the repository:
+
+```sh
+go build -o /tmp/hfs-powercut ./cmd/hfs-powercut
+GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/hfs-powercut.freebsd ./cmd/hfs-powercut
+RUN=power-cut-YYYYMMDD-r1
+W=tools/lab/power-cut-window.sh
+$W plan   --run "$RUN" --bin /tmp/hfs-powercut --guest-bin /tmp/hfs-powercut.freebsd
+$W facts  --run "$RUN"          # read-only
+$W window --run "$RUN"          # RESULT DRY RUN, exit 3: nothing was done
+$W window --run "$RUN" --apply  # Rocky stops, the cases run, Rocky starts
+$W judge  docs/lab/results/YYYYMMDD-power-cut-r1
+```
+
+**One build for all runs.** The plain run, the `--trim` run and the `--undo` run use
+the same two files (each run keeps them in `~/hfs-RUN`). If the build has to change
+in between, the plain run is repeated with the new one.
+
+- `facts` must be free of `BAD`. **Read `facts/power-cut.txt`:** the options of
+  the guest's disk (`disk1_opts`) and the `sync` property of the image's
+  dataset decide what a flush is worth. `sync=disabled` or `nocache`-like
+  options must be named in the result.
+- `--only-cuts` leaves out all but the cut rounds and `left`, `--short` keeps
+  `flush` as well (the two together are refused), `--first N` and `--last N` choose the rounds. A new run needs a
+  new run number; `judge` takes several evidence folders and judges their rounds
+  together. The first round of a run has no `start` job.
+- `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
+  a run of its own, after a PASS without them. Give `judge` the same options, and
+  all evidence folders: the longer rounds of `--trim` rebuild more often, so that
+  a point of `start` may be missing there (2 of 4 rehearsals).
+- Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL,
+  4 INCONCLUSIVE, 2 error.
+
+**Afterwards.** The guest keeps `hfsdata0/pc-RUN` with all volumes and their
+snapshots. After the review it is removed by hand, in a later window, by its
+full name and only after `zfs list -r` of it has been read.
+
+## 6. If something stops
+
+- **Is Rocky down?** `$W owed` and every refusal of this driver print
+  `OWES FINISH RUN` for each run, of this driver or the fence driver, whose window
+  began and whose `finish` has not passed, with the command where the folder is
+  there. No other run starts before that. What each line means and what to do is
+  the table in 5.1 of the [fence run-sheet](Fence-exercise-sheet.md); it holds for
+  this driver too, with `power-cut` in the names.
+- **The evidence folder is gone or its `state` is empty:** the run still owes; the
+  lock file `~/.hfs-fence.lock` names it. Bring the folder back (branch switch,
+  `git stash pop`), then `finish`.
+- **A debt that `finish` cannot end**, with Rocky up and healthy:
+  `$W finish --run RUN --close-by-hand 'REASON' --apply`. The reason becomes
+  public.
+- **Replication is busy at the end.** Rocky is never started beside a transfer.
+  `finish` waits about 10 minutes for it and then stops: `STOP: replication
+  busy`, **with Rocky down**. That is likely after `j0`,
+  which writes about 12 GiB. Look at `zrepl status` on f3; when the transfer is
+  done, repeat `finish --apply`.
+- An interrupted driver (Ctrl-C, TERM, HUP) goes to `finish` by itself. After a
+  crash of the workstation nothing does: see above.
+- If the guest does not stop gracefully in `finish`, Rocky stays down, as in the
+  [fence run-sheet](Fence-exercise-sheet.md) section 5. It is not cut then: a
+  cut belongs to a round only.
+- A round that never came to its cut is a STOP; nothing was cut. Its recorder still
+  writes `acks.json`, and a refused start in it is a FAIL.
+- If the answer to the cut is lost, the guest decides: if it is gone within 60 s
+  the round goes on as a cut, else it is a STOP.
+- The window also ends, with the evidence kept, if the guest does not boot, a
+  dataset is not mounted after the restart, or the evidence cannot be judged.
+
+## 7. Evidence
+
+`docs/lab/results/YYYYMMDD-power-cut-rN/`: `plan.sha256sums`, `commit`,
+`facts/`, `driver.log`, `state`, `journal`, `verdict.txt`, and for each case:
+
+- `cut-NN/`: `round.json` (plan), `acks.log` and `acks.json` (what the recorder
+  logged), `cut.json` (which process, when, both boots), `verify.json`, and in
+  the last round `left.json`;
+- `flush/`: both traces, reduced to the syncs, and `flush.json`;
+- `full/attempt-K.json`; `j0/64.json`, `j0/1024.json`; `bench/bench.txt`.
+
+All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
+
+The folder becomes public. The driver writes `~` for the home directory and names
+neither the local user nor the workstation, but an error of another program may.
+Before the commit, in the folder: `grep -rnF -e "$HOME/" -e "$(uname -n)" .` must
+print nothing.
+
+## 8. Rehearsal without the lab
+
+"Here" is this branch with main, which has gc5 but not ub5. "With ub5" was a
+throwaway merge, made before review round 2; it is to be repeated (section 9).
+
+| What | How | Result |
+|---|---|---|
+| Kill (`go test ./internal/powercut`) | the writer in its own process, SIGKILL as the cut, 4 rounds | nothing acknowledged is missing, here and with ub5; pace and pointer held in every round there. A start that rebuilds for the harmless reason does not stop at its point (section 4); any other reason fails the test, and one start at least has to be held |
+| Kill in the undo (`HFS_POWERCUT_LOOP=1`, `TestKillInUndo`) | a small tmpfs runs full, 6 rounds, 2 at each point | here: held 6 of 6, nothing missing; half a frame in the 2 rounds killed before the undo. Before gc5 the point was never reached: INCONCLUSIVE |
+| Power (`HFS_POWERCUT_LOOP=1`, `TestLoopCut`) | ext4 on a loop device on tmpfs, device cut off by a forced shutdown, 12 rounds in 2 chains, `--trim` jobs included | here pace and pointer cannot be held. The other cases, 3 runs: 1 run PASS in all (`start` 9 samples, 1 of 10 starts rebuilt); 1 INCONCLUSIVE for `start` (5 samples of 6, 4 of 10 starts rebuilt); 1 FAIL, in which a volume was "in use" because the rehearsal itself started a program at that moment (it no longer does), and with the FINDING of section 9. 1 to 4 volumes with zeros in each (below). With ub5, before the rule on reasons: 4 runs, trim, pace and pointer PASS in each; 1 run PASS in all, 2 INCONCLUSIVE for `start` (a point without a round that counts), 1 for `tear` (before the streams waited for the held jobs) |
+| Full journal (`TestFillTmpfs`) | tmpfs runs full | here it opens with all 348 commands. Before gc5 half a frame stayed, which is the FAIL of `full` |
+| Driver (`test_power_cut.py`) | the real scripts and binary, fake f3, guest and Rocky | whole run, short run, last volume, early end, a start refused without a cut or under one that hits nothing, lost calls, busy replication, gone folder, closed debt. Passes as root with dash and as a normal user with bash as `/bin/sh` (Fedora) |
+
+The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
+stream, so it says nothing about 9c5.
+
+**Its PASS excuses a fault of ours, not one of ext4.** After a cut, ext4 may leave
+zeros behind the last synced byte of a file. A volume with nothing lost then does
+not start. In each run that happened to a few of the volumes. The rehearsal alone
+counts it as half a frame, and only if a copy without the zeros has everything
+acknowledged. In the lab it is a FAIL, and the verdict names the zeros; the 9c5
+design does not expect such ends on ZFS. **Whoever puts a volume on ext4 will meet
+it: the repair is part of task 9c5.**
+
+## 9. Open before the run
+
+**Before the window on f3, in this order:**
+
+1. The reviews are closed: round 3 passed, and its T1 (a start refused under a cut
+   that hits nothing), T2 (the reason of a rebuild) and T3 (a missing first round) are
+   fixed, with tests that failed before.
+2. ub5 is merged as well (gc5 is), and then **one build** is made for the plain, the
+   `--trim` and the `--undo` run. Until ub5 is there `--trim` is refused, and a plain
+   run made before it has to be done twice.
+3. The fence window of 7b5 is done and closed: `$W owed` says `none of the N runs`.
+4. All four rehearsals of section 8 are run again with that build, and their results
+   are written down there, not only the PASS.
+5. **A first short window:** `$W window --run RUN --short --last 2 --apply`, which is
+   `flush`, two cuts and `left`. It answers what only f3 can: whether `ktrace` works
+   on bhyve, the name of the sync call, the time of one round, and whether the 1 MiB
+   streams still write at the cut. Look in the verdict for `full before the cut`: if
+   it is there, a window of 90 minutes may end INCONCLUSIVE for `tear`.
+6. f2's free space has been looked at by hand, and no large transfer is running.
+7. The runs that will be judged together are written down before the first of them
+   starts. The short window is one of them if it has the same build.
+
+**Open:**
+
+- **A torn identity file, found by the rule on reasons (section 4).** A cut between the
+  creation of an object's `identity.json` and its fsync can leave the file empty. The
+  redo then refuses the kept store (`redo source sequence N: INVALID: private file
+  …/identity.json`). Without Trim the start rebuilds and loses nothing. **With Trim
+  there is nothing to rebuild from, and the volume does not open** (tried with an
+  emptied file). The [design](../design/Storage-core.md) lets the redo remove and
+  rewrite the file; `Store.immutable` refuses it. The repair changes the start and is a
+  task of its own, best done before a `--trim` run: until then a plain run may end
+  INCONCLUSIVE with this FINDING, and a `--trim` run with a FAIL.
+- If `fence-window.sh` or `fence-owed.sh` changes, run `test_power_cut.py` again: this
+  driver wraps some of their functions.
+- A start that rebuilds could get a point of its own, so that a cut hits it too
+  (section 4). That changes the start's code and is not part of this task.
+- Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
+  its virtio threads name the sync call (the first trace line is kept), the
+  columns of `iostat -Ixd` in the guest, how long one round takes, whether
+  a held start reaches `redo write` often enough, and whether the 1 MiB streams
+  (128 MiB each) are still writing when the power goes.

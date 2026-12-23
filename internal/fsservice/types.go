@@ -154,6 +154,12 @@ type Config struct {
 	// review k55s6 round 1 point 2). nil logs through the standard log
 	// package.
 	Logf func(format string, args ...any)
+	// Blocking, if set, is told why just before the service becomes Blocked, so before
+	// any caller can see it (task mc5). Blocked is only in memory: a new process on the same
+	// volume knows nothing of it. It is also told of the normal end, "service-closed". It can
+	// be called more than once and from several goroutines, must return soon, and must not
+	// call the service.
+	Blocking func(reason string)
 }
 
 type command struct {

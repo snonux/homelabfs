@@ -1,0 +1,61 @@
+package normalnode
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/retention"
+)
+
+func adminRefusals(t *testing.T, c *CatchUp) []string {
+	t.Helper()
+	lag, err := c.AdminReplicationLag(t.Context())
+	if err != nil || lag.Retention == nil {
+		t.Fatalf("lag: %+v %v", lag, err)
+	}
+	return lag.Retention.Refused
+}
+
+// The largest reply fits an admin frame, and what it leaves out is what needs
+// no attention.
+func TestCatchUpAdminReplyFits(t *testing.T) {
+	long := errors.New(strings.Repeat("x", 4096))
+	o := DeliveryObservation{Passes: math.MaxUint64, CutPasses: math.MaxUint64, Stopped: long}
+	var streams []StreamRetention
+	for n := range byte(100) {
+		s := record.OriginStream{Origin: id(n + 1), Journal: id(n + 1)}
+		l := delivery.Lag{Replica: record.Launch{Node: id(2), Incarnation: id(3)}, Stream: s, OwedTail: math.MaxUint64, Through: math.MaxUint64, Received: math.MaxUint64,
+			FirstHole: math.MaxUint64, FramesBehind: math.MaxUint64, BytesBehind: math.MaxInt64, State: delivery.StateCurrent, Causes: []delivery.Cause{delivery.CauseCheckpointBlocked}}
+		r := StreamRetention{Stream: s, RetentionObservation: RetentionObservation{Passes: math.MaxUint64, Trims: math.MaxInt, Through: math.MaxUint64,
+			Undischarged: []record.Launch{{Node: id(2)}, {Node: id(3)}}}}
+		if n >= 95 {
+			l.State = delivery.StateUnavailable
+			r.Err = long
+			for range 9 {
+				r.Blocked = append(r.Blocked, retention.Reason{Category: retention.CategoryTransaction, Detail: long.Error()})
+			}
+		}
+		o.Lag, streams = append(o.Lag, l), append(streams, r)
+	}
+	lag := boundedLag(o)
+	lag.Retention = &admin.Retention{Refused: []string{noLeaseHolder, cutText(long.Error()), cutText(long.Error()), cutText(long.Error())}, CheckpointsBlocked: math.MaxInt}
+	lag.Retention.Streams, lag.Retention.Omitted = boundedStreams(streams)
+	raw, err := json.Marshal(admin.Response{Version: 1, ReplicationLag: &lag})
+	if err != nil || len(raw)+1 > 16<<10 {
+		t.Fatalf("a reply of %d bytes: %v", len(raw), err)
+	}
+	if lag.Omitted != 100-len(lag.Entries) || lag.Retention.Omitted != 100-len(lag.Retention.Streams) {
+		t.Fatalf("omitted %d and %d", lag.Omitted, lag.Retention.Omitted)
+	}
+	for i := range 5 {
+		if lag.Entries[i].State != "UNAVAILABLE" || lag.Retention.Streams[i].Error == "" {
+			t.Fatalf("entry %d is not one that needs attention", i)
+		}
+	}
+}

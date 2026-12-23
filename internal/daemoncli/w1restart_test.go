@@ -146,7 +146,7 @@ func TestServeRestartFlagReportsTransitionHold(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(s.configs[0].ControlDir, "normal-journal", segment.OriginDirectory(current)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	got, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal)
+	got, err := normalnode.EarlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal)
 	if err != nil || len(got) != 1 || got[0] != stream {
 		t.Fatalf("earlier streams %v %v, want %v", got, err, stream)
 	}
@@ -155,7 +155,7 @@ func TestServeRestartFlagReportsTransitionHold(t *testing.T) {
 	if err := os.Mkdir(bad, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
+	if _, err := normalnode.EarlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
 		t.Fatal("a foreign name was taken as a stream")
 	}
 	if err := os.Remove(bad); err != nil {
@@ -169,7 +169,7 @@ func TestServeRestartFlagReportsTransitionHold(t *testing.T) {
 	if err := os.Symlink(filepath.Join(journals, current.Journal.String()), alias); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
+	if _, err := normalnode.EarlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
 		t.Fatal("a symlink was taken as a stream")
 	}
 	if err := os.Remove(alias); err != nil {
@@ -178,7 +178,7 @@ func TestServeRestartFlagReportsTransitionHold(t *testing.T) {
 	if err := os.WriteFile(alias, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := earlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
+	if _, err := normalnode.EarlierStreams(t.Context(), backend, auth, previous.Node, serve.roles.Journal); err == nil {
 		t.Fatal("a plain file was taken as a stream")
 	}
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // nfsKeyNames are the task 855 (NFS5) configuration keys.
-var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_unpinned_reads"}
+var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads"}
 
 // shortBase is a private directory with a short path: the admin socket in
 // the control directory must fit a Unix socket address.
@@ -105,6 +105,8 @@ func TestNFSKeysRefused(t *testing.T) {
 		"connections only":       func(c *Config) { c.NFSMaxConnections = 2 },
 		"ready limit only":       func(c *Config) { c.NFSReadyTimeoutMS = 5000 },
 		"unpinned reads only":    func(c *Config) { c.NFSUnpinnedReads = true },
+		"restart only":           func(c *Config) { c.NFSRestartAfterKill = true },
+		"restart without CSI":    func(c *Config) { validNFS(c); c.NFSRestartAfterKill = true },
 		"ready limit 999 ms":     func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 999 },
 		"ready limit over a day": func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 24*3600*1000 + 1 },
 		"ready limit negative":   func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = -1 },
@@ -597,7 +599,7 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainFields := []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "pass_period_ms"}
+		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "pass_period_ms"}
 	if !slices.Equal(fields, append(append(slices.Clone(mainFields), nfsKeyNames...), "metrics")) {
 		t.Fatalf("configuration keys %v", fields)
 	}

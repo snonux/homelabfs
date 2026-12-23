@@ -287,6 +287,21 @@ func (s *OriginSource) bounds() (first, next uint64) {
 	return s.first, s.next
 }
 
+// Next returns the sequence the next new frame must have. It is a position to
+// append at only while the caller excludes every other append.
+func (s *OriginSource) Next() uint64 {
+	_, next := s.bounds()
+	return next
+}
+
+// Err returns the failure after which this source refuses every append, or
+// nil. Only a new open of the directory gets past it.
+func (s *OriginSource) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
 // readRef must not be called with s.mu held.
 func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byte, error) {
 	first, next := s.bounds()

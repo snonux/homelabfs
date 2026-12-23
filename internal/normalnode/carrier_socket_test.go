@@ -27,6 +27,7 @@ type socketNet struct {
 	endpoints [roles]*transport.Endpoint
 	auths     [roles]*watchedAuth
 	clusterID fsapi.UUID
+	accept    func(ctx context.Context, y int) (*transport.Conn, error) // y's next control or live connection
 }
 
 func newSocketNet(t *testing.T, seed uint64, normal bool) *socketNet {
@@ -39,8 +40,16 @@ func newSocketNet(t *testing.T, seed uint64, normal bool) *socketNet {
 func newSocketNetWith(t *testing.T, seed uint64, normal bool, edit func(m int, c *transport.Config)) *socketNet {
 	t.Helper()
 	w, mem := newCarrierWorld(t, seed, true)
+	return newSocketNetOver(t, w, mem, normal, edit)
+}
+
+// newSocketNetOver is newSocketNetWith over a carrier world that has no
+// authority yet.
+func newSocketNetOver(t *testing.T, w *simWorld, mem *memNet, normal bool, edit func(m int, c *transport.Config)) *socketNet {
+	t.Helper()
 	w.install()
 	s := &socketNet{w: w, carriers: mem.carriers, clusterID: w.authority.Cluster}
+	s.accept = func(ctx context.Context, y int) (*transport.Conn, error) { return s.endpoints[y].Accept(ctx) }
 	var nodes []cluster.Node
 	for m, n := range w.nodes {
 		nodes = append(nodes, cluster.Node{ID: n.launch.Node, Admission: cluster.Admitted, Addresses: []netip.Addr{loopback(m)}})
@@ -88,7 +97,7 @@ func (s *socketNet) dial(x, y int) (mine, theirs *SocketLink, err error) {
 	}
 	accepted := map[transport.Class]*transport.Conn{}
 	for range 2 {
-		c, err := s.endpoints[y].Accept(ctx)
+		c, err := s.accept(ctx, y)
 		if err != nil {
 			return nil, nil, err
 		}
