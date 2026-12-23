@@ -266,8 +266,9 @@ in the commit that took it.
 - **Finding (8), an S6 gap, not the redo's.** With Trim on, the service's
   operation-ID set (`newUUID`) keeps IDs the window does not drop, so a
   long trimmed run reaches `NO_SPACE` at its ID budget (about 13,000
-  one-byte writes with default limits). Not fixed in m65; the measurement
-  raises `Limits.Handles` and the operation limit
+  one-byte writes with default limits). Not fixed in m65 but by q65
+  ([rule](../../spec/Durability/03-reuse-trim-performance.md#operation-ids-under-trim-task-q65-2026-12-22));
+  the measurement raises `Limits.Handles` and the operation limit
   ([Performance](../../Performance.md)).
 - **K4 and T3 (code review round 1).** K4's named case did not exist, and
   T3's was killed at the write's `sum-updated`, before the Truncate. K4 is

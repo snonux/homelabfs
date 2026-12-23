@@ -215,9 +215,9 @@ running host before that host has revoked the view
 
 **Always answering.** While a stage record exists, the host keeps a server
 answering on that view's address and port: the daemon, or a refuse-all one if
-the daemon cannot open the volume (`nfs-serve --refuse-all`, task `865`). The
-only gap allowed is a daemon restart. Who supervises that is open; the
-[NFS7 window plan, §5 and §5a](../lab/NFS7-window-plan.md#5a-the-mount-pin)
+the daemon exited or cannot open the volume. The only gap allowed is a daemon
+restart. The [export supervisor](CSI-supervisor.md) (`nfs-supervise`, `ta5`) does
+that; the [NFS7 window plan, §5 and §5a](../lab/NFS7-window-plan.md#5a-the-mount-pin)
 shows the need. A Rocky or f3 stop while stage records exist is refused or
 drained first by the operator's procedure, never answered by a forced umount.
 
@@ -519,7 +519,8 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash or restart | The server; no mount | The hard mounts wait. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. Data answered by `fsync` survives (G3). This rests on G8. If the volume cannot serve again: `NFS3ERR_IO`, and pods are restarted after a normal unmount |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. If the volume cannot serve again, that answer stays, and pods are restarted after a normal unmount |
+| K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
 | K03 repeated, interrupted or stale calls | — | [Generation rules](#generation-scoped-idempotent-publish-and-unpublish-k03) |
@@ -564,9 +565,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records.
   D7 between two volumes does not arise; one API for a host with several does.
-- After a kill the daemon refuses to start until an operator removes the stale
-  [admin socket](Administration.md#socket-and-authentication). Meanwhile hard mounts
-  wait. A supervisor needs a rule for it.
+- The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
+  and a daemon that hangs is not detected.
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
@@ -592,7 +592,6 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   long use.
 - For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
   manifests name.
-- Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
   guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
