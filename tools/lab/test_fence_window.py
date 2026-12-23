@@ -4,7 +4,8 @@ f3, Rocky and the guest are fakes; hfs-fence is a fake too. The VMs are real
 `sleep` processes, so signals behave as signals: a stopped process keeps a
 SIGTERM pending until SIGCONT. The scripts under test are the real ones, and
 so are vms.sh and nfs7-window.sh; only absolute paths and PATH are redirected.
-f3's snapshots and `vm list` rows come from W0's recording (nfs7_fixtures.py).
+f3's snapshots and `vm list` rows come from W0's recording (nfs7_fixtures.py),
+its memory from the a55 r8 window, before and after Rocky's stop.
 What each fake assumes, and the lab step that checks it before anything
 disruptive, is listed in docs/lab/Fence-exercise-sheet.md ("Fakes"). Run with:
 
@@ -52,13 +53,30 @@ def pid_of(vm):
     p = rd('pid-' + vm)
     return p if p and alive(p) else ''
 def log(x): open(T + '/calls', 'a').write(x + '\n')
+# r8 measured this on f3: free pages, inactive pages, ARC bytes, with Rocky
+# running (W1b-admission-projected.txt) and after its stop (W1b-after.txt). It
+# did not record the RSS of Rocky's bhyve: the fake gives what became free.
+R8 = {True: (3183975, 396941, 739191024), False: (3687153, 27217, 752743320)}
+RSS = 4 * (3687153 - 3183975)
+def memory(s):
+    up = bool(pid_of('rocky'))
+    free, inactive, arc = R8[up]
+    if rd('mem-up' if up else 'mem-down'): free, inactive = map(int, rd('mem-up' if up else 'mem-down').split())
+    if pid_of('hfs-test0'): free -= 524288
+    new = {'vm.stats.vm.v_free_count': free, 'vm.stats.vm.v_inactive_count': inactive,
+           'kstat.zfs.misc.arcstats.size': arc, 'kstat.zfs.misc.arcstats.c_min': 527494912}
+    rows = [l.split(': ', 1) for l in fx.section(s, 'sysctl')]
+    fx._put(s, 'sysctl', ['%%s: %%s' %% (k, new.get(k, v)) for k, v in rows if k != rd('sysctl-unread')])
 def secs():
     s = fx.f3_a() if pid_of('rocky') else fx.f3_b(guest=bool(pid_of('hfs-test0')))
     for vm in ('rocky', 'hfs-test0'):
         fx._vm(s, vm, 'Running (%%s)' %% pid_of(vm) if pid_of(vm) else 'Stopped')
+        # vm-bhyve 1.7.5 after a crash of the host: run.lock names the host.
+        if rd('locked-' + vm) and not pid_of(vm): fx._vm(s, vm, 'Locked (%%s)' %% os.uname().nodename)
     for vm in ('hfs-test1', 'iom1'):
         if rd('other-' + vm): fx._vm(s, vm, 'Running (99)')
     if rd('swap'): fx._put(s, 'swap', [] if rd('swap') == 'unread' else ['Device 1K-blocks Used Avail Capacity', '/dev/ada0p3 2097152 %%s 0 0%%%%' %% rd('swap')])
+    memory(s)
     return s
 def spawn(vm):
     p = subprocess.Popen(['/usr/bin/sleep', '900'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -100,7 +118,7 @@ elif me == 'ps':
         if not alive(p): sys.exit(1)
         st = open('/proc/%%s/stat' %% p).read().rsplit(')', 1)[1].split()[0]
         print({'args=': lambda: args(p), 'lstart=': lambda: 'Thu Dec 24 10:00:%%02d 2026' %% (int(p) %% 60), 'wchan=': lambda: 'kqread',
-               'state=': lambda: st, 'pid=': lambda: p}[cols[0]]())
+               'state=': lambda: st, 'pid=': lambda: p, 'rss=': lambda: rd('rss', ' %%d' %% RSS).replace('unread', '')}[cols[0]]())
 elif me == 'procstat': print('  PID COMM OSREL PATH\n%%s bhyve 1501000 %%s' %% (a[1], rd('binary') or '/usr/sbin/bhyve'))
 elif me == 'pwait':
     while alive(a[1]): time.sleep(0.05)
@@ -137,6 +155,7 @@ f3() { env -i T="$T" PATH="$T/f3:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 k=none
 case "$*" in
 *"-- resume "*) k=resume ;;
+*"-- drop-waiter "*) k=drop-waiter ;;
 *"-- key-off "*) k=key-off ;;
 *"-- 'st"*) k=${*##*-- \'}; k=${k%\'} ;;
 *' f3 doas -n /bin/sh -s') k=snapshot ;;
@@ -182,8 +201,10 @@ remote "$@"
 
 # hfs-fence: the messages and files of internal/fencebroker/sshexec
 # (test_fake_messages_are_the_real_ones holds them to the Go source).
+# A Go program dies of SIGQUIT even if its parent ignores that signal.
 FENCE = r'''#!%s -B
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 T, a = os.environ['T'], sys.argv[1:]
 def rd(n):
     try: return open(T + '/' + n).read().strip()
@@ -352,7 +373,7 @@ class HostScript(Lab):
         def status(): write(lab / 'hfs-test0/vm-bhyve.log', 'x: bhyve exited with status 0\nx: stopped\n')
         def link(): shutil.move(lab, self.t / 'real'); lab.symlink_to(self.t / 'real')
         def keyfile(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile /etc/keys\n')
-        for change, want in ((slow, 'BAD slowest vm list'), (session, 'BAD close these sessions, they name hfs-test0'),
+        for change, want in ((slow, 'BAD slowest vm list'), (session, 'BAD processes name hfs-test0'),
                              (console, 'BAD close these sessions, they name rocky'), (installed, 'exists: an earlier install'),
                              (status, 'BAD exit status of the last guest stop'), (keyfile, 'BAD other AuthorizedKeysFile'),
                              (link, 'BAD %s type and owner' % lab)):

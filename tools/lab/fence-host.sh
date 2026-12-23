@@ -10,6 +10,8 @@
 #                         "NOTE" or "BAD" line each; exit 1 on any BAD. Its
 #                         probes are own processes of about 3 s, and one shared
 #                         file (/COPYRIGHT) that is locked but never written
+#   before-stop           with Rocky running: whatever would bar its restart, and
+#                         "AFTER-STOP BYTES", the memory left once it is down
 #   timing                vm list, five times
 #   rocky-down            exit 0 only if nothing on f3 shows Rocky or hfs-zq3-*
 #   guests-down           the same for hfs-test0..2
@@ -82,9 +84,16 @@ contexts() {
 	[ -e "$VMM" ] || return 0
 	ls "$VMM" || refuse "cannot list $VMM"
 }
-down() { # down NAME: no vm-bhyve state, vmm context or process shows it
+# down NAME: no vm-bhyve state, vmm context or process shows it. A guest that
+# ran when f3 crashed is down too: vm-bhyve then says "Locked (HOST)" for the
+# run.lock it left. Rocky must be "Stopped": vms.sh starts it from nothing else.
+down() {
 	state=$(vm_state "$1")
-	check "vm list $1" Stopped "$state"
+	if [ "$1" != rocky ] && [ "$state" = "($(hostname))" ]; then
+		note "vm list $1: Locked $state, a run.lock left by a crash of this host"
+	else
+		check "vm list $1" Stopped "$state"
+	fi
 	ctx=$(contexts)
 	if printf '%s\n' "$ctx" | grep -Fqx -- "$1"; then bad "vmm context $1"; else ok "no vmm context $1"; fi
 	procs=$(named "$1")
@@ -97,16 +106,54 @@ in_flight() {
 	calls=$(printf '%s\n' "$table" | grep -E -- "-- '?(start|stop)-($1)'?( |\$)" || true)
 	if [ -n "$calls" ]; then bad "lifecycle call still runs: $calls"; else ok 'no lifecycle call runs'; fi
 }
-rocky_down() {
-	in_flight rocky
-	down rocky
+no_zq3() {
 	ctx=$(contexts)
 	zq3=$(printf '%s\n' "$ctx" | grep '^hfs-zq3-' || true)$(named hfs-zq3- prefix)
 	if [ -n "$zq3" ]; then bad "direct launch: $zq3"; else ok 'no hfs-zq3 launch'; fi
 }
+rocky_down() {
+	in_flight rocky
+	down rocky
+	no_zq3
+}
 guests_down() {
 	in_flight 'lab|guest0'
 	for g in hfs-test0 hfs-test1 hfs-test2; do down "$g"; done
+}
+
+# after_stop: the memory f3 has once Rocky is down: free pages, the ARC above
+# its floor and what Rocky's bhyve really holds, its RSS. Inactive pages are
+# left out: they may be Rocky's and would count twice. The RSS is read first, so
+# a page that Rocky takes meanwhile counts too little, not twice.
+number() { # number CMD...: its output if that is one number, else "unread"
+	n=$("$@" 2>/dev/null | tr -d ' ') || n=
+	if match "$n" '[0-9]{1,15}'; then echo "$n"; else echo unread; fi
+}
+after_stop() {
+	pid=$(vm_state rocky | tr -d '()')
+	match "$pid" '[1-9][0-9]{1,9}' || { bad "memory was not read: Rocky has no pid: $pid"; return 0; }
+	rss=$(number ps -p "$pid" -o rss=)
+	page=$(number sysctl -n hw.pagesize)
+	free=$(number sysctl -n vm.stats.vm.v_free_count)
+	arc=$(number sysctl -n kstat.zfs.misc.arcstats.size)
+	floor=$(number sysctl -n kstat.zfs.misc.arcstats.c_min)
+	echo "memory: RSS of Rocky's bhyve $rss KiB, $free free pages of $page, ARC $arc, its floor $floor"
+	case " $rss $page $free $arc $floor " in
+	*unread* | ' 0 '*) bad 'memory was not read'; return 0 ;;
+	esac
+	above=$((arc - floor))
+	[ "$above" -gt 0 ] || above=0
+	echo "AFTER-STOP $((rss * 1024 + free * page + above))"
+}
+# before_stop: the checks of rocky-down and guests-down that Rocky's own
+# running bhyve does not answer. What they find would keep Rocky down.
+before_stop() {
+	in_flight rocky
+	guests_down
+	no_zq3
+	others=$(named rocky | grep -Ev '^[0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *)$' || true)
+	if [ -n "$others" ]; then bad "close these sessions, they name rocky: $others"; else ok 'only bhyve and vm-bhyve name rocky'; fi
+	after_stop
 }
 
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF {$1 = $1; gsub(/ /, "_"); print}'; }
@@ -189,7 +236,7 @@ facts() {
 	check 'uid' 0 "$(id -u)"
 	check 'kern.boot_id bytes' 16 "$(sysctl -b kern.boot_id | wc -c | tr -d ' ')"
 	missing=
-	for c in awk cat chmod chown cmp cp cut daemon date find getent grep id kill lockf ls mkdir mktemp mv od pgrep pkill procstat ps pwait rm rmdir sed sha256 sleep stat sync sysctl sysrc tail tee time timeout touch tr vm wc zfs; do
+	for c in awk cat chmod chown cmp cp cut daemon date find getent grep hostname id kill lockf ls mkdir mktemp mv od pgrep pkill procstat ps pwait rm rmdir sed sha256 sleep stat sync sysctl sysrc tail tee time timeout touch tr vm wc zfs; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	check 'commands missing in the helper PATH' '' "$missing"
@@ -219,10 +266,7 @@ facts() {
 	else
 		bad "Rocky is not running: $pid"
 	fi
-	others=$(named rocky | grep -Ev '^[0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *)$' || true)
-	if [ -n "$others" ]; then bad "close these sessions, they name rocky: $others"; else ok 'only bhyve and vm-bhyve name rocky'; fi
-	others=$(named "$GUEST")
-	if [ -n "$others" ]; then bad "close these sessions, they name $GUEST: $others"; else ok "no process names $GUEST"; fi
+	before_stop
 	if [ -e "$ROOT" ] || [ -L "$ROOT" ]; then bad "$ROOT exists: an earlier install or a broker store"; else ok "$ROOT is absent"; fi
 	key_file
 	check 'authorized_keys type and owner' "Regular File $KEY_USER" "$(stat -f '%HT %Su' "$KEYS" 2>&1)"
@@ -343,7 +387,7 @@ main() {
 	action=${1-}
 	[ $# = 0 ] || shift
 	case $action in
-	facts | timing | rocky-down | guests-down | guest | launch-dump) want=0 ;;
+	facts | before-stop | timing | rocky-down | guests-down | guest | launch-dump) want=0 ;;
 	install-dirs | remove | drop-waiter) want=1 ;;
 	key-off | suspend | resume) want=2 ;;
 	install-finish) want=3 ;;
@@ -360,6 +404,7 @@ main() {
 	install-* | key-off | remove) match "$1" 'fence-[0-9]{8}-r[0-9]{1,3}' || refuse 'run name' ;;
 	esac
 	case $action in
+	before-stop) before_stop ;;
 	rocky-down) rocky_down ;;
 	guests-down) guests_down ;;
 	launch-dump) launch_dump ;;
