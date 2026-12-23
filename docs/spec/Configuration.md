@@ -169,7 +169,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields are required:
+All fields but `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
   view is the read-write whole volume, the only kind served (D8).
@@ -184,6 +184,11 @@ All fields are required:
   keys must be the daemon's own files, without group or other access; certificates
   must belong to it or to root and be writable by nobody else. All must be regular
   files: a symbolic link is refused.
+- `guest_vm` (optional, FreeBSD on amd64 only): bhyve's name of the VM that is `worker`.
+  The daemon then [observes its process](CSI-records.md#the-guests-vm-process-xb5), so
+  that a guest reboot frees the old stage. It must run outside a jail and see root's
+  processes. **Refused at the start until task `cc5` is done**: the wrong VM's name would
+  free the stage of a guest that runs, and nothing proves the name.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
