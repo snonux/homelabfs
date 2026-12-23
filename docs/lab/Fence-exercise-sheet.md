@@ -9,7 +9,7 @@
 > operator" (5.2), the signals and how to end `finish` (5.3); 6 facts only f3
 > can answer; 7 fakes; 8 evidence; 9 store on FreeBSD.
 
-Status: **prepared, not run**. Everything here was tested against fakes only.
+Status: **passed on 2026-12-23** as [r2](results/20261223-fence-r2/README.md); r1 stopped at `facts`.
 The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
 [Lab operations](../Lab-operations.md), [replication](../Lab-replication.md).
 

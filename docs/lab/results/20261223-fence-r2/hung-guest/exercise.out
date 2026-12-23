@@ -1,0 +1,11 @@
+{
+  "run": "fence-20261223-r2-hung-guest",
+  "target": "hfs-test0",
+  "launch": "a2553ad5-0af6-42f0-931d-e6f88223ccac",
+  "outcome": "UNKNOWN",
+  "attempts": 1,
+  "seconds": 119.753107611,
+  "launch_guard": "none",
+  "fence_proof": false
+}
+hfs-fence: sshexec: outcome UNKNOWN; preserve the guest, the host records and the evidence

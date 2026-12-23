@@ -1,0 +1,15 @@
+2026-12-23T10:08:31Z intent rocky-stopped
+2026-12-23T10:08:36Z result rocky-stopped rc=0
+2026-12-23T10:08:37Z intent guest-started
+2026-12-23T10:08:49Z intent exercise clean-stop
+2026-12-23T10:09:02Z result exercise clean-stop rc=0
+2026-12-23T10:09:06Z intent guest-started
+2026-12-23T10:09:20Z intent exercise lost-supervisor
+2026-12-23T10:11:23Z result exercise lost-supervisor rc=1
+2026-12-23T10:11:27Z intent guest-started
+2026-12-23T10:11:41Z intent exercise hung-guest
+2026-12-23T10:13:44Z result exercise hung-guest rc=1
+2026-12-23T10:13:58Z intent guest-started
+2026-12-23T10:14:11Z intent exercise lost-connection
+2026-12-23T10:14:57Z result exercise lost-connection rc=0
+2026-12-23T10:15:02Z intent rocky-started

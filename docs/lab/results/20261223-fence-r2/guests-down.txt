@@ -1,0 +1,10 @@
+OK no lifecycle call runs
+OK vm list hfs-test0: Stopped
+OK no vmm context hfs-test0
+OK no process names hfs-test0
+OK vm list hfs-test1: Stopped
+OK no vmm context hfs-test1
+OK no process names hfs-test1
+OK vm list hfs-test2: Stopped
+OK no vmm context hfs-test2
+OK no process names hfs-test2
