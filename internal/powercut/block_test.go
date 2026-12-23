@@ -330,10 +330,12 @@ func TestSyncsNameTheirCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	hit := func(n failpoint.Name) { _ = reg.Hit(t.Context(), n) }
+	frame := uint64(0)
+	y.through = func() uint64 { return frame }
 	want := func(step string, n int) {
 		t.Helper()
-		if got := y.news(); got != n {
-			t.Errorf("%s: %d, want %d", step, got, n)
+		if got, at := y.news(); got != n || at != frame && n > 0 {
+			t.Errorf("%s: %d at frame %d, want %d at %d", step, got, at, n, frame)
 		}
 	}
 	y.done()
@@ -353,6 +355,11 @@ func TestSyncsNameTheirCommand(t *testing.T) {
 	want("cut in the running command", 0)
 	hit(failpoint.StorageCommitFlushed)
 	want("synced while command 4 runs", 4)
+	hit(failpoint.StorageCut)
+	hit(failpoint.StorageCommitFlushed)
+	frame = 40
+	want("a second cut in command 4", 4)
+	want("told already", 0)
 }
 
 // TestAVersionSinceTheCheckpoint (review T2): it may stand there only if no sync covered

@@ -54,6 +54,9 @@ type writer struct {
 	// more and under stand in for the filler and the disk of an undo job in tests.
 	more  func() (bool, error)
 	under func(storage.Filesystem) storage.Filesystem
+	// disk stands in for the disk of every other volume job in tests: it sets Source
+	// and Data.
+	disk func(j Job, o *nfsdev.GateOptions)
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -176,6 +179,9 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error, y *syncs, 
 		return o, nil, nil, err
 	}
 	o.Failpoints = reg
+	if w.disk != nil {
+		w.disk(j, &o)
+	}
 	switch {
 	case j.Point == "":
 		return o, func() error { return nil }, y, nil
@@ -252,6 +258,7 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 	if err != nil {
 		return err
 	}
+	y.opened(c)
 	failed := make(chan error, 1)
 	go func() {
 		<-w.armed
@@ -307,7 +314,7 @@ func (w *writer) start(ctx context.Context, j Job) error {
 	if err != nil {
 		return err
 	}
-	y.said = math.MaxInt // S numbers the commands of a writer; a start has none
+	y.said, y.saidThrough = math.MaxInt, math.MaxUint64 // S numbers the commands of a writer; a start has none
 	if err := arm(); err != nil {
 		return err
 	}

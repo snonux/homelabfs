@@ -22,7 +22,7 @@ func madeUp(n int, o Options) []RoundEvidence {
 				e.Acks.Held[j.Name] = 40
 			}
 			if syncedPoint(j.Point) {
-				e.Acks.Synced = map[string]int{j.Name: 495}
+				e.Acks.Synced, e.Acks.SyncedThrough = map[string]int{j.Name: 495}, map[string]uint64{j.Name: 2000}
 			}
 			if j.Fill {
 				e.Acks.Writes = map[string][]WriteFailure{j.Name: {failedAt(5096, 1000)}}
