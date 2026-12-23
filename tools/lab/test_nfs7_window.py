@@ -495,6 +495,9 @@ if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
     sys.exit(0)  # staged by cat, not run
 if kind == 'nfs7-serve.sh':
     act = args[0]
+    if apply and os.path.exists(T + '/serve-fails-' + act):
+        out('FAIL %s (fake)\n' % act)
+        sys.exit(1)  # that nfs7-serve.sh action fails on f3 (batch review 6, N4)
     if act == 'status':
         mode = get('mode', 'run')
         out('LIFETIME life-1 MODE %s\nALIVE yes PID 7\nRSS 300000\nSWAP 0\n' % mode)
@@ -1268,6 +1271,139 @@ class ResultReaders(unittest.TestCase):
         self.assertIn('summary rc=0', p.stdout, p.stderr)
         self.assertEqual(json.loads(p.stdout.split('summary rc=0\n', 1)[1])['results'],
                          {'p1/a/put': {'ok': True}, 'x': {'ok': True}})
+
+
+# The ends of a driver action (bc5 review round 1): the step's function, or the
+# rollback's rollback_all, is replaced by one of these bodies. No host answer:
+# each only returns, refuses, fails as bash does, or signals the driver.
+ENDS = {'pass': 'return 0', 'fail': 'return 1', 'pinned': 'return 3', 'refused': 'die "test refusal"',
+        'error': ': "$NO_SUCH_VARIABLE_IN_THE_TEST"', 'signal': 'kill -TERM $$; :'}
+DRY = ' (dry run: nothing was done)'
+
+
+def last_line(name, end, apply):
+    """The driver's last stdout line and exit status for END of action NAME."""
+    dry = '' if apply or name == 'W0' else DRY
+    if end == 'pass':
+        if apply or name == 'W0':
+            return 'RESULT PASS %s' % name, 0
+        return DRY_END % name, 0
+    if end == 'refused':
+        return 'RESULT REFUSED %s: test refusal%s' % (name, dry), 2
+    if end == 'error':
+        return 'RESULT STOP %s rc 127: ended without its own line (an error above)%s' % (name, dry), 127  # bash: unbound
+    if end == 'signal':
+        return 'RESULT STOP %s SIGTERM: ended by a signal, nothing rolled back; inspect%s' % (name, dry), 143
+    rc = 1 if end == 'fail' else 3
+    if name == 'rollback':
+        if end == 'pinned':
+            return 'RESULT STOP PINNED rollback' + dry, 3
+        return 'RESULT STOP rollback rc 1' + ('' if dry else ' (failed resources kept)') + dry, 1
+    if not apply:  # exit status 1 for a failed dry run, as before
+        if name == 'W0':
+            return 'RESULT STOP W0 rc %d (read-only: nothing to roll back)' % rc, 1
+        return 'RESULT STOP %s (dry run: nothing to roll back)' % name, 1
+    if end == 'pinned':
+        return 'RESULT STOP PINNED %s' % name, 3
+    if name == 'W5':
+        return 'RESULT FAIL W5: W6-W8 do not run; next W5b, then W9', 1
+    return 'RESULT STOP %s rc 1 (rollback rc 0; failed resources kept)' % name, 1
+
+
+class LastLine(unittest.TestCase):
+    """bc5 review round 1 (B1 and the task): every end of every driver
+    action prints its own last RESULT line on stdout: a pass, a dry run, a
+    failure, the pin, a refusal, an error and a signal; the exit status is
+    the one before. Every step W0-W9, the rollback and undo-w3, each with
+    and without --apply (W0 has no apply). No case goes without a line."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h = Hosts(cls.addClassCleanup)
+        p = cls.h.main('plan', '--bin', str(cls.h.t / 'hbin'), '--nfsfront-test', str(cls.h.t / 'nft'), '--expect-slot', '5:1')
+        if p.returncode:
+            raise AssertionError(p.stderr)
+
+    def end(self, args, stub, state=True):
+        h = self.h
+        (h.e / 'journal').write_text('')
+        (h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in STEPS} if state else {}))
+        body = stub + '\nrocky_lost() { return 1; }\nmark_pinned() { :; }\nmain "$@"'
+        return h.bash(body, *(list(args) + ['--run', RUN, '--evidence', str(h.e)]))
+
+    def cases(self):
+        for step in STEPS:
+            action = ['preflight'] if step == 'W0' else ['cleanup'] if step == 'W9' else ['run', '--step', step]
+            fn = self.h.bash('step_fn %s' % step).stdout.strip()
+            for apply in ((False,) if step == 'W0' else (False, True)):
+                yield step, action, fn + '() { %s; }\nrollback_all() { return 0; }', apply
+        for apply in (False, True):
+            yield 'rollback', ['rollback'], 'rollback_all() { %s; }', apply
+            yield 'undo-w3', ['undo-w3', '--from', 'nfs7-20261218-r5'], 'undo_w3() { %s; }', apply
+
+    def test_every_end_of_every_action_has_its_own_last_line(self):
+        bad, n = [], 0
+        for name, action, stub, apply in self.cases():
+            for end, body in ENDS.items():
+                args = action + (['--apply'] if apply else [])
+                p = self.end(args, stub % body)
+                lines = p.stdout.rstrip('\n').splitlines() or ['']
+                want = last_line(name, end, apply)
+                n += 1
+                if (lines[-1], p.returncode) != want:
+                    bad.append('%s %s: got %r rc %d, want %r rc %d' % (' '.join(args), end, lines[-1], p.returncode, *want))
+        self.assertEqual(bad, [], '\n'.join(bad))
+        self.assertEqual(n, 6 * (1 + 2 * 13 + 2 * 2))
+
+    def test_refusals_before_the_step_have_their_line(self):
+        """A gate, a changed plan, a missing --from: refused, with the line."""
+        for args, stub, state, want in (
+                (['run', '--step', 'W2'], '', False,
+                 'RESULT REFUSED W2: W2 needs W1b passed (state: none)' + DRY),
+                (['run', '--step', 'W2', '--apply'], '', False, 'RESULT REFUSED W2: W2 needs W1b passed (state: none)'),
+                (['rollback'], 'plan_ok() { die "plan.json changed (test)"; }', True,
+                 'RESULT REFUSED rollback: plan.json changed (test)' + DRY),
+                (['undo-w3', '--apply'], '', True, 'RESULT REFUSED undo-w3: usage')):
+            with self.subTest(args=args):
+                p = self.end(args, stub, state)
+                self.assertEqual((p.stdout.rstrip('\n').splitlines() or [''])[-1], want, p.stderr[-1500:])
+                self.assertEqual(p.returncode, 2)
+
+
+class W9FailedStop(unittest.TestCase):
+    """Batch review 6, N4 (4b5's W9 part): a clean stop already outlives a
+    dead driver (test_nfs7_tools: the dead-man ends and starts no refuse-all).
+    A failed stop did not count: unwind_mounts ended it with || true, so W9
+    removed a passed volume whose stop failed (exit status not 0, or the port
+    still in use) and could end with 0. Now W9 ends with 1 and keeps it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h, cls.after, cls.logs = produce(cls)
+
+    def w9(self, fails):
+        h = self.h
+        h.world('running')
+        (h.e / 'journal').write_text('\n'.join(self.after['W8']) + '\n')
+        (h.t / 'serve-fails-stop').unlink(missing_ok=True)
+        if fails:
+            (h.t / 'serve-fails-stop').touch()
+            self.addCleanup((h.t / 'serve-fails-stop').unlink, True)
+        h.log()
+        p = h.main('cleanup', '--apply')
+        return p, calls(h.log())
+
+    def test_a_failed_stop_keeps_its_volume_and_fails_w9(self):
+        p, c = self.w9(fails=True)
+        self.assertEqual(p.returncode, 1, p.stdout[-3000:] + p.stderr[-2000:])
+        self.assertIn('W9: volume w6 kept: its stop failed', p.stdout)
+        self.assertFalse([x for x in c if 'nfs7-serve.sh cleanup' in x], c)
+
+    def test_clean_stops_clean_up(self):
+        p, c = self.w9(fails=False)
+        self.assertEqual(p.returncode, 0, p.stdout[-3000:] + p.stderr[-2000:])
+        self.assertNotIn('its stop failed', p.stdout)
+        self.assertIn('nfs7-serve.sh cleanup --run %s --name w6 --pin clear --apply' % RUN, c)
 
 
 class W7ReadBack(unittest.TestCase):

@@ -233,8 +233,11 @@ class NetOnR6Undo(unittest.TestCase):
         self.assertIn('REFUSED Rocky must be stopped to restore rocky.conf (bhyve has no PCI hot-plug)',
                       ev('undo-w3-components.txt'))
         # G1: the byte copy's SHA-256 is checked in the rollback's own dry run, before that refusal.
-        self.assertIn('PASS byte copy %s/rocky.conf.before: SHA-256 %s = its record = --conf-sha' % (self.keep, CONF_SHA),
+        # r6 recorded it as "PASS byte copy ..."; since bc5 review round 1 (N3) a part check
+        # says "ok:", and the refusal is not preceded by a PASS line last on stdout.
+        self.assertIn('ok: byte copy %s/rocky.conf.before: SHA-256 %s = its record = --conf-sha' % (self.keep, CONF_SHA),
                       p.stdout)
+        self.assertNotIn('PASS', p.stdout)
         copy = self.keep / 'rocky.conf.before'
         copy.write_text(CONF_BEFORE + '\n')
         p = self.net('rollback', '--pin-clear', '--conf-sha', CONF_SHA)

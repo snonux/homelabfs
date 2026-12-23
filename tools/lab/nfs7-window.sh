@@ -81,7 +81,42 @@ act() {
 }
 die() {
 	printf 'REFUSED %s\n' "$*" >&2
+	REFUSAL=$*
 	exit 2
+}
+
+# --- the last line (task bc5, review round 1) ----------------------------------------
+# Every end of a window action (preflight, run, rollback, cleanup, undo-w3)
+# prints its own RESULT line as the last line on stdout: a pass, a dry run,
+# a failure, a refusal, an error and a signal (not SIGKILL, which no shell
+# sees). result prints one; result_at_exit prints one for an end that had
+# none. A dry run says so in it (W0 only reads, so never for W0).
+RESULT_SAID=0 RESULT_NAME='' REFUSAL='' SIGNAL=''
+result() { say "RESULT $*"; RESULT_SAID=1; }
+dry_note() { [ "$APPLY" = 1 ] || [ "$RESULT_NAME" = W0 ] || printf ' (dry run: nothing was done)'; }
+result_at_exit() {
+	local rc=$?
+	trap - EXIT
+	if [ -n "$RESULT_NAME" ] && [ "$RESULT_SAID" = 0 ]; then
+		if [ -n "$SIGNAL" ]; then
+			result "STOP $RESULT_NAME SIG$SIGNAL: ended by a signal, nothing rolled back; inspect$(dry_note)"
+		elif [ -n "$REFUSAL" ]; then
+			result "REFUSED $RESULT_NAME: $REFUSAL$(dry_note)"
+		elif [ "$rc" = 2 ]; then
+			result "REFUSED $RESULT_NAME: see the lines above and stderr$(dry_note)"
+		else
+			result "STOP $RESULT_NAME rc $rc: ended without its own line (an error above)$(dry_note)"
+		fi
+	fi
+	exit "$rc"
+}
+# result_trap NAME: from here on every end of the action NAME has its line.
+result_trap() {
+	RESULT_NAME=$1
+	trap result_at_exit EXIT
+	trap 'SIGNAL=INT; exit 130' INT
+	trap 'SIGNAL=TERM; exit 143' TERM
+	trap 'SIGNAL=HUP; exit 129' HUP
 }
 now() { date +%s; }
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -96,6 +131,7 @@ watchdog_line() {
 
 usage() {
 	sed -n '6,13p' "${BASH_SOURCE[0]}" >&2
+	REFUSAL=usage
 	exit 2
 }
 
@@ -1693,9 +1729,16 @@ volumes() { sed -n 's/.* intent vol \([a-z0-9-]*\)$/\1/p' "$E/journal" 2>/dev/nu
 journaled() { grep -q " intent $1\( \|\$\)" "$E/journal" 2>/dev/null; }
 
 # unwind_mounts: stop every lifetime and end the namespace (pin clear only).
+# A volume whose stop failed goes into STOP_FAILED (batch review 6, N4): W9
+# keeps it and ends with 1; the rollback goes on as before (it removes no
+# volume, and must still start Rocky).
+STOP_FAILED=''
 unwind_mounts() {
 	local v
-	for v in $(volumes); do serve stop --name "$v" --pin clear "${AF[@]}" || true; done
+	STOP_FAILED=''
+	for v in $(volumes); do
+		serve stop --name "$v" --pin clear "${AF[@]}" || { STOP_FAILED="$STOP_FAILED $v"; say "stop of volume $v failed (above)"; }
+	done
 	journaled W6 || journaled W7 || journaled W8 || return 0
 	client ns-down "${AF[@]}"
 }
@@ -1820,8 +1863,12 @@ w9() {
 		return 3
 	fi
 	unwind_mounts || rc=1
+	[ -z "$STOP_FAILED" ] || rc=1
 	rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1
-	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
+	for v in $(volumes); do
+		case " $STOP_FAILED " in *" $v "*) say "W9: volume $v kept: its stop failed"; continue ;; esac
+		serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"
+	done
 	jail_rollback || rc=1
 	final_state
 	replication || rc=1
@@ -1838,7 +1885,7 @@ w9() {
 # --- steps -------------------------------------------------------------------------------
 
 # dry_run_end STEP (task bc5): a dry run's last line, never an apply's RESULT PASS.
-dry_run_end() { say "RESULT DRY RUN $1: nothing was done"; }
+dry_run_end() { result "DRY RUN $1: nothing was done"; }
 
 # run_step STEP FUNCTION: journal, log, state; a STOP rolls back (section 6).
 run_step() {
@@ -1854,12 +1901,13 @@ run_step() {
 	if [ "$rc" = 0 ]; then
 		state_set "$step" passed
 		# bc5: a dry run has its own last line; W0 only reads, its PASS is real.
-		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then say "RESULT PASS $step"; else dry_run_end "$step"; fi
+		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then result "PASS $step"; else dry_run_end "$step"; fi
 		return 0
 	fi
 	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
-	if [ "$step" = W5 ] && [ "$rc" = 1 ]; then
-		say "RESULT FAIL W5: W6-W8 do not run; next W5b, then W9"
+	# Review round 1, N1: only an applied W5 sends the window on to W5b.
+	if [ "$step" = W5 ] && [ "$rc" = 1 ] && [ "$APPLY" = 1 ]; then
+		result "FAIL W5: W6-W8 do not run; next W5b, then W9"
 		return 1
 	fi
 	stop_window "$step" "$rc"
@@ -1879,23 +1927,25 @@ rocky_lost() {
 
 stop_window() {
 	local r=0
-	[ "$APPLY" = 1 ] || { say "RESULT STOP $1 (dry run: nothing to roll back)"; return 1; }
+	# Review round 1, N2: W0 only reads; its STOP is no dry run.
+	[ "$1" != W0 ] || [ "$APPLY" = 1 ] || { result "STOP W0 rc $2 (read-only: nothing to roll back)"; return 1; }
+	[ "$APPLY" = 1 ] || { result "STOP $1 (dry run: nothing to roll back)"; return 1; }
 	# B1, section 8: Rocky running without ssh. Stop and report; no rollback
 	# (each needs ssh or a Rocky stop), never a forced stop: the operator
 	# repairs through Rocky's VNC console on f3 (R2).
 	if rocky_lost; then
 		journal "rocky-unreachable $1"
-		say "RESULT STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, Rocky never forced;"
 		say "  rescue through Rocky's VNC console as plan section 8 says: ssh -L 5900:127.0.0.1:5900 f3, then a VNC client on localhost:5900 (vm console rocky gives no login)"
+		result "STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, Rocky never forced (rescue: the line above)"
 		return 1
 	fi
 	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || [ "$1" = undo-w3 ] || { rollback_all || r=$?; }
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
 		mark_pinned
-		say "RESULT STOP PINNED $1"
+		result "STOP PINNED $1"
 		return 3
 	fi
-	say "RESULT STOP $1 rc $2 (rollback rc $r; failed resources kept)"
+	result "STOP $1 rc $2 (rollback rc $r; failed resources kept)"
 	return 1
 }
 
@@ -1903,6 +1953,21 @@ stop_window() {
 undo_free() {
 	! grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null ||
 		die "$E is undo-w3's run; a window takes the next run number and its own folder (B7)"
+}
+
+# rollback_end: the rollback action and its own last line (review round 1,
+# B1 and N4): a pass, a dry run, a failure or the pin; the exit status is
+# rollback_all's.
+rollback_end() {
+	local rc=0
+	rollback_all || rc=$?
+	case $rc:$APPLY in
+	0:1) result "PASS rollback" ;;
+	0:*) dry_run_end rollback ;;
+	3:*) result "STOP PINNED rollback$(dry_note)" ;;
+	*) result "STOP rollback rc $rc$([ "$APPLY" = 0 ] || echo ' (failed resources kept)')$(dry_note)" ;;
+	esac
+	return "$rc"
 }
 
 step_fn() {
@@ -1915,6 +1980,10 @@ step_fn() {
 
 main() {
 	parse "$@"
+	case $ACTION in
+	preflight) result_trap W0 ;; run) result_trap "${STEP:-run}" ;; rollback) result_trap rollback ;;
+	cleanup) result_trap W9 ;; undo-w3) result_trap undo-w3 ;;
+	esac
 	case $ACTION in
 	plan) plan ;;
 	preflight) plan_ok && undo_free && run_step W0 preflight ;;
@@ -1929,7 +1998,7 @@ main() {
 		undo_free
 		STEP=rollback
 		mkdir -p "$E/rollback"
-		rollback_all && { [ "$APPLY" = 1 ] || dry_run_end rollback; }
+		rollback_end
 		;;
 	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
 	undo-w3)

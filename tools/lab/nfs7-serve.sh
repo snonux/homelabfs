@@ -88,9 +88,13 @@ READY_S=15
 STOP_S=15
 POLL_S=5
 END_S=20
-# A tick holds the volume lock through the fail path at most: SIGUSR1, the
-# grace, SIGQUIT, the grace and a refuse-all start.
-LOCK_S=$((2 * GRACE_S + READY_S + 10))
+EXIT_S=5
+# The longest holds of the volume lock (batch review 6, N5): stop --restart
+# whose new lifetime fails (the SIGTERM wait, the exit status, a failed launch
+# and refuse-all; about 50 s on f3), and a tick's fail path (SIGUSR1, the
+# grace, SIGQUIT, the grace and refuse-all). LOCK_S is the longer plus 10 s.
+HOLD_S=$((STOP_S + EXIT_S + 2 * READY_S)) TICK_S=$((2 * GRACE_S + READY_S))
+LOCK_S=$(((HOLD_S > TICK_S ? HOLD_S : TICK_S) + 10))
 
 APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
 
@@ -322,7 +326,7 @@ lock_skipped() {
 		SKIP_PID=$held SKIP_T=$t
 	elif [ "$SKIP_T" != 0 ] && [ $((t - SKIP_T)) -ge "$LOCK_S" ]; then
 		SKIP_T=0
-		watchdog "dead-man: lock held over $LOCK_S s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it"
+		watchdog "dead-man: lock held over $LOCK_S s (PID $held): no heartbeat check and no refuse-all until $VOL/lock is free; inspect it$([ ! -e "$VOL/lock.break" ] || echo " and $VOL/lock.break, left by a removal that died")"
 	fi
 }
 
@@ -425,7 +429,7 @@ stop_one() {
 	wait_exit "$L" "$STOP_S" || fail "lifetime $(current) did not exit within $STOP_S s after SIGTERM (not killed)"
 	if [ "$(mode_of "$L")" = run ]; then
 		i=0
-		while [ ! -s "$L/server.exit" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+		while [ ! -s "$L/server.exit" ] && [ "$i" -lt $((EXIT_S * 10)) ]; do sleep 0.1; i=$((i + 1)); done
 		say "exit status $(cat "$L/server.exit" 2>/dev/null || echo unknown)"
 		[ "$(cat "$L/server.exit" 2>/dev/null)" = 0 ] || return 1
 	fi

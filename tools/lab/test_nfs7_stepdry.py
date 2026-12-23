@@ -157,6 +157,11 @@ class StepDryRuns(unittest.TestCase):
                  + 'journal "intent W8"\n')
         h.passed('W8')
         cls.dry_run('rollback after W8', 'rollback')
+        # bc5 review round 1, B1: with the pin held (Rocky's pin-check exits
+        # 3) the dry run ended on a tool's line; now on the driver's own.
+        (h.t / 'rocky-pinned').touch()
+        cls.dry_run('rollback pinned', 'rollback')
+        (h.t / 'rocky-pinned').unlink()
         cls.dry_run('W9', 'cleanup')
         h.settle()
         p = h.main('cleanup', '--apply')
@@ -184,14 +189,14 @@ class StepDryRuns(unittest.TestCase):
 
     def check(self, name, result=W.DRY_END, rc=0):
         """The dry run's checks; RESULT: its last line, with the step's name
-        (task bc5: a dry run never ends in RESULT PASS, as an apply does)."""
+        (task bc5: a dry run never ends in RESULT PASS, as an apply does).
+        Every case names its line, the failing ones too (review round 1)."""
         p, changes, changed = self.dry[name]
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, rc, out[-3000:])
         self.assertNotIn('RESULT PASS', out)
-        if result:
-            want = result % name if '%s' in result else result
-            self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], want, out[-3000:])
+        want = result % name if '%s' in result else result
+        self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], want, out[-3000:])
         self.assertEqual(changes, [], name)
         self.assertFalse(changed, '%s: the dry run changed a fake host' % name)
         return out
@@ -276,9 +281,11 @@ class StepDryRuns(unittest.TestCase):
 
     def test_rollback_dry_runs(self):
         # 1: Rocky runs with the NIC; NIC and switch stay (review 2, P2)
-        for name, rc in (('rollback after W4', 0), ('rollback after W5c', 1), ('rollback after W8', 1)):
+        stop = 'RESULT STOP rollback rc 1' + W.DRY
+        for name, rc, want in (('rollback after W4', 0, W.DRY_END % 'rollback'), ('rollback after W5c', 1, stop),
+                               ('rollback after W8', 1, stop), ('rollback pinned', 3, 'RESULT STOP PINNED rollback' + W.DRY)):
             with self.subTest(name):
-                self.check(name, result=W.DRY_END % 'rollback' if rc == 0 else None, rc=rc)
+                self.check(name, result=want, rc=rc)
 
 
 if __name__ == '__main__':

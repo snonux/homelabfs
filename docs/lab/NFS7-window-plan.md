@@ -238,8 +238,11 @@ Any STOP: the driver stops dependent work, runs `pin-check`, then the rollback o
 so far in reverse order (only those listed as safe to roll back at that point, and none of those
 §5a pins while the pin holds), restores the end state of section 2 as far as the pin allows, keeps
 every failed resource and writes `RESULT STOP <step> <reason>` (`RESULT STOP PINNED ...` while the
-pin holds). A passing apply ends `RESULT PASS <step>`, a passing dry run `RESULT DRY RUN <step>: nothing
-was done` (bc5; W0 only reads), as does each `--apply` tool's but nfs7-rocky.sh (keeps r5's pin-check).
+pin holds). Every end of a driver action has its own last `RESULT` line, `rollback` included: a passing apply ends `RESULT PASS <step>`,
+a passing dry run `RESULT DRY RUN <step>: nothing was done` (bc5; W0 only reads), a failed, refused, broken or signalled one says so,
+and in a dry run adds `(dry run: nothing was done)`. Each tool's passing dry run ends the same way, with its action; not nfs7-rocky.sh's:
+read its first line (r5's recorded pin-check is evidence, so it stays as it is). A passing dry run exits 0 here and in these tools,
+unlike fence-window.sh and guestgate.sh (exit 3): their callers test the exit status.
 
 ### W0. Preflight (read-only) and fill
 
@@ -530,19 +533,16 @@ JSON, `mountstats`, `nfs-status`, server logs) and `$E/W8/summary.json`.
 
 ### W9. Cleanup, end state, replication check
 
-- First `nfs7-rocky.sh pin-check`. **Pinned:** the window ends in the
-  pinned state of §5a (server, switch, NIC, connection and table stay;
-  inhibitor and marker files in place; `RESULT STOP PINNED`); only
-  unpinned cleanups run. **Not pinned:** every run daemon on f3 stopped;
+- First `nfs7-rocky.sh pin-check`. **Pinned:** the window ends in the pinned state of §5a (server, switch,
+  NIC, connection and table stay; inhibitor and marker files in place; `RESULT STOP PINNED`); only unpinned
+  cleanups run. **Not pinned:** every run daemon on f3 stopped (a failed stop keeps its volume, W9 ends 1);
   `nfs7-rocky.sh rollback` (table, connection); `nfs7-jail.sh rollback`; passed volumes and the run
-  directories of passed steps removed on f3 and Rocky; the NIC, switch and
-  nfs-utils kept (§9), with `/var/tmp/hfs-nfs7-keep/<run>/` (the byte
-  copy) kept until W3's rollback runs at a later planned Rocky stop.
+  directories of passed steps removed on f3 and Rocky; the NIC, switch and nfs-utils kept (§9), with
+  `/var/tmp/hfs-nfs7-keep/<run>/` (the byte copy) kept until W3's rollback runs at a later planned Rocky stop.
 - Final `vm list`, `swapinfo -k`, Rocky `uname -r`; after the next zrepl
   snapshot, `DONE` and matching GUIDs on f2 (§3).
-- Expected end state (not pinned): Rocky running on the W0 kernel, all
-  four FreeBSD VMs stopped, swap 0, no run process on f3, no NFS mount on
-  Rocky; rpcbind installed but disabled, nothing on port 111 (R1).
+- Expected end state (not pinned): Rocky running on the W0 kernel, all four FreeBSD VMs stopped, swap 0, no
+  run process on f3, no NFS mount on Rocky; rpcbind installed but disabled, nothing on port 111 (R1).
 - Evidence: `$E/W9-final/{f3,rocky}.txt`, `$E/replication.txt`,
   `$E/W9-README.md` (steps, kept and pinned resources; never over an existing file).
 
