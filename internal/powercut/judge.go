@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"git.buetow.org/homelabfs/internal/failpoint"
 )
 
 // Verdicts.
@@ -234,9 +236,16 @@ func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
 			why += fmt.Sprintf("; its files were synced after the cut in command %d", n)
 		}
 	}
+	open := e.midRedo(job) && b != nil && (b.Found == BlockSince || b.Found == BlockMix)
+	switch {
+	case open:
+		why += "; not decided: the start before this one was cut in its redo, and nobody knows how far that was"
+	case b != nil && b.Redone:
+		why += fmt.Sprintf("; not decided: the start before this one had redone command %d and may have written this", b.Checkpoint+1)
+	}
 	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
 	t := j.of(job.Case)
-	if b.fault(j.synced(e, job)) {
+	if b.fault(j.synced(e, job)) && !open {
 		t.failures = append(t.failures, text)
 		return
 	}
@@ -464,6 +473,15 @@ func (e RoundEvidence) held(job Job) bool {
 	}
 	_, ok := e.Acks.Held[job.Name]
 	return ok
+}
+
+// midRedo reports a start whose point lies behind its redo and that was cut before it
+// stood there, without a word: its redo had done any number of frames. One that stood
+// there had committed them all, so no version since a checkpoint is left to excuse.
+func (e RoundEvidence) midRedo(job Job) bool {
+	_, missed := e.missed(job)
+	return job.Resume && !e.held(job) && !missed &&
+		(job.Point == string(failpoint.RecoverRedoCommitted) || job.Point == string(failpoint.RecoverServing))
 }
 
 // missed is what the writer said about a job that ended before its point, if it

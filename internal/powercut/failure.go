@@ -44,6 +44,9 @@ type WriteFailure struct {
 	Stages     []string `json:"undo_stages"`
 	WriteError string   `json:"write_error"`
 	UndoError  string   `json:"undo_error"`
+	// StartError is the error of the truncate that the start before this write made
+	// (to the journal's own size). Such a volume serves reads and refuses every write.
+	StartError string `json:"start_error"`
 	// Unmeasured is why the numbers are missing, if that is known.
 	Unmeasured string `json:"unmeasured"`
 }
@@ -70,6 +73,9 @@ func (f WriteFailure) String() string {
 	}
 	if f.UndoError != "" {
 		text += "; its undo returned: " + f.UndoError
+	}
+	if f.StartError != "" {
+		text += "; the start before it returned: " + f.StartError
 	}
 	return text
 }
@@ -182,20 +188,20 @@ func (w *watch) stage(name string) {
 	}
 }
 
-// failed keeps the first error of the write and the first one of its undo. A truncate
-// outside an undo is the one of a start, which cuts nothing and which a full disk refuses.
+// failed keeps the first error of the write, of its undo and of the start's truncate. A
+// truncate outside an undo is that of a start, which cuts nothing; a full disk refuses it.
 func (w *watch) failed(op string, err error) {
 	if err == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if op == "truncate" && !w.undoing {
-		return
-	}
 	to := &w.seen.WriteError
-	if w.undoing {
+	switch {
+	case w.undoing:
 		to = &w.seen.UndoError
+	case op == "truncate":
+		to = &w.seen.StartError
 	}
 	if *to == "" {
 		*to = op + ": " + err.Error()

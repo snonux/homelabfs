@@ -69,7 +69,7 @@ func cuts(v any, path string) (out []cutTree) {
 }
 
 // TestNothingMissingPasses takes each field, key and element of each file away in
-// turn, then each file: no PASS. A field of a list is taken once for all elements,
+// turn, then each file: no PASS, except for the driver's state. A field of a list is taken once for all elements,
 // for the check is the same for each; an element itself is taken every time.
 func TestNothingMissingPasses(t *testing.T) {
 	dir := complete(t)
@@ -99,7 +99,9 @@ func TestNothingMissingPasses(t *testing.T) {
 		if err := os.Remove(p); err != nil {
 			return err
 		}
-		if verdict() == Pass {
+		if name == "state" { // named, and it bars no PASS: TestHowTheWindowEnded
+			expect(t, "no state", Pass, "its state is missing", dir)
+		} else if verdict() == Pass {
 			t.Errorf("PASS without %s", name)
 		}
 		// Rounds 3 to 11 have the same files; round 12 has left.json too.

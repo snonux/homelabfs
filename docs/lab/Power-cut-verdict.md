@@ -61,9 +61,13 @@ job of a later round of the same run, or the case `left`
   - INCONCLUSIVE: a mix with the checkpointed version, a later version of which nobody knows
     whether it was synced, or not decidable.
 
-  One exception: a `start` or `pointer` volume had a start before this one, and its redo may
-  have written the versions since the checkpoint again. There they are never held against the
-  syncs, for the evidence cannot tell; the checkpointed version is.
+  **A start that was cut before this one excuses only what its redo had written again.** At
+  `index opened` that is nothing. At `redo write` it is one frame, the first command after the
+  checkpoint: its version under a later sync is `not decided`, by that name, and INCONCLUSIVE;
+  every other is a FAIL. At `redo committed` and `serving` the redo was committed, so nothing is
+  left to excuse; if the cut came before the start stood there, nobody knows how far it was, and
+  a version since the checkpoint is `not decided`. A `pointer` volume was closed before its
+  start, so its redo writes nothing. The checkpointed version is never excused.
 
   These volumes sync a block that is written again in one place only: each index commit
   syncs the files of its interval before the index names it (C1, `beforeCommit` in
@@ -89,7 +93,9 @@ job of a later round of the same run, or the case `left`
   named and INCONCLUSIVE too.
 - **A window that failed is named and can pass.** If `state` says `window failed`, or the window
   began and `finish` ran without an end of it, the verdicts `runs` and `all` both say so; no
-  PASS is printed without that line. It does not bar the PASS: each volume that was cut has to
+  PASS is printed without that line. A `state` that is missing, empty or without an end is named
+  the same way. The driver writes `verdict.txt` while its window runs, so that file always has the
+  line `no end: it runs yet, or …`; what counts is `judge` over the finished folder. It does not bar the PASS: each volume that was cut has to
   be judged all the same and what is missing is a hole, so an early end hides nothing. If it
   did bar it, one lost connection in `bench` would cost all runs of a build, and the operator
   would do better to leave the folder out, which `judge` cannot see.
@@ -119,6 +125,14 @@ job of a later round of the same run, or the case `left`
   **It is also a FAIL if the journal ends in half a frame** after the stop or after the
   restart, whatever stage the undo reached or error it returned. An end that nobody
   measured: INCONCLUSIVE.
+  **A start on the full dataset that is refused is a FAIL**, also if the volume opens later with
+  more room. (It happens after a write that failed between two frames.) Such a start owes a
+  truncate, serves reads and refuses writes (Durability, "The undo on a full ZFS dataset"). The
+  design names one refusal: a start that has to write payload again and has no room for it. So
+  it is INCONCLUSIVE only if the error is want of space **and** the file system of payload and
+  index was measured full. In a window that one has a dataset of its own with room.
+  The error of the truncate that a start makes itself, `EIO` as well, is recorded
+  (`start_error`), named with the attempt, and lowers nothing: no write was acknowledged after it.
 - `full inside a frame` is **COUNTED**, like the torn tails, and does not decide the whole: how
   many writes failed inside a frame, which only two measured numbers prove (the file was
   longer than the end of its last whole frame). On ZFS it is rare and needs frames that no

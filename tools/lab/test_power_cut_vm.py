@@ -20,23 +20,39 @@ from test_power_cut import RUN, write
 
 SCRIPT = pc.HERE / 'power-cut-vm.sh'
 RUN_SH = '#!/bin/sh\n[ ! -e "$T/no-boot" ] || exit 1\n"$T/vm/qemu-fake" &\necho $! > "$T/vm/vm.pid"\nwait\n'
+LATE_REAPER = """#!/usr/bin/env python3
+import os, subprocess, time
+vm = os.environ['T'] + '/vm/'
+p = subprocess.Popen([vm + 'qemu-fake'])
+open(vm + 'vm.pid', 'w').write(str(p.pid))
+while open('/proc/%d/stat' % p.pid).read().split()[2] != 'Z':
+    time.sleep(0.01)
+time.sleep(1)
+p.wait()
+"""
 # The writer ends with the VM, and the unsynced control loses its end.
 VSSH = r"""#!/bin/bash
 export T=%s
-p=$(cat "$T/vm/vm.pid") && kill -0 "$p" 2>/dev/null || exit 255
+p=$(cat "$T/vm/vm.pid")
+# Killed and not reaped yet is dead: no guest answers, and what ran in it has ended.
+alive() { grep -q '^State:.[^Z]' "/proc/$p/status" 2>/dev/null; }
+alive || exit 255
 export PATH="$T/guest:/usr/bin:/bin"
 c=${1//\/pc-power-cut/$T/groot/pc-power-cut}
 case $c in
 *'hfs-powercut write '*)
 	"$T/tool" write -round "${c##* }" <&0 & w=$!
-	(while kill -0 "$p" 2>/dev/null; do sleep 0.02; done; kill -KILL $w; for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; done) >/dev/null 2>&1 &
+	(while alive; do sleep 0.02; done; kill -KILL $w; for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; done) >/dev/null 2>&1 &
 	wait $w ;;
 *segment.test*TestZFSFull*)
 	echo "$c" >> "$T/segment"
 	echo '=== RUN   TestZFSFull'
 	case $c in
-	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while kill -0 "$p" 2>/dev/null; do sleep 0.02; done; exit 255 ;;
-	*zfsfull-failed-*) exit 1 ;;
+	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while alive; do sleep 0.02; done; exit 255 ;;
+	*zfsfull-failed-*-front*)
+		[ "$(stat -c %%s "$T"/groot/pc-*/zfsfull-failed-1-front/segments/s/1.open.hfj)" = 5000 ] || exit 1
+		cat "$T/front"; ! grep -q want "$T/front"; exit ;;
+	*zfsfull-failed-*) d=${c#*HFS_ZFS_FULL=}; d=${d%%%% *}; mkdir -p "$d/segments/s"; truncate -s 9000 "$d/segments/s/1.open.hfj"; cat "$T/refused"; exit 1 ;;
 	esac ;;
 '/bin/sh -s -- '*)
 	sed -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' > "$T/gstdin"
@@ -46,6 +62,10 @@ case $c in
 *) eval "$c" ;;
 esac
 """
+# What TestZFSFull prints when half a frame refuses the start, and when it starts.
+TORN = '    undo_zfs_test.go:180: incomplete journal tail segments/s/1.open.hfj at 5000 of 9000\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
+OPENS = '    undo_zfs_test.go:187: the journal opens with %d records\n'
+LOST = OPENS % 3 + '    undo_zfs_test.go:189: 3 records, want the 41 acknowledged ones\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
 
 
 def setUpModule():
@@ -76,6 +96,8 @@ class VM(unittest.TestCase):
         shutil.copy(pc.BUILT / 'tool', t / 'bin/hfs-powercut')
         write(t / 'bin/hfs-powercut.freebsd', 'fake')
         write(t / 'bin/segment.test', 'fake')
+        write(t / 'refused', TORN)
+        write(t / 'front', OPENS % 41)
         self.env = dict(os.environ, T=str(t), HFS_POWERCUT_VM_WAIT='60')
 
     def off(self):
@@ -115,11 +137,41 @@ class VM(unittest.TestCase):
         lines = (self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()
         self.assertEqual([l.split()[0] for l in lines], ['undone-1', 'failed-1', 'undone-2', 'failed-2'])
         for line in lines:
-            m = re.fullmatch(r'(\w+)-\d acknowledged 41 boot_before (\S+ \S+) boot_after (\S+ \S+) exit (\d)', line)
+            m = re.fullmatch(r'(\w+)-\d acknowledged 41 boot_before (\S+ \S+) boot_after (\S+ \S+) exit (\d)(.*)', line)
             self.assertTrue(m, line)
             self.assertNotEqual(m[2], m[3])
             self.assertEqual(m[4], '1' if m[1] == 'failed' else '0')
-        self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 4)
+            self.assertEqual(m[5], ' half a frame, every acknowledged record in front of it' if m[1] == 'failed' else '')
+        # Two second runs at each point, and at "failed" the count in a copy cut at the half frame.
+        self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 6)
+        for k in (1, 2):
+            self.assertEqual((self.t / ('groot/pc-%s/zfsfull-failed-%d/segments/s/1.open.hfj' % (RUN, k))).stat().st_size, 9000)
+
+    def test_zfsfull_takes_nothing_else_for_the_known_gap(self):
+        whole = TORN.replace('5000 of 9000', '9000 of 9000')
+        cases = {'records were lost': (LOST, OPENS % 41), 'lost in front of the half frame': (TORN, LOST),
+                 'another error': ('    undo_zfs_test.go:180: J0 sync x: input/output error\n', OPENS % 41),
+                 'half a frame and another error': (TORN + '    undo_zfs_test.go:189: more\n', OPENS % 41),
+                 'no word': ('', OPENS % 41), 'no half frame': (whole, OPENS % 41), 'nothing counted': (TORN, '')}
+        for n, (name, (refused, front)) in enumerate(cases.items()):
+            with self.subTest(name):
+                write(self.t / 'refused', refused)
+                write(self.t / 'front', front)
+                shutil.rmtree(self.t / 'groot')
+                (self.t / 'groot').mkdir()
+                for f in ('zfs', 'snaps', 'origins'):
+                    if (self.t / f).is_file():
+                        (self.t / f).unlink()
+                self.assertIn('failed-1: FAIL', self.drive('--last', '1', 'zfsfull', want=1, evidence='e%d' % n))
+                self.assertIn('window failed', (self.t / ('e%d/state' % n)).read_text())
+                self.assertNotIn('in front', (self.t / ('e%d/zfsfull/rounds.txt' % n)).read_text())
+
+    def test_a_killed_vm_that_nobody_has_reaped_yet_does_not_run(self):
+        # run.sh leaves the dead VM in the process table for a second, as init may.
+        write(self.t / 'vm/run.sh', LATE_REAPER)
+        self.env['HFS_POWERCUT_VM_WAIT'] = '15'
+        self.drive('--last', '1', 'zfsfull')
+        self.assertEqual(len((self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()), 2)
 
     def test_refuses(self):
         for args in ((), ('cut',), ('--last', '0', 'cuts'), ('--last',)):

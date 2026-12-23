@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -49,6 +50,11 @@ type FullAttempt struct {
 	Full   bool   `json:"full"`
 	// Stop is the error of the stop, if any; a blocked service may have one.
 	Stop string `json:"stop"`
+	// Refused is the error of a start on the full dataset, after a write that failed
+	// between two frames. NoRoom: it was refused for want of space, and the file system
+	// of its payload and index, which a start may have to write, was full as well.
+	Refused string `json:"refused"`
+	NoRoom  bool   `json:"no_room"`
 	// WriteFailure is the last write that failed. After is the journal once the
 	// volume was stopped, before the quota was raised.
 	WriteFailure
@@ -105,8 +111,9 @@ func fillUntilInside(ctx context.Context, j Job, more func() (bool, error), unde
 			return a, err
 		}
 		if err != nil {
-			// VerifyFull opens it with more room and decides.
-			a.Stop = "the start after a write that failed between two frames: " + err.Error()
+			// VerifyFull opens it with more room, but that says nothing about this start.
+			a.Refused, a.NoRoom = err.Error(), noRoom(err, filepath.Join(j.Dir, "workspaces"))
+			a.StartError = w.failure().StartError
 			return a, nil
 		}
 		for a.Failed, a.Stop = "", ""; a.Failed == "" && a.Acked < maxFill; {
@@ -135,6 +142,18 @@ func fillUntilInside(ctx context.Context, j Job, more func() (bool, error), unde
 	}
 }
 
+// noRoom reports that a start was refused for want of space and that dir, where it keeps
+// payload and index, has none: a payload write that failed is repeated by the next start,
+// which refuses while there is no room (Durability, "Other truncates and failed writes").
+// In the lab dir is a dataset of its own with room, and nothing excuses a refusal.
+func noRoom(err error, dir string) bool {
+	var s syscall.Statfs_t
+	if !errors.Is(err, syscall.ENOSPC) && !errors.Is(err, syscall.EDQUOT) && !errors.Is(err, fsapi.NoSpace) || syscall.Statfs(dir, &s) != nil {
+		return false
+	}
+	return int64(s.Bavail)*int64(s.Bsize) < probeBytes
+}
+
 // waitForUndo returns once the journal ends in a whole frame, or after undoTime.
 func waitForUndo(dir string) {
 	for end := time.Now().Add(undoTime); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
@@ -144,12 +163,15 @@ func waitForUndo(dir string) {
 	}
 }
 
-// isFull tries to write 4 MiB to a new file. It stays: removing it could make
+// probeBytes no longer fit a dataset that is full.
+const probeBytes = 4 << 20
+
+// isFull tries to write probeBytes to a new file. It stays: removing it could make
 // the room that the next start must not need.
 func isFull(path string) (bool, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
-		_, err = f.Write(Frame(2, 0, 1, 4<<20))
+		_, err = f.Write(Frame(2, 0, 1, probeBytes))
 		err = errors.Join(err, f.Sync(), f.Close())
 	}
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
@@ -202,6 +224,10 @@ func (a FullAttempt) judge() (why, verdict string) {
 		return fmt.Sprintf(": outcome %q, state after %d commands, %d acknowledged: %s", r.Outcome, r.At, a.Acked, r.Error), Fail
 	case half != "":
 		return ": " + half, Fail
+	case a.Refused != "" && !a.NoRoom:
+		return ": a start on the full dataset was refused: " + a.Refused, Fail
+	case a.Refused != "":
+		return ": a start was refused, and its payload and index had no room either: " + a.Refused, Inconclusive
 	case r == nil:
 		return " was not verified", Inconclusive
 	case a.Failed == "" || !a.Full:
@@ -229,6 +255,11 @@ func countInside(attempts []FullAttempt) Verdict {
 		}
 		all++
 		v.Why = append(v.Why, fmt.Sprintf("%s: %s (try %d)", a.at(i), a.WriteFailure, len(a.Earlier)+1))
+		for try, f := range a.Earlier {
+			if f.StartError != "" {
+				v.Why = append(v.Why, fmt.Sprintf("%s: %s (try %d)", a.at(i), f, try+1))
+			}
+		}
 		if in, _ := a.place(); in && a.Failed != "" && a.Full && a.Acked > 0 {
 			inside++
 			places[*a.SizeAtFailure] = true

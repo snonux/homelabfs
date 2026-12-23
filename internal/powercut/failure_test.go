@@ -160,7 +160,7 @@ func TestATruncateOfAStartIsNoWrite(t *testing.T) {
 	w.failed("write", syscall.ENOSPC)
 	w.stage("before-undo")
 	w.failed("truncate", syscall.EDQUOT)
-	if f := w.failure(); f.WriteError != "write: "+syscall.ENOSPC.Error() || f.UndoError != "truncate: "+syscall.EDQUOT.Error() {
+	if f := w.failure(); f.StartError != "truncate: "+syscall.EDQUOT.Error() || !strings.Contains(f.String(), "the start before it returned: "+f.StartError) || f.WriteError != "write: "+syscall.ENOSPC.Error() || f.UndoError != "truncate: "+syscall.EDQUOT.Error() {
 		t.Errorf("%+v", f)
 	}
 }

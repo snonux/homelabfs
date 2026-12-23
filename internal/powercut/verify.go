@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
@@ -144,7 +145,7 @@ func (r *Result) check(ctx context.Context, j Job) error {
 	}
 	st := c.v.Service.Reuse()
 	r.Reused, r.Fallback, r.Unverified = st.Reused, st.Refused, st.RedoUnverified
-	r.Block = examine(j, kept, st.Refused, j.starts())
+	r.Block = examine(j, kept, st.Refused, j.Resume && j.Point == string(failpoint.RecoverRedoWrite))
 	if j.Fill {
 		if r.Journal, err = journalEnd(j.Dir); err != nil {
 			r.Unmeasured = err.Error()

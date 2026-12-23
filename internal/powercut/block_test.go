@@ -234,9 +234,7 @@ func TestALostWriteIsNamed(t *testing.T) {
 				if r.Outcome != OutcomeOK || !rewritten.MatchString(r.Fallback) {
 					break // the redo does not read this block, whatever it holds
 				}
-				if found[r.Block.Found]++; r.Block.Found == BlockSince && found[BlockSince] == 1 {
-					startedBefore(t, copied(t, j), p, old, n)
-				}
+				found[r.Block.Found]++
 				if len(r.Block.Parts) != 1 || r.Block.Parts[0] != v.command {
 					t.Errorf("command %d's bytes: %s", v.command, r.Block)
 				}
@@ -257,19 +255,6 @@ func TestALostWriteIsNamed(t *testing.T) {
 	t.Logf("found %v, %d at the checkpoint and synced later", found, covered)
 	if covered == 0 || found[BlockSince] == 0 || found[BlockCheckpointed] == 0 {
 		t.Errorf("found %v: want a version after the checkpoint and the checkpointed one", found)
-	}
-}
-
-// startedBefore: the same bytes in a volume whose job was a start are no fault, for the
-// redo of that start may have written them again.
-func startedBefore(t *testing.T, x Job, p string, raw []byte, n int) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(x.Dir, p), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	x.Resume = true
-	if r := verifyVolume(t.Context(), x, n); r.Block == nil || !r.Block.Redone || r.Block.fault(1<<30) {
-		t.Errorf("after an earlier start: %+v", r.Block)
 	}
 }
 
@@ -371,8 +356,8 @@ func TestSyncsNameTheirCommand(t *testing.T) {
 }
 
 // TestAVersionSinceTheCheckpoint (review T2): it may stand there only if no sync covered
-// the next one. A mix is as old as its older part. After an earlier start of the volume
-// the redo has written the versions again, so then the syncs say nothing.
+// the next one. A mix is as old as its older part. What an earlier start may have written
+// again is not decided then, and the finding says so.
 func TestAVersionSinceTheCheckpoint(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -385,7 +370,8 @@ func TestAVersionSinceTheCheckpoint(t *testing.T) {
 		{"the newest version", 0, 160, false, Pass},
 		{"the next version was synced", 150, 151, false, Fail},
 		{"the cut fell in that command", 150, 150, false, Inconclusive},
-		{"written again by a redo", 150, 155, true, Pass},
+		{"written again by a redo", 150, 155, true, Inconclusive},
+		{"written again, and never synced", 150, 149, true, Pass},
 	} {
 		for _, b := range []*BlockReport{
 			{Checkpoint: 140, Found: BlockSince, Parts: []int{145}, Rewritten: tc.next, Redone: tc.redone},
@@ -397,12 +383,14 @@ func TestAVersionSinceTheCheckpoint(t *testing.T) {
 			r.Reused, r.Fallback, r.Block = false, rewrote, b
 			if v := verdictOf(t, JudgeCuts(e, Options{}), "all"); v.Verdict != tc.want {
 				t.Errorf("%s, %s: %+v, want %s", b.Found, tc.name, v, tc.want)
+			} else if text := strings.Join(v.Why, "\n"); tc.redone && tc.want != Pass && !strings.Contains(text, "not decided: the start before this one had redone command 141") {
+				t.Errorf("%s, %s: not named: %s", b.Found, tc.name, text)
 			}
 		}
 	}
 	for _, starts := range []bool{false, true} {
 		b := examine(Job{Dir: t.TempDir()}, "", rewrote, starts)
-		if b.Redone != starts || b.harmless(0) || b.fault(9) {
+		if b.Redone || b.harmless(0) || b.fault(9) {
 			t.Errorf("%+v", b)
 		}
 	}

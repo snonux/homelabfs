@@ -42,6 +42,7 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 		}
 	}
 	planned(t, dir, strings.Repeat("a", 64))
+	putText(t, dir, "state", "1 window started\n2 window passed\n3 finish passed\n")
 	if err := os.WriteFile(filepath.Join(dir, "run"), []byte("o55-20270101-r1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
