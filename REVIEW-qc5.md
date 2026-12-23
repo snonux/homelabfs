@@ -4,7 +4,7 @@
 > `origin/qc5-window-prep` (`ce291233`) against `origin/main` (`707aadfe`). When: before
 > the run on f3, and when the points below are fixed. Sections: result; blocking;
 > before the run; other findings; the seven questions; the conditions; mutants; checks;
-> not checked.
+> not checked; round 2 (`58cdb1c8`), which has the verdict that counts now.
 
 Report only: no file of the branch was changed. My tests are
 `tools/lab/test_review_qc5.py` and `internal/vmproc/reviewqc5_test.go`, on this branch only.
@@ -235,3 +235,86 @@ own look (`guests_gone`).
 - `golangci-lint` and `shellcheck`.
 
 Verdict of round 1: PASS, with the two conditions under Result.
+
+# Round 2
+
+Reviewed: `git diff a6935bbf 102c1443` and the merge `58cdb1c8` (main `b2ffeb10`). Report only.
+My tests are now `tools/lab/test_review2_qc5.py`. Those of round 1 are gone from this branch:
+their gaps are closed, and the others are the author's (`test_guest_vm_aborts.py`).
+
+**For the merge: PASS with conditions. For a window: PASS with conditions.** The scripts and the
+sheet are right; what is wrong is in four tests.
+
+| For | Condition |
+|---|---|
+| The merge | Point 1: the two tests of this branch pass on the merged commit |
+| A window | The full suite and all tests of the lab drivers pass on exactly the commit that is used (AGENTS.md, Tests). Today they cannot: point 1, two of them in main |
+
+## Findings
+
+1. **Four tests fail since the evidence of today's fence runs is in the repository.** They want
+   `none of the 1 runs` or `none of the 2 runs` from `owed`, which also counts the real folder
+   `docs/lab/results`. It now holds `fence-20261223-r1` and `-r2`, so the answer is 3 or 4. The
+   tool is right, the tests are not isolated.
+   - This branch: `test_guest_vm_aborts.py:139` (`Crash.test_both_locked_end_the_debt`) and `:185`
+     (`Owing.test_the_fence_window_and_this_one_see_each_other`). They passed on `102c1443`'s
+     contents and broke by the merge.
+   - Main, since `af2b00ea`: `test_fence_two_runs.py:206` and `test_fence_dry_run.py:119`.
+
+   *Reproduce:* `PYTHONPATH=tools/lab python3 -B -m unittest test_guest_vm_aborts.Crash.test_both_locked_end_the_debt`.
+   *Fix:* do not only change the number, for the next evidence breaks it again: want
+   `none of the [0-9]+ runs`, or run the driver from a copy with its own results folder, as my
+   `TodaysRuns` does.
+2. **The sheet does not name the full suite** as a precondition. One line in 3.2 is enough.
+
+## Round 1's conditions and points
+
+| Round 1 | Now |
+|---|---|
+| Condition 1, a pid must be seen | Met by the tool: `install` fails without it. Before Rocky's stop the driver also wants the daemon's pid and `OK etcd ended`; else `CANCELLED` |
+| Condition 2, the checks by eye, a person, nobody else | Met by the sheet: 3.1 and 3.5 |
+| 2, the sheet alone | Met. Hosts, commands, last lines, end state and crash of f3 are there |
+| 3, a tap must have the PID first | Met: the watch does not begin, and the guest is not asked to end |
+| 4, `go test` as a normal user | Met: skips without root |
+| 5, `Locked` hfs-test1 | Met: down only for a lock of this host, without a vmm context and without a process |
+| 6, `right` without its test | Met |
+| 7, checks without a test | Tests were added; I did not repeat the mutants |
+| 8, the two races | Met: signals go out as uid 8750, and `end-stop` stops hfs-test0 alone |
+
+## Can something new leave Rocky down, or start a guest beside it?
+
+**I found nothing.**
+
+- `Locked` counts as down only for the decision not to stop hfs-test1. Every start of Rocky still
+  asks `fence-host.sh`, which looks again. A lock of another host, a guest that is just
+  starting, an empty answer and a failed call are not down.
+- A cut `stop-lab` or `start-lab` in its new form still bars Rocky's start.
+- If f3 comes back with Rocky while the driver lives, neither hfs-test0 nor hfs-test1 starts.
+- If the answer about etcd cannot be written, or the daemon's pid file is lost, the window is
+  cancelled before Rocky's stop.
+- `fence-host.sh`: the shared scripts have the SHA-256 of those that passed on f3 today
+  (`20261223-fence-r2/plan.sha256sums`), except `fence-owed.sh`. The larger of RSS and largest
+  object counts, so nothing counts twice; r2's projection was 0.18e9 bytes too low, the safe side.
+- hfs-test1's own rule has room: after Rocky's stop f3 had 14.2e9 bytes in free pages. Less
+  2 GiB for hfs-test0 that is far above the 6 GiB that it wants.
+
+## Does `owed` name every run?
+
+**Yes**, tried with today's real evidence and all three drivers, which answer alike. As it is,
+nothing is owed. `r2` without `finish passed`, with a state older than its journal, `r1` without a
+state, one owing run of each kind, and a fence run whose checkout is gone: each is named, with
+the command of its own driver where the folder is there. A checkout without this branch still
+says `OWES FINISH ?` to a guest-vm line; that ends with the merge.
+
+## The product
+
+`guestVMReleased` is `false`. Against main the branch changes no Go file but tests, so the default
+path is unchanged. New for an operator is only the alert `HomelabFSCSIGuestRefused`; its series
+exists only with `guest_vm`.
+
+## Checks and gaps
+
+My 12 tests, a whole window with the witness of round 1, the Go rehearsal, `TestWatch*`, the
+alert tests, `go vet` for FreeBSD of both packages, and the size check of the docs: ok.
+Not checked: anything on f3, the full suite, the Go code that main brought, and the author's
+other runs. That `kill` as uid 8750 reaches the canary is seen first before Rocky's stop.
