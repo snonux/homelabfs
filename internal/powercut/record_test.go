@@ -193,12 +193,14 @@ func refusedRound(t *testing.T, line string) []RoundEvidence {
 
 // TestARefusedStartFails: the start job is the first opener of a volume that
 // was cut. If it is refused, the volume does not open: FAIL, also when the next
-// start, after another cut, opens it. A start that only passed its point is
-// none, and half a frame is counted as everywhere else.
+// start, after another cut, opens it. A start that rebuilt is none, but has to
+// say why, and half a frame is counted as everywhere else.
 func TestARefusedStartFails(t *testing.T) {
 	for _, tc := range []struct{ line, start, all, why string }{
 		{"N start index.db: checksum mismatch", Fail, Fail, "checksum mismatch"},
-		{"N start", Pass, Pass, ""},
+		{"B start " + rewrote, Pass, Pass, "block 1"},
+		{"B start " + damaged, Inconclusive, Inconclusive, "FINDING round 2 start: " + damaged},
+		{"N start", Inconclusive, Inconclusive, "FINDING round 2 start"},
 		{"T start torn tail in s at 738 of 985", Pass, Pass, ""},
 	} {
 		vs := JudgeCuts(refusedRound(t, tc.line), Options{})

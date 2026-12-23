@@ -159,11 +159,11 @@ var judgeCases = []struct {
 	{"the kept store was never reused", 12, func(e []RoundEvidence) {
 		for i := range e {
 			for k := range e[i].Results {
-				e[i].Results[k].Reused, e[i].Results[k].Fallback = false, "no index.db"
+				e[i].Results[k].Reused, e[i].Results[k].Fallback = false, rewrote
 			}
 		}
 	}, CaseWrite, Inconclusive, "reused"},
-	{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, "redo" }, CaseWrite, Pass, "redo"},
+	{"one fallback", 12, func(e []RoundEvidence) { r := result(e, 0, "reuse"); r.Reused, r.Fallback = false, rewrote }, CaseWrite, Pass, "redo"},
 }
 
 func TestJudgeCuts(t *testing.T) {

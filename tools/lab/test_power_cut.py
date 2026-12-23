@@ -253,6 +253,7 @@ class Window(Lab):
         self.to_window()
         rocky = self.pid('rocky')
         out = self.ok(self.drive('window', '--last', '2', '--apply'))
+        self.assertRegex(out, r'(?m)^RESULT PASS window$')
         for case in ('flush', 'cut-01', 'cut-02', 'left', 'full', 'j0', 'bench'):
             self.assertIn('PASS case ' + case, out)
         self.assertIn('PASS Rocky is healthy', out)
@@ -361,7 +362,7 @@ esac
         """R1 of review round 2: the start is refused, then another job fails."""
         self.to_window()
         write(self.t / 'tool', TOOL.replace('case $1 in\n', '''case "$1 $*" in
-"write "*r02.json) "$T/real-tool" "$@" | sed -u 's/^[NP] start.*/N start index.db: checksum mismatch\\nE reuse command 80: input\\/output error/'; exit ;;
+"write "*r02.json) "$T/real-tool" "$@" | sed -u 's/^[NPB] start.*/N start index.db: checksum mismatch\\nE reuse command 80: input\\/output error/'; exit ;;
 esac
 case $1 in
 ''', 1))
@@ -374,11 +375,36 @@ case $1 in
         self.assertIn('FAIL all', self.judge())
         self.assertIn('PASS Rocky is healthy', out)
 
+    def test_a_refused_start_under_a_cut_that_hits_nothing(self):
+        """T1 of review round 3: the driver has to end the recorder itself."""
+        self.to_window()
+        write(self.t / 'tool', TOOL.replace('case $1 in\n', '''case "$1 $*" in
+"write "*r02.json) "$T/real-tool" "$@" | sed -u 's/^[NPB] start.*/N start index.db: checksum mismatch/'; exit ;;
+esac
+case $1 in
+''', 1))
+        text = (self.t / 'f3/vm').read_text()
+        write(self.t / 'f3/vm', text.replace('kill -KILL', '[ ! -e "$T/once" ] || exit 1\ntouch "$T/once"\nkill -KILL', 1))
+        self.env['HFS_POWERCUT_GONE'] = '3'
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '3', '--apply'), 1)
+        self.assertIn('FAIL the guest was not cut', out)
+        self.assertRegex(out, 'FAIL the evidence so far.*checksum mismatch')
+        self.assertTrue(json.loads((self.t / 'e/cut-02/acks.json').read_text())['cut_asked'])
+        # Nothing opens the volume over the evidence of the refusal.
+        self.assertFalse((self.t / 'e/cut-01/left.json').exists())
+        self.assertNotIn('case cut-03', out)
+        self.assertIn('FAIL all', self.judge())
+        self.assertIn('PASS Rocky is healthy', out)
+
     def test_a_short_window(self):
         """The first look: flush, the cuts and the last left volume."""
         self.to_window()
+        self.assertIn('--only-cuts | --short', self.ok(self.drive('window', '--short', '--only-cuts'), 2))
+        self.assertEqual(self.calls(), [])
         out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'))
         self.assertEqual(re.findall(r'^PASS case (\S+)$', out, re.M), ['flush', 'cut-01', 'left'])
+        self.assertRegex(out, r'(?m)^RESULT PASS window --short\b.*full')
+        self.assertIn('RESULT PASS window --short', (self.t / 'e/driver.log').read_text())
 
     def test_the_verdict_names_the_build(self):
         self.to_window()

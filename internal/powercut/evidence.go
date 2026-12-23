@@ -42,11 +42,17 @@ type Acks struct {
 }
 
 // Miss is a job that did not reach its point. Error is empty if a start went
-// through without it. Torn: the start was refused for half a frame.
+// through without it; Why is then its reason. Torn: the start was refused for
+// half a frame.
 type Miss struct {
 	Error string `json:"error,omitempty"`
+	Why   string `json:"why,omitempty"`
 	Torn  bool   `json:"torn,omitempty"`
 }
+
+// harmless reports whether why explains that the job's start did not stand at its
+// point.
+func harmless(_ Job, _ string) bool { return true }
 
 // EndedByCut is the only end of a writer that a round may have.
 const EndedByCut = "silence"

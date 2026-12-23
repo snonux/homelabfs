@@ -147,13 +147,21 @@ func chains(t *testing.T, starts []int, length int, chain func(t *testing.T, fir
 // TestKillKeepsEveryAcknowledgement: a killed writer loses nothing, because
 // the kernel keeps what it wrote. So every volume is whole, also the one that
 // is killed again in its next start, and the judge refuses such rounds as
-// blunt: a kill is no power cut.
+// blunt: a kill is no power cut. A start may rebuild instead of standing at its
+// point, which the moment of the kill decides, but one at least has to stand
+// there: if none does, further chains get their chance.
 func TestKillKeepsEveryAcknowledgement(t *testing.T) {
 	starts := []int{1, 3}
 	if testing.Short() {
 		starts = starts[:1]
 	}
 	all := chains(t, starts, 2, killChain)
+	for first := 5; heldStarts(all) == 0 && first <= 11 && !t.Failed(); first += 2 {
+		all = append(all, chains(t, []int{first}, 2, killChain)...)
+	}
+	if heldStarts(all) == 0 {
+		t.Error("no start stood at its point")
+	}
 	v := verdictOf(t, JudgeCuts(all, Options{Trim: true}), "all")
 	if strings.Contains(strings.Join(v.Why, "\n"), "nobody opened") {
 		t.Errorf("%+v", v)
@@ -161,6 +169,16 @@ func TestKillKeepsEveryAcknowledgement(t *testing.T) {
 	if v.Verdict != Inconclusive || !strings.Contains(strings.Join(v.Why, "\n"), "blunt") {
 		t.Errorf("%+v", v)
 	}
+}
+
+// heldStarts counts the start jobs that stood at their point.
+func heldStarts(rounds []RoundEvidence) (n int) {
+	for _, e := range rounds {
+		if _, ok := e.Acks.Held["start"]; ok {
+			n++
+		}
+	}
+	return n
 }
 
 func killChain(t *testing.T, first, last int) []RoundEvidence {
@@ -174,19 +192,18 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 		}
 		for _, j := range e.Round.Jobs {
 			// A start rebuilds if a block was rewritten after the last
-			// checkpoint, which the moment of the kill decides. It then passes
-			// no point and says so; everything else has to stand at its point.
-			m, passed := e.Acks.Missed[j.Name]
-			rebuilt := j.Resume && passed && m.Error == ""
-			if j.Point != "" && !e.held(j) && !rebuilt {
-				t.Errorf("round %d: %s never stood at %s: %s", n, j.Name, j.Point, m.Error)
+			// checkpoint, and says so. That one reason is accepted; everything
+			// else has to stand at its point.
+			m := e.Acks.Missed[j.Name]
+			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why)) {
+				t.Errorf("round %d: %s never stood at %s: %s%s", n, j.Name, j.Point, m.Error, m.Why)
 			}
 		}
 		if n == last {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK {
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback) {
 				t.Errorf("round %d: %+v", n, r)
 			}
 		}

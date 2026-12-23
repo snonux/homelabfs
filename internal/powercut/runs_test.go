@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+// What two starts say that rebuilt: a block was rewritten after the checkpoint,
+// and one of many reasons that no cut may cause.
+const (
+	rewrote = "storage: kept store not reused: redo source sequence 733: IO: payload block checksum mismatch: block 1"
+	damaged = "storage: kept store not reused: index pass: damaged"
+)
+
 // said is a list of verdicts as text.
 func said(vs []Verdict) string {
 	var b strings.Builder
@@ -70,7 +77,8 @@ func TestARefusedStartWithoutACut(t *testing.T) {
 	}{
 		{"refused, then another job fails", "N start index.db: checksum mismatch\n" + broken, true, Fail, "index.db: checksum mismatch"},
 		{"half a frame", "T start torn tail in s at 738 of 985\n" + broken, true, Pass, "738 of 985"},
-		{"the start went through", "N start\n" + broken, true, Pass, "command 80: input/output error"},
+		{"the start went through", "B start " + rewrote + "\n" + broken, true, Pass, "command 80: input/output error"},
+		{"the start rebuilt for another reason", "B start " + damaged + "\n" + broken, true, Inconclusive, "round 13 start: " + damaged},
 		{"the start had not begun", broken, false, Pass, "command 80: input/output error"},
 		{"the start was under way", broken, true, Inconclusive, "round 13 start"},
 	} {
@@ -96,7 +104,7 @@ func TestARefusedStartWithoutACut(t *testing.T) {
 func TestAnUncutRoundOpensNothing(t *testing.T) {
 	e := madeUp(12, Options{})
 	drop(e, 11, "left")
-	vs, err := JudgeAll([]string{writeEvidence(t, append(e, uncutRound(t, true, "N start\nE reuse x")))}, Options{})
+	vs, err := JudgeAll([]string{writeEvidence(t, append(e, uncutRound(t, true, "B start "+rewrote+"\nE reuse x")))}, Options{})
 	if err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), "round 12: left was cut and nobody opened it") {
 		t.Errorf("%v\n%s", err, said(vs))
 	}
@@ -166,10 +174,78 @@ func TestJudgeNamesStartsThatWereNotCut(t *testing.T) {
 	e := madeUp(12, Options{})
 	for _, i := range []int{1, 2} {
 		delete(e[i].Acks.Held, "start")
-		e[i].Acks.Missed = map[string]Miss{"start": {}}
+		e[i].Acks.Missed = map[string]Miss{"start": {Why: rewrote}}
 	}
 	v := verdictOf(t, JudgeCuts(e, Options{}), CaseStart)
 	if v.Verdict != Pass || !strings.Contains(strings.Join(v.Why, "\n"), "2 of 11 starts") {
 		t.Errorf("%+v", v)
+	}
+}
+
+// TestOnlyOneReasonToRebuildIsHarmless is T2 of review round 3: a damaged index
+// must not hide behind "rebuilt", neither in the start under the recorder nor in
+// the first start after a cut. It is no loss, so no FAIL, but never a PASS, and
+// the last verdict names it.
+func TestOnlyOneReasonToRebuildIsHarmless(t *testing.T) {
+	const empty = "reused: no frame after the checkpoint"
+	for _, tc := range []struct{ why, point, want string }{
+		{rewrote, "", Pass},
+		{damaged, "", Inconclusive},
+		{"", "", Inconclusive}, // a writer that does not say why
+		{strings.Replace(rewrote, "redo source", "index pass: redo source", 1), "", Inconclusive},
+		{rewrote + "; and more", "", Inconclusive},
+		{empty, startPoints[1], Pass},
+		{empty, startPoints[3], Inconclusive},
+	} {
+		e := madeUp(12, Options{})
+		job := &e[5].Round.Jobs[5] // the start of round 6
+		if tc.point != "" {
+			job.Point = tc.point
+		}
+		delete(e[5].Acks.Held, "start")
+		e[5].Acks.Missed = map[string]Miss{"start": {Why: tc.why}}
+		vs := JudgeCuts(e, Options{})
+		if start, all := verdictOf(t, vs, CaseStart), verdictOf(t, vs, "all"); start.Verdict != tc.want || all.Verdict != tc.want ||
+			(tc.want != Pass) != strings.Contains(strings.Join(all.Why, "\n"), "FINDING round 6 start") {
+			t.Errorf("under the recorder, %q at %s:\n%s", tc.why, job.Point, said(vs))
+		}
+		if tc.why == "" || tc.point != "" {
+			continue
+		}
+		e = madeUp(12, Options{})
+		r := result(e, 5, "reuse")
+		r.Reused, r.Fallback = false, tc.why
+		vs = JudgeCuts(e, Options{})
+		if write, all := verdictOf(t, vs, CaseWrite), verdictOf(t, vs, "all"); write.Verdict != tc.want || all.Verdict != tc.want ||
+			(tc.want != Pass) != strings.Contains(strings.Join(all.Why, "\n"), "FINDING round 6 reuse") {
+			t.Errorf("after the cut, %q:\n%s", tc.why, said(vs))
+		}
+	}
+}
+
+// TestAMissingFirstRound is T3 of review round 3: the second round starts the
+// volume that the first left, so the judge can see that the first is not there,
+// or that its folder was emptied, or its log lost.
+func TestAMissingFirstRound(t *testing.T) {
+	for _, tc := range []struct {
+		name, why string
+		change    func(first string) error
+	}{
+		{"missing", "round 2 start", os.RemoveAll},
+		{"emptied", "round 2 start", func(first string) error {
+			if err := os.RemoveAll(first); err != nil {
+				return err
+			}
+			return os.Mkdir(first, 0o700)
+		}},
+		{"without its log", "round 1 has no acks.json", func(first string) error { return os.Remove(filepath.Join(first, "acks.json")) }},
+	} {
+		dir := writeEvidence(t, madeUp(12, Options{}))
+		if err := tc.change(filepath.Join(dir, "cut-01")); err != nil {
+			t.Fatal(err)
+		}
+		if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), tc.why) {
+			t.Errorf("%s: %v\n%s", tc.name, err, said(vs))
+		}
 	}
 }
