@@ -171,11 +171,15 @@ func (s *Service) logHistory(ctx context.Context) {
 func (s *Service) logTrim(line string) { s.logAtStart("Storage.Trim: " + line) }
 
 func (s *Service) logAtStart(line string) {
+	s.logf("start: %s", line)
+}
+
+func (s *Service) logf(format string, args ...any) {
 	logf := s.config.Logf
 	if logf == nil {
 		logf = log.Printf
 	}
-	logf("fsservice: start: %s", line)
+	logf("fsservice: "+format, args...)
 }
 
 // startPace opens the account at a start: everything retained counts as

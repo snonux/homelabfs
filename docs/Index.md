@@ -50,6 +50,7 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
+- [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): Design for 9c5 (not built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, red tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.

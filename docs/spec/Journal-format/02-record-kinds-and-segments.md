@@ -224,9 +224,11 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   initialized volume.
 - **The writer's own undo (task gc5) is not such a repair.** When a frame
   write (a record, SEAL or OPEN) returns an error or a short count, the
-  writer that made it truncates the open file to where that write began,
-  syncs it, and then reports the error, which stays sticky. It needs no
-  authority: that end is the end of the last complete frame it wrote, or the
+  writer that made it truncates the open file to where that write began and
+  reports the error, which stays sticky. The cut is synced before the report,
+  or, if the truncate returned an error, in the background once one succeeds
+  ([full dataset](../Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset)).
+  It needs no authority: that end is the end of the last complete frame it wrote, or the
   end it verified and synced when it opened the file, and all bytes after it
   come from the one write that failed. No receipt, sync or reader has seen
   them. Complete frames before it stay, also a MUTATION whose COMMIT failed
@@ -236,7 +238,8 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   finish: the init command reports the error, writes no `volume.json`, and
   keeps what it made; create the volume in a new directory). If the truncate
   fails, or is not yet durable at a power cut, the rule above applies to what
-  is left.
+  is left. The file's size decides whether it failed: a full ZFS dataset cuts
+  and still returns `EDQUOT`.
 - A fully present frame with invalid CRC, impossible length, invalid schema,
   unknown format or mismatched identity is corruption/unsupported data, even at
   EOF. Do not call it a torn write and erase it. A verified peer may rebuild a

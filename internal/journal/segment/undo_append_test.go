@@ -37,7 +37,9 @@ type cutBackend struct {
 	before func()
 	// truncateErr and syncErr fail the undo; syncErr counts from the fault.
 	truncateErr, syncErr error
-	failed               bool
+	// truncates, when set, is how many truncates fail; then they work.
+	truncates int
+	failed    bool
 }
 
 type undoFile struct {
@@ -70,7 +72,11 @@ func (f *undoFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error
 
 func (f *undoFile) Truncate(ctx context.Context, size int64) error {
 	if f.b.failed && f.b.truncateErr != nil {
-		return f.b.truncateErr
+		err := f.b.truncateErr
+		if f.b.truncates--; f.b.truncates == 0 {
+			f.b.truncateErr = nil
+		}
+		return err
 	}
 	return f.File.Truncate(ctx, size)
 }
