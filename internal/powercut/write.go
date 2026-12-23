@@ -2,6 +2,7 @@ package powercut
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Limits of a round's writers. Until the points are armed the ready volumes
@@ -48,6 +50,9 @@ type writer struct {
 	// running is closed when the held jobs stand at their points.
 	running chan struct{}
 	ended   bool
+	// more and under stand in for the filler and the disk of an undo job in tests.
+	more  func() (bool, error)
+	under func(storage.Filesystem) storage.Filesystem
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -156,6 +161,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 		return w.start(ctx, j)
 	case j.Restart:
 		return w.restart(ctx, j)
+	case j.Fill:
+		return w.fillUp(ctx, j)
 	}
 	return w.volume(ctx, j)
 }
@@ -251,17 +258,9 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 		}
 		began := time.Now()
 		if err := c.run(s.Next()); err != nil {
-			if j.Fill {
-				// The dataset is full and nothing stopped the undo.
-				w.miss(j, err)
-				return nil
-			}
 			return fmt.Errorf("command %d: %w", n, err)
 		}
 		w.say("A %s %d", j.Name, n)
-		if n >= j.MinAcks && j.Fill {
-			<-w.armed // the room is for the time of the cut
-		}
 		if n >= j.MinAcks {
 			free := w.armed
 			if n > manyOps && j.Point == "" {
@@ -298,12 +297,21 @@ func (w *writer) start(ctx context.Context, j Job) error {
 	if err := arm(); err != nil {
 		return err
 	}
+	kept := keptWorkspace(j.Dir)
 	c, err := openVolume(ctx, j, o)
 	if err != nil {
 		w.miss(j, err)
 		return nil
 	}
-	w.say("B %s %s", j.Name, passed(j, c.v.Service.Reuse()))
+	why := passed(j, c.v.Service.Reuse())
+	if b := examine(j, kept, why); b != nil {
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		w.say("K %s %s", j.Name, raw)
+	}
+	w.say("B %s %s", j.Name, why)
 	return nil
 }
 

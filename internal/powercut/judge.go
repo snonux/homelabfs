@@ -197,8 +197,8 @@ func (j *judge) refusals(e RoundEvidence) {
 		case m.Error != "":
 			t := j.of(job.Case)
 			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
-		case !harmless(job, m.Why):
-			j.finding(e, job, m.Why)
+		case !e.harmless(job, m.Why, m.Block):
+			j.finding(e, job, m.Why, m.Block)
 		}
 	}
 }
@@ -206,14 +206,22 @@ func (j *judge) refusals(e RoundEvidence) {
 // finding adds a start that did not reuse its store or passed its point for a
 // reason that is not known to be harmless. Nothing is lost, for the start built its
 // store again, but a fault may stand behind it, and a trimmed volume could not have
-// been built again: never a PASS.
-func (j *judge) finding(e RoundEvidence, job Job, why string) {
+// been built again: never a PASS. A block with bytes that no lost write explains is
+// a fault: FAIL.
+func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
 	if why == "" {
 		why = "it went through and did not say why"
 	}
+	if rewritten.MatchString(why) {
+		why += ": " + b.String()
+	}
 	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
-	j.findings = append(j.findings, text)
 	t := j.of(job.Case)
+	if b.fault() {
+		t.failures = append(t.failures, text)
+		return
+	}
+	j.findings = append(j.findings, text)
 	t.findings = append(t.findings, text)
 }
 
@@ -247,6 +255,7 @@ func (j *judge) round(e RoundEvidence) {
 	} else {
 		j.valid++
 	}
+	j.gaps(e)
 	for _, job := range e.Round.Jobs {
 		if job.starts() && e.Acks != nil {
 			t := j.of(job.Case)
@@ -288,6 +297,8 @@ func unfit(e RoundEvidence) string {
 		return a.Ended + " before the cut"
 	case c == nil:
 		return "no record of the cut"
+	case c.PID <= 0 || c.AskedMS <= 0 || c.GoneMS < c.AskedMS:
+		return "the record of the cut does not say which process was cut, or when"
 	case a.EndedMS != 0 && a.EndedMS < c.AskedMS:
 		return "the writer ended before the cut"
 	case c.BootBefore == "" || c.BootAfter == "" || c.BootBefore == c.BootAfter:
@@ -298,7 +309,7 @@ func unfit(e RoundEvidence) string {
 			continue
 		}
 		for _, r := range e.Results {
-			if r.Job == job.Name && slices.ContainsFunc(r.Streams, func(s Stream) bool { return s.Whole < a.Count[s.Key] }) {
+			if r.Job == job.Name && slices.ContainsFunc(r.Streams, func(s Stream) bool { return !s.Missing && s.Whole < a.Count[s.Key] }) {
 				return ""
 			}
 		}
@@ -338,9 +349,20 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 		t.failures = append(t.failures, text+": "+r.Error)
 		return
 	}
+	if why := e.undoFault(job, r); why != "" {
+		t.failures = append(t.failures, at+": "+why)
+		return
+	}
 	j.started(e, job, r)
 	// The last left volume was cut while it wrote, not in its start.
-	if !fit || job.Left || !e.held(job) || !job.Resume && want < job.MinAcks {
+	if !fit || job.Left || !e.held(job) || !job.Resume && want < max(1, job.MinAcks) {
+		return
+	}
+	if why, known := e.notInside(job, r); why != "" {
+		t.notes = append(t.notes, at+" is no sample: "+why)
+		if !known {
+			j.holes = append(j.holes, at+": "+why)
+		}
 		return
 	}
 	t.samples++
@@ -372,10 +394,20 @@ func (j *judge) started(e RoundEvidence, job Job, r Result) {
 	if r.Unverified > 0 {
 		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
 	}
-	if harmless(job, r.Fallback) {
-		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, r.Fallback))
-	} else if r.Fallback != "" {
-		j.finding(e, job, "the start after the cut rebuilt: "+r.Fallback)
+	switch why := r.Fallback; {
+	case e.harmless(job, why, r.Block):
+		if e.old && r.Block == nil {
+			why += " (assumed: nobody looked at the block)"
+		} else if r.Block != nil {
+			why += ": " + r.Block.String()
+		}
+		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, why))
+	case why != "":
+		j.finding(e, job, why, r.Block)
+	case job.Reuse && !job.Restart && r.Outcome == OutcomeOK && !r.Reused:
+		// Before its REUSE pointer a new store has no name yet; every other
+		// job had one when it was cut.
+		j.finding(e, job, "the start after the cut did not reuse the store and did not say why", nil)
 	}
 	if e.Acks != nil && !e.held(job) {
 		t.notes = append(t.notes, fmt.Sprintf("%s: never stood at %s: %s%s", at, job.Point, m.Error, m.Why))
@@ -406,11 +438,8 @@ func (e RoundEvidence) missed(job Job) (Miss, bool) {
 }
 
 func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
-	if job.NoSync {
-		return
-	}
 	t := j.of(job.Case)
-	if !slices.Contains(j.order, job.Name) {
+	if !job.NoSync && !slices.Contains(j.order, job.Name) {
 		j.order = append(j.order, job.Name)
 	}
 	for _, key := range job.Keys() {
@@ -419,6 +448,9 @@ func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
 		if i < 0 {
 			j.holes = append(j.holes, at+" has no result")
 			continue
+		}
+		if job.NoSync {
+			continue // unfit looks at it
 		}
 		s := r.Streams[i]
 		want := j.logged(e, job, key, s.Logged)
@@ -433,7 +465,7 @@ func (j *judge) addFrames(e RoundEvidence, job Job, r Result, fit bool) {
 		if full {
 			t.notes = append(t.notes, at+": full before the cut, so no write was cut")
 		}
-		if !fit || full || want < job.MinAcks {
+		if !fit || full || want < max(1, job.MinAcks) {
 			continue
 		}
 		t.samples++

@@ -74,13 +74,20 @@ sed -i "s#^${3%%=*}=.*#${3%%=*}=\"${3#*=}\"#" "$2"
 TOOL = r'''#!/bin/sh
 case $1 in
 fill-init | bench-init) mkdir -p "$3/workspaces" ;;
-fill) echo '{"name": "v", "acked": 300, "failed": "IO", "full": true, "size_at_failure": 9000, "frame_at": 5000}' ;;
-fill-verify) echo '{"name": "v", "acked": 300, "failed": "IO", "full": true, "size_at_failure": 9000, "frame_at": 5000,
- "result": {"job": "v", "outcome": "ok", "logged": 300, "at": 300, "reused": false}}' ;;
+fill) cat "$T/attempt" ;;
+fill-verify) sed "s#\"result\": null#\"result\": $(tr '\n' ' ' <"$T/result")#" "$T/attempt" ;;
 j0 | bench) echo '{}' ;;
 *) exec "$T/real-tool" "$@" ;;
 esac
 '''
+
+# One attempt of `full` with every field that judge asks for.
+END = {'file': 's', 'size': 5000, 'frame': 5000}
+ATTEMPT = {'name': 'v', 'filler': 1, 'acked': 300, 'failed': 'IO', 'full': True, 'stop': '', 'file': 's', 'size_at_failure': 9000,
+           'frame_at': 5000, 'undo_stages': ['before-undo'], 'write_error': 'write: full', 'undo_error': 'truncate: full',
+           'unmeasured': '', 'after': END, 'earlier': None, 'result': None}
+RESULT = {'job': 'v', 'outcome': 'ok', 'error': '', 'logged': 300, 'at': 300, 'reused': False, 'fallback': '', 'block': None,
+          'unverified': 0, 'tail': None, 'zeros': None, 'journal': END, 'unmeasured': '', 'streams': None}
 
 GUEST_SYSCTL = r'''#!/bin/sh
 case $2 in
@@ -165,6 +172,8 @@ seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
         (t / 'groot').mkdir()
         (t / 'root/var/tmp').mkdir()
         write(t / 'tool', TOOL)
+        write(t / 'attempt', json.dumps(ATTEMPT))
+        write(t / 'result', json.dumps(RESULT))
         (t / 'real-tool').symlink_to(BUILT / 'tool')
         write(t / 'freebsd', '\x7fELF\x02\x01\x01\x09 fake')
         self.env['HFS_NFS7_MEM_WAIT'] = '5'
@@ -313,7 +322,7 @@ class Scripts(Lab):
         write(self.t / ('groot%s/r01.json' % root), json.dumps({'run': RUN, 'number': 1, 'jobs': jobs}))
         self.ok(self.guest('round', RUN, '01'))
         calls = self.read('zfs-calls')
-        self.assertIn('zfs create -o quota=48M hfsdata0/pc-%s/undo/r01' % RUN, calls)
+        self.assertIn('zfs create -o quota=96M -o recordsize=16K hfsdata0/pc-%s/undo/r01' % RUN, calls)
         self.assertRegex(calls, r'zfs create -o recordsize=16K -o mountpoint=\S+/undo/r01/undo/workspaces hfsdata0/pc-%s/undows/r01' % RUN)
         write(self.t / ('groot%s/acks-01.json' % root), json.dumps({'count': {}, 'held_ms': {}, 'cut_asked': True, 'ended': 'silence'}))
         self.assertIn('"job": "undo"', self.ok(self.guest('verify', RUN, '01')))
@@ -367,7 +376,7 @@ class Window(Lab):
         jobs = json.loads((self.t / 'e/cut-02/round.json').read_text())['jobs']
         self.assertEqual([j['logged'] for j in jobs if j.get('resume')],
                          [json.loads((self.t / 'e/cut-01/acks.json').read_text())['count']['left']])
-        self.assertNotRegex(json.dumps(jobs), '"(trim|undo)"')
+        self.assertEqual([j['name'] for j in jobs if j['trim'] or j['fill'] or j['case'] in ('trim', 'undo')], [])
         # The volume that the second left behind has its own result.
         self.assertFalse((self.t / 'e/cut-01/left.json').exists())
         self.assertEqual(json.loads((self.t / 'e/cut-02/left.json').read_text())['outcome'], 'ok')

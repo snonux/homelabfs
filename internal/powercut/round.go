@@ -3,6 +3,7 @@ package powercut
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,35 +45,37 @@ type Job struct {
 	Seed uint64 `json:"seed"`
 
 	// Reuse, Trim and the sizes are the storage switches of a volume job.
-	Reuse         bool   `json:"reuse,omitempty"`
-	Trim          bool   `json:"trim,omitempty"`
-	SegmentBytes  uint64 `json:"segment_bytes,omitempty"`
-	IntervalBytes int64  `json:"interval_bytes,omitempty"`
+	Reuse         bool   `json:"reuse"`
+	Trim          bool   `json:"trim"`
+	SegmentBytes  uint64 `json:"segment_bytes"`
+	IntervalBytes int64  `json:"interval_bytes"`
 	// Point is where the job stops until the cut; empty means it writes on.
-	Point string `json:"point,omitempty"`
+	Point string `json:"point"`
 	// Left: the round does not open this volume after its cut. The next
 	// round's start job is its first opener.
-	Left bool `json:"left,omitempty"`
+	Left bool `json:"left"`
 	// Resume: the job only starts the volume that the Left job of the round
 	// before wrote; Logged is what that round acknowledged.
-	Resume bool `json:"resume,omitempty"`
-	Logged int  `json:"logged,omitempty"`
-	// Fill: the job runs the script that fills a dataset (full.go).
-	Fill bool `json:"fill,omitempty"`
+	Resume bool `json:"resume"`
+	Logged int  `json:"logged"`
+	// Fill: the job runs the script that fills a dataset (full.go). Filler is
+	// how many bytes lie beside its journal from the start (filler.go).
+	Fill   bool  `json:"fill"`
+	Filler int64 `json:"filler"`
 	// Restart: the job first runs MinAcks commands without Trim (and with
 	// Reuse only if KeptIndex), stops cleanly, and then starts the volume with
 	// its own switches. The point lies in that start.
-	Restart   bool `json:"restart,omitempty"`
-	KeptIndex bool `json:"kept_index,omitempty"`
+	Restart   bool `json:"restart"`
+	KeptIndex bool `json:"kept_index"`
 
 	// FrameBytes and Streams size a frames job. NoSync acknowledges frames
 	// without fsync: the control, which a real cut must hurt.
-	FrameBytes int  `json:"frame_bytes,omitempty"`
-	Streams    int  `json:"streams,omitempty"`
-	NoSync     bool `json:"no_sync,omitempty"`
+	FrameBytes int  `json:"frame_bytes"`
+	Streams    int  `json:"streams"`
+	NoSync     bool `json:"no_sync"`
 
 	// MinAcks is how many acknowledgements each key needs before the cut.
-	MinAcks int `json:"min_acks,omitempty"`
+	MinAcks int `json:"min_acks"`
 }
 
 // Round is the plan of one cut.
@@ -165,7 +168,7 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	}
 	pick := func(points []string) string { return points[(n-1)%len(points)] }
 	volume := func(name, c string, reuse bool, acks int, point string) *Job {
-		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindVolume, Dir: dir(n, name), Seed: seedOf(n, len(r.Jobs)),
+		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindVolume, Dir: dir(n, name), Seed: seedOf(run, n, len(r.Jobs)),
 			Reuse: reuse, SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, MinAcks: acks, Point: point})
 		return &r.Jobs[len(r.Jobs)-1]
 	}
@@ -175,7 +178,7 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	volume("rotate", CaseRotation, n%2 == 0, rotateAcks, pick(rotationPoints))
 	volume("left", CaseStart, true, writeAcks, "").Left = true
 	if logged > 0 {
-		r.Jobs = append(r.Jobs, Job{Name: "start", Case: CaseStart, Kind: KindVolume, Dir: dir(n-1, "left"), Seed: seedOf(n-1, 4),
+		r.Jobs = append(r.Jobs, Job{Name: "start", Case: CaseStart, Kind: KindVolume, Dir: dir(n-1, "left"), Seed: seedOf(run, n-1, 4),
 			Reuse: true, SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, Resume: true, Logged: logged, Point: pick(startPoints)})
 	}
 	if o.Trim {
@@ -187,10 +190,11 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	}
 	if o.Undo {
 		p := volume("undo", CaseUndo, n%2 == 0, writeAcks, pick(undoPoints))
+		p.Filler = fillerFor(n)
 		p.Fill, p.Dir, p.SegmentBytes, p.IntervalBytes = true, filepath.Join(root, "undo", fmt.Sprintf("r%02d", n), "undo"), 0, 0
 	}
 	frames := func(name, c string, bytes, streams int, noSync bool) {
-		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: filepath.Join(root, "frames", fmt.Sprintf("r%02d-%s", n, name)), Seed: seedOf(n, len(r.Jobs)),
+		r.Jobs = append(r.Jobs, Job{Name: name, Case: c, Kind: KindFrames, Dir: filepath.Join(root, "frames", fmt.Sprintf("r%02d-%s", n, name)), Seed: seedOf(run, n, len(r.Jobs)),
 			FrameBytes: bytes, Streams: streams, NoSync: noSync, MinAcks: frameAcks})
 	}
 	// 66,000 bytes is a full 64 KiB write with its record around it.
@@ -201,7 +205,13 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	return r
 }
 
-func seedOf(round, job int) uint64 { return uint64(round)*100 + uint64(job) + 1 }
+// seedOf is the seed of a job. It depends on the run too, so that no run repeats the
+// scripts of another. Frame needs the upper 16 bits for the stream.
+func seedOf(run string, round, job int) uint64 {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%s/%d/%d", run, round, job)
+	return h.Sum64() >> 16
+}
 
 // Supported refuses a round with a point that this build does not have: no cut
 // could hit it. A pace step has no point of its own, but it came with the REUSE

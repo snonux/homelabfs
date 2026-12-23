@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -15,7 +17,7 @@ import (
 // step that did not finish, which the judge has to know; a file that cannot
 // be read is an error. A round whose folder is empty never got a plan, because
 // the guest did not start: unplanned names it.
-func Load(dir string) (rounds []RoundEvidence, unplanned []string, err error) {
+func Load(dir string, old bool) (rounds []RoundEvidence, unplanned []string, err error) {
 	dirs, err := filepath.Glob(filepath.Join(dir, "cut-[0-9][0-9]"))
 	if err != nil {
 		return nil, nil, err
@@ -29,7 +31,7 @@ func Load(dir string) (rounds []RoundEvidence, unplanned []string, err error) {
 			unplanned = append(unplanned, filepath.Base(d))
 			continue
 		}
-		e, err := loadRound(d)
+		e, err := loadRound(d, old)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -38,8 +40,9 @@ func Load(dir string) (rounds []RoundEvidence, unplanned []string, err error) {
 	return rounds, unplanned, nil
 }
 
-func loadRound(d string) (e RoundEvidence, err error) {
-	e = RoundEvidence{Acks: &Acks{}, Cut: &Cut{}}
+func loadRound(d string, old bool) (e RoundEvidence, err error) {
+	loadFile := func(dir, name string, v any) (bool, error) { return loadFile(dir, name, v, old) }
+	e = RoundEvidence{Acks: &Acks{}, Cut: &Cut{}, old: old}
 	if ok, err := loadFile(d, "round.json", &e.Round); err != nil || !ok {
 		return e, errors.Join(err, fmt.Errorf("powercut: %s has no readable plan", d))
 	}
@@ -68,8 +71,13 @@ func loadRound(d string) (e RoundEvidence, err error) {
 	return e, nil
 }
 
-func loadFile(dir, name string, v any) (bool, error) {
+// loadFile reads one file of evidence, if it is there. Every field has to be in it,
+// except in the runs from before that was so.
+func loadFile(dir, name string, v any, old bool) (bool, error) {
 	err := ReadJSON(filepath.Join(dir, name), v)
+	if err == nil && !old {
+		err = whole(filepath.Join(dir, name), v)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -81,6 +89,7 @@ type run struct {
 	name, build string // build: the sum of the binary that ran in the guest, or ""
 	rounds      []RoundEvidence
 	unplanned   []string
+	missing     []string // files that must be there and are not
 	flush       *FlushEvidence
 	attempts    []FullAttempt
 }
@@ -89,45 +98,67 @@ func loadRun(dir string) (r run, err error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return r, fmt.Errorf("powercut: no evidence in %s", dir)
 	}
-	if r.rounds, r.unplanned, err = Load(dir); err != nil {
+	if r.name, r.build, err = identity(dir); err != nil {
 		return r, err
 	}
-	if r.name, r.build, err = identity(dir, r.rounds); err != nil {
+	old := slices.Contains(oldRuns, r.name)
+	if r.rounds, r.unplanned, err = Load(dir, old); err != nil {
 		return r, err
 	}
-	full, err := filepath.Glob(filepath.Join(dir, "full", "attempt-*.json"))
-	if err != nil {
-		return r, err
-	}
-	for _, f := range full {
-		var a FullAttempt
-		if err := ReadJSON(f, &a); err != nil {
-			return r, err
+	for _, e := range r.rounds {
+		if e.Round.Run != r.name {
+			r.missing = append(r.missing, fmt.Sprintf("round %d is of run %q", e.Round.Number, e.Round.Run))
 		}
-		r.attempts = append(r.attempts, a)
 	}
 	var f FlushEvidence
-	if ok, err := loadFile(filepath.Join(dir, "flush"), "flush.json", &f); err != nil {
+	if ok, err := loadFile(filepath.Join(dir, "flush"), "flush.json", &f, old); err != nil {
 		return r, err
 	} else if ok {
 		r.flush = &f
+	} else if _, err := os.Stat(filepath.Join(dir, "flush")); err == nil {
+		r.missing = append(r.missing, "flush began and has no flush.json")
 	}
-	return r, nil
+	return r, r.loadFull(filepath.Join(dir, "full"), old)
+}
+
+// loadFull reads the attempts 1, 2, ... of a run. A number that is left out, or a fill
+// without its attempt, is a file that is missing.
+func (r *run) loadFull(dir string, old bool) error {
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	last := 0
+	for _, f := range files {
+		name := strings.TrimSuffix(f.Name(), ".json")
+		_, number, _ := strings.Cut(name, "-")
+		if n, err := strconv.Atoi(number); err == nil && name != f.Name() {
+			last = max(last, n)
+		}
+	}
+	for k := 1; k <= last; k++ {
+		var a FullAttempt
+		name := fmt.Sprintf("attempt-%d.json", k)
+		if ok, err := loadFile(dir, name, &a, old); err != nil {
+			return err
+		} else if !ok {
+			r.missing = append(r.missing, "full has no "+name)
+			continue
+		}
+		r.attempts = append(r.attempts, a)
+	}
+	return nil
 }
 
 // identity reads the run's name and the sum of its guest binary, as the driver's
 // `plan` left them.
-func identity(dir string, rounds []RoundEvidence) (name, build string, err error) {
+func identity(dir string) (name, build string, err error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "run"))
 	switch {
 	case err == nil:
 		name = strings.TrimSpace(string(raw))
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", "", err
-	case len(rounds) > 0:
-		name = rounds[0].Round.Run
-	default:
-		name = filepath.Base(dir)
 	}
 	raw, err = os.ReadFile(filepath.Join(dir, "plan.sha256sums"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -172,8 +203,9 @@ func JudgeAll(dirs []string, o Options) ([]Verdict, error) {
 	cuts := JudgeCuts(rounds, o)
 	all := cuts[len(cuts)-1]
 	out := append([]Verdict{read}, cuts[:len(cuts)-1]...)
-	out = append(out, flush, JudgeFull(attempts))
-	for _, v := range []Verdict{read, out[len(out)-2], out[len(out)-1]} {
+	rest := append([]Verdict{flush}, JudgeFull(attempts)...)
+	out = append(out, rest...)
+	for _, v := range append([]Verdict{read}, rest...) {
 		if v.Verdict != Pass {
 			all.Why = append(all.Why, v.Name+" is "+v.Verdict)
 		}
@@ -211,6 +243,14 @@ func judgeRuns(runs []run) Verdict {
 			v.Verdict = Inconclusive
 		}
 		builds[r.build] = true
+		if r.name == "" {
+			v.Verdict = Inconclusive
+			r.name = "a folder without its run's name"
+		}
+		for _, m := range r.missing {
+			v.Verdict = Inconclusive
+			v.Why = append(v.Why, r.name+": "+m)
+		}
 		v.Why = append(v.Why, fmt.Sprintf("%s: %s, %s", r.name, numbers(r.rounds), build))
 		for _, d := range r.unplanned {
 			v.Why = append(v.Why, fmt.Sprintf("%s: %s is empty: the round never began", r.name, d))

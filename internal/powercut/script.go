@@ -18,6 +18,9 @@ type Op struct {
 	Off  int64  // write
 	Data []byte // write
 	Size int64  // truncate
+	// Pad: the data may be cut to any length of at least 8 bytes, and the state
+	// after it is the same (pad.go).
+	Pad bool
 }
 
 // applyTo changes the model as an acknowledged o does.
@@ -53,27 +56,7 @@ type Script struct {
 	rng   *rand.Rand
 	model map[string][]byte
 	next  int
-	fills bool
-}
-
-// NewFill starts the script that fills a dataset: one file, then 64 KiB
-// writes to random blocks of its 4 MiB. Each is one long journal frame.
-func NewFill(seed uint64) *Script {
-	s := NewScript(seed)
-	s.fills = true
-	return s
-}
-
-func (s *Script) nextFill() Op {
-	const name, block, blocks = "full", 64 << 10, 64
-	if len(s.model) == 0 {
-		return Op{Kind: "create", Name: name}
-	}
-	// The next block at the end, or one that exists: no write leaves a gap.
-	at := s.rng.IntN(min(len(s.model[name])/block+1, blocks))
-	o := Op{Kind: "write", Name: name, Off: int64(at) * block, Data: make([]byte, block)}
-	fill(s.rng, o.Data)
-	return o
+	fills bool // the script that fills a dataset (pad.go)
 }
 
 // NewScript starts the script of a seed.

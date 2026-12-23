@@ -30,9 +30,8 @@ import (
 // options are the flags of all subcommands; each uses the few it needs.
 type options struct {
 	run, root, round, acks, out, dir, kind, attempt, syncedTrace, controlTrace string
-	number, logged, n, segments, repeats, syncedDone, controlDone              int
+	number, logged, n, segments, repeats, syncedDone, controlDone, seed        int
 	fd, bytes                                                                  int64
-	seed                                                                       uint64
 	trim, undo, nosync, drop, syncedLate, controlLate                          bool
 	within                                                                     time.Duration
 	args                                                                       []string
@@ -86,7 +85,7 @@ func parse(name string, args []string) (options, error) {
 	f.DurationVar(&o.within, "within", 0, "begin no append later than this; 0: no limit")
 	f.Int64Var(&o.fd, "fd", -1, "bhyve's descriptor of the image file")
 	f.Int64Var(&o.bytes, "bytes", 1<<30, "journal bytes")
-	f.Uint64Var(&o.seed, "seed", 1, "seed")
+	f.IntVar(&o.seed, "seed", 0, "number of the attempt of fill, from 1; with the run it gives the seed and the filler")
 	f.BoolVar(&o.trim, "trim", false, "with the trim cases (opt-in)")
 	f.BoolVar(&o.undo, "undo", false, "with the undo case (opt-in)")
 	f.BoolVar(&o.nosync, "nosync", false, "without fsync")
@@ -175,6 +174,9 @@ func logged(_ context.Context, o options) error {
 }
 
 func flushCount(_ context.Context, o options) error {
+	if o.fd < 0 {
+		return fmt.Errorf("flush-count needs -fd")
+	}
 	count := func(path string) (int, error) {
 		f, err := os.Open(path)
 		if err != nil {
@@ -312,8 +314,20 @@ func appends(_ context.Context, o options) error {
 
 func fillInit(ctx context.Context, o options) error { return powercut.BenchInit(ctx, o.dir) }
 
+// fullJob is the volume of one attempt of the full case.
+func (o options) fullJob() (powercut.Job, error) {
+	if o.run == "" || o.seed < 1 {
+		return powercut.Job{}, fmt.Errorf("fill needs -run and -seed")
+	}
+	return powercut.FullJob(o.dir, o.run, o.seed), nil
+}
+
 func fill(ctx context.Context, o options) error {
-	a, err := powercut.FillExisting(ctx, powercut.FullJob(o.dir, o.seed))
+	j, err := o.fullJob()
+	if err != nil {
+		return err
+	}
+	a, err := powercut.FillExisting(ctx, j)
 	if err != nil {
 		return err
 	}
@@ -321,11 +335,15 @@ func fill(ctx context.Context, o options) error {
 }
 
 func fillVerify(ctx context.Context, o options) error {
+	j, err := o.fullJob()
+	if err != nil {
+		return err
+	}
 	var a powercut.FullAttempt
 	if err := powercut.ReadJSON(o.attempt, &a); err != nil {
 		return err
 	}
-	r := powercut.VerifyFull(ctx, powercut.FullJob(o.dir, o.seed), a)
+	r := powercut.VerifyFull(ctx, j, a)
 	a.Result = &r
 	return show(a)
 }

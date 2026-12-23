@@ -137,12 +137,19 @@ func zeros(dir string, refusal error) *Tail {
 // it once more. Its error is about opening or using the volume; a state that
 // is lost or wrong is an outcome.
 func (r *Result) check(ctx context.Context, j Job) error {
+	kept := keptWorkspace(j.Dir)
 	c, err := openVolume(ctx, j, nfsdev.GateOptions{})
 	if err != nil {
 		return err
 	}
 	st := c.v.Service.Reuse()
 	r.Reused, r.Fallback, r.Unverified = st.Reused, st.Refused, st.RedoUnverified
+	r.Block = examine(j, kept, st.Refused)
+	if j.Fill {
+		if r.Journal, err = journalEnd(j.Dir); err != nil {
+			r.Unmeasured = err.Error()
+		}
+	}
 	got, err := c.snapshot()
 	if err != nil {
 		return errors.Join(err, c.v.Close())

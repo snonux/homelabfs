@@ -32,6 +32,7 @@ func ReadStream(path string, seed uint64, stream, size int) (Stream, error) {
 	var s Stream
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		s.Missing = true
 		return s, nil
 	}
 	if err != nil {

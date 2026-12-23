@@ -225,16 +225,16 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			// checkpoint, and says so. That one reason is accepted; everything
 			// else has to stand at its point.
 			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why)) {
-				t.Errorf("round %d: %s never stood at %s: %s%s", n, j.Name, j.Point, m.Error, m.Why)
+			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block)) {
+				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
 		if n == last {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback) {
-				t.Errorf("round %d: %+v", n, r)
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block) {
+				t.Errorf("round %d: %+v: %s", n, r, r.Block)
 			}
 		}
 		all = append(all, e)
@@ -254,7 +254,9 @@ func TestKillInUndo(t *testing.T) {
 		root := t.TempDir()
 		r := PlanRound("rehearsal", root, n, 0, Options{Undo: true})
 		r.Jobs = slices.DeleteFunc(r.Jobs, func(j Job) bool { return j.Case != CaseUndo && j.Case != CaseControl })
-		vol := r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })].Dir
+		job := &r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })]
+		job.Filler = 1<<20 + int64(n)*placeStep // a small tmpfs
+		vol := job.Dir
 		if err := os.MkdirAll(filepath.Dir(vol), 0o700); err != nil {
 			t.Fatal(err)
 		}

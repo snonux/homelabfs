@@ -198,7 +198,8 @@ func refusedRound(t *testing.T, line string) []RoundEvidence {
 func TestARefusedStartFails(t *testing.T) {
 	for _, tc := range []struct{ line, start, all, why string }{
 		{"N start index.db: checksum mismatch", Fail, Fail, "checksum mismatch"},
-		{"B start " + rewrote, Pass, Pass, "block 1"},
+		{blockLine() + "B start " + rewrote, Pass, Pass, "block 1"},
+		{"B start " + rewrote, Inconclusive, Inconclusive, "nobody looked at the block"},
 		{"B start " + damaged, Inconclusive, Inconclusive, "FINDING round 2 start: " + damaged},
 		{"N start", Inconclusive, Inconclusive, "FINDING round 2 start"},
 		{"T start torn tail in s at 738 of 985", Pass, Pass, ""},
