@@ -1,8 +1,10 @@
 package barrier
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"os"
 	"testing"
 
@@ -100,5 +102,72 @@ func TestLogRefusesCorruptionBeforeTheTail(t *testing.T) {
 	sim.Crash()
 	if _, err := OpenLog(ctx, sim, "barrier.log", stream(nodeA)); err == nil {
 		t.Fatal("a corrupt first entry followed by a valid one was accepted")
+	}
+}
+
+// A flipped bit in a length is damage wherever the entry is, and so is one
+// anywhere in an entry that another one follows. A torn last append is not,
+// wherever it was cut (N1 of the bb5 review).
+func TestLogTellsDamageFromATornTail(t *testing.T) {
+	ctx := t.Context()
+	sim := newSim(t, 1, vfs.Lose)
+	l, err := OpenLog(ctx, sim, "whole.log", stream(nodeA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := []int{}
+	for _, body := range []string{"first", "the second one", "third"} {
+		starts = append(starts, int(l.size))
+		if _, err := l.Append(ctx, launch(nodeA), snapshot.BarrierKind, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole, err := readAll(ctx, l.f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := 0
+	open := func(b []byte) (int, error) {
+		files++
+		name := fmt.Sprintf("%d.log", files)
+		f, err := sim.Open(ctx, name, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteAt(ctx, b, 0); err != nil {
+			t.Fatal(err)
+		}
+		l, err := OpenLog(ctx, sim, name, stream(nodeA))
+		if err != nil {
+			return 0, err
+		}
+		return len(l.Entries()), nil
+	}
+	last := starts[2]
+	for bit := range 8 * len(whole) {
+		at := bit / 8
+		length := at < 4 || at >= starts[1] && at < starts[1]+4 || at >= last && at < last+4
+		b := bytes.Clone(whole)
+		b[at] ^= 1 << (bit % 8)
+		n, err := open(b)
+		if length || at < last {
+			if err == nil {
+				t.Fatalf("bit %d of byte %d flipped: opened with %d entries", bit%8, at, n)
+			}
+		} else if err != nil || n != 2 {
+			t.Fatalf("damage in the last entry, byte %d: %d entries %v", at, n, err)
+		}
+	}
+	for cut := last + 1; cut < len(whole); cut++ {
+		if n, err := open(whole[:cut]); err != nil || n != 2 {
+			t.Fatalf("cut at %d of %d: %d entries %v", cut, len(whole), n, err)
+		}
+		zeros := append(bytes.Clone(whole[:cut]), make([]byte, len(whole)-cut)...)
+		if n, err := open(zeros); err != nil || n != 2 {
+			t.Fatalf("zeros from %d of %d: %d entries %v", cut, len(whole), n, err)
+		}
+	}
+	if _, err := open(append(bytes.Clone(whole), make([]byte, entryHeader+maxFrame+1)...)); err == nil {
+		t.Fatal("a tail longer than any entry was dropped")
 	}
 }

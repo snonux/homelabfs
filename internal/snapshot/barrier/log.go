@@ -1,6 +1,7 @@
 package barrier
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -34,12 +35,12 @@ type Entry struct {
 	Body []byte
 }
 
-// Log is the append-only store of the kind 24-26 records of one closure. It
-// stands in for the sequencer A's stream until the wiring task registers the
-// snapshot kinds in the HFSNREC union: refs name log positions in Stream.
+// Log is an append-only file of framed entries. The daemon's record book
+// (internal/snapshot/book) is one. As a Records it stands in for A's stream in
+// tests and the simulator: refs name log positions in Stream.
 // Append returns only after the entry and its file are synced. Open drops a
 // torn tail (an incomplete or checksum-failing last entry) and refuses any
-// earlier damage. After a failed write or sync, the next Append first removes
+// damage that it can tell from one (damaged). After a failed write or sync, the next Append first removes
 // the failed bytes durably, because a shorter entry over a longer one would
 // leave a rest that Open takes for damage; while that fails, nothing is
 // appended. A Log is not safe for concurrent use.
@@ -98,8 +99,8 @@ func (l *Log) replay(ctx context.Context) error {
 	for off < len(data) {
 		frame, n, ok := decodeEntry(data[off:])
 		if !ok {
-			if damagedBeforeTail(data[off:]) {
-				return fmt.Errorf("barrier log: damaged entry %d before the tail", len(l.entries)+1)
+			if l.damaged(data[off:]) {
+				return fmt.Errorf("barrier log: damaged entry %d", len(l.entries)+1)
 			}
 			break // torn tail
 		}
@@ -120,15 +121,38 @@ func (l *Log) replay(ctx context.Context) error {
 	return nil
 }
 
-// damagedBeforeTail reports an entry with a plausible length that fits in
-// the file, fails its checksum and is followed by more bytes: that is
-// damage, not a torn final append.
-func damagedBeforeTail(b []byte) bool {
-	if len(b) < entryHeader {
+// damaged tells whether b, from the first entry that does not decode to the
+// end of the file, is damage and not the torn last append. A torn append is
+// one entry, incomplete or with a bad checksum, and nothing follows it. So it
+// is damage when
+//   - b is longer than any entry, or than the entry its length names;
+//   - all that follows the header is one frame with the right checksum: only
+//     the length is wrong;
+//   - a whole entry follows somewhere.
+//
+// A last entry whose frame or checksum is damaged looks like a torn one.
+func (l *Log) damaged(b []byte) bool {
+	if len(b) < entryHeader+frameHeader {
 		return false
 	}
 	n := int(binary.BigEndian.Uint32(b))
-	return n >= frameHeader && n <= maxFrame && entryHeader+n < len(b)
+	if len(b) > entryHeader+maxFrame || n >= frameHeader && n <= maxFrame && entryHeader+n < len(b) {
+		return true
+	}
+	if crc32.Checksum(b[entryHeader:], castagnoli) == binary.BigEndian.Uint32(b[4:]) {
+		return true
+	}
+	const creatorAt = entryHeader + 2 // every frame names the origin there
+	for at := creatorAt + 1; ; at++ {
+		next := bytes.Index(b[at:], l.stream.Origin[:])
+		if next < 0 {
+			return false
+		}
+		at += next
+		if _, _, ok := decodeEntry(b[at-creatorAt:]); ok {
+			return true
+		}
+	}
 }
 
 func decodeEntry(b []byte) ([]byte, int, bool) {
