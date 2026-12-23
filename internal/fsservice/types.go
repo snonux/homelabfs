@@ -163,11 +163,13 @@ type command struct {
 // lifetime counts an object's lookup and open-handle references in this
 // serving generation. pin is the journaled HandlePin that keeps the object
 // from being reaped while referenced; it is the zero UUID for the volume
-// root, which journals no pin (pinlessLifetime).
+// root, which journals no pin (pinlessLifetime), and while unpinned: then
+// only readers hold it, for whose pin there was no room (task xc5).
 type lifetime struct {
-	pin     fsapi.UUID
-	lookups uint64
-	handles uint64
+	pin      fsapi.UUID
+	lookups  uint64
+	handles  uint64
+	unpinned bool
 }
 type handle struct {
 	object fsapi.ObjectID
@@ -230,6 +232,7 @@ type Service struct {
 	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
 	orphans     map[fsapi.ObjectID]int64
 	lifetimes   map[fsapi.ObjectID]*lifetime
+	unpinned    int // lifetimes without the pin they should have (task xc5)
 	handles     map[fsapi.OpenHandle]handle
 	nextHandle  fsapi.OpenHandle
 	lookupCount uint64

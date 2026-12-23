@@ -134,6 +134,8 @@ file created with `O_EXCL` uses 5 of them. The default volume therefore answers
 `NO_SPACE` after about 2,860 empty files, not at its 4,096 objects. On a volume
 filled that way **at least 256 removes still work**, also after a clean restart
 and whatever was read before; then every remove answers `NO_SPACE` for good.
+Every file stays readable, also after more restarts
+([`xc5`](spec/Durability/04-reads-of-a-full-history.md)).
 Truncates to a smaller size use the same share, so each one takes from the 256.
 The number holds for a volume filled by a binary with `2c5`: one that an older
 binary filled and read up to the limit starts, but may allow no remove at all.
