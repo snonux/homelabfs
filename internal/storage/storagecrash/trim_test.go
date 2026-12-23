@@ -428,6 +428,7 @@ func measureGrowth(t *testing.T, trim bool, rounds, ops int) []growth {
 // a start reads stay bounded by the window, while with Reuse alone (S5)
 // they grow with the history. Wall time is reported, not asserted (K16).
 func TestTrimBoundsJournalAndRestart(t *testing.T) {
+	t.Parallel() // beside TestRestartBoundedByHistory
 	rounds := 12
 	if testing.Short() {
 		rounds = 4

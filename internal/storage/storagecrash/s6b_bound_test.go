@@ -210,7 +210,13 @@ func measureBound(t *testing.T, n int) boundRound {
 // writes L0 in exactly one synced transaction, and J0 syncs at least one
 // and at most the retained segments. Wall time is reported, not asserted.
 // Under -race the large N is 16,000; with -short, 500 and 4,000.
+//
+// It is the package's longest test and uses about one CPU, so it runs
+// beside TestCrashCoverage, TestCrashSeeds and
+// TestTrimBoundsJournalAndRestart, whose verdicts do not depend on speed
+// either (task ic5, batch review 6 N9).
 func TestRestartBoundedByHistory(t *testing.T) {
+	t.Parallel()
 	sizes := []int{4000, 64000}
 	switch {
 	case testing.Short():

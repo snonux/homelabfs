@@ -524,9 +524,10 @@ TMPDIR=/dev/shm/hfs go test -count=1 -timeout 60m ./internal/storage/storagecras
   commands and is the longest test. Since task ic5 the child that writes them
   does not sync its journal (`noSyncFS`): SIGKILL keeps the page cache, so the
   volume it leaves is the same. The commits and the reopens keep their syncs.
-  That took it from 256 to 148 s on a 4-CPU cloud disk; before, it was more
-  than 10 minutes on btrfs, which is Go's default limit for a whole package.
-  A loaded or slower host still needs `-timeout`. The sizes stay: the proof
+  It also runs beside the table, the seeds and the trim bound (`t.Parallel`).
+  Both took the package from 402 to 269 s on a 4-CPU cloud disk; before, this
+  test alone took more than 10 minutes on btrfs, which is Go's default limit
+  for a whole package. A loaded or slower host still needs `-timeout`. The sizes stay: the proof
   compares two history sizes a factor of 16 apart. `-short` uses 500 and 4,000.
 - SIGKILL keeps the page cache, so tmpfs proves the same as a disk here. A
   power cut is not what this package tests.

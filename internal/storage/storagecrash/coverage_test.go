@@ -170,6 +170,7 @@ func verdict(c crashCase, r result, mustReach bool) error {
 // registered point has no case, if a case does not reach its point, or if
 // any reopen loses an acknowledged byte or shows one never sent.
 func TestCrashCoverage(t *testing.T) {
+	t.Parallel() // beside TestRestartBoundedByHistory
 	cases := tableCases()
 	checkRegistered(t, cases)
 	results := runAll(t, cases, false)
@@ -307,6 +308,7 @@ const defaultSeeds = 200
 // -short). A seed that does not reach its point counts but does not fail;
 // any other result is judged by verdict, as in the table.
 func TestCrashSeeds(t *testing.T) {
+	t.Parallel() // beside TestRestartBoundedByHistory
 	seeds := defaultSeeds
 	if testing.Short() {
 		seeds = 0
