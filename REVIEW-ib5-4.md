@@ -83,7 +83,7 @@ of one origin.
 
 | Point | Result |
 | --- | --- |
-| Join: 1 to 3 nodes at once, old streams full, new ones full or empty | all freed. In the 1-join case the peer set was already 2 |
+| Join: 1 to 3 nodes at once, old streams full, new ones full or empty | all freed, from 1 peer to 2, 3 and 4 |
 | Leave: 5 nodes down to 2, all full at each step | all freed; the leaver counts as `Unlisted` and keeps its room |
 | A removed peer whose room was used | the count stays with the origin, never negative; full room after the next trim |
 | A node that returns, S changing at random while streams fill | 0 of 24 walks stuck, 5 nodes. No trims while a node was out, so no resync |
