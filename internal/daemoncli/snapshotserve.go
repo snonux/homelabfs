@@ -70,14 +70,15 @@ type snapshotServe struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	served  bool   // a service was opened in this lifetime; run's goroutine only
-	lastErr string // the last failure reported; run's goroutine only
+	lastErr string // the last failure of reconcile, until a service opens; run's goroutine only
 
 	// refused is the last failure of each operation reported as B, until the
 	// operation succeeds. Only answer uses it, which never runs twice at a
-	// time (normalnode.snapshotControl). warn logs repeats too: report would
-	// drop a cause that came back if it was the last message.
+	// time (normalnode.snapshotControl).
 	refused map[uint8]string
-	warn    func(string, error)
+	// warn logs repeats too. failed and answer drop them on their own, and
+	// report would drop a cause that came back if it was the last message.
+	warn func(string, error)
 
 	mu         sync.Mutex // guards the fields below; never held across a call
 	service    *barrier.Service
@@ -143,12 +144,13 @@ func (s *snapshotServe) run(ctx context.Context) {
 	}
 }
 
-// failed reports a failure of reconcile, but not its repeats: A retries for
-// as long as B is away.
+// failed reports a failure of reconcile once per cause until a service opens:
+// A retries for as long as B is away. It uses warn, because report would drop a
+// cause that came back if it was the last message.
 func (s *snapshotServe) failed(err error) {
 	if err.Error() != s.lastErr {
 		s.lastErr = err.Error()
-		s.report("snapshot barrier", err)
+		s.warn("snapshot barrier", err)
 	}
 }
 

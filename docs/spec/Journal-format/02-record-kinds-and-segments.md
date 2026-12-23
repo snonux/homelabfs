@@ -2,7 +2,8 @@
 
 > **What:** part 2 of 3 of
 > [Journal records and segments](../Journal-format.md), lines 396-623 of the
-> old single file, moved unchanged except rebased links (task v55). **When:**
+> old single file, moved unchanged except rebased links (task v55); task gc5
+> added the writer's undo to the last section. **When:**
 > for the record kinds, two-phase decisions, acceptance evidence, checkpoints,
 > segment rotation and torn-tail recovery. **Sections:** Record kinds:
 > ordinary state, identity and anchors; Affinity and two-phase decisions;
@@ -221,6 +222,21 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   original retained as evidence. An incomplete final frame is never an absence
   proof. A file shorter than its OPEN is an interrupted creation, not an empty
   initialized volume.
+- **The writer's own undo (task gc5) is not such a repair.** When a frame
+  write (a record, SEAL or OPEN) returns an error or a short count, the
+  writer that made it truncates the open file to where that write began,
+  syncs it, and then reports the error, which stays sticky. It needs no
+  authority: that end is the end of the last complete frame it wrote, or the
+  end it verified and synced when it opened the file, and all bytes after it
+  come from the one write that failed. No receipt, sync or reader has seen
+  them. Complete frames before it stay, also a MUTATION whose COMMIT failed
+  (it is not selected) and frames still waiting for a sync. An OPEN cut to an
+  empty file is the abandoned rotation that recovery removes; the very first
+  OPEN of a stream has no SEAL before it and stays refused (creation did not
+  finish: the init command reports the error, writes no `volume.json`, and
+  keeps what it made; create the volume in a new directory). If the truncate
+  fails, or is not yet durable at a power cut, the rule above applies to what
+  is left.
 - A fully present frame with invalid CRC, impossible length, invalid schema,
   unknown format or mismatched identity is corruption/unsupported data, even at
   EOF. Do not call it a torn write and erase it. A verified peer may rebuild a

@@ -80,6 +80,12 @@ type node struct {
 	// prepare runs on a start's fresh workspace directory after its roots
 	// exist and before fsservice.New (the progress leftovers, task g65).
 	prepare func(ws string) error
+	// noFresh gives a Reuse start no workspace to rebuild in.
+	noFresh bool
+	// reuseOff makes startOnWith start with Reuse off.
+	reuseOff bool
+	// onFresh, when set, runs when a Reuse start asks for that workspace.
+	onFresh func()
 }
 
 func baseConfig() fsservice.Config {
