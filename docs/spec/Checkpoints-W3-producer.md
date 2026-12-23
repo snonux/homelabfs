@@ -173,6 +173,9 @@ capture:
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
    no second gate) under its own hold, drains, and takes K, the end of A's own
    stream and the view's state at K. Then it opens the gate.
+   The drain does not wait for a request that has no room in A's full stream: it
+   gets `BUSY`, ungranted (`Machine.DenyWaiting`). Otherwise it would hold up the
+   checkpoint that alone lets a trim make room, and the stream would stay full.
    The gate is asked again after the view's state is copied: if it opened
    meanwhile, the copy may hold a later request's reservation and is refused.
 4. Reads A's own stream up to that end and the other origins' durable copies,
@@ -196,8 +199,11 @@ the gate open, or the view past K, refuses; the loop retries.
 to it. `OriginSource` used to hold its mutex over each file read, so a read that
 hung stopped every write. Now it holds the mutex only to look up the verified
 bounds: a frame inside them never changes. A read that meets a trim returns the
-exact bytes or an error, as before between the unlink and the reopen. What can
-still hang is under "Not done", 9.
+exact bytes or an error, as before between the unlink and the reopen; a cursor
+returns `ErrReleased` if the base passed it meanwhile. The reserve (W3 cleanup,
+"Room") is not touched by such a read: slots, rooms and bounds are read and
+written under the mutex only, and `ReserveRelease` alone reads the stream under
+it, once at the start. What can still hang is under "Not done", 9.
 
 **This holds for the loop only.** The barrier holds its own gate around its whole
 capture. The wait for the lease, archive, reads, baseline and publication then
@@ -277,6 +283,9 @@ its mutex over the file. They return the same bytes and errors.
   between two checkpoints, a released gap, no disk access at the closed gate, and
   Close during a barrier's capture. Each published checkpoint is
   verified from the disk: manifest, baseline and archives.
+- `checkpoint_room_test.go`: the producer on a full stream with the reserve on: a
+  capture, open slots and an authority change at once. `checkpoint_waiting_test.go`:
+  requests that wait for room, the capture and the trim that makes it.
 
 ## Not done
 
@@ -288,6 +297,9 @@ its mutex over the file. They return the same bytes and errors.
      returns it before the barrier writes `CUT`. The barrier must hold the lease
      from the capture through `SetPins`, or the survey must take the pin table
      together with the log.
+   The leaser must also keep one checkpoint for two retention passes, although
+   the loop may publish in between: a release is discharged in the first and
+   used in the second (`RetentionLease`, W3 cleanup, "Limits").
    - *N4*: `Pins` can say "known" after a failed pin install. bb5 fixes it; do not
      rely on `Pins` before that.
 2. Wiring in `replication-serve`: a key (off by default), rolling journals (a
@@ -302,7 +314,8 @@ its mutex over the file. They return the same bytes and errors.
 7. **Where a guest's write waits during a capture (required before wiring; review
    N2, decided 2026-12-23).** While the gate is closed a request is answered with
    a final `BUSY`. No origin resubmits it, and the NFS front end maps it to an I/O
-   error, so each capturing pass can fail guest writes. The decision:
+   error, so each capturing pass can fail guest writes. On a full stream that
+   includes the requests that already waited for room. The decision:
    - **Nothing waits in `Replication.Request` or on `SessionCarrier`'s worker.**
      An earlier draft of this item recommended a wait in `Request`. That is unsafe,
      as the reviewer's experiment shows (drain bound 500 ms, one granted request,
@@ -333,3 +346,8 @@ its mutex over the file. They return the same bytes and errors.
    mutex over each `open`, `rename` and directory sync. A disk that hangs in one of
    those holds back the next append's `open`. Changing that touches every user of
    `vfs.OS` and is no small change.
+10. **A stream that is full at an install (required before wiring).** An install
+    starts with no published cut, and a full stream grants nothing that could be
+    published. So the loop has no K and captures nothing; only a trim against a
+    checkpoint from before the install makes room. Restart recovery must give the
+    new install its K, or the leaser must be able to use that checkpoint.

@@ -179,7 +179,8 @@ func (r *Replication) SnapshotGate(generation uint64) SnapshotGate {
 }
 
 // Close stops admission at once and returns nil when A's Machine has no
-// accepted work left. Nothing is submitted after that while the hold stays,
+// accepted work left. A request that waits for room in a full stream is not
+// waited for: it gets BUSY, ungranted (Machine.DenyWaiting). Nothing is submitted after that while the hold stays,
 // so the cut cannot move. It returns when ctx ends, with the hold kept: a
 // retry goes on draining. A poisoned Machine never drains.
 func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
@@ -239,15 +240,24 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure) (bool, error)
 		defer func() { <-g.draining }()
 		var r result
 		r.err = cl.serial.Sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
-			if r.drained = cl.machine.Quiescent(); r.drained {
-				return nil
+			for more := true; more; {
+				if r.drained = cl.machine.Quiescent(); r.drained {
+					return nil
+				}
+				_, err := cl.pump(ctx)
+				if errors.Is(err, sequencer.ErrPoisoned) {
+					return err
+				}
+				if err != nil {
+					return nil // transient: the next step repeats it
+				}
+				// Each turn takes one request off a queue that gets no new one.
+				if more, err = cl.machine.DenyWaiting(ctx); err != nil {
+					return nil // the reply was lost, as any may be; the next step goes on
+				}
 			}
-			_, err := cl.pump(ctx)
-			r.drained = err == nil && cl.machine.Quiescent()
-			if errors.Is(err, sequencer.ErrPoisoned) {
-				return err
-			}
-			return nil // transient: the next step repeats it
+			r.drained = cl.machine.Quiescent()
+			return nil
 		})
 		out <- r
 	}()
