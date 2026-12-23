@@ -124,7 +124,7 @@ progress_note() {
 			fi
 		done
 		[ -n "$PART" ] || { after=$before before=''; }
-		printf '; %s parts done or not needed:%s; cut off in: %s; not started:%s' "$PARTS_OF" "${before:- none}" "${PART:-none}" "${after:- none}"
+		printf '; %s parts behind it (see their lines above):%s; cut off in: %s; not started:%s' "$PARTS_OF" "${before:- none}" "${PART:-none}" "${after:- none}"
 	else
 		printf '; changes of %s may be done (journal %s)' "$RESULT_NAME" "$E/journal"
 	fi
@@ -147,6 +147,10 @@ result_at_exit() {
 	# reset it (review round 2, N2) prints nothing: the driver itself does.
 	[ "$BASHPID" = "$$" ] || exit "$rc"
 	trap - EXIT
+	# A signal that comes while a function runs with its stdout in a file
+	# (f3_snapshot >"$snap", pin_state's log) runs this trap inside that
+	# redirection: the line goes to the action's own stdout, kept on fd 9.
+	if { true >&9; } 2>/dev/null; then exec >&9; fi
 	if [ -n "$RESULT_NAME" ] && [ "$RESULT_SAID" = 0 ]; then
 		if [ -n "$SIGNAL" ]; then
 			result "STOP $RESULT_NAME SIG$SIGNAL: ended by a signal, not finished$(progress_note)$(dry_note)"
@@ -165,6 +169,7 @@ result_at_exit() {
 # result_trap NAME: from here on every end of the action NAME has its line.
 result_trap() {
 	RESULT_NAME=$1
+	exec 9>&1 # the action's stdout, for result_at_exit (run_step: its tee)
 	trap result_at_exit EXIT
 	trap 'SIGNAL=INT; exit 130' INT
 	trap 'SIGNAL=TERM; exit 143' TERM
@@ -1516,7 +1521,7 @@ undo_w3() {
 	grep -q ' intent W3$' "$fe/journal" || { say "undo-w3: $FROM's journal has no W3: nothing to undo"; return 1; }
 	# Named with this run, before RUN becomes FROM below (review round 2, B2).
 	parts undo-w3 "checks rocky-stop net-rollback rocky-start rocky-checks" \
-		"nfs7-window.sh undo-w3 --run $RUN --from $FROM --evidence $E --apply (it checks f3 before it changes anything; if its undo-check refuses, finish by hand: plan section 7)"
+		"nfs7-window.sh undo-w3 --run $RUN --from $FROM --evidence $E --apply (it checks f3 before it changes anything; if its undo-check refuses, finish by hand: W3's Rollback in docs/lab/NFS7-window-plan.md (and NFS7-r5-fixes.md, D4))"
 	part checks
 	local RUN=$FROM M0_LIVE=1
 	# "This call changed nothing" (round 2's sweep): an earlier undo-w3 that was
@@ -1909,7 +1914,7 @@ conf_back() {
 	0) return 4 ;;
 	3) mark_pinned; return 3 ;;
 	esac
-	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (section 7)"
+	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (W3's Rollback in the plan)"
 	return 1
 }
 
@@ -1997,6 +2002,7 @@ run_step() {
 	# it and ends with its last writer, so the driver's last line still gets
 	# to the screen and the log.
 	exec > >(trap '' INT TERM HUP; exec tee -a "$E/$step.log") 2>&1
+	exec 9>&1
 	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
 	journal "intent $step"
 	"$2"

@@ -307,12 +307,17 @@ class W9Twice(unittest.TestCase):
             if p.returncode:
                 raise AssertionError('%s apply\n%s\n%s' % (step, p.stdout[-3000:], p.stderr[-2000:]))
 
-    def test_a_second_w9_keeps_the_volume_the_first_kept(self):
+    def live_passed_w6(self):
+        """w6 made, started and marked passed, as W6 and W7 leave it."""
         h, vol = self.h, 'w6'
         h.driver('journal "intent vol %s"\nserve volume-init --name %s --bin-sha "$(plan_get artifacts homelabfs)" --apply\n'
                  'serve start --name %s --apply\nserve mark --name %s --passed --apply\njournal "intent W6"\n'
                  % (vol, vol, vol, vol))
         h.passed('W6', 'W7', 'W8')
+        return h, vol
+
+    def test_a_second_w9_keeps_the_volume_the_first_kept(self):
+        h, vol = self.live_passed_w6()
         exit1 = h.t / 'f3-fake/term-exit-1'
         exit1.touch()
         first = h.main('cleanup', '--apply')
@@ -326,6 +331,28 @@ class W9Twice(unittest.TestCase):
         out2 = second.stdout + second.stderr
         self.assertTrue((h.rundir / vol / 'config.json').exists(), 'the second W9 removed the volume:\n' + out2[-3000:])
         self.assertIn('W9: volume %s kept' % vol, out2)
+
+
+class W9AfterW9(W9Twice):
+    """bc5 review round 3, N1: a W9 after a W9 that passed (and removed the
+    volume) said the removed volume's stop failed, "marked failed and kept",
+    and ended rc 1: a W9 cut off after its volumes part could never pass.
+    Its own rig (W9Twice's setup); W9Twice's test is not run again here."""
+
+    test_a_second_w9_keeps_the_volume_the_first_kept = None
+
+    def test_a_w9_after_a_passing_w9_passes(self):
+        h, vol = self.live_passed_w6()
+        first = h.main('cleanup', '--apply')
+        self.assertEqual(first.returncode, 0, (first.stdout + first.stderr)[-3000:])
+        self.assertFalse((h.rundir / vol).exists(), 'the first W9 kept the passed volume')
+        h.settle()
+        second = h.main('cleanup', '--apply')
+        out = second.stdout + second.stderr
+        self.assertEqual(second.returncode, 0, out[-3000:])
+        self.assertEqual(second.stdout.rstrip('\n').splitlines()[-1], 'RESULT PASS W9')
+        self.assertNotIn('marked failed', out)
+        self.assertIn('no %s: nothing to stop' % (h.rundir / vol), out)
 
 
 if __name__ == '__main__':

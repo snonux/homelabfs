@@ -456,6 +456,9 @@ stop_one() {
 
 stop() {
 	[ -n "$PIN" ] || refuse "stop needs --pin clear|held (nfs7-rocky.sh pin-check first)"
+	# A removed volume has no daemon to stop (a W9 after a W9 that removed it,
+	# bc5 review round 3); a stop that starts a server after it still fails.
+	[ "$APPLY" = 0 ] || [ -e "$VOL" ] || [ -n "$AFTER" ] || { say "no $VOL: nothing to stop"; return 0; }
 	L=$(life)
 	if pinned; then
 		[ -n "$AFTER" ] || refuse "pin holds: stop only with --then-refuse-all, --restart or --g8 (section 5a)"

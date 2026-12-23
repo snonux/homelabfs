@@ -240,7 +240,7 @@ so far in reverse order (only those listed as safe to roll back at that point, a
 every failed resource and writes `RESULT STOP <step> <reason>` (`RESULT STOP PINNED ...` while the
 pin holds). Every end of a driver action but `plan` has its own last `RESULT` line, `rollback` and usage errors included: a passing apply
 ends `RESULT PASS <step>`, a passing dry run `RESULT DRY RUN <step>: nothing was done` (bc5; W0 only reads), a failed, refused or broken one
-says so (a dry run adds `(dry run: nothing was done)`), and one cut off by INT, TERM or HUP, also from the terminal's group, says `not finished`, which parts are done, cut off and not started, whether Rocky may be stopped, and the next command; nothing is rolled back then. Each tool's passing dry run ends the same way, with its action; not nfs7-rocky.sh's:
+says so (a dry run adds `(dry run: nothing was done)`), and one cut off by INT, TERM or HUP, also from the terminal's group, says `not finished`, which parts are behind it, cut off and not started, whether Rocky may be stopped, and the next command; nothing is rolled back then. One terminal, one driver: nothing stops a second driver yet (a lock is its own task), so after Ctrl-C or `kill PID` wait for that `RESULT` line before the next command. Each tool's passing dry run ends the same way, with its action; not nfs7-rocky.sh's:
 read its first line (r5's recorded pin-check is evidence). A passing dry run exits 0 here and in these tools, unlike fence-window.sh and guestgate.sh (exit 3): their callers test the exit status.
 
 ### W0. Preflight (read-only) and fill

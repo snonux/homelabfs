@@ -299,6 +299,23 @@ class UndoW3OnR6Undo(unittest.TestCase):
     def main(self, *args):
         return self.h.bash('main "$@"', *(list(args) + ['--run', UNDO, '--evidence', str(self.h.e)]))
 
+    def test_a_cut_off_apply_points_to_w3s_rollback(self):
+        """bc5 review round 3, N3: the line sent the person to "plan section
+        7", which is the evidence layout; W3's rollback is what to finish."""
+        p = self.h.bash('f3_snapshot() { kill -TERM $$; }\nmain "$@"',
+                        'undo-w3', '--from', R5, '--apply', '--run', UNDO, '--evidence', str(self.h.e))
+        last = p.stdout.rstrip('\n').splitlines()[-1]
+        self.assertEqual(p.returncode, 143, p.stdout[-1500:] + p.stderr[-1500:])
+        logf = self.h.e / 'undo-w3.log'
+        self.assertIn("finish by hand: W3's Rollback in docs/lab/NFS7-window-plan.md (and NFS7-r5-fixes.md, D4)", last,
+                      p.stdout[-2000:] + '\n--log--\n' + (logf.read_text()[-2000:] if logf.exists() else 'none')
+                      + '\n--err--\n' + p.stderr[-2000:])
+        self.assertNotIn('section 7', last)
+        # The signal came inside "f3_snapshot >$snap": the line went into that
+        # file and the action ended without one (fd 9 since this round).
+        self.assertTrue(last.startswith('RESULT STOP undo-w3 SIGTERM: ended by a signal'), last)
+        self.assertNotIn('RESULT', (self.h.e / 'undo-w3-before.txt').read_text())
+
     def dry(self):
         t0 = T.tree(self.h.root)
         p = self.main('undo-w3', '--from', R5)
