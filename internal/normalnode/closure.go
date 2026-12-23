@@ -40,6 +40,7 @@ type closure struct {
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -199,6 +200,7 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 	var e sequencer.Event
 	for range 64 {
 		c.withdrawEnded() // a session may end while this step runs
+		c.offerCut(ctx)
 		var err error
 		e, err = c.machine.Step(ctx)
 		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {

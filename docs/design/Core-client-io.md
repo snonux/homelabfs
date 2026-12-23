@@ -10,7 +10,7 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-23. **Slices 1, 2a and 6a are built**, off by default, and have run on loopback
+2026-12-23. **Slices 1, 2a, 6a and 6b are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
 "What is lost when" on the state with 6a, except in "Who does each step today".
 **After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
@@ -225,6 +225,8 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 - 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`,
   `InstallAuthority` and `daemoncli/authority.go`; `earlier_report.go` (what the nodes tell
   A, and A's wait for it).
+- 6b: `normalnode/client_checkpoint.go` over `checkpoint.go`, `CatchUp.inventory`,
+  `Machine.Between`, `Receiver.Copy`; `daemoncli/clientio.go` gives it disk and log.
 
 ## Without takeover (task ad5)
 
@@ -236,7 +238,7 @@ certificate and no PUBLISHED, so O cannot reply; a call in flight ends with `IO`
 a new one with `Unavailable`. There is no local mode. A new authority is taken over an
 empty volume only (6a); over data it needs `ad5`.
 
-## Restart and retirement (slice 6; only 6a is built)
+## Restart and retirement (slice 6; 6a and 6b are built)
 
 ### Never an empty volume over earlier data (6a, built)
 
@@ -418,7 +420,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | # | Content | Needs |
 |---|---|---|
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
-| 6b | The checkpoint producer in the daemon beside the client path, publishing only | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
+| 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
 | 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
@@ -433,7 +435,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | 10: a stream that is full at an install gets no checkpoint | nothing: 6b trims nothing, and a request that waits for room does not hold a capture up | the leaser's use of the checkpoint before | 6e: a new install gets its K |
 | 12: a barrier record refused by a full stream | nothing: the client path excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
 | 14: one transaction frame stops the trim | nothing: no survey runs, and the client path writes no transaction | the fixed list `plainFrame` | whoever writes such frames |
-| 15: the cost of the survey | not the survey's, but the capture's own, measured | | a leaser |
+| 15: the cost of the survey | not the survey's, but the capture's own: about 0.4 ms under the stream lock with a full view of small files, 0.1 s in all (in memory, `TestClientCheckpointFullView`) | | a leaser; a slow disk |
 | 16: an origin in doubt does not come back | nothing more | done with the key (1d5, slice 2a) | 6c: once A published, its close and another install end with `BUSY` |
 
 **Decisions**, each the smallest that fails closed:
@@ -456,32 +458,55 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 - **No lease.** The producer gives none out here, so nothing can be trimmed because of it.
 - **A promise in the lineage refuses.** The manifest must name its frame, which this node does not
   know. Only a transition makes one (`ad5`).
-- **At 16 new slots**, a quarter of the view, not at every slot: at most five checkpoints
+- **At 16 new slots**, a quarter of the view, not at every slot: at most three checkpoints
   for the 63 mutations. After a failure the pause doubles, up to 64 intervals.
+- **A waits for its own copy**, up to 10 s. A write is acknowledged from O's disk and A's memory,
+  and the frames reach A's disk a little later. Before that A publishes nothing over them.
 
-6a serves nothing. The goal of slice 6, data after a restart of A or of all nodes, is
+**Built** (`internal/normalnode/client_checkpoint.go`; key off: no producer, no store, no file).
+`Machine.Between` says when A is between two slots, and `closure.pump` offers that moment to a
+waiting capture before each step: behind a full queue the next slot opens in the same turn.
+
+**Limits.**
+
+- The store only grows: old checkpoints, and what a failed try left. It shares the disk
+  with the journals, so it can help to fill it.
+- An install of another authority, and `Close`, wait for a pass on a disk that hangs, as with
+  the gated producer. Clients do not. `ChangesWaiting` shows it.
+- A node of the authority whose stream A has no copy of, or a failed copy, stops the
+  publishing until it is there again. A's log names it.
+- On a disk with a store the check of 6a counts its files as data. A's own frames beside
+  them show the authority, so the same authority still installs.
+
+**For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
+holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with
+carried claims (their IDs have state 3, it wants 2) and one with more claims than
+`Limits.Claims`; 6c or 6e must teach it both. The view gives up its claims, but the
+baseline does not, so each checkpoint grows with the volume's history. `Versions` in the
+baseline is K's alone.
+
+6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
 reached only with 6e. The seeded
 simulation with stop, kill and restart at each step belongs to 6d and 6e.
 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a and 6b are built.
 
 | # | Content | Proof |
 |---|---|---|
 | 2b | The other mutations, READDIR with kind and revision | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
-| 6 | 6b to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
+| 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
 
 **Still open**, in this order:
 
 1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
-   order: 6b, 6c, `ad5` with 6e; 6d can go beside them.
-   **For 6b:** `internal/logicalview/checkpoint.go`, `Store.CheckpointState`, writes only the claims still in the view, so a checkpoint after `Store.Retire` (`store.go`) loses the retired ones; carry them over.
+   order: 6c, `ad5` with 6e; 6d can go beside them.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps `used` too (every object ever created, at most 128, `identity.go` `ReserveIdentity`), so an ID ledger for claims alone does not lift the limit for CREATE; and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
    **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.

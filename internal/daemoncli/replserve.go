@@ -70,6 +70,9 @@ type serveOptions struct {
 	// trim anything. No configuration sets it: nobody surveys what the frames
 	// are still needed for, so outside tests the daemon keeps them all.
 	retention *normalnode.CatchUpRetention
+	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
+	// it.
+	checkpoints func(*normalnode.ClientCheckpoints)
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -85,6 +88,7 @@ type replicationServe struct {
 	registry *cluster.Registry
 	port     uint16
 	journal  *vfs.OS
+	store    *vfs.OS // all_origin_checkpoints: the journal root again, or nil
 	log      *slog.Logger
 	opts     serveOptions
 	roles    *normalnode.RoleConfig // the role state handed to Start
@@ -147,6 +151,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
+	if err == nil && c.AllOriginCheckpoints {
+		s.store, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+	}
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
@@ -184,6 +191,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	r := serveReplication(c, s.roles, s.grantSource())
 	if r.Client != nil {
 		r.Client.Journal = s.journal
+		s.clientCheckpoints(r.Client.Checkpoints)
 	}
 	if s.opts.assemble != nil {
 		s.opts.assemble(c, s.journal, &r)
@@ -241,8 +249,10 @@ func (s *replicationServe) closeJournal(err error) error {
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}
-	if s.journal != nil {
-		err = errors.Join(err, s.journal.Close())
+	for _, root := range []*vfs.OS{s.store, s.journal} {
+		if root != nil {
+			err = errors.Join(err, root.Close())
+		}
 	}
 	return errors.Join(err, s.emergency.Close())
 }

@@ -49,17 +49,43 @@ func (r *Receiver) CopyEvidence(s record.OriginStream) (CopyEvidence, error) {
 	return CopyEvidence{Source: c.src, Checkpoint: c.ck.through}, nil
 }
 
-// trimmable needs r.mu held.
-func (r *Receiver) trimmable(s record.OriginStream) (*copyState, error) {
+// ErrCopyUnusable refuses to read a copy that is failed, or that a resync is
+// about to replace.
+var ErrCopyUnusable = errors.New("receiver: this copy is not usable")
+
+// Copy returns the open source of the copy of s for a reader. Its verified
+// prefix is durable and only grows, unless the caller lets a trim run.
+func (r *Receiver) Copy(s record.OriginStream) (*segment.OriginSource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, err := r.usable(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyUnusable, err)
+	}
+	return c.src, nil
+}
+
+// usable needs r.mu held.
+func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
 	c := r.streams[s]
 	switch {
 	case c == nil || c.src == nil:
-		return nil, fmt.Errorf("%w: it is not open", ErrCopyKept)
+		return nil, errors.New("it is not open")
 	case c.err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrCopyKept, c.err)
+		return nil, c.err
 	case c.gated || c.state != StateOK && c.state != StateHole && c.state != StateCapped:
-		return nil, fmt.Errorf("%w: state %d, resync pending %v", ErrCopyKept, c.state, c.gated)
-	case c.ck == nil || c.ck.launch != r.cfg.Self || c.ck.through == 0:
+		return nil, fmt.Errorf("state %d, resync pending %v", c.state, c.gated)
+	}
+	return c, nil
+}
+
+// trimmable needs r.mu held.
+func (r *Receiver) trimmable(s record.OriginStream) (*copyState, error) {
+	c, err := r.usable(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyKept, err)
+	}
+	if c.ck == nil || c.ck.launch != r.cfg.Self || c.ck.through == 0 {
 		return nil, fmt.Errorf("%w: this lifetime has no checkpoint of it yet", ErrCopyKept)
 	}
 	return c, nil

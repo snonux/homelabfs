@@ -46,6 +46,9 @@ import (
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
 	Journal                 segment.Backend
+	// Checkpoints, nil by default, runs the checkpoint producer beside the
+	// clients (client_checkpoint.go).
+	Checkpoints *ClientCheckpoints
 }
 
 // Bounds of one node's client path. Mutations run one at a time; the rest

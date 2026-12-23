@@ -14,6 +14,16 @@ func (m *Machine) Quiescent() bool {
 	return m.slot == nil && m.barrier == nil && len(m.queued) == 0 && len(m.barriers) == 0
 }
 
+// Between reports that the closure is between two slots: the view shows every
+// slot that was ever granted. Unlike Quiescent it allows queued requests, and
+// one at the head that waits for a plan or for room, as none of them changed the
+// view or A's stream. A poisoned Machine is never between: what its last frame
+// left in the stream is unknown.
+func (m *Machine) Between() bool {
+	s := m.slot
+	return !m.poisoned && m.barrier == nil && (s == nil || s.phase <= planned && !s.staged)
+}
+
 // InUse reports whether operation is queued or outstanding.
 func (m *Machine) InUse(operation record.UUID) bool { return m.inUse(operation) }
 

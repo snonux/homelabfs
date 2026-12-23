@@ -107,6 +107,13 @@ type checkpointer struct {
 	done      chan struct{} // the loop returned
 	closeOnce sync.Once
 	drained   func() // tests only: the gate is closed and drained
+	// turn is one pass of the loop under the authority lease: gated, or
+	// besideClients (client_checkpoint.go).
+	turn func(context.Context) error
+	// besideClients only: how many new slots make a checkpoint due, and how long
+	// a capture waits for the copies on A's disk.
+	slots    uint64
+	copyWait time.Duration
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
@@ -119,6 +126,9 @@ type checkpointer struct {
 }
 
 func (n *Node) startCheckpoints(c ReplicationConfig) error {
+	if c.Client != nil && c.Client.Checkpoints != nil {
+		return n.startClientCheckpoints(c)
+	}
 	if c.Checkpoints == nil {
 		return nil
 	}
@@ -149,6 +159,7 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 		o.Drain = defaultCheckpointDrain
 	}
 	p := &checkpointer{o: o, r: r, done: make(chan struct{})}
+	p.turn = p.gated
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if o.Leaser != nil {
 		if err := o.Leaser.bind(p); err != nil {
@@ -168,12 +179,16 @@ func (p *checkpointer) run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		err := p.pass(ctx)
-		p.mu.Lock()
-		p.obs.Passes++
-		p.obs.Err = err
-		p.mu.Unlock()
+		p.passed(p.pass(ctx))
 	}
+}
+
+// passed records the end of one pass of the loop.
+func (p *checkpointer) passed(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.obs.Passes++
+	p.obs.Err = err
 }
 
 // Close cancels the captures in flight, the barrier's included, refuses new
@@ -209,9 +224,10 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer it is nil.
+// checkpoint. Without the producer, or beside clients, who have no gate, it is
+// nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
-	if n.checkpoints == nil {
+	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
 	}
 	return checkpointCapturer{n.checkpoints, generation}
@@ -281,34 +297,38 @@ func (p *checkpointer) leased(ctx context.Context, f func(context.Context) error
 	}
 }
 
-// pass is one turn of the loop. A node that is not A has nothing to do.
+// pass is one turn of the loop.
 func (p *checkpointer) pass(ctx context.Context) error {
-	err := p.leased(ctx, func(ctx context.Context) error {
-		a, hash, generation, ok := p.r.installedAt()
-		if !ok || a.Sequencer != p.r.local {
-			return errCheckpointIdle
-		}
-		cl, err := p.r.roles.closureFor(hash)
-		if err != nil {
-			return err
-		}
-		k, ok := cl.published.Newest()
-		if !ok {
-			return errCheckpointIdle
-		}
-		e, err := p.prepare(ctx, a, generation, holdCheckpoint)
-		if err != nil {
-			return err
-		}
-		if !e.useful(k) {
-			return errCheckpointIdle
-		}
-		return p.capture(ctx, e)
-	})
+	err := p.leased(ctx, p.turn)
 	if errors.Is(err, errCheckpointIdle) {
 		return nil
 	}
 	return err
+}
+
+// gated is the turn that closes the gate. A node that is not A has nothing to
+// do.
+func (p *checkpointer) gated(ctx context.Context) error {
+	a, hash, generation, ok := p.r.installedAt()
+	if !ok || a.Sequencer != p.r.local {
+		return errCheckpointIdle
+	}
+	cl, err := p.r.roles.closureFor(hash)
+	if err != nil {
+		return err
+	}
+	k, ok := cl.published.Newest()
+	if !ok {
+		return errCheckpointIdle
+	}
+	e, err := p.prepare(ctx, a, generation, holdCheckpoint)
+	if err != nil {
+		return err
+	}
+	if !e.useful(k) {
+		return errCheckpointIdle
+	}
+	return p.capture(ctx, e)
 }
 
 // capture closes the gate for the shortest time a capture allows: e opens it
@@ -516,6 +536,11 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 
 // readCopy reads a copy's durable frames from its base to its end.
 func readCopy(ctx context.Context, s CheckpointStream, limit int) (ckpt.Stream, int, error) {
+	return readCopyWhile(ctx, s, limit, func([]byte) (bool, error) { return true, nil })
+}
+
+// readCopyWhile is readCopy up to before the first frame that belongs refuses.
+func readCopyWhile(ctx context.Context, s CheckpointStream, limit int, belongs func(frame []byte) (bool, error)) (ckpt.Stream, int, error) {
 	out := ckpt.Stream{Stream: s.Stream, Anchor: 1}
 	if as := s.Source.Anchors(); len(as) > 0 {
 		out.Anchor = as[len(as)-1].First
@@ -534,6 +559,11 @@ func readCopy(ctx context.Context, s CheckpointStream, limit int) (ckpt.Stream, 
 		}
 		if err != nil {
 			return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
+		}
+		if ok, err := belongs(raw); err != nil {
+			return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
+		} else if !ok {
+			return out, size, nil
 		}
 		if size += len(raw); size > limit {
 			return out, 0, fmt.Errorf("normalnode: the copies exceed %d bytes", maxSnapshotOwnBytes)

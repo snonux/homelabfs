@@ -1,0 +1,414 @@
+package normalnode
+
+// The checkpoint producer beside the client path (task 9d5, slice 6b;
+// docs/design/Core-client-io.md). It is the producer of checkpoint.go with
+// another capture. That one closes a gate, and a client would see BUSY. This one
+// refuses nobody: A's memory changes only under its stream lock, so one look at
+// it between two slots gives a whole cut. Everything that reads or writes a disk
+// comes after that look, outside the lock.
+//
+// It only publishes. It archives nothing and gives out no lease, so nothing is
+// retired or trimmed because of it, and no start reads what it wrote.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
+	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+)
+
+// ClientCheckpoints configures the producer. It needs the promise floor and a
+// running catch-up (StartCatchUp), which holds A's copies.
+//
+// Backend holds closurestore's directory. It must not share a lock with the
+// journals' backend: vfs.OS holds one over each rename and directory sync, and a
+// slow one here would stop A's next append. Interval spaces the looks (zero: one
+// minute) and Slots is how many new slots make a checkpoint due (zero: 16).
+// Report, if set, gets the end of every pass, nil for a good one; it must not
+// block.
+type ClientCheckpoints struct {
+	Backend  closurestore.Backend
+	Interval time.Duration
+	Slots    uint64
+	Report   func(error)
+}
+
+const (
+	defaultClientCheckpointSlots = 16
+	// clientCutWait bounds how long one pass waits for a moment between two
+	// slots, and cutPoll spaces its own looks. No client waits for either.
+	clientCutWait = 2 * time.Second
+	cutPoll       = 5 * time.Millisecond
+	// clientCopyWait is several delivery passes (awaitCopies).
+	clientCopyWait = 10 * time.Second
+	// checkpointBackoff limits the pause after failures to 2^6 intervals.
+	checkpointBackoff = 6
+)
+
+var (
+	errCutSlotOpen = errors.New("a slot is under way")
+	errCutHandle   = fmt.Errorf("a read is under way: %w", fsapi.Busy)
+	errLedger      = errors.New("normalnode: the claims do not name every slot up to the cut exactly once")
+	errPromised    = errors.New("normalnode: a promise was made in this lineage, and its frame is not known here")
+)
+
+func (n *Node) startClientCheckpoints(c ReplicationConfig) error {
+	if c.Promises == nil || c.Checkpoints != nil {
+		return errors.New("the checkpoint producer beside clients needs the promise floor and excludes the gated one")
+	}
+	o := *c.Client.Checkpoints
+	p, err := newClientCheckpointer(n.repl, o, func(context.Context, record.NormalAuthority) ([]CheckpointStream, error) {
+		if catchUp := n.catchUp.Load(); catchUp != nil {
+			return catchUp.inventory()
+		}
+		return nil, fmt.Errorf("%w: no catch-up runs", ErrNotReady)
+	}, n.unpromised)
+	if err != nil {
+		return err
+	}
+	n.checkpoints = p
+	n.services = append(n.services, p)
+	go p.runBeside(p.ctx, o.Report)
+	return nil
+}
+
+// newClientCheckpointer builds the producer without its goroutine. streams and
+// promised are CheckpointOptions.Streams and Promise.
+func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(context.Context, record.NormalAuthority) ([]CheckpointStream, error),
+	promised func(context.Context, record.NormalAuthority) (*record.NormalRef, error)) (*checkpointer, error) {
+	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Interval < 0 {
+		return nil, errors.New("invalid configuration of the checkpoint producer beside clients")
+	}
+	if o.Interval == 0 {
+		o.Interval = defaultCheckpointInterval
+	}
+	if o.Slots == 0 {
+		o.Slots = defaultClientCheckpointSlots
+	}
+	p := &checkpointer{o: CheckpointOptions{Backend: o.Backend, Streams: streams, Promise: promised, Interval: o.Interval, Drain: clientCutWait},
+		r: r, slots: o.Slots, copyWait: clientCopyWait, done: make(chan struct{})}
+	p.turn = p.besideClients
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	return p, nil
+}
+
+// runBeside is the loop. A failure doubles the pause: each try may leave a file
+// that no checkpoint names, and nothing deletes one yet.
+func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
+	defer close(p.done)
+	for failures := 0; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(p.o.Interval << min(failures, checkpointBackoff)):
+		}
+		err := p.pass(ctx)
+		if ctx.Err() != nil {
+			return // stopped, which is no failure
+		}
+		p.passed(err)
+		if report != nil {
+			report(err)
+		}
+		if failures++; err == nil {
+			failures = 0
+		}
+	}
+}
+
+// besideClients is one turn. A node that is not A has nothing to do.
+func (p *checkpointer) besideClients(ctx context.Context) error {
+	a, hash, generation, ok := p.r.installedAt()
+	if !ok || a.Sequencer != p.r.local {
+		return errCheckpointIdle
+	}
+	cl, err := p.r.roles.closureFor(hash)
+	if err != nil {
+		return err
+	}
+	if due, err := p.due(ctx, a, generation, cl); err != nil {
+		return err
+	} else if !due {
+		return errCheckpointIdle
+	}
+	e, err := p.gather(ctx, a, generation)
+	if err != nil {
+		return err
+	}
+	cut, err := p.awaitCut(ctx, a, cl)
+	if err != nil {
+		return err
+	}
+	_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
+		return e.captureBeside(ctx, cl, cut)
+	}}.Capture(ctx, a.Closure)
+	return err
+}
+
+// due reports whether A published enough since the current checkpoint. Before
+// the first one is due nothing touches the disk.
+func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, generation uint64, cl *closure) (bool, error) {
+	k, ok := cl.published.Newest()
+	if !ok || k.Slot.Serial < p.slots {
+		return false, nil
+	}
+	if err := p.r.SnapshotCurrent(generation); err != nil {
+		return false, err // a closed authority writes nothing
+	}
+	store, err := p.open(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	current, ok, err := store.Current()
+	if err != nil || !ok || current.Manifest.Authority != cl.hash {
+		return true, err // another authority's: gather refuses it
+	}
+	return k.Slot.Serial >= current.Manifest.Cut.Slot.Serial+p.slots, nil
+}
+
+// clientCut is what a capture takes from A's memory, all of one moment: the
+// newest published cut, the durable coverage behind it, the end of A's own stream
+// and the view's state.
+type clientCut struct {
+	SnapshotCut
+	next  uint64
+	state logicalview.RecoveryState
+}
+
+// cutWish is a capture that waits for a cut. Only the holder of the stream lock
+// sends on taken, which has room for one.
+type cutWish struct {
+	authority record.NormalAuthority
+	taken     chan clientCut
+}
+
+// offerCut gives a waiting capture its cut. pump calls it between two slots,
+// under the stream lock: behind a full queue the next slot opens in the same
+// step, so the capture's own looks would never find that moment.
+func (c *closure) offerCut(ctx context.Context) {
+	if w := c.wish.Load(); w != nil {
+		_ = w.take(ctx, c) // the capture asks why itself
+	}
+}
+
+// take takes the cut if A is between two slots. It runs inside serial.Sequence
+// and copies memory only, at most the view's own bounds.
+func (w *cutWish) take(ctx context.Context, c *closure) error {
+	if len(w.taken) > 0 {
+		return nil
+	}
+	if !c.machine.Between() {
+		return errCutSlotOpen
+	}
+	k, ok := c.published.Newest()
+	if !ok {
+		return errCheckpointIdle
+	}
+	state, err := c.view.CheckpointState(ctx, k)
+	if err != nil {
+		return err
+	}
+	if len(state.Handles) > 0 {
+		return errCutHandle // it ends with the read; a checkpoint would keep it for ever
+	}
+	w.taken <- clientCut{SnapshotCut: SnapshotCut{Authority: w.authority, Cut: k, Own: ckpt.Stream{Stream: c.serial.Stream()}, Covered: c.machine.Coverage()},
+		next: c.serial.Next(), state: state}
+	return nil
+}
+
+// awaitCut waits for a cut, for at most clientCutWait: a holder that keeps its
+// slot leaves none. Clients go on meanwhile.
+func (p *checkpointer) awaitCut(ctx context.Context, a record.NormalAuthority, cl *closure) (clientCut, error) {
+	w := &cutWish{authority: a, taken: make(chan clientCut, 1)}
+	cl.wish.Store(w)
+	defer cl.wish.Store(nil)
+	end := time.Now().Add(p.o.Drain)
+	for {
+		err := cl.serial.Sequence(ctx, func(ctx context.Context) error { return w.take(ctx, cl) })
+		if err == nil {
+			return <-w.taken, nil // of this look, or of pump before it
+		}
+		if !time.Now().Before(end) {
+			return clientCut{}, fmt.Errorf("normalnode: no moment between two slots within %v: %w", p.o.Drain, err)
+		}
+		select {
+		case <-ctx.Done():
+			return clientCut{}, ctx.Err()
+		case <-time.After(cutPoll):
+		}
+	}
+}
+
+// captureBeside reads the streams behind cut and names the artifacts. A's frames
+// below the cut's end, and a copy's, never change.
+func (e *checkpointEvidence) captureBeside(ctx context.Context, cl *closure, cut clientCut) (view ckpt.View, meta ckpt.Meta, err error) {
+	if e.state, err = e.wholeLedger(ctx, cut.state, cut.Cut); err != nil {
+		return view, meta, err
+	}
+	if err := e.awaitCopies(ctx, cut.Covered); err != nil {
+		return view, meta, err
+	}
+	var others []ckpt.Stream
+	left := maxSnapshotOwnBytes
+	for _, s := range e.others {
+		stream, size, err := readCopyWhile(ctx, s, left, func(frame []byte) (bool, error) { return coveredBy(cut.Cut.Slot, frame) })
+		if err != nil {
+			return view, meta, err
+		}
+		left -= size
+		others = append(others, stream)
+	}
+	if cut.Own.Anchor, cut.Own.Frames, err = readOwn(ctx, cl.source.source, cut.next); err != nil {
+		return view, meta, err
+	}
+	if view, err = cut.View(others); err != nil {
+		return view, meta, err
+	}
+	meta, err = e.Meta(ctx, view)
+	return view, meta, err
+}
+
+// awaitCopies waits until A's disk holds what the cut rests on. A write is
+// acknowledged from its origin's disk and A's memory; the copy on A's disk
+// follows with the next delivery. A checkpoint of what only A's memory holds
+// would name frames that A cannot show after a restart. After copyWait the
+// capture is given up (SnapshotCut.View names the stream).
+func (e *checkpointEvidence) awaitCopies(ctx context.Context, covered []record.SourceCoverage) error {
+	behind := func() bool {
+		return slices.ContainsFunc(e.others, func(s CheckpointStream) bool {
+			instances, end := s.Source.Instances(), uint64(0)
+			if n := len(instances); n > 0 {
+				end = instances[n-1].Last
+			}
+			return slices.ContainsFunc(covered, func(c record.SourceCoverage) bool { return c.Stream == s.Stream && c.Through > end })
+		})
+	}
+	for end := time.Now().Add(e.p.copyWait); behind() && time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(cutPoll):
+		}
+	}
+	return nil
+}
+
+// coveredBy reports whether frame may count as covered by a checkpoint at k. A
+// copy grows on while it is read, so it can hold frames of later slots. Listed
+// in the checkpoint they would look as if the baseline held them.
+func coveredBy(k record.OrderedSlot, frame []byte) (bool, error) {
+	r, err := record.DecodeNormal(frame)
+	if err != nil {
+		return false, err
+	}
+	slot, named, err := slotOf(r.Payload)
+	if p, ok := r.Payload.(record.NormalResult); ok {
+		slot, named = p.Selected.Slot, true
+	}
+	if err != nil || !named {
+		return err == nil, err // a frame of no slot, such as a receiver's checkpoint
+	}
+	return slot.Authority == k.Authority && slot.Sequencer == k.Sequencer && slot.Serial <= k.Serial, nil
+}
+
+// wholeLedger returns state with exactly one resolved claim for each slot from 1
+// to k. A retirement takes claims out of the view and keeps only their IDs; those
+// are carried over from the current checkpoint. A slot that neither has refuses
+// the checkpoint: whoever retired it had no proof of it.
+func (e *checkpointEvidence) wholeLedger(ctx context.Context, state logicalview.RecoveryState, k record.SelectedRef) (logicalview.RecoveryState, error) {
+	claims := map[uint64]logicalview.Claim{}
+	for _, c := range state.Claims {
+		slot := c.Stage.Slot
+		if _, twice := claims[slot.Serial]; twice || !resolvedUpTo(c, k.Slot) {
+			return state, fmt.Errorf("%w: slot %d is in doubt, above the cut or there twice", errLedger, slot.Serial)
+		}
+		claims[slot.Serial] = c
+	}
+	if uint64(len(claims)) < k.Slot.Serial {
+		if err := e.carryRetired(ctx, claims, state.Identities, k.Slot); err != nil {
+			return state, err
+		}
+	}
+	for serial := uint64(1); serial <= k.Slot.Serial; serial++ {
+		if _, ok := claims[serial]; !ok {
+			return state, fmt.Errorf("%w: slot %d is missing", errLedger, serial)
+		}
+	}
+	if claims[k.Slot.Serial].Evidence.Selected != k {
+		return state, fmt.Errorf("%w: the last claim is of another cut", errLedger)
+	}
+	state.Claims = state.Claims[:0:0]
+	for _, c := range claims {
+		state.Claims = append(state.Claims, c)
+	}
+	slices.SortFunc(state.Claims, func(a, b logicalview.Claim) int { return bytes.Compare(a.Stage.Claim[:], b.Stage.Claim[:]) })
+	return state, nil
+}
+
+// claimRetired is the identity state of a retired claim (logicalview.Retire).
+const claimRetired = 3
+
+// carryRetired adds the current checkpoint's claims that the view retired.
+func (e *checkpointEvidence) carryRetired(ctx context.Context, claims map[uint64]logicalview.Claim, ids []logicalview.RecoveryIdentity, k record.OrderedSlot) error {
+	if e.current == nil {
+		return nil // the caller names the first one that is missing
+	}
+	raw, err := e.store.Get(ctx, e.current.Manifest.Baseline)
+	if err != nil {
+		return err
+	}
+	before, err := baseline.Decode(e.current.Manifest, raw)
+	if err != nil {
+		return err
+	}
+	retired := map[fsapi.UUID]bool{}
+	for _, id := range ids {
+		retired[id.ID] = id.State == claimRetired
+	}
+	for _, c := range before.State.Claims {
+		serial := c.Stage.Slot.Serial
+		if now, ok := claims[serial]; ok {
+			if now.Stage.Claim != c.Stage.Claim {
+				return fmt.Errorf("%w: slot %d has another claim than in the checkpoint before", errLedger, serial)
+			}
+			continue
+		}
+		if retired[c.Stage.Claim] && resolvedUpTo(c, k) {
+			claims[serial] = c
+		}
+	}
+	return nil
+}
+
+// resolvedUpTo reports whether c is the selected and published claim of a slot of
+// k's lineage, at or below k.
+func resolvedUpTo(c logicalview.Claim, k record.OrderedSlot) bool {
+	s := c.Stage.Slot
+	return c.Evidence != nil && c.Evidence.Selected.Slot == s && s.Authority == k.Authority && s.Sequencer == k.Sequencer && s.Serial >= 1 && s.Serial <= k.Serial
+}
+
+// unpromised is CheckpointOptions.Promise of a node that cannot name a promise's
+// frame: nil without one, else a refusal. Only a transition makes a promise.
+func (n *Node) unpromised(_ context.Context, a record.NormalAuthority) (*record.NormalRef, error) {
+	for _, v := range a.Volumes {
+		floor, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
+		if err != nil {
+			return nil, err
+		}
+		if floor.Promise != nil {
+			return nil, errPromised
+		}
+	}
+	return nil, nil
+}
