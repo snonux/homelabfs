@@ -90,7 +90,7 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 
 func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reader, out io.Writer, times RecordTimes) *Acks {
 	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{},
-		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}},
+		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}},
 		blocks: map[string]*BlockReport{}}
 	for _, j := range r.Jobs {
 		for _, k := range j.Keys() {
@@ -222,6 +222,10 @@ func (c *recorder) line(text string) error {
 		c.held[f[1]] = time.Now()
 	case i >= 0 && f[0] == "B" && len(f) == 3:
 		c.acks.Missed[f[1]] = Miss{Why: f[2], Block: c.blocks[f[1]]}
+	case i >= 0 && f[0] == "S" && len(f) == 3:
+		n, err := strconv.Atoi(f[2])
+		c.acks.Synced[f[1]] = n
+		return err
 	case i >= 0 && f[0] == "K" && len(f) == 3:
 		b := &BlockReport{}
 		c.blocks[f[1]] = b

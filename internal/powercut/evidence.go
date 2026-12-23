@@ -38,6 +38,9 @@ type Acks struct {
 	// Writes are the journal writes of the undo job that failed, the last one
 	// last: where the job stood when the cut was asked for.
 	Writes map[string][]WriteFailure `json:"writes"`
+	// Synced is, per job, the command in which the last cut of the index fell
+	// whose payload files were synced (synced.go).
+	Synced map[string]int `json:"synced"`
 	// Open names the starts that were under way, without an answer, when a
 	// round ended that never asked for its cut: nobody knows how they went.
 	Open []string `json:"open"`
@@ -78,8 +81,8 @@ var rewritten = regexp.MustCompile("^" + regexp.QuoteMeta(storage.ErrReuseRefuse
 
 // harmless reports whether why explains, without a fault, that the job's start
 // did not stand at its point or did not reuse its store.
-func harmless(j Job, why string, b *BlockReport) bool {
-	return rewritten.MatchString(why) && b.harmless() || why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite)
+func harmless(j Job, why string, b *BlockReport, synced int) bool {
+	return rewritten.MatchString(why) && b.harmless(synced) || why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite)
 }
 
 // EndedByCut is the only end of a writer that a round may have.

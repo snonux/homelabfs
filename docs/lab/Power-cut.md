@@ -175,9 +175,10 @@ leaves the volume without a name for its new workspace.
     only one whose offset and length are multiples of the record size, with more than one
     record; any other is there whole or not at all. So the script writes frames of exactly
     64 KiB, four records of 16K, and before each a short pad that brings it to a record
-    border (`pad.go`). That this holds for 16K records as well is an assumption until the
-    next run. **With 128K records it cannot happen:** the service takes 64 KiB at once, so
-    no frame of a client's write is longer than 66 KB.
+    border (`pad.go`). Measured on FreeBSD with 16K records: a frame of 32 KiB was
+    left half (1 of 1), 49,153 and 66,000 bytes never (0 of 8), 64 KiB not yet (0 of 4).
+    **With 128K records it cannot happen:** the service takes 64 KiB at once, so no frame
+    of a client's write is longer than 66 KB.
   - **Tries:** a quota does it rarely even then. Filler files (66 MiB, another size in each
     attempt) take most of the room, and 8 spare ones of 2 MiB lie beside them. After a
     failure that was not inside a frame one spare goes, and the same volume goes on: at most
@@ -239,15 +240,21 @@ job of a later round of the same run, or the case `left`
   mismatch: block B`, a block that was written again after the last checkpoint. Damage
   gives the same words, so **the block itself decides**. The tool compares it with all that
   the script ever put there (`block.go`), and the verdict names the commands:
-  - harmless: what a command after the checkpoint gave it, or two of those joined at a
-    sector border;
-  - FAIL: bytes the script never put there, or a version from before the checkpointed one;
-  - INCONCLUSIVE: the checkpointed version, a mix with it, or not decidable. A cut can leave
-    the checkpointed version without a fault, for a block's sum is synced and the block is
-    not; the rule is strict all the same.
+  - harmless, if the rebuilt state is right: a version since the checkpoint, a mix of two
+    such at a sector border, or the block as it stood **at the checkpoint**, for its sum is
+    synced with each command and the block is not. The last one needs a later command in the
+    journal that rewrites the block. The verdict of each case counts the three kinds;
+  - FAIL: bytes the script never put there, a version from before the checkpointed one, and
+    the checkpointed one if nothing rewrote it or a later version had been synced;
+  - INCONCLUSIVE: a mix with the checkpointed version, or not decidable.
 
-  (A
-  start with no frame to redo passes `redo write` without a rebuild; that is
+  These volumes sync a block that is written again in one place only: each index commit
+  syncs the files of its interval before the index names it (C1, `beforeCommit` in
+  `internal/storage/committer.go`). The writer says in which command such a commit had cut
+  (`synced.go`): surely at `flushed` or `pages`, otherwise with its next command, so a cut
+  in between leaves that sync unknown.
+
+  (A start with no frame to redo passes `redo write` without a rebuild; that is
   harmless too.) Every other reason, or none, is a `FINDING`: nothing is lost, but
   the case and the whole are INCONCLUSIVE, and the last verdict names it.
 - **What is missing is never good.** The tool writes every field, also an empty one. A file

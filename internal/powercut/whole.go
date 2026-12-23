@@ -19,8 +19,8 @@ import (
 var oldRuns = []string{"power-cut-20261223-r2", "power-cut-20261223-r3", "power-cut-20261223-r4"}
 
 // harmless is the rule for the start of a job; in an old run the reason alone counts.
-func (e RoundEvidence) harmless(j Job, why string, b *BlockReport) bool {
-	return harmless(j, why, b) || e.old && rewritten.MatchString(why)
+func (e RoundEvidence) harmless(j Job, why string, b *BlockReport, synced int) bool {
+	return harmless(j, why, b, synced) || e.old && rewritten.MatchString(why)
 }
 
 // whole refuses a file that lacks a field of v, at any depth.
@@ -117,6 +117,11 @@ func (j *judge) gaps(e RoundEvidence) {
 		}
 		if _, missed := e.missed(job); e.Acks != nil && e.Acks.CutAsked && !e.held(job) && !missed && !slices.Contains(e.Acks.Waiting, job.Name) {
 			hole("does not say whether %s stood at its point", job.Name)
+		}
+	}
+	for _, job := range e.Round.Jobs {
+		if e.Acks != nil && !e.old && e.held(job) && syncedPoint(job.Point) && e.Acks.Synced[job.Name] == 0 {
+			hole("does not say how far %s had synced its files at %s", job.Name, job.Point)
 		}
 	}
 	for _, r := range e.Results {

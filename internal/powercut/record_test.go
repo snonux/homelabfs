@@ -174,6 +174,9 @@ func refusedRound(t *testing.T, line string) []RoundEvidence {
 				p.say("A %s %d", k, n)
 			}
 		}
+		if syncedPoint(j.Point) {
+			p.say("S %s %d", j.Name, j.MinAcks)
+		}
 		if j.Point != "" && !j.Resume {
 			p.say("P %s %s", j.Name, j.Point)
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -168,11 +169,16 @@ func (w *writer) job(ctx context.Context, j Job) error {
 }
 
 // hold prepares the stop at the job's point. The returned arm makes the next
-// hit of the point stop there for ever and report it.
-func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
+// hit of the point stop there for ever and report it, with how far y came.
+func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error, y *syncs, err error) {
+	reg, ctl := failpoint.NewForTesting()
+	if y, err = watchSyncs(ctl); err != nil {
+		return o, nil, nil, err
+	}
+	o.Failpoints = reg
 	switch {
 	case j.Point == "":
-		return o, func() error { return nil }
+		return o, func() error { return nil }, y, nil
 	case strings.HasPrefix(j.Point, "segment."):
 		var on atomic.Bool
 		o.SegmentStage = func(stage string) error {
@@ -182,23 +188,22 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 			}
 			return nil
 		}
-		return o, func() error { on.Store(true); return nil }
+		return o, func() error { on.Store(true); return nil }, y, nil
 	}
-	reg, ctl := failpoint.NewForTesting()
-	o.Failpoints = reg
 	enable := func() error {
-		a, err := ctl.Enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		a, err := y.enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
 		if err != nil {
 			return err
 		}
 		go func() {
 			<-a.Triggered()
+			w.saySynced(j, y)
 			w.say("P %s %s", j.Name, j.Point)
 		}()
 		return nil
 	}
 	if j.Case != CasePace {
-		return o, enable
+		return o, enable, y, nil
 	}
 	// The store also cuts and trims by its interval. A pace step waits for
 	// all of that, closes the segment and then asks for its own cut, so the
@@ -210,7 +215,7 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 		}
 		return nil
 	}
-	return o, func() error { on.Store(true); return nil }
+	return o, func() error { on.Store(true); return nil }, y, nil
 }
 
 // miss reports a job that failed before its point: N, or T if a start was
@@ -239,7 +244,10 @@ func passed(j Job, st fsservice.ReuseStatus) string {
 
 // volume runs the script on a new volume until the cut.
 func (w *writer) volume(ctx context.Context, j Job) error {
-	o, arm := w.hold(j)
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
 	c, err := openVolume(ctx, j, o)
 	if err != nil {
 		return err
@@ -260,7 +268,9 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 		if err := c.run(s.Next()); err != nil {
 			return fmt.Errorf("command %d: %w", n, err)
 		}
+		y.done()
 		w.say("A %s %d", j.Name, n)
+		w.saySynced(j, y)
 		if n >= j.MinAcks {
 			free := w.armed
 			if n > manyOps && j.Point == "" {
@@ -293,7 +303,11 @@ func tick(n int, took time.Duration) time.Duration {
 // volume.
 func (w *writer) start(ctx context.Context, j Job) error {
 	<-w.armed
-	o, arm := w.hold(j)
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
+	y.said = math.MaxInt // S numbers the commands of a writer; a start has none
 	if err := arm(); err != nil {
 		return err
 	}

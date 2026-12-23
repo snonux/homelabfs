@@ -27,14 +27,15 @@ import (
 // What stood in the block.
 const (
 	// BlockSince: what one command after the last checkpoint gave it.
-	BlockSince = "since"
+	BlockSince = "a version since the checkpoint"
 	// BlockMix: up to a sector border one version, behind it another. A
 	// record border inside a block is a sector border too.
-	BlockMix = "mix"
-	// BlockCheckpointed: what it held at the last checkpoint.
-	BlockCheckpointed = "checkpointed"
+	BlockMix = "a mix"
+	// BlockCheckpointed: what it held at the last checkpoint. That is what a cut
+	// leaves if it took every later write of the block.
+	BlockCheckpointed = "at the checkpoint"
 	// BlockOlder: a version from before that. The checkpoint had synced a newer.
-	BlockOlder = "older"
+	BlockOlder = "older than the checkpoint"
 	// BlockForeign: bytes that the script never put there.
 	BlockForeign = "foreign"
 )
@@ -51,6 +52,9 @@ type BlockReport struct {
 	// the checkpoint holds.
 	Command    int `json:"command"`
 	Checkpoint int `json:"checkpoint"`
+	// Rewritten is the first command after the checkpoint that changed the block
+	// (0: none).
+	Rewritten int `json:"rewritten"`
 	// Found is what stood there, Parts the commands that gave it (two for a mix,
 	// which changes at byte Border).
 	Found  string `json:"found"`
@@ -61,19 +65,31 @@ type BlockReport struct {
 	Error string `json:"error"`
 }
 
-// harmless reports that the block holds only what commands after the checkpoint gave
-// it. Nothing else is: a missing number proves nothing.
-func (b *BlockReport) harmless() bool {
+// harmless reports that a cut leaves such a block without a fault: it holds only what
+// commands after the checkpoint gave it, or it stands at the checkpoint and the journal
+// holds a later command that rewrites it, whose write was not synced. synced is the
+// command in which the last cut fell whose files were synced (0: none is known). A
+// missing number proves nothing. That the rebuilt state is right is judged apart.
+func (b *BlockReport) harmless(synced int) bool {
 	if b == nil || b.Error != "" || b.Checkpoint < 1 {
 		return false
+	}
+	if b.Found == BlockCheckpointed {
+		return len(b.Parts) == 1 && b.Rewritten > b.Checkpoint && b.Rewritten > synced
 	}
 	want := map[string]int{BlockSince: 1, BlockMix: 2}[b.Found]
 	return want > 0 && len(b.Parts) == want && !slices.ContainsFunc(b.Parts, func(n int) bool { return n <= b.Checkpoint })
 }
 
-// fault reports that the block holds what no lost write can leave there.
-func (b *BlockReport) fault() bool {
-	return b != nil && b.Error == "" && (b.Found == BlockOlder || b.Found == BlockForeign)
+// fault reports that the block holds what no lost write can leave there. At the
+// checkpoint that is so if no later command rewrote it, or if one did and was synced. A
+// version since the checkpoint is not held against the syncs: the redo of an earlier
+// start may have written it again.
+func (b *BlockReport) fault(synced int) bool {
+	if b == nil || b.Error != "" {
+		return false
+	}
+	return b.Found == BlockOlder || b.Found == BlockForeign || b.Found == BlockCheckpointed && b.Rewritten < max(synced, 1)
 }
 
 func (b *BlockReport) String() string {
@@ -88,6 +104,10 @@ func (b *BlockReport) String() string {
 		return at + " holds bytes that the script never put there"
 	case b.Found == BlockMix && len(b.Parts) == 2:
 		return fmt.Sprintf("%s holds what command %d gave it up to byte %d, then what command %d did (checkpoint after %d)", at, b.Parts[0], b.Border, b.Parts[1], b.Checkpoint)
+	case b.Found == BlockCheckpointed && b.Rewritten > 0:
+		return fmt.Sprintf("%s stands at the checkpoint (after %d); command %d was the first to rewrite it", at, b.Checkpoint, b.Rewritten)
+	case b.Found == BlockCheckpointed:
+		return fmt.Sprintf("%s stands at the checkpoint (after %d), and no later command rewrote it", at, b.Checkpoint)
 	case len(b.Parts) == 1:
 		return fmt.Sprintf("%s holds what command %d gave it (%s; checkpoint after %d)", at, b.Parts[0], b.Found, b.Checkpoint)
 	}
@@ -308,6 +328,8 @@ func (b *BlockReport) compare(got []byte, versions []version) {
 	for i, v := range versions {
 		if v.command <= b.Checkpoint {
 			base = i
+		} else if b.Rewritten == 0 {
+			b.Rewritten = v.command
 		}
 	}
 	for i := len(versions) - 1; i >= 0; i-- {

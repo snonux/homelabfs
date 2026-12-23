@@ -225,7 +225,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			// checkpoint, and says so. That one reason is accepted; everything
 			// else has to stand at its point.
 			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block)) {
+			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0)) {
 				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
@@ -233,7 +233,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block) {
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.Synced[r.Job]) {
 				t.Errorf("round %d: %+v: %s", n, r, r.Block)
 			}
 		}

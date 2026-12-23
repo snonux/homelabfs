@@ -20,6 +20,9 @@ func madeUp(n int, o Options) []RoundEvidence {
 			if j.Point != "" {
 				e.Acks.Held[j.Name] = 40
 			}
+			if syncedPoint(j.Point) {
+				e.Acks.Synced = map[string]int{j.Name: 495}
+			}
 			if j.Fill {
 				e.Acks.Writes = map[string][]WriteFailure{j.Name: {failedAt(5096, 1000)}}
 			}
@@ -179,6 +182,7 @@ var judgeCases = []struct {
 		delete(e[0].Acks.Held, "rotate")
 		e[0].Acks.Waiting = []string{"rotate"}
 	}, "all", Pass, ""},
+	{"no word how far a commit had synced", 12, func(e []RoundEvidence) { e[0].Acks.Synced = nil }, "all", Inconclusive, "had synced its files"},
 	{"a key without its count", 12, func(e []RoundEvidence) { delete(e[0].Acks.Count, "tear4k.2") }, "all", Inconclusive, "tear4k.2"},
 	{"no record of a cut", 12, func(e []RoundEvidence) { e[0].Cut = nil }, "all", Inconclusive, "cut.json"},
 	{"a cut without its time", 12, func(e []RoundEvidence) {

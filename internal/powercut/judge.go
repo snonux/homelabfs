@@ -70,6 +70,8 @@ type tally struct {
 	// findings are starts that did not reuse their store, or did not stand at
 	// their point, and do not have a harmless reason for it.
 	failures, findings, notes []string
+	// blocks counts what stood in the blocks behind the harmless rebuilds.
+	blocks map[string]int
 }
 
 type judge struct {
@@ -94,6 +96,7 @@ type judge struct {
 type left struct {
 	acked, opener int
 	here          bool
+	synced        int // as judge.synced
 }
 
 // leftKey names a left volume and its opener's: a run never reuses a directory.
@@ -115,6 +118,7 @@ func findLeft(rounds []RoundEvidence) map[string]*left {
 			}
 			if job.Left && e.Acks != nil {
 				of(leftKey(e, job)).acked = e.Acks.Count[job.Name]
+				of(leftKey(e, job)).synced = e.Acks.Synced[job.Name]
 			}
 			// A round without a cut has no result for the volume it started.
 			if job.Resume && !e.uncut() {
@@ -164,7 +168,7 @@ func JudgeCuts(rounds []RoundEvidence, o Options) []Verdict {
 func (j *judge) of(name string) *tally {
 	t := j.cases[name]
 	if t == nil {
-		t = &tally{points: map[string]int{}}
+		t = &tally{points: map[string]int{}, blocks: map[string]int{}}
 		j.cases[name] = t
 	}
 	return t
@@ -197,8 +201,10 @@ func (j *judge) refusals(e RoundEvidence) {
 		case m.Error != "":
 			t := j.of(job.Case)
 			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the start under the recorder was refused: %s", e.Round.Number, job.Name, m.Error))
-		case !e.harmless(job, m.Why, m.Block):
+		case !e.harmless(job, m.Why, m.Block, j.synced(e, job)):
 			j.finding(e, job, m.Why, m.Block)
+		case m.Block != nil:
+			j.of(job.Case).blocks[m.Block.Found]++
 		}
 	}
 }
@@ -214,10 +220,13 @@ func (j *judge) finding(e RoundEvidence, job Job, why string, b *BlockReport) {
 	}
 	if rewritten.MatchString(why) {
 		why += ": " + b.String()
+		if n := j.synced(e, job); n > 0 {
+			why += fmt.Sprintf("; its files were synced after the cut in command %d", n)
+		}
 	}
 	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
 	t := j.of(job.Case)
-	if b.fault() {
+	if b.fault(j.synced(e, job)) {
 		t.failures = append(t.failures, text)
 		return
 	}
@@ -395,11 +404,12 @@ func (j *judge) started(e RoundEvidence, job Job, r Result) {
 		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
 	}
 	switch why := r.Fallback; {
-	case e.harmless(job, why, r.Block):
+	case e.harmless(job, why, r.Block, j.synced(e, job)):
 		if e.old && r.Block == nil {
 			why += " (assumed: nobody looked at the block)"
 		} else if r.Block != nil {
 			why += ": " + r.Block.String()
+			t.blocks[r.Block.Found]++
 		}
 		t.notes = append(t.notes, fmt.Sprintf("%s: rebuilt, not reused: %s", at, why))
 	case why != "":
@@ -496,6 +506,10 @@ func (j *judge) verdict(n need) Verdict {
 	}
 	if t.starts > 0 {
 		v.Why = append(v.Why, fmt.Sprintf("%d of %d starts rebuilt and were not cut in their start", t.passed, t.starts))
+	}
+	if len(t.blocks) > 0 {
+		v.Why = append(v.Why, fmt.Sprintf("blocks behind the rebuilds: %d at the checkpoint, %d at a version since the checkpoint, %d a mix",
+			t.blocks[BlockCheckpointed], t.blocks[BlockSince], t.blocks[BlockMix]))
 	}
 	// Without Trim a start rebuilds when a block was rewritten after the last
 	// checkpoint, which is common; a quarter shows that the kept store was
