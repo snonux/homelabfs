@@ -37,6 +37,10 @@ var trimVariables = []struct {
 // between backquotes.
 func inTrimRunbook(t *testing.T, said string) {
 	t.Helper()
+	if said == "" { // the page has empty lines
+		t.Error("the message did not come")
+		return
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "Trim-runbook.md"))
 	if err != nil {
 		t.Fatal(err)

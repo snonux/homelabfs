@@ -72,7 +72,8 @@ func checkTrimData(ctx context.Context, c Config) error {
 		// replication-serve makes both, and nothing else does. They belong to the
 		// node: one of its volumes was replicated, and which one they do not say.
 		for _, name := range []string{"normal-journal", "incarnations"} {
-			if path := filepath.Join(c.ControlDir, name); present(path) && !(name == "normal-journal" && emptyDir(path)) {
+			path := filepath.Join(c.ControlDir, name)
+			if unused := name == "normal-journal" && emptyDir(path); present(path) && !unused {
 				return replicationData(path)
 			}
 		}
