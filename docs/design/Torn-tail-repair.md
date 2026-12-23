@@ -338,8 +338,8 @@ against a stub that returns "not implemented", so each fails for that reason.
 | segment unit tests | C5 for every tail length 1 to 143 and every header field; C6 with inner frames n-1, n and n+1. | Refusal on each single damaged byte of a checked field; for C6 at n and n+1 only. |
 
 `TestBlockedCloseTornFrame` (0c5) belongs to gc5, which turns it around. Tests
-that must stay green unchanged: `TestSourceRepairAndSuffixOnlyRecoveryRejected`, `TestCorruptionNeverRepairs`,
-`TestEveryFinalFrameTruncationAndPreservedEvidence`.
+that must stay green unchanged: `TestSourceRepairAndSuffixOnlyRecoveryRejected`,
+`TestCorruptionNeverRepairs`, `TestEveryFinalFrameTruncationAndPreservedEvidence`.
 
 Mutants, each of which must fail a test: drop any one of C1 to C10; truncate
 before the evidence sync; skip R2, R3 or S5; treat an unreadable record as
