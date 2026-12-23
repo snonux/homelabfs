@@ -104,9 +104,10 @@ again() {
 start_log() {
 	local at
 	trap '' PIPE QUIT TSTP TTIN TTOU USR1 USR2
-	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log"
-	# After the last refusal. finish goes on without its name in the lock: a full
-	# home disk must not keep Rocky down.
+	# On a full evidence disk this and every record keep Rocky down (zc5).
+	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log (a full disk?)"
+	# After the last refusal. finish goes on without its name in the lock: a lock
+	# that cannot be written must not keep Rocky down.
 	note_lock || [ "$ACTION" = finish ] || die "cannot write $LOCK"
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
@@ -129,12 +130,19 @@ on_exit() {
 		say "the window ends early (${WHY:-unexpected exit}): finish follows"
 		mark window failed
 		end_well
-		note_lock end
+		lock_end
 		say "RESULT STOP $ACTION"
 	fi
 	sleep 0.5
 	kill -KILL "$TAIL" 2>/dev/null
 	exit "$rc"
+}
+# lock_end: the end of a step in the lock; one that cannot be written is named,
+# also after a signal (zc5).
+lock_end() {
+	note_lock end && return 0
+	say "STOP: the step has ended, but $LOCK cannot be written: the lines above say how it ended. Clear that (a full disk?), then run owed"
+	return 1
 }
 # end_well: finish, in a subshell, so that its unexpected end is still
 # reported, with Rocky's state. No runner of a failed case is left before it.
@@ -887,9 +895,13 @@ rocky_healthy() {
 }
 
 # rocky_now: running (PID), stopped, locked ("Locked (HOST)": down, with the
-# run.lock of a crash or of a stop that has not ended) or unknown.
+# run.lock of a crash or of a stop that has not ended), unknown, or
+# unwritable: f3 may have answered, but its answer cannot be kept (zc5).
 rocky_now() {
-	f3_snapshot >"$E/finish/f3.txt" 2>&1 || { echo unknown; return; }
+	local out rc=0
+	out=$(f3_snapshot 2>&1) || rc=$?
+	printf '%s\n' "$out" >"$E/finish/f3.txt" 2>/dev/null || { echo unwritable; return; }
+	[ "$rc" = 0 ] || { echo unknown; return; }
 	case $(vm_state_of "$E/finish/f3.txt" rocky) in
 	Stopped) echo stopped ;;
 	\(*[!0-9]*\)) echo locked ;;
@@ -923,6 +935,10 @@ late_stop() {
 	echo "$state"
 }
 
+# unrecorded: a full evidence disk keeps Rocky down (zc5): nothing is started
+# without the record of what f3 said. The line names the disk, not f3.
+unrecorded() { say "STOP: $E/finish/f3.txt cannot be written (a full disk?): Rocky stays down. Free space, then repeat finish --apply"; }
+
 # start_rocky: only from "Stopped", with nothing of Rocky, of a guest or of a
 # cut lifecycle call left. Each try reads the state first: the reply of a
 # start that worked may be lost, and two bhyves must never share the disk.
@@ -939,6 +955,10 @@ start_rocky() {
 			fi
 			;;
 		locked) say 'vm list says "Locked" for Rocky: down, but vm-bhyve keeps a run.lock for it, and vms.sh does not start it then' ;;
+		unwritable)
+			unrecorded
+			return 1
+			;;
 		*)
 			say 'STOP: f3 gives no answer about Rocky, which is probably down; repeat finish --apply'
 			return 1
@@ -957,6 +977,7 @@ start_rocky() {
 finish_rocky() {
 	local state
 	state=$(rocky_state)
+	[ "$state" != unwritable ] || { unrecorded; return 1; }
 	if [ "$state" != stopped ] && stop_to_come; then
 		say 'Rocky was asked to stop: waiting for that, or for its answer that it runs on'
 		state=$(late_stop "$state")
@@ -1029,10 +1050,7 @@ fence_main() {
 	else
 		"fence_$ACTION" || rc=1
 	fi
-	note_lock end || {
-		say "STOP: the step has ended, but $LOCK cannot be written: the lines above say how it ended. Clear that (a full disk?), then run owed"
-		rc=1
-	}
+	lock_end || rc=1
 	owing
 	# facts only reads, so it has no dry run.
 	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
