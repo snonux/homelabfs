@@ -6,9 +6,8 @@ Promoted on 2026-11-08 (task l34) from the evidence copy
 docs/lab/results/20261108-native-fd-qualification/tools/native_guard.py, which
 was derived from the reviewed S24 guard. The bounds and profiles are unchanged.
 The promotion splits the former single main function, adds --cwd so a staged
-source tree (see native-test-drive.py --source-archive) can serve the test
-binary's cwd-relative repository inputs, records that cwd in the receipt, and
-updates the runner_process fallback import path for the tools/lab/ location.
+source tree can serve the test binary's cwd-relative repository inputs, and
+records that cwd in the receipt. runner_process.py must lie next to this file.
 The elapsed-time clock now starts after the cpuset call (no practical effect).
 
 Never starts/stops a VM, mounts or installs. The coordinator first creates one
@@ -31,8 +30,8 @@ import time
 try:
     from runner_process import process_running, finish_process_group
 except ModuleNotFoundError:
-    # Repository checkout: the reviewed helper lives with the linux9p runners.
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'integration/linux9p/tests/common'))
+    # Loaded from elsewhere (a test): the helper lies next to this file.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from runner_process import process_running, finish_process_group
 
 GIB = 1 << 30
@@ -100,9 +99,9 @@ ARC_OIDS = ('kstat.zfs.misc.arcstats.size', 'kstat.zfs.misc.arcstats.c_min')
 def parse_memory_sysctls(raw):
     """Strict name=value parse of one `sysctl -i -e` call (see free_pages).
 
-    The same rule as tools/integration/artifacts/native_guard.py (4u4): every
-    page OID appears exactly once, the two ARC OIDs appear both or neither
-    (ZFS not loaded), and every value is a plain ASCII decimal integer.
+    The rule of 4u4's native_guard.py: every page OID appears exactly once,
+    the two ARC OIDs appear both or neither (ZFS not loaded), and every value
+    is a plain ASCII decimal integer.
     """
     values = {}
     for line in raw.splitlines():
@@ -209,8 +208,7 @@ def resolve_cwd(root, cwd):
     """Return the child's working directory: the root or a real directory below it.
 
     Go test binaries read repository inputs relative to their package directory
-    (../../tools/integration/lib9p, testdata/, process.go), so a staged source
-    tree must become the cwd. The path must already be canonical (no symlink or
+    (testdata/, for example), so a staged source tree must become the cwd. The path must already be canonical (no symlink or
     '..' component, which resolve() would change), owned by this user and
     strictly inside the root, so every relative child effect stays run-owned.
     """

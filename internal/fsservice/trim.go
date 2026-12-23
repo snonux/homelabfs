@@ -150,7 +150,7 @@ const (
 // the controlled suspend read, export or rebuild from the complete history
 // and the catalog image 1.0, which a trimmed journal and receipt window no
 // longer have. They refuse while Trim is on: the design's minimal
-// fail-closed guard on the frozen 9p path, not new 9p work.
+// fail-closed guard for the controlled hooks that the removed 9p path left.
 func (s *Service) refuseTrimmed() error {
 	if s.config.Storage.Trim {
 		return fmt.Errorf("%w: the controlled paths need the complete journal; Storage.Trim is on (S6, K9)", fsapi.Unavailable)

@@ -24,10 +24,7 @@ import (
 //     (NFS5), internal/daemoncli, whose nfs-serve command is the only
 //     caller; daemoncli's default path is pinned by its own
 //     TestNFSKeysAbsentChangeNothing. Every other command reaches nfsfront
-//     only by importing daemoncli; the controlled-runtime commands call
-//     only OpenControlled and CheckControlledRuntimePaths, so the linker
-//     keeps nothing of nfsfront in them but its package initializer
-//     (checked with go tool nm on 2026-12-17: 2 symbols, inittask and init).
+//     only by importing daemoncli.
 //  2. A zero or disabled Config starts nothing: no goroutine, no open file,
 //     no listener.
 

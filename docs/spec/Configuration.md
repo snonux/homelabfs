@@ -23,7 +23,7 @@ eligibility allows admitted nodes outside that placement for a known volume;
 it does not install the authority, issue a grant or change either current
 configuration version, startup readiness or closed normal publication gates.
 
-The selected future retained-9p profile pins the exact
+*Historical (9p), removed by `d55`:* the retained-9p profile pins the exact
 [bridge 1.0 selection and limits](Retained-9p-protocol.md), owned Linux9p/lib9p
 patch/build identities, actual exporter/FUSE enrollment, authorized VM/export/
 volume sessions, namespace mapping, policy/registry/authority hashes, aggregate
@@ -490,7 +490,9 @@ runtime acceptance remains a separate approved gate.
 
 ## Retained bridge component boundary (`sz3`)
 
-[`guestbridge.Config`](../../internal/guestbridge/README.md) is an embedding
+Task `d55` removed the bridge (tag `last-9p`); this section is history.
+
+`guestbridge.Config` is an embedding
 component contract, not a new configuration-file/CLI serving option. It requires
 exact native enrollment, separate guest attestation, protected claims, verified
 execution and recall providers plus finite endpoint budgets. A named controlled

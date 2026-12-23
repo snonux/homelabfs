@@ -16,10 +16,11 @@
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
-> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path and stays as record. The NFS front
+> zq3 ended then and their code is removed (tag `last-9p`); zq3 was superseded, not
+> passed (best run r40). Text marked
+> *Historical (9p)* describes the removed path and stays as record. The NFS front
 > end passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest
-> gate has not run. The CSI driver's command, `homelabfs-csi`, is
+> gate passed [on 2026-12-23](lab/results/20261223-guest-gate-r9/README.md). The CSI driver's command, `homelabfs-csi`, is
 > [not in use](spec/CSI-deployment.md#state-of-the-command), and its host API
 > is off by default ([`nfs_csi`](spec/Configuration.md#nfs-csi)). A read-only
 > export has a key, also off by default; subtree exports have none. Publication follows the

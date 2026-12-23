@@ -192,9 +192,6 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
-- [docs/lab/](lab/) (31 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
-- [docs/spec/](spec/) (13 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
+- [docs/lab/](lab/) (31 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
+- [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
-- [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
-- [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
-- [internal/guestbridge/](../internal/guestbridge/) (14 files): Frozen 9p bridge and zq3 runtime package notes (also `viewcontrol`, `controlledruntime`, `runtimeprep`, `controlledvalidation`).

@@ -13,11 +13,12 @@
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
-> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path and stays as record. The NFS front end's
+> zq3 ended then and their code is removed (tag `last-9p`); zq3 was superseded, not
+> passed (best run r40). Text marked
+> *Historical (9p)* describes the removed path and stays as record. The NFS front end's
 > first slices (NFS1, NFS2) are in `internal/nfsfront`, off by default and
-> tested off the lab on a loopback kernel client; nothing on the NFS path has
-> run on the lab.
+> tested on a loopback kernel client; the guest gate passed
+> [on the lab](lab/results/20261223-guest-gate-r9/README.md).
 
 Recommended f3s baseline: reuse the existing direct WireGuard mesh for host-to-host replication, keep persistent application connections over it, and enforce explicit HomelabFS membership and per-volume authorization. This is a proposed security design; network rules, credentials, and encryption settings have not been deployed or audited live.
 

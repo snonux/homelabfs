@@ -286,9 +286,9 @@ exactly as a failed partner protection does today. No edit to `journalProtected`
 Own tests while working; then once: full suite, `-race`, lint; the changed packages once as a
 non-root user (the policy, binding and directory ownership checks behave differently as root).
 C3 and C9 touch `normalnode` and the fsservice seam: run the near packages and every importer
-(`go list -deps -test`) first, `replication/simtest` and the frozen 9p packages as separate
-commands ([Test
-automation](../Test-automation.md#frozen-9p-packages-in-storage-and-nfs-work-observer-2026-12-17)).
+(`go list -deps -test`) first, `replication/simtest` as a separate
+command ([Test
+automation](../Test-automation.md#order-of-the-runs-observer-2026-12-17)).
 Each commit states in its message that the single-node default path is unchanged and names the
 test that shows it.
 
@@ -521,7 +521,7 @@ owner may override any of them.
    write half of E03 wait for it.
 2. **Where does the registry live, and who holds the frontier signing key?** The spec wants one
    host-side registry with the launcher, outside every VM. Guests have no approved path to f3's
-   storage (9p is frozen), and `registry.Config.Signer` is a private key. *Default:* the daemon
+   storage (its 9p callers are removed), and `registry.Config.Signer` is a private key. *Default:* the daemon
    takes directories from the binding and never decides placement; it opens the registry with no
    signer until the apply key is set, and then reads the signer only from a file the binding
    names, with the policy file's ownership checks. No lab run enrolls a registry until a

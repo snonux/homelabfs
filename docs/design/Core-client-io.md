@@ -274,7 +274,7 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
 | Trust: Backing, Retirement, Recovery and the transaction phases | slice 6 or later; refused until then |
 | Empty baseline as the only baseline | slice 6 |
 | `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only; slice 7 |
-| The controlled runtime with `all_origin` | stays (9p is frozen) |
+| The controlled runtime with `all_origin` | stays (its 9p callers are removed) |
 | Mounted domains in `allorigin` and `verify` (G-08) | slice 7; public class 1 documents stay refused |
 
 ## Defaults taken

@@ -17,14 +17,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_sheet_pass_lines import blocks, read_capped
-
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SCRIPT = HERE / "rocky-iormesh-check.sh"
 DOC = REPO / "docs" / "lab" / "Run-sheet-passes.md"
 BLOCK = "0y4 iormesh check"
 SECONDS = 30
+MAX_READ = 1 << 21
 # A stand-in prints $STUBS/NAME.out and exits with $STUBS/NAME.rc (default 0).
 STUB = '#!/bin/sh\nn=$(basename "$0")\ncat "$STUBS/$n.out" 2>/dev/null\nexit "$(cat "$STUBS/$n.rc" 2>/dev/null || echo 0)"\n'
 SYSTEMD_BPF = ("12: cgroup_device  name sd_devices  tag 3a32ccd3ee7f08ca  gpl\n"
@@ -33,6 +32,34 @@ SYSTEMD_BPF = ("12: cgroup_device  name sd_devices  tag 3a32ccd3ee7f08ca  gpl\n"
                "14: cgroup_skb  name sd_fw_ingress  tag 6deef7357e7b4530  gpl\n")
 SESSION = ("D={d}; S={s}\nhpin() {{ return 0; }}\n"
            "rocky() {{ printf '%s\\n' \"$*\" >> $D/calls; bash -s -- -r {root}; }}\n")
+
+
+def read_capped(path):
+    with open(path, "rb") as stream:
+        data = stream.read(MAX_READ + 1)
+    assert len(data) <= MAX_READ, "%s is larger than the test reads" % path
+    return data.decode("utf-8")
+
+
+def blocks(text):
+    """Every '# ==== BEGIN NAME (...) ====' block: NAME -> its logical lines.
+
+    A physical line that ends in a backslash continues on the next one.
+    """
+    found, name, lines = {}, None, []
+    for raw in text.splitlines():
+        if raw.startswith("# ==== BEGIN "):
+            name = raw[len("# ==== BEGIN "):].split(" (")[0].rstrip(" =")
+            lines = []
+        elif raw.startswith("# ==== END ") and name:
+            found[name] = lines
+            name = None
+        elif name is not None:
+            if lines and lines[-1].endswith("\\"):
+                lines[-1] += "\n" + raw
+            else:
+                lines.append(raw)
+    return found
 
 
 class IormeshCheck(unittest.TestCase):

@@ -84,8 +84,8 @@ genesis". Without that, restart time and journal size cannot be bounded.
 - **D. Everything in bbolt**, payload blocks too.
 
 `go.mod` already has `go.etcd.io/bbolt v1.4.3` as a direct dependency, used in
-production code (`internal/guestbridge/transport_ledger.go:191`,
-`internal/controlledvalidation/provider.go:255`). `github.com/google/btree`
+production code (then in the 9p bridge, removed by `d55`; now
+`internal/index/bolt.go`). `github.com/google/btree`
 (in-memory only) is an indirect dependency. There is no other storage engine.
 
 ### Comparison
@@ -328,11 +328,9 @@ content hash, in whatever file it is. Neither the attempt number nor any
   `internal/journal/record/testdata/`, `internal/journal/emergency/testdata/`
   (with `checkpoint/`, `control/`, `v21/`), `internal/snapshot/testdata/`,
   `internal/transport/testdata/`, `internal/fencebroker/codec/testdata/`
-  (journal, object and wire formats); `internal/viewcontrol/testdata/`,
-  `internal/controlledruntime/testdata/`, `internal/runtimeprep/testdata/`
-  (`zq3-spec.json`), `tools/lab/testdata/`, `tools/lab/directlaunch/testdata/`,
-  `tools/lab/retained9p/testdata/` (view, runtime and lab inputs; none holds
-  store bytes).
+  (journal, object and wire formats); `internal/fsservice/testdata/`
+  (`zq3-spec.json`), `tools/lab/testdata/` and the 9p packages' test data,
+  removed by `d55` (view, runtime and lab inputs; none holds store bytes).
 - **Golden files that change when a step adds metrics:**
   `internal/metrics/testdata/node-merged.prom` and `volume.prom`, as soon as
   checkpoint, flusher, backlog or background-pass counters are exported (S3 on).
@@ -344,9 +342,8 @@ content hash, in whatever file it is. Neither the attempt number nor any
   `internal/storage` (all, they build stores from images); `internal/fsservice`
   (restart and crash tests, `write_scaling_test.go`);
   `normalnode.TestBaselineHashIsDomainSeparated` when the catalog becomes 3.0.
-  **Must stay green unchanged through S4-S6:** `apply/restart_test.go`, the
-  controlled-restart tests in `internal/fsservice` and
-  `internal/controlledruntime/restart_test.go`.
+  **Must stay green unchanged through S4-S6:** `apply/restart_test.go` and the
+  controlled-restart tests in `internal/fsservice`.
 - **Replication messages: none change**, and this design gives the closure
   checkpoint object (E6) no new source for its fields. See 4.3.
 - **Emergency formats: no bytes change**, and no E2 reader exists (S8, S9,
