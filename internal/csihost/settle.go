@@ -78,6 +78,7 @@ func (b *Backend) endBoot(ctx context.Context) (over bool, err error) {
 	if err == nil {
 		b.warnUnproven(ctx)
 	}
+	b.doubt(ctx, err) // the release read the claim
 	return true, err
 }
 
@@ -106,11 +107,11 @@ func (b *Backend) settle(ctx context.Context) error {
 	// Before the stage counts as adopted: if the guest's process cannot be looked
 	// at, the next pass must start here again, not take the stage as settled.
 	over, err := b.endBoot(ctx)
-	if err != nil && !over {
-		return err
+	stage, staged := b.current()
+	if err != nil && (!over || staged && b.refused(stage)) {
+		return err // refused: the end itself found the claim with another worker
 	}
 	b.next(true)
-	stage, staged := b.current()
 	if !staged || stage.State != csirecord.Staged || b.c.RefuseAll {
 		b.c.Gate.set(nfsfront.ClaimRefused)
 		return err

@@ -45,7 +45,8 @@ The state is `serving` although the daemon answers IO. One case is left: **the m
 not be written.** The daemon then answers JUKEBOX (after a crash the refuse-all server
 answers IO all the same) and the log says "the refusal of stage N cannot be recorded".
 The new daemon serves the stage if the claim names it by then, also while another worker
-still has its own stage: then both write. So before SIGHUP look at the log, and if it names
+still has its own stage: then both write. If the stage was ending (task `wc5`), the new daemon
+frees that claim instead, and a later stage here does the same harm. So before SIGHUP look at the log, and if it names
 this, make sure at every other host that none has or had a stage since. That holds for new
 certificates too, for a new supervisor and for a reboot of this host.
 

@@ -276,7 +276,9 @@ rollback_conf() {
 	# W0's SHA-256 judges rocky.conf itself, whatever became of the copy.
 	if [ -n "$CONF_SHA" ]; then
 		if [ "$(sha256 -q "$CONF")" = "$CONF_SHA" ]; then
-			say "PASS rocky.conf is W0's (--conf-sha)"
+			# bc5 review round 1, N3: a part check says ok:, so a refusal
+			# that follows never leaves a PASS line last on stdout.
+			say "ok: rocky.conf is W0's (--conf-sha)"
 			return 0
 		fi
 		[ -s "$COPY" ] || fail "rocky.conf is not W0's (--conf-sha $CONF_SHA) and there is no byte copy $COPY to restore"
@@ -287,7 +289,7 @@ rollback_conf() {
 	# checks it too, even while Rocky runs and the restore is refused.
 	[ "$(sha256 -q "$COPY")" = "$want" ] || fail "byte copy $COPY does not match its SHA-256 $want"
 	[ -z "$CONF_SHA" ] || [ "$want" = "$CONF_SHA" ] || fail "the byte copy's recorded SHA-256 $want is not W0's --conf-sha $CONF_SHA"
-	say "PASS byte copy $COPY: SHA-256 $want = its record$([ -z "$CONF_SHA" ] || echo ' = --conf-sha')"
+	say "ok: byte copy $COPY: SHA-256 $want = its record$([ -z "$CONF_SHA" ] || echo ' = --conf-sha')"
 	if [ "$(sha256 -q "$CONF")" = "$want" ]; then
 		say "rocky.conf already equals the byte copy"
 		return 0
@@ -386,6 +388,15 @@ main() {
 	status) status ;;
 	*) usage ;;
 	esac
+	dry_run_end $?
+}
+
+# dry_run_end RC (task bc5): a dry run that passed ends with its own line,
+# never the PASS line of an apply; undo-check and status only read. Returns RC.
+dry_run_end() {
+	case $ACTION in undo-check | status) return "$1" ;; esac
+	[ "$1" != 0 ] || [ "$APPLY" = 1 ] || say "RESULT DRY RUN $ACTION: nothing was done"
+	return "$1"
 }
 
 main "$@"
