@@ -15,11 +15,12 @@ const (
 )
 
 // externalSeries are not the daemon's: the host ZFS exporter series that the pool
-// rules consume (Observability.md, "Pool free space and snapshot-held space"), and
-// the CSI node service's (CSI-driver.md, "Metrics").
+// rules consume (Observability.md, "Pool free space and snapshot-held space"), the CSI
+// node service's (CSI-driver.md, "Metrics") and the export supervisor's.
 var externalSeries = map[string]bool{
 	"zfs_pool_size_bytes": true, "zfs_pool_free_bytes": true, "zfs_dataset_used_by_snapshots_bytes": true,
 	"homelabfs_csi_credentials_expiry_timestamp_seconds": true,
+	famSupervisorState: true, famSupervisorUpdate: true,
 }
 
 // requiredAlerts are the rules named by Observability.md "Alert rules".
@@ -34,6 +35,7 @@ var requiredAlerts = []string{
 	"HomelabFSPlacementIncomplete", "HomelabFSMetricsDropped",
 	"HomelabFSSnapshotStale", "HomelabFSVolumeBlocked", "HomelabFSCSICredentialsExpire",
 	"HomelabFSCSIGuestRefused",
+	"HomelabFSExportRefused", "HomelabFSExportUnanswered", "HomelabFSExportHung", "HomelabFSExportWaiting", "HomelabFSSupervisorSilent",
 }
 
 func readRules(t *testing.T) string {

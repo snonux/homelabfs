@@ -443,3 +443,139 @@ tests:
             exp_annotations:
               summary: "The CSI credentials on d end in less than 2 days or have expired"
               description: "Once they have expired no volume can be mounted or unmounted there. Replace the files of --credentials, then restart the node service's pod."
+
+  # 7c5, the export supervisor by state: each volume is in one state all the time, but v5
+  # restarts every 4 minutes for a minute, which pages nobody.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_supervisor_state{state="refusing",volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v1",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="unanswered",volume="v2",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="hung",volume="v3",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="waiting",volume="v4",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="starting",volume="v4",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="starting",volume="v5",node="n1"}'
+        values: '1 0 0 0 1 0 0 0 1 0 0 0'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v5",node="n1"}'
+        values: '0 1 1 1 0 1 1 1 0 1 1 1'
+      - series: 'homelabfs_supervisor_state{state="ending",volume="v6",node="n1"}'
+        values: '1 1 1 1 1 1 0 0 0 0 0 0'
+      - series: 'homelabfs_supervisor_state{state="starting",volume="v6",node="n1"}'
+        values: '0 0 0 0 0 0 1 1 1 1 1 1'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v7",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="refusing",volume="v7",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="hung",volume="v7",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="unanswered",volume="v7",node="n1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: HomelabFSExportRefused
+        exp_alerts:
+          - exp_labels: {severity: page, state: refusing, volume: v1, node: n1}
+            exp_annotations:
+              summary: "The NFS export of volume v1 on node n1 refuses every call"
+              description: "The daemon is gone or cannot start, and the supervisor answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP. Its log names the reason. First look at the claim (docs/spec/CSI-records.md)."
+      - eval_time: 0m
+        alertname: HomelabFSExportUnanswered
+        exp_alerts:
+          - exp_labels: {severity: page, state: unanswered, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Nothing answers the NFS export of volume v2 on node n1"
+              description: "Hard mounts wait. Another process has the port, or the daemon survives SIGKILL and still has the volume. The supervisor's log names it."
+      - eval_time: 0m
+        alertname: HomelabFSExportHung
+        exp_alerts:
+          - exp_labels: {severity: page, state: hung, volume: v3, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v3 on node n1 hangs"
+              description: "It was ready and no longer answers, or was killed and does not end. Look for a hung disk first: nothing is ended by itself, and the daemon still has the volume."
+      - eval_time: 4m
+        alertname: HomelabFSExportWaiting
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HomelabFSExportWaiting
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v4, node: n1}
+            exp_annotations:
+              summary: "The NFS export of volume v4 on node n1 may have gone unanswered for 5m"
+              description: "The daemon has been starting or ending, or another process has had the records or the volume, for so long that a guest may be waiting without an answer."
+          - exp_labels: {severity: page, volume: v6, node: n1}
+            exp_annotations:
+              summary: "The NFS export of volume v6 on node n1 may have gone unanswered for 5m"
+              description: "The daemon has been starting or ending, or another process has had the records or the volume, for so long that a guest may be waiting without an answer."
+
+  # 7c5, no news: the evaluation starts at Unix 0. v1 reports all the time. v2 is dead from 1m
+  # on, and its file stays. v3 was stopped, and its file stays. The series of v4 and v5 are
+  # gone from 6m on, those of v5 after a stop. v6 misses one scrape.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v1",node="n1"}'
+        values: '0+60x30'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v1",node="n1"}'
+        values: '1x30'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v1",node="n1"}'
+        values: '0x30'
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v2",node="n1"}'
+        values: '0 60x29'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v2",node="n1"}'
+        values: '1x30'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v2",node="n1"}'
+        values: '0x30'
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v3",node="n1"}'
+        values: '0 60x29'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v3",node="n1"}'
+        values: '1x30'
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v4",node="n1"}'
+        values: '0+60x5 stale'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v4",node="n1"}'
+        values: '0x5 stale'
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v5",node="n1"}'
+        values: '0+60x5 stale'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v5",node="n1"}'
+        values: '0x4 1 stale'
+      - series: 'homelabfs_supervisor_last_update_timestamp_seconds{volume="v6",node="n1"}'
+        values: '0+60x5 stale 420+60x23'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v6",node="n1"}'
+        values: '0x5 stale 0x23'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: HomelabFSSupervisorSilent
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: HomelabFSSupervisorSilent
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "No news of the NFS export supervisor of volume v2 on node n1"
+              description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
+      - eval_time: 10m
+        alertname: HomelabFSSupervisorSilent
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "No news of the NFS export supervisor of volume v2 on node n1"
+              description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
+          - exp_labels: {severity: page, volume: v4, node: n1}
+            exp_annotations:
+              summary: "No news of the NFS export supervisor of volume v4 on node n1"
+              description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
+      - eval_time: 30m
+        alertname: HomelabFSSupervisorSilent
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "No news of the NFS export supervisor of volume v2 on node n1"
+              description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
+          - exp_labels: {severity: page, volume: v4, node: n1}
+            exp_annotations:
+              summary: "No news of the NFS export supervisor of volume v4 on node n1"
+              description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."

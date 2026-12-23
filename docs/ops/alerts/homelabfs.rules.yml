@@ -19,6 +19,9 @@
 # zfs_pool_size_bytes and zfs_dataset_used_by_snapshots_bytes are parameters:
 # map them to the f3s exporter's series before installing, and drop those two
 # rules on hosts without such an exporter.
+# The export supervisor's two series come from a textfile of their own, written by
+# `nfs-supervise --textfile` (docs/spec/CSI-supervisor.md, "Alarms"). A supervisor that
+# never reported, or not for 7 days, has no series and so no alert.
 # HomelabFSCSICredentialsExpire reads the guest's own textfile of the CSI node
 # service (docs/spec/CSI-driver.md, "Metrics"), without volume and node labels:
 # the scrape's instance label says which guest it is.
@@ -277,6 +280,52 @@ groups:
         annotations:
           summary: "The host {{ $labels.node }} refuses to stage volume {{ $labels.volume }} for its guest"
           description: "The VM that guest_vm names was not proved to be the NFS client, so new pods hang in ContainerCreating; what is mounted goes on. The daemon's log has the reason. After an upgrade of FreeBSD run TestRealClient (CSI-records.md, Runbook). It also stays on after a refusal that nobody repeated."
+      # The NFS export supervisor (docs/spec/CSI-supervisor.md, "Alarms").
+      - alert: HomelabFSExportRefused
+        expr: homelabfs_supervisor_state{state="refusing"} == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "The NFS export of volume {{ $labels.volume }} on node {{ $labels.node }} refuses every call"
+          description: "The daemon is gone or cannot start, and the supervisor answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP. Its log names the reason. First look at the claim (docs/spec/CSI-records.md)."
+      - alert: HomelabFSExportUnanswered
+        expr: homelabfs_supervisor_state{state="unanswered"} == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Nothing answers the NFS export of volume {{ $labels.volume }} on node {{ $labels.node }}"
+          description: "Hard mounts wait. Another process has the port, or the daemon survives SIGKILL and still has the volume. The supervisor's log names it."
+      - alert: HomelabFSExportHung
+        expr: homelabfs_supervisor_state{state="hung"} == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "The NFS daemon of volume {{ $labels.volume }} on node {{ $labels.node }} hangs"
+          description: "It was ready and no longer answers, or was killed and does not end. Look for a hung disk first: nothing is ended by itself, and the daemon still has the volume."
+      - alert: HomelabFSExportWaiting
+        expr: max by (volume, node) (homelabfs_supervisor_state{state=~"starting|ending|waiting"}) == 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The NFS export of volume {{ $labels.volume }} on node {{ $labels.node }} may have gone unanswered for 5m"
+          description: "The daemon has been starting or ending, or another process has had the records or the volume, for so long that a guest may be waiting without an answer."
+      - alert: HomelabFSSupervisorSilent
+        expr: >-
+          time() - homelabfs_supervisor_last_update_timestamp_seconds > 120
+          unless on (volume, node) homelabfs_supervisor_state{state="stopped"} == 1
+          or max_over_time(homelabfs_supervisor_last_update_timestamp_seconds[7d])
+          unless on (volume, node) homelabfs_supervisor_last_update_timestamp_seconds
+          unless on (volume, node) last_over_time(homelabfs_supervisor_state{state="stopped"}[7d]) == 1
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "No news of the NFS export supervisor of volume {{ $labels.volume }} on node {{ $labels.node }}"
+          description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
       # The CSI node service. 14 days is also when its own log starts to warn.
       - alert: HomelabFSCSICredentialsExpire
         expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 1209600

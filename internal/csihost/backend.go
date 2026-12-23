@@ -55,6 +55,11 @@ type Config struct {
 	Export     netip.AddrPort
 	RootFileID uint64
 	Health     func() Health
+	// RefuseAll says that the export is a refuse-all server (task 7c5). The Backend
+	// then only reports and ends what is recorded: it grants nothing, and refuses every
+	// Stage and Publish. Health Serving means that this server listens. Drop must fail
+	// while it does not, because something else may then serve the volume.
+	RefuseAll bool
 	// Stop is how the server stopped before this lifetime.
 	Stop csihostapi.Stop
 	// Launches observes the guest's VM process. Without it no reboot is ever
@@ -81,8 +86,8 @@ type Backend struct {
 	turn chan struct{}
 	// lost is the complete stage that got IO because its claim was seen to be
 	// another's. It is never readopted, whatever the claim says later. The daemon's
-	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
-	lost uint64
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step sets it.
+	lost atomic.Uint64
 	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
 	notClosed string
 	// proving is taken while one Stage proves its guest, outside a step.
@@ -192,6 +197,9 @@ func (b *Backend) current() (csirecord.Stage, bool) { return b.c.Records.Current
 
 // reason says why the view is not ServingReady, or nothing.
 func (b *Backend) reason() csihostapi.Reason {
+	if b.c.RefuseAll {
+		return csihostapi.ReasonNotReady
+	}
 	_, adopted, failed, broken := b.view()
 	switch h := b.c.Health(); {
 	case h == Blocked:
@@ -286,7 +294,7 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 	case ok && cur.State != csirecord.Staged:
 		state = nfsfront.ClaimRefused
 	case ok && state == nfsfront.ClaimRefused:
-		b.lost = cur.Generation
+		b.lost.Store(cur.Generation)
 	}
 	return state, denied
 }
@@ -294,7 +302,16 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 // gotIO reports that the current stage was refused for good in this lifetime.
 func (b *Backend) gotIO() bool {
 	cur, ok := b.current()
-	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+}
+
+// ClaimIO names the current stage if it got IO because of its claim (task 7c5). It waits
+// for no step.
+func (b *Backend) ClaimIO() (stage uint64, io bool) {
+	if !b.gotIO() {
+		return 0, false
+	}
+	return b.lost.Load(), true
 }
 
 // claimState is what the export answers after a claim check failed with err.
@@ -334,6 +351,12 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 func (b *Backend) answer() csihostapi.Answer {
 	_, serving := b.c.Authority.Serving()
 	health := b.c.Health()
+	if b.c.RefuseAll {
+		if health == Serving {
+			return csihostapi.AnswerRefusing
+		}
+		return csihostapi.AnswerWaiting
+	}
 	switch state := b.c.Gate.ClaimState(); {
 	case health == Blocked || state == nfsfront.ClaimRefused:
 		return csihostapi.AnswerRefusing

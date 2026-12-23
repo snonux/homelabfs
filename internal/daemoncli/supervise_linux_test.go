@@ -29,13 +29,33 @@ import (
 // The supervisor and the daemons of these tests are processes of their own, so
 // that they can be killed. HFS_SUPERVISE_ROLE selects what this binary is.
 const (
-	roleEnv   = "HFS_SUPERVISE_ROLE"  // supervise, daemon or fake
-	childEnv  = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
-	configEnv = "HFS_SUPERVISE_CONFIG"
-	fakeEnv   = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
-	hangEnv   = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
-	shortEnv  = "HFS_SUPERVISE_SHORT"
+	roleEnv     = "HFS_SUPERVISE_ROLE"  // supervise, daemon or fake
+	childEnv    = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
+	configEnv   = "HFS_SUPERVISE_CONFIG"
+	fakeEnv     = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
+	hangEnv     = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
+	shortEnv    = "HFS_SUPERVISE_SHORT"
+	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
+	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
+	holdEnv     = "HFS_SUPERVISE_HOLD"     // a file: while it exists, claim stores opened before do not close
 )
+
+// holdClaims makes the end of the refusing host API hang while the file name exists. A
+// claim store that is opened meanwhile, as by the checks before a start, closes at once.
+func holdClaims(name string) {
+	exists := func() bool { _, err := os.Lstat(name); return err == nil }
+	open := openCSIClaims
+	openCSIClaims = func(ctx context.Context, f csiFile, cluster csirecord.ID) (csirecord.ClaimStore, func() error, error) {
+		late := exists()
+		claims, end, err := open(ctx, f, cluster)
+		return claims, func() error {
+			for !late && exists() {
+				time.Sleep(10 * time.Millisecond)
+			}
+			return end()
+		}, err
+	}
+}
 
 func TestSuperviseHelper(t *testing.T) {
 	role, config := os.Getenv(roleEnv), os.Getenv(configEnv)
@@ -47,6 +67,15 @@ func TestSuperviseHelper(t *testing.T) {
 	superviseRetry, superviseReminder = 50*time.Millisecond, 200*time.Millisecond
 	if os.Getenv(shortEnv) != "" {
 		superviseReadyTimeout, superviseGrace, superviseCheck = time.Second, 1500*time.Millisecond, 2*time.Second // a -race process needs 1 s to exit
+	}
+	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
+		superviseProbe, superviseAnswer = d, time.Second
+	}
+	if name := os.Getenv(holdEnv); name != "" && role == "supervise" {
+		holdClaims(name)
+	}
+	if role == "daemon" && os.Getenv(hangEnv) != "" {
+		go func() { _, _ = os.Lstat(os.Getenv(hangEnv)) }() // a thread that SIGKILL does not end
 	}
 	superviseChild = func(string) (*exec.Cmd, error) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSuperviseHelper$")
@@ -65,7 +94,12 @@ func TestSuperviseHelper(t *testing.T) {
 	if role == "fake" {
 		os.Exit(fakeDaemon(config, os.Getenv(fakeEnv)))
 	}
-	if err := Run(ctx, []string{command, "--config", config, "--disposable-validation"}, os.Stdout, os.Stderr); err != nil {
+	args := []string{command, "--config", config, "--disposable-validation"}
+	if dir := os.Getenv(textfileEnv); dir != "" && role == "supervise" {
+		superviseReport = 100 * time.Millisecond
+		args = append(args, "--textfile", dir)
+	}
+	if err := Run(ctx, args, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "homelabfs:", err)
 		os.Exit(1)
 	}

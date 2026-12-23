@@ -100,6 +100,7 @@ nobody. That gap is a choice of thresholds, left for later calibration.
 
 The file is checked offline only (`TestRuleFilePromtool` runs promtool when it is
 on PATH or in `HOMELABFS_PROMTOOL`). It is installed in no Prometheus.
+The rules of the NFS export supervisor and its own textfile: [Alarms](CSI-supervisor.md#alarms).
 
 ## Remaining slices, in order
 
