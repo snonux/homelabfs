@@ -106,7 +106,9 @@ type Response struct {
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
 	// CSIClaim is the reply of a served csi-claim-provision (yb5).
 	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
-	metrics  []byte    // a served metrics read (metrics.go), sent as it is
+	// CSIRefused is the reply of a served csi-refused-end (fc5).
+	CSIRefused *CSIRefusedEnded `json:"csi_refused,omitempty"`
+	metrics    []byte           // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -125,6 +127,8 @@ type Event struct {
 	ExpectedGeneration string    `json:"expected_generation,omitempty"`
 	// Snapshot is present only for a served snapshot operation (W10).
 	Snapshot *SnapshotAudit `json:"snapshot,omitempty"`
+	// CSIRefused is present only for a served csi-refused-end (fc5).
+	CSIRefused *CSIRefusedAudit `json:"csi_refused,omitempty"`
 }
 
 // Config supplies observations and narrowly scoped hooks. Recovery is always denied.
@@ -164,6 +168,9 @@ type Config struct {
 	// claim_serve.go) on a server without Loss, Emergency or Snapshot; nil keeps
 	// the admin1.0 denial.
 	ProvisionClaim func(context.Context) (CSIClaim, error)
+	// EndRefused, nil by default, serves csi-refused-end (fc5, refused_serve.go) on the
+	// same terms. It gets the stage, and whether its claim may be given up.
+	EndRefused func(ctx context.Context, stage uint64, alone bool) error
 	// Metrics, nil by default, admits the Read-level "metrics" operation
 	// (p15, metrics.go) and returns its complete reply object; nil keeps the
 	// admin1.0 denial.
