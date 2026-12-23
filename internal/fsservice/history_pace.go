@@ -135,12 +135,14 @@ func (s *Service) historyDue(ctx context.Context) (bool, error) {
 	return due, nil
 }
 
-// redoDue keeps the suffix a crash leaves within the redo bound (R5): it is
-// at most two steps, and a start with Trim on that meets a longer one fails
-// closed.
+// redoDue keeps the suffix a crash leaves within the redo bound (R5): a start
+// with Trim on that meets a longer one fails closed. The suffix is at most
+// two steps, each a fifth of the bound and one command, or one command alone
+// when that is larger. So it fits while a command is less than half the
+// bound, five checkpoint intervals.
 func (s *Service) redoDue() bool {
 	frames, bytes := apply.RedoBound(s.config.Storage)
-	return s.pace.grown.frames >= frames/4 || s.pace.grown.bytes >= bytes/4
+	return s.pace.grown.frames >= frames/5 || s.pace.grown.bytes >= bytes/5
 }
 
 // admitPaced is admitJournal for a batch before which a step is due. Near a
@@ -154,25 +156,26 @@ func (s *Service) admitPaced(ctx context.Context, step bool, tier journalTier, i
 	return step, err
 }
 
-// takeStep closes the segment and asks for the cut. The SEAL precedes the
-// batch's frames, so the cut at the batch's first applied operation is above
-// it. The caller holds the source lock and has admitted the rotation.
+// takeStep closes the segment, asks for the cut and starts the growth anew:
+// the batch that follows is the first of the new step and counts. The SEAL
+// precedes the batch's frames, so the cut at the batch's first applied
+// operation is above it. The caller holds the source lock and has admitted the rotation.
 func (s *Service) takeStep(ctx context.Context) error {
 	if err := s.writer.Seal(ctx); err != nil {
 		return err
 	}
 	s.applied.Store.RequestCut()
+	// The next append opens the segment after the SEAL. It is the step's own:
+	// counted as growth, it would make the next step due at once under a
+	// small limit of segments.
+	s.pace.grown = history{segments: -1}
 	return nil
 }
 
 // grew accounts one appended batch. No trim ran since before was read: the
 // caller holds the source lock.
-func (s *Service) grew(step bool, before segment.Usage, effects int) {
+func (s *Service) grew(before segment.Usage, effects int) {
 	if !s.config.Storage.Trim {
-		return
-	}
-	if step {
-		s.pace.grown = history{}
 		return
 	}
 	u, g := s.writer.Usage(), &s.pace.grown

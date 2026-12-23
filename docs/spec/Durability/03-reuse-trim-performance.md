@@ -93,8 +93,9 @@ key). With it off nothing below applies. With it on
   next start reuses makes that durable in `Config.WorkspaceReady`, which the
   service calls before the first trim may run; an error fails the start with
   the journal untrimmed. nfsdev syncs the workspace's directories there,
-  then writes and syncs `workspaces/REUSE`. Before, it wrote the pointer
-  after the start had allowed trims. With orphans to reclaim, the start
+  then writes and syncs `workspaces/REUSE`. It does so whenever `Reuse` is
+  on, also with Trim off, unlike the rest of this section. Before, it
+  wrote the pointer after the start had allowed trims. With orphans to reclaim, the start
   sweep's last commit could trim in between, and a kill there left a volume
   that no start could open. Without orphans nothing is committed at that
   point: the start's index verification has waited for every earlier commit
@@ -151,7 +152,7 @@ key). With it off nothing below applies. With it on
   and all defaults stay as they are.
 - **The rule.** With Trim on the service takes a *step* before a journal
   command once the history grew, since the last step, by 1/16 of any limit
-  (frames, journal bytes, receipts, segments) or by 1/4 of the redo bound
+  (frames, journal bytes, receipts, segments) or by 1/5 of the redo bound
   (R5). A step waits for the pending commit and its trim, closes the
   segment, and has the store cut at the next applied operation. While more
   than half of a limit is held a step is due at 1/256. At a start everything
@@ -162,7 +163,11 @@ key). With it off nothing below applies. With it on
   C(k+3). Each step waits for the one before, so at most four steps are
   held, and five are assumed. A step is at most one command longer than its
   share. A start with Trim on whose limits cannot hold five steps below the
-  growing commands' share (7/8) is refused; the error names the limit.
+  growing commands' share (7/8) is refused; the error names the limit. A
+  kill leaves at most two steps to redo, which the redo bound holds while a
+  command is smaller than five checkpoint intervals. A configuration with a
+  smaller `IntervalBytes` than that is not refused: a start after a kill may
+  then need a larger `IntervalBytes` (the operator rule above).
 - **What it does not cover.** A failed trim or commit, a floor holder that
   blocks (none exists today), and the limits that do not count history
   (space, objects, reservations) still end in their own errors. A volume
@@ -175,8 +180,9 @@ key). With it off nothing below applies. With it on
 - Tests: `TestSmallWritesNeverFillHistory` (each limit as the first one),
   `TestMixedHistoryOverRestarts`, `TestShortRunsNeverFillHistory`,
   `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
-  `TestKilledRunsNeverFillHistory`, `TestTrimRefusesLimitsWithoutRoom`. The
-  loads check the bound after every command.
+  `TestKilledRunsNeverFillHistory`, `TestKilledLargeWritesReopen` (the redo
+  bound), `TestPaceTakesFewCheckpoints`, `TestStepGivesWayNearLimit`,
+  `TestTrimRefusesLimitsWithoutRoom`. The loads check the bound after every command.
 
 ### Operation IDs under Trim (task q65, 2026-12-22)
 

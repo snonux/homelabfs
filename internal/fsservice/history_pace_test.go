@@ -185,6 +185,11 @@ func TestSmallWritesNeverFillHistory(t *testing.T) {
 			}
 			l.check()
 			l.trimmed()
+			// Steps are far rarer than commands (review N2), whichever limit
+			// asks for them.
+			if n := l.f.service.Trim().Trims; n > l.i/6 {
+				t.Fatalf("%d trims for %d commands", n, l.i)
+			}
 		})
 	}
 }
@@ -328,5 +333,63 @@ func TestPaceOffWithoutTrim(t *testing.T) {
 		if e, u := f.service.Status().Catalog.Epoch, f.service.writer.Usage(); e != epoch || u.Segments > before.Segments+1 {
 			t.Fatalf("reuse=%v: epoch %d -> %d, segments %d -> %d", reuse, epoch, e, before.Segments, u.Segments)
 		}
+	}
+}
+
+// TestPaceTakesFewCheckpoints (review N2): a step resets the growth, so the
+// cost is one checkpoint per share of a limit (128 small writes with the
+// defaults), not one per command.
+func TestPaceTakesFewCheckpoints(t *testing.T) {
+	const writes = 1280
+	l := startLoad(t, "sim", reviewedSizes()[0])
+	before := l.f.service.Status().Catalog.Epoch
+	for l.i < writes {
+		l.write()
+	}
+	l.f.service.applied.Store.WaitTrimmed()
+	made := l.f.service.Status().Catalog.Epoch - before
+	t.Logf("%d checkpoints for %d writes", made, writes)
+	if made < 3 || made > 2*writes/128 {
+		t.Fatalf("%d checkpoints for %d writes, want about %d", made, writes, writes/128)
+	}
+}
+
+// TestStepGivesWayNearLimit (review N3): a command that fits under a limit
+// without the step's rotation, but not with it, succeeds without the step;
+// once a cut let a trim make room, the next command takes the step. Such a
+// history comes from a volume filled with Trim off. Here the frame limit is
+// lowered onto the held history between two commands, so that the test meets
+// the exact edge.
+func TestStepGivesWayNearLimit(t *testing.T) {
+	l := startLoad(t, "sim", tightSizes()[0])
+	for l.i < 100 {
+		l.write()
+	}
+	s, mode := l.f.service, uint16(0o700)
+	setattr := func() fsapi.Errno {
+		return l.f.try(fsapi.Command{Operation: fsapi.Setattr, Object: l.f.c.Storage.Root, Attributes: fsapi.Attributes{Mode: &mode}}).Code
+	}
+	s.applied.Store.WaitTrimmed()
+	held, grown := s.writer.Usage().Frames, s.pace.grown.effects
+	limit := func(frames int64) {
+		s.config.Apply.MaxFrames, s.pace.limits.frames = int(frames), frames
+	}
+	// The cut that the interval or the age would bring.
+	s.applied.Store.RequestCut()
+	edge := held
+	for limit(edge); ; limit(edge) {
+		if code := setattr(); code == fsapi.OK {
+			break
+		} else if code != fsapi.NoSpace || edge > 2*held {
+			t.Fatalf("limit %d with %d frames held: %v", edge, held, code)
+		}
+		edge++
+	}
+	// Without a step the growth goes on; a step starts it anew at its batch.
+	if s.pace.grown.effects != grown+1 {
+		t.Fatalf("limit %d with %d frames held: the first command that fits took a step", edge, held)
+	}
+	if code := setattr(); code != fsapi.OK || s.pace.grown.effects != 1 {
+		t.Fatalf("after the trim: %v, grown %+v, journal %+v, trim %+v", code, s.pace.grown, s.writer.Usage(), s.Trim())
 	}
 }
