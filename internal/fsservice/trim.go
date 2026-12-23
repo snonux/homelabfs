@@ -250,9 +250,7 @@ func (s *Service) syncWindow() error {
 	s.trim.mu.Lock()
 	s.trim.status.Window = storage.MarkSequence(s.anchor)
 	s.trim.mu.Unlock()
-	for _, id := range dropped {
-		delete(s.ids, id)
-	}
+	s.forgetIDs(dropped)
 	at := storage.MarkSequence(s.anchor)
 	for object, refs := range s.releases {
 		kept := refs[:0]

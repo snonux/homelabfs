@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,5 +277,20 @@ func TestAdminStatusShowsCatalogSkips(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"pass_overdue":true`)) || !bytes.Contains(raw, []byte(`"catalog_checks_skipped":4`)) || !bytes.Contains(raw, []byte(`"state":"SERVING"`)) {
 		t.Fatalf("admin volume status %s", raw)
+	}
+}
+
+// TestAdminStatusShowsKeptReservations (task vb5, review N6): the admin
+// status shows the reservation files a start or a create could not remove,
+// and 0 when there are none.
+func TestAdminStatusShowsKeptReservations(t *testing.T) {
+	for _, kept := range []int{0, 3} {
+		raw, err := json.Marshal(volumeStatus("v", "g", fsservice.Status{State: fsservice.Serving, KeptReservations: kept}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(`"kept_reservations":%d,`, kept); !bytes.Contains(raw, []byte(want)) {
+			t.Fatalf("admin volume status %s, want %s", raw, want)
+		}
 	}
 }

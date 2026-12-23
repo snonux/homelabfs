@@ -19,28 +19,56 @@ import (
 // apply.applied_durable, delegated: only SuspendRestart publishes.
 var progressSteps = []string{"image-empty", "image-written", "applied-tmp-empty", "applied-tmp-written"}
 
-// plantProgress puts the leftover of one progress publication step of the
-// previous workspace (id) into the progress root of the workspace at ws.
-func plantProgress(ws, step string, id fsapi.UUID) error {
-	dir := filepath.Join(ws, "progress")
+// progressLeftover is the file one progress publication step of the
+// workspace id leaves, and its content.
+func progressLeftover(step string, id fsapi.UUID) (name string, content []byte, err error) {
 	image := fmt.Sprintf("image-%s-%020d.json", id.String(), 0)
 	tmp := fmt.Sprintf("APPLIED.tmp-%s-%020d", id.String(), 0)
 	written := bytes.Repeat([]byte{0x5a}, 242)
 	switch step {
 	case "image-empty":
-		return os.WriteFile(filepath.Join(dir, image), nil, 0o600)
+		return image, nil, nil
 	case "image-written":
-		return os.WriteFile(filepath.Join(dir, image), []byte("{\"leftover image of a killed publication\"}\n"), 0o600)
+		return image, []byte("{\"leftover image of a killed publication\"}\n"), nil
 	case "applied-tmp-empty":
-		return os.WriteFile(filepath.Join(dir, tmp), nil, 0o600)
+		return tmp, nil, nil
 	case "applied-tmp-written":
-		return os.WriteFile(filepath.Join(dir, tmp), written, 0o600)
+		return tmp, written, nil
 	case "applied-garbage":
 		// Not a crash state (APPLIED only appears by renaming a synced
 		// temp): the negative control of TestProgressPlantReachesOpen.
-		return os.WriteFile(filepath.Join(dir, "APPLIED"), written, 0o600)
+		return "APPLIED", written, nil
 	}
-	return fmt.Errorf("unknown progress step %q", step)
+	return "", nil, fmt.Errorf("unknown progress step %q", step)
+}
+
+// plantProgress puts the leftover of one progress publication step of the
+// workspace id into the progress root of the workspace at ws.
+func plantProgress(ws, step string, id fsapi.UUID) error {
+	name, content, err := progressLeftover(step, id)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(ws, "progress", name), content, 0o600)
+}
+
+// checkPlanted requires, after the open, the planted leftover in the
+// progress root the open was given, byte for byte: the open had it before it
+// and left it alone (task j65). Without it a plant that plants nothing
+// passes every progress case.
+func checkPlanted(ws, step string, id fsapi.UUID) error {
+	name, want, err := progressLeftover(step, id)
+	if err != nil {
+		return err
+	}
+	got, err := os.ReadFile(filepath.Join(ws, "progress", name))
+	if err != nil {
+		return fmt.Errorf("progress leftover %s not in the reopened progress root: %w", step, err)
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("progress leftover %s: %d bytes after the reopen, planted %d", step, len(got), len(want))
+	}
+	return nil
 }
 
 // TestProgressPlantReachesOpen is the negative control of the progress

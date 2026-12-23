@@ -114,11 +114,11 @@
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (S): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
-- [docs/spec/CSI.md](spec/CSI.md) (L): CSI publication for canary volumes (draft).
+- [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (S): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
 - [docs/spec/CSI-driver.md](spec/CSI-driver.md) (M): CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips.
-- [docs/spec/CSI-deployment.md](spec/CSI-deployment.md) (S): CSI deployment manifests (never applied): decisions, how the node service runs, what the missing command must provide.
+- [docs/spec/CSI-deployment.md](spec/CSI-deployment.md) (M): CSI deployment manifests (never applied): decisions, how the node service runs, what the command homelabfs-csi provides.
 - [docs/spec/Kernel-policy.md](spec/Kernel-policy.md) (M): Canary kernel and artifact policy.
 - [docs/spec/Acceptance-profiles.md](spec/Acceptance-profiles.md) (M): Synthetic canary acceptance profiles.
 - [docs/spec/Disposable-behavior.md](spec/Disposable-behavior.md) (M): Disposable native behavior command.

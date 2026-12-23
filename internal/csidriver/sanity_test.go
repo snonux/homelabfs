@@ -30,6 +30,31 @@ func (provisioned) DeleteVolume(context.Context, *csi.DeleteVolumeRequest) (*csi
 	return &csi.DeleteVolumeResponse{}, nil
 }
 
+// csi-sanity always names a target MOUNTDIR/target, and the driver takes only
+// kubelet's .../mount. sanityTargets turns the one into the other before the driver
+// sees the request, and sanityCheckPath makes csi-sanity look at the real one.
+func sanityTargets(ctx context.Context, q any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	fix := func(path *string) {
+		if dir, ok := strings.CutSuffix(*path, "/target"); ok {
+			*path = dir + "/mount"
+		}
+	}
+	switch q := q.(type) {
+	case *csi.NodePublishVolumeRequest:
+		fix(&q.TargetPath)
+	case *csi.NodeUnpublishVolumeRequest:
+		fix(&q.TargetPath)
+	case *csi.NodeGetVolumeStatsRequest:
+		fix(&q.VolumePath)
+	}
+	return next(ctx, q)
+}
+
+const sanityCheckPath = `#!/bin/sh
+p="${1%/target}/mount"
+if [ -d "$p" ]; then echo directory; elif [ -e "$p" ]; then echo other; else echo not_found; fi
+`
+
 // sanitySkip names the one test of an advertised capability that does not
 // apply: it wants SINGLE_NODE_SINGLE_WRITER, which CSI.md refuses.
 const sanitySkip = "should fail when volume with single node single writer access mode is already mounted at a different target path"
@@ -56,7 +81,11 @@ func TestCSISanity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
+	check := filepath.Join(filepath.Dir(bin), "check-path")
+	r.ok(os.WriteFile(check, []byte(sanityCheckPath), 0o700))
+	parent := filepath.Dir(r.target("pod-1")) // csi-sanity makes and removes it
+	r.ok(os.MkdirAll(filepath.Dir(parent), 0o700))
+	server := grpc.NewServer(grpc.UnaryInterceptor(sanityTargets))
 	csi.RegisterIdentityServer(server, Identity{})
 	csi.RegisterControllerServer(server, provisioned{c})
 	csi.RegisterNodeServer(server, r.node)
@@ -74,7 +103,7 @@ func TestCSISanity(t *testing.T) {
 	defer server.Stop()
 
 	report := filepath.Join(r.dir, "report.json")
-	run := exec.Command(bin, "--csi.endpoint=unix:"+socket, "--csi.mountdir="+r.target("mount"), "--csi.stagingdir="+r.target("staging"),
+	run := exec.Command(bin, "--csi.endpoint=unix:"+socket, "--csi.mountdir="+parent, "--csi.checkpathcmd="+check, "--csi.stagingdir="+r.staging(viewA),
 		"--ginkgo.skip="+sanitySkip, "--ginkgo.json-report="+report, "--ginkgo.no-color")
 	out, failed := run.CombinedOutput()
 	raw, err := os.ReadFile(report)

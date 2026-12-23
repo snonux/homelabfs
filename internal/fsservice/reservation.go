@@ -47,7 +47,12 @@ func (s *Service) scanReservations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	count := 0
+	// A power cut in reserve can keep the new file and lose the unsynced
+	// unlink before it: one more than reserve admits (task vb5).
+	count, most := 0, s.config.Limits.Reservations
+	if s.releasesReservations() {
+		most++
+	}
 	for {
 		page, err := dir.ReadDir(ctx, 64)
 		if err != nil && err != io.EOF {
@@ -55,7 +60,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 		}
 		for _, e := range page {
 			count++
-			if count > s.config.Limits.Reservations {
+			if count > most {
 				return fsapi.NoSpace
 			}
 			if !strings.HasPrefix(e.Name, "allocation-") || !strings.HasSuffix(e.Name, ".hfr") || e.Info.Mode != 0o600 || e.Info.UID != s.config.Storage.OwnerUID || e.Info.Links != 1 || e.Info.Identity.Device != root.Identity.Device || e.Info.Size < 0 || e.Info.Size > reservationSize {
@@ -85,7 +90,7 @@ func (s *Service) scanReservations(ctx context.Context) error {
 				return fsapi.Stale
 			}
 			s.allocations[id] = true
-			s.ids[op] = true
+			s.reservedID(op, id)
 		}
 		if err == io.EOF {
 			break
@@ -105,14 +110,16 @@ func (s *Service) newUUID() (fsapi.UUID, error) {
 		id[6] = (id[6] & 15) | 64
 		id[8] = (id[8] & 63) | 128
 		if !s.ids[id] {
-			s.ids[id] = true
+			s.issuedID(id)
 			return id, nil
 		}
 	}
 	return fsapi.UUID{}, fmt.Errorf("%w: UUID collision budget", fsapi.NoSpace)
 }
 func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, error) {
-	if len(s.allocations) >= s.config.Limits.Reservations {
+	// The files on disk count, not the creates of the volume's life (task
+	// vb5): a start reads at most one more than this.
+	if len(s.reserved) >= s.config.Limits.Reservations {
 		return fsapi.ObjectID{}, fsapi.NoSpace
 	}
 	for range 128 {
@@ -126,9 +133,18 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 		if s.allocations[id] {
 			continue
 		}
+		// An applied identity may have neither a file nor a retained frame.
+		used, err := s.applied.Store.Allocated(ctx, id)
+		if err != nil {
+			return fsapi.ObjectID{}, s.block(err)
+		}
+		if used {
+			continue
+		}
 		// Reserve in memory before the first fallible write; any uncertain failure
 		// blocks the service and preserves the root for subsequent admission checks.
 		s.allocations[id] = true
+		s.reservedID(op, id)
 		raw := append([]byte(reservationMagic), id.Home[:]...)
 		raw = append(raw, id.Allocation[:]...)
 		raw = append(raw, op[:]...)
@@ -152,7 +168,7 @@ func (s *Service) reserve(ctx context.Context, op fsapi.UUID) (fsapi.ObjectID, e
 			err = closeErr
 		}
 		if err == nil {
-			err = s.config.Reservations.SyncDir(ctx, ".")
+			err = s.syncReservations(ctx)
 		}
 		if err != nil {
 			return fsapi.ObjectID{}, s.block(err)
