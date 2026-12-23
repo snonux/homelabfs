@@ -131,7 +131,7 @@ author's tests.
 | Check | Result |
 |---|---|
 | Tests of evaluator, client and rehearsal | 120 tests OK |
-| `test_guestgate_runner.py` | still running, added below when it ends |
+| `test_guestgate_runner.py` | 56 tests OK, 1,227 s, with tcsh and Go here, so nothing was skipped |
 | `go test -count=1 ./internal/nodemount ./tools/lab/guestgate-mount` | pass |
 | `go vet` of the same packages; `bash -n` of `guestgate.sh`; `doc_index.py check` | clean |
 | My probes: `tools/lab/zz_tb5_probe2.py`, `internal/nodemount/zz_tb5_probe2_test.go` (on this review branch only, do not merge) | results above |
