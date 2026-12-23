@@ -233,8 +233,10 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   (it is not selected) and frames still waiting for a sync. An OPEN cut to an
   empty file is the abandoned rotation that recovery removes; the very first
   OPEN of a stream has no SEAL before it and stays refused (creation did not
-  finish). If the truncate fails, or is not yet durable at a power cut, the
-  rule above applies to what is left.
+  finish: the init command reports the error, writes no `volume.json`, and
+  keeps what it made; create the volume in a new directory). If the truncate
+  fails, or is not yet durable at a power cut, the rule above applies to what
+  is left.
 - A fully present frame with invalid CRC, impossible length, invalid schema,
   unknown format or mismatched identity is corruption/unsupported data, even at
   EOF. Do not call it a torn write and erase it. A verified peer may rebuild a

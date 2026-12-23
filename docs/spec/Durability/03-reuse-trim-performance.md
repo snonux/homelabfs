@@ -39,11 +39,17 @@ refuses the start. J0 changes no byte of the journal.
   start is the same (`TestDefaultStartOnlyAddsJ0`). A workspace built with
   Reuse off is not reused today (its record names no mark), so there J0
   guards against a start's own power cut tearing the last frame.
+- **Every start needs write access to the segments it syncs**, because it
+  opens them read-write: with Reuse off that is every closed segment, not
+  only the open one as before. A read-only copy of a journal cannot be
+  started, for inspection or otherwise; use a writable copy.
 - **Cost.** `BenchmarkSyncAfter`, a clean 1 GiB journal (the default
   maximum) on a Linux VM's disk: 2 ms with 64 segments of 16 MiB, 34 ms with
   1,024 segments; one read of the same files, which every start does, took
-  138 and 183 ms. Not measured on ZFS.
-- Tests: `TestStartSyncsBeforeItCommits` (kept record, empty workspace,
+  138 and 183 ms. Not measured on ZFS; `o55` does
+  ([S5 plan](../../design/Storage-core-S5-plan.md) 8).
+- Tests: `TestStartSyncsBeforeItCommits` (kept record, a record the start
+  could not read but the recovery could, empty workspace,
   fallback, Reuse off; a power cut that drops or tears the frame),
   `TestRedoAfterUnsyncedTailDropped`, `TestFallbackSyncsTheWholeJournal`,
   `TestFailedJ0RefusesTheStart`.
@@ -280,10 +286,13 @@ are cited by number). With no floor, everything above is unchanged.
   start takes the crash path above, finds no trace of the failed frame, and
   the next clean stop drops the guard. So a volume whose pool filled up
   starts again once there is space (`TestUndoneWriteReopens`,
-  `TestKernelShortWriteReopens`). If the cut itself fails, or a kill or a
-  power cut comes before it is durable, half a frame can be left. Every
-  start then refuses it, with Trim on or off, and the guard stays: the
-  service never repairs a torn tail (`TestFailedUndoReopen`).
+  `TestKernelShortWriteReopens`). Half a frame can be left only if
+  the cut itself fails, the process is killed before it, or a power cut
+  comes before the cut is durable. After a kill behind the cut, J0 of the
+  next start makes the cut durable. Every start refuses half a frame, with
+  Trim on or off, and the guard stays: the service never repairs a torn
+  tail (`TestFailedUndoReopen`). That the cut works on a full ZFS pool or at
+  a quota is argued, not run: `o55` has the quota test.
 - **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
   journal that ends in an unselected frame (a SEAL, or a MUTATION without
   its COMMIT) needs one more journaled command before its stop is clean.

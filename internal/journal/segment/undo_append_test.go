@@ -304,11 +304,16 @@ func failStage(stage string, err error) func(string) error {
 	}
 }
 
-// TestUndoPowerCut: a power cut between the truncate and its sync. The disk
-// may hold the old size, the new one or one between: the stream opens or
-// refuses with a torn tail, and every synced frame is there.
+// TestUndoPowerCut: a power cut between the truncate and its sync, in the
+// simulator's model: the stream opens with every synced frame.
+//
+// It does not show what the undo's own sync is for. The simulator keeps two
+// states of a file, the last synced one and the current one, and here both
+// end before the half frame. A disk can also have written the half frame
+// back and then lose the truncate; the start then refuses the torn tail, and
+// the sync closes that window. Only TestUndoKeepsPendingFrames and
+// TestFailedUndo fail without the sync.
 func TestUndoPowerCut(t *testing.T) {
-	opened, torn := 0, 0
 	for _, mode := range []vfs.LossMode{vfs.Lose, vfs.Keep, vfs.Tear} {
 		for seed := range uint64(40) {
 			s := testStream(1)
@@ -324,20 +329,10 @@ func TestUndoPowerCut(t *testing.T) {
 				t.Fatal("the cut append succeeded")
 			}
 			sim.Crash()
-			var tail *TornTail
-			switch _, err := Recover(context.Background(), sim, s, RecoveryOptions{}); {
-			case err == nil:
-				opened++
-				requireGoesOn(t, sim, s, before)
-			case errors.As(err, &tail):
-				torn++
-			default:
+			if _, err := Recover(context.Background(), sim, s, RecoveryOptions{}); err != nil {
 				t.Fatalf("mode %v seed %d: %v", mode, seed, err)
 			}
+			requireGoesOn(t, sim, s, before)
 		}
 	}
-	if opened == 0 {
-		t.Fatal("no power cut left a stream that opens")
-	}
-	t.Logf("%d opened, %d torn", opened, torn)
 }

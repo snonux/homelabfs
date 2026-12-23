@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -332,9 +333,27 @@ func TestRedoAfterUnsyncedTailDropped(t *testing.T) {
 }
 
 // startPaths are the ways a start without a floor reads the journal: with
-// Reuse on over the kept record, in an empty workspace, and after a refused
-// reuse in a fresh one; and with Reuse off, always in an empty workspace.
-var startPaths = []string{"kept", "empty", "fallback", "reuse-off"}
+// Reuse on over the kept record, over a kept record that startAnchor could
+// not read (lateIndex), in an empty workspace, and after a refused reuse in
+// a fresh one; and with Reuse off, always in an empty workspace.
+var startPaths = []string{"kept", "unreadable", "empty", "fallback", "reuse-off"}
+
+// lateIndex hides the index from the first reader that asks for its path,
+// storage.KeptRecord in startAnchor, which then answers "not found". The
+// recovery after it opens the index and reuses the store. In production a
+// lock on index.db that times out once does the same. (A data root that
+// never has a host path is refused by the recovery too, and rebuilt.)
+type lateIndex struct {
+	storage.Filesystem
+	asked atomic.Int32
+}
+
+func (l *lateIndex) HostPath() string {
+	if l.asked.Add(1) == 1 {
+		return ""
+	}
+	return l.Filesystem.(interface{ HostPath() string }).HostPath()
+}
 
 // refuseReuse returns a registry that refuses the kept store at the end of
 // its recovery, with its record intact and already moved to the journal end.
@@ -375,9 +394,23 @@ func TestStartSyncsBeforeItCommits(t *testing.T) {
 					reg = refuseReuse(t)
 				}
 				cut := errors.New("power cut")
+				var late *lateIndex
+				rebuilt := false
 				_, err := startOnWith(t, v, sim, reg, func(n *node) {
 					n.reuseOff = path == "reuse-off"
-					n.c.Storage.IntervalBytes = 1
+					// These two must reuse the store, not rebuild it.
+					n.noFresh = path == "kept" || path == "unreadable"
+					n.onFresh = func() { rebuilt = true }
+					if path == "unreadable" {
+						n.prepare = func(string) error {
+							late = &lateIndex{Filesystem: n.c.Workspace.Data}
+							n.c.Workspace.Data = late
+							return nil
+						}
+					}
+					// Below one command's frames, so a replay commits after each;
+					// ten times it (the redo bound) still holds the suffix.
+					n.c.Storage.IntervalBytes = 256
 					n.c.Segment.Failpoint = func(stage string) error {
 						if stage == "before-sync" {
 							return cut
@@ -387,6 +420,12 @@ func TestStartSyncsBeforeItCommits(t *testing.T) {
 				})
 				if !errors.Is(err, cut) {
 					t.Fatalf("the start was not cut at the writer's first sync: %v", err)
+				}
+				if rebuilt != (path == "fallback") {
+					t.Fatalf("fixture: rebuilt %v on path %s", rebuilt, path)
+				}
+				if late != nil && late.asked.Load() < 2 {
+					t.Fatal("fixture: the recovery did not open the hidden index")
 				}
 				sim.Crash()
 				leaveWorkspace(t, v)
