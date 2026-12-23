@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -230,6 +231,45 @@ func uninterrupted(call func() error) error {
 	return err
 }
 
+// arrived reads the ports in packetLoss's set: a first packet from each was there.
+func arrived(t *testing.T, host netns) (ports []int) {
+	t.Helper()
+	var out []byte
+	host.do(t, func() (err error) {
+		out, err = exec.Command(nftBinary, "-n", "list", "set", "inet", "lossy", "seen").CombinedOutput()
+		return err
+	})
+	_, list, _ := strings.Cut(string(out), "elements = {")
+	list, _, ok := strings.Cut(list, "}")
+	if !ok {
+		t.Fatalf("no ports in %s", out)
+	}
+	for _, x := range strings.Split(list, ",") {
+		port, err := strconv.Atoi(strings.TrimSpace(x))
+		must(t, err)
+		ports = append(ports, port)
+	}
+	slices.Sort(ports)
+	return ports
+}
+
+// Only the end of the time is a dropped packet. A signal is not, and no other error.
+func TestUninterrupted(t *testing.T) {
+	for _, x := range []struct{ err, want error }{{nil, nil}, {unix.EAGAIN, errBlocked}, {unix.EINPROGRESS, errBlocked}, {unix.EALREADY, errBlocked},
+		{unix.ECONNREFUSED, unix.ECONNREFUSED}, {unix.EHOSTUNREACH, unix.EHOSTUNREACH}} {
+		calls := 0
+		err := uninterrupted(func() error {
+			if calls++; calls < 3 {
+				return unix.EINTR
+			}
+			return x.err
+		})
+		if !errors.Is(err, x.want) || calls != 3 {
+			t.Errorf("%v: %v after %d calls, want %v", x.err, err, calls, x.want)
+		}
+	}
+}
+
 // TestGuestFilterPackets sends real packets past the specification's rules, in
 // three network namespaces of its own. It needs root and nft and changes nothing
 // outside these namespaces.
@@ -300,6 +340,19 @@ func TestGuestFilterPackets(t *testing.T) {
 	run(false) // otherwise a mistake in this test would look like a good filter
 	guest.do(t, func() error { return loadRules(rules) })
 	run(true)
+	// A probe also ends as blocked if only the answers are dropped. The host's own list
+	// says whose packets arrived: without the filter all, with it only the allowed.
+	var want []int
+	for _, c := range cases {
+		want = append(want, c.port)
+		if c.allowed {
+			want = append(want, c.port+100)
+		}
+	}
+	slices.Sort(want)
+	if got := arrived(t, host); !slices.Equal(got, want) {
+		t.Errorf("packets from the ports %v reached the host, want %v", got, want)
+	}
 
 	// The check itself, with the namespace's own rules, interfaces and numbers.
 	check := guestFilter(netip.MustParseAddr(packetHost))
