@@ -93,7 +93,22 @@ type Store struct {
 	cfg     Config
 	volumes map[Lineage]*volumeState
 	failed  error
+	changed func() // OnChange, or nil
 	snap    atomic.Pointer[snapshot]
+}
+
+// OnChange binds f, once. f runs after every change of a floor has been
+// published, and before the call that made it returns, so before a promise is
+// answered. It runs under the store's write lock: it must not wait for
+// anything and may call only Closed, Floor and Retired.
+func (s *Store) OnChange(f func()) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f == nil || s.changed != nil {
+		return fmt.Errorf("%w: absent or second change hook", ErrInvalid)
+	}
+	s.changed = f
+	return nil
 }
 
 // snapshot is an immutable copy of every volume state. Floor and retirement
@@ -111,6 +126,9 @@ func (s *Store) publish() {
 		m[l] = *v
 	}
 	s.snap.Store(&snapshot{volumes: m, failed: s.failed})
+	if s.changed != nil {
+		s.changed()
+	}
 }
 
 // Open loads every floor in the control root. It fails closed on an

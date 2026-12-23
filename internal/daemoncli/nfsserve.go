@@ -51,7 +51,7 @@ type nfsLifetime struct {
 // open and the authority serves, which a held or closed domain does not.
 func (l *nfsLifetime) serving() bool {
 	_, serving := l.auth.Serving()
-	return serving && l.listening.Load()
+	return serving && l.listening.Load() && !l.auth.ListenerLost()
 }
 
 func (l *nfsLifetime) close() error {
