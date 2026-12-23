@@ -387,7 +387,8 @@ the first attempt must work. The driver still retries then, because it cannot
 always know how the server stopped, but it reports such a wait as a defect
 (`umount-retry-after-clean-stop`), and an acceptance run fails on it. The 15 s
 allowance in G8 also has two open conditions (`hard` on Rocky 5.14, no data
-loss); if they fail, this section changes with G8.
+loss); if they fail, this section changes with G8. G8 is measured with the driver's own `umount -i`:
+the helper of a plain `umount` waits 10 s first behind the filter rules, and that hides an `EBUSY`.
 
 `NodeUnstageVolume` order: normal umount (done already if nothing is mounted), the
 [mount-namespace and superblock check](#proof-that-a-view-is-gone), then
