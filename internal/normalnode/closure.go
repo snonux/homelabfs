@@ -36,6 +36,7 @@ type closure struct {
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
 	carrier        Carrier
+	early          earlyDurable
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
