@@ -4,7 +4,7 @@
 > Rocky with `tools/lab/guestgate.sh`. Nothing was run yet. **When:** after the r8
 > window ended with W9 passed, by the person or agent that runs the gate; the rules
 > of the verdicts are in [Guest-gate](Guest-gate.md). **Sections:** in short,
-> preconditions, which binary, steps and times, undo of every step, after a fault,
+> preconditions, placeholders, which binary, steps and times, undo of every step, after a fault,
 > unmount by hand, the five faults of review 7b5, rehearsal, assumptions, changes for
 > after the window.
 
@@ -31,8 +31,11 @@
 | | Precondition |
 |---|---|
 | R | The r8 window's W6, W7 and W8 passed and W9 passed: Rocky's private NIC, the switch `hfsnfs`, `nfs-utils`, the LAN pin and the NetworkManager drop-in stay; jail, connection and nftables table are gone |
-| R | Every placeholder in [guest-gate-placeholders.json](guest-gate-placeholders.json) is set from that window's evidence, and the change was reviewed |
+| R | Every placeholder is set as [below](#placeholders), and the change was reviewed |
 | R | `homelabfs` and `guestgate-mount` are built from the reviewed commit (`HOMELABFS_COMMIT`), `homelabfs` has the reviewed hash (`HOMELABFS_SHA256`); all tools have the hash in the reviewed plan |
+| | That commit is on main and contains 2c5 (not merged on 2026-12-23) and this task, tb5, which brings `guestgate-mount`. vb5, 1c5, yb5, xb5 and bb5 are in main |
+| | The tools are those of main with bc5 (`origin/bc5-dry-run`; its review is open, with one blocking point). Plan only after it is merged: it changes the hash of five `nfs7-*` tools. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
+| | **Open:** the limit of G4 `objects` fits 2c5. The evaluator wants at least 3,000 files (`OBJECTS_MIN`), but with 2c5 the default volume is full after 2,867 empty files made with `O_EXCL`, as `fill` makes them (measured off the lab with 2c5's test at the daemon's own sizes). Until that is changed and reviewed, the case ends INCONCLUSIVE, never PASS |
 | R | G1 passed with this binary in this run, before any other gate |
 | C | Rocky runs, on kernel `KERNEL`, SELinux enforcing; the three guests, `freebsd` and every foreign VM are stopped; only Rocky has a vmm context |
 | C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process |
@@ -41,10 +44,32 @@
 | | The rehearsal below ended for this commit with `RESULT PASS WITH SKIPS` and no other skips than `G7-podman-selinux`, `G8-clean`, `G8-killed` and `audit-control`, and `TestRealNFSMount` passed in place of the two of G8 |
 | | Nobody plans to reboot Rocky or f3 during the run |
 
+## Placeholders
+
+The nine values of the fill, in [guest-gate-placeholders.json](guest-gate-placeholders.json).
+All are `null` today, and `plan` refuses until each is set. The operator is who runs the
+gate; the reviewer is somebody else and compares every value with its source. `R8` is
+`docs/lab/results/20261223-nfs7-r8`, which passed W0 to W9.
+
+| Placeholder | Who | How | Read there on 2026-12-23, not set |
+|---|---|---|---|
+| `R8_RUN` | operator | the run name in `R8/README.md` | `nfs7-20261223-r8` |
+| `R8_W9` | operator | `W9.outcome` in `R8/state.json` | `passed` |
+| `KERNEL` | operator | first line of `R8/W9-final/rocky.txt`; `check` compares it with the running kernel. If Rocky has another one by then, the window's facts do not cover it: stop | `5.14.0-741.35.1.el9_9.x86_64` |
+| `PROFILE` | operator | all sub-steps of `R8/W8/p2` passed (`R8/README.md`); only `p2` is allowed | `p2` |
+| `HOMELABFS_COMMIT` | reviewer | `git rev-parse` of the commit of main in the preconditions, all 40 digits | not yet: 2c5 and tb5 are not in main |
+| `HOMELABFS_SHA256` | reviewer | builds `homelabfs` in a clean checkout of that commit with the command below, then `sha256sum`. The operator builds it again with the same go version (`go version -m FILE`) and must get the same hash | not yet |
+| `MSYNC_LIMIT_MS` | operator | 3 x the largest `msync_ms` in the `RESULT` line of `R8/W8/p2/b/mmap.out` | 3 x 274.0 = 822 |
+| `OP_SLOWEST_MS` | operator | the largest last field of a `PROGRESS` line in `R8/W8/p2/a/put.out` and `R8/W8/p2/e/rename.out` | 16.8 (`rename-over-existing`) |
+| `G7_IMAGE` | operator, on Rocky | as root `podman images --no-trunc`; the ID without `sha256:`. The image needs `sh`, `cat`, `date`, `dd`, `mv`, `sleep` and `tr`; the reviewer checks how that was seen. Nothing is pulled: if no image has them, the gate waits for a decision | not yet: no evidence names an image |
+
+`python3 tools/lab/guestgate_eval.py placeholders docs/lab/guest-gate-placeholders.json`
+names what is missing or outside its rule, and exits 0 only if all are set.
+
 ## Which binary
 
-The gate judges a binary of main **after** vb5, 1c5 and 2c5 are merged. The window's
-binary has none of them, and G2 fails with it for a known reason (1c5). So the rule
+The gate judges a binary of main **after** 2c5 is merged; vb5 and 1c5 are in. The window's
+binary has none of the three, and G2 fails with it for a known reason (1c5). So the rule
 is not "the binary of the window" but "a clean build of the commit that was reviewed":
 
 - `HOMELABFS_COMMIT` is that commit. go writes it into a binary; `plan` and every run
@@ -211,7 +236,7 @@ Two steps are no gate case:
 The container in which this was written has no NFS client. The orchestrator ran an earlier
 version on a Linux client: all cases passed except G2 (gate and product, both fixed since),
 G4 `objects` (task 2c5) and G4 `journal` (gate, fixed since). These two steps and the fixes
-of the reviews were **not** rehearsed yet; that is due once 2c5 is merged. It does
+of the reviews were **not** rehearsed yet; that is due once 2c5 and bc5 are merged. It does
 not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
