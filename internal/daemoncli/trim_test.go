@@ -38,10 +38,15 @@ func trimVolume(t *testing.T) Config {
 // closed lock until its exec is done.
 func openTrimVolume(t *testing.T, c Config) *localService {
 	t.Helper()
-	l, err := openLocal(t.Context(), c)
+	return openVolumeWith(t, c, serviceConfig)
+}
+
+func openVolumeWith(t *testing.T, c Config, config func(volumeIdentity) (fsservice.Config, error)) *localService {
+	t.Helper()
+	l, err := openLocalWith(t.Context(), c, config)
 	for end := time.Now().Add(5 * time.Second); errors.Is(err, unix.EWOULDBLOCK) && time.Now().Before(end); {
 		time.Sleep(5 * time.Millisecond)
-		l, err = openLocal(t.Context(), c)
+		l, err = openLocalWith(t.Context(), c, config)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -82,9 +87,15 @@ func readNumber(t *testing.T, l *localService, h fsapi.OpenHandle) uint64 {
 // 3,400 of the 3,584 frames at which growing commands stop.
 func ranWithoutTrim(t *testing.T) (Config, uint64) {
 	t.Helper()
-	const writes = 1700
+	return ranOnce.copy(t, func() (Config, uint64) { return runWithoutTrim(t, serviceConfig, 1700) })
+}
+
+var ranOnce savedVolume
+
+func runWithoutTrim(t *testing.T, config func(volumeIdentity) (fsservice.Config, error), writes uint64) (Config, uint64) {
+	t.Helper()
 	c := trimVolume(t)
-	l := openTrimVolume(t, c)
+	l := openVolumeWith(t, c, config)
 	h := numbered(t, l, true)
 	for i := uint64(1); i <= writes; i++ {
 		writeNumber(t, l, h, i)
@@ -126,6 +137,7 @@ func firstSegment(t *testing.T, c Config) string {
 // TestTrimOffIsToday: without the key a start makes a new workspace, replays
 // into it, leaves no pointer, and reuses, paces and trims nothing.
 func TestTrimOffIsToday(t *testing.T) {
+	t.Parallel()
 	c, last := ranWithoutTrim(t)
 	first := firstSegment(t, c)
 	for starts := 2; starts < 4; starts++ {
@@ -153,6 +165,7 @@ func TestTrimOffIsToday(t *testing.T) {
 // TestTrimOnAndOff: over a long history without Trim, on, off and on again. Off
 // after a trim goes on from the kept workspace and drops nothing.
 func TestTrimOnAndOff(t *testing.T) {
+	t.Parallel()
 	c, last := ranWithoutTrim(t)
 	genesis := firstSegment(t, c)
 	c.Trim = true
@@ -226,6 +239,14 @@ type trimChild struct {
 	At     failpoint.Name
 	Nth    uint64
 	Last   uint64
+	Small  bool // with smallHistory
+}
+
+func (c trimChild) limits() func(volumeIdentity) (fsservice.Config, error) {
+	if c.Small {
+		return smallHistory
+	}
+	return serviceConfig
 }
 
 // copyVolume is the volume of c in a directory of its own.
@@ -263,9 +284,16 @@ func killTrimming(t *testing.T, spec trimChild) uint64 {
 
 // TestTrimKilledAtEachStep: the first trim of a volume that ran for long
 // without the key is killed at each of its steps, from the pointer on. Both ways
-// to start again, with the key and without, serve every acknowledged write.
+// to start again, with the key and without, serve every acknowledged write. The
+// steps do not depend on the history's size, so it is small unless HFS_RC5_LONG=1.
 func TestTrimKilledAtEachStep(t *testing.T) {
-	c, last := ranWithoutTrim(t)
+	t.Parallel()
+	small := trimChild{Small: !rc5Long()}
+	writes := uint64(1700)
+	if small.Small {
+		writes /= 4
+	}
+	c, last := runWithoutTrim(t, small.limits(), writes)
 	c.Trim = true
 	for _, at := range []failpoint.Name{failpoint.NFSDevReusePointer, failpoint.StorageCut, failpoint.StorageCommitFlushed, failpoint.StorageCommitFloorChosen,
 		failpoint.StorageCommitPages, failpoint.StorageCommitMeta, failpoint.StorageCommitReread,
@@ -278,11 +306,11 @@ func TestTrimKilledAtEachStep(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", at, nth), func(t *testing.T) {
 				t.Parallel()
 				killed := copyVolume(t, c)
-				done := killTrimming(t, trimChild{Config: killed, At: at, Nth: nth, Last: last})
+				done := killTrimming(t, trimChild{Config: killed, At: at, Nth: nth, Last: last, Small: small.Small})
 				off := copyVolume(t, killed)
 				off.Trim = false
 				for _, next := range []Config{killed, off} {
-					requireAfterKill(t, next, done)
+					requireServesAfterKill(t, next, small.limits(), done)
 				}
 			})
 		}
@@ -326,7 +354,12 @@ func TestTrimKilledHalfFrame(t *testing.T) {
 
 func requireAfterKill(t *testing.T, c Config, done uint64) {
 	t.Helper()
-	l := openTrimVolume(t, c)
+	requireServesAfterKill(t, c, serviceConfig, done)
+}
+
+func requireServesAfterKill(t *testing.T, c Config, config func(volumeIdentity) (fsservice.Config, error), done uint64) {
+	t.Helper()
+	l := openVolumeWith(t, c, config)
 	h := numbered(t, l, false)
 	got := readNumber(t, l, h)
 	if got != done && got != done+1 { // one more may be journaled and not answered
@@ -338,7 +371,7 @@ func requireAfterKill(t *testing.T, c Config, done uint64) {
 		t.Fatalf("start %+v without the key", l.start)
 	}
 	closeTrimVolume(t, l)
-	l = openTrimVolume(t, c)
+	l = openVolumeWith(t, c, config)
 	if again := readNumber(t, l, numbered(t, l, false)); again != got {
 		t.Fatalf("trim=%v: read %d after a clean stop, want %d", c.Trim, again, got)
 	}
@@ -368,7 +401,7 @@ func TestTrimChild(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		os.Exit(trimChildExit)
 	}()
-	l := openTrimVolume(t, spec.Config)
+	l := openVolumeWith(t, spec.Config, spec.limits())
 	h := numbered(t, l, false)
 	for i := spec.Last + 1; i < spec.Last+5000; i++ {
 		select {

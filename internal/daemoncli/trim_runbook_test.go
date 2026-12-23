@@ -113,19 +113,30 @@ func chmodRoot(t *testing.T, l *localService) fsapi.Errno {
 // filledVolume has no room for growing commands, and with removes none for any.
 func filledVolume(t *testing.T, removes bool) (Config, string) {
 	t.Helper()
-	c, config := nfsFixture(t, func(c *Config) { c.Metrics = true })
+	c, names := grownOnce.copy(t, func() (Config, uint64) {
+		c, _ := nfsFixture(t, func(c *Config) { c.Metrics = true })
+		l := openTrimVolume(t, c)
+		names := uint64(0)
+		for makeFile(t, l, fmt.Sprint(names)) == fsapi.OK {
+			names++
+		}
+		closeTrimVolume(t, l)
+		return c, names
+	})
+	config := filepath.Join(filepath.Dir(c.VolumeDir), "config.json")
+	if !removes {
+		return c, config
+	}
 	l := openTrimVolume(t, c)
-	names := 0
-	for makeFile(t, l, fmt.Sprint(names)) == fsapi.OK {
-		names++
+	for i := uint64(0); i < names && removeFile(t, l, fmt.Sprint(i)) == fsapi.OK; i++ {
 	}
-	for i := 0; removes && i < names && removeFile(t, l, fmt.Sprint(i)) == fsapi.OK; i++ {
-	}
-	for removes && chmodRoot(t, l) == fsapi.OK {
+	for chmodRoot(t, l) == fsapi.OK {
 	}
 	closeTrimVolume(t, l)
 	return c, config
 }
+
+var grownOnce savedVolume
 
 // fullLine is the status line of the limit that is reached first.
 func fullLine(t *testing.T, h *admin.HistoryUse) (admin.HistoryLimit, string) {

@@ -149,7 +149,7 @@ func TestRC5ReviewFilledByRemovesOverNFS(t *testing.T) {
 	c, _ := nfsFixture(t, func(c *Config) { validNFS(c); c.Metrics = true })
 	l := openNFSVolume(t, c)
 	names := 0
-	for ; names < 1500 && makeFile(t, l, fmt.Sprint(names)) == fsapi.OK; names++ {
+	for ; names < 1500/nfsShare() &&makeFile(t, l, fmt.Sprint(names)) == fsapi.OK; names++ {
 	}
 	h := numbered(t, l, true)
 	for try(t, l, fsapi.Command{Operation: fsapi.Write, Handle: h, Generation: l.service.FrontendInfo().Generation, Data: []byte{1}}) == fsapi.OK {
@@ -165,8 +165,15 @@ func TestRC5ReviewFilledByRemovesOverNFS(t *testing.T) {
 	l = openNFSVolume(t, c)
 	never := said("may never come")
 	changes := 0
-	for ; changes < 100 && chmodRoot(t, l) == fsapi.OK; changes++ {
+	for ; changes < 100/nfsShare() && chmodRoot(t, l) == fsapi.OK; changes++ {
 	}
-	t.Logf("%d of %d removed; the start says %q; then %d changes, a create: %v, trim removed %d segments", removed, names, never, changes, makeFile(t, l, "more"), l.service.Trim().Removed)
+	create := makeFile(t, l, "more")
+	t.Logf("%d of %d removed; the start says %q; then %d changes, a create: %v, trim removed %d segments", removed, names, never, changes, create, l.service.Trim().Removed)
+	// Whether it gets free depends on what the replay drops, and so on the size: with
+	// the daemon's own it does, as the runbook says since this review (N5). At any
+	// size, a volume that stays full has said so at its start.
+	if free := create == fsapi.OK; removed == names || !free && never == "" || rc5Long() && (!free || never != "") {
+		t.Errorf("removes did not fill the volume, or it does not do what the runbook says")
+	}
 	send(t, l, fsapi.Command{Operation: fsapi.Getattr, Object: l.service.FrontendInfo().Root})
 }
