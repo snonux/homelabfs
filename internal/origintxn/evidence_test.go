@@ -183,6 +183,44 @@ func TestRecoverRefusesADamagedCopy(t *testing.T) {
 	}
 }
 
+func TestRecoverRefusesEvidenceThatNamesTheWrongSlot(t *testing.T) {
+	w := ended(t, scenarios[1])
+	in := w.input(w.next(w.la, w.lb))
+	in.Equivalents = append(in.Equivalents, Equivalent{Authority: record.Hash{1}, Missing: w.lw.Node}) // no frame gives it away
+	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
+		t.Errorf("an empty copy for an unknown authority: %v", err)
+	}
+
+	in = w.input(w.next(w.la, w.lb))
+	in.Equivalents, in.Gone = nil, append(in.Gone, w.lb)
+	j := journalOf(t, in, w.la.Node)
+	at, choice, forged := -1, decoded{}, record.OriginChoice{}
+	for i, raw := range j.Frames {
+		d, err := decode(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, ok := d.rec.Payload.(record.OriginChoice); ok {
+			at, choice, forged = i, d, p
+		}
+	}
+	forged.Slot.Serial++
+	writer := NewStreams(choice.ref.Creator, w.journals)
+	var raw []byte
+	for n := uint64(0); n <= choice.ref.Sequence; { // behind everything in the journal
+		var ref record.NormalRef
+		var err error
+		if raw, ref, err = writer.encode(choice.ref.Stream.Volume, choice.rec.Operation, forged); err != nil {
+			t.Fatal(err)
+		}
+		n = ref.Sequence
+	}
+	j.Frames = append(slices.Concat(j.Frames[:at], j.Frames[at+1:]), raw)
+	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
+		t.Errorf("a choice for another slot than its grant's: %v", err)
+	}
+}
+
 // What a holder hands out is every choice it accepted, whole.
 func TestSealedCopyHasFragmentChoiceAndResult(t *testing.T) {
 	w := ended(t, scenarios[1])

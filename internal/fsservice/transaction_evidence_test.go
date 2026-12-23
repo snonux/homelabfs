@@ -19,12 +19,27 @@ func TestTransactionHistoryStartsOneService(t *testing.T) {
 	f.down()
 	next, in := f.recovery(uid(6), uid(8))
 	var histories []*TransactionHistory
-	for range 3 {
+	for range 4 {
 		h, err := RecoverTransactions(t.Context(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
 		histories = append(histories, h)
+	}
+	idle, err := f.successor(next, histories[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ResumeTransactionService(idle, histories[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close() // it wrote nothing, so the log does not show it
+	if idle, err = f.successor(next, histories[3]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResumeTransactionService(idle, histories[3]); !errors.Is(err, fsapi.Stale) {
+		t.Errorf("the history of a service that wrote nothing: %v", err)
 	}
 	if err := f.start(next, histories[0]); err != nil {
 		t.Fatal(err)
