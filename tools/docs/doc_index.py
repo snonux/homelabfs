@@ -167,9 +167,8 @@ LIVE = [
         ("docs/lab/Fence-store.md", "Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run)."),
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run)."),
         ("docs/lab/Fence-exercise-sheet.md", "Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run)."),
+        ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run)."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
-        ("docs/lab/NFS7-r2-fixes.md", "NFS7 fixes after W0 fill r2: empty who (B4), rpcbind disabled in W1 (R1), VNC rescue path (R2), W9 record beside the fill README."),
-        ("docs/lab/NFS7-r3-fixes.md", "NFS7 fixes after window r3: dry runs print checks on what only an apply makes (W4-W8), W3 takes the second rocky.conf copy, W5b enp0s5f0 rename check; W0 accepts finished runs in the keep directory (B5, fill r4)."),
         ("docs/lab/NFS7-r5-fixes.md", "NFS7 fixes after window r5: NetworkManager drop-in for the private card only (B6), W5b boot-check, undo-w3 before r6, W0 reads what W5c-W9 assume on Rocky and f3 (network, services, tools, /var/tmp)."),
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
         ("docs/lab/Guest-gate.md", "NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (not run)."),
@@ -249,8 +248,9 @@ HISTORY = [
     # NFS7 r1 to r5 ended before or early in their window; r8 (live) passed.
     ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r5; later runs are live."),
-    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS],
-     "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17)."),
+    # The NFS7 window plan links both fix notes.
+    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md"],
+     "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3."),
     ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],
      "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"], "Frozen retained-9p bridge specs (`Retained-9p-*.md`)."),
