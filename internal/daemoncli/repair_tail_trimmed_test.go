@@ -194,18 +194,25 @@ func requireTrimmed(t *testing.T, c Config) {
 	}
 }
 
-// storeBytes is every file of the kept workspaces and the pointer.
+// storeBytes is workspaces/ with the pointer: the kind, mode, size, mtime and bytes of
+// each entry. A link is not followed.
 func storeBytes(t *testing.T, c Config) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	root := filepath.Join(c.VolumeDir, "workspaces")
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			files[p] = "directory"
+		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(p)
-		files[p] = string(raw)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var raw []byte
+		if info.Mode().IsRegular() {
+			raw, err = os.ReadFile(p)
+		}
+		files[p] = fmt.Sprintf("%v %d %d %s", info.Mode(), info.Size(), info.ModTime().UnixNano(), raw)
 		return err
 	})
 	if err != nil {
@@ -276,6 +283,9 @@ func TestRepairTailTrimmed(t *testing.T) {
 		t.Fatal(errors.Join(errors.New("a start without the store serves a trimmed volume"), l.close()))
 	}
 	for name, b := range storeBytes(t, c) {
+		if name == filepath.Join(c.VolumeDir, "workspaces") {
+			continue // the start made its own workspace beside the store
+		}
 		if old, ok := store[name]; ok && old != b {
 			t.Fatalf("a start without Reuse changed %s", name)
 		}
@@ -370,6 +380,9 @@ func TestRepairTailKeptStoreRefuses(t *testing.T) {
 			return errors.Join(os.Rename(store, store+".away"), os.CopyFS(store, os.DirFS(filepath.Join(other.VolumeDir, "workspaces", otherName))), private(store))
 		}},
 		{"index-damaged", 7, false, func() error { return os.WriteFile(index, []byte("damaged"), 0o600) }},
+		{"index-0-bytes", 7, false, func() error { return os.Truncate(index, 0) }},
+		{"index-one-page", 7, false, func() error { return os.Truncate(index, 4096) }},
+		{"index-short", 7, false, func() error { return os.Truncate(index, 4*4096+1) }},
 		{"index-gone", 7, false, func() error { return os.Remove(index) }},
 	} {
 		t.Run(x.name, func(t *testing.T) {
@@ -389,12 +402,14 @@ func TestRepairTailKeptStoreRefuses(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, journal := openSegment(t, c)
+			before := storeBytes(t, c)
 			for _, confirm := range []string{"", strings.Repeat("0", 64)} {
 				_, err := repairTailCLI(t, config, confirm)
 				var r *fsservice.TailRefused
 				if !errors.As(err, &r) || r.Condition != x.condition {
 					t.Fatalf("got %v, want C%d", err, x.condition)
 				}
+				requireSameStore(t, c, before)
 				if t.Log(err); x.page {
 					inRunbook(t, c, err.Error())
 				}

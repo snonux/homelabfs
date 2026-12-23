@@ -23,7 +23,7 @@ type KeptEvidence struct {
 // refuses; the repair of a journal would take that for "nothing was
 // acknowledged". So here found is false only for a root that holds no store at
 // all, and everything unreadable is an error, as is the store of another volume
-// than c's. It changes nothing.
+// than c's. It changes nothing, and opens the index so that it cannot.
 func ReadKeptEvidence(ctx context.Context, data Filesystem, c Config) (e KeptEvidence, found bool, err error) {
 	some := false
 	for _, name := range []string{"format.json", indexFile} {
@@ -44,7 +44,7 @@ func ReadKeptEvidence(ctx context.Context, data Filesystem, c Config) (e KeptEvi
 	if !ok || host.HostPath() == "" {
 		return e, false, errors.New("the index cannot be read on this backend")
 	}
-	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
+	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, ReadOnly: true})
 	if err != nil {
 		return e, false, err
 	}

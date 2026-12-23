@@ -132,3 +132,45 @@ func TestFailedReusePointerKeepsJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestReuseDanglingPointer (task 9c5, spec Durability): REUSE is a link to nothing.
+// It once counted as no pointer, and a start then built a new workspace and
+// published over the link. Now each start refuses and leaves workspaces/ alone.
+func TestReuseDanglingPointer(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vol")
+	if err := Init(t.Context(), dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	history(t, dir, OpenReusing, 0)
+	pointer := filepath.Join(dir, "workspaces", reusePointer)
+	kept, err := os.ReadFile(pointer)
+	if err = errors.Join(err, os.Remove(pointer), os.Symlink("nowhere", pointer)); err != nil {
+		t.Fatal(err)
+	}
+	for _, trim := range []bool{false, true} {
+		v, err := OpenReusing(t.Context(), dir, nfsbudget.Default())
+		if trim {
+			v, err = openTrimmed(t, dir, nil)
+		}
+		if err == nil {
+			t.Fatal(errors.Join(errors.New("started over a dangling pointer"), v.Close()))
+		}
+		if to, err := os.Readlink(pointer); to != "nowhere" || err != nil {
+			t.Fatalf("the pointer is %q, %v", to, err)
+		}
+		if all, err := os.ReadDir(filepath.Dir(pointer)); len(all) != 2 || err != nil {
+			t.Fatalf("%d entries in workspaces, %v", len(all), err)
+		}
+	}
+	if err = errors.Join(os.Remove(pointer), os.WriteFile(pointer, kept, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := OpenReusing(t.Context(), dir, nfsbudget.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkKept(t, v)
+	if err = v.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

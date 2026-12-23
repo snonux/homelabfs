@@ -63,8 +63,12 @@ pointer, so half a frame there had no way out. Nobody has Trim on yet.
    pointer only to a store that it can serve.
 4. The record gives the anchor of the scan (C3), as for a start.
 
-The index is opened as an existing one, which writes nothing. The command never opens
-another file of the store for writing, and no step removes, renames or makes anything
+The index is opened read-only: `O_RDONLY`, a shared lock, and bbolt then neither fills an
+empty file nor grows or commits. The first version opened it for writing, and a 0 byte
+index got 16384 bytes from the dry run (review finding R1). An empty file, or one shorter
+than its own meta pages say, is C7 before bbolt opens it: bbolt maps past the end of a
+short file, and a read there kills the process. No other file of the store is opened for
+writing, and no step removes, renames or makes anything
 under `workspaces/`.
 
 **What may be cut** is the same half frame n as without a store, under C1 to C10. The
@@ -105,7 +109,9 @@ closed. Without a floor it builds a second workspace and leaves the first, as al
 leaves half a frame. The good case ends with two starts that reuse the store and serve
 every file; a kill at each step; each refusal of the pointer and the store. In
 `storagecrash`, `TestTornTailRefusals` and `TestTornTailRecordNamesIt` have the rest, and
-every repair there compares the store before and after. On ZFS: `HFS_ZFS_TAIL_TRIMMED=1`.
+every repair there compares the store before and after. In `daemoncli` the comparison has
+every byte, size, mode and mtime of `workspaces/`, for the good case and each refusal.
+On ZFS: `HFS_ZFS_TAIL_TRIMMED=1`, [measured](#not-verified).
 
 ## Problem
 
@@ -496,6 +502,16 @@ check, to see what today's start does with the result.
     5 the half frame was there again after the boot, the start refused it, and a
     second dry run and confirmed run repaired it. So a truncate without its sync is
     not durable on ZFS, and "done" has to wait for the sync.
+
+  A trimmed volume (`HFS_ZFS_TAIL_TRIMMED=1`) at 36f22464, FreeBSD 15.1 in a local VM: 9 of 9.
+  That was before the index was opened read-only.
+  Every start reused the kept store and served all 40 acknowledged files.
+  - one plain;
+  - 4 with the power off, 2 when the evidence was durable and 2 after the truncate: the
+    half frame was back each time, and a second call repaired it;
+  - 2 with the power off at "done";
+  - 2 on a dataset that stayed full, without a power-off: "NOT done" after 15 s, and the
+    volume starts once there is room.
 
   Not measured: a host that loses its power, and a device that lies about a flush.
 - **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts
