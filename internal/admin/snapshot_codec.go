@@ -137,6 +137,9 @@ type SnapshotBarrierStatus struct {
 	Waiting             []SnapshotWaiting `json:"waiting"`
 	DeadlineRemainingMS *uint64           `json:"deadline_remaining_ms"`
 	Pinned              bool              `json:"pinned"`
+	// ReleasePending: a release of the set was asked for and may still take
+	// effect. Without it one may be known to an absent node only.
+	ReleasePending bool `json:"release_pending"`
 }
 
 // EncodeSnapshotBarrierRequest validates and returns canonical bytes.

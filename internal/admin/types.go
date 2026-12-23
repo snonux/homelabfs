@@ -104,6 +104,8 @@ type Response struct {
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
+	// BackupRelease is the reply of a served backup-release (ab5).
+	BackupRelease *BackupReleaseReply `json:"backup_release,omitempty"`
 	// CSIClaim is the reply of a served csi-claim-provision (yb5).
 	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
 	// CSIRefused is the reply of a served csi-refused-end (fc5).
@@ -131,7 +133,8 @@ type Event struct {
 	CSIRefused *CSIRefusedAudit `json:"csi_refused,omitempty"`
 }
 
-// Config supplies observations and narrowly scoped hooks. Recovery is always denied.
+// Config supplies observations and narrowly scoped hooks. Recovery is
+// denied but for the operations of Emergency and BackupRelease.
 // Authorize is an additional restriction on the daemon UID, never an expansion.
 // Audit must durably record control requests or return an error before side effects.
 // Callbacks must honor context; kernel file synchronization may remain uninterruptible.
@@ -164,6 +167,9 @@ type Config struct {
 	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
 	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
 	Snapshot SnapshotService
+	// BackupRelease, nil by default, serves backup-release (ab5,
+	// backup_release_serve.go); nil keeps the admin1.0 denial.
+	BackupRelease *BackupReleaseHook
 	// ProvisionClaim, nil by default, serves csi-claim-provision (yb5,
 	// claim_serve.go) on a server without Loss, Emergency or Snapshot; nil keeps
 	// the admin1.0 denial.

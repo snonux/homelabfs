@@ -2,6 +2,7 @@ package barrier
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"slices"
@@ -105,6 +106,13 @@ type Config struct {
 	Current   func() error
 	Replaced  bool
 	Crash     func(Point) bool
+	// Signer is the pinned signer of the recovery-set seals; without one every
+	// REPLACE is refused. Referenced returns nil only when no restore, catch-up
+	// or transfer pin names the set. It is asked for a new RETIRE or DISCARD and
+	// again before Open completes a decided one. Without it no RETIRE takes
+	// effect, but a DISCARD does: whoever lets a node use a set must set it.
+	Signer     ed25519.PublicKey
+	Referenced func(set record.UUID) error
 }
 
 type ackKey struct {
@@ -115,6 +123,7 @@ type ackKey struct {
 type ackState struct {
 	ref    record.NormalRef
 	digest [32]byte
+	ack    snapshot.HoldAck
 }
 
 // setState is everything the log says about one set, plus its last step.
@@ -127,8 +136,9 @@ type setState struct {
 	cut       *snapshot.Barrier
 	cutRef    *record.NormalRef
 	acks      map[ackKey]ackState
-	release   *snapshot.BackupRelease
-	replace   *record.NormalRef
+	release   *snapshot.BackupRelease // the latest kind 26 that A and B hold: it decides the pins
+	releases  map[snapshot.Mode]*releaseState
+	asked     []byte // the kind 26 payload B was asked to decide; no record yet
 	step      int
 }
 
@@ -160,9 +170,10 @@ type Machine struct {
 // when there is any set. A set that an earlier sequencer decided ends that
 // way, because it may have been reported so; every other one ends
 // ABORTED(restart), or ABORTED(transition) with Config.Replaced. Either way B
-// records the decision first. It never gates or captures. When the pins or a record
-// fail, Open fails with the gate as it found it: the caller keeps admission
-// and retention stopped and retries. A failed reopen stays pending
+// records the decision first. A decided release without a record is completed in
+// the same way (complete). Open never gates or captures. When the pins or a
+// record fail, Open fails with the gate as it found it: the caller keeps
+// admission and retention stopped and retries. A failed reopen stays pending
 // (ReopenPending).
 func Open(ctx context.Context, log Records, cfg Config) (*Machine, error) {
 	h, err := record.NormalAuthorityHash(cfg.Authority)
@@ -208,6 +219,11 @@ func (m *Machine) recover(ctx context.Context) error {
 		}
 		if m.crash(PointRecovered) {
 			return ErrCrash
+		}
+	}
+	for _, set := range m.sortedSets() {
+		if err := m.complete(ctx, m.sets[set]); err != nil {
+			return err
 		}
 	}
 	// The gate may have outlived the last machine, closed by a set ended
@@ -281,15 +297,22 @@ func (m *Machine) installPins(set record.UUID) error {
 
 func (m *Machine) crash(p Point) bool { return m.cfg.Crash != nil && m.cfg.Crash(p) }
 
-// pinnedSets counts the terminal sets that still hold pins.
-func (m *Machine) pinnedSets() int {
-	n := 0
-	for _, st := range m.sets {
-		if st.terminal != nil && len(snapshot.Pins(st.cut, st.release)) > 0 {
-			n++
+// pinnedSets says for each terminal set that still holds pins what ends them.
+func (m *Machine) pinnedSets() (out []string) {
+	for _, set := range m.sortedSets() {
+		st := m.sets[set]
+		if st.terminal == nil || len(snapshot.Pins(st.cut, st.release)) == 0 {
+			continue
 		}
+		needs := "DISCARD"
+		if st.release != nil {
+			if needs = "RETIRE"; m.cfg.Referenced == nil {
+				needs += ", which this node refuses because it does not survey who uses the backup"
+			}
+		}
+		out = append(out, fmt.Sprintf("set %s needs a %s", set, needs))
 	}
-	return n
+	return out
 }
 
 func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.NormalRef, error) {

@@ -217,8 +217,11 @@ func try(t *testing.T, r *Records, payload any) (record.NormalRef, error) {
 		t.Fatal(err)
 	}
 	kind := record.NormalSnapshotBarrierKind
-	if _, ok := payload.(record.SnapshotHoldAck); ok {
+	switch payload.(type) {
+	case record.SnapshotHoldAck:
 		kind = record.NormalSnapshotHoldAckKind
+	case record.BackupRelease:
+		kind = record.NormalBackupReleaseKind
 	}
 	return r.Append(t.Context(), r.book.self, kind, body)
 }
@@ -277,7 +280,7 @@ func TestDecisionNeedsAnOpenAuthority(t *testing.T) {
 	}
 	settle(t, r)
 	b.closed = errClosed
-	if err := r.Decide(t.Context(), body); err == nil || b.book.last[set].end != nil || r.Decided(set) != nil {
+	if err := r.Decide(t.Context(), body); err == nil || decided(b, placeEnd) || r.Decided(set) != nil {
 		t.Fatalf("a closed authority: %v", err)
 	}
 	b.closed = nil
@@ -290,7 +293,7 @@ func TestDecisionNeedsAnOpenAuthority(t *testing.T) {
 		t.Fatalf("asked again after B closed: %v", err)
 	}
 	b.crash()
-	if b.book.last[set].end == nil {
+	if !decided(b, placeEnd) {
 		t.Fatal("the decision was not durable")
 	}
 }
@@ -423,7 +426,7 @@ func TestUncertainWriteEndsTheRecords(t *testing.T) {
 		if err := r.Settle(t.Context()); !errors.Is(err, barrier.ErrUncertain) {
 			t.Fatalf("settled after an uncertain write: %v", err)
 		}
-		if err := r.Decide(t.Context(), body); !errors.Is(err, barrier.ErrUncertain) || b.book.last[set].end != nil {
+		if err := r.Decide(t.Context(), body); !errors.Is(err, barrier.ErrUncertain) || decided(b, placeEnd) {
 			t.Fatalf("decision after an uncertain write: %v", err)
 		}
 		a.crash()
@@ -615,7 +618,10 @@ func aborted(t *testing.T, body []byte) []byte {
 	return b
 }
 
-func decision(t *testing.T, epoch uint64, end []byte) item {
+// decided reports whether n's book holds a decision for one place of the set.
+func decided(n *node, what uint8) bool { return n.book.last[place{set, what}].payload != nil }
+
+func endDecision(t *testing.T, epoch uint64, end []byte) item {
 	t.Helper()
 	b, err := record.EncodeSnapshotDecision(record.SnapshotDecision{Epoch: epoch, End: decodeEnd(t, end)})
 	if err != nil {
@@ -644,16 +650,16 @@ func TestLaterDecisionCounts(t *testing.T) {
 		ends := map[uint64][]byte{1: body, 2: aborted(t, body), 3: body}
 		for _, epoch := range order {
 			for range 2 {
-				if err := a.book.put(t.Context(), decision(t, epoch, ends[epoch]), 0); err != nil {
+				if err := a.book.put(t.Context(), endDecision(t, epoch, ends[epoch]), 0); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}
 		for range 2 {
-			if l := a.book.last[set]; l.epoch != 3 || !bytes.Equal(l.end, body) || len(a.book.items) != 6 {
+			if l := a.book.last[place{set, placeEnd}]; l.epoch != 3 || !bytes.Equal(l.payload, body) || len(a.book.items) != 6 {
 				t.Fatalf("order %v: epoch %d counts, %d items", order, l.epoch, len(a.book.items))
 			}
-			if err := a.book.put(t.Context(), decision(t, 2, body), 0); err == nil {
+			if err := a.book.put(t.Context(), endDecision(t, 2, body), 0); err == nil {
 				t.Fatal("two decisions in one epoch")
 			}
 			a.crash()
@@ -668,7 +674,7 @@ func TestLaterDecisionCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.book.put(t.Context(), decision(t, 1, raw), 0); err == nil {
+	if err := a.book.put(t.Context(), endDecision(t, 1, raw), 0); err == nil {
 		t.Fatal("a decision of another volume")
 	}
 }
@@ -692,11 +698,11 @@ func TestDecideRefusals(t *testing.T) {
 	}
 	r.epoch = epoch
 	l.lose = func(record.SnapshotAsk) bool { return true }
-	if err := r.Decide(t.Context(), body); !errors.Is(err, errLost) || a.book.last[set].end != nil {
+	if err := r.Decide(t.Context(), body); !errors.Is(err, errLost) || decided(a, placeEnd) {
 		t.Fatalf("A decided before it heard B: %v", err)
 	}
 	l.lose = nil
-	if err := r.Decide(t.Context(), aborted(t, body)); err == nil || a.book.last[set].end != nil {
+	if err := r.Decide(t.Context(), aborted(t, body)); err == nil || decided(a, placeEnd) {
 		t.Fatalf("a second end: %v", err)
 	}
 	if err := r.Decide(t.Context(), body); err != nil {
@@ -725,7 +731,7 @@ func TestDecideRefusals(t *testing.T) {
 		join(t, c, a)
 		return false
 	}
-	if err := r.Decide(t.Context(), body); err == nil || a.book.last[set].end != nil {
+	if err := r.Decide(t.Context(), body); err == nil || decided(a, placeEnd) {
 		t.Fatalf("decided behind the back of a later sequencer: %v", err)
 	}
 	if _, err := a.book.Join(t.Context(), l, l.auth); err == nil {

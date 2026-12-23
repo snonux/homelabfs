@@ -14,6 +14,8 @@ package daemoncli
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -44,12 +46,22 @@ func validHolder(s string) bool {
 	return s != "" && len(s) <= 255 && !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r > 0x7e })
 }
 
+// snapshotSigner decodes all_origin_snapshot_signer, nil when it is no key.
+func snapshotSigner(s string) ed25519.PublicKey {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != ed25519.PublicKeySize || hex.EncodeToString(b) != s {
+		return nil
+	}
+	return b
+}
+
 // snapshotServe is the admin server's SnapshotService: it routes every call
 // to the service of the current install.
 type snapshotServe struct {
 	node    *normalnode.Node
 	repl    *normalnode.Replication
 	holder  string
+	signer  ed25519.PublicKey // nil without all_origin_snapshot_signer
 	capture func(*normalnode.Replication, uint64) barrier.Capturer
 	retry   time.Duration
 	// report takes the result of every try of an operation, success (nil)
@@ -98,7 +110,7 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, jo
 		return nil, errors.Join(err, records.Close(), disk.Close())
 	}
 	run, cancel := context.WithCancel(context.Background())
-	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, capture: opts.capture, retry: opts.tick, report: report,
+	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, signer: snapshotSigner(c.AllOriginSnapshotSigner), capture: opts.capture, retry: opts.tick, report: report,
 		disk: disk, book: records, cancel: cancel, done: make(chan struct{})}
 	s.repl.AnswerSnapshots(s.answer)
 	go s.run(run)
@@ -139,6 +151,8 @@ func reportAnswer(op uint8) string {
 		name = "store"
 	case record.SnapshotDecide:
 		name = "decide"
+	case record.SnapshotDecideRelease:
+		name = "decide release"
 	}
 	return "snapshot records, as the owner partner (" + name + ")"
 }
@@ -191,7 +205,7 @@ func (s *snapshotServe) self() record.Launch {
 
 func (s *snapshotServe) config(in normalnode.SnapshotInstall, table *barrier.MemPins) barrier.Config {
 	start := time.Now()
-	c := barrier.Config{Authority: in.Authority, Creator: s.self(), Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: table, Replaced: s.served,
+	c := barrier.Config{Authority: in.Authority, Creator: s.self(), Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: table, Replaced: s.served, Signer: s.signer,
 		Now: func() time.Duration { return time.Since(start) }, Conflict: s.node.SnapshotConflict,
 		Current: func() error { return s.node.SnapshotCurrent(in) }}
 	if s.capture == nil {
@@ -308,4 +322,15 @@ func (s *snapshotServe) BarrierRelease(ctx context.Context, set string, abort bo
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	return service.BarrierRelease(ctx, set, abort)
+}
+
+// BackupRelease implements admin.BackupReleaser (ab5). RETIRE is refused in
+// this daemon: it has no survey of restore, catch-up and transfer pins
+// (barrier.Config.Referenced).
+func (s *snapshotServe) BackupRelease(ctx context.Context, in admin.BackupReleaseInput) (admin.BackupReleaseResult, error) {
+	service, err := s.route()
+	if err != nil {
+		return admin.BackupReleaseResult{}, err
+	}
+	return service.BackupRelease(ctx, in)
 }
