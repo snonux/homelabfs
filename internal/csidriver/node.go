@@ -145,16 +145,24 @@ func NewNode(c NodeConfig) (*Node, error) {
 	return n, nil
 }
 
-// warnUnserved names the volumes that the guest still has mounted and that no API is
-// there for: their calls are refused until it is back.
+// warnUnserved names the volumes without an API that are still mounted, or that this
+// boot asked for and never mounted: the host may hold a stage and a claim, and their
+// calls are refused until the API is back. One that is unmounted is not named: whether
+// its stage was ended too, only the host knows.
 func (n *Node) warnUnserved() {
 	hosts, several := n.c.Host.(*Hosts)
 	if !several { // the one API is not named with its volume
 		return
 	}
 	for v := range n.intents {
-		if _, err := hosts.of(v.Volume); err != nil && len(n.staged(v)) != 0 {
-			n.c.Log.Warn("CSI: a mounted volume has no host API, so it cannot be unmounted: put its entry back and start the driver again", "view", v.handle())
+		if _, err := hosts.of(v.Volume); err == nil {
+			continue
+		}
+		unmounted := slices.ContainsFunc(n.c.Mounts.Records(), func(r nodemount.Record) bool {
+			return v.of(r.ID) && r.Phase == nodemount.PhaseUnmounted
+		})
+		if len(n.staged(v)) != 0 || n.look[v] && !unmounted {
+			n.c.Log.Warn("CSI: a volume that may still be staged has no host API, so it cannot be ended: put its entry back and start the driver again", "view", v.handle())
 		}
 	}
 }

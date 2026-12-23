@@ -195,7 +195,10 @@ twice, more than 16 APIs, and APIs at two addresses.
   only the log says whose directory to renew.
 - **State.** The directory stays the same, also from one API to several. End a volume's stage before
   you take it out of the list: afterwards the driver keeps its mount and refuses its unpublish and
-  unstage, and warns of it at the start. Put the entry back and start the driver again: both then finish.
+  unstage. Put the entry back and start the driver again: both then finish. The start warns of a
+  volume without an entry that is mounted, or was asked for and never mounted. It does **not** warn of
+  one that is unmounted but whose unstage failed, which only the host can tell from an ended one, nor
+  with a single `--host-api`, which names no volume.
 
 ## The guest's filter rules
 

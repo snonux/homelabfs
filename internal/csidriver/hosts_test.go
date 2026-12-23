@@ -198,6 +198,9 @@ func TestHostsSlowAPI(t *testing.T) {
 				a, _ := twoAPIs(r)
 				r.leftover(a, viewA)
 				a.unstage = x.unstage
+				if x.unstage < lookTimeout { // a slow call of its own starts no pause
+					r.want(r.unstage(viewA), codes.Unavailable, "claim-store-unavailable")
+				}
 				for i, want := range []time.Duration{x.first, 0, 0, 0, 0, 0} {
 					if x.own {
 						if _, err := r.node.status(t.Context(), viewA); err != nil {
@@ -255,6 +258,24 @@ func TestHostsLookedAtSideBySide(t *testing.T) {
 			t.Fatalf("two looks of 4 s took %s", d)
 		}
 	})
+}
+
+// The same for a stage whose answer was lost: nothing was ever mounted, but the host
+// holds the stage and the claim.
+func TestHostsWithoutANeverMountedVolume(t *testing.T) {
+	r := newRig(t)
+	a, b := twoAPIs(r)
+	r.leftover(a, viewA)
+	hosts, err := NewHosts(map[csirecord.ID]Host{volB: b})
+	r.ok(err)
+	var log bytes.Buffer
+	c := r.node.c
+	c.Host, c.Log = hosts, slog.New(slog.NewTextHandler(&log, nil))
+	_, err = NewNode(c)
+	r.ok(err)
+	if a.Current(volA) == nil || !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), volA.String()) {
+		t.Fatalf("log %q", log.String())
+	}
 }
 
 // A driver that starts without the API of a volume that is still mounted says so.
