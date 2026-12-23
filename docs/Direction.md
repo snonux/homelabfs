@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: Paul's current
 > direction for all agents. When: before choosing or ordering work.
-> Sections: Current direction, Why, Direction (numbered items), How agents
+> Sections: Until the end of 2026-12-24, Current direction, Why, Direction (numbered items), How agents
 > apply this, Model choice for stuck work, Long term.
 
 Paul changed the guest path on 2026-12-17: from virtio-9p with a custom Linux
@@ -10,6 +10,23 @@ kernel to a local NFS mount with the stock Rocky kernel. The plan is
 [NFS guest path](NFS-guest-path.md). This file applies to every agent until Paul
 changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
 2026-12-14 is kept below as history.
+
+## Until the end of 2026-12-24: finish the fence exercise and the NFS gate
+
+Paul's decision of 2026-12-23, relayed by the observer session. Until then it
+goes before the order of work below; it lifts no safety rule and no review.
+
+1. `7b5` (fence exercise) and then `b55` (NFS guest gate) come first, for
+   reviewers and for the laptop.
+2. Start no new feature. What passed its review, or is close to it, is merged.
+   The rest is parked: branch pushed, handoff on the task.
+3. A finding becomes a task only if it blocks `7b5` or `b55`, or can lose data
+   or make a volume unusable on a single server. Every other one is a line on
+   the open task of its area: `rc5` storage and trim, `hb5` replication, `zb5`
+   CSI, `vc5` lab tools, `d55` frozen 9p code.
+4. Work across several servers pauses, except `9d5` (client I/O): `hb5`, `qb5`,
+   `hc5`, `sc5`, `1d5`, `2d5`, `ad5`, the rest of `9b5` and the tools of `205`.
+   Reviewed branches there may still be merged.
 
 ## Current direction
 
