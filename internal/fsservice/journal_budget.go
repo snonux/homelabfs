@@ -205,11 +205,14 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 		if !orphaned(p.before[id], o) {
 			continue
 		}
-		reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: o.Attr.Revision, ExpectedLedgerRevision: o.LedgerRevision, Retention: s.selection.Through, PinsReleased: s.releases[id]}
+		// A copy: syncWindow compacts s.releases in place after a trim, before
+		// these are charged. The size then counts citations the trim dropped.
+		releases := append([]record.FrameRef(nil), s.releases[id]...)
 		if s.lifetimes[id] != nil {
 			// It will also cite the release of the pin held now.
-			reclaim.PinsReleased = append(append([]record.FrameRef(nil), s.releases[id]...), s.selection.Through)
+			releases = append(releases, s.selection.Through)
 		}
+		reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: o.Attr.Revision, ExpectedLedgerRevision: o.LedgerRevision, Retention: s.selection.Through, PinsReleased: releases}
 		later = append(later, reclaim)
 		n, err := s.encodedSize(op, reclaim)
 		if err != nil {
