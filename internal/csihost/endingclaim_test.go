@@ -167,6 +167,45 @@ func TestEndingStageWithoutHolder(t *testing.T) {
 	}
 }
 
+// TestReleasedClaimIsNoLoss: the claim was released, only the record does not say so yet, and
+// another worker has staged since. A ClaimStatus takes that for no loss, and the end finishes.
+func TestReleasedClaimIsNoLoss(t *testing.T) {
+	h, s := ending(t, false, true)
+	again := newClaims(t)
+	other := newOtherWorker(t, again, h)
+	other.unstage(other.stage())
+	if next := other.stage(); next < s {
+		t.Fatal(next)
+	}
+	h.claims.ClaimStore = again
+	_, _ = h.Claim(t.Context(), volA)
+	if h.marked() {
+		t.Fatal("an ordinary release got the mark")
+	}
+	if err := h.unstage(boot1, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.current(); ok {
+		t.Fatal("not ended")
+	}
+	other.stillStaged()
+}
+
+// TestOlderClaimKeepsTheAuthority: the driver can repeat its Unstage at once when the claim is
+// right again, without another pass of the host.
+func TestOlderClaimKeepsTheAuthority(t *testing.T) {
+	h, s := ending(t, false, true)
+	h.claims.ClaimStore = newClaims(t)
+	wantErr(t, "older", h.unstage(boot1, s), csirecord.ErrClaimFree)
+	if err := h.status().Authority.Check(); err != nil {
+		t.Fatal("the driver has no authority to go on with:", err)
+	}
+	h.claims.ClaimStore = h.memory
+	if err := h.unstage(boot1, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCrashWhileMarkingAnEnd: the mark is lost only if it was never durable, and within the
 // lifetime that saw the other worker not even then.
 func TestCrashWhileMarkingAnEnd(t *testing.T) {
