@@ -28,7 +28,8 @@ The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
   another user or workstation: use one. A refused step writes neither into the
   lock file nor into a log.
 - **No new window while a run owes a finish.** A run owes one if its `state` has
-  a `window` line and no `finish passed` after it, or cannot be read. `facts`,
+  a `window` line and no `finish passed` after it, or cannot be read, unless it
+  was closed by hand (end of 5.1). `facts`,
   `finish` and every refusal name each other run that does, as `OWES FINISH`.
 - Rocky and a guest never run together. Rocky is stopped with `vm stop` only,
   and never forced. If it is not down after `vms.sh`'s 120 s, the exercise is
@@ -324,6 +325,7 @@ tools/lab/fence-window.sh owed
 | `OWES FINISH RUN (...): cd ...` | **Rocky may be down.** Copy everything from `cd` on and run it as it is |
 | `none of the N runs ... owes a finish` | nothing: this exercise did not leave Rocky down. If it is down, ask who stopped it |
 | `NO RUN` | wrong checkout: go to the right one |
+| `CLOSED BY HAND RUN ...` | nothing: who ended that run's debt, and why |
 
 The copied command may take an hour; let it run (5.3). It is done when it ends
 with `RESULT PASS finish` and `owed` says `none of the N runs`. Several `OWES`
@@ -343,9 +345,32 @@ ends in any other way, find the line in its output:
 | `f3 gives no answer` | f3 or the network is away | the same command when f3 is back |
 | `Rocky is down, but this run did not stop it` | another run or person did | another `OWES` line first; else ask |
 | `Rocky is not healthy` | the `FAIL` lines above it say what; it may still be shutting down or booting | look at its console: `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on `localhost:5900`. Then the same command |
+| `FAIL Rocky: another kernel`, each time | Rocky is up, but was updated since `facts`: `finish` can never pass | by day: close it by hand, below |
 | `replication is not done` | Rocky is up | the same command after the next cycle (10 min); never touch the sink |
 | `key is STILL ENABLED` | the line in `authorized_keys` stayed | the same command again |
 | `does not take the line` | Rocky is up; the evidence disk is full or `state` is no file | clear that, then the same command |
+
+**Close by hand**, only if `finish --apply` ran and each `FAIL` it still prints
+has a known, wanted cause, such as a new kernel. In the checkout, look:
+
+```bash
+ssh f3 'doas -n vm list'
+ssh f3 'doas -n zrepl status --mode dump'
+ssh -o UserKnownHostsFile=docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan 'uname -r; systemctl is-system-running; systemctl --failed; systemctl is-active k3s k3s-agent sshd NetworkManager wg-quick@wg0; findmnt -t nfs,nfs4'
+```
+
+Wanted: `rocky` runs, the three guests are Stopped; no replication error; the
+kernel you expect; `running` or `degraded`; failed units and the five states as
+in the run's `facts/rocky.txt`; no NFS mount. Then,
+with the run of the `OWES` line as `RUN` (first without `--apply`):
+
+```bash
+tools/lab/fence-window.sh finish --run "$RUN" --close-by-hand 'REASON' --apply
+```
+
+It starts and stops nothing. It is refused while Rocky does not run or a guest
+is not proven down. It ends with `RESULT PASS close-by-hand`, and `state` and
+`owed` keep who and why. Then 4.2 with `--reviewed`: the key may still be there.
 
 ### 5.2 After every failure: Rocky's state, and who tells the operator
 
@@ -356,7 +381,7 @@ Messages of the other steps:
 | `no new window while another run owes a finish` | an earlier run may have left Rocky down | 5.1 |
 | `CANCELLED: Rocky was not asked to stop` | a check failed before the stop, or the last look at the processes got older than 60 s, or the disk did not take the record; Rocky kept running | read the `FAIL` and `BAD` lines; if `finish` has passed, `uninstall --reviewed --apply`; a new run number |
 | `CANCELLED: Rocky was asked to stop once` | it did not stop in 120 s, or the answer was lost | nothing; `finish` ran. It waits up to 10 min for the late stop and starts Rocky again, or checks it if it runs on 4 min after the request |
-| `finish has not passed` (from `uninstall`) | Rocky may be down | `finish --apply` first; `uninstall --reviewed --apply` only when Rocky was checked by hand. That alone does not end the debt: a new window still needs this run's `finish passed` |
+| `finish has not passed` (from `uninstall`) | Rocky may be down | `finish --apply` first; `uninstall --reviewed --apply` only when Rocky was checked by hand. That alone does not end the debt: a new window still needs this run's `finish passed` or a close by hand (end of 5.1) |
 | `RESULT DRY RUN` where something had to be done | `--apply` was forgotten | the same command with `--apply` |
 
 An unexpected `UNKNOWN`, or any `STOPPED` in case 3 or 4, is a result to
