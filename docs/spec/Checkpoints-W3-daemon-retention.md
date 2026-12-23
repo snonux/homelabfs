@@ -81,7 +81,8 @@ Then the stream directory and the spool are both synced
   a rename whose outcome is unknown, poisons the source for the release frame,
   or is settled by the reopen for the anchor. An existing file that differs is
   `ErrCorrupt` and never replaced.
-- A crash leaves at most one spool file per publication; nothing reads it.
+- A crash leaves at most one spool file per publication; nothing reads it, and
+  the loop removes a trim's ([W3 cleanup](Checkpoints-W3-cleanup.md)).
 - `InspectOriginSource` stays read-only and syncs nothing. What it reports is
   not yet durable evidence, for in-place appends as before.
 - The creator's own appends still write in place, so a crash there can leave a
@@ -199,14 +200,13 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
    the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
-6. Retiring old reclaim intents, superseded stages and spool files.
+6. Retiring superseded stages and the spool files of resync installs. Old
+   reclaim intents and a trim's own spool files are done:
+   [W3 cleanup](Checkpoints-W3-cleanup.md).
 7. Anchor compaction: after 4096 releases a stream is never trimmed again.
-   `InstallResync` does not check that bound, nor the instance bound for its
-   short seal, before it writes.
-8. Room for the release frame. A stream with every instance in use and the last
-   one full cannot take it, so it is never trimmed (`ErrLimit` every pass).
-9. A `Receiver` on the same own stream keeps an `OriginCursor`
-   (`receiver/own.go`) that a trim can leave below the new base; its `Flush`
-   would then fail (from reading, not run).
+   `InstallResync` now checks its bounds before it writes (W3 cleanup).
+8. Room for receiver checkpoints when several own streams are full at once.
+   Room for the release frame is done (W3 cleanup).
+9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
 10. No category names this node's latest receiver checkpoints and
     `ReplicaPolicy` frames; whether they may go with a released prefix is open.

@@ -14,9 +14,9 @@ delegation; the owner may override. **SN13 (task k15) implemented** the pure
 collectors, the exposition encoder and parser, the bridge merge and the alert
 rule file (`internal/metrics`, `docs/ops/alerts/homelabfs.rules.yml`; see
 [SN13 implementation notes](#sn13-implementation-notes)); the request counters
-belong to SN15; the admin `metrics` operation, the `homelabfs metrics` CLI and
-wiring into the daemon wait for zq3/W-tasks. Nothing here is served, and no lab
-run is implied.
+belong to SN15. **W5 (task p15)** wired the admin `metrics` operation, the
+`homelabfs metrics` bridge and the health probe, off by default and with only
+part of the families: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Principles
 
@@ -141,7 +141,7 @@ Options considered for this fix:
 | One file per volume, `homelabfs-<volume_id>.prom` | Valid per file, but every file repeats HELP/TYPE for shared families; whether node_exporter merges equal families across files depends on its version, so correctness would rest on an external behaviour HomelabFS does not pin. |
 | Process-wide families fetched once from one socket, unlabelled | Needs a designated socket and still breaks when one daemon serves several volumes and another socket answers first; per-volume labelling is simpler and has no special case. |
 
-Until W-tasks wire the operation, admin1.0 denies and audits `metrics` like any
+Without the daemon's `metrics` key, admin1.0 denies and audits `metrics` like any
 unrecognized operation (`Administration.md:3-7`).
 
 Rejected alternatives (owner may choose instead):
@@ -173,7 +173,7 @@ All families use the prefix `homelabfs_`, base units (`_bytes`, `_seconds`,
 | `cause` | `checkpoint_blocked`, `offline`, `released` | 3 |
 | `category` | retention category name (`retention.Category.String()`, `internal/retention/types.go:19-35`) | 15 |
 | `level` | `admit`, `throttle`, `pause` | 3 |
-| `condition` | `alive`, `recovery_ready`, `serving_ready` | 3 |
+| `condition` | `alive`, `recovery_ready`, `serving_ready`, `serving_admitted` | 4 |
 | `admin_state` | `RECOVERING`, `SERVING`, `BLOCKED` | 3 |
 | `phase` | restart phase name (`recovery.Phase.String()`) | 7 |
 | `hold` | `running`, `waiting`, `needs_operator`, `quarantined` | 4 |
@@ -213,6 +213,8 @@ family is absent, not zero.
 | `homelabfs_scrape_success` | gauge 0/1 | `node`, `volume` | Bridge-owned: 1 when the volume's `metrics` call succeeded within the deadline and the reply passed the merge checks. |
 | `homelabfs_bridge_last_run_timestamp_seconds` | gauge | `node` | Bridge-owned: Unix time the file was written; one per node file. |
 | `homelabfs_snapshot_age_seconds` | gauge | `volume` | Age of the published snapshot the exposition was built from. |
+| `homelabfs_operation_age_seconds` | gauge | `volume` | Time the volume's worker has been in its present operation, 0 when idle (`fsservice.Service.OperationAge`, read at the scrape); absent without a volume worker (p15). |
+| `homelabfs_frontend_serving` | gauge 0/1 | `volume` | `nfs-serve` only: 1 while the listener is open and the authority admits volume calls; 0 before, during a hold, with a closed domain and while closing (p15). With `nfs_csi` also 0 without a current claim, so while unstaged. |
 | `homelabfs_metrics_dropped_series_total` | counter | `volume`, `reason` (`origin_cap`, `series_budget`, `reply_bound`) | Series not emitted from that volume's reply because of a bound. |
 
 ## Liveness and readiness
@@ -226,8 +228,8 @@ exactly one closure, so per-volume values are its closure's row
 | Family | Type | Labels | Source |
 | --- | --- | --- | --- |
 | `homelabfs_up` | gauge (1) | `volume` | Liveness of the daemon serving the volume: emitted whenever that socket's exposition is produced. Waiting is never a liveness failure (`Readiness.Alive` is always true); a liveness probe keys only on a successful scrape. |
-| `homelabfs_readiness` | gauge 0/1 | `volume`, `condition` | `condition="alive"` ← `Readiness.Alive`; `"recovery_ready"` ← `Readiness.RecoveryReady`; `"serving_ready"` ← `Readiness.ServingReady`. |
-| `homelabfs_admin_state` | gauge 0/1 | `volume`, `admin_state` | One-hot of `Readiness.Admin`. |
+| `homelabfs_readiness` | gauge 0/1 | `volume`, `condition` | `condition="alive"` ← `Readiness.Alive`; `"recovery_ready"` ← `Readiness.RecoveryReady`; `"serving_ready"` ← `Readiness.ServingReady`; `"serving_admitted"` ← `Replication.Ready`, which also needs the READY session serving depends on (p15). |
+| `homelabfs_admin_state` | gauge 0/1 | `volume`, `admin_state` | One-hot of `Readiness.Admin`; without a closure status, of the volume's own `VolumeStatus.State` (p15). |
 | `homelabfs_restart_phase` | gauge 0/1 | `volume`, `phase` | One-hot of `Status.Phase`. |
 | `homelabfs_restart_hold` | gauge 0/1 | `volume`, `hold` | One-hot of `Status.Hold`. |
 | `homelabfs_restart_phase_seconds` | gauge | `volume` | Time since the current phase or hold was entered (controller monotonic time). `recovery.Status` carries no entry time today; W1 must add it to the published snapshot (SN13 takes it as an optional input), and the family is absent until then. |
@@ -238,7 +240,8 @@ and is not a label; the alert links to `homelabfs status`, which shows it.
 
 Kubernetes or supervisor probes, if any are added later, use: liveness ←
 `homelabfs_up` (scrape success), never a readiness value; readiness ←
-`serving_ready`. Killing a process because `recovery_ready` or `serving_ready`
+`serving_ready` and `serving_admitted` (`homelabfs health` adds the ages and
+the front end: [daemon wiring](Observability-daemon-wiring.md)). Killing a process because `recovery_ready` or `serving_ready`
 is 0 destroys useful RAM and is forbidden (`docs/Recovery.md:34-42`).
 
 ## The five frontiers and origin durable sources
@@ -398,6 +401,7 @@ settle points the sections above left open; `internal/metrics` implements them.
 - **Drop order.** The section order is health, readiness, frontiers,
   retention, placement. Health families (`homelabfs_build_info`,
   `homelabfs_up`, `homelabfs_snapshot_age_seconds`,
+  `homelabfs_operation_age_seconds`, `homelabfs_frontend_serving`,
   `homelabfs_metrics_dropped_series_total`) are never dropped; the others are
   dropped whole, last catalog family first. `reply_bound` drops follow the
   same order; if the health families alone exceed the bound the scrape fails.

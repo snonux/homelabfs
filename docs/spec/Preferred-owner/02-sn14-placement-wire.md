@@ -346,7 +346,7 @@ Open for the owner or later tasks:
   SN17 must add both to [Coordination](../Coordination.md) (this task does not
   touch it) or justify reusing the RC02 reserve unchanged.
 - Control kinds 20–22 reuse SN14's record numbers in the separate `HFSNCTL`
-  space, which X01 did not reserve; X01's owner may want a control-kind
+  space, which X01 did not reserve (q15 added 23, `PlacementAck`); X01's owner may want a control-kind
   registry.
 - The 5 s tolerance and the credits are initial defaults, not measured.
 
