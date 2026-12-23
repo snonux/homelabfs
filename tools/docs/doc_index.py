@@ -106,6 +106,7 @@ LIVE = [
         ("docs/spec/Logical-views.md", "Bounded committed owner RAM views."),
         ("docs/spec/View-barriers.md", "Stopped domains, reserved drains and view installation."),
         ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
+        ("docs/spec/Checkpoints-W3-cleanup.md", "W3 bounds and cleanup: room for release frames, retired intents and spool files."),
         ("docs/spec/Checkpoints-W3-daemon-retention.md", "W3 daemon retention GC of the own origin stream (off by default)."),
         ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
         ("docs/spec/Power-lifecycle.md", "Isolated cluster shutdown, maintenance and cold start."),

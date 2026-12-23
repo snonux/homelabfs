@@ -3,6 +3,7 @@ package origin
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -58,7 +59,13 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	}
 	op.grantFrame, op.grantRef, op.grant = append([]byte(nil), frame...), ref, g
 	o.grants[ref] = op
-	return o.stage(ctx, op)
+	err = o.stage(ctx, op)
+	if errors.Is(err, ErrFull) && op.fragment.Sequence == 0 {
+		// Not staged: the redelivered grant must be taken as the first.
+		delete(o.grants, ref)
+		op.grantFrame, op.grantRef, op.grant = nil, record.NormalRef{}, record.NormalGrant{}
+	}
+	return err
 }
 
 // checkGrant is O's independent check: installed authority, its own stream

@@ -228,6 +228,22 @@ func (f *fencedSource) Append(ctx context.Context, frame []byte) (record.NormalR
 	return f.source.Append(ctx, frame)
 }
 
+// Admits forwards sequencer.Admitter.
+func (f *fencedSource) Admits(frame []byte) error {
+	if a, ok := f.source.(sequencer.Admitter); ok {
+		return a.Admits(frame)
+	}
+	return nil
+}
+
+// ExpectGrants forwards origin.GrantRoom.
+func (f *fencedSource) ExpectGrants(n int) error {
+	if g, ok := f.source.(origin.GrantRoom); ok {
+		return g.ExpectGrants(n)
+	}
+	return nil
+}
+
 // release fences A's journal after any running Machine or origin placement
 // (it waits for the stream lock) and closes the committed view, which
 // returns its budget reservation. It reports whether the view closed: a view

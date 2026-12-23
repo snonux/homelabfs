@@ -9,7 +9,9 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -51,6 +53,8 @@ type outstanding struct {
 	stage     logicalview.Stage
 	digest    record.Hash
 	staged    bool
+	plan      fsservice.Planned
+	waited    bool // the ledger had no room for the grant; encode it again
 	grantRaw  []byte
 	grant     record.NormalRef
 	choice    Choice
@@ -149,7 +153,9 @@ func (m *Machine) Cancel(origin record.OriginStream, operation fsapi.UUID) recor
 // Step dispatches the next queued request when no slot is outstanding. It
 // plans on the committed visible cut, stages the candidate, installs the
 // exact grant in A's ledger and then sends it. With a slot outstanding it
-// reports Waiting and changes nothing, however long the slot has waited.
+// reports Waiting and changes nothing, however long the slot has waited. A
+// ledger without room for a whole new slot (Admitter) also gives Waiting,
+// without a Grant: the request keeps its turn and a later Step tries again.
 func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if err := ctx.Err(); err != nil {
 		return Event{}, err
@@ -206,6 +212,7 @@ func (m *Machine) plan(ctx context.Context) error {
 	}
 	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: p.Cut,
 		Origin: r.Wire.Origin, OriginLaunch: r.Launch, Recipient: m.recipient(r.Launch.Node), Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
+	s.plan = p
 	s.grantRaw, s.grant, err = m.grantFrame(s.stage, r, p)
 	return err
 }
@@ -249,6 +256,21 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 			return m.deny(ctx, err)
 		}
 	}
+	if s.waited {
+		// Other frames may have taken the position since; the plan stands, as
+		// nothing is selected while this slot is outstanding.
+		var err error
+		if s.grantRaw, s.grant, err = m.grantFrame(s.stage, s.request, s.plan); err != nil {
+			return Event{}, err
+		}
+		s.waited = false
+	}
+	if !s.staged && noRoom(m.config.Ledger, s.grantRaw) {
+		// New work waits first when the stream is full: no grant exists and
+		// nothing is staged. The request keeps the head of the queue.
+		s.waited = true
+		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot}, nil
+	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
 		if err != nil {
@@ -257,6 +279,7 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.digest, s.staged = digest, true
 	}
 	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
+		s.waited = errors.Is(err, segment.ErrNoRoom)
 		return Event{}, err
 	}
 	s.phase = granted
@@ -275,11 +298,20 @@ func (m *Machine) install(ctx context.Context, ref record.NormalRef, raw []byte)
 	if err := m.config.Frames.Retain(ref, raw); err != nil {
 		return fmt.Errorf("%s: retain own frame: %w", errPrefix, err)
 	}
-	if err := m.config.Ledger.Install(ctx, ref, raw); err != nil {
+	if err := m.config.Ledger.Install(ctx, ref, raw); errors.Is(err, segment.ErrNoRoom) {
+		m.config.Frames.Forget(ref) // the position stays free for another frame
+		return fmt.Errorf("%s: %w", errPrefix, err)
+	} else if err != nil {
 		m.poisoned = true
 		return fmt.Errorf("%w: %v", ErrPoisoned, err)
 	}
 	return nil
+}
+
+// noRoom reports whether the ledger says that it would refuse frame unwritten.
+func noRoom(l Ledger, frame []byte) bool {
+	a, ok := l.(Admitter)
+	return ok && errors.Is(a.Admits(frame), segment.ErrNoRoom)
 }
 
 func (m *Machine) find(operation fsapi.UUID) *admission.Lease {
