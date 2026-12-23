@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"context"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -205,10 +206,13 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 		if !orphaned(p.before[id], o) {
 			continue
 		}
-		reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: o.Attr.Revision, ExpectedLedgerRevision: o.LedgerRevision, Retention: s.selection.Through, PinsReleased: s.releases[id]}
+		reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: o.Attr.Revision, ExpectedLedgerRevision: o.LedgerRevision, Retention: s.selection.Through,
+			// A copy: admitJournal encodes the frame again after syncWindow,
+			// which compacts s.releases in place when a trim moved the floor.
+			PinsReleased: slices.Clone(s.releases[id])}
 		if s.lifetimes[id] != nil {
 			// It will also cite the release of the pin held now.
-			reclaim.PinsReleased = append(append([]record.FrameRef(nil), s.releases[id]...), s.selection.Through)
+			reclaim.PinsReleased = append(reclaim.PinsReleased, s.selection.Through)
 		}
 		later = append(later, reclaim)
 		n, err := s.encodedSize(op, reclaim)
