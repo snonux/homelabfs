@@ -26,7 +26,8 @@ import (
 //   - freeing client commands that remove nothing (setattr, truncate to the
 //     same size) stop at 15/16 and at Segments - 2;
 //   - pins (the first lookup or open of an object) stop at 31/32 and at
-//     Segments - 1, so a full volume can still be read;
+//     Segments - 1; a read-only open then goes without one, so a full volume
+//     can still be read (task xc5, referenced);
 //   - removing client commands (unlink, rmdir, truncate to smaller) may use
 //     the limit: reads never take the last share from them;
 //   - releases and reclaims may use the limit; they were charged before.
@@ -213,7 +214,7 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 		// A copy: syncWindow compacts s.releases in place after a trim, before
 		// these are charged. The size then counts citations the trim dropped.
 		releases := append([]record.FrameRef(nil), s.releases[id]...)
-		if s.lifetimes[id] != nil {
+		if life := s.lifetimes[id]; life != nil && !life.unpinned {
 			// It will also cite the release of the pin held now.
 			releases = append(releases, s.selection.Through)
 		}

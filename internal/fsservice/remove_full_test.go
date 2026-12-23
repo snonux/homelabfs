@@ -58,6 +58,7 @@ type removeRig struct {
 	c     removeCase
 	names []string
 	held  []fsapi.ObjectID
+	other map[string]string // files that hold something else (fullRig)
 }
 
 func (r *removeRig) root() fsapi.ObjectID { return r.fixture.c.Storage.Root }
