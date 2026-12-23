@@ -158,7 +158,8 @@ of the volume passes one `ViewSet`. I found no missing way out in the table. The
   stage at all, and the proof holds until its end.
 - **D2. "STALE no longer waits for the subtree to be quiet" is wrong for a large directory** (tried). A
   directory of several pages that changes between two pages starts the search again. With only CREATE
-  running, each of three calls gave JUKEBOX after 8 READDIRs, never STALE. The proposal locks out RENAME
+  running, each of three calls gave JUKEBOX after 8 READDIRs, never STALE. (Set up sharply: pages of two
+  names, and one CREATE before each page; real pages are larger.) The proposal locks out RENAME
   and LINK only. **Fix:** go on after the last name instead of starting again, or lock CREATE out for one directory.
 - **D3. What is remembered needs a limit.** A guest from an earlier whole-volume stage has as many
   outside handles as objects. Over the limit each costs a search again. "One search at a time"
