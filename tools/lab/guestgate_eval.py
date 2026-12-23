@@ -46,16 +46,31 @@ MMAP_ROUNDS = 8
 POD_ROUNDS = 20
 SQLITE_TX = 50
 NAMES_FILES = 1500
-OBJECTS_MIN = 3000  # of the volume's 4,096 objects
-PAYLOAD_MIN = 56    # MiB of the 64 MiB budget
+MIB = 1 << 20
 
-# G4 journal: 64 MiB of journal (4 x its logical bytes) refuse a write at 7/8, 56
-# MiB. 64 KiB writes leave a part of each 1 MiB segment empty: 52 whole rounds
-# were measured off the lab. Outside this range another limit was met first.
-JOURNAL_ROUNDS = (48, 56)
-# The volume's other history limit, 16,384 operations, refuses at 7/8, 14,336. At
-# most half of that may have been used.
-JOURNAL_CALLS_MAX = 7168
+# G4: where a full volume must stop. The limits are those of internal/nfsbudget and
+# internal/fsservice/journal_budget.go: what grows the volume may use 7/8 of each.
+OPERATIONS = 16384  # StorageOperations; never freed with Trim off, as nfs-serve runs
+SEGMENT = MIB       # SegmentBytes; the journal has 4 x the logical bytes
+IO = 64 * 1024      # IOBytes, the largest write
+# One empty file, as Linux makes it with O_EXCL: each of these is one operation.
+FILE_OPERATIONS = ('create', 'setattr of the verifier', 'setattr of the client', 'pin', 'release')
+
+
+def fill_windows():
+    """{case: (fewest, most)} acknowledged before ENOSPC."""
+    files = OPERATIONS * 7 // 8 // len(FILE_OPERATIONS)
+    spare = files // 100  # for operations that are not a file's: the mount, a lookup
+    segments = 4 * JOURNAL_LOGICAL // SEGMENT
+    segments -= max(3, segments // 8)
+    # A segment's own frames leave no room for its last write of 64 KiB.
+    rounds = segments * (SEGMENT // IO - 1) * IO // MIB
+    return {'objects': (files - spare, files + spare),            # 2,867 +- 28
+            'payload': (LOGICAL // MIB - 1, LOGICAL // MIB),      # 64: a hard limit; one less for other files
+            'journal': (rounds - 1, rounds + 1)}                  # 52 +- 1
+
+
+FILL_WINDOWS = fill_windows()
 
 # gate -> [(case, passing attempts needed, inconclusive attempts repeated)]
 TABLE = {
@@ -435,6 +450,10 @@ def check_killed(a, name='kill.txt'):
     return check_ready(a, name)
 
 
+def volume_bytes(a):
+    return JOURNAL_LOGICAL if (a.gate, a.case) == ('G4', 'journal') else LOGICAL
+
+
 def check_ready(a, name):
     """The ready line of the one new lifetime: complete, serving (no
     refuse-all) and with the same volume size as before. True if it is there."""
@@ -447,7 +466,7 @@ def check_ready(a, name):
         raise Gap('%s shows %d ready lifetimes, not one' % (name, len(lines)))
     r = parse_json(lines[0], name + ' ready line')
     a.need(r.get('refuse_all') is False and r.get('fail_for_good') is True, '%s: the new lifetime does not serve the volume' % name)
-    want = JOURNAL_LOGICAL if (a.gate, a.case) == ('G4', 'journal') else LOGICAL
+    want = volume_bytes(a)
     a.need(r.get('logical_bytes') == want, '%s: the new lifetime has other settings (%s bytes)' % (name, r.get('logical_bytes')))
     return True
 
@@ -539,16 +558,25 @@ def check_listing(a, name, kind):
     return r, steps
 
 
-def journal_exhausted(a, made):
-    """ENOSPC does not say which budget it was. The one file of 1 MiB is far below
-    the logical bytes and the objects of the volume; so it was the journal if
-    its bytes were sent, and few operations were used."""
-    a.need(JOURNAL_ROUNDS[0] <= made <= JOURNAL_ROUNDS[1], 'ENOSPC after %d MiB, not the journal\'s %d to %d: another limit or another journal' % ((made,) + JOURNAL_ROUNDS))
+def fill_stopped(a, made, full):
+    """The volume stopped where its limits say. The window holds only for the
+    calls and the settings it is computed from; else it shows nothing."""
     calls, _, sent = op_calls(a, 'fill')
-    a.need(sent >= made << 20, 'only %d bytes of %d MiB were sent to the server' % (sent, made))
-    used = sum(calls.get(k, 0) for k in ('SETATTR', 'WRITE', 'CREATE', 'REMOVE', 'RENAME'))
-    a.facts['fill_calls'] = used
-    a.need(used <= JOURNAL_CALLS_MAX, '%d changing calls: the volume\'s operations may have run out, not the journal\'s bytes' % used)
+    a.facts['fill_calls'] = {k: calls.get(k, 0) for k in ('CREATE', 'SETATTR', 'WRITE', 'REMOVE')}
+    if a.case == 'objects':
+        # The refused call is the CREATE or the SETATTR of one file more.
+        usual = calls.get('CREATE') == made + full and calls.get('SETATTR') in (made, made + full)
+        a.need(usual, '%s CREATE and %s SETATTR for %d files: a file did not take the %d operations of the window' % (
+            calls.get('CREATE'), calls.get('SETATTR'), made, len(FILE_OPERATIONS)))
+    else:
+        few, all_sent = calls['WRITE'] <= (made + 2) * MIB // IO, sent >= made * MIB
+        usual = few and all_sent
+        a.need(few, '%d WRITE calls for %d MiB: not of 64 KiB, so the volume\'s operations or other segments may have set the end' % (calls['WRITE'], made))
+        a.need(all_sent, 'only %d bytes of %d MiB were sent to the server' % (sent, made))
+    # check_ready names other settings.
+    if usual and re.findall(r'"logical_bytes": ?(\d+)', a.text('restart.txt')) == [str(volume_bytes(a))]:
+        low, high = FILL_WINDOWS[a.case]
+        a.rule(made <= high and (made >= low or not full), '%s: %d fit, not %d to %d: the volume stopped too early or too late' % (a.case, made, low, high))
 
 
 def g4(a):
@@ -564,22 +592,24 @@ def g4(a):
         a.need(fresh[0]['expected'] == steps[-1]['expected'], 'the fresh mount was compared with another set')
         return
     r = a.result('fill', 'fill')
-    low, high = {'objects': (OBJECTS_MIN, 4096), 'payload': (PAYLOAD_MIN, 64), 'journal': (1, 10**4)}[a.case]
     if r.get('kind') != a.case:
         raise Gap('fill was of kind %r' % r.get('kind'))
-    a.need(r.get('error') == 'ENOSPC', 'the %s budget was not exhausted (%s): nothing was tested' % (a.case, r.get('error')))
-    made = number(r, 'made', low, high, 'fill', whole=True)
+    full = r.get('error') == 'ENOSPC'
+    a.need(full, 'the %s budget was not exhausted (%s): nothing was tested' % (a.case, r.get('error')))
+    made = number(r, 'made', 0, 10**4, 'fill', whole=True)
     a.facts['made'] = made
-    if a.case == 'journal':
-        a.part(journal_exhausted, a, made)
+    a.part(fill_stopped, a, made, full)
+    if full:  # task 2c5: a full volume can be emptied, also before it was started again
+        a.part(lambda: a.ran('fill', flag(r, 'remove_ok', 'fill'), 'the full volume refused a remove before the restart'))
     # The rule of finding NFS11-F1: an exhausted volume opens again, with the same settings.
-    a.part(restarted, a)
-    if a.fails:
+    if a.part(restarted, a) is False:
         return
-    a.part(lambda: from_server(a, 'check', {'payload': made << 20, 'journal': 1 << 20}.get(a.case, 0), listing=a.case == 'objects'))
+    kept = made if a.case == 'journal' else max(made - 1, 0)  # one was removed from the full volume
+    a.part(lambda: from_server(a, 'check', {'payload': kept << 20, 'journal': 1 << 20}.get(a.case, 0), listing=a.case == 'objects'))
     c = workload(a, 'check', 'fill-check')
     found = number(c, 'found', 0, 10**5, 'check', whole=True)
-    a.rule(found == made, '%d of %d acknowledged %s are there after the restart' % (found, made, a.case))
+    a.rule(found == kept, '%d of %d acknowledged %s are there after the restart' % (found, kept, a.case))
+    a.rule(flag(c, 'gone_ok', 'check') or not full, 'the file removed from the full volume is back after the restart')
     a.rule(flag(c, 'data_ok', 'check'), 'acknowledged data differs after the restart')
     a.ran('check', flag(c, 'remove_ok', 'check'), 'the exhausted volume does not allow a remove')
 

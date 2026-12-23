@@ -92,6 +92,14 @@ def owners(**changed):
     return {k: {'uid': u, 'gid': g, 'mode': m} for k, (u, g, m) in table.items()}
 
 
+def filled(case, made):
+    """The client's calls of a `fill` that was refused after `made`."""
+    if case == 'objects':
+        return mountstats(CREATE=made + 1, SETATTR=made, REMOVE=1)
+    files = made + 1 if case == 'payload' else 2
+    return mountstats(WRITE=(made + 1) * 16, CREATE=files, SETATTR=files, COMMIT=made + 1, REMOVE=1, sent=(made + 1) << 20)
+
+
 def files_of(gate, case, n=1):
     """{name: text} of the evidence that only attempt n of this case has."""
     if gate == 'G1':
@@ -105,11 +113,13 @@ def files_of(gate, case, n=1):
         return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)]),
                 'fresh.mountstats': mountstats(READDIRPLUS=5)}
     if gate == 'G4':
-        made = {'objects': 4090, 'payload': 62, 'journal': 52}[case]
-        stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(992, 62 << 20), 'journal': mountstats(16, 1 << 20)}[case]
-        journal = {'fill.mountstats': mountstats(WRITE=848, CREATE=1, SETATTR=1, COMMIT=53, sent=53 << 20), 'restart.txt': SMALL} if case == 'journal' else {}
-        return {'check.mountstats': stats, 'fill.out': log('fill', made, kind=case, made=made, error='ENOSPC'), 'restart.txt': RESTARTED, **journal,
-                'check.out': log('fill-check', 3, kind=case, found=made, data_ok=True, remove_ok=True)}
+        # The counts measured with 2c5's code; one file is then removed.
+        made = {'objects': 2867, 'payload': 64, 'journal': 52}[case]
+        kept = made if case == 'journal' else made - 1
+        stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(kept * 16, kept << 20), 'journal': mountstats(16, 1 << 20)}[case]
+        return {'check.mountstats': stats, 'fill.mountstats': filled(case, made), 'fill.out': log('fill', made + 1, kind=case, made=made, error='ENOSPC', remove_ok=True),
+                'restart.txt': SMALL if case == 'journal' else RESTARTED,
+                'check.out': log('fill-check', 3, kind=case, found=kept, data_ok=True, gone_ok=True, remove_ok=True)}
     if gate == 'G5':
         return {'mmap.out': log('mmap', 82, msync_ms=[180.0] * 8)}
     if gate == 'G6':

@@ -58,7 +58,7 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 | G2 ids | 2 | 2 | `N ids`: 12 permission answers for two users with supplementary groups, and uid, gid and mode of 5 objects: one changed by chown, four new ones | an answer is wrong, or a new object has not its creator's uid and its parent's gid, with or without setgid there ([Filesystem-service](../spec/Filesystem-service.md)); a new directory in a setgid one must have setgid | `ids.out` |
 | G3 kill | 5 | 2 | `N acks`: 150 records of 4 KiB, in turn O_SYNC and write plus fsync; `kill -9` of the daemon while it writes; restart; `N acks-check` with O_DIRECT from a new mount | an acknowledged record is lost or changed, or the open files do not go on | `acks.out`, `kill.txt`, `check.out` |
 | G4 names | 2 | 2 | `N names`: 1,500 files, rename 750, link 100, unlink 300; the listing is compared after each step, and from a new mount | a name is missing (a short listing is a failure, not a retry), too many or twice; a link or a renamed file has other content | `names.out`, `fresh.out` |
-| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again within 100 s, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
+| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, one remove in the full volume, clean restart with the same settings, `N fill-check` with one more remove | the volume stops outside its window (below), refuses a remove before or after the restart, or does not open again within 100 s; an acknowledged file is missing, or the removed one is back | `fill.out`, `fill.mountstats`, `restart.txt`, `check.out` |
 | G4 payload | 1 | 2 | the same with 1 MiB files, each fsynced | the same, or data differs | the same |
 | G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 80 times on a volume of 16 MiB, which has a journal of 64 MiB (below) | the same | the same |
 | G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
@@ -85,9 +85,9 @@ What is INCONCLUSIVE in each gate, besides the general rule:
   errors of that workload, are no finding. A start that the tool itself reports as failed
   is one: FAIL.
 - G4 budgets: the budget was not exhausted (no ENOSPC). Then nothing was tested.
-- G4 journal: ENOSPC did not come after 48 to 56 MiB, fewer bytes were sent, more than
-  7,168 changing calls were used (the volume's operations end at 14,336), or the volume
-  does not have 16 MiB. Then another limit may have been the one exhausted.
+- G4 windows: the client's calls (`fill.mountstats`) or the volume's size are not those that
+  the window is computed from: not one CREATE and one SETATTR for each empty file, writes
+  smaller than 64 KiB, fewer bytes sent than acknowledged.
 - G7: a pod was not confined as `container_t` with its own categories, or the audit
   log was not read, or its positive control is missing (below).
 - G8 umounts, see the next section.
@@ -122,19 +122,33 @@ yet. The rehearsal measured about 4.4 bytes of RSS for each journal byte: 130 Mi
 took 579 MiB, above the limit of 512 MiB, which stays. The journal is always four
 times `nfs_logical_bytes`, so this one case gets a volume of 16 MiB (`init-small`
 in `guestgate-f3.sh`; `nfs7-serve.sh`'s own `volume-init` with another `LOGICAL`).
-Its 64 MiB of journal refuse at 7/8. Off the lab that was after 52 MiB, with 246 MiB
-of RSS.
+Its 64 MiB of journal were full after 52 MiB off the lab, with 246 MiB of RSS.
 
 It does not show that the 256 MiB journal of the 64 MiB volume can be filled, or
 that such a volume opens again. With today's daemon it cannot be filled within the
 memory limit.
 
-### G4 objects: what the limit is
+### G4: where a full volume stops
 
-`objects` ends at the first ENOSPC. That can be the limit of 4,096 objects or the number
-of creates that one life of a volume allows; the evidence does not tell which. Removing
-files and creating again would. This is a question about the product (task 2c5), so
-the case shows only that the volume survives the limit, whichever it was.
+ENOSPC does not say which limit was met. So the evaluator computes from the volume's limits
+(`internal/nfsbudget`; what grows a volume may use 7/8 of each) and from the calls of the
+workload where it must come. Earlier or later is a FAIL: the volume lost room, or took more
+than it can hold. A volume that never refuses is too late.
+
+| Case | Limit that ends it | Computed | Window |
+|---|---|---|---|
+| objects | 16,384 operations, of which 14,336; Trim is off, so none comes back | an empty file made with `O_EXCL` takes 5: the create, the setattr that keeps the verifier of the exclusive CREATE, the client's SETATTR, the pin of its handle and the release of that pin. 14,336 / 5 = 2,867 | 2,839 to 2,895 (1 % for operations that are not a file's) |
+| payload | 64 MiB of logical bytes | 64 files of 1 MiB. They use about 1,300 operations and 64 of 256 MiB of journal | 63 or 64 |
+| journal | 64 segments of 1 MiB, of which 56 | 15 writes of 64 KiB fit in a segment beside its own frames: 56 x 15 / 16 = 52 rounds of 1 MiB | 51 to 53 |
+
+These were also measured off the lab with 2c5's code: 2,867 by a Linux client, and 2,867,
+64 and 52 by a test that sends the same calls to the server in one process. A change of
+these limits, of the operations of a create, or Trim on moves the window: change the
+constants in `guestgate_eval.py` with it. The limit of 4,096 objects is not reached.
+
+With 2c5 a full volume can be emptied. So `fill` removes one file while the volume is
+full, before the restart (`journal`: an empty file made for that), and `fill-check` wants it
+gone and removes another. Each refusal is a FAIL.
 
 ### Read-back after a restart
 
@@ -195,7 +209,7 @@ the same n at its end. A cut or mixed log is damage.
 | No completed operation and no answer other than JUKEBOX | 120 s; G9 300 s | the window's watchdog ends the volume (SIGUSR1); FAIL |
 | One workload | G1, G2, G6 and checks 120 s; G3, G7, G8, G10 300 s; G5 600 s; G9 900 s; G4 60 s + 2 x its operations x `OP_SLOWEST_MS`, at most 3,600 s | the same |
 | Daemon memory, swap of f3 | 512 MiB, 0 | the same, INCONCLUSIVE |
-| Files in one directory | 1,500 in `names`; `objects` fills the volume's 4,096 objects. Both are well below 16,384 READDIR cookies, and nothing else lists the volume at that time | - |
+| Files in one directory | 1,500 in `names`; about 2,870 in `objects`. Both are well below 16,384 READDIR cookies, and nothing else lists the volume at that time | - |
 | `msync` of 4 MiB | `MSYNC_LIMIT_MS`, never above 60 s | FAIL |
 | umount after a kill | 15 s | FAIL |
 
