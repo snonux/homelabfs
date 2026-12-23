@@ -109,6 +109,9 @@ type nfsReady struct {
 	// UnpinnedReads says that LOOKUP and READ take no durable pin
 	// (nfs_unpinned_reads, task 3d5); absent when they do.
 	UnpinnedReads bool `json:"unpinned_reads,omitempty"`
+	// Trim says that the journal drops what a checkpoint covers (trim, task
+	// rc5); absent when it does not.
+	Trim bool `json:"trim,omitempty"`
 }
 
 // logUnpinnedReads says in the log that nfs_unpinned_reads is on, and nothing
@@ -190,9 +193,10 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		l.done <- err
 	}()
 	n.logUnpinnedReads(logger)
+	local.logTrim(logger)
 	logger.Info("disposable NFS front end ready", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "logical_bytes", n.budget.LogicalBytes)
 	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true, UnpinnedReads: n.unpinnedReads}); err != nil {
+		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true, UnpinnedReads: n.unpinnedReads, Trim: c.Trim}); err != nil {
 		return err
 	}
 	for {

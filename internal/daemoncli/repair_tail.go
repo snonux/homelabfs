@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/reuseptr"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -133,9 +134,10 @@ func lockForRepair(c Config) (_ *os.File, v volumeIdentity, retErr error) {
 
 // repairConfig is what the volume's start would use, with its journal limits.
 func repairConfig(c Config, v volumeIdentity) (fsservice.Config, error) {
-	// No daemon writes this pointer. A volume that has it kept an index from which
-	// a start would go on, and this command would not have read it.
-	pointer := filepath.Join(c.VolumeDir, "workspaces", "REUSE")
+	// A start with trim writes this pointer (trim.go). Such a volume kept an index
+	// from which the next start goes on, and this command does not read it yet:
+	// that is a gate before trim may be used (docs/Trim-runbook.md).
+	pointer := filepath.Join(workspacesDir(c), reuseptr.Name)
 	if _, err := os.Lstat(pointer); !errors.Is(err, fs.ErrNotExist) {
 		return fsservice.Config{}, &fsservice.TailRefused{Condition: 7, Err: errors.Join(fmt.Errorf("%s names a kept index, and this command reads none", pointer), err)}
 	}

@@ -329,7 +329,7 @@ func (s *Store) maybeCut() {
 // RequestCut makes the next applied operation cut before its trigger, or
 // the first one after a pending commit ended (task ub5: the service asks
 // when the journal history grew by a share of a limit). Only a service with
-// Trim on calls it.
+// Trim on, or over a floor (task rc5), calls it.
 func (s *Store) RequestCut() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

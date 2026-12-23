@@ -260,9 +260,23 @@ func boundSuffix(h history, through int, c Config) error {
 	}
 	frames := len(h.entries) - first
 	if frames > redoFrames || bytes > most {
-		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost", storage.ErrReuseRefused, frames, bytes, redoFrames, most)
+		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost%s", storage.ErrReuseRefused, frames, bytes, redoFrames, most, overBound(h.base != 0, int64(frames), bytes))
 	}
 	return nil
+}
+
+// overBound is what the operator of a trimmed volume reads after the refusal
+// (task rc5). A volume with its genesis is rebuilt instead, so it needs no
+// advice. The bytes are bounded by the interval, the frames by a constant.
+func overBound(trimmed bool, frames, bytes int64) string {
+	if !trimmed {
+		return ""
+	}
+	way := fmt.Sprintf("it starts with a Storage.IntervalBytes of %d or more, which no configuration key sets", (bytes+9)/10)
+	if frames > redoFrames {
+		way = "only a build with a larger bound of frames starts it"
+	}
+	return "; the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings. " + way
 }
 
 // sameMark compares two journal marks field by field.

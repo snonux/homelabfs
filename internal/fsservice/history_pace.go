@@ -29,6 +29,9 @@ import (
 // At the cut of step k the floor is at the SEAL of step k-3 or later, so the
 // journal and the receipts hold at most paceHeld steps, each longer by at
 // most one command. trimLimits names the limits in which that does not fit.
+//
+// A volume that was trimmed once and runs with Trim off now (task rc5) keeps the
+// part of the pace that the redo bound needs, and nothing else: see pacesRedo.
 
 const (
 	// paceShare: a step is due each 1/paceShare of a limit.
@@ -182,8 +185,16 @@ func (s *Service) logf(format string, args ...any) {
 	logf("fsservice: "+format, args...)
 }
 
+// pacesRedo reports whether the journal, by its bytes and frames, forces
+// checkpoints: with Trim on, and with Trim off on a volume whose journal no
+// longer goes back to genesis. There a start whose suffix is over the redo bound
+// has nothing to rebuild from and fails closed, whatever the switch says. A
+// volume that still has its genesis only loses the reuse, so it is not paced.
+func (s *Service) pacesRedo() bool { return s.config.Storage.Trim || s.trimmedStart }
+
 // startPace opens the account at a start: everything retained counts as
-// grown, so runs shorter than a step still take steps.
+// grown, so runs shorter than a step still take steps. With Trim off only the
+// suffix counts, and the start has just committed that.
 func (s *Service) startPace(ctx context.Context) error {
 	if !s.config.Storage.Trim {
 		return nil
@@ -207,7 +218,11 @@ func (s *Service) heldHistory(ctx context.Context) (history, error) {
 // the committer. The trim takes the source lock: the caller must not hold it.
 func (s *Service) historyDue(ctx context.Context) (bool, error) {
 	if !s.config.Storage.Trim {
-		return false, nil
+		due := s.pacesRedo() && s.redoDue()
+		if due {
+			s.applied.Store.WaitTrimmed()
+		}
+		return due, nil
 	}
 	held, err := s.heldHistory(ctx)
 	if err != nil {
@@ -225,7 +240,7 @@ func (s *Service) historyDue(ctx context.Context) (bool, error) {
 }
 
 // redoDue keeps the suffix a crash leaves within the redo bound (R5): a start
-// with Trim on that meets a longer one fails closed. The suffix is at most
+// over a floor that meets a longer one fails closed. The suffix is at most
 // two steps: the next one waits for the commit of the first. A step is less
 // than a quarter of the bound and one command; a command of a quarter or more
 // is a step alone. So two steps fit while a command, with the step's SEAL, is
@@ -239,8 +254,13 @@ func (s *Service) redoDue() bool {
 
 // admitPaced is admitJournal for a batch before which a step is due. Near a
 // limit the step's own rotation may not fit; a batch that fits without it
-// then goes on without the step.
+// then goes on without the step. The suffix grows by less than one segment that
+// way: without a rotation nothing is admitted past the end of the open one. A
+// step with Trim off rotates nothing and so never gives way.
 func (s *Service) admitPaced(ctx context.Context, step bool, tier journalTier, id fsapi.UUID, payloads, later []any) (bool, error) {
+	if !s.config.Storage.Trim {
+		return step, s.admitJournal(ctx, tier, id, payloads, later, false)
+	}
 	err := s.admitJournal(ctx, tier, id, payloads, later, step)
 	if step && errors.Is(err, fsapi.NoSpace) {
 		return false, s.admitJournal(ctx, tier, id, payloads, later, false)
@@ -252,10 +272,13 @@ func (s *Service) admitPaced(ctx context.Context, step bool, tier journalTier, i
 // the SEAL and the batch that follows are the first of the new step and
 // count (grew). The SEAL precedes the batch's frames, so the cut at the
 // batch's first applied operation is above it. The caller holds the source
-// lock and has admitted the rotation.
+// lock and has admitted the rotation. With Trim off there is no SEAL: only a
+// trim needs one, and each would use up a segment that nothing gives back.
 func (s *Service) takeStep(ctx context.Context) error {
-	if err := s.writer.Seal(ctx); err != nil {
-		return err
+	if s.config.Storage.Trim {
+		if err := s.writer.Seal(ctx); err != nil {
+			return err
+		}
 	}
 	s.applied.Store.RequestCut()
 	// The next append opens the segment after the SEAL. It is the step's own:
@@ -268,7 +291,7 @@ func (s *Service) takeStep(ctx context.Context) error {
 // grew accounts one appended batch. No trim ran since before was read: the
 // caller holds the source lock.
 func (s *Service) grew(before segment.Usage, effects int) {
-	if !s.config.Storage.Trim {
+	if !s.pacesRedo() {
 		return
 	}
 	u, g := s.writer.Usage(), &s.pace.grown
