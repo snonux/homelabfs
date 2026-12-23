@@ -21,19 +21,26 @@ import (
 //     only keeps more). Without it a copy that lost frames opens as merely
 //     short, not LOST, though their creator may have released them on it;
 //   - every ReplicaPolicy frame, from the first one: a chain is verified from
-//     its first frame, and no checkpoint can name a policy yet (RC22).
+//     its first frame, and no checkpoint can name a policy yet (RC22);
+//   - every record of the snapshot barrier, from the first one: the next
+//     lifetime reads them into the record book (book.Scan). The book saves a
+//     record after the stream has it and only retries a save that failed, so
+//     this may be the only copy.
 //
 // The archive does not replace them: the receiver reads only its own stream.
 // They are recovery evidence, so their floor is RECOVERY's.
 func ownEvidencePins(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource) ([]retention.Pin, error) {
 	latest := map[record.OriginStream]ownCheckpoint{}
-	var policies uint64
+	var policies, snapshots uint64
 	for _, f := range frames { // ascending within the stream
 		if f.Ref.Stream != stream {
 			continue
 		}
 		if f.Ref.Kind == record.NormalReplicaPolicyKind && policies == 0 {
 			policies = f.Ref.Sequence
+		}
+		if f.Ref.Kind >= record.NormalSnapshotBarrierKind && f.Ref.Kind <= record.NormalBackupReleaseKind && snapshots == 0 {
+			snapshots = f.Ref.Sequence
 		}
 		if f.Ref.Kind != record.NormalFrontierKind {
 			continue
@@ -58,6 +65,9 @@ func ownEvidencePins(ctx context.Context, self record.UUID, stream record.Origin
 	var out []retention.Pin
 	if policies != 0 {
 		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: policies, ID: "replica policy chain"})
+	}
+	if snapshots != 0 {
+		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: snapshots, ID: "snapshot barrier records"})
 	}
 	for s, c := range latest {
 		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: c.sequence, ID: "receiver checkpoint of origin " + s.Origin.String()})

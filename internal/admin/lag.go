@@ -33,6 +33,36 @@ type ReplicationLag struct {
 	Throttled    int        `json:"throttled"`
 	Released     int        `json:"released"`
 	Entries      []LagEntry `json:"entries"`
+	// Omitted counts entries that did not fit. An observer that cuts the
+	// entries keeps those that are not CURRENT.
+	Omitted   int        `json:"omitted,omitempty"`
+	Retention *Retention `json:"retention,omitempty"`
+}
+
+// Retention is what a node with all_origin_retention lets go of its journals
+// and copies. Refused names what stops every trim; while it is not empty
+// nothing is unlinked. CheckpointsBlocked counts the copies whose checkpoint
+// waits until this node's own stream rolls: their creators keep every frame.
+// Streams are the streams a pass looked at, Omitted those that did not fit.
+type Retention struct {
+	Refused            []string          `json:"refused"`
+	CheckpointsBlocked int               `json:"checkpoints_blocked"`
+	Streams            []RetentionStream `json:"streams"`
+	Omitted            int               `json:"omitted,omitempty"`
+}
+
+// RetentionStream is the state of one stream. Through is the highest released
+// frame; Blocked, Undischarged (replica nodes without the release frame) and
+// Error are of the last pass.
+type RetentionStream struct {
+	StreamOrigin  string   `json:"stream_origin"`
+	StreamJournal string   `json:"stream_journal"`
+	Passes        uint64   `json:"passes"`
+	Trims         int      `json:"trims"`
+	Through       uint64   `json:"through"`
+	Blocked       []string `json:"blocked"`
+	Undischarged  []string `json:"undischarged"`
+	Error         string   `json:"error,omitempty"`
 }
 
 // LagEntry is one D6 lag vector entry. Identities are canonical UUID text;

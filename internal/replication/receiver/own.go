@@ -71,32 +71,43 @@ func instanceOf(instances []segment.OriginInstance, sequence uint64) int {
 // its foreign stream when it passes the shape check and the stream is in v,
 // also when its origin has left S.
 func (r *Receiver) noteCheckpoint(data []byte, seq uint64) {
-	rec, err := record.DecodeNormal(data)
-	if err != nil || rec.Creator.Node != r.cfg.Self.Node {
+	s, info := r.checkpointIn(data)
+	if info == nil {
 		return
 	}
-	f, err := ValidateCheckpoint(rec)
-	if err != nil {
-		return
-	}
+	info.seq = seq
 	var c *copyState
 	switch {
-	case r.authorize(r.cfg.Self.Node, f.Stream) == nil:
-		c = r.state(f.Stream)
-	case r.hasLeft(f.Stream):
-		c = r.departedState(f.Stream)
+	case r.authorize(r.cfg.Self.Node, s) == nil:
+		c = r.state(s)
+	case r.hasLeft(s):
+		c = r.departedState(s)
 	default:
 		return
 	}
-	if c.ck != nil && c.ck.launch == rec.Creator && f.Durable < c.ck.through {
+	if c.ck != nil && c.ck.launch == info.launch && info.through < c.ck.through {
 		// Durable is monotone per launch: a decreasing frame is no evidence.
 		return
 	}
-	info := &checkpointInfo{data: bytes.Clone(data), seq: seq, through: f.Durable, launch: rec.Creator}
+	c.ck = info
+}
+
+// checkpointIn decodes a checkpoint that a launch of this node wrote, or
+// returns nil. The caller checks the stream and knows the position.
+func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointInfo) {
+	rec, err := record.DecodeNormal(data)
+	if err != nil || rec.Creator.Node != r.cfg.Self.Node {
+		return record.OriginStream{}, nil
+	}
+	f, err := ValidateCheckpoint(rec)
+	if err != nil {
+		return record.OriginStream{}, nil
+	}
+	info := &checkpointInfo{data: bytes.Clone(data), through: f.Durable, launch: rec.Creator}
 	if f.Durable > 0 {
 		info.last = f.Sources[0].Last
 	}
-	c.ck = info
+	return f.Stream, info
 }
 
 // Flush writes every pending checkpoint whose interval has elapsed. A
@@ -111,14 +122,8 @@ func (r *Receiver) Flush(ctx context.Context) error {
 	if err := r.scanOwn(ctx); err != nil {
 		return err
 	}
-	streams := make([]*copyState, 0, len(r.streams))
-	for _, c := range r.streams {
-		streams = append(streams, c)
-	}
-	streams = append(streams, r.departedBehind(ctx)...)
-	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
 	now := r.cfg.Now()
-	for _, c := range streams {
+	for _, c := range r.sorted(r.departedBehind(ctx)...) {
 		// A gated copy writes nothing until its install is published. The
 		// exact-Last guard is belt-and-braces: a RESYNC copy whose base ref is
 		// unknown (the pointer's cut lies above the base) and that has no
@@ -142,6 +147,17 @@ func (r *Receiver) Flush(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// sorted returns the state of every stream and of others, in a stable order. It
+// needs r.mu held.
+func (r *Receiver) sorted(others ...*copyState) []*copyState {
+	streams := append(make([]*copyState, 0, len(r.streams)+len(others)), others...)
+	for _, c := range r.streams {
+		streams = append(streams, c)
+	}
+	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
+	return streams
 }
 
 func streamKey(s record.OriginStream) []byte {

@@ -31,6 +31,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
 | `all_origin_snapshot_holder` | `ReplicationConfig.SnapshotGate` and `admin.Config.Snapshot`; needs admin; [daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5). Also `admin.Config.BackupRelease` (ab5) |
 | `all_origin_snapshot_signer` | `barrier.Config.Signer`, the seal's public key; needs the holder key |
+| `all_origin_retention` | shared rolling journals, `Node.StartCatchUp` and `admin.Config.ReplicationLag`; needs promises and admin; [daemon wiring](Checkpoints-W3-daemon-wiring.md) |
 
 ## Defaults
 
@@ -55,11 +56,11 @@ feature deferred):
 - **The admin socket** is `control_dir/replication-admin.sock`, one per
   lifetime, distinct from the single-node per-volume socket (so
   `homelabfs status` never reads it). Status names the node and no volume;
-  no control is admitted; `replication-lag` is not admitted (no delivery
-  loop on the serve path). It closes before the node; the grant client
+  no control is admitted; `replication-lag` is admitted only with
+  `all_origin_retention`. It closes before the node; the grant client
   closes after it.
-- `ReplicationConfig.Delivery` gets no key: the serve path has no held
-  streams or replica dialer to deliver (R21 stays test-driven).
+- `ReplicationConfig.Delivery` gets no key (R21 stays test-driven);
+  `all_origin_retention` runs its own delivery loop per install.
 
 ## Default-path proof
 
