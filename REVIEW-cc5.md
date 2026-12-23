@@ -153,4 +153,104 @@ for a tied boot, makes the author's tests fail.
 - NAT, proxy ARP and shared addresses on a real network; the tests only change the tables.
 - `golangci-lint` and the documentation tools.
 
+Verdict of round 1: PASS.
+
+# Round 2
+
+Reviewed: the change from `cf015d27` to `360c5aac`. Report only. My round 1 tests are now the
+author's (`review_cc5_test.go`), so `reviewcc5_test.go` in the same three packages holds the
+new ones. **None fails on purpose any more.**
+
+**Result.** Points 1 to 4 of round 1 are fixed. The split of `Stage` opens no way to tie a boot
+or take a claim on a proof of another process. As before, PASS is for the merge with
+`guestVMReleased = false`.
+
+## BLOCKING
+
+None.
+
+## Between the proof and the step
+
+The step checks everything again that was checked before the proof: the view, readiness, the
+request's authority against the installed one, and the process. What can happen in between:
+
+| Event during the proof | What the step finds | Evidence |
+|---|---|---|
+| The VM ends, or restarts once or twice, settled or not | Another process, or none: `other-boot`. No tie, no claim | `TestReview2BetweenProofAndStep`, with and without an older stage |
+| The guest's end is settled first | `other-boot`; the claim has the old stage as unproven | `TestReviewNobodyWaitsForTheProof` |
+| `Unstage` of the same stage | The authority moved: stale | The same |
+| The claim is lost | Not ready, or stale once it is settled | The same |
+| A second `Stage` | It gets `busy` while the first is proved. If both were proved one after the other, they take the step in turn, as two requests always did | The same, and the race test |
+| The step is taken when the proof is done | `busy`; nothing is left, the repetition works | `TestReview2BusyAfterTheProof` |
+| The proof panics | Contained as before; its place is given back | `TestReview2PanicInTheProof` |
+| **The daemon stops** | It waits for the `Stage`, at most the request's 30 s, before the authority and the volume close. So nothing is granted after its end. The next lifetime goes on | `TestReview2StopDuringTheProof` |
+| All of it at once | Three callers against 60 reboots, the settle loop and `Unstage`, with `-race`: each tie is to a proved run that is not older than its boot, and nothing of a gone run stays staged | `TestReview2Race` |
+
+**Is looking at the process again enough? Yes, for what the tie says.** A launch name is
+never used twice, so an equal name is the same run, without a gap. With the comparison
+taken out, `TestReviewEndDuringTheProof` and `TestReview2BetweenProofAndStep` fail. What is
+not looked at again is the way from the address to the VM. It can change after the proof,
+but that is the known limit "the proof is of a moment": before the split it could change
+just as well right after the tie. The step follows at once or answers `busy`; it never
+waits with an old proof.
+
+## The other new parts
+
+- **Hung commands: right.** One look ends at most 0.5 s after its limit, a proof after 5.5 s.
+  Four places are enough, because one proof runs at a time and has one look at a time. An
+  ordinary time-out gives its place back (`TestReview2RealProcessAfterTheLimit`, real processes).
+  With all four taken every `Stage` is refused, with the reason in the log, and mounts serve
+  on. Neither the settle loop nor the daemon's stop waits for a hung command.
+- **The comparison with the kernel's list: right.** I tried six more descriptions on the tap
+  and two on the bridge: a made-up interface, `tap0` again, a line without a tab, a made-up
+  bridge, a second member or timeout, a carriage return. None proves the wrong VM
+  (`TestReview2Descriptions`). An interface that appears between the two looks refuses once.
+- **Log and metric: right.** One line for each new reason, counts of seconds left out, one line
+  when a proof is back; `Status` stays ready so that the driver asks again. A caller that left
+  changes nothing.
+- **Condition 1 is met**, by the run on f3 that the task reports for this code. I did not see
+  its output. Put it into the lab results, and change the line of the table and the entry
+  under "Not measured", which still ask for that run.
+
+## Trial merge with `fc5-durable-refusal` (`03f4a0dd`)
+
+Two conflicts, none in `csihost`:
+
+- `docs/spec/CSI-records.md`: the list of sections in the summary. Keep both.
+- `internal/daemoncli/nfscsi.go`: `fc5` split `runNFSCSIServe`. The two lines for the metric belong
+  in `csiServe.build`, after `newBackend` and before `startAdmin`:
+  `if h.launches != nil { l.local.guestRefused = d.backend.GuestRefused }`. If they are lost,
+  everything still compiles, and only `TestReviewRefusalIsLogged` tells.
+
+The two fit together. A stage that is marked as refused while its guest is proved is not
+served, tied again or unmarked, also if an operator ends it or the VM ends meanwhile
+(`TestReview2RefusedDuringTheProof`, in `reviewcc5fc5_test.go`; it needs `-tags fc5` and the merged
+code). The supervisor's refusing backend has no observer and refuses before a proof. On the
+merged tree with `-race`: `csihost`, `vmproc`, `csirecord`, `csihostapi`, `csidriver`, `metrics`,
+`admin`, and `TestCSI*`, `TestNFS*`, `TestSuperv*`, `TestReview*`, `TestMetrics*` of `daemoncli`: ok.
+FreeBSD `go vet` of `vmproc`, `csihost`, `daemoncli`: clean. The merge was local and is not pushed.
+
+## NON-BLOCKING
+
+1. **A `Stage` now needs the step twice, and the second `busy` throws a good proof away.** With a
+   slow claim store the settle loop holds the step longer, and kubelet's pauses grow. If it is
+   ever seen, let the step after a proof wait briefly, a second at most. Not longer: the
+   proof gets old.
+2. "The guest behind a Stage is proved again" is also logged, and the metric goes to 0, if the
+   VM ended right after its proof and the `Stage` answered `other-boot`. True for the proof, but
+   it reads like success.
+3. The result of a `Stage` is noted after its place is given back. Two that follow each other
+   closely can be noted in the wrong order, and the metric then stays wrong until the next
+   `Stage`. Note it before the place is given back, or accept it with a comment.
+4. The looks at the process table have no such limit as the commands, and three of them are in
+   a step. They are plain `sysctl` reads, as since `xb5`; only a note.
+
+## Checks and gaps
+
+On `360c5aac` with my tests, `-race -count=1`: `csihost`, `vmproc`, and the same tests of
+`daemoncli` as above: ok. FreeBSD/amd64: `go build ./...` and `go vet` of the three packages: clean.
+Not checked: anything on FreeBSD, a command that really hangs in the kernel (the tests
+only block a function), `golangci-lint` and the documentation tools. Conditions 2 to 12 of
+round 1 stay as the spec's table has them.
+
 PASS
