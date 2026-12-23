@@ -1,6 +1,72 @@
-**BLOCKED for the merge**, by one finding (F1).
+**PASS with conditions for the merge** of `dfe2d050` (round 2): close the window R1, or
+record it in the design as open for slice 2a.
 
-# Review of 9d5, slice 1: client I/O through the distributed core
+# Round 2: the cures in `dfe2d050`
+
+Reviewed: the hunks of `dfe2d050` and the conflict resolution of the merge `bc3410da`.
+Report only. The text from "Round 1" on is history.
+
+**R1 (the condition). A session that closes while A is inside a step still gets a
+slot.** `CloseSession` runs on a socket reader. It ends the session first and then
+waits for the stream lock to withdraw. The step that holds the lock goes on, and its
+`pump` grants the queued request of the closed session. The grant cannot be sent, and the
+slot stays open: all writers hang.
+
+- *Steps (simulated network):* hold B's grant; C queues a CREATE; release B's grant.
+  When A sends PUBLISHED to B, close A-C from another goroutine and wait until the
+  carrier has dropped the link; then let the Send return. B's write is OK, C's call
+  `IO`, A holds a slot for C, B's next write hangs. 3 of 3 with `-race`.
+- *Real daemons:* C writes alone and stops. In 2 of 12 trials A's last error was "send
+  grant: … no session": the slot was granted after the link had gone. The same window
+  exists while A handles C's own REQUEST.
+- *Why it does not block:* nothing false is acknowledged, B's published write is
+  answered, and the result is the known rest, reached a few milliseconds earlier. But it
+  is avoidable, and the protocol's sentence does not hold yet.
+- *Cure, tried:* `sessionClosed` notes the ID in the closure before it takes the lock, and
+  `pump` withdraws the noted sessions before each `Step`. The steps above then pass, and so
+  do the author's `TestClient…` tests. A small window inside one `Step` remains.
+
+## The questions
+
+1. **Is F1 closed on every way a session ends?** Its original steps, yes: both round 1
+   tests pass. Socket end, refused message, full inbox, a newer session of the peer,
+   install and `Close` all reach the same hook, and a request that comes late is taken
+   back by `enqueue`. Only R1 is left. A request whose candidate the view already holds
+   also stays; that needs a journal that refuses after it admitted, and is documented in
+   the code.
+2. **A slot used twice, a write lost or answered wrongly?** No. `Withdraw` never touches a
+   granted or staged request, gives each lease back once, and matches the session, not
+   the node. A withdrawn request has no serial and no grant, so C's `IO` is true.
+   The model found no violation in 200 seeds. B's write in flight ended with `IO` in 0 of
+   12 trials (round 1: 2 of 6); 8 went on, 4 waited behind C's slot.
+3. **Does `dependenciesLocked` acknowledge too early?** No. It changes only who is admitted.
+   O's durable COMMIT and result and A's retained acceptances are still required, and the
+   spec names no third host. The promise floor is still asked. A's own writes stay refused,
+   and `OwnerOriginReady` still needs B. The daemon redials B whether A is READY or not.
+4. **Default path unchanged?** Yes in what it answers and sends, by reading. `clients`
+   is set only by the key, and no REQUEST reaches the Machine without it. One trace: closing
+   a session on A now waits for A's stream lock, also without the key.
+
+The loss table is right, and "no tool brings the data back today" is plain enough.
+
+## Not blocking
+
+- **R2.** `pump` forgives only a lost grant or denial. Another failure of C's request, a
+  transient planning or staging error, still ends B's step, and B's published write would
+  end with `IO`. By reading; no healthy client was found to cause it.
+- **R3.** `withdraw` does not dispatch. If it takes back a request that waited for journal
+  room, a request behind it waits until the next message. By reading.
+
+## Runs
+
+Own attacks only: the tests above, the model, `WriterStops` (24 trials), and `OnlyCWrites`:
+all 58 writes passed in 4 of 4 runs without B's session; after a pause C was refused, as
+the design says. Not run: the author's suites, except the tests named with R1's cure;
+wire bytes without the key; the lab.
+
+# Round 1: client I/O through the distributed core
+
+Verdict of round 1, at `c64ec9fc`: **BLOCKED** by F1.
 
 Independent durability and exclusivity review, report only. Drop this file at the
 merge. Reviewed: `origin/9d5-core-client-io` at `c64ec9fc` against `5f493364`. The
