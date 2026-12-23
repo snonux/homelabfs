@@ -96,7 +96,7 @@ Linux; ZFS writes more. The disk itself has not been measured yet.
 | Held jobs reach their points | a few 100 KB each | up to 40 s | 1 min, then the sample is lost | 3 min |
 | `verify` of a round | 97 MB, 2,800 syncs | 1 to 7 min | 15 min | 15 min |
 | A round in all | | 5 to 20 min | | 90 min hold 4 to 12 rounds: give a slow disk `--last 4` |
-| `--short --last 2` | | 15 to 45 min | | below 90 min |
+| `--short --last 2` | | 15 to 45 min | | below 90 min; with every limit used up Rocky is down for 3 h, as in the full window |
 | `full`, one fill | about 200 MB | up to 14 min | 15 min | 30 min; no new attempt after 90 min |
 | `bench`, one of 12 | up to 146 MB or 23,000 syncs | 2 to 10 min | 15 min each, 3 h in all | none after 60 min |
 | `j0` | 6 times 1 GiB | hours | 15 min, then a STOP | 15 min, then left out |
@@ -311,7 +311,9 @@ ssh f3 'doas -n /bin/sh -s -- disktype virtio-blk nvme apply' < tools/lab/power-
 
 It changes `disk1_type` in `hfs-test0.conf` with `sysrc`, only from the old value it was
 told. If any other byte, the owner or the mode differs afterwards, it puts the old content
-back and is BAD. The system disk stays `nvme`. No other file can be named.
+back and is BAD. The system disk stays `nvme`. No other file can be named. If the connection
+breaks during `apply`, compare the file with the copy in `/var/tmp/hfs-power-cut-conf.*` on
+f3 by hand: a second call sees only that the type is right.
 
 **Why `virtio-blk` and not `ahci-hd`** (sources of releng/15.1). Both announce the cache and
 end in `blockif_flush`, which is `fsync` (`pci_virtio_block.c:91,406`, `pci_ahci.c:754,1135`).
@@ -357,7 +359,8 @@ changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
   busy`, **with Rocky down**. That is likely after `j0`,
   which writes about 12 GiB. Look at `zrepl status` on f3; when the transfer is
   done, repeat `finish --apply`.
-- An interrupted driver (Ctrl-C, TERM, HUP) goes to `finish` by itself. After a
+- An interrupted driver (Ctrl-C, TERM, HUP) goes to `finish` by itself, but only
+  when the running step has ended: up to 31 min in `full`, else up to 16. After a
   crash of the workstation nothing does: see above.
 - If the guest does not stop gracefully in `finish`, Rocky stays down, as in the
   [fence run-sheet](Fence-exercise-sheet.md) section 5. It is not cut then: a
