@@ -89,7 +89,7 @@ type Plan struct {
 	Replacement    *record.ObjectID
 }
 
-// Planner is the filesystem seam (fsservice integration is W7). Plan runs
+// Planner is the filesystem seam (fsservice implements it, W7). Plan runs
 // once per request, after its claim is protected. Install stages one
 // participant's protected install in A's logical RAM projection without
 // making it visible; Publish is the one atomic visibility advance over every

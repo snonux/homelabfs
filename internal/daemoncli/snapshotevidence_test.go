@@ -41,7 +41,6 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
-	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -75,7 +74,7 @@ func (j evidenceJournals) Open(ctx context.Context, stream record.OriginStream) 
 		return nil, 0, err
 	}
 	if j.bounded > 0 {
-		if err := src.ReserveRelease(ctx); err != nil {
+		if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -101,12 +100,6 @@ func countFrames(ctx context.Context, src *segment.OriginSource) (n uint64, err 
 		err = nil
 	}
 	return n, err
-}
-
-type noGrants struct{}
-
-func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
-	return coord.Allocation{}, coord.ErrNotFound
 }
 
 // everyPhase is the trust delegate that no daemon has.
@@ -679,7 +672,11 @@ func (s *evidenceSet) restored(m int) (string, restore.Result, error) {
 	}
 	s.seal(&in, stored)
 	if r.cut.Checkpoint != nil {
-		in.Checkpoint = s.checkpoint(target, *r.cut.Checkpoint).Object
+		c, err := s.checkpoint(target, *r.cut.Checkpoint)
+		if err != nil {
+			return target, restore.Result{}, err
+		}
+		in.Checkpoint = c.Object
 	}
 	out, err := restore.Validate(t.Context(), in)
 	return target, out, err
@@ -754,7 +751,7 @@ func (s *evidenceSet) journalOfA(target string) string {
 }
 
 // checkpoint opens the received closure store, whose pointer must name d.
-func (s *evidenceSet) checkpoint(target string, d record.Hash) closurestore.Checkpoint {
+func (s *evidenceSet) checkpoint(target string, d record.Hash) (closurestore.Checkpoint, error) {
 	t := s.e.t
 	t.Helper()
 	store, err := closurestore.Open(t.Context(), openRoot(t, s.journalOfA(target)), s.auth.Cluster, s.auth.Closure)
@@ -768,9 +765,9 @@ func (s *evidenceSet) checkpoint(target string, d record.Hash) closurestore.Chec
 	}()
 	c, ok, err := store.Current()
 	if err != nil || !ok || c.Digest != d {
-		t.Fatalf("the received pointer is at %x (%v, %v), the CUT at %x", c.Digest, ok, err, d)
+		return c, fmt.Errorf("the received pointer is at %x (%v, %v), the CUT at %x", c.Digest, ok, err, d)
 	}
-	return c
+	return c, nil
 }
 
 // compare holds a restored set against the live nodes, byte for byte: the
@@ -793,7 +790,11 @@ func (s *evidenceSet) compare(target string, names map[string]string, size int) 
 		}
 	}
 	cut := *s.records(a).cut.Checkpoint
-	m := s.checkpoint(target, cut).Manifest
+	c, err := s.checkpoint(target, cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Manifest
 	if len(m.Sources) != 3 {
 		t.Fatalf("%d sources", len(m.Sources))
 	}

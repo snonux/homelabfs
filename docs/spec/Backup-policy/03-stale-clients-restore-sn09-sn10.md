@@ -380,8 +380,8 @@ closed, smallest scope); the owner may override.*
 - **Limits.** Retention must read `snapshotServe.Pins`. It fails until the
   pins are known, from the moment a `CUT` may be durable until its pins are
   installed, and after a failed install. A result holds only for the moment of
-  the call, so a release must not outlive a later `CUT`; the daemon runs no
-  retention yet (fb5). Transactions (r15)
+  the call, so a release must not outlive a later `CUT`; the daemon trims
+  nothing yet ([gb5](../Checkpoints-W3-daemon-wiring.md)). Transactions (r15)
   must check the same gate before they are wired.
 
 ### Records in A's stream and on B (bb5)

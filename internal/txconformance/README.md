@@ -26,8 +26,8 @@ gate of `docs/spec/Transactions.md:272-280`.
   - every snapshot equal to the expected state, with no partial install, no
     premature reclaim, no leak, and a visibility generation that never
     decreases.
-- `Cases()`: 21 cases in seven families: `rename` (file, symlink, directory,
-  replace), `hardlink` (shared bytes and metadata, locks, open-unlink,
+- `Cases()`: 22 cases in seven families: `rename` (file, symlink, directory,
+  there and back, replace), `hardlink` (shared bytes and metadata, locks, open-unlink,
   same-object rename), `negatives` (rejections, cross-volume cycle,
   permissions), `duplicates` (same-ID retry, ID conflict, concurrent origins,
   unknown and retired IDs), `delayed-apply` (held commit invisible, cancel

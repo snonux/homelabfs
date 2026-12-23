@@ -15,8 +15,8 @@ const maxEarlyDurable = 64
 // earlyDurable holds the DURABLE assertions that overtook the frame they name:
 // they travel on the control socket, the frame on the live one (Transport.md,
 // "Ordering"). One that waits binds nothing: A handles it as if it arrived with
-// its frame, on the same session. The next session of that node drops what the
-// one before left.
+// its frame, on the same session. What waits ends with its session (drop), or
+// with the next one of that node.
 type earlyDurable struct {
 	mu   sync.Mutex
 	node map[record.UUID]*earlySession
@@ -49,6 +49,17 @@ func (e *earlyDurable) park(header record.ControlHeader, d record.Durable, held 
 	}
 	s.waiting[d.Last] = d
 	return true, nil
+}
+
+// drop forgets what waited on a closed session.
+func (e *earlyDurable) drop(session record.UUID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for node, s := range e.node {
+		if s.id == session {
+			delete(e.node, node)
+		}
+	}
 }
 
 // take returns and forgets the assertion that waited for ref on header's

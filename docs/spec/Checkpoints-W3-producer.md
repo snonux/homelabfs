@@ -316,9 +316,9 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | Refusal | Lifted by |
 | --- | --- |
 | `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | the producer's wiring ("Not done" 2), after the next rows |
-| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | gb5 (`all_origin_retention`): rolling journals, delivery, copies. The inventory and the promise still have to be connected |
+| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | `all_origin_retention` (gb5) has rolling journals, delivery and copies. The inventory and the promise still have to be connected |
 | "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline | the REQUEST mapping (G-09) and a trust delegate over a real committed store (RC21/W1). **No task on main names them** |
-| No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 (`ownEvidencePins`), so it lands before any wiring |
+| No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
 
 Also required before wiring: 7, 10, 12, 14, 15 and 16 of "Not done". The way of a
 checkpoint to other nodes (3) stops no barrier: a set holds every dataset, A's
@@ -340,8 +340,8 @@ handle in A's view, which nothing outside `normalnode` can get today.
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
 the first live message overtook READY ([Transport](Transport.md), "Ordering").
 
-**Wiring this for real** needs, in this order: gb5 on main; the inventory from
-gb5's copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
+**Wiring this for real** needs, in this order: the inventory from gb5's
+copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
 
 ## Default path
 
@@ -485,9 +485,8 @@ its mutex over the file. They return the same bytes and errors.
     for its records.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
-    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).
-    On this code alone a trim removes them (review of slice 4, by test). So **gb5
-    must land before any wiring**.
+    these records. gb5 pins them (`ownEvidencePins`); without its pins a trim removes
+    them (review of slice 4, by test).
 14. **One transaction frame stops the trim for good (required before wiring).** A
     retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
     RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of
@@ -498,8 +497,11 @@ its mutex over the file. They return the same bytes and errors.
     A's whole stream once more under the authority lease. That holds back a capture of
     the barrier, up to its cut timeout. Measure it before wiring.
 16. **An origin with an operation in doubt does not come back after its session
-    with A closes (required before wiring; 9b5, 1d5).** It stays gated until the
-    next install (RC/W); with nothing in doubt it goes on ([part 2](Replication-protocol/02-reads-and-daemon-wiring.md),
-    "An origin after its session"). Also, once A published,
+    with its memory recipient closes (required before wiring; 9b5, 1d5).** It stays
+    gated until the next install (RC/W), while its daemon reports READY and logs the
+    gate. A session without traffic closes at the transport's timeout, 30 s, also
+    under a longer HELD. With nothing in doubt the origin goes on with the next
+    session ([part 2](Replication-protocol/02-reads-and-daemon-wiring.md), "An origin
+    after its session"). Also, once A published,
     its close and an install of another authority in the same process end with
     `BUSY`: only a restart goes on.

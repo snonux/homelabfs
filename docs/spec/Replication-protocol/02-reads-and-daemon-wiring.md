@@ -373,7 +373,7 @@ over loopback (`daemoncli/sessionreturn_test.go`), tick 1 s, timeout 30 s:
 | The session ends by | Next session | The origin before 1d5 | The origin now |
 |---|---|---|---|
 | a lost connection | at the next tick | gated until an install | goes on, if nothing is in doubt |
-| 30 s without traffic | after 0.98 s | gated until an install | goes on, if nothing is in doubt |
+| 30 s without traffic, also under a longer HELD | after 0.98 s | gated until an install | goes on, if nothing is in doubt |
 | the same, with an operation in doubt | at the next tick | gated until an install | the same |
 | a restart of A | none | gated until a new authority | the same |
 | a restart of B | none for B | B has none; C: see below | the same |

@@ -2,10 +2,12 @@ package normalnode
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/secevent"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -70,12 +72,21 @@ func TestEarlyLiveIsBounded(t *testing.T) {
 	if err := a.LastError(); err != nil || !w.nodes[roleA].r.awaitsPeerReady(ac) {
 		t.Fatalf("within the bound: %v", err)
 	}
+	var denied atomic.Int64
+	w.nodes[roleA].r.auth.SetEventHook(func(e secevent.Event) {
+		if e.Reason == secevent.AuthzFrameDenied && e.Peer == w.nodes[roleC].launch.Node {
+			denied.Add(1)
+		}
+	})
 	if err := a.Deliver(transport.Live, wire); err != nil {
 		t.Fatal(err)
 	}
 	n.settle()
 	if err := a.LastError(); !errors.Is(err, fsapi.Busy) || w.nodes[roleA].r.awaitsPeerReady(ac) {
 		t.Fatalf("over the bound: %v", err)
+	}
+	if len(a.early) != 0 || denied.Load() != 1 {
+		t.Fatalf("%d sessions wait, %d security events", len(a.early), denied.Load())
 	}
 	n.open(roleA, roleC)
 	n.readWire("y")

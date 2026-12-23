@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -120,6 +121,7 @@ type Replication struct {
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
 	onClose   []func(record.UUID)
+	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	roles     *roleState            // constructed role state (AttachRoles), or nil
@@ -129,6 +131,7 @@ type Replication struct {
 	// later install, the same authority included (ABA).
 	generation uint64
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh       bool          // sessions with every admitted node (joinMesh)
 	closed     bool
 
 	lease authorityLease // excludes a retention pass; taken before mu
@@ -201,9 +204,21 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 		r.auth.Uninstall()
 		r.resetRolesLocked(record.Hash{})
 	}
+	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
+	for _, hook := range installed {
+		hook()
+	}
 	return generation, err
+}
+
+// onInstalled registers a hook that runs after every change of the installed
+// authority, one that left none included, when the new state is visible.
+func (r *Replication) onInstalled(hook func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onInstall = append(slices.Clone(r.onInstall), hook)
 }
 
 // resetRolesLocked releases the role state of an earlier install, keeping

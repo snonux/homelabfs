@@ -32,6 +32,16 @@ func (e *evidenceCluster) next(m, peer int, old fsapi.UUID) {
 	})
 }
 
+// fresh waits until B and C each have another READY session with A than now,
+// which, without traffic, has its whole time before it.
+func (e *evidenceCluster) fresh() {
+	e.t.Helper()
+	b, c := e.sessionOf(1, 0), e.sessionOf(2, 0)
+	e.next(1, 0, b)
+	e.next(2, 0, c)
+	e.await("three daemons READY", e.allReady)
+}
+
 // cut ends daemon m's connections with peer; both nodes stay as they are.
 func (e *evidenceCluster) cut(m, peer int) {
 	e.t.Helper()

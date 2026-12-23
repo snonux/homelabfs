@@ -215,11 +215,15 @@ func (s *roleState) carrier() Carrier {
 	return s.cfg.Carrier
 }
 
-// sessionClosed gates the origin bound to a closed session (origin.Away).
+// sessionClosed gates the origin bound to a closed session (origin.Away) and
+// drops the DURABLE assertions that wait on it.
 func (s *roleState) sessionClosed(id fsapi.UUID) {
 	s.mu.Lock()
-	o := s.origin
+	o, c := s.origin, s.closure
 	s.mu.Unlock()
+	if c != nil {
+		c.early.drop(id)
+	}
 	if o != nil {
 		o.origin.Away(id)
 	}

@@ -63,7 +63,7 @@ func (j rollingJournals) Open(ctx context.Context, stream record.OriginStream) (
 		return nil, 0, err
 	}
 	if j.bounded > 0 {
-		if err := src.ReserveRelease(ctx); err != nil {
+		if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 			return nil, 0, err
 		}
 	}

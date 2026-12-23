@@ -103,6 +103,17 @@ func (s *SessionCarrier) link(to record.Launch) (carrierLink, error) {
 	}
 }
 
+// readyLinks returns the registered sessions that are READY here.
+func (s *SessionCarrier) readyLinks() []carrierLink {
+	s.mu.Lock()
+	links := make([]carrierLink, 0, len(s.links))
+	for _, l := range s.links {
+		links = append(links, *l)
+	}
+	s.mu.Unlock()
+	return slices.DeleteFunc(links, func(l carrierLink) bool { return !s.repl.SessionReady(l.header.Session) })
+}
+
 // send frames body on l, checks it with the Authorizer as the socket
 // Endpoint would (Outgoing) and writes the exact 3.0 envelope.
 func (s *SessionCarrier) send(ctx context.Context, l carrierLink, kind transport.Kind, class transport.Class, body []byte) error {

@@ -102,7 +102,8 @@ func (b *barrierOp) finish(state BarrierState) {
 // SubmitBarrier admits a BARRIER for fsync, fdatasync or directory fsync and
 // sends it to A. A retry of the same ID returns the existing status. The
 // barrier covers what A ordered before it across all origins; requests not
-// yet submitted are not covered.
+// yet submitted are not covered. A stream without room for the frame gives
+// ErrFull, and nothing is registered or sent.
 func (o *Origin) SubmitBarrier(ctx context.Context, id record.UUID, scope BarrierScope) (BarrierStatus, error) {
 	peer, ok := o.cfg.Peer.(BarrierPeer)
 	if !ok || scope < FileSync || scope > VolumeSync || !id.Valid() {
@@ -124,6 +125,11 @@ func (o *Origin) SubmitBarrier(ctx context.Context, id record.UUID, scope Barrie
 		return BarrierStatus{}, o.blocked
 	}
 	if b == nil {
+		// A holds the closure from the capture until O's frame is durable, so
+		// a barrier this stream has no room for must not reach A.
+		if err := o.barrierRoom(id); err != nil {
+			return BarrierStatus{}, err
+		}
 		b = &barrierOp{id: id, scope: scope, state: BarrierSubmitted, done: make(chan struct{})}
 		if o.barriers == nil {
 			o.barriers = map[record.UUID]*barrierOp{}
@@ -135,6 +141,39 @@ func (o *Origin) SubmitBarrier(ctx context.Context, id record.UUID, scope Barrie
 	}
 	b.sent = true
 	return b.status(), nil
+}
+
+// barrierRoom asks the stream for the room of a barrier with one cut per volume
+// and one source per volume and admitted origin. A's body can still name more,
+// and other new work can take the room before it arrives; HandleBarrier then
+// returns ErrFull, and the body can be delivered again.
+func (o *Origin) barrierRoom(id record.UUID) error {
+	if o.admitter() == nil {
+		return nil
+	}
+	a := o.cfg.Authority
+	p := record.NormalBarrier{Authority: a, Origin: o.cfg.Stream, Recipient: o.m}
+	for _, v := range a.Volumes[:min(len(a.Volumes), 64)] {
+		s := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: a.Sequencer.Node, Journal: o.cfg.Stream.Journal}
+		slot := record.OrderedSlot{Authority: o.hash, Sequencer: a.Sequencer, Serial: 1}
+		p.Cuts = append(p.Cuts, record.NormalCut{Volume: v.Volume, Selected: record.SelectedRef{Slot: slot, Certificate: record.NormalRef{Stream: s, Sequence: 1, Creator: a.Sequencer, Kind: record.NormalSelectionKind}}})
+		for _, node := range a.Admitted {
+			if len(p.Sources) == 4096 {
+				break
+			}
+			s.Origin = node
+			holder := record.Launch{Node: node, Incarnation: o.cfg.Launch.Incarnation}
+			p.Sources = append(p.Sources, record.SourceCoverage{Stream: s, Holder: holder, Through: 1, Last: record.NormalRef{Stream: s, Sequence: 1, Creator: holder, Kind: record.NormalResultKind}})
+		}
+	}
+	frame, err := o.encodeAt(o.position(), id, p)
+	if err == nil {
+		err = o.room(frame)
+	}
+	if err != nil {
+		return unwritten(err)
+	}
+	return nil
 }
 
 // HandleBarrier checks A's captured barrier body and durably records it in
