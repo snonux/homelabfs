@@ -3,11 +3,12 @@
 > **What:** independent review of `origin/rc5-trim-key` 89687880, merge base with
 > `origin/main` 2a268269. **When:** before rc5 is merged, and before the key is set
 > anywhere. **Sections:** Verdict; Blocking; Not blocking; The five questions; Tests;
-> Not checked; Round 2 (the cures, at 3c27ddcf).
+> Not checked; Round 2 (the cures, at 3c27ddcf); Round 3 (N7 and N8, at 76388519).
 
-**Current verdict, round 2 at 3c27ddcf: PASS for the merge, with the key off by
-default.** The acceptance of N1 can stay. N7 and N8 have to be closed before the key is
-set anywhere. See [Round 2](#round-2). The verdict below is that of round 1.
+**Current verdict, round 3 at 76388519: PASS for the merge, with the key off by
+default.** N7 and N8 are closed. One new finding, N9, is wording in the runbook and the
+spec; correct it before the key is set anywhere. See [Round 3](#round-3). The verdict
+below is that of round 1.
 
 ## Verdict
 
@@ -389,3 +390,124 @@ of 150 mixtures; the numbers above are from four seeds of 700.
 - The full suite, the race detector, and the author's tests, my round 1 tests among
   them: not run again.
 - The merge with `main` d0043b91, and 9c5 beyond the choice of the anchor.
+
+## Round 3
+
+Short review of 76388519 against 3c27ddcf (cures 0f8453b4, faster tests 63197cb4).
+
+**PASS for the merge, with the key off by default. No blocking finding.** N7 and N8 are
+closed. N9 is a wrong refusal that the page explains wrongly. Nothing was fixed.
+
+### 1. N7: the floor of the redo commit is right
+
+- **Only for a proven journal.** `AnchorFloor` is called in one place, behind the check
+  of the anchor and of the mark, and behind the whole redo. The condition is a journal
+  without its beginning and a record with floor 0. So the anchor is next_floor, and
+  part 1 of round 2 holds for it. A whole journal gets no floor.
+- **No other commit can take it.** It is set just before `RecoverDone`. Only a commit
+  marked as the redo's takes it, and that clears it. With a floor waiting,
+  `flushLayer` commits also when the layer is empty, so neither the floor nor the mark
+  of the redo commit is left over. It lives in the open store. A start that fails
+  before it closes the store without a commit, and the next start opens a new one.
+  A start that failed in its redo left floor 0, and the next one served
+  (`TestRC5Review3FailedStartThenAnother`). A failed index commit was only read.
+- **Key on and off:** both write floor = next_floor, and neither drops anything.
+- **Killed before, in and after the commit** (`TestRC5Review3KilledAroundFloorCommit`):
+  eleven points, both keys, with a redo and with nothing to redo. Every copy had floor 0
+  up to `commit-pages` and next_floor from `commit-meta` on. Each then served everything
+  with both keys, in both orders.
+- **That commit lost as well** (`TestRC5Review3LostAgain`): the old record was put under
+  60 later moments. No start served a journal that does not fit it, and none served
+  wrong bytes.
+- My red test of round 2 is green.
+
+**N9. The start after a lost first trim is refused without any kill.** Does not block.
+`TestRC5Review3PartOfBlockInRedo`: a file has one line when record P is written. One
+more line is appended, and P+1, the commit of the first trim, is lost. Both keys refuse:
+`redo source sequence 28: IO: payload block checksum mismatch: block 0`.
+
+- The payload is newer than P's checksum, so any acknowledged write to part of a block
+  that P knows is enough. An append to a log does it. With its whole journal the same
+  volume starts, by a rebuild.
+- So the acceptance of N1 helps only a volume without such a write since P. It fails
+  closed, and it needs storage that lost a confirmed commit. That is known in kind: the
+  spec says that this redo has no guard.
+- The texts name too narrow a cause. The runbook says "and then a write was cut off",
+  the spec "a torn block from before it, or from a kill during it". Say that an
+  ordinary overwrite since the last kept checkpoint is enough. Point 5 of the check
+  list should say it too.
+
+### 2. N8: neither side can take the other's directory
+
+Replication: mkdir, shared lock, is the locked directory the one at the path, look for
+`REUSE`. Trim: exclusive lock, same comparison, `rmdir`, write `REUSE`, look for any
+`normal-journal`.
+
+| Order or crash | Result |
+|---|---|
+| replication killed after mkdir | trim removes the empty directory and starts |
+| replication holds the lock, nothing written | trim is refused, writes no `REUSE`, and starts once the other stopped |
+| replication locks between trim's lock and `rmdir` | its lock is refused |
+| replication opened the directory that was removed | the comparison refuses it |
+| replication starts behind the removal, before `REUSE` | trim sees the new directory and stops, also if the replication was killed |
+| after that | one start with neither key frees the volume for either |
+
+- **A directory that ever held a frame:** `rmdir` removes only an empty one, the node
+  records `incarnations` before it writes a frame, and no code removes that directory
+  or a stream. Only a person who removes both by hand gets past it.
+- **A running replication:** `TestRC5Review3JournalLockRace` ran both sides against each
+  other without order, 6,000 tries. In 3,637 the replication got its lock, 2,027 times
+  the directory was removed, and no holder lost it. Also green with the race detector.
+- A `replication-serve` of an older version takes no lock. It is exposed only between
+  its mkdir and its `incarnations`. Do not change versions with one just starting.
+
+### 3. 63197cb4: no case was dropped or made blind
+
+- **Shared state.** Tests that set `trimFailpoints` or the log are sequential, and Go
+  resumes parallel tests only after those. Saved volumes are copied for each test.
+- **The bound is still reached.** I took the pace with the key off away again, as in
+  round 1. The small soak was red in 3 of 3 runs, in 5 of 12 volumes, by the bound.
+  One volume alone would often miss it, so keep all four. Without the mutant it is
+  green in 16 s.
+- **Kills on both sides of the first trim.** At 63197cb4 alone six cases had lost the
+  state behind it, as the author says. With the fifth hit they have it: at all six
+  commit steps hit 1 is before the trim and hit 5 behind it
+  (`TestRC5Review3SmallHistoryTrims`).
+- **Less than before, and said so:** the small `FilledByRemovesOverNFS` stays full, so
+  only the long run shows that a volume gets free.
+- The soak's new repair of a half frame hides nothing: the next start must still serve
+  every acknowledged write. In my four runs no kill hit there, so I did not see it work.
+
+### 4. The runbook's new rows
+
+- The heading, the second cause of the first row, "Any other message" and the way out
+  beside `REUSE` close what round 2 listed. I followed the way out: it works.
+- The row of N7's message has the right advice and too narrow a cause: N9.
+- The row "a replication may be starting on this node" is right. Its counterpart from
+  `replication-serve`, "a start with trim may be running on this node", has no row.
+  "Any other message" covers it.
+
+### Tests of round 3
+
+On `rc5-review-tests`, over 76388519, on Linux. All green.
+
+| Test | Time |
+|---|---|
+| `TestRC5Review3KilledAroundFloorCommit` | 10 s |
+| `TestRC5Review3FailedStartThenAnother` | 1 s |
+| `TestRC5Review3LostAgain` | 9 s |
+| `TestRC5Review3PartOfBlockInRedo` (logs N9) | 3 s |
+| `TestRC5Review3JournalLockRace`, `...BothOrders` | 1 s |
+| `TestRC5Review3SmallHistoryTrims` | 10 s |
+
+One slip: I made the mutant of part 3 first with `sed -i`, against the rules of this
+review. I restored the file from git and made it again with the editor. No product file
+is in a commit.
+
+### Not checked in round 3
+
+- FreeBSD and ZFS: the two test packages only pass `go vet` for FreeBSD. The lock of a
+  directory was not run there.
+- Power cuts and real SIGKILLs around the floor's commit: the kills are file copies.
+- `replication-serve` as a running process beside a trim start.
+- The long runs (`HFS_RC5_LONG=1`), the full suite, and what came in with `main`.
