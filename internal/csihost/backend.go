@@ -80,9 +80,9 @@ type Backend struct {
 	// boots maps a guest boot to the VM process it was seen in. Only a step
 	// uses it.
 	boots map[csirecord.ID]string
-	// lost is the complete stage whose claim was seen to be another's. A later look
-	// that fails for whatever reason answers IO for it, never JUKEBOX. Only a step
-	// uses it.
+	// lost is the complete stage that got IO because its claim was seen to be
+	// another's. It is never readopted, whatever the claim says later. The daemon's
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
 	lost uint64
 
 	mu sync.Mutex
@@ -255,26 +255,26 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 	b.next(false)
 }
 
-// withheld is claimState for the current stage. A claim that was another's once can
-// be free, missing or unreachable later; that does not bring it back.
+// withheld is claimState for the current stage, and remembers a stage that gets IO.
 func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 	state, denied = claimState(err)
-	if cur, ok := b.current(); ok && cur.State == csirecord.Staged {
-		if state == nfsfront.ClaimRefused {
-			b.lost = cur.Generation
-		}
-		if b.lost == cur.Generation {
-			state = nfsfront.ClaimRefused
-		}
+	if cur, ok := b.current(); ok && cur.State == csirecord.Staged && state == nfsfront.ClaimRefused {
+		b.lost = cur.Generation
 	}
 	return state, denied
+}
+
+// gotIO reports that the current stage was refused for good in this lifetime.
+func (b *Backend) gotIO() bool {
+	cur, ok := b.current()
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
 }
 
 // claimState is what the export answers after a claim check failed with err.
 // denied is false if err says nothing about the claim.
 func claimState(err error) (state nfsfront.ClaimState, denied bool) {
 	switch {
-	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrCorrupt):
+	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrClaimOlder), errors.Is(err, csirecord.ErrCorrupt):
 		// A lost claim that nobody else is known to have had. Waiting keeps the
 		// guest's unwritten pages while an operator looks; IO would drop them.
 		return nfsfront.ClaimUnknown, true

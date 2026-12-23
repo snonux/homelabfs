@@ -188,13 +188,13 @@ What a view's export answers to volume calls:
 |---|---|---|
 | Stage record current, for RW the claim held, ServingReady | Served | Normal |
 | Recovering, or the stage record or claim not verified yet after a restart | `NFS3ERR_JUKEBOX` | I/O waits, then continues |
-| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted |
+| Stage record retired, claim held by another worker, or no stage record at all | `NFS3ERR_IO` | Clear failure; a leftover mount can be unmounted, but if the claim was lost to another, [only by hand](CSI-records.md#lost-claim-answers) |
 | Volume blocked for good | `NFS3ERR_IO` (`FinalRefusal`); a write admitted on a volume blocked by space gets `NFS3ERR_NOSPC` | The same; wins over JUKEBOX |
 
 The front end can answer so since task `pa5` (`internal/nfsfront/claim.go`), and
 the daemon does under `nfs_csi`. A lost claim (missing, unreadable, or free and older
 than the stage) answers JUKEBOX until an operator acts: IO would drop the guest's
-unwritten pages. A free claim that has passed on [answers IO](CSI-records.md#lost-claim-answers).
+unwritten pages. A free claim that may have passed on [answers IO](CSI-records.md#lost-claim-answers).
 If a running host learns that its claim is gone (`Stage`, `ClaimStatus`, `Publish`), it withdraws the export at once. A stage that is not complete or is ending has no
 mount to serve and answers IO. Each view has its own claim source, a local
 in-memory answer: current, refused, or unknown, which is also the default. A

@@ -88,15 +88,25 @@ For a `staged` record with generation `s`, after the host looked at the claim:
 | Names `s` with this host's `Store`, `View` and `Boot` | Served | It holds |
 | Cannot be read (store unreachable) | A serving export goes on; one that has not checked yet: JUKEBOX | A claim never moves away from a running host |
 | Missing, corrupt, or free with `Highest` below `s` | JUKEBOX | Lost, provisioned again, or an older copy of the store. Nobody else is known to have staged; waiting keeps the guest's unwritten pages while an operator looks |
-| Free with `Highest` of `s` or more | `NFS3ERR_IO` | The store knew `s` or a later stage and it ended: the right has passed on |
-| Of another worker, or of this one with other fields | `NFS3ERR_IO` | Another may write, or the records contradict it |
+| This record store's own, with `Highest` below `s` | JUKEBOX | An older copy of the store; as above |
+| Free with `Highest` of `s` or more | `NFS3ERR_IO` | The right may have passed on, and is treated as if it had. It is not certain: the end of an abandoned stage raises `Highest` too, although the claim perhaps never named it |
+| Of another worker, also with `Highest` below `s` | `NFS3ERR_IO` | Another may write. An older copy looks the same as a new holder |
+| Of this worker with other fields | `NFS3ERR_IO` | The records contradict it |
 
-- **IO stays.** Once a look gave IO for `s`, a later look that finds the claim free,
-  missing or unreachable keeps it: another worker's `Unstage` does not bring JUKEBOX
-  back. Only a claim that names `s` again, which an operator restored, serves it again.
-- **Limit.** That memory is the daemon's, not the record file's. After a restart the
-  table applies anew, so a claim that was another's and was then lost gives JUKEBOX. It
-  never gives service. So JUKEBOX alone does not prove that nobody else wrote.
+- **IO stays.** Once a look gave IO for `s`, this daemon never serves `s` again and no
+  longer reads its claim, also if the claim names `s` again: another worker may have
+  written meanwhile, and the old guest's pages must not land on that.
+- **Limit: the daemon forgets it.** That memory is not in the record file. After any
+  restart, also one by a supervisor or a host reboot, the table applies anew: a restored
+  claim that names `s` is **served**, and one that was another's and was then lost gives
+  JUKEBOX. So before an old claim is restored, or an old copy of the claim store comes
+  back, the operator must know that no other worker has or had a stage since `s`; the
+  daemon does not prevent it after a restart. A durable mark needs a new record field and
+  an audited command that lifts it: a task of its own.
+- **Cleaning up after IO.** `Status` then names no authority, so the driver sends no
+  `Unstage` and the volume stays blocked for this worker. The guest can unmount by hand.
+  The host would accept an `Unstage` under the authority in the stage's record, but no
+  tool sends one.
 
 ## Provisioning a claim (yb5)
 
@@ -108,7 +118,10 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
 - **Refuses by default.** Without the exact confirmation the command says what to
   write and asks nothing. The daemon checks the confirmation, node, volume and
   generation again. The confirmation is the operator's word that **no host has ever
-  staged the volume**: one host cannot see another's records.
+  staged the volume**. The command checks only this host's records. It cannot see: a
+  stage or a serving export on another host; a claim that was deleted, or lost when etcd
+  was wiped or restored; records of this host that were made anew or rolled back.
+  Check every host first.
 - **Control level**: the daemon's UID only. It makes a claim that nobody holds and
   never moves or frees one, so it is no Recovery operation. A daemon without
   `nfs_csi` does not know it.
@@ -117,6 +130,8 @@ over the [admin socket](Administration.md#socket-and-authentication), operation
   `highest`, and exit status 0. So a repeat is harmless.
 - **Not for a lost claim.** If this host's records ever allocated a stage
   (`LastStage` is not 0), a missing claim is a lost one and the command refuses. No
-  tool restores a lost claim. A record directory that was made anew no longer shows it.
+  tool restores a lost claim. A record directory that was made anew no longer shows it;
+  one that served another volume before keeps its `LastStage`, so the command refuses.
 - **Audit**: `denied`, or `requested` and then `applied`, `unchanged`, `rejected` or
-  `uncertain`. The last one means that the store did not answer: ask again.
+  `uncertain`. The last one means that the write had no answer: ask again. The daemon
+  answers within 1.5 s, so a slow etcd gives an error or `uncertain`; a repeat is safe.

@@ -237,8 +237,11 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 	if r.Claim.Worker != "" && r.Claim.Worker != s.owner.Worker {
 		return fmt.Errorf("%w: %s", ErrClaimHeld, r.Claim.Worker)
 	}
-	if r.Claim.Worker == "" && r.Claim.Highest < cur.Generation {
+	switch older := r.Claim.Highest < cur.Generation; {
+	case older && r.Claim.Worker == "":
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimFree, cur.Generation)
+	case older && r.Claim.Store == s.owner.Store:
+		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimOlder, cur.Generation)
 	}
 	return fmt.Errorf("%w: claim does not name stage %d", ErrClaimMismatch, cur.Generation)
 }

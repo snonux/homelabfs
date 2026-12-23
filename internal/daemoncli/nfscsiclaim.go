@@ -54,7 +54,8 @@ func runNFSCSIClaim(ctx context.Context, args []string, output, stderr io.Writer
 		return errors.New("nfs-csi-claim requires nfs_csi")
 	}
 	if want := admin.CSIClaimConfirmation(c.VolumeID); *confirm != want {
-		return fmt.Errorf("nfs-csi-claim refuses without --confirm %q: write it only if no host has ever staged this volume; a claim that was lost must not be made again", want)
+		return fmt.Errorf("nfs-csi-claim refuses without --confirm %q: write it only if no host has ever staged this volume; a claim that was lost must not be made again. "+
+			"This checks only this host's records. It cannot see: a stage or a serving export on another host; a claim that was deleted, or lost when etcd was wiped or restored; records of this host that were made anew or rolled back. Check every host first", want)
 	}
 	if err := checkNode(c); err != nil {
 		return err

@@ -22,6 +22,12 @@ var (
 // whatever state, it changes nothing and returns that one. It looks only at this
 // host's records: that no other host ever staged the volume is the caller's word.
 func (b *Backend) Provision(ctx context.Context) (c csirecord.Claim, created bool, err error) {
+	writing := false
+	defer func() {
+		if writing && errors.Is(err, errBroken) { // a panic during or after the write
+			err = errors.Join(ErrUncertain, err)
+		}
+	}()
 	err = b.step(func() error {
 		if _, _, failed, _ := b.view(); failed {
 			return csirecord.ErrFailed
@@ -32,8 +38,9 @@ func (b *Backend) Provision(ctx context.Context) (c csirecord.Claim, created boo
 			return err
 		}
 		if last := b.c.Records.LastStage(); last != 0 {
-			return fmt.Errorf("%w: stage %d was recorded here", ErrClaimLost, last)
+			return fmt.Errorf("%w: stage %d was recorded here (also of another volume, if this record directory served one before)", ErrClaimLost, last)
 		}
+		writing = true
 		// The write needs the key to be absent still, so it never replaces a claim.
 		switch err := csirecord.ProvisionClaim(ctx, b.c.Claims, b.c.Volume); {
 		case err == nil:

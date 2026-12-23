@@ -118,12 +118,15 @@ func TestClaimSeenHeld(t *testing.T) {
 	other.unstage(theirs)
 	h.look()
 	h.want("released", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
-	// A later stage of this host is not marked by it.
+	// Its own claim does not bring it back either, but a later stage is not marked.
 	h.claims.ClaimStore = h.memory
-	h.mustSettle()
-	if err := h.unstage(boot1, s); err != nil {
+	h.look()
+	h.want("claim back", csihostapi.ReasonUnverified, csihostapi.AnswerRefusing)
+	cur, _ := h.current()
+	if err := h.Unstage(t.Context(), ref(boot1, s), cur.Authority); err != nil {
 		t.Fatal(err)
 	}
+	h.mustSettle()
 	h.mustStage(boot1)
 	h.claims.ClaimStore = csirecord.NewMemoryClaims(testCluster)
 	h.look()
@@ -175,6 +178,8 @@ func TestFirstPublishReadsTheClaim(t *testing.T) {
 		t.Fatal(n, "publications recorded without the claim")
 	}
 	h.claims.ClaimStore = h.memory
+	h.look() // not served again in this lifetime
+	h.start()
 	h.mustSettle()
 	epoch := h.status().Authority.Epoch
 	if _, err := h.Publish(t.Context(), h.publish(boot1, s)); err != nil || published() != 1 || h.status().Authority.Epoch != epoch {
