@@ -134,3 +134,50 @@ func TestStaleLogDoesNotReplaceARecord(t *testing.T) {
 		t.Fatalf("the records after it: %+v", got)
 	}
 }
+
+// TestDamagedRecordIsNotCalledUnfinished (7d5): a record that can have been
+// confirmed must never get the advice to move it away.
+func TestDamagedRecordIsNotCalledUnfinished(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		ordinal uint64
+		short   bool
+	}{{"short, but not the last", 1, true}, {"last, but whole with another byte", 2, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			l, err := w.store.Create(ctx, testAttempt, testClosure, ctl1, testHeader())
+			if err == nil {
+				err = l.commit(ctx, Record{Type: TypeIntent, Phase: Reserve})
+			}
+			name := l.dir + "/" + recordName(tc.ordinal)
+			if err == nil && tc.short {
+				err = cutRecord(w, name, "short")
+			} else if err == nil {
+				err = flipByte(w, name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = w.store.Load(ctx, testAttempt, testClosure, ctl2)
+			if !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), name+" is damaged") || strings.Contains(err.Error(), "unfinished") {
+				t.Fatalf("load should call %s damaged: %v", name, err)
+			}
+		})
+	}
+}
+
+func flipByte(w *world, name string) error {
+	ctx := context.Background()
+	f, err := w.disk.Open(ctx, name, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	var b [1]byte
+	if _, err := f.ReadAt(ctx, b[:], 60); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	b[0] ^= 1
+	_, err = f.WriteAt(ctx, b[:], 60)
+	return errors.Join(err, f.Close())
+}
