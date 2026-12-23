@@ -79,10 +79,6 @@ func paceStep(limit, share int64) int64 { return max(1, limit/share) }
 // hold and nothing makes room (docs, "Small limits").
 func (c *Config) trimLimits() []string {
 	l := c.historyLimits()
-	bytesName := "Apply.MaxBytes"
-	if c.Segment.Recovery.Limits.Bytes < c.Apply.MaxBytes {
-		bytesName = "Segment.Recovery.Limits.Bytes"
-	}
 	growing := func(limit int64) int64 { return limit - limit/8 } // growingTier's share
 	segments := func(limit int64) int64 { return int64(growingTier.segmentsFor(int(limit))) }
 	var short []string
@@ -92,7 +88,7 @@ func (c *Config) trimLimits() []string {
 		share          func(int64) int64
 	}{
 		{"Apply.MaxFrames", l.frames, paceFrames, growing},
-		{bytesName, l.bytes, int64(c.Limits.IOBytes) + paceBytes, growing},
+		{c.bytesLimit(), l.bytes, int64(c.Limits.IOBytes) + paceBytes, growing},
 		{"Storage.Limits.Operations", l.effects, 1, growing},
 		{"Segment.Recovery.Limits.Segments", l.segments, 1, segments},
 	} {
@@ -103,15 +99,65 @@ func (c *Config) trimLimits() []string {
 	return short
 }
 
-// roomFor is the smallest limit whose share holds paceHeld steps, each longer
-// by one command. The search starts at a value that is never too large:
-// 7/8 of the limit less paceHeld/paceShare of it is 9/16.
+// bytesLimit names the smaller of the two limits of journal bytes.
+func (c *Config) bytesLimit() string {
+	if c.Segment.Recovery.Limits.Bytes < c.Apply.MaxBytes {
+		return "Segment.Recovery.Limits.Bytes"
+	}
+	return "Apply.MaxBytes"
+}
+
+// roomFor is the smallest limit from which on the share holds paceHeld steps,
+// each longer by one command. 7/8 of a limit less paceHeld/paceShare of it is
+// 9/16 of it, so every limit from the first value on is enough: the 32 covers
+// what the divisions and the segments' share round off.
 func roomFor(command int64, share func(int64) int64) int64 {
-	limit := paceHeld * command * 16 / 9
-	for paceHeld*(paceStep(limit, paceShare)+command) > share(limit) {
-		limit++
+	limit := paceHeld*command*16/9 + 32
+	for paceHeld*(paceStep(limit-1, paceShare)+command) <= share(limit-1) {
+		limit--
 	}
 	return limit
+}
+
+// logFullHistory says at the start that the history leaves no room for the
+// steps before the next trim. A volume that Trim off had filled, its removes
+// included, then stays full: a step needs a SEAL, a new segment and a command,
+// and removes may use a limit to its end. Only a larger limit gets it going.
+// The line names one that is enough for small commands. It is caution: such a
+// volume may also recover by itself.
+func (s *Service) logFullHistory(ctx context.Context) error {
+	if !s.config.Storage.Trim {
+		return nil
+	}
+	held, err := s.heldHistory(ctx)
+	if err != nil {
+		return err
+	}
+	l := s.pace.limits
+	for _, v := range []struct {
+		name               string
+		used, limit, small int64 // small: a step's frames and a small command
+	}{
+		{"Apply.MaxFrames", held.frames, l.frames, paceFrames},
+		{s.config.bytesLimit(), held.bytes, l.bytes, paceBytes},
+		{"Storage.Limits.Operations", held.effects, l.effects, 2},
+		{"Segment.Recovery.Limits.Segments", held.segments, l.segments, 1},
+	} {
+		// While the history is long a step is due each 1/lateShare.
+		need := v.used + (paceHeld-1)*(paceStep(v.limit, lateShare)+v.small)
+		if need > v.limit && v.used > v.limit/2 {
+			s.logTrim(fmt.Sprintf("%s is %d and %d are used: the history is full or nearly so, and a trim may never come. To free it, start with %d or more, change something, and start with the old value again", v.name, v.limit, v.used, need+need/4))
+		}
+	}
+	return nil
+}
+
+func (s *Service) logTrim(line string) {
+	logf := s.config.Logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("fsservice: start: Storage.Trim: %s", line)
 }
 
 // startPace opens the account at a start: everything retained counts as
@@ -120,12 +166,8 @@ func (s *Service) startPace(ctx context.Context) error {
 	if !s.config.Storage.Trim {
 		return nil
 	}
-	logf := s.config.Logf
-	if logf == nil {
-		logf = log.Printf
-	}
 	for _, line := range s.config.trimLimits() {
-		logf("fsservice: start: Storage.Trim: %s", line)
+		s.logTrim(line)
 	}
 	held, err := s.heldHistory(ctx)
 	s.pace = historyPace{limits: s.config.historyLimits(), grown: held}

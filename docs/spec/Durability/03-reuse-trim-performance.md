@@ -214,8 +214,8 @@ key). With it off nothing below applies. With it on
   logs the limit and the smallest value that is enough (for bytes about 9 MiB
   with 1 MiB commands). Below it a command may get `NO_SPACE` before a trim,
   and at fewer than 13 segments a volume may fill. A volume that Trim off
-  had filled allows at most one remove fewer in the smallest limits, and may
-  stay full, as with Trim off (`TestTrimWithSmallLimits`).
+  had filled allows at most one remove fewer in the smallest limits
+  (`TestTrimWithSmallLimits`), and may stay full (below).
 - **Leftovers count.** A clean stop commits a floor and unlinks nothing, and
   a killed trim leaves files. Every discovery counts these files against the
   limits of segments and bytes, but the writer did not: a volume that filled
@@ -223,12 +223,22 @@ key). With it off nothing below applies. With it on
   counts them, with Trim on and off, and with Trim on a start unlinks them
   before it serves, after it synced the workspace and its pointer
   (`TestFullVolumeWithLeftoversStarts`, `TestWriterCountsLeftovers`). A
-  volume already stopped in that state starts with a larger limit.
+  volume already stopped in that state starts with a larger limit. With Trim
+  switched off again leftovers stay and also count against `Apply.MaxBytes`,
+  which a start does not ask of them: the volume takes less than it could
+  until Trim is on.
 - **What it does not cover.** A failed trim or commit, a floor holder that
   blocks (none exists today), and the limits that do not count history
-  (space, objects, reservations) still end in their own errors. A volume
-  filled with Trim off and then opened with Trim on may need a few removes
-  before it grows again (`TestTrimAfterFullWithoutTrim`).
+  (space, objects, reservations) still end in their own errors.
+- **A volume filled with Trim off** and then opened with Trim on. Filled by
+  growing commands it needs a few freeing commands before it grows again
+  (`TestTrimAfterFullWithoutTrim`). Filled by its removes too, it stays full
+  at any limit: a step needs a SEAL, and removes may use the history to its
+  end. Then no command is admitted, no step comes and no trim, over any
+  number of starts. It can be read as before. The way out is one run with a
+  larger limit: the start logs the limit, what is used and a value that is
+  enough. After a few changes the history is trimmed, and the old limit holds
+  again (`TestVolumeFilledWithoutTrimStaysFull`).
 - **Cost.** One extra segment and one checkpoint per step: with the
   defaults one per about 128 small writes.
 - **With Trim off** nothing is counted, waited for or cut

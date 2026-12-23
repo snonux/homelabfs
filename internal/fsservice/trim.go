@@ -93,6 +93,11 @@ func (s *Service) trimJournal(ctx context.Context, floor index.Mark) error {
 	}
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	return s.trimTo(ctx, floor)
+}
+
+// trimTo is trimJournal under the source lock, which the caller holds.
+func (s *Service) trimTo(ctx context.Context, floor index.Mark) error {
 	ref := apply.FrameOf(floor)
 	fp := s.config.Storage.Failpoints
 	fail := func(stage string) error {
@@ -164,9 +169,16 @@ func (s *Service) openTrim() {
 // commands whose commits lead to the next trim. The kept record names the
 // anchor, so this is the trim that the last run did not finish. A failure
 // is one of a trim: it is reported (TrimStatus), and the files still count.
+// The start sweep's last commit may trim at the same time and move the anchor,
+// so it is read under the source lock.
 func (s *Service) trimLeftovers(ctx context.Context) {
-	if s.config.Storage.Trim {
-		_ = s.trimJournal(ctx, s.anchor)
+	if !s.config.Storage.Trim {
+		return
+	}
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	if storage.MarkSequence(s.anchor) != 0 {
+		_ = s.trimTo(ctx, s.anchor)
 	}
 }
 
