@@ -9,12 +9,13 @@
 > journal before it reads it (J0, also on the default path); Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18), with the
 > operator rule on `IntervalBytes` after a crash; Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with The pace of the history (task ub5), Operation IDs under
+> (storage step S6, task k55 part 2, 2026-12-18), with The pace of the history (task ub5;
+> rc5: also what a trimmed volume keeps of it with Trim off), Operation IDs under
 > Trim (task q65) and Redo of a torn block
 > (storage step S6b: durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, a blocked stop and the undo of a failed
 > journal write, downgrade, bounded reopen,
-> when Trim may go on); The undo on a full ZFS dataset; Performance
+> when Trim may go on, with a check list); The undo on a full ZFS dataset; Performance
 > consequence and validation. This summary is not normative; the text below
 > decides.
 
@@ -107,6 +108,8 @@ With it on:
   the old value or a larger one. To lower the value, first stop the service
   cleanly, then change it. No daemon key sets it today; only code does
   (`nfsdev.TrimSizes`). Test: `TestLowerIntervalAfterCrashRefuses`.
+  A new version with a smaller default does the same to a killed trimmed volume:
+  stop cleanly before such an upgrade, else start the old version once more.
 - **Fall back.** Any refusal (a missing, stale, foreign or corrupt
   checkpoint, a mark not in this journal, a suffix over the bound, a redo
   failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
@@ -122,8 +125,10 @@ With it on:
 ## Journal trim (storage step S6, task k55 part 2, 2026-12-18)
 
 Switch `storage.Config.Trim`, **off by default**; it requires `Reuse` (K2)
-and is turned on only in tests and through `nfsdev.OpenTrimming` (no daemon
-key). With it off nothing below applies. With it on
+and is turned on by tests, `nfsdev.OpenTrimming` and the daemon key
+[`trim`](../Configuration.md#trim) (rc5), which turns on both. It is refused with a
+`Protocol` (`TestTrimRefusesProtocol`). With it off nothing below applies, except to a
+volume that was trimmed before (the pace, below). With it on
 ([S5 plan](../../design/Storage-core-S5-plan.md) 4 and 6.1):
 
 - **Floor.** Each record names a `floor` and a `next_floor`, both SEALs.
@@ -183,9 +188,10 @@ key). With it off nothing below applies. With it on
   does not open (S6a: `TestTrimKillMidRewriteFailsClosed`). S6b (below)
   makes a kill between a payload write and its sum update reopen
   (`TestTrimKillMidRewriteReopens`) and bounds the reopen's work.
-- **Refused while Trim is on (K9).** The controlled cut, its journal info
-  and the controlled suspend, and `Store.Export` once receipts were trimmed
-  (image 1.0 needs every receipt).
+- **Refused while Trim is on, and with Trim off on a trimmed volume (K9).** The
+  controlled cut, its journal info and the controlled suspend
+  (`TestControlledRefusesTrimmedVolume`), and `Store.Export` once receipts were
+  trimmed (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
 
 ### The pace of the history (task ub5, 2026-12-23)
@@ -260,7 +266,18 @@ key). With it off nothing below applies. With it on
 - **Cost.** One extra segment and one checkpoint per step: with the
   defaults one per about 128 small writes.
 - **With Trim off** nothing is counted, waited for or cut
-  (`TestPaceOffWithoutTrim`).
+  (`TestPaceOffWithoutTrim`, `TestNeverTrimmedIsNotPaced`), **unless a trim has
+  dropped the journal's beginning** (rc5). Such a volume has no genesis to rebuild
+  from, so a suffix over the redo bound would end it whatever the switch says. It
+  takes the steps of the redo bound: wait for the pending commit, then ask for a
+  cut. It closes no segment and drops nothing (`TestTrimOffAgainKillReopens`).
+- **A commit that hangs, fails or is slow** cannot leave a suffix over the bound,
+  with Trim on or off again. The next step waits for it, so the writes wait. A
+  failed one blocks the store before the next append, and a start that cannot
+  commit adds nothing to the journal. Tests kill the volume in each state and
+  open it (`TestHungCommitStopsWrites`, `TestFailedCommitStopsWrites`,
+  `TestSlowCommitKeepsBound`). A trimmed volume that is over the bound all the same,
+  by a changed bound, is told what starts it (`TestOverBoundNamesTheWay`).
 - Tests: `TestSmallWritesNeverFillHistory` (each limit as the first one),
   `TestMixedHistoryOverRestarts`, `TestShortRunsNeverFillHistory`,
   `TestLargeWritesNeverFillHistory`, `TestSlowCommitterNeverFillsHistory`,
@@ -397,8 +414,18 @@ are cited by number). With no floor, everything above is unchanged.
   merged after its durability review, the measurements hold, and o55 (S7:
   power cuts on FreeBSD/ZFS during writes, truncates, commits, trims and
   the redo) has passed; then only on disposable lab and canary volumes,
-  through `nfsdev.OpenTrimming` or a daemon key from its own task. Never
+  through `nfsdev.OpenTrimming` or the daemon key `trim`. Never
   on production. Until then Trim stays off by default.
+- **Check list before the key is set anywhere (rc5).** All of it, in this order:
+  1. o55 has passed on FreeBSD/ZFS with `--trim`, power cuts during a step
+     (SEAL, then cut), gc5's undo and the pointer write included, and plan 6's
+     measurements 1 and 2 were repeated there.
+  2. `volume-repair-tail` repairs a volume with a `REUSE` pointer. **Open:** it
+     refuses every one (C7), so a trimmed volume with half a frame has no way out.
+  3. The volume is a disposable lab or canary volume in the local profile, on a
+     node that never replicated.
+  4. The operator has read the [runbook](../../Trim-runbook.md) and has a snapshot
+     from before the first trim.
 
 ## The undo on a full ZFS dataset
 

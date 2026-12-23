@@ -366,6 +366,9 @@ func TestTrimRefusesReplication(t *testing.T) {
 		on := c
 		on.Trim = true
 		refused(name, on, dir+" holds the data of a replication", check)
+		if _, err := loadConfigMode(t.Context(), config, 1); err != nil {
+			t.Errorf("status is refused too: %v", err)
+		}
 		if _, err := openLocal(t.Context(), on); err == nil || !strings.Contains(err.Error(), dir+" holds the data") {
 			t.Errorf("the start with %s: %v", name, err)
 		}

@@ -273,6 +273,20 @@ makes it, once, through the running daemon.
 for `homelabfs metrics` and `homelabfs health`, and adds `history` to the status
 ([daemon wiring](Observability-daemon-wiring.md)).
 
+<a id="trim"></a>`trim` (bool, off by default; task rc5) lets the journal of a volume
+drop what a checkpoint holds, for `serve`, `mount`, `nfs-serve` and `nfs-supervise`,
+which read the same file ([Trim](Durability/03-reuse-trim-performance.md#journal-trim-storage-step-s6-task-k55-part-2-2026-12-18),
+[runbook](../Trim-runbook.md)). **Do not set it before the check list there is met.**
+The ready line then has `trim`. Off, a start is the one described below. On, it goes on
+from the workspace that `volume_dir/workspaces/REUSE` names and makes that name durable
+before the first trim. Off again after a trim it still starts from that workspace, and
+drops nothing more; off again before any trim it removes the name and is as before.
+`trim` is refused together with `all_origin`, with `normal-journal` or `incarnations`
+in `control_dir` (an earlier replication of any volume of this node), and by the
+controlled runtime; `all_origin` is refused for a volume that has `REUSE`. The check of
+the configuration refuses, and the start does once more under the volume's lock.
+`status` works with a refused pair of data and key, so that one can still look.
+
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
 starts, contacts or signals a daemon; a running `replication-serve` with no
@@ -466,7 +480,8 @@ configured. For half a frame at the very end there is an offline command:
 would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
 takes the volume's lock, refuses replication, and starts nothing
 ([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
-startup path. **Never trim the CLI volume's genesis source stream.** Aggregate
+startup path. **Never trim the CLI volume's genesis source stream by hand**; only
+[`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate
 disk capacity must account for all retained workspaces, source and reservations;
 the 4 MiB logical limit is not a total disk-space limit. Node/volume identity is
 local admission metadata, not cryptographic cluster authentication or a fence.

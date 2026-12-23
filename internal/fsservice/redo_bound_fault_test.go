@@ -245,6 +245,40 @@ func TestFailedCommitStopsWrites(t *testing.T) {
 	}
 }
 
+// TestFirstCheckpointWithoutRoom: a volume that ran without Trim is started with
+// it, and the dataset is full at the first checkpoint. The volume blocks, nothing
+// is dropped, and with room again it starts with Trim and without.
+func TestFirstCheckpointWithoutRoom(t *testing.T) {
+	f := &fixture{t: t, backend: "os", counter: 20000, base: t.TempDir()}
+	setupIn(t, f)
+	largeVolume(&f.c)
+	f.c.Storage.Trim = false
+	f.start()
+	h := f.create(f.c.Storage.Root, "kept").Handle
+	for i := range 8 {
+		f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: bytes.Repeat([]byte{byte(i)}, largeWrite)})
+	}
+	f.stop()
+	k := f.killed(true)
+	data := k.breakable()
+	k.start()
+	h, code := openFile(k, "kept")
+	if code != fsapi.OK {
+		t.Fatal(code)
+	}
+	var full error = syscall.ENOSPC
+	data.fail.Store(&full)
+	last, code, wait := (&historyLoad{f: k, h: h}).writeUntil(200)
+	wait()
+	if code == fsapi.OK || k.service.State() != Blocked || k.service.Trim().Removed != 0 {
+		t.Fatalf("%d writes, then %v; state %v, trim %+v", last+1, code, k.service.State(), k.service.Trim())
+	}
+	if last < 0 {
+		last = 7 // the last write before the start
+	}
+	k.reopens(last)
+}
+
 // refusesWhile starts one copy of the killed volume several times while its
 // commits fail.
 func (f *fixture) refusesWhile(fault error, trim bool) {

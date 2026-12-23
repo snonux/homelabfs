@@ -286,7 +286,7 @@ at all: see [below](#the-command-does-not-come-back).
 | `C6: frame N is whole at byte N of the N bytes behind the last good frame: a frame there is damaged, not cut off` or `C6: the first N of the N bytes behind the last good frame are frame N, whole but for its two length fields: ...` | As C4: a cut would remove a whole frame, perhaps an acknowledged one |
 | `C7: checkpoint N names frame N, and frame N is torn. It may have been acknowledged, ...` | The cut could lose an acknowledged write. Suspect the storage. Restore from a snapshot; keep the volume |
 | `C7: the index record cannot be read, ...`, `C7: checkpoint N names frame N with SHA-256 ...` | Nothing says how far the journal was acknowledged. Keep the volume and ask |
-| `torn tail repair refused: C7: DIR/volume/workspaces/REUSE names a kept index, and this command reads none. Nothing was changed; keep the volume.` | Not a volume of this daemon alone. Keep it and ask |
+| `torn tail repair refused: C7: DIR/volume/workspaces/REUSE names a kept index, and this command reads none. Nothing was changed; keep the volume.` | The volume ran with [`trim`](Trim-runbook.md). There is no repair for it yet. Keep it and ask |
 | `C8: checkpoint N has a redo bucket, ...`, `C8: checkpoint N names floor N, and the guard is not on for it` | No crash of this code leaves this. Keep the volume and ask |
 | `C9: the journal cannot be synced: ...`, `C9: after the sync of the journal ...` | The storage failed, or somebody else changed the file. Check `zpool status`, then step 2 |
 | `torn tail repair refused: C10: the plan has digest SHA256 now, and SHA256 was confirmed. Nothing was changed; keep the volume.` | The digest was mistyped, or the journal changed since. Go back to step 2 and use the new line |

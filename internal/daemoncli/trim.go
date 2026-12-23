@@ -139,10 +139,14 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 		if err != nil {
 			return fsservice.Workspace{}, err
 		}
-		if err := l.openWorkspace(ctx, c, fresh.String(), true); err != nil {
+		if err = createWorkspace(c, fresh.String()); err != nil {
 			return fsservice.Workspace{}, err
 		}
 		id = fresh.String()
+		l.paths, _ = workspacePaths(c, id)
+		if err = l.openRoots(ctx, l.paths[2:]); err != nil { // behind those of the refused one
+			return fsservice.Workspace{}, err
+		}
 		return l.workspace(fresh), nil
 	}
 	fc.WorkspaceReady = func(ctx context.Context) error {
@@ -155,19 +159,14 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 	}
 }
 
-// openWorkspace opens the three roots of workspace id, which it makes if create
-// is set, behind the roots that are open already.
-func (l *localService) openWorkspace(ctx context.Context, c Config, id string, create bool) error {
+func createWorkspace(c Config, id string) error {
 	paths, parents := workspacePaths(c, id)
-	if create {
-		for _, name := range append(parents, paths[2:]...) {
-			if err := createPrivate(name); err != nil {
-				return err
-			}
+	for _, name := range append(parents, paths[2:]...) {
+		if err := createPrivate(name); err != nil {
+			return err
 		}
 	}
-	l.paths = paths
-	return l.openRoots(ctx, paths[2:])
+	return nil
 }
 
 func (l *localService) openRoots(ctx context.Context, paths []string) error {
@@ -194,6 +193,8 @@ func (l *localService) logTrim(logger *slog.Logger) {
 	case s.trim:
 		logger.Info("the journal drops what a checkpoint covers", "trim", true)
 	case s.reuse:
-		logger.Warn("trim is off, and an earlier trim dropped the beginning of the journal: the start went on from the kept workspace, and nothing more is dropped", "trim", false)
+		logger.Warn(trimOffAgain, "trim", false)
 	}
 }
+
+const trimOffAgain = "trim is off, and an earlier trim dropped the beginning of the journal: the start went on from the kept workspace, and nothing more is dropped"

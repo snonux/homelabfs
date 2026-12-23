@@ -276,8 +276,11 @@ func overBound(trimmed bool, frames, bytes int64) string {
 	if frames > redoFrames {
 		way = "only a build with a larger bound of frames starts it"
 	}
-	return "; the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings. " + way
+	return "; " + OverBoundAdvice + ": " + way
 }
+
+// OverBoundAdvice is the fixed part of overBound; the runbook quotes it.
+const OverBoundAdvice = "the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings (docs/Trim-runbook.md)"
 
 // sameMark compares two journal marks field by field.
 func sameMark(a, b index.Mark) bool {

@@ -94,11 +94,13 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 		workspace = local.start.kept
 	}
 	base := filepath.Join(workspacesDir(c), workspace)
-	volume, _ := workspacePaths(c, workspace)
-	if err = local.openRoots(ctx, volume[:2]); err != nil {
-		return nil, err
+	if isNew {
+		if err = createWorkspace(c, workspace); err != nil {
+			return nil, err
+		}
 	}
-	if err = local.openWorkspace(ctx, c, workspace, isNew); err != nil {
+	local.paths, _ = workspacePaths(c, workspace)
+	if err = local.openRoots(ctx, local.paths); err != nil {
 		return nil, err
 	}
 	fc.Source, fc.Reservations = local.roots[0], local.roots[1]
