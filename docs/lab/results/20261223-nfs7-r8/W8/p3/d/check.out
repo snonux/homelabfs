@@ -1,0 +1,4 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r8/bin/nfs7-client.py sqlite --dir /var/tmp/hfs-nfs7-nfs7-20261223-r8/mnt-a --check
+PROGRESS sqlite 1 integrity ok 89.6
+PROGRESS sqlite 2 count ok 0.9
+RESULT {"integrity": "ok", "mutations": 0, "ok": true, "operations": 2, "rows": 500, "workload": "sqlite"}

@@ -1,0 +1,9 @@
+654d796866e274537c56e72c57970bfc59db160ae15d0216c799ed3e032a66a5  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/docs/lab/results/20261222-nfs7-r7/homelabfs.bin
+1c9dace8b94188b874fce12192837e1d3a44a53fe6bf0199acac13d7ccfbd6f0  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/docs/lab/results/20261222-nfs7-r7/nfsfront.test.bin
+c22bafb3ffb10a1fafda80ceeb1f506c9a5cd52299782734886e9fc824a6f68f  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/vms.sh
+c48aa1ee682d0021e269571d389a5ed78c0400b91f7ea0aecc156e02d3965c92  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-net.sh
+9a524da98f0b4d0479d0c708e7c24ceed3bae294ada8a46a96fe3f6a060c1754  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-rocky.sh
+523951331e0f447715f4943f20a486e9935187f4421dfd30b2227416fd92cdf1  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-serve.sh
+e134bea478f42af236aec8112d3d1a4293c7432534090cf092c18eb30da60b86  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-client.sh
+bdf1836bccd718dd62e00082d8ce2c14c6f4765ddc0079396e7a5c3e01506c2d  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-client.py
+b74501b96224b9b692f78ee9ab76b3891b4bdf5e2305809761a160abb55b3be3  /home/paul/tmp/claude/claude-1001/s/855710388083/scratchpad/a55/tools/lab/nfs7-window.sh

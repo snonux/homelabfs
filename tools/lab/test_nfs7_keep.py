@@ -137,6 +137,15 @@ class W0Keep(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn('f3 keep: %s: git ls-files failed' % R3, p.stdout)
 
+    def test_a_finished_jail_and_its_self_tests_log_pass(self):
+        """Fill r8: nfs7-jail.sh's journal must end with its rollback; the log
+        of a self-test that ended early may lie beside it."""
+        own = ['F %s/jail.journal' % R3, 'F %s/self-test-end.log' % R3]
+        lines = ['J %s/jail.journal 2026-12-22T10:0%d:00Z %s' % (R3, i, l) for i, l in enumerate(
+            ('intent jail-apply', 'result jail-apply rc=0', 'intent jail-rollback', 'result jail-rollback rc=0'))]
+        self.assertEqual(self.w0(keep_hosts(f3=lambda s: keep_lines(s, lambda k: k + own + lines))), (0, ''))
+        self.stops(keep_hosts(f3=lambda s: keep_lines(s, lambda k: k + own + lines[:3])), 'jail.journal unfinished: no jail-rollback at its end')
+
     def test_missing_journal_stops(self):
         no_j = lambda k: [l for l in k if 'net.journal' not in l]
         self.stops(keep_hosts(f3=lambda s: keep_lines(s, no_j)), 'f3 keep: %s: no net.journal' % R3)

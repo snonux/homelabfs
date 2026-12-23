@@ -54,6 +54,26 @@ NOT_NORMATIVE = "This summary is not normative; the text below decides."
 # topics ({file: "a; b"}, named instead of headings where a part is prose
 # without headings) and split_on (date of the split, default 2026-12-17).
 SPLITS = {
+    "docs/spec/Durability.md": {
+        "rev": "8414ce29255c8a090bd6f64d6e9ac629b4b97234",
+        "dir": "docs/spec/Durability",
+        "what": "the durability and read-freshness contract (safety spec): acknowledgement "
+                "boundary, completion, mmap and reads, journal prefix verification, the known "
+                "limits of storage steps S4a and S4b, reuse (S5) and journal trim (S6, S6b).",
+        "when": "before any change that affects when a write is acknowledged, what a read may "
+                "return, journal verification, reuse or trim; load only the part you need.",
+        "parts": [
+            ("01-acknowledgement-and-reads.md", "Decisions, acknowledgement, completion and reads",
+             37, 216, "for the confirmed decisions, local payload integrity, positions and the "
+                      "acknowledgement boundary, completion, mmap and read freshness."),
+            ("02-journal-verification-and-limits.md", "Journal verification, rotation, reservations, S4 limits",
+             217, 465, "for journal prefix verification, interrupted rotation, unfinished "
+                       "reservation files and the known limits of S4a and S4b."),
+            ("03-reuse-trim-performance.md", "Reuse, journal trim and performance",
+             466, 594, "for reuse of the store across a restart (S5), journal trim (S6) with "
+                       "the S6b redo of a torn block, and the performance consequence."),
+        ],
+    },
     "docs/design/Storage-core-S6b-plan.md": {
         "rev": "c8566246d3e0597d36fcb49a6c6c0dc4f9da480e",
         "dir": "docs/design/Storage-core-S6b-plan",

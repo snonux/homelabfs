@@ -187,6 +187,16 @@ class Watchdog(unittest.TestCase):
         self.assertEqual(self.serve_calls(p), ['fail', 'hung'], p.stdout)
         self.assertIn('fail refused: hung path', (self.b.t / 'e/watchdog.log').read_text())
 
+    def test_jukebox_drill_cap_leaves_room_for_the_watchdog(self):
+        """An operation that completes just after the hold restarts the
+        no-progress time: with a cap equal to HFS_NFS_WATCHDOG the cap came
+        first and the drill failed (the rehearsal of fill r7)."""
+        p = self.b.run('STEP=W6 APPLY=0; life() { :; }; mnt() { :; }\n'
+                       'workload() { echo "cap=$3 wd=$4 room=$((WATCHDOG + 2 * POLL))"; }\nw6_jukebox_drill\n')
+        v = dict(kv.split('=') for kv in [l for l in p.stdout.splitlines() if l.startswith('cap=')][0].split())
+        self.assertGreater(int(v['cap']), int(v['room']), p.stdout)
+        self.assertGreater(int(v['cap']), int(v['wd']))
+
     def test_jukebox_drill(self):
         """W6.3: the planned hold after 2 completed operations, then the
         watchdog (not the drill) fails the lifetime."""
@@ -349,7 +359,7 @@ class Driver(unittest.TestCase):
         self.plan()
         plan = json.loads((self.e / 'plan.json').read_text())
         self.assertEqual(plan['expect_slot'], '5:1')
-        self.assertEqual(set(plan['artifacts']), {'homelabfs', 'nfsfront.test', 'vms.sh', 'nfs7-net.sh', 'nfs7-rocky.sh',
+        self.assertEqual(set(plan['artifacts']), {'homelabfs', 'nfsfront.test', 'vms.sh', 'nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh',
                                                    'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-window.sh'})
         self.assertEqual(len((self.e / 'plan.sha256').read_text().strip()), 64)
 
@@ -378,7 +388,7 @@ class Driver(unittest.TestCase):
         self.assertIn('W3 needs W2 passed', p.stderr)
         p = self.main('run', '--step', 'W5b')
         self.assertIn('W5b needs W5 run', p.stderr)
-        (self.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W2', 'W3', 'W4', 'W5b', 'W5c')} | {'W5': {'outcome': 'failed'}}))
+        (self.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1a', 'W2', 'W3', 'W4', 'W5b', 'W5c')} | {'W5': {'outcome': 'failed'}}))
         p = self.main('run', '--step', 'W6')
         self.assertIn('W6 needs W5 passed', p.stderr)
 
@@ -389,7 +399,8 @@ class Driver(unittest.TestCase):
         (self.e / 'W0-preflight/facts.json').write_text('{"conf_sha": "%s", "kernel": "k"}' % ('a' * 64))
         p = self.main('run', '--step', 'W3')
         tools = [l for l in p.ssh if 'nfs7-net.sh' in l]
-        self.assertTrue(any('switch-apply --run %s' % RUN in l for l in tools), p.ssh)
+        self.assertFalse(any('switch-apply' in l for l in tools), 'W1a makes the switch, not W3')
+        self.assertTrue(any('nfs7-jail.sh' in l and ' verify --run %s' % RUN in l for l in p.ssh), p.ssh)
         self.assertTrue(any('nic-apply --run %s --conf-sha %s' % (RUN, 'a' * 64) in l for l in tools), p.ssh)
         self.assertFalse([l for l in p.ssh if '--apply' in l], 'a dry run passed --apply')
         self.assertFalse((self.e / 'journal').exists())
@@ -455,7 +466,7 @@ if kind == 'nfs7-rocky.sh' and os.path.exists(T + '/rocky-unreachable'):
     sys.exit(255)  # ssh: Rocky cannot be reached
 if kind == "heredoc:echo '== vm list'; vm list" and os.path.exists(T + '/snap-fails'):
     sys.exit(255)  # ssh: the f3 snapshot cannot be read
-if (os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py')) or \
+if (os.path.exists(T + '/real') and kind in ('nfs7-serve.sh', 'nfs7-jail.sh', 'nfs7-client.sh', 'homelabfs.bin', 'nfs7-client.py')) or \
         (os.path.exists(T + '/real-net') and kind == 'nfs7-net.sh' and args):
     # Real hosts' state (r3 W4): the tool runs in its host's fake root, and
     # staging writes there, so a dry run sees only what earlier applies left.
@@ -479,13 +490,11 @@ if kind in ('nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-rocky.sh') and not args:
 if kind == 'nfs7-serve.sh':
     act = args[0]
     if act == 'status':
-        n = int(get('status-n', '0')) + 1
-        put('status-n', str(n))
         mode = get('mode', 'run')
         out('LIFETIME life-1 MODE %s\nALIVE yes PID 7\nRSS 300000\nSWAP 0\n' % mode)
         if mode == 'run':
             out('NFSSTATUS {"calls": 9, "jukebox_replies": 1, "dropped_replies": 0, "refused_connections": %d, '
-                '"serving": true, "client": "172.31.254.2"}\n' % n)
+                '"serving": true, "client": "172.31.254.2"}\n' % int(get('refused', '0')))
     elif apply and act == 'start':
         put('mode', 'refuse-all' if '--refuse-all' in args else 'run')
     elif apply and act in ('fail', 'hung'):
@@ -498,9 +507,12 @@ if kind == 'nfs7-serve.sh':
         put('mode', 'refuse-all')
     sys.exit(0)
 if kind == 'nfs7-client.sh':
+    if args[0] == 'mountstats':
+        out(open(T + '/rec/mountstats-' + get('read', 'put')).read())  # READ counts only after an O_DIRECT read
     if args[0] != 'workload' or not apply:
         sys.exit(0)
     name = args[args.index('--') + 1]
+    put('read', 'direct' if name == 'verify' and '--direct' in args else 'put')
     if name == 'writer':
         if os.path.exists(st + 'failed'):
             os.unlink(st + 'failed')
@@ -522,10 +534,19 @@ if kind == 'nfs7-rocky.sh':
     sys.exit(3 if args[0] == 'pin-check' and os.path.exists(T + '/rocky-pinned') else 0)
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/net-rollback-fails'):
     sys.exit(1)  # W3's rollback fails on f3 (undo-w3, B6)
+if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(T + '/switch-stays') and '--keep-switch' not in args:
+    sys.exit(1)  # only the switch's part of it does
+if kind == 'nfs7-net.sh' and args[0] == 'rollback':
+    if os.path.exists(T + '/net-pinned' + ('--keep-switch' if '--keep-switch' in args else '')):
+        sys.exit(3)
 if kind == 'nfs7-net.sh' and apply and args[0] == 'nic-apply':
     put('nic', '1')  # W3: rocky.conf has network1, Rocky's next start is phase C
 if kind == 'nfs7-net.sh' and apply and args[0] == 'rollback' and os.path.exists(st + 'nic'):
     os.unlink(st + 'nic')
+if kind == 'nfs7-jail.sh':
+    if apply and os.path.exists(T + '/jail-pinned-' + args[0]):
+        sys.exit(3)
+    sys.exit(1 if os.path.exists(T + '/jail-fails-' + args[0]) and (apply or args[0] == 'verify') else 0)
 if kind in ('nfs7-net.sh', 'rocky-iormesh-check.sh'):
     sys.exit(0)
 if kind == "heredoc:echo '== vm list'; vm list":
@@ -597,8 +618,8 @@ fi
 exit 0
 """
 
-STEPS = ['W0', 'W1', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
-TOOL_KINDS = {'nfs7-net.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh'}
+STEPS = ['W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9']
+TOOL_KINDS = {'nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh'}
 READ_ONLY_HEREDOCS = {"heredoc:echo '== vm list'; vm list", 'heredoc:c=/zroot/bhyve/rocky/rocky.conf',
                       "heredoc:echo '== uname'; uname -r"}
 READ_ONLY_CMDS = [r'doas -n zrepl status --mode dump', r'test -e /var/tmp/hfs-nfs7-PINNED', r'who', r'true',
@@ -664,6 +685,7 @@ class Hosts:
         for name, text in (('zrepl', fx.zrepl_dump()), ('kernel', fx.kernel() + '\n'),
                            ('devices-A', fx.devices_line('A')), ('devices-C', fx.devices_line('C')),
                            ('links-C', fx.ip_link_c()), ('guids.json', json.dumps(fx.guids())),
+                           ('mountstats-put', fx.mountstats_w7('put')), ('mountstats-direct', fx.mountstats_w7_direct()),
                            ('who', fx.who()), ('conf-copy', fx.conf_copy_r3()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
@@ -784,7 +806,7 @@ class Rollback(unittest.TestCase):
 
     def test_after_w7_rollback_stops_w6_and_its_dead_man(self):
         p, log = self.rollback(self.after['W7'], 'running')
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         c = calls(log)
         self.assertIn('nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN, c)
         self.assertIn('nfs7-client.sh ns-down --run %s --apply' % RUN, c)
@@ -794,7 +816,7 @@ class Rollback(unittest.TestCase):
         cut = self.after['W6']
         cut = cut[:next(i for i, l in enumerate(cut) if 'intent W6-3-writer' in l) + 1]
         p, log = self.rollback(cut, 'running')
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN, calls(log))
 
     def test_cut_short_w5_rolls_back_in_reverse_order(self):
@@ -807,15 +829,105 @@ class Rollback(unittest.TestCase):
         changes = [c for c, e in zip(calls(log), log) if not read_only(e)]
         self.assertEqual(changes, ['nfs7-serve.sh stop --run %s --name w6 --pin clear --apply' % RUN,
                                    'local vms.sh --approved-action stop-lab',
+                                   'nfs7-jail.sh rollback --run %s --pin-clear --apply' % RUN,
                                    'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply' % (RUN, fx.section(fx.f3_a(), 'rocky.conf sha256')[0]),
                                    'local vms.sh --approved-action start-rocky'])
 
+    def failing(self, name):
+        (self.h.t / name).touch()
+        self.addCleanup((self.h.t / name).unlink)
+
+    def rocky_back(self, cut):
+        """Rollback of journal CUT with Rocky stopped: its changing calls."""
+        p, log = self.rollback(cut, 'stopped')
+        return p, [c for c, e in zip(calls(log), log) if not read_only(e)]
+
+    CONF_SHA = fx.section(fx.f3_a(), 'rocky.conf sha256')[0]
+    NET = 'nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s ' % (RUN, CONF_SHA)
+    START = 'local vms.sh --approved-action start-rocky'
+
+    def test_a_failed_jail_rollback_still_starts_rocky(self):
+        """Review of r8, N1: rocky.conf goes back to W0's bytes, so Rocky
+        needs no switch; the switch stays; Rocky starts; still rc 1."""
+        self.failing('jail-fails-rollback')
+        for step in ('W3', 'W2'):
+            with self.subTest(step):
+                p, c = self.rocky_back(self.after[step])
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertEqual(c[-2:], [self.NET + '--keep-switch --apply', self.START])
+                self.assertNotIn(self.NET + '--apply', c, 'the switch stays')
+                self.assertIn('jail is not removed', p.stdout)
+
+    def test_a_failed_switch_destroy_still_starts_rocky(self):
+        self.failing('switch-stays')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(c[-3:], [self.NET + '--apply', self.NET + '--keep-switch --apply', self.START])
+
+    def test_rocky_stays_stopped_when_its_conf_is_not_w0s(self):
+        self.failing('net-rollback-fails')
+        self.failing('jail-fails-rollback')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertNotIn(self.START, c)
+        self.assertIn("rocky.conf is not proven to be W0's; Rocky is not started", p.stdout)
+
+    def test_a_pin_seen_by_the_jail_tool_starts_nothing(self):
+        """The pin rules come first: nfs7-jail.sh's exit 3 ends the rollback."""
+        self.failing('jail-pinned-rollback')
+        p, c = self.rocky_back(self.after['W3'])
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertFalse([x for x in c if x.startswith('nfs7-net.sh') or x == self.START])
+
+    def test_a_failed_jail_rollback_keeps_the_switch_while_rocky_runs(self):
+        self.failing('jail-fails-rollback')
+        for step in ('W1a', 'W3'):
+            p, log = self.rollback(self.after[step], 'running')
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertFalse([x for x in calls(log) if x.startswith('nfs7-net.sh') or 'start-rocky' in x])
+
+    def test_the_switch_goes_once_rocky_conf_is_w0s(self):
+        """Review 2, P2: a rollback whose jail part fails starts Rocky on W0's
+        rocky.conf; the next one, Rocky running, removes the switch, or says
+        that it stays and ends with 1."""
+        (self.h.t / 'jail-fails-rollback').touch()
+        p, _ = self.rocky_back(self.after['W3'])
+        (self.h.t / 'jail-fails-rollback').unlink()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for fails in (True, False):
+            if fails:
+                (self.h.t / 'switch-stays').touch()
+            else:
+                (self.h.t / 'switch-stays').unlink()
+            p = self.h.main('rollback', '--apply')
+            c = calls(self.h.log())
+            self.assertEqual(p.returncode, int(fails), p.stdout + p.stderr)
+            self.assertIn(self.NET + '--apply', c)
+            self.assertNotIn(self.START, c)
+            self.assertEqual('W3 rollback skipped' in p.stdout, fails)
+
+    def test_a_pin_seen_by_the_net_tool_ends_as_pinned(self):
+        """Review 2, P3 and P4: exit 3 of each call of W3's rollback."""
+        for name, more, step, rocky in (('net-pinned', (), 'W3', 'stopped'), ('net-pinned', (), 'W1a', 'running'),
+                                        ('net-pinned--keep-switch', ('jail-fails-rollback',), 'W3', 'stopped')):
+            with self.subTest(name=name, step=step):
+                for f in (name,) + more:
+                    (self.h.t / f).touch()
+                p, log = self.rollback(self.after[step], rocky)
+                for f in (name,) + more:
+                    (self.h.t / f).unlink()
+                self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+                self.assertEqual(calls(log)[-1], 'nfs7-serve.sh pin --run %s --set --apply' % RUN)
+                self.assertNotIn(self.START, calls(log))
+
     def test_w3_rollback_skipped_while_rocky_runs(self):
         p, log = self.rollback(self.after['W5c'], 'running')
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('W3 rollback skipped', p.stdout)
+        self.assertIn(self.NET + '--apply', p.stdout, 'the command for later')
         c = calls(log)
         self.assertIn('nfs7-rocky.sh rollback --run %s --apply' % RUN, c)
+        self.assertIn('nfs7-jail.sh rollback --run %s --pin-clear --apply' % RUN, c)  # needs no Rocky stop
         self.assertFalse([x for x in c if x.startswith('nfs7-net.sh') or 'start-rocky' in x])
 
     def test_pinned_stop_rolls_nothing_back(self):
@@ -891,7 +1003,7 @@ class W3Copy(unittest.TestCase):
         h = self.h = Hosts(self.addCleanup)
         p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
-        for step in ('W0', 'W1', 'W1b', 'W2'):
+        for step in ('W0', 'W1', 'W1a', 'W1b', 'W2'):
             p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
             self.assertEqual(p.returncode, 0, p.stdout[-2000:])
 
@@ -946,7 +1058,7 @@ class DryRun(unittest.TestCase):
         states = h.t / 'states'
         states.mkdir(exist_ok=True)
         for k in range(len(full) + 1):
-            if k and re.search(r' (intent|result) W[0-9]+[bc]?-', full[k - 1]):
+            if k and re.search(r' (intent|result) W[0-9]+[abc]?-', full[k - 1]):
                 continue
             (states / ('%04d' % k)).write_text(''.join(l + '\n' for l in full[:k]))
         body = r"""
@@ -988,7 +1100,207 @@ true
                 self.assertEqual([e['cmd'] for e in h.log() if not read_only(e)], [])
 
 
+class W1a(unittest.TestCase):
+    """Fill r8 (B3): f3's side is made and proven before Rocky is stopped."""
+
+    @classmethod
+    def setUpClass(cls):
+        h = cls.h = Hosts(cls.addClassCleanup)
+        p = h.main('plan', '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        assert p.returncode == 0, p.stderr
+        for step in ('W0', 'W1'):
+            p = h.main('preflight') if step == 'W0' else h.main('run', '--step', step, '--apply')
+            assert p.returncode == 0, p.stdout[-2000:]
+        cls.start = {n: (h.e / n).read_text() for n in ('state.json', 'journal')}
+
+    def setUp(self):
+        for n, text in self.start.items():
+            (self.h.e / n).write_text(text)
+        for f in self.h.t.glob('jail-fails-*'):
+            f.unlink()
+        self.h.world('running')
+        self.h.log()
+
+    def test_order_and_no_rocky_change(self):
+        p = self.h.main('run', '--step', 'W1a', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        log = [e for e in self.h.log() if not read_only(e)]
+        self.assertEqual([c.split(' --run ')[0] for c in calls(log) if ' --run ' in c],
+                         ['nfs7-net.sh switch-apply', 'nfs7-jail.sh apply', 'nfs7-jail.sh self-test'])
+        self.assertEqual({e['host'] for e in log}, {'f3'}, 'W1a changes f3 only, with Rocky running')
+
+    def test_a_failed_self_test_stops_the_window_before_rocky(self):
+        (self.h.t / 'jail-fails-self-test').touch()
+        p = self.h.main('run', '--step', 'W1a', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('RESULT STOP W1a', p.stdout)
+        c = calls(e for e in self.h.log() if not read_only(e))
+        self.assertIn('nfs7-jail.sh rollback --run %s --pin-clear --apply' % RUN, c)
+        self.assertEqual(c[-1].split(' --run ')[0], 'nfs7-net.sh rollback', 'the switch goes last, Rocky running')
+        self.assertFalse([x for x in c if 'stop-rocky' in x])
+        p = self.h.main('run', '--step', 'W1b')
+        self.assertIn('W1b needs W1a passed', p.stderr)
+
+    def test_a_changed_jail_stops_w3_and_w5b(self):
+        (self.h.t / 'jail-fails-verify').touch()
+        for body, msg in (('w3', "the server's jail is not as W1a left it"),
+                          ('rocky_start() { :; }; slot_after() { :; }; rocky_wait() { touch "$T/waited"; }; w5b', "the server's jail changed")):
+            with self.subTest(body[-3:]):
+                p = self.h.bash('APPLY=1 AF=(--apply) RUN=%s E=%s STEP=W3; mkdir -p "$E/W3"\n%s; echo rc=$?' % (RUN, self.h.e, body))
+                self.assertIn('rc=1', p.stdout, p.stdout + p.stderr)
+                self.assertIn(msg, p.stdout)
+                self.assertFalse((self.h.t / 'waited').exists())
+                self.assertFalse([c for c in calls(self.h.log()) if 'nic-apply' in c])
+
+
+class W6Checks(unittest.TestCase):
+    """r7's second review, N1 and N2: W6.1's f3 count and W6.3's rules, each
+    with a test that fails without it."""
+
+    def setUp(self):
+        self.b = Bash(self)
+
+    def refusal(self, before, after):
+        for name, n in (('count', before), ('count-after', after)):
+            (self.b.t / name).write_text('%s\n' % n)
+        return self.b.run('life() { :; }; client() { cp "$T/count-after" "$T/count"; }\n'
+                          'serve() { echo "NFSSTATUS {\\"refused_connections\\": $(cat "$T/count")}"; }\n'
+                          'w6_refusal; echo rc=$?')
+
+    def test_w6_1_fails_when_f3_counts_the_probe(self):
+        self.assertIn('rc=0', self.refusal(3, 3).stdout)
+        p = self.refusal(3, 4)
+        self.assertIn('rc=1', p.stdout)
+        self.assertIn('f3 counted a refused connection (3 -> 4)', p.stdout)
+        self.assertIn('rc=1', self.refusal('', '').stdout, 'no count read: fail closed')
+
+    def jukebox(self, acted='fail', after=130, eio_ms=130000, status='"jukebox_replies": 4'):
+        (self.b.t / 'e/W6').mkdir(parents=True, exist_ok=True)
+        (self.b.t / 'e/W6/status.log').write_text(status + '\n')
+        (self.b.t / 'e/W6/3-writer.out').write_text(
+            'ERROR writer 4 write EIO %d.0\nRESULT {"error": "EIO", "ok": true}\n' % eio_ms)
+        p = self.b.run('POLL=5 GRACE=10 WATCHDOG=120 SSH_S=2\n'
+                          'life() { :; }; mnt() { :; }; umnt() { :; }; stop_clean() { :; };\n'
+                          'workload() { echo "cap=$3"; WD_ACTED=%s PLANNED_AT=1000 W_FAILED_AT=%d; }\n'
+                          'w6_jukebox_drill' % (acted, 1000 + after))
+        return p.stdout + 'rc=%d' % p.returncode
+
+    LIMIT, CAP, EIO_S = 140, 150, 147
+
+    def test_w6_3_limits(self):
+        self.assertIn('rc=0', self.jukebox(after=self.LIMIT))
+        out = self.jukebox(after=self.LIMIT + 1)
+        self.assertIn('rc=1', out)
+        self.assertIn('fail came %d s after the hold' % (self.LIMIT + 1), out)
+        self.assertIn('cap=%d' % self.CAP, out)
+        self.assertIn('rc=0', self.jukebox(eio_ms=(self.EIO_S + 1) * 1000))
+        self.assertIn('EIO after', self.jukebox(eio_ms=(self.EIO_S + 1) * 1000 + 1))
+
+    def test_w6_3_accepts_only_the_watchdogs_fail(self):
+        for acted in ('cap', 'hung', 'nodaemon', 'none', 'refused'):
+            out = self.jukebox(acted=acted)
+            self.assertIn('rc=1', out, acted)
+            self.assertIn('the watchdog did not fail the held lifetime (%s)' % acted, out)
+        self.assertIn('no JUKEBOX reply seen', self.jukebox(status='"jukebox_replies": 0'))
+
+    def test_w6_3_limits_hold_for_two_seconds_per_ssh_call(self):
+        """watch()'s loop in a model: sleep POLL, read the clock, two ssh
+        calls, then the act. Every phase of the last completed operation and
+        every ssh time up to 2 s stays within the limits and below the cap."""
+        import itertools
+        import math
+        poll, wd = 5, 120
+        for ssh, frac, part in itertools.product((0.0, 0.3, 0.7, 1.0, 1.5, 1.9, 2.0), (0.0, 0.3, 0.6, 0.99), (0.0, 0.5, 1.0)):
+            clock = 1000 + frac
+            clock += poll
+            planned = last = math.floor(clock)          # the tick that plans the hold
+            held = clock + 2 * ssh + ssh * part          # the hold acts somewhere in its call
+            clock += 3 * ssh
+            seen = False
+            while True:
+                clock += poll
+                t = math.floor(clock)
+                clock += 2 * ssh
+                if not seen:
+                    last, seen = t, True                 # an operation done before HELD is counted now
+                self.assertFalse(t - last < wd and t - planned >= self.CAP, 'the cap came first (ssh %s s)' % ssh)
+                if t - last >= wd:
+                    break
+            self.assertLessEqual(t - planned, self.LIMIT, 'ssh %s s' % ssh)
+            eio = clock + ssh + 5                        # the fail's call, the client's next try
+            self.assertLessEqual(eio - held, self.EIO_S + 1, 'ssh %s s' % ssh)
+
+
+class W7ReadBack(unittest.TestCase):
+    """Task 4b5: in window r8 Rocky's page cache answered W7's read-back
+    (mountstats: READ 0). It must be an O_DIRECT read, and the server must
+    have answered READ calls for it."""
+
+    def w7(self, put, read):
+        b = Bash(self)
+        for name, text in (('put', put), ('read', read)):
+            if text is not None:
+                (b.t / (name + '.stats')).write_text(text)
+        p = b.run('STEP=W7; mkdir -p "$E/W7"\n'
+                  'stage_rocky() { :; }; life() { :; }; mnt() { :; }; serve() { :; }; client() { :; }\n'
+                  'umnt() { log umnt; }; stop_clean() { log stop; }\n'
+                  'workload() { log "$@"; WD_ACTED=none; [ ! -e "$T/$1.stats" ] || cp "$T/$1.stats" "$E/W7/$1.mountstats"\n'
+                  'echo \'RESULT {"ok": true, "sha256": "ab", "wait_s": 1.0}\' >"$E/W7/$1.out"; }\n'
+                  'w7_body; echo rc=$?')
+        return p
+
+    def test_reads_with_o_direct_and_passes_when_the_server_answered(self):
+        p = self.w7(fx.mountstats_w7('put'), fx.mountstats_w7_direct())
+        self.assertIn('rc=0', p.stdout, p.stdout + p.stderr)
+        read = [c for c in p.calls if c.startswith('read ')]
+        self.assertEqual(len(read), 1, p.calls)
+        self.assertIn(' verify --file w7.bin --direct --sha256 ab', read[0])
+        self.assertIn('W7: 5 READ calls', p.stdout)
+
+    def test_window_r8s_own_read_is_refused(self):
+        p = self.w7(fx.mountstats_w7('put'), fx.mountstats_w7('read'))
+        self.assertIn('rc=1', p.stdout)
+        self.assertIn('W7: the server answered no READ', p.stdout)
+        self.assertNotIn('umnt', p.calls)
+
+    def test_reads_before_the_restart_do_not_count(self):
+        p = self.w7(fx.mountstats_w7_direct(), fx.mountstats_w7_direct())
+        self.assertIn('rc=1', p.stdout)
+
+    def test_unread_or_doubled_counts_fail_closed(self):
+        good = fx.mountstats_w7_direct()
+        for name, put, read in (('no put', None, good), ('no read', fx.mountstats_w7('put'), None),
+                                ('empty', fx.mountstats_w7('put'), ''), ('two mounts', fx.mountstats_w7('put'), good + good),
+                                ('no READ line', fx.mountstats_w7('put'), fx.mountstats_w7_no_read())):
+            with self.subTest(name):
+                self.assertIn('rc=1', self.w7(put, read).stdout)
+
+
 class Preflight(unittest.TestCase):
+    def test_w0_reads_what_the_steps_need(self):
+        """r7's second review, N1: the slot checks use uniq; pf is read; and
+        what the server's jail uses is asked for before anything is made."""
+        tools = fx.tool_list('F3_TOOLS')
+        for c in ('uniq', 'nc', 'pfctl', 'jail', 'jexec', 'jls', 'kldload', 'kldstat', 'netstat', 'ping', 'od', 'ln', 'readlink', 'rmdir'):
+            self.assertIn(c, tools)
+        p = Bash(self).run('F3=(sh -c cat x); f3_preflight')
+        for read in ('pfctl -s info', 'pfctl -s Anchors', 'pfctl -s rules', 'pfctl -s ethernet', 'jls name',
+                     'net.link.bridge.pfil_member', 'net.link.bridge.pfil_bridge', 'net.link.bridge.ipfw'):
+            self.assertIn(read, p.stdout)
+
+    def test_each_jail_fact_stops_w0(self):
+        """Fill r8 (B3): each fact the jail rests on, false or unread."""
+        b = Bash(self)
+        (b.t / 'r').write_text(fx.rocky_pre('A'))
+        for name, (edit, msg) in fx.JAIL_FAULTS.items():
+            with self.subTest(name):
+                secs = fx.f3_a()
+                edit(secs)
+                (b.t / 'f3').write_text(fx.render(secs))
+                p = b.run('w0_checks "$T/f3" "$T/r" 0; echo rc=$?')
+                self.assertIn('rc=1', p.stdout)
+                self.assertIn(msg, p.stdout)
+
     def test_w0_checks(self):
         b = Bash(self)
         f3, rocky = fx.f3_pre('A'), fx.rocky_pre('A')

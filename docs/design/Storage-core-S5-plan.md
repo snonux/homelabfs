@@ -56,7 +56,13 @@ middle of a rewrite can leave a volume that refuses to open (no genesis
 to rebuild from; `TestTrimKillMidRewriteFailsClosed`). Trim must not be
 turned on outside tests until **S6b** (the torn-block exception with a
 durable L0, its own task with a plan first) is merged. The requirement
-that reopen time stays bounded stays open until S6b. Not built: catalog image 3.0 (Export refuses below a receipt floor), a
+that reopen time stays bounded stays open until S6b. **S6b (task m65,
+2026-12-19, branch `claude/m65-s6b-impl`):** implemented per its
+[plan](Storage-core-S6b-plan.md), Trim still off by default; with a floor
+set the redo merges a torn block under the S6b rule, records it, and the
+volume reopens (`TestTrimKillMidRewriteReopens`); reopen work is measured
+bounded (`TestRestartBoundedByHistory`). Trim may go on outside tests only
+after o55 (S7) passes (Durability.md "Journal trim"). Not built: catalog image 3.0 (Export refuses below a receipt floor), a
 frame-count window limit, trimming of reservation files and allocations,
 a daemon key.
 
@@ -309,7 +315,7 @@ nothing reads or trusts them and they have no row.
 | the index at epoch P (catalog, `sum`, ledgers, derived buckets) | R1 and D11 at **every** reuse, clean stop or not (`storage.Reopen`, `openKept`): roots and format markers; `index.db` present and private; opened as an existing file; the checkpoint record's CRC and version and a journal mark (`loadRecord`); every catalog record recounted and the derived ones checked (`recount`), with totals and set digests (payload digest aside) equal to the record's, else refused; sum records loaded. Tests: `TestRecoverFallsBackOnMissingStaleCorrupt`, `TestReuseRefusesStaleAndCorrupt`, `TestTrustedCheckpointMutantsDie` | the background pass: the index part (record CRCs) and the catalog against the record (`passCatalog`; `TestPassChecksCatalogAgainstRecord`, `TestPassCatalogConfirmsBeforeBlocking`) |
 | the record's `Through` mark | R3 (`apply.checkThrough`): the frame exists in the journal with the same reference; the chain digest recomputed from the anchor and the slot count equal the record's. Tests: `TestRecoverRefusesAnotherSelectionBeforeTheMark`, `TestRecoverRefusesSlotsThatAreNotReceipts` | - |
 | the journal from the anchor | R2: anchored complete verification (CRC, frame hash, sequence, OPEN/SEAL chain; the first kept OPEN names the anchor), the anchor at the floor or `next_floor` only (`startAnchor`). Tests: `TestRetainedSuffixAnchorAndReaderStart`, `TestTrimLostCommitAndStaleIndex`, `TestTrimUnlinksAndReopens` | f55 tail per commit and the background recheck (`TestCommitTailOpenVerifiesCompletely`, `TestPrefixCheckRemovedSegmentStillBlocks`) |
-| payload blocks | nothing at open (too large) | verify on every read (`readVerified`; `TestVerifyOnReadRefusesDamage`) and the payload part of the background pass (`TestPassBlocksOnConfirmedMismatch`); a mismatch blocks. Redo verifies every block it reads with the file's own length and merges no unverified block, with Trim on or off (S6a; `TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`, `TestRedoRefusesALossAnEarlierRedoHides`); a missing payload is recreated only for an object without sums (`TestRedoRefusesARemovedPayloadWithSums`, `TestRedoOverAPayloadAhead`). See Durability.md "Journal trim" |
+| payload blocks | nothing at open (too large) | verify on every read (`readVerified`; `TestVerifyOnReadRefusesDamage`) and the payload part of the background pass (`TestPassBlocksOnConfirmedMismatch`); a mismatch blocks. Redo verifies every block it reads with the file's own length and merges no unverified block without a floor (S6a; `TestRedoRefusesATornBlock`, `TestRedoRefusesALostPayload`, `TestRedoRefusesALossAnEarlierRedoHides`); a missing payload is recreated only for an object without sums (`TestRedoRefusesARemovedPayloadWithSums`, `TestRedoOverAPayloadAhead`), and with a floor only when the suffix reclaims it later (S6b 1a; `TestRecreateNeedsALaterReclaim`). With a floor set (S6b), a mismatching block is merged only under the S6b rule (every kept byte below L0, Lpass and this pass's cut, or discarded later), recorded as an acceptance record and counted (`TestRedoMergeRule`, `TestTrimKillMidRewriteReopens`); anything else refuses. See Durability.md "Journal trim" |
 | budgets and totals | recounted at every reuse with the index (row 1) and refused on a difference (`TestTrustedCheckpointMutantsDie`) | the background pass (row 1) |
 
 Not trusted at all: the identity of an object created in the lost suffix

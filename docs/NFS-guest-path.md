@@ -41,6 +41,7 @@ pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on 
 | Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
 | Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |
 | Blocked for good | Answer `NFS3ERR_IO`, or `NFS3ERR_NOSPC` when space ran out for the data of a WRITE or a SETATTR size (COMMIT and directory commits answer IO, task 765); this holds while not serving too, where it wins over JUKEBOX (task 865); the reporter is the explicit `nfsfront.Config.FinalRefusal`, without which the front end does not start | A state that cannot end by itself must not be retried without end (task 565: JUKEBOX hung the client in state D) |
+| Permission refused | `NFS3ERR_PERM` for a SETATTR of mode, uid, gid or client times that only the owner or root may do; `NFS3ERR_ACCES` for everything else: missing access, a size or times set to now without write access, sticky directories (task 1c5) | The guest shows the status as it is: `EPERM` for a refused chmod or chown and `EACCES` for missing access, as on a local filesystem. A sticky directory gives `EACCES` where a local one gives `EPERM` |
 | Guest mount | `hard`, fixed ports, stock `nfs-utils` | No custom kernel; no silent I/O errors on a short outage |
 
 ## Why not FreeBSD's own NFS server over the FUSE mount
@@ -150,9 +151,8 @@ filed with `q55` and not implemented.
   and consumers are not used, changed, mounted or restarted;
 - the port, address and export path must not collide with any of them, and the
   tools check that before starting;
-- Rocky is never force-killed. Giving it a private network card probably needs one
-  clean restart on its stock kernel; NFS7 checks that and plans it. Nothing on f3
-  or Rocky changes before NFS1 has ended in "go".
+- Rocky is never force-killed. It has had its private network card since NFS7's
+  window ([passed 2026-12-23](lab/results/20261223-nfs7-r8/README.md)).
 
 ## NFS5 daemon configuration
 
@@ -211,7 +211,7 @@ NFS task because removing frozen 9p code reduces the later test burden.
 | `h55` NFS12 | Bounded handle cache in the front end ([result](NFS12-result.md)) | `755` |
 | `955` NFS6 | Mount options and guarantees, two clients ([result](NFS6-result.md): `actimeo=1,lookupcache=positive`) | `555`, `655`, `755`, `f55` |
 | `n65` | NFS7 serve-lifetime locking and stale-heartbeat fix | existing branch; fresh review, then merge |
-| `a55` NFS7 | Lab network, tools, rollback | W6 onward: `n65` |
+| `a55` NFS7 | Lab network, tools, rollback ([passed](lab/results/20261223-nfs7-r8/README.md)) | W6 onward: `n65` |
 | `b55` NFS8 | The guest gate on f3 and Rocky | `855`, `955`, `a55`, `e55`, `f55`, `g55`, `h55`, `i55`, `l55`, `m55`, `n65` |
 | `c55` NFS9 | Align the remaining documents | |
 | `d55` NFS10 | Remove the 9p code and custom kernel patches | `b55` |

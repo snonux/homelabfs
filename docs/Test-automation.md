@@ -5,8 +5,8 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, offline
 > recall workload model, one `-race` run per change, no lost tests at merge,
-> off-lab rehearsal, local NFS runs, guest harness sweep, documentation
-> checks.
+> off-lab rehearsal, local NFS runs, guest harness sweep, storage crash
+> harness runs, documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -417,7 +417,11 @@ their state, and checks each step's dry run (W4-W9, rollback) on what the
 previous apply left ([NFS7-r3-fixes](lab/NFS7-r3-fixes.md)); `test_nfs7_keep.py`
 runs W0's keep check on fill r4's real reads (B5); `test_nfs7_r5.py` runs
 W0, `undo-w3` and the step walk from window r5's end state (B6,
-[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). Answers the recording
+[NFS7-r5-fixes](lab/NFS7-r5-fixes.md)). `test_nfs7_jail.py` runs `nfs7-jail.sh`
+(fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
+jails, epairs, bridge and pf that nobody recorded: each assumption is listed
+with its source and the lab check that fails if it is wrong
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
@@ -512,6 +516,10 @@ Among them `OwnedInputPinTests` compares every pin in
 pinned lib9p source or test input must refresh its pin in the same change;
 two pins went stale unnoticed for that reason until the zq3-r30 fill ran
 the suite (task xx4).
+
+## Storage crash harness runs
+
+See [Running it](design/Storage-crash-harness.md#running-it): tmpfs, always with `-timeout`.
 
 ## Documentation checks
 

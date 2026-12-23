@@ -83,6 +83,12 @@ func Open(ctx context.Context, fs vfs.FS, claims ClaimStore, incarnation ID) (*S
 	return &Store{fs: fs, claims: claims, incarnation: incarnation, owner: owner{Worker: d.Worker, Store: d.Store}, doc: d, busy: map[ID]bool{}}, nil
 }
 
+// Worker is the worker whose records these are.
+func (s *Store) Worker() string { return s.owner.Worker }
+
+// Incarnation is the daemon incarnation the store was opened with.
+func (s *Store) Incarnation() ID { return s.incarnation }
+
 // Stages returns a copy of every current stage, ascending by volume.
 func (s *Store) Stages() []Stage {
 	s.mu.Lock()
@@ -222,6 +228,9 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 	}
 	if r.Claim.Worker != "" && r.Claim.Worker != s.owner.Worker {
 		return fmt.Errorf("%w: %s", ErrClaimHeld, r.Claim.Worker)
+	}
+	if r.Claim.Worker == "" {
+		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimFree, cur.Generation)
 	}
 	return fmt.Errorf("%w: claim does not name stage %d", ErrClaimMismatch, cur.Generation)
 }

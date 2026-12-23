@@ -305,10 +305,14 @@ def w_sqlite(run, a):
 
 
 def poll_until(cond, limit, step=0.05):
-    start = time.monotonic()
+    """The seconds until COND held: exactly 0.0 if the first look saw it,
+    however long that look took (--must-see), at least 0.001 if a later one
+    did; None after LIMIT."""
+    start, first = time.monotonic(), True
     while time.monotonic() - start < limit:
         if cond():
-            return round(time.monotonic() - start, 3)
+            return 0.0 if first else max(round(time.monotonic() - start, 3), 0.001)
+        first = False
         time.sleep(step)
     return None
 
