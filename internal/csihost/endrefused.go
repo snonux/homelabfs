@@ -13,8 +13,8 @@ import (
 var ErrEndUncertain = errors.New("csihost: the end of the refused stage is not known to be complete; ask again")
 
 // EndRefused ends the stage that got IO because of its claim, on an operator's word: the
-// guest has it no longer mounted, and with alone also that no other host has or had a
-// stage since. A claim that names the stage again, or is older than it, needs both
+// guest has it no longer mounted, and with alone also that no other host has a stage now.
+// A claim that names the stage again, or is older than it, needs both
 // (csirecord.Store.EndRefused). It never makes the export serve; a later
 // Stage does, if the claim is free by then. A stage that has ended already is no error.
 // The operator's word does not prove that nothing of the old mount is on its way, so the

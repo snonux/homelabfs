@@ -37,20 +37,21 @@ type CSIRefusedEnded struct {
 }
 
 // CSIRefusedAudit is what an audit event of the operation adds: the stage, and whether the
-// operator also stated that no other host has or had one since.
+// operator also stated that no other host has one now.
 type CSIRefusedAudit struct {
 	Stage       uint64 `json:"stage"`
 	NoOtherHost bool   `json:"no_other_host"`
 }
 
 // CSIRefusedConfirmation is what the operator states: the guest has the stage no longer
-// mounted; with alone also that no other host has or had one since. The second is needed if
-// the claim names the stage again or is older than it: such a claim does not show who has
-// the volume, and this host can stage again after the end.
+// mounted; with alone also that no other host has one now. The second is needed if the claim
+// names the stage again or is older than it: such a claim does not show who has the volume,
+// and this host can stage again after the end. A stage that another host had and ended does no
+// harm: the refused one is not served again, so its guest's old pages cannot land on newer data.
 func CSIRefusedConfirmation(volume string, stage uint64, alone bool) string {
 	text := "stage " + strconv.FormatUint(stage, 10) + " of " + volume + " is unmounted in the guest"
 	if alone {
-		text += " and no other host has or had a stage since"
+		text += " and no other host has a stage now"
 	}
 	return text
 }

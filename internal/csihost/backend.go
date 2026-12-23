@@ -457,7 +457,14 @@ func (b *Backend) Unstage(ctx context.Context, r csirecord.StageRef, a csirecord
 		if err := b.mine(r.Volume, r.View); err != nil {
 			return err
 		}
-		_, recorded := b.current()
+		cur, recorded := b.current()
+		if recorded && b.refused(cur) && !cur.Refused {
+			// Only this lifetime knows of the refusal, because the mark could not be written
+			// yet. Without it the records would free a claim that names the stage again.
+			if err := b.withhold(ctx, cur, nfsfront.ClaimRefused); err != nil {
+				return errors.Join(csirecord.ErrClaimMismatch, err)
+			}
+		}
 		err := b.c.Records.Unstage(ctx, r, a, b.revoke)
 		if recorded {
 			b.ended()

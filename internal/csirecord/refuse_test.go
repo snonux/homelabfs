@@ -9,10 +9,12 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// marked is a host whose stage has the mark, and whose claim names it.
+// marked is a host whose stage 2 has the mark, and whose claim names it. So there can be a
+// claim of somebody's stage 1.
 func marked(t *testing.T) (x *Store, fs *vfs.Simulator, claims *MemoryClaims, stage uint64) {
 	t.Helper()
 	claims = memoryClaims(t, volA)
+	setClaim(t, claims, func(c *Claim) { c.Highest = 1 })
 	x, fs = newHost(t, claims, "r0", 2)
 	stage = mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
 	mustPublish(t, x, pubReq(volA, stage, "p1", auth(102, 1)))
@@ -170,10 +172,15 @@ var refusedEnds = []struct {
 	worker  string
 	highest uint64
 }{
-	{"names the stage", func(*Claim) {}, true, ErrClaimNamed, "", 1},
-	{"another worker's", func(c *Claim) { c.Worker, c.Store = "r1", tid(3) }, false, nil, "r1", 1},
-	{"free and released since", free, false, nil, "", 1},
+	{"names the stage", func(*Claim) {}, true, ErrClaimNamed, "", 2},
+	{"another worker's", func(c *Claim) { c.Worker, c.Store = "r1", tid(3) }, false, nil, "r1", 2},
+	{"free and released since", free, false, nil, "", 2},
 	{"free and older", func(c *Claim) { free(c); c.Highest = 0 }, true, ErrClaimPredates, "", 0},
+	{"another worker's and older", func(c *Claim) { c.Worker, c.Store, c.Stage, c.Highest = "r1", tid(3), 1, 1 }, false, nil, "r1", 1},
+	{"this store's, older, only unproven", func(c *Claim) {
+		c.Unproven = []Unproven{{Stage: 1, View: c.View, Boot: c.Boot}}
+		c.Stage, c.View, c.Boot, c.Highest = 0, "", ID{}, 1
+	}, true, ErrClaimPredates, "r0", 1},
 }
 
 // endRefusedCrashed runs EndRefused, dies at step at, loses power, and repeats it.

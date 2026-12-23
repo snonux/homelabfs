@@ -127,7 +127,8 @@ or was about to (`internal/csirecord/refuse.go`).
   cut leaves either no IO, or IO and the mark.
 - **If it cannot be written,** the export goes on answering JUKEBOX, in this daemon's life
   also if the claim names `s` again, and the log says so. After a failed write the store
-  needs a daemon restart; if the record file is only full, the daemon tries again by itself.
+  needs a daemon restart; if the record file is only full, the daemon tries again by itself,
+  also before an `Unstage`, which does nothing until the mark is written.
   A restart knows nothing of what could not be written: the table applies anew, and a
   restored claim is served. So look at every other host before that restart;
   `nfs-supervise` [warns](CSI-supervisor.md#what-it-does). The guest got no IO from the
@@ -170,7 +171,7 @@ must mount anew anyway.
 | TEXT | For |
 |---|---|
 | `stage N of <volume_id> is unmounted in the guest` | A claim of another worker, or a free one with `Highest` of `N` or more. It stays as it is |
-| The same, then ` and no other host has or had a stage since` | A claim that names `N` again: it is freed. Or one that is free or this record store's own with `Highest` below `N`: it stays. Both are copies of the claim store from another time and do not show who has the volume now. If the statement is wrong, two hosts will write |
+| The same, then ` and no other host has a stage now` | A claim that names `N` again: it is freed. Or one that is free or this record store's own with `Highest` below `N`: it stays; if it names an earlier stage of this store, the volume stays blocked and no command frees it. Both are copies of the claim store from another time and do not show who has the volume now. If the statement is wrong, two hosts will write |
 
 4. Pods stage again by the ordinary rules, as soon as the claim is free.
 
@@ -178,6 +179,11 @@ must mount anew anyway.
   nothing. The daemon checks text, node, volume and generation again. It refuses a stage
   without the mark, and with the first text a claim that needs the second; then nothing
   changes. If the claim becomes such a one after the end has begun, the answer is `uncertain`.
+- **Why "now" is enough.** Another host may have had a stage meanwhile and ended it. Its data
+  is safe: stage `N` is never served again, so the old pages of this guest cannot land on it,
+  and the next stage begins with a new mount. Only a stage that still exists would write
+  beside it. A host whose guest rebooted or stopped with a stage **counts as having one**:
+  that end is unproven, and only the claim that was replaced said so.
 - **What the claim cannot show:** a free claim with `Highest` of `N` or more can be an older
   copy too, from before another host's latest stage. It looks like an ordinary release, and
   the first text is enough. Only step 1 finds that.

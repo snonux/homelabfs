@@ -44,8 +44,8 @@ func (cur Stage) servable() error {
 // EndRefused ends a stage that has the mark on the operator's word that the guest has the
 // volume no longer mounted, its pods included. No authority is asked for: after a restart
 // such a stage has none that is installed. If the claim names the stage again, that claim
-// is given up only with alone, the operator's word that no other host has or had a stage
-// since; otherwise the answer is ErrClaimNamed. A claim from before the stage needs alone
+// is given up only with alone, the operator's word that no other host has a stage now;
+// otherwise the answer is ErrClaimNamed. A claim from before the stage needs alone
 // too, else ErrClaimPredates: it hides who has the volume, and this host could take it. If
 // the first look gives one of the two, nothing changes. Any other claim stays as it is. A
 // call that was interrupted is repeated; the mark stays until the record is gone.

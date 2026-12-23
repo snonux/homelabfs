@@ -54,14 +54,14 @@ func (h *host) fill(s uint64) (last csirecord.PublishRequest, g uint64) {
 	return last, g
 }
 
-// TestFullRecordFile: a mark that does not fit in the file means JUKEBOX, not IO, and the
-// stage is not served although the store works and the claim is back. Once there is room the
-// mark is written, and then IO begins.
-func TestFullRecordFile(t *testing.T) {
-	h := newHost(t)
+// noRoomForTheMark is a host that saw its claim held elsewhere while the record file was full,
+// and whose claim then names its stage again. last with g is its last publication.
+func noRoomForTheMark(t *testing.T) (h *host, s uint64, last csirecord.PublishRequest, g uint64) {
+	t.Helper()
+	h = newHost(t)
 	h.mustSettle()
-	s := h.mustStage(boot1)
-	last, g := h.fill(s)
+	s = h.mustStage(boot1)
+	last, g = h.fill(s)
 	if free := recordLimit - h.recordSize(); free < 0 || free >= len(`"Refused":true,`) {
 		t.Fatal(free, "bytes free")
 	}
@@ -69,12 +69,44 @@ func TestFullRecordFile(t *testing.T) {
 	h.find(false)
 	h.want("no room", csihostapi.ReasonUnverified, csihostapi.AnswerWaiting)
 	h.claims.ClaimStore = h.memory
+	cur, _ := h.current()
+	last.Authority = cur.Authority
+	return h, s, last, g
+}
+
+// TestUnstageWritesTheMark (review 2 of fc5, R1): only the daemon's memory says that the stage
+// is refused, because the mark did not fit. An Unstage before the next pass writes the mark
+// first, or does nothing. So it does not free the claim that names the stage again.
+func TestUnstageWritesTheMark(t *testing.T) {
+	h, s, last, _ := noRoomForTheMark(t)
+	cur, _ := h.current()
+	for _, p := range cur.Publications {
+		r := last
+		r.Pod, r.Target, r.Mode = p.Pod, p.Target, p.Mode
+		if err := h.Unpublish(t.Context(), r, p.Generation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := h.Unstage(t.Context(), ref(boot1, s), last.Authority)
+	if c := h.claim(); c.Stage != s || !h.marked() {
+		t.Fatalf("the claim names stage %d, marked %v, %v", c.Stage, h.marked(), err)
+	}
+	wantErr(t, "Unstage", err, csirecord.ErrClaimNamed)
+	if err := h.EndRefused(t.Context(), s, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFullRecordFile: a mark that does not fit in the file means JUKEBOX, not IO, and the
+// stage is not served although the store works and the claim is back. Once there is room the
+// mark is written, and then IO begins.
+func TestFullRecordFile(t *testing.T) {
+	h, s, last, g := noRoomForTheMark(t)
 	for range 2 {
+		wantErr(t, "Unstage", h.Unstage(t.Context(), ref(boot1, s), last.Authority), csirecord.ErrExhausted)
 		wantErr(t, "settle", h.settleNow(), csirecord.ErrExhausted)
 		h.want("claim back", csihostapi.ReasonUnverified, csihostapi.AnswerWaiting)
 	}
-	cur, _ := h.current()
-	last.Authority = cur.Authority
 	if err := h.Unpublish(t.Context(), last, g); err != nil {
 		t.Fatal(err)
 	}
