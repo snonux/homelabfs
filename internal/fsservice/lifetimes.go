@@ -170,6 +170,7 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 		return e
 	}
 	delete(s.releases, request.Object.Attr.Object)
+	delete(s.orphans, request.Object.Attr.Object)
 	return nil
 }
 func validEvidence(r record.FrameRef) bool {

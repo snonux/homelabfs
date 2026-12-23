@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), reserved: make(map[fsapi.UUID]reservation), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), reserved: make(map[fsapi.UUID]reservation), releases: make(map[fsapi.ObjectID][]record.FrameRef), orphans: make(map[fsapi.ObjectID]int64), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -155,6 +155,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 // admission/waiting only; an accepted command runs using service-owned context.
 func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Command) error {
 	if c.DescriptionOnly && c.Operation != fsapi.Release {
+		return fsapi.Invalid
+	}
+	if c.Unreferenced && (c.Operation != fsapi.Lookup || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
 	if err := r.Validate(); err != nil {
@@ -439,22 +442,36 @@ func (s *Service) discover(ctx context.Context) error {
 	return nil
 }
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
-	tier := serviceTier
+	var later []any
 	for _, p := range payloads {
-		if _, ok := p.(record.Mutation); ok {
-			tier = growingTier
+		if pin, ok := p.(record.HandlePin); ok {
+			later = append(later, s.releaseOf(pin.Pin, pin.Object))
 		}
 	}
-	return s.protectTier(ctx, tier, id, payloads...)
+	return s.protectTier(ctx, payloadTier(payloads), id, later, payloads...)
 }
 
 // protectTier is protect with the journal reserve tier the caller chose
-// (journal_budget.go): a client mutation's plan decides growing or freeing.
-func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, payloads ...any) error {
+// (journal_budget.go): a client mutation's plan decides it. later are the
+// frames the service will owe for these, charged now and appended later.
+func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, later []any, payloads ...any) error {
 	if err := s.checkProtect(ctx, false, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, tier, id, payloads)
+	return s.journalProtected(ctx, tier, id, later, payloads)
+}
+
+// unused forgets operation and pin IDs of a refused effect: while the
+// service still serves, a refusal came before the first append, so nothing
+// names them. Kept, the refusals of a full volume would use up the ID
+// allowance (newUUID) and with it every later remove (task 2c5). The one
+// exception is an operation whose reservation file could not be removed
+// (task vb5): the file still names it.
+func (s *Service) unused(ids ...fsapi.UUID) {
+	if s.State() != Serving {
+		return
+	}
+	s.forgetIDs(ids)
 }
 
 // protectRecovered protects one effect of a plan that was admitted before a
@@ -468,7 +485,7 @@ func (s *Service) protectRecovered(ctx context.Context, id fsapi.UUID, payload a
 	if err := s.checkProtect(ctx, true, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, serviceTier, id, payloads)
+	return s.journalProtected(ctx, serviceTier, id, nil, payloads)
 }
 
 // checkProtect is the controlled profile's source preflight of the effects
@@ -492,7 +509,7 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
-func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, payloads []any) error {
+func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, later, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	// A trim since the last command moved the journal's start (S6).
@@ -501,7 +518,7 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	// The journal reserves refuse before the first append, so a refused
 	// command leaves nothing behind and the service keeps serving.
-	if err := s.admitJournal(ctx, tier, id, payloads); err != nil {
+	if err := s.admitJournal(ctx, tier, id, payloads, later); err != nil {
 		return err
 	}
 	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}

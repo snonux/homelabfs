@@ -166,7 +166,8 @@ key). With it off nothing below applies. With it on
   `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. They keep the
   default limits but set a 1 KiB interval and 4 KiB segments, so they do not
   show that a run with the default sizes works (see above). With Trim off
-  every issued ID is kept, as before.
+  every issued ID is kept, except one of a command refused before its first
+  append (task 2c5).
 
 ### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
 
