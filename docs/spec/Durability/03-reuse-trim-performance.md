@@ -235,10 +235,14 @@ key). With it off nothing below applies. With it on
   (`TestTrimAfterFullWithoutTrim`). Filled by its removes too, it stays full
   at any limit: a step needs a SEAL, and removes may use the history to its
   end. Then no command is admitted, no step comes and no trim, over any
-  number of starts. It can be read as before. The way out is one run with a
-  larger limit: the start logs the limit, what is used and a value that is
-  enough. After a few changes the history is trimmed, and the old limit holds
-  again (`TestVolumeFilledWithoutTrimStaysFull`).
+  number of starts. It can be read as before. The way out is a larger limit:
+  the start logs the limit, what is used and a value that is enough. Two
+  limits count the journal's bytes, and the line names each that is too small.
+  Changes then get the history trimmed. Keep the larger limit until a start
+  logs at most half of the old one used: every start with Trim on logs what is
+  used. After too few changes the old limit refuses the start
+  (`TestVolumeFilledWithoutTrimStaysFull`). These lines never refuse a start
+  (`TestHistoryLinesNeverRefuseAStart`).
 - **Cost.** One extra segment and one checkpoint per step: with the
   defaults one per about 128 small writes.
 - **With Trim off** nothing is counted, waited for or cut
