@@ -21,9 +21,27 @@ type pairRecords struct {
 	recorded       []byte // the decision B holds
 	keepAnyway     bool   // B records the decision although its answer is decide
 	asks           int
+	// What the same means for a release: B's answer, the decisions for REPLACE
+	// or DISCARD and for RETIRE, a write of its record that fails, and a B that
+	// is away once A wrote it.
+	decideRelease error
+	releases      [2][]byte
+	write, after  error
 }
 
-func (p *pairRecords) Settle(context.Context) error { return p.settle }
+func (p *pairRecords) Settle(context.Context) error {
+	if es := p.Entries(); p.after != nil && len(es) > 0 && es[len(es)-1].Kind == snapshot.ReleaseKind {
+		return p.after
+	}
+	return p.settle
+}
+
+func (p *pairRecords) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
+	if p.write != nil && kind == snapshot.ReleaseKind {
+		return record.NormalRef{}, p.write
+	}
+	return p.Log.Append(ctx, creator, kind, body)
+}
 
 func (p *pairRecords) Decide(_ context.Context, body []byte) error {
 	p.asks++
@@ -34,6 +52,22 @@ func (p *pairRecords) Decide(_ context.Context, body []byte) error {
 }
 
 func (p *pairRecords) Decided(record.UUID) []byte { return p.recorded }
+
+func (p *pairRecords) DecideRelease(_ context.Context, body []byte) error {
+	p.asks++
+	r, err := snapshot.DecodeRelease(body)
+	if err == nil && (p.decideRelease == nil || p.keepAnyway) {
+		p.releases[r.Mode/snapshot.ModeRetire] = bytes.Clone(body)
+	}
+	return errors.Join(err, p.decideRelease)
+}
+
+func (p *pairRecords) DecidedRelease(_ record.UUID, retire bool) []byte {
+	if retire {
+		return p.releases[1]
+	}
+	return p.releases[0]
+}
 
 func pair(w *world) *pairRecords {
 	p := &pairRecords{Log: w.log()}
@@ -412,7 +446,7 @@ func (f *fork) ack(node byte, cut record.NormalRef) record.NormalRef {
 // discard adds a DISCARD release that names the record at.
 func (f *fork) discard(node byte, at record.NormalRef) {
 	f.t.Helper()
-	raw, err := snapshot.EncodeRelease(snapshot.BackupRelease{Closure: f.body.Closure, Set: f.body.Set, Mode: snapshot.ModeDiscard, Barrier: at, Approval: &record.Hash{1}})
+	raw, err := snapshot.EncodeRelease(snapshot.BackupRelease{Closure: f.body.Closure, Set: f.body.Set, Mode: snapshot.ModeDiscard, Barrier: at, Released: captureResult().Floors, Approval: &record.Hash{1}})
 	if err != nil {
 		f.t.Fatal(err)
 	}

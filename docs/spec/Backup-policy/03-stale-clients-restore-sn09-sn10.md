@@ -157,7 +157,8 @@ Option 1 works like this:
    baselines are the set's checkpoint digest, whose excluded suffixes are
    every stream above the set's floors, and whose preserved copies are the
    current live trees. The plan's other fields are the same as for
-   accept-loss.
+   accept-loss. Not available yet:
+   [what is missing](#rollback-preview-today).
 4. **Approve.** `hfsctl recovery approve --action restore-baseline --plan
    PLAN --confirm TEXT --out APPROVAL` sends `loss-approve` with a new
    request field `action` (`accept-loss` when absent). For
@@ -199,9 +200,23 @@ gives the pre-SN10 locations):
 If `L2` holds with `registry-rollback`, the closure reports `BLOCKED` with
 that reason, as for accept-loss; it was already stopped in step 1, so
 nothing serves while it waits. Kind 19's `UnknownOutcomes` stays 1:
-outcomes of the excluded suffix are not guaranteed to clients. The admin
-operation name `rollback-preview` is reserved, not admitted, with the other
-recovery names.
+outcomes of the excluded suffix are not guaranteed to clients.
+
+<a id="rollback-preview-today"></a>**`rollback-preview` today (ab5).** There is no
+preview. One that lacked a part would look complete to the operator who has to
+approve the loss. These parts are missing in the daemon:
+
+| Part | What the plan takes from it | Missing |
+| --- | --- | --- |
+| Evidence report of a recovery inspection | the `RESTORE_BASELINE` offer: no serving launch, every former launch excluded, `excluded_slots` | nothing hands the daemon a current report |
+| Restore validation of the set | that the set restores; its checkpoint and cuts | the validator (SN10) runs in tests only |
+| Survey for a rollback | present cuts, the suffixes above the set's floors, registry and configuration revisions, the new A and B | not built; the survey of fb5 serves the checkpoints and retention |
+
+Until then `homelabfs snapshot rollback-preview --config FILE` and the admin
+operation (Read, no fields, not audited) answer every request with the refusal
+`preview-unavailable`, which names these parts. The command prints no plan and
+exits non-zero. Nothing is inspected, written or changed. Without
+`all_origin_snapshot_holder` the operation is denied and audited as before.
 
 ### SN09 implementation decisions
 
@@ -252,8 +267,8 @@ the owner may override*.
   abort and every restart reinstalls them. `pinned` reports the rule, not the
   pin table.
 - **Release order.** Replay refuses a kind 26 after a `DISCARD` or `RETIRE`
-  of the same set and a second `REPLACE`; the future `backup-release`
-  operation must refuse both before writing.
+  of the same set and a second `REPLACE`, except the same payload written by
+  another sequencer (ab5); `backup-release` refuses both before writing.
 - **Refusals added.** `allowlist-refused` (closure, cluster, plan, allowlist
   digest, schema, or coverage of the installed authority's recovery unit:
   one `data` and one `journal` entry, or one `volume-parent`, per replica of
@@ -279,7 +294,7 @@ the owner may override*.
 - **Not implemented here.** The `I6`-equivalent closure gate (the machine
   takes a `Gate` interface; since 9b5, below); the scan of earlier sequencer
   streams by a successor A (since bb5, below); the `backup-release` operation and its
-  REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
+  REPLACE checks (since [ab5](02-restore-plan-and-barrier.md#backup-ownership-and-release-record-kind-26)); the admin
   server dispatch (since W10, below); the S01 and S02 sims (SN10, SN11).
 
 ### W10 implementation decisions
@@ -323,8 +338,8 @@ smallest scope); the owner may override.*
   pending. So `Open` must never end a closing that another owner holds.
 - **Change of authority.** The precondition t15 set for any daemon key is met
   by [task 9b5](#daemon-wiring-decisions-9b5).
-- **Not implemented here.** `backup-release` and `rollback-preview`; an
-  `hfsctl snapshot` command; the lab part.
+- **Not implemented here.** `backup-release` and an `hfsctl snapshot` command
+  (since ab5); [`rollback-preview`](#rollback-preview-today); the lab part.
 
 ### Daemon wiring decisions (9b5)
 
@@ -334,7 +349,8 @@ closed, smallest scope); the owner may override.*
 
 - **Key.** `all_origin_snapshot_holder` (needs `all_origin_admin`) names the
   hold tool and turns the barrier on for `replication-serve`. Absent, there is
-  no gate, log, goroutine or served operation.
+  no gate, log, goroutine or served operation. `all_origin_snapshot_signer`
+  (ab5) pins the seal's public key; without it every REPLACE is refused.
 - **No capture yet.** The daemon has no checkpoint producer and no durable
   copies of the other origins' streams. A therefore refuses every request with
   `barrier-conflict` before any effect. The parts behind that refusal are
@@ -380,7 +396,8 @@ closed, smallest scope); the owner may override.*
   decides nothing in that lifetime.
 - **Book.** `control_dir/snapshot-records.log` (`internal/snapshot/book`) is
   each node's durable copy: exact frames it wrote, was sent as B or fetched
-  from B, and the [decisions](04-how-a-set-ends.md#how-a-set-ends). At start the node adds what its
+  from B, the [decisions](04-how-a-set-ends.md#how-a-set-ends), and the
+  epoch and pair it last served. At start the node adds what its
   own earlier streams hold. A damaged book or stream, or a non-empty
   `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
   its write never ended, so it was never confirmed, and it is dropped.
@@ -431,6 +448,10 @@ closed, smallest scope); the owner may override.*
   service. A set that was requested twice, because the first `REQUESTED` record
   was not known, does: its end or its decision
   [says which request counts](04-how-a-set-ends.md#how-a-set-ends).
+- **Releases (ab5).** The book also holds the
+  [decisions for kind 26 records](04-how-a-set-ends.md#how-a-release-takes-effect), as
+  their own item kind. A binary older than ab5 refuses a book that has one, so
+  once a release was asked for, no node of the pair can go back.
 - **Limits.** A set whose end was decided while A lost its session stays open
   until B answers or the next install. A new B that never got a record cannot
   tell that records exist, so a pair without a node of the old pair starts
@@ -520,5 +541,5 @@ or the lab, and no restore runs on a real pool. Each item is *decided
   rejoin route is not a new mechanism: `rejoin.Begin` refuses a node the
   current authority still names, so a restored replica catches up through the
   ordinary R15 receiver and R16 sender (in S01, a direct append of the
-  current frames, see below). The `backup-release` operation and its REPLACE
-  checks are still not implemented.
+  current frames, see below). `backup-release` runs the seal, record, hold-ack
+  and inventory checks of this validator (`restore.CheckSealed`, ab5).
