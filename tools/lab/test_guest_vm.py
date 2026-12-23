@@ -349,7 +349,8 @@ class Window(Lab):
 
     def test_dry_runs_change_nothing(self):
         self.ok(self.plan())
-        self.ok(self.drive('facts'))
+        out = self.ok(self.drive('facts'))
+        self.assertEqual(len(re.findall('^PASS ', out, re.M)), 14, out)  # the sheet's number
         rocky = self.pid('rocky')
         for action in ('install', 'window', 'finish', 'uninstall'):
             self.assertIn('RESULT DRY RUN', self.ok(self.drive(action), 3))

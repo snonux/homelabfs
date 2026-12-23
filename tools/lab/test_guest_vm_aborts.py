@@ -5,6 +5,7 @@ window is too slow for. The fakes are those of test_guest_vm.py. Run with:
     python3 -B -m unittest discover -s tools/lab -p 'test_guest_vm_aborts.py' -v
 """
 import os
+import re
 import signal
 import subprocess
 import time
@@ -137,6 +138,15 @@ class Crash(Witnessed):
         self.assertIn('PASS Rocky is healthy', self.ok(self.finish()))
         self.assertIn('none of the 1 runs', self.ok(self.drive('owed')))
         self.assertFalse([c for c in self.calls() if c.startswith('st')])
+
+    def test_the_sheets_close_by_hand_ends_the_debt(self):
+        sheet = (gv.REPO / 'docs/lab/Guest-vm-window.md').read_text()
+        reasons = re.findall(r"--close-by-hand '([^']+)'", sheet)
+        self.assertEqual(len(reasons), 2)
+        self.crashed('hfs-test0', 'hfs-test1')
+        self.assertIn('RESULT DRY RUN close-by-hand', self.ok(self.drive('finish', '--close-by-hand', reasons[0]), 3))
+        self.assertIn('RESULT PASS close-by-hand', self.ok(self.drive('finish', '--close-by-hand', reasons[1], '--apply')))
+        self.assertIn('CLOSED BY HAND ' + gv.RUN, self.ok(self.drive('owed')))
 
     def test_locked_with_a_process_or_a_context_is_not_down(self):
         self.crashed('hfs-test1')
