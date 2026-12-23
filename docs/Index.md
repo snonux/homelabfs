@@ -42,7 +42,8 @@
 - [docs/Emergency-mode.md](Emergency-mode.md) (S): Single-node emergency mode, fencing, rejoin and exit.
 - [docs/Security.md](Security.md) (M): Transport security, admission, authorization and the SEC test map.
 - [docs/Snapshots-and-restore.md](Snapshots-and-restore.md) (S): External ZFS snapshots and coordinated restore.
-- [docs/design/Storage-core.md](design/Storage-core.md) (L): Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim.
+- [docs/design/Storage-core.md](design/Storage-core.md) (S): Storage core design (decided; S2-S4 implemented, S5 and S6 partly built and off): index, block checksums, checkpoints, journal trim.
+  - [docs/design/Storage-core/](design/Storage-core/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/design/Storage-core-S4-plan.md](design/Storage-core-S4-plan.md) (M): Plan for storage step S4 (m55, l55 part 2): change list, commit split S4a/S4b, crash tests.
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
