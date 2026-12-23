@@ -54,8 +54,10 @@ generation/owner-incarnation/cut/object/revision
 binding, a retained evidence reference, and a fence reference covering all active
 pins. The service checks these bindings and record shapes; those checks cannot
 authenticate evidence contents. It journals and protects fenced HANDLE_RELEASE
-records, followed by RECLAIM carrying all selected prior and new release
-references. Existing apply removes the payload and permanently retires the ID.
+records, followed by RECLAIM carrying the selected prior and new release
+references: all retained ones, or the newest that fit one frame
+([task ac5](Durability/02-journal-verification-and-limits.md#reclaim-of-an-object-with-many-released-pins-task-ac5-2026-12-23)).
+The list is no proof of drainage; the store checks the pins. Existing apply removes the payload and permanently retires the ID.
 The normal Protocol must independently authenticate lifetime/retention effects
 both online and on replay. A verifier error or uncertain append/protection/apply
 blocks serving and preserves evidence. The lease is released on all return paths.
