@@ -58,7 +58,10 @@ type child struct {
 // db5). The worker starts each apply, and the client each command, only
 // when no commit is pending (and, for the client, the last floor's trim is
 // done), so every cut, record and floor falls at the same command on any
-// disk or CPU. From the first frame of op Hold on, commits are held at
+// disk or CPU. The trim matters too: a Reclaim cites only the releases above
+// the journal's start, so its size depends on whether the trim ran, and the
+// service's steps count bytes (task ub5). So no lockstep case has a command
+// beside a trim; the cases with a free committer have. From the first frame of op Hold on, commits are held at
 // commit-flushed: the kept record stays the last one before that frame,
 // and every frame from it on is in the suffix.
 type lockstep struct {
@@ -131,8 +134,9 @@ func (ch *child) beforeApply() {
 	}()
 }
 
-// afterOp runs on the client after each command of the script.
-func (ch *child) afterOp() {
+// settled runs on the client before each command and after each op of the
+// script.
+func (ch *child) settled() {
 	l := ch.step
 	if l == nil || l.held {
 		return
@@ -238,6 +242,7 @@ func newChild(t *testing.T, spec childSpec) *child {
 		if ch.step, err = newLockstep(ctl); err != nil {
 			t.Fatal(err)
 		}
+		ch.n.settle = ch.settled
 		hook := ch.n.c.Apply.Hook
 		ch.n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
 			if b == apply.BeforeApply {
@@ -302,7 +307,7 @@ func (ch *child) workload() {
 		if err != nil {
 			t.Fatalf("op %d (%v): %v", i, o, err)
 		}
-		ch.afterOp()
+		ch.settled()
 	}
 	if c.Label == "close" {
 		ch.arm() // the kill comes in the clean stop after this
@@ -341,7 +346,7 @@ func (ch *child) serve() {
 		if err := ch.n.run(ops[i], func(s string) { ch.report(s + " " + strconv.Itoa(i)) }, func() {}); err != nil {
 			ch.t.Fatalf("op %d (%v) after the redo: %v", i, ops[i], err)
 		}
-		ch.afterOp()
+		ch.settled()
 	}
 }
 

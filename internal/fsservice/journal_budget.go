@@ -11,7 +11,8 @@ import (
 
 // Journal reserves (storage step S4a, commit A5; design 5.3 "At S4 and S5",
 // docs/design/Storage-core-S4-plan.md 2.1, decisions P3 and P16; task 2c5).
-// Nothing trims the journal before S6, so its history limits fill for good:
+// With Trim off nothing trims the journal, so its history limits fill for
+// good (with Trim on history_pace.go keeps the history far below them):
 // the replay frames and bytes (Apply.MaxFrames, Apply.MaxBytes), the segment
 // bytes and count (Segment.Recovery.Limits) and the applied operations
 // (Storage.Limits.Operations). A reopen refuses a journal over any of them,
@@ -123,7 +124,8 @@ func (c *journalCost) add(count, size int64) {
 // admitJournal checks a batch of payloads, as journalProtected would append
 // them, against the tier's share of every journal history limit. later are
 // the frames the command makes the service owe; they are charged with it.
-func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.UUID, payloads, later []any) error {
+// sealed: the segment will be closed before the batch (history_pace.go).
+func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.UUID, payloads, later []any, sealed bool) error {
 	var cost, owed journalCost
 	for _, p := range payloads {
 		n, err := s.encodedSize(id, p)
@@ -149,6 +151,9 @@ func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.U
 		}
 	}
 	u := s.writer.Usage()
+	if sealed {
+		u.Left = 0
+	}
 	frames, bytes, effects := cost.frames+owed.frames, cost.bytes+owed.bytes, cost.effects+owed.effects
 	rotations := int64(0)
 	if bytes > u.Left {
@@ -165,7 +170,7 @@ func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.U
 	if !tier.within(u.Frames, frames, int64(s.config.Apply.MaxFrames), startFrames) || !tier.within(u.Bytes, bytes, s.config.Apply.MaxBytes, startBytes) ||
 		!tier.within(u.Bytes, bytes, u.BytesLimit, startBytes) || u.Segments+int(rotations) > tier.segmentsFor(u.SegmentsLimit) ||
 		!tier.within(int64(totals.Receipts), effects, s.operationsLimit(), 0) {
-		return fsapi.NoSpace // journal history limit: nothing trims it before S6
+		return fsapi.NoSpace // journal history limit: only a trim makes room (Storage.Trim)
 	}
 	return nil
 }

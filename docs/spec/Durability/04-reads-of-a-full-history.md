@@ -174,7 +174,7 @@ restart of a worn volume.
 
 ## With ub5 and ac5
 
-Neither is on main, and nothing here depends on them.
+ub5 is on main, ac5 is not. Nothing here depends on them.
 
 - **ub5** (the pace of the history): with Trim on a history no longer fills by
   writes, so step A is then for volumes with Trim off, the default, and for

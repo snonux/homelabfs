@@ -36,7 +36,7 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 	if r.Next == math.MaxUint64 {
 		return nil, ErrLimit
 	}
-	w := &Writer{fs: backend, stream: stream, opts: options, next: r.Next, state: state, previous: cloneReference(options.Recovery.PreviousSeal), segments: make(map[record.UUID]struct{}, len(r.Segments)+1)}
+	w := &Writer{fs: backend, stream: stream, opts: options, next: r.Next, state: state, previous: cloneReference(options.Recovery.PreviousSeal), segments: make(map[record.UUID]struct{}, len(r.Segments)+1), leftovers: r.leftovers}
 	if p := options.Recovery.PreviousSeal; p != nil {
 		w.base = p.Position.Sequence
 	}
@@ -44,11 +44,17 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		w.segments[s.Open.Segment] = struct{}{}
 		w.bytes += s.Size
 	}
+	// The room for a SEAL is asked of the retained journal alone: leftovers go
+	// at the next trim, and until then admission refuses what needs the room.
+	kept := w.bytes
+	for _, size := range r.leftovers {
+		w.bytes += size
+	}
 	if len(r.Segments) > 0 {
 		w.current = r.Segments[len(r.Segments)-1]
 		w.previous = cloneReference(w.current.Seal)
 		if w.current.Seal == nil {
-			if sealBytes > w.opts.Recovery.Limits.Bytes-w.bytes {
+			if sealBytes > w.opts.Recovery.Limits.Bytes-kept {
 				return nil, ErrLimit
 			}
 			w.file, err = backend.Open(ctx, w.current.Name, os.O_RDWR, 0)
@@ -131,7 +137,7 @@ func (w *Writer) Append(ctx context.Context, r record.Record) (Receipt, error) {
 		if uint64(len(data))+sealBytes+uint64(w.successorOpenBytes()) > w.opts.MaximumBytes {
 			return Receipt{}, ErrLimit
 		}
-		if len(w.segments) >= w.opts.Recovery.Limits.Segments || int64(len(data)+2*sealBytes+w.successorOpenBytes()) > w.opts.Recovery.Limits.Bytes-w.bytes {
+		if w.files() >= w.opts.Recovery.Limits.Segments || int64(len(data)+2*sealBytes+w.successorOpenBytes()) > w.opts.Recovery.Limits.Bytes-w.bytes {
 			return Receipt{}, ErrLimit
 		}
 		if err := w.seal(ctx); err != nil {
@@ -224,7 +230,7 @@ func (w *Writer) Close() error {
 }
 
 func (w *Writer) create(ctx context.Context) error {
-	if w.next >= math.MaxUint64-1 || len(w.segments) >= w.opts.Recovery.Limits.Segments {
+	if w.next >= math.MaxUint64-1 || w.files() >= w.opts.Recovery.Limits.Segments {
 		return ErrLimit
 	}
 	open := record.SegmentOpen{Segment: w.opts.NewSegment(), StreamKind: w.stream.Kind, First: w.next, PreviousSeal: cloneReference(w.previous), MaximumBytes: w.opts.MaximumBytes}
@@ -483,16 +489,21 @@ func (w *Writer) End() (sequence uint64, ok bool) {
 // Usage reports what a reader of the whole stream will count: frames (every
 // position used so far, structural OPEN and SEAL frames included), their
 // bytes, the number of segments, and the bytes the current segment still
-// takes before a rotation (0 when it is sealed). It changes nothing.
+// takes before a rotation (0 when it is sealed). Bytes and segments include
+// the files below the anchor that a trim has still to unlink: a reader's
+// discovery counts them too. It changes nothing.
 func (w *Writer) Usage() Usage {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	u := Usage{Frames: int64(w.next - 1 - w.base), Bytes: w.bytes, Segments: len(w.segments), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
+	u := Usage{Frames: int64(w.next - 1 - w.base), Bytes: w.bytes, Segments: w.files(), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
 	if w.current.Seal == nil {
 		u.Left = int64(w.current.Open.MaximumBytes) - w.state.offset - sealBytes
 	}
 	return u
 }
+
+// files is the number of segment files of the stream. Callers hold w.mu.
+func (w *Writer) files() int { return len(w.segments) + len(w.leftovers) }
 
 // Released tells the writer that a trim (TrimClosed, storage step S6)
 // unlinked these closed segments of its stream: their bytes, frames and
@@ -508,6 +519,9 @@ func (w *Writer) Released(removed []Removed) {
 		if _, ok := w.segments[r.Segment]; ok {
 			delete(w.segments, r.Segment)
 			w.bytes -= r.Size
+		} else if size, ok := w.leftovers[r.First]; ok {
+			delete(w.leftovers, r.First)
+			w.bytes -= size
 		}
 		if r.Last > w.base && r.Last < w.next {
 			w.base = r.Last

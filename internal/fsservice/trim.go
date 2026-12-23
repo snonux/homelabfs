@@ -62,8 +62,8 @@ type trimState struct {
 	mu     sync.Mutex
 	status TrimStatus
 	// ready opens T2 once the service serves: commits of the start's
-	// replay or redo raise floors but unlink nothing; the first trim
-	// after the start unlinks everything at or below its floor.
+	// replay or redo raise floors but unlink nothing. Then the start
+	// itself trims to its anchor (trimLeftovers).
 	ready bool
 }
 
@@ -97,6 +97,11 @@ func (s *Service) trimJournal(ctx context.Context, floor index.Mark) error {
 	}
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	return s.trimTo(ctx, floor)
+}
+
+// trimTo is trimJournal under the source lock, which the caller holds.
+func (s *Service) trimTo(ctx context.Context, floor index.Mark) error {
 	ref := apply.FrameOf(floor)
 	fp := s.config.Storage.Failpoints
 	fail := func(stage string) error {
@@ -159,6 +164,26 @@ func (s *Service) openTrim() {
 	s.trim.mu.Lock()
 	s.trim.ready = true
 	s.trim.mu.Unlock()
+}
+
+// trimLeftovers unlinks, before the first command, what is left below the
+// start's anchor: a clean stop commits a floor and unlinks nothing, and a
+// killed trim leaves files too. They count against the journal's limits
+// (segment.Writer.Usage). In a volume near a limit they would refuse the
+// commands whose commits lead to the next trim. The kept record names the
+// anchor, so this is the trim that the last run did not finish. A failure
+// is one of a trim: it is reported (TrimStatus), and the files still count.
+// The start sweep's last commit may trim at the same time and move the anchor,
+// so it is read under the source lock.
+func (s *Service) trimLeftovers(ctx context.Context) {
+	if !s.config.Storage.Trim {
+		return
+	}
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	if storage.MarkSequence(s.anchor) != 0 {
+		_ = s.trimTo(ctx, s.anchor)
+	}
 }
 
 func (s *Service) closeTrim() {

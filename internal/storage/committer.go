@@ -319,9 +319,29 @@ func (s *Store) trimReceipts() error {
 // maybeCut cuts after an apply that reached a trigger, when the previous
 // layer is committed. Callers hold s.mu.
 func (s *Store) maybeCut() {
-	if l := s.cat; !s.redo && l.closing == nil && l.err == nil && l.due() {
-		_, _ = s.startCommit(false)
+	if l := s.cat; !s.redo && l.closing == nil && l.err == nil && (l.due() || s.cutWanted && l.current.keys > 0) {
+		if _, err := s.startCommit(false); err == nil {
+			s.cutWanted = false
+		}
 	}
+}
+
+// RequestCut makes the next applied operation cut before its trigger, or
+// the first one after a pending commit ended (task ub5: the service asks
+// when the journal history grew by a share of a limit). Only a service with
+// Trim on calls it.
+func (s *Store) RequestCut() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cutWanted = true
+}
+
+// WaitTrimmed waits for a pending commit and the trim it started, without
+// cutting. The caller applies the operations, so none starts meanwhile; it
+// holds no lock the Trimmer takes.
+func (s *Store) WaitTrimmed() {
+	s.waitCommitted()
+	s.trims.Wait()
 }
 
 // waitLayer is the hard-limit wait: while the current layer is at twice its

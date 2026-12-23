@@ -146,3 +146,19 @@ func holdsStore(ctx context.Context, data storage.Filesystem) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// workspaceReady calls Config.WorkspaceReady before the first trim (task
+// dc5). The start sweep's last commit may still run, and its trim follows
+// it as soon as openTrim allows one. On an error it ends that commit and
+// closes the writer and the store, so the caller can close the roots.
+func (s *Service) workspaceReady(ctx context.Context) error {
+	if s.config.WorkspaceReady == nil {
+		return nil
+	}
+	err := s.config.WorkspaceReady(ctx)
+	if err == nil {
+		return nil
+	}
+	s.closeTrim()
+	return errors.Join(fmt.Errorf("workspace ready: %w", err), s.writer.Close(), s.applied.Store.Abandon())
+}

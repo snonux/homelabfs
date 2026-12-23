@@ -202,6 +202,48 @@ func TestWriterReleased(t *testing.T) {
 	}
 }
 
+// TestWriterCountsLeftovers: files below the anchor count in the usage and
+// against the limits, as in every discovery, until a trim unlinks them.
+func TestWriterCountsLeftovers(t *testing.T) {
+	ctx := context.Background()
+	sim, s, r := trimStream(t, 12)
+	floor := *r.Segments[1].Seal
+	var bytes int64
+	for _, seg := range r.Segments {
+		bytes += seg.Size
+	}
+	o := testOptionsFrom(s, 100)
+	o.Recovery.PreviousSeal, o.Recovery.Trimmed = &floor, true
+	o.Recovery.Limits.Segments = len(r.Segments)
+	// Leftovers that leave no room for a SEAL do not refuse the start.
+	tight := o
+	tight.Recovery.Limits.Bytes = bytes + 1
+	if err := mustWriter(t, sim, s, tight).Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := mustWriter(t, sim, s, o)
+	if u := w.Usage(); u.Segments != len(r.Segments) || u.Bytes != bytes {
+		t.Fatalf("usage %+v, on disk %d files of %d bytes", u, len(r.Segments), bytes)
+	}
+	var err error
+	for i := 0; err == nil && i < 100; i++ {
+		_, err = w.Append(ctx, testRecord(s))
+	}
+	if !errors.Is(err, ErrLimit) || len(segmentFiles(t, sim, s)) != len(r.Segments) {
+		t.Fatalf("append at the limit: %v, files %v", err, segmentFiles(t, sim, s))
+	}
+	before := w.Usage()
+	removed, err := TrimClosed(ctx, sim, s, o.Recovery.Limits, floor, nil)
+	if err != nil || len(removed) != 2 {
+		t.Fatalf("trim: %v %v", removed, err)
+	}
+	w.Released(removed)
+	if u := w.Usage(); u.Segments != before.Segments-2 || u.Bytes != before.Bytes-removed[0].Size-removed[1].Size || u.Frames != before.Frames {
+		t.Fatalf("usage before %+v after %+v", before, u)
+	}
+	mustAppend(t, w, s)
+}
+
 // TestSegmentUnlinksAreTrimAndAbandonedOnly (S6, plan 6.1): the only
 // unlinks of journal files in this package are TrimClosed's, behind a
 // verified floor, and recovery's removal of an abandoned rotation file. The
