@@ -55,10 +55,29 @@ var (
 	// other, for example after a rollback of either. It needs an operator.
 	ErrClaimMismatch = errors.New("csirecord: claim contradicts the host records")
 	// ErrClaimFree comes with ErrClaimMismatch if the claim that should name this
-	// host's stage is free, for example because a lost key was provisioned again.
+	// host's stage is free and its Highest is below that stage: a lost key was
+	// provisioned again, or the claim store is an older copy. With a Highest at or
+	// above that stage the right may have passed on, and is treated as if it had:
+	// ErrClaimMismatch alone. It is not certain, because the end of an abandoned
+	// stage raises Highest too, although its claim perhaps never named it.
 	ErrClaimFree = errors.New("csirecord: claim is free")
+	// ErrClaimOlder comes with ErrClaimMismatch if the claim is of this same record
+	// store and its Highest is below this host's stage: the claim store is an older
+	// copy. Nobody else is known to have staged.
+	ErrClaimOlder = errors.New("csirecord: claim is older than the stage")
 	// ErrNoClaim means the claim key was never provisioned. It is not a free claim.
 	ErrNoClaim = errors.New("csirecord: claim is not provisioned")
+	// ErrRefused comes with ErrClaimMismatch if the stage has the mark Refused.
+	ErrRefused = errors.New("csirecord: stage is marked as never served again")
+	// ErrNotRefused means that a stage without that mark was to be ended as refused.
+	ErrNotRefused = errors.New("csirecord: stage is not marked as refused")
+	// ErrClaimNamed means that the claim names the refused stage again, so that ending
+	// the stage would free a claim another host may rely on.
+	ErrClaimNamed = errors.New("csirecord: claim names the refused stage")
+	// ErrClaimPredates means that the refused stage was to be ended while the claim is one
+	// from before it: an older copy, which does not show who has the volume now. After the
+	// end this host could stage again beside another one.
+	ErrClaimPredates = errors.New("csirecord: claim is older than the refused stage and does not show who has the volume now")
 )
 
 const (
@@ -168,12 +187,16 @@ const (
 
 // Stage is the one current stage of a volume on this worker (D7).
 type Stage struct {
-	Volume       ID
-	View         string
-	Boot         ID
-	Generation   uint64
-	State        State
-	End          End
+	Volume     ID
+	View       string
+	Boot       ID
+	Generation uint64
+	State      State
+	End        End
+	// Refused is the mark of refuse.go. It is written only if set, so a file without a
+	// marked stage has the bytes it always had, and a program that does not know the mark
+	// refuses a file with one as not canonical.
+	Refused      bool `json:",omitempty"`
 	Authority    Authority
 	Publications []Publication
 }

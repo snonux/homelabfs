@@ -27,6 +27,7 @@ import os
 import re
 import sys
 import time
+import types
 import unittest
 
 import nfs7_fixtures as fx
@@ -36,13 +37,13 @@ import test_nfs7_tools as T
 import test_nfs7_window as W
 
 REPO = W.HERE.parent.parent
-UNDO, WIN, R5 = 'nfs7-20261219-r6', 'nfs7-20261219-r7', fx.R5
+UNDO, WIN, R5 = rec.CHAIN_RUNS + (fx.R5,)
 LIST = W.HERE / 'testdata/nfs7-unrecorded.txt'
 GIT_KEYS = {k: v for k, v in K.GIT_ENV.items() if k.startswith('GIT_CONFIG_')}
 SSH_HOST = {'f3': 'f3', 'Rocky': 'root@rocky.lan', 'guest': 'root@172.31.253.11'}
 SNAP = (rec.UNDO_EV / 'pin-snapshot.txt').read_text()
 SNAP_STOPPED = fx.snapshot_after_stop(SNAP)   # ASSUMED (nfs7_fixtures), never served as RECORDED
-WINDOW_STEPS = ['W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8']
+WINDOW_STEPS = list(rec.STEP_NAMES[rec.STEP_NAMES.index('W1'):rec.STEP_NAMES.index('W9')])
 
 
 def read_only(e):
@@ -51,14 +52,21 @@ def read_only(e):
         r'doas -n cat /var/tmp/hfs-nfs7-keep/nfs7-\d{8}-r\d+/rocky\.conf\.before', e['cmd']) is not None)
 
 
-def walk():
-    """Run the chain once. Returns the steps [(name, rc, output tail)] and
-    the calls [(step, state, entry, answer or None)]."""
-    h = W.Hosts(unittest.TestCase().addCleanup)
-    h.env.update(GIT_KEYS, REPODIR=str(REPO))
+def served_answers():
+    """rec.answers() as the fake ssh is served them (its host names)."""
     table = rec.answers()
     for a in table:
         a['host'] = SSH_HOST[a['host']]
+    return table
+
+
+def walk():
+    """Run the chain once. Returns the steps [(name, rc, output tail)], the
+    calls [(step, state, entry, answer or None)], and the answer tables as
+    served after the walk: recorded.json and the one lookups used."""
+    h = W.Hosts(unittest.TestCase().addCleanup)
+    h.env.update(GIT_KEYS, REPODIR=str(REPO))
+    table = served_answers()
     (h.t / 'recorded.json').write_text(json.dumps(table))
     (h.t / 'snap-running').write_text(SNAP)
     (h.t / 'snap-stopped').write_text(SNAP_STOPPED)
@@ -66,15 +74,14 @@ def walk():
     (h.t / 'rpre').write_text(fx.render(fx.rocky_r5_end()))
     h.world('running')
     e_undo, e_win = h.t / 'e-undo', h.t / 'e-win'
-    # The harness's bookkeeping, apart from the answers (nfs7_fakescan.HARNESS_FILES).
-    (h.t / 'harness').mkdir()
-    (h.t / 'harness' / 'start').write_text(rec.START)
-    (h.t / 'harness' / 'state').write_text(rec.START)
+    # The bookkeeping, apart from the answers: labels of rec.HARNESS only (p65, nfs7_fakescan).
+    rec.harness_write(h.t, 'start', rec.START)
+    rec.harness_write(h.t, 'state', rec.START)
     steps, calls = [], []
 
     def main(name, e, run, *args):
         # The hosts' state moves at each change (FAKE_SSH, FAKE_VMS); each call carries the state it met.
-        (h.t / 'harness' / 'step').write_text(name)
+        rec.harness_write(h.t, 'step', rec.HARNESS[name])
         h.log()
         p = h.bash('main "$@"', *(list(args) + ['--run', run, '--evidence', str(e)]))
         for entry in h.log():
@@ -101,7 +108,7 @@ def walk():
         dry_and_apply(step, e_win, WIN, 'run', '--step', step)
     dry_and_apply('W9', e_win, WIN, 'cleanup')
     dry_and_apply('rollback', e_win, WIN, 'rollback')
-    return steps, calls
+    return steps, calls, (json.loads((h.t / 'recorded.json').read_text()), table)
 
 
 def kind(state, e):
@@ -137,6 +144,11 @@ def list_row(step, state, e):
 
 # Tools the base revision of the list does not know, and how many entries each may bring.
 NEW_TOOLS = {'nfs7-jail.sh': 10}
+# Entries that were recorded and lost their recording by a reviewed change,
+# by name (host, state, tool, command; any SHA-256): task pc5 changed
+# nfs7-rocky.sh's pin-check, so r5's recorded answer no longer belongs to the
+# tool and the undo-w3 dry run's pin-check of r5 is unrecorded now.
+LOST_RECORDINGS = {('Rocky', rec.START, 'nfs7-rocky.sh', 'bash -s -- pin-check --run %s' % R5)}
 WORKSTATION = 'workstation (vms.sh; its own ssh to f3 is not seen: vms.sh is replaced)'
 
 
@@ -189,7 +201,7 @@ def base_list():
 class Chain(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.steps, cls.calls = walk()
+        cls.steps, cls.calls, cls.served = walk()
         cls.by_host = unrecorded(cls.calls)
         cls.found = {key(h, r): r for h, rows in cls.by_host.items() for r in rows}
         if os.environ.get('HFS_NFS7_WRITE_UNRECORDED') == '1':
@@ -216,19 +228,26 @@ class Chain(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_recorded_answers_are_served(self):
-        """At r5's end, the recorded snapshot, zrepl dump and pin-check answer."""
+        """At r5's end, the recorded snapshot and zrepl dump. r5's recorded
+        pin-check answer belongs to nfs7-rocky.sh 2b423fa7 only: task pc5
+        changed pin-check, so it is history and no longer served."""
         used = {(a['host'], a['cmd']) for _, state, _, a in self.calls if a is not None}
         self.assertIn(('f3', 'doas -n /bin/sh -s'), used)
-        self.assertIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
+        self.assertNotIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
+        kept = [a for a in rec.answers() if a['cmd'].split() == ['bash', '-s', '--', 'pin-check', '--run', R5]]
+        self.assertEqual([a['sha'] for a in kept], [rec.tool_shas()['nfs7-rocky.sh']], 'the recording stays, of 2b423fa7')
         self.assertIn(('f3', 'doas -n zrepl status --mode dump'), used)
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
-        self.assertIn('RESULT PASS undo-w3', dry[2])
+        self.assertEqual(dry[2].rstrip('\n').splitlines()[-1], W.DRY_END % 'undo-w3')   # task bc5
 
     def test_a_recording_holds_only_outside_the_functions_r5_did_not_run(self):
         """NOT_RUN names nft_file, prep_net_table and prep_net_verify. A change
-        of nfs7-rocky.sh outside them, or an unreviewed one, loses its recordings."""
+        of nfs7-rocky.sh outside them, or an unreviewed one, loses its recordings.
+        Task pc5 changed pin-check: the current tool is no longer CARRIED and
+        has no recorded answer (r5's stay as the history of 2b423fa7)."""
         now, then = (rec.HERE / 'nfs7-rocky.sh').read_text(), rec.tool_shas()['nfs7-rocky.sh']
-        self.assertEqual(rec.rocky_sha(now), rec.sha(now))
+        self.assertNotEqual(rec.sha(now), rec.CARRIED)
+        self.assertEqual(rec.rocky_sha(now), then)
         probe = now.replace('sourceport=40000', 'sourceport=40001')
         self.assertNotEqual(probe, now)
         self.assertEqual(rec.without(probe, rec.NOT_RUN), rec.without(now, rec.NOT_RUN))
@@ -248,10 +267,46 @@ class Chain(unittest.TestCase):
 
     def test_recorded_answers_carry_no_state_label(self):
         """recorded.json holds the answers and where they came from, never the
-        state label: that is harness/start (nfs7_fakescan.HARNESS_FILES). The
-        scan does not follow list.append into recorded.json, so this checks it."""
+        state label: that is the start label (rec.harness_write)."""
         for a in rec.answers():
             self.assertEqual(set(a), {'host', 'cmd', 'kind', 'sha', 'out', 'rc', 'source'})
+
+    def test_served_answers_are_the_recordings(self):
+        """p65 review, non-blocking 1: the scan does not follow list.append
+        into recorded.json, so the tables the walk served (recorded.json
+        after the walk, and the one lookups used) must equal rec.answers():
+        a row added or changed in the test would count as RECORDED."""
+        on_disk, looked_up = self.served
+        self.assertEqual(on_disk, served_answers())
+        self.assertEqual(looked_up, served_answers())
+
+    def test_the_walk_never_returns_to_a_state_it_left(self):
+        """p65 review, non-blocking 2: a state set back (START again before
+        W0) would list later reads as recordable in r5's end state."""
+        order = []
+        for _, s, _, _ in self.calls:
+            if not order or order[-1] != s:
+                self.assertNotIn(s, order, 'the walk returned to %r' % (s,))
+                order.append(s)
+        self.assertEqual(order[0], rec.START)
+
+    def test_harness_labels_are_the_chains(self):
+        """p65: rec.HARNESS is closed and exact: read-only, and the labels
+        the chain meets, no more. The scan's file names are nfs7_recorded's;
+        each file's set is START, the states the walk met (also the list's
+        states) or the chain's steps."""
+        import nfs7_fakescan
+        self.assertEqual(nfs7_fakescan.HARNESS_FILES, rec.HARNESS_FILES)
+        self.assertIsInstance(rec.HARNESS, types.MappingProxyType)
+        self.assertIsInstance(rec.HARNESS_SETS, types.MappingProxyType)
+        met = {s for _, s, _, _ in self.calls if s is not None} - {rec.START}
+        listed = {k[1] for k in self.listed} - {rec.START}
+        steps = {n for n, _, _ in self.steps}
+        self.assertEqual(set(rec.STATE_LABELS), met)
+        self.assertEqual(set(rec.STATE_LABELS), listed)
+        self.assertEqual(set(rec.STEP_LABELS), steps)
+        self.assertEqual(set(rec.HARNESS), {rec.START} | met | steps)
+        self.assertEqual(dict(rec.HARNESS_SETS), {'start': {rec.START}, 'state': {rec.START} | met, 'step': steps})
 
     def test_assumed_snapshots_are_listed(self):
         """fx.snapshot_after_stop is ASSUMED: after r5's end (every state an
@@ -331,7 +386,10 @@ class Chain(unittest.TestCase):
             new = {t: [k for k in entries if k[2].split('@')[0] == t] for t in NEW_TOOLS
                    if not [k for k in base if k[2].split('@')[0] == t]}
             return len(entries) - sum(map(len, new.values())), new
-        old, new = split(self.listed)
+        named = lambda k: (k[0], k[1], k[2].split('@')[0], ' '.join(k[3].split()))
+        lost = [k for k in self.listed if named(k) in LOST_RECORDINGS and named(k) not in set(map(named, base))]
+        self.assertLessEqual(len(lost), len(LOST_RECORDINGS))
+        old, new = split({k: r for k, r in self.listed.items() if k not in lost})
         self.assertLessEqual(old, len(base), 'the list grew against %s' % rev)
         for tool, keys in new.items():
             self.assertLessEqual(len(keys), NEW_TOOLS[tool], '%s sends more unrecorded commands than allowed' % tool)

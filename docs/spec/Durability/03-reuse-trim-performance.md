@@ -2,17 +2,58 @@
 
 > **What:** part 3 of 3 of [Durability and read freshness](../Durability.md),
 > lines 466-594 of the old single file, moved with rebased links (task v55);
-> task m65 (commit 9b) then added the S6b text. **When:** for reuse of the
+> task m65 (commit 9b) then added the S6b text, task gc5 J0. **When:** for
+> the journal sync at every start (J0), reuse of the
 > store across a restart (S5), journal trim (S6) with the S6b redo of a torn
-> block, and the performance consequence. **Sections:** Reuse of the store
-> across a restart (storage step S5, task k55, 2026-12-18); Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with Redo of a torn block
-> (storage step S6b: J0, durable L0, the merge rule, acceptance records and
-> the residual, upgrade and U1, downgrade, bounded reopen, when Trim may go
-> on); Performance consequence and validation. This summary is not
+> block, and the performance consequence. **Sections:** A start syncs the
+> journal before it reads it (J0, also on the default path); Reuse of the store
+> across a restart (storage step S5, task k55, 2026-12-18), with the
+> operator rule on `IntervalBytes` after a crash; Journal trim
+> (storage step S6, task k55 part 2, 2026-12-18), with Operation IDs under
+> Trim (task q65) and Redo of a torn block
+> (storage step S6b: durable L0, the merge rule, acceptance records and
+> the residual, upgrade and U1, a blocked stop and the undo of a failed
+> journal write, downgrade, bounded reopen,
+> when Trim may go on); Performance consequence and validation. This summary is not
 > normative; the text below decides.
 
-<!-- moved text below (task v55); the S6b subsection was added by task m65 -->
+<!-- moved text below (task v55); the S6b subsection was added by task m65,
+the J0 section by task gc5 -->
+## A start syncs the journal before it reads it (J0, task gc5, 2026-12-23)
+
+Every start, with `Reuse` and `Trim` on or off, first syncs the segment
+files it will depend on and the journal directory (`segment.SyncAfter`,
+`recover.journal-synced`), and only then reads a frame. A failed sync
+refuses the start. J0 changes no byte of the journal.
+
+- **Why.** A killed run can leave its last frame written but not synced. A
+  start reads that frame, applies it and commits an index record that names
+  it, before `NewWriter` syncs the file. A power cut in between took the
+  frame and left the record. Before gc5 only a start over a floor ran J0.
+- **Which files.** Over a kept record: every segment that may hold a frame
+  after its mark. With Reuse off, with an empty workspace, and again before
+  the rebuild after a refused reuse (a refused record's mark proves
+  nothing): every segment.
+- **The default path.** This is the one change gc5 makes with Reuse off:
+  one sync per segment and one directory sync more at start. The rest of the
+  start is the same (`TestDefaultStartOnlyAddsJ0`). A workspace built with
+  Reuse off is not reused today (its record names no mark), so there J0
+  guards against a start's own power cut tearing the last frame.
+- **Every start needs write access to the segments it syncs**, because it
+  opens them read-write: with Reuse off that is every closed segment, not
+  only the open one as before. A read-only copy of a journal cannot be
+  started, for inspection or otherwise; use a writable copy.
+- **Cost.** `BenchmarkSyncAfter`, a clean 1 GiB journal (the default
+  maximum) on a Linux VM's disk: 2 ms with 64 segments of 16 MiB, 34 ms with
+  1,024 segments; one read of the same files, which every start does, took
+  138 and 183 ms. Not measured on ZFS; `o55` does
+  ([S5 plan](../../design/Storage-core-S5-plan.md) 8).
+- Tests: `TestStartSyncsBeforeItCommits` (kept record, a record the start
+  could not read but the recovery could, empty workspace,
+  fallback, Reuse off; a power cut that drops or tears the frame),
+  `TestRedoAfterUnsyncedTailDropped`, `TestFallbackSyncsTheWholeJournal`,
+  `TestFailedJ0RefusesTheStart`.
+
 ## Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)
 
 Switch `storage.Config.Reuse`, **off by default** and not switched on
@@ -44,6 +85,16 @@ With it on:
   redo can meet a block that a lost interval changed in part. That block
   fails its checksum, and the reuse is refused. Redo never merges
   unverified bytes, with Trim on or off.
+- **Do not lower `IntervalBytes` after a crash (operator rule, task 0c5).**
+  The byte bound is ten times the `storage.Config.IntervalBytes` of the
+  **new** start (0 is 16 MiB), not of the run that crashed. A start with a
+  smaller value can therefore refuse a healthy kept store ("journal suffix
+  of N frames and M bytes after the checkpoint exceeds the redo bound").
+  Without a floor that costs a rebuild from genesis; with a floor (Trim on)
+  the volume does not start. The refusal changes no file: start again with
+  the old value or a larger one. To lower the value, first stop the service
+  cleanly, then change it. No daemon key sets it today; only code does
+  (`nfsdev.TrimSizes`). Test: `TestLowerIntervalAfterCrashRefuses`.
 - **Fall back.** Any refusal (a missing, stale, foreign or corrupt
   checkpoint, a mark not in this journal, a suffix over the bound, a redo
   failure) is `storage.ErrReuseRefused`. The store is closed without a commit.
@@ -111,6 +162,62 @@ key). With it off nothing below applies. With it on
   and the controlled suspend, and `Store.Export` once receipts were trimmed
   (image 1.0 needs every receipt).
 - **Defaults.** 8 MiB segments and a 512 MiB journal window when unset.
+- **Open: small writes can reach a limit before the first trim** (found by
+  q65, measured by its review; to be fixed before Trim goes on anywhere).
+  The floor rises only after several checkpoints, and a checkpoint is cut
+  per `Storage.IntervalBytes` (default 16 MiB) or every 60 s, so fast small
+  writes make too few of them. Growing commands then get `NO_SPACE` with no
+  trim at all, whichever limit comes first: the frame limit
+  (`Apply.MaxFrames`, default 4,096) or the operation limit (7/8 of 16,384
+  receipts). One-byte writes to one file, as fast as they go:
+
+  | Sizes | `NO_SPACE` at write | Trims |
+  | --- | --- | --- |
+  | all defaults | 1,788 | 0 |
+  | default frame limit, 64 KiB segments | 1,763 | 0 |
+  | defaults, frame limit 131,072 | 14,334 | 0 |
+  | the 64 MiB NFS volume budget's sizes | 14,334 | 0 |
+  | the same with a 4 MiB interval | none in 17,000 | 10 |
+
+  So neither a smaller segment nor the NFS budget's 131,072 frames is
+  enough; the interval must fit the limits.
+
+### Operation IDs under Trim (task q65, 2026-12-22)
+
+- **What the service's set protects.** `newUUID` never issues an ID that a
+  retained frame or a reservation file carries. The set does not stop a
+  second apply. That is the receipt's work while the operation is retained,
+  and the per-kind precondition's after its receipt was trimmed (design
+  Storage-core.md 6.1).
+- **How long a caller may repeat an ID: not at all.** No caller can. An
+  `fsapi.Command` carries no operation ID, so a client's retry is a new
+  operation with a new ID. The one entry that takes an ID from its caller
+  (`PlanControlled`) is reached only through `Service.Controlled`, which
+  refuses while Trim is on (K9). A repeated ID can so
+  only come from a bug or from two equal random UUIDs.
+- **Why forgetting at the floor is safe.** A frame at or below the floor is
+  never replayed, and a restart already forgets its ID. If the ID came back
+  all the same, 6.1 refuses the repeat without a change. This holds for one
+  node only; replicas (`105`/`8r3`) must argue it again.
+- **The rule.** With Trim on the set is exactly what a restart builds: the
+  operations of all retained frames and of all reservation files. An ID
+  enters when its frame is appended or its reservation is made. It leaves
+  when the last frame that carries it is at or below the floor, unless a
+  reservation file carries it (a start refuses two files with one
+  operation). A floor between a MUTATION and its COMMIT keeps their ID.
+  Pins, segments and commands refused before their first append have IDs no
+  frame header carries; they do not enter the set. A pin ID stays guarded by
+  the pin's own record, a segment ID by the writer's list of segments.
+- **Bound.** At most `Apply.MaxFrames` plus `Limits.Reservations` IDs,
+  below `newUUID`'s budget, however long the run.
+- **Between a commit and its trim** the live set still holds the IDs that a
+  restart at the new floor would drop. It never lacks one a restart keeps.
+- Tests: `TestTrimmedRunPastIDBudget`, `TestLiveIDSetEqualsRestart`,
+  `TestIDSetAfterKill`, `TestDropToKeepsSplitOperation`. They keep the
+  default limits but set a 1 KiB interval and 4 KiB segments, so they do not
+  show that a run with the default sizes works (see above). With Trim off
+  every issued ID is kept, except one of a command refused before its first
+  append (task 2c5).
 
 ### Redo of a torn block (storage step S6b, task m65, 2026-12-19)
 
@@ -122,10 +229,8 @@ are cited by number). With no floor, everything above is unchanged.
   durable (pinned in a test, commit 1). The journal, `index.db` and the
   payloads are on one ZFS dataset; another layout needs its own power-cut
   run first (plan 0).
-- **J0.** Before the start reads the suffix, every segment file that may
-  hold a frame after the kept record's mark, and the journal directory,
-  are synced (`segment.SyncAfter`, `recover.journal-synced`). A failed sync
-  fails the start. Every later pass therefore reads the same suffix.
+- **J0** (above) ran before the start read the suffix. Every later pass
+  therefore reads the same suffix.
 - **Durable L0.** The first redo pass of epoch P stats every payload the
   suffix changes (the set X), writes those lengths (L0), a header naming
   P, its record digest and the suffix end, and a pass counter to the
@@ -163,8 +268,36 @@ are cited by number). With no floor, everything above is unchanged.
   start with no guard and a non-empty suffix is refused (U1: "floored
   epoch P has a suffix that an older binary left; finish it under that
   binary to a clean stop, or discard the workspace").
-- **Downgrade.** Start S6b to a clean stop, then downgrade. An S6a binary
-  neither shows `redo-unverified` nor keeps it current, and the next S6b
+- **A blocked stop keeps the guard (task 0c5).** A clean stop is one of a
+  service that nothing blocked, whose journal writer vouches that the file
+  ends at the last selected frame (`Service.cleanEnd`,
+  `segment.Writer.End`). Any other normal stop keeps the guard, and the
+  next start takes the crash path: J0, then the redo of every complete
+  COMMIT in the file. A command answered as failed may then be there, whole,
+  or be absent; an error never promised a rollback
+  ([Filesystem service](../Filesystem-service.md)). Before, such a stop
+  dropped the guard with a suffix left, and U1 refused every later start.
+- **A failed journal write is undone (task gc5; every mode, Trim on or
+  off).** When a frame write fails or comes up short (`ENOSPC`, `EIO`), the
+  writer cuts the file back to the end of its last complete frame and syncs
+  it, then reports the error
+  ([rule](../Journal-format/02-record-kinds-and-segments.md#torn-tails-corruption-and-recovery)).
+  The service still blocks, and `segment.Writer.End` still vouches for
+  nothing, so the guard is kept although the file now ends cleanly: the next
+  start takes the crash path above, finds no trace of the failed frame, and
+  the next clean stop drops the guard. So a volume whose pool filled up
+  starts again once there is space (`TestUndoneWriteReopens`,
+  `TestKernelShortWriteReopens`). Half a frame can be left only if
+  the cut itself fails, the process is killed before it, or a power cut
+  comes before the cut is durable. After a kill behind the cut, J0 of the
+  next start makes the cut durable. Every start refuses half a frame, with
+  Trim on or off, and the guard stays: the service never repairs a torn
+  tail (`TestFailedUndoReopen`). That the cut works on a full ZFS pool or at
+  a quota is argued, not run: `o55` has the quota test.
+- **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
+  journal that ends in an unselected frame (a SEAL, or a MUTATION without
+  its COMMIT) needs one more journaled command before its stop is clean.
+  An S6a binary neither shows `redo-unverified` nor keeps it current, and the next S6b
   redo commit overwrites it; an earlier redo's residual then survives only
   in its logged `recover.unverified-reported` line.
 - **Bounded reopen.** The reopen's work follows the suffix, not the

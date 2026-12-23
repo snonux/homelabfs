@@ -167,8 +167,8 @@ func TestInterruptedMove(t *testing.T) {
 	h.mustSettle()
 	s := h.mustStage(boot1)
 	sent, looks := h.status().Authority, 0
-	h.launches.looked = func() { // the second look is after the claim was read
-		if looks++; looks == 2 {
+	h.launches.looked = func() { // before the proof, before the record, after the claim was read
+		if looks++; looks == 3 {
 			h.memory.SetAvailable(false)
 		}
 	}

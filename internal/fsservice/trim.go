@@ -48,7 +48,8 @@ type TrimStatus struct {
 	// command.
 	Window uint64
 	// Synced is the number of segment files J0 synced at this start (S6b
-	// plan section 6: at most the suffix's segments).
+	// plan section 6: at most the suffix's segments; every segment when the
+	// start replays from genesis). Its last run counts.
 	Synced   int
 	Trims    int
 	Removed  int
@@ -170,18 +171,32 @@ func (s *Service) closeTrim() {
 // the files up to the floor are gone and the first one left starts right
 // after the next_floor (a lost commit, D4). Genesis otherwise. Any other
 // start of the journal fails closed: the kept index is stale.
+//
+// Every start also runs J0 here (syncSuffix), before the first frame is
+// read: with Reuse off, with no store or record, and over a kept record with
+// a floor or without (task gc5).
 func (s *Service) startAnchor(ctx context.Context) error {
 	s.anchor = index.Mark{}
 	if !s.config.Storage.Reuse {
-		return nil
+		return s.syncSuffix(ctx, index.Checkpoint{})
 	}
-	if kept, err := holdsStore(ctx, s.config.Workspace.Data); err != nil || !kept {
+	kept, err := holdsStore(ctx, s.config.Workspace.Data)
+	if err != nil {
 		return err
+	}
+	if !kept {
+		return s.syncSuffix(ctx, index.Checkpoint{})
 	}
 	rec, found, err := storage.KeptRecord(ctx, s.config.Workspace.Data)
-	floor, next := rec.Floor, rec.NextFloor
-	if err != nil || !found || storage.MarkSequence(floor) == 0 {
+	if err != nil {
 		return err
+	}
+	if !found {
+		return s.syncSuffix(ctx, index.Checkpoint{})
+	}
+	floor, next := rec.Floor, rec.NextFloor
+	if storage.MarkSequence(floor) == 0 {
+		return s.syncSuffix(ctx, rec)
 	}
 	s.trimmedStart = true
 	first, err := segment.FirstRetained(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits)
@@ -203,12 +218,20 @@ func (s *Service) startAnchor(ctx context.Context) error {
 	return s.syncSuffix(ctx, rec)
 }
 
-// syncSuffix is J0 of storage step S6b (task m65, plan section 2): with a
-// floor set, every segment that may hold a frame after the kept record's
-// mark, and the journal directory, are synced before the start reads a
-// frame. A frame the killed run wrote but did not sync is then durable
-// before any redo depends on it, and every later start reads the same
-// suffix (Lemma 0). A failed sync fails the start.
+// syncSuffix is J0 of storage step S6b (task m65, plan section 2): every
+// segment that may hold a frame after the kept record's mark (every
+// segment for a zero record), and the journal directory, are synced before
+// the start reads a frame. A frame the killed run wrote but did not sync is
+// then durable before any redo depends on it, and every later start reads
+// the same suffix (Lemma 0). A failed sync fails the start.
+//
+// Task gc5: it runs at every start, not only over a floor. A redo or a
+// replay commits index records before NewWriter syncs the open segment, so
+// without J0 a power cut could leave a kept record that names a frame the
+// journal lost. The rebuild after a refused reuse runs it once more from
+// genesis (replayOrReuse): a refused record's mark proves nothing. A
+// workspace built with Reuse off is not reused today (its record names no
+// mark); J0 runs there too, so that no start depends on that.
 func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
 	synced, err := segment.SyncAfter(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits, storage.MarkSequence(rec.Through))
 	if err != nil {
@@ -250,9 +273,7 @@ func (s *Service) syncWindow() error {
 	s.trim.mu.Lock()
 	s.trim.status.Window = storage.MarkSequence(s.anchor)
 	s.trim.mu.Unlock()
-	for _, id := range dropped {
-		delete(s.ids, id)
-	}
+	s.forgetIDs(dropped)
 	at := storage.MarkSequence(s.anchor)
 	for object, refs := range s.releases {
 		kept := refs[:0]

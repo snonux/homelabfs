@@ -268,9 +268,10 @@ override**):
 - **Control bodies.** `StageRequest`/`StageChunk` are Go values
   (`receiver.StageSource`, `receiver.StageHolder`). Their `HFSNCTL` codec
   comes with the transport. r asks for one piece per request.
-- **Not implemented.** The receiver does not retire superseded stages or
-  leftover `tmp-*` files: they stay intact, which "retired only after" allows.
-  A manifest cannot name policies yet, because the RC22 verifier refuses any
+- **Retirement** (task ib5): `Receiver.RetireResync`, only when called. The
+  newer stage must be installed, not just `INSTALLING`:
+  [what is removed](../Checkpoints-W3-cleanup.md#superseded-resync-stages).
+- **Not implemented.** A manifest cannot name policies yet, because the RC22 verifier refuses any
   `Policies` entry.
 
 ### E6. Closure checkpoint field layout

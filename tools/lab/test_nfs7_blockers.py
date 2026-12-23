@@ -397,7 +397,8 @@ class W1bDryRun(unittest.TestCase):
     def test_dry_run_passes_and_only_prints(self):
         p = self.w1b()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn('RESULT PASS W1b', p.stdout)
+        self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], W.DRY_END % 'W1b')   # task bc5
+        self.assertNotIn('RESULT PASS', p.stdout)
         self.assertIn('+ vms.sh --approved-action stop-rocky', p.stdout)
         self.assertIn('+ vms.sh --approved-action start-rocky', p.stdout)
         self.assertIn('projected', p.stdout)
@@ -448,7 +449,7 @@ class B4Who(unittest.TestCase):
         (self.h.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in ('W0', 'W1', 'W1a', 'W1b')}))
         p = self.h.main('run', '--step', 'W2')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn('RESULT PASS W2', p.stdout)
+        self.assertIn(W.DRY_END % 'W2', p.stdout)   # a dry run (task bc5)
 
     def test_a_login_stops(self):
         for name in ('who (root on a tty)', 'who (another user)'):

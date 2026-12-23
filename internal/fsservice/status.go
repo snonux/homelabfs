@@ -21,6 +21,10 @@ type Status struct {
 	// retired objects, live and removed names, active and released pins,
 	// orphans and orphan bytes; Epoch 0 before the first commit.
 	Catalog storage.Committed
+	// KeptReservations counts the reservation files whose removal failed or
+	// was not synced since the start; they count against
+	// Limits.Reservations until a start removes them (task vb5).
+	KeptReservations int
 }
 
 // Status returns immediately without using the worker queue, storage, or mount.
@@ -36,6 +40,7 @@ func (s *Service) Status() Status {
 	}
 	status.Pass = s.PassStatus()
 	status.Catalog = s.catalogStatus()
+	status.KeptReservations = int(s.kept.Load())
 	return status
 }
 
@@ -51,10 +56,28 @@ func (s *Service) BlockAdmission(reason string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.stopFor(reason)
+}
+
+// The service becomes Blocked in two ways only, stopFor from any goroutine and setState from
+// the worker, and both tell Config.Blocking first. TestBlockingHasNoOtherWay keeps it so.
+
+// stopFor blocks the service for good. The first reason stays.
+func (s *Service) stopFor(reason string) {
+	s.blocking(reason)
 	s.stopReason.CompareAndSwap(nil, &reason)
 }
 
+func (s *Service) blocking(reason string) {
+	if f := s.config.Blocking; f != nil {
+		f(reason)
+	}
+}
+
 func (s *Service) setState(state State, reason string) {
+	if state == Blocked {
+		s.blocking(reason)
+	}
 	s.state.Store(uint32(state))
 	s.publishStatus(reason)
 }

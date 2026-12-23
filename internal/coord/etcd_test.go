@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/testport"
 	"go.etcd.io/etcd/client/pkg/v3/transport"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/server/v3/embed"
@@ -277,19 +278,7 @@ func (p *testPKI) certificate(t *testing.T, name string, expired bool) (string, 
 
 func unusedURL(t *testing.T, scheme string) url.URL {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(scheme + "://" + address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return *u
+	return url.URL{Scheme: scheme, Host: fmt.Sprintf("127.0.0.1:%d", testport.Reserve(t))}
 }
 
 func TestEtcdWatchDisconnect(t *testing.T) {

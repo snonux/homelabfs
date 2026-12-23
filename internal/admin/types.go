@@ -55,10 +55,14 @@ type VolumeStatus struct {
 	// PassOverdue is the overdue alert of the last background pass (too
 	// long, or the catalog check skipped too many passes in a row);
 	// CatalogChecksSkipped counts those consecutive skips (S4b).
-	PassOverdue          bool      `json:"pass_overdue"`
-	CatalogChecksSkipped int       `json:"catalog_checks_skipped"`
-	SyncPosition         *Position `json:"sync_position"`
-	AsyncPosition        *Position `json:"async_position"`
+	PassOverdue          bool `json:"pass_overdue"`
+	CatalogChecksSkipped int  `json:"catalog_checks_skipped"`
+	// KeptReservations counts the reservation files whose removal failed or
+	// was not synced since this start; they count against the reservation
+	// limit until a later start removes them (task vb5).
+	KeptReservations int       `json:"kept_reservations"`
+	SyncPosition     *Position `json:"sync_position"`
+	AsyncPosition    *Position `json:"async_position"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.
@@ -100,7 +104,13 @@ type Response struct {
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
-	metrics   []byte          // a served metrics read (metrics.go), sent as it is
+	// BackupRelease is the reply of a served backup-release (ab5).
+	BackupRelease *BackupReleaseReply `json:"backup_release,omitempty"`
+	// CSIClaim is the reply of a served csi-claim-provision (yb5).
+	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
+	// CSIRefused is the reply of a served csi-refused-end (fc5).
+	CSIRefused *CSIRefusedEnded `json:"csi_refused,omitempty"`
+	metrics    []byte           // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -119,9 +129,12 @@ type Event struct {
 	ExpectedGeneration string    `json:"expected_generation,omitempty"`
 	// Snapshot is present only for a served snapshot operation (W10).
 	Snapshot *SnapshotAudit `json:"snapshot,omitempty"`
+	// CSIRefused is present only for a served csi-refused-end (fc5).
+	CSIRefused *CSIRefusedAudit `json:"csi_refused,omitempty"`
 }
 
-// Config supplies observations and narrowly scoped hooks. Recovery is always denied.
+// Config supplies observations and narrowly scoped hooks. Recovery is
+// denied but for the operations of Emergency and BackupRelease.
 // Authorize is an additional restriction on the daemon UID, never an expansion.
 // Audit must durably record control requests or return an error before side effects.
 // Callbacks must honor context; kernel file synchronization may remain uninterruptible.
@@ -154,6 +167,16 @@ type Config struct {
 	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
 	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
 	Snapshot SnapshotService
+	// BackupRelease, nil by default, serves backup-release (ab5,
+	// backup_release_serve.go); nil keeps the admin1.0 denial.
+	BackupRelease *BackupReleaseHook
+	// ProvisionClaim, nil by default, serves csi-claim-provision (yb5,
+	// claim_serve.go) on a server without Loss, Emergency or Snapshot; nil keeps
+	// the admin1.0 denial.
+	ProvisionClaim func(context.Context) (CSIClaim, error)
+	// EndRefused, nil by default, serves csi-refused-end (fc5, refused_serve.go) on the
+	// same terms. It gets the stage, and whether its claim may be given up.
+	EndRefused func(ctx context.Context, stage uint64, alone bool) error
 	// Metrics, nil by default, admits the Read-level "metrics" operation
 	// (p15, metrics.go) and returns its complete reply object; nil keeps the
 	// admin1.0 denial.

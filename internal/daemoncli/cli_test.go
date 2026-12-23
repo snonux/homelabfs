@@ -278,7 +278,10 @@ func send(t *testing.T, local *localService, cmd fsapi.Command) fsapi.Result {
 	return result
 }
 
-func TestReplayExclusiveWriterAndPermanentReservations(t *testing.T) {
+// TestReplayExclusiveWriterKeepsIdentities: the reservation file of a create
+// is gone once its frames are synced and applied (task vb5); the identity
+// stays with the journal and the catalog, over a replay too.
+func TestReplayExclusiveWriterKeepsIdentities(t *testing.T) {
 	c, _ := fixtureConfig(t)
 	if _, err := initVolume(t.Context(), c); err != nil {
 		t.Fatal(err)
@@ -295,7 +298,7 @@ func TestReplayExclusiveWriterAndPermanentReservations(t *testing.T) {
 		t.Fatal("concurrent source writer admitted")
 	}
 	before, err := os.ReadDir(filepath.Join(c.VolumeDir, "reservations"))
-	if err != nil || len(before) != 1 {
+	if err != nil || len(before) != 0 {
 		t.Fatal(err, before)
 	}
 	if err := l.close(); err != nil {
@@ -318,8 +321,8 @@ func TestReplayExclusiveWriterAndPermanentReservations(t *testing.T) {
 		t.Fatal("replayed bytes", string(got.Data))
 	}
 	after, err := os.ReadDir(filepath.Join(c.VolumeDir, "reservations"))
-	if err != nil || len(after) != len(before) || after[0].Name() != before[0].Name() {
-		t.Fatal("lost permanent reservation", err)
+	if err != nil || len(after) != 0 {
+		t.Fatal("reservation files left after a replay", err, after)
 	}
 	workspaces, err := os.ReadDir(filepath.Join(c.VolumeDir, "workspaces"))
 	if err != nil || len(workspaces) != 2 {

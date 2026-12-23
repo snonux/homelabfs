@@ -74,13 +74,14 @@ var ErrEmergencyActive = errors.New("normalnode: the emergency boot gate found a
 // have drained. Every fresh lifetime starts RECOVERING; this API exposes no gate
 // that can turn transport reachability into workload serving authority.
 type Node struct {
-	mu          sync.Mutex
+	mu          sync.Mutex // not held while anything closes (close)
 	lifetime    *cluster.Lifetime
 	endpoint    *transport.Endpoint
 	repl        *Replication
 	carrier     *SessionCarrier        // ReplicationConfig.Carrier, or nil
 	delivery    *asyncDelivery         // ReplicationConfig.Delivery, or nil
 	retention   *retentionGC           // ReplicationConfig.Retention (W3), or nil
+	checkpoints *checkpointer          // ReplicationConfig.Checkpoints (fb5), or nil
 	readiness   *ReadinessGate         // ReplicationConfig.Readiness, or nil
 	formation   *formationStore        // with Readiness only (W1), or nil
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
@@ -98,8 +99,9 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
-	closed        bool
-	closeErr      error
+	closed        bool // guarded by mu
+	closeOnce     sync.Once
+	closeErr      error // written inside closeOnce
 }
 
 // An uncertain closer cannot safely release its local exclusion even if its
@@ -191,8 +193,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement or snapshot gate without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate or checkpoints without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -226,12 +228,15 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		if c.Roles == nil {
 			return fmt.Errorf("the snapshot gate needs role state")
 		}
-		r.attachSnapshotGate()
+		r.attachSnapshotGate(n.carrier, n.promises)
 	}
 	if err := n.startDelivery(c.Delivery); err != nil {
 		return err
 	}
 	if err := n.startRetention(c); err != nil {
+		return err
+	}
+	if err := n.startCheckpoints(c); err != nil {
 		return err
 	}
 	n.startPlacementExchange()
@@ -309,25 +314,35 @@ func (n *Node) Attach(service io.Closer) error {
 // Close drains sockets and services before releasing the durable lifetime.
 // Any service close failure retains exclusivity until process exit/inspection;
 // retry does not release admission after an uncertain drain.
+// Every call waits for the end of the first one and returns its result. So a
+// service must not call it from its own Close: that waits for itself for ever.
+// And if a service panics in its Close and the caller recovers, there is no
+// result: later calls return nil, although the lifetime is still held.
 func (n *Node) Close() error {
+	n.closeOnce.Do(func() { n.closeErr = n.close() })
+	return n.closeErr
+}
+
+// close is the one run of Close. A service waits for its goroutines when it
+// closes, and they may ask the node something first (the driver of a snapshot
+// barrier does: SnapshotCurrent), so mu is not held here while anything closes.
+func (n *Node) close() error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.closed {
-		return n.closeErr
-	}
-	n.closed = true
+	n.closed = true // Attach adds nothing from here on
+	services := n.services
+	n.mu.Unlock()
+	var err error
 	if n.endpoint != nil {
-		n.closeErr = errors.Join(n.closeErr, n.endpoint.Close())
+		err = n.endpoint.Close()
 	}
-	for i := len(n.services) - 1; i >= 0; i-- {
-		n.closeErr = errors.Join(n.closeErr, n.services[i].Close())
+	for i := len(services) - 1; i >= 0; i-- {
+		err = errors.Join(err, services[i].Close())
 	}
-	if n.closeErr != nil {
+	if err != nil {
 		undrainedLifetimes.Lock()
 		undrainedLifetimes.entries = append(undrainedLifetimes.entries, n.lifetime)
 		undrainedLifetimes.Unlock()
-		return n.closeErr
+		return err
 	}
-	n.closeErr = n.lifetime.Close()
-	return n.closeErr
+	return n.lifetime.Close()
 }

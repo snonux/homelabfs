@@ -67,8 +67,8 @@ func (m pendingSessions) close() {
 // connection of the same session and opens it on the carrier (OpenSocket)
 // in a goroutine of its own, so a peer whose Open stalls holds no other
 // accept. A newer connection of a peer replaces that peer's pending
-// half-session; bulk connections are not carried and are closed. It returns
-// once every open it started has returned.
+// half-session; bulk connections go to the catch-up (all_origin_retention) or
+// are closed. It returns once every open it started has returned.
 func (s *replicationServe) acceptLoop(ctx context.Context) {
 	pending := pendingSessions{}
 	var opens sync.WaitGroup
@@ -78,6 +78,10 @@ func (s *replicationServe) acceptLoop(ctx context.Context) {
 		c, err := s.node.Transport().Accept(ctx)
 		if err != nil {
 			return // canceled or the endpoint closed
+		}
+		if s.catchUp != nil && c.Info().Class == transport.Bulk {
+			s.catchUp.Serve(c)
+			continue
 		}
 		if p, ok := pending.add(c); ok {
 			opens.Go(func() { s.open(ctx, p) })
@@ -116,15 +120,16 @@ func pair(p pendingSession, c acceptedConn) (pendingSession, bool) {
 // open opens one session's sockets on the carrier. OpenSocket closes them
 // itself when it refuses.
 func (s *replicationServe) open(ctx context.Context, p pendingSession) {
+	peer := p.control.Info().Peer
 	control, ok := p.control.(*transport.Conn)
 	live, ok2 := p.live.(*transport.Conn)
 	link, err := normalnode.NewSocketLink(control, live)
 	if !ok || !ok2 || err != nil {
 		p.close()
-		s.report("accepted session", fmt.Errorf("not a normal socket session: %v", err))
+		s.report("accepted session", peer, fmt.Errorf("not a normal socket session: %v", err))
 		return
 	}
-	s.report("accepted session", s.node.Carrier().OpenSocket(ctx, s.node.Cluster(), link))
+	s.report("accepted session", peer, s.node.Carrier().OpenSocket(ctx, s.node.Cluster(), link))
 }
 
 // dialLoop installs the authority once it is present, dials every
@@ -146,17 +151,19 @@ func (s *replicationServe) dialLoop(ctx context.Context) {
 
 func (s *replicationServe) step(ctx context.Context) {
 	installed, err := s.node.InstallAuthority()
+	s.report("authority", fsapi.UUID{}, err)
 	if !installed || err != nil {
-		s.report("authority", err)
-		return
+		return // without err there is none yet, which is no failure
 	}
 	r := s.node.Replication()
 	now := time.Now()
 	for _, peer := range r.DialPeers() {
-		if _, ok := r.SessionWith(peer.Node); !ok && s.backoff.due(peer.Node, now) {
+		if _, ok := r.SessionWith(peer.Node); ok {
+			s.report("dial", peer.Node, nil) // whichever side opened it
+		} else if s.backoff.due(peer.Node, now) {
 			err := s.dial(ctx, peer.Node)
 			s.backoff.record(peer.Node, err, now, s.opts.tick, s.opts.maxBackoff)
-			s.report("dial", err)
+			s.report("dial", peer.Node, err)
 		}
 	}
 	if ready := r.Ready() == nil; ready != s.ready {
@@ -168,11 +175,10 @@ func (s *replicationServe) step(ctx context.Context) {
 // dial opens a control and a live connection to peer's first registry
 // address and opens the session on the carrier.
 func (s *replicationServe) dial(ctx context.Context, peer fsapi.UUID) error {
-	n, ok := s.registry.Node(peer)
-	if !ok || len(n.Addresses) == 0 {
-		return fmt.Errorf("peer %s has no registry address", peer)
+	addr, err := s.peerAddress(peer)
+	if err != nil {
+		return err
 	}
-	addr := netip.AddrPortFrom(n.Addresses[0], s.port)
 	ctx, cancel := context.WithTimeout(ctx, s.opts.timeout)
 	defer cancel()
 	e := s.node.Transport()
@@ -193,19 +199,36 @@ func (s *replicationServe) dial(ctx context.Context, peer fsapi.UUID) error {
 	return s.node.Carrier().OpenSocket(ctx, s.node.Cluster(), link)
 }
 
-// report logs err when it differs from the last one reported.
-func (s *replicationServe) report(what string, err error) {
+// peerAddress is peer's first registry address at the configured port.
+func (s *replicationServe) peerAddress(peer fsapi.UUID) (netip.AddrPort, error) {
+	n, ok := s.registry.Node(peer)
+	if !ok || len(n.Addresses) == 0 {
+		return netip.AddrPort{}, fmt.Errorf("peer %s has no registry address", peer)
+	}
+	return netip.AddrPortFrom(n.Addresses[0], s.port), nil
+}
+
+// report takes the result of every try of op with peer (the zero peer is none),
+// success included, and logs it as faultLog says.
+func (s *replicationServe) report(op string, peer fsapi.UUID, err error) {
+	s.faults.report(op, peer, err)
+}
+
+// logFault logs one failure, or the end of a fault when err is nil; only faults
+// calls it.
+func (s *replicationServe) logFault(op string, peer fsapi.UUID, err error, suppressed int) {
+	attrs := []any{"operation", op}
+	if err != nil {
+		attrs = []any{"error", op + ": " + err.Error()}
+	}
+	if peer != (fsapi.UUID{}) {
+		attrs = append(attrs, "peer", peer.String())
+	}
 	if err == nil {
+		s.log.Info("replication-serve fault ended", append(attrs, "suppressed_before", suppressed)...)
 		return
 	}
-	msg := what + ": " + err.Error()
-	s.mu.Lock()
-	repeated := msg == s.lastErr
-	s.lastErr = msg
-	s.mu.Unlock()
-	if !repeated {
-		s.log.Warn("replication-serve", "error", msg)
-	}
+	s.log.Warn("replication-serve", suppressedAttr(attrs, suppressed)...)
 }
 
 // dialBackoff spaces the redials of a peer whose dial failed: after n

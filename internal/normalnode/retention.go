@@ -5,8 +5,9 @@ package normalnode
 // ReplicationConfig.Retention set, Start runs a loop that trims this node's
 // own origin stream with retention.Trim. Each pass:
 //
-//  1. takes a fresh all-category lease (E4) and the evidence gathered under
-//     it, and verifies the closure checkpoint against the installed authority;
+//  1. holds the installed authority (authorityLease), takes a fresh
+//     all-category lease (E4) and the evidence gathered under it, and verifies
+//     the closure checkpoint against that authority;
 //  2. stops the delivery passes and derives the replica floors from the same
 //     durable checkpoints they use;
 //  3. calculates the eleven floors (retention.Calculate, GrantFor) and the
@@ -32,13 +33,17 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// defaultRetentionInterval spaces the GC passes; each rereads the retained
-// journal after a trim, so it is far slower than delivery.
-const defaultRetentionInterval = time.Minute
+const (
+	// defaultRetentionInterval spaces the GC passes; each rereads the retained
+	// journal after a trim, so it is far slower than delivery.
+	defaultRetentionInterval = time.Minute
+	defaultReleaseTimeout    = 10 * time.Second
+)
 
 // RetentionOptions configures the retention GC of one own origin stream. Nil,
 // the default, runs none. Stream must be this node's own and among the
@@ -49,41 +54,54 @@ const defaultRetentionInterval = time.Minute
 // every stream directory for the reclaim intents; those of earlier releases
 // are retired when Intents can list it (segment.Backend). No other trim may
 // use Backend. From the start on the source refuses new work that would leave
-// no room for open grants and release frames (segment.ReserveRelease); with too
-// few or small instances the start is refused. The source stays like that when
+// no room for open grants, release frames and receiver checkpoints
+// (segment.ReserveRelease). The start is refused only when the instances are too
+// few or too small for a stream without peers. It holds room for checkpoints of
+// every other node in S of the installed authority and of each of their streams,
+// follows every install, and takes no new work while none is installed, or
+// while the limits do not allow that room (Reserve.NoCheckpoints); the node
+// starts all the same. The source stays like that when
 // the start fails later or the node closes: open it anew to use it without
 // retention. Exclusive runs its argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
+// ReleaseTimeout bounds RetentionLease.Release (zero: 10 s).
 type RetentionOptions struct {
-	Stream       record.OriginStream
-	Journal      record.UUID
-	Backend      segment.Backend
-	Intents      vfs.FS
-	IntentDir    string
-	Leases       RetentionLeaser
-	Exclusive    func(ctx context.Context, trim func() error) error
-	WindowFrames uint64
-	Interval     time.Duration
+	Stream         record.OriginStream
+	Journal        record.UUID
+	Backend        segment.Backend
+	Intents        vfs.FS
+	IntentDir      string
+	Leases         RetentionLeaser
+	Exclusive      func(ctx context.Context, trim func() error) error
+	WindowFrames   uint64
+	Interval       time.Duration
+	ReleaseTimeout time.Duration
 }
 
 // RetentionLeaser takes a fresh E4 lease of a volume. It must refuse rather
-// than wait for long: the pass is retried.
+// than wait for long: the pass is retried. The pass already holds the installed
+// authority, so Acquire must not install one; ctx ends when somebody wants to.
 type RetentionLeaser interface {
 	Acquire(ctx context.Context, volume record.UUID) (RetentionLease, error)
 }
 
 // RetentionLease excludes membership, closure, checkpoint, backup, transfer,
 // emergency, promotion, release and pin changes until Release, which the
-// loop calls once per pass, after the last unlink or on any refusal. A release
-// takes two passes under the same checkpoint: a holder that names a new one in
-// every pass is never trimmed and uses up the reserve of a full stream.
+// loop calls once per pass, after the last unlink or on any refusal. Release
+// must return once its ctx ends, which only ReleaseTimeout does: a change of
+// the authority waits for it. A lease whose Release failed may still be held;
+// its holder must then refuse the next Acquire or prove it gone. A release of
+// frames takes two passes under the same checkpoint: a holder that names a new
+// one in every pass is never trimmed and uses up the reserve of a full stream.
 type RetentionLease interface {
 	Evidence() RetentionEvidence
 	// VerifyArchive proves that durable, published archives of the
-	// checkpoint chain hold stream's frames through through byte-exactly.
-	VerifyArchive(ctx context.Context, stream record.OriginStream, through uint64) error
-	Release() error
+	// checkpoint chain hold stream's frames from through through
+	// byte-exactly. It must refuse when the chain begins above from. from is in
+	// the lowest instance the trim can unlink, a partly unlinked one included.
+	VerifyArchive(ctx context.Context, stream record.OriginStream, from, through uint64) error
+	Release(ctx context.Context) error
 }
 
 // RetentionEvidence is what the lease holder surveyed under the lease. Lease
@@ -109,10 +127,13 @@ type RetentionEvidence struct {
 // Err are of the last pass: Blocked says what kept the journal when nothing
 // could be released, and Err is nil when the pass trimmed or had nothing to
 // do. Stopped is the failure that ended the loop, if any: the shared source
-// could not be reopened after a trim, and it now refuses appends. Cleanup is
+// could not be reopened after a trim, and it now refuses appends.
+// ChangesWaiting counts the changes of the authority (Install, I3,
+// AttachReads) that wait for the running pass right now; one that stays means
+// that the pass hangs, and with it the change. Cleanup is
 // about files that earlier trims left and does not affect Err. Reserve is the
-// present room of the stream: Short and TooSmall say that its limits do not
-// fit retention, Withheld how many frames new work can never use.
+// present room of the stream: Short, TooSmall and NoCheckpoints say that its
+// limits do not fit retention, Withheld how many frames new work can never use.
 type RetentionObservation struct {
 	Passes       uint64
 	Trims        int
@@ -124,6 +145,8 @@ type RetentionObservation struct {
 	Stopped      error
 	Cleanup      RetentionCleanup
 	Reserve      segment.ReserveState
+
+	ChangesWaiting int
 }
 
 type retentionGC struct {
@@ -137,7 +160,18 @@ type retentionGC struct {
 	closeOnce sync.Once
 	mu        sync.Mutex
 	obs       RetentionObservation
-	clean     bool // the loop's goroutine only; see cleanup
+	peersMu   sync.Mutex // orders the reads of the authority in syncPeers
+
+	// The rest is only used by the goroutine that runs the passes.
+	clean     map[record.OriginStream]bool // see cleanup
+	unsettled bool                         // a copy did not reopen after a trim
+
+	// Set by the catch-up service (retention_streams.go), whose passes also trim
+	// other streams than o.Stream. generation, when not 0, is the only install
+	// they may run under.
+	generation  uint64
+	checkpoints func(replica record.Launch, stream record.OriginStream) []byte
+	releases    func(ctx context.Context, release record.NormalRef) ([]byte, error)
 }
 
 func (n *Node) startRetention(c ReplicationConfig) error {
@@ -153,18 +187,27 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	switch {
 	case held < 0 || o.Stream.Origin != id.Node:
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
+	case c.Promises == nil:
+		// Without the floor an authority ends only by an Install, which waits
+		// for the pass: a hung pass would keep a replaced authority permitted.
+		return fmt.Errorf("retention needs the promise floor (Promises)")
 	case o.Stream.Journal != o.Journal || c.Roles != nil && c.Roles.Journal != o.Journal:
 		return fmt.Errorf("retention trims only the stream of this node's current origin journal")
-	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
+	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0 || o.ReleaseTimeout < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
-	if err := d.Held[held].Source.ReserveRelease(context.Background()); err != nil {
+	if err := d.Held[held].Source.ReserveRelease(context.Background(), nil); err != nil {
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	g := &retentionGC{o: *o, src: d.Held[held].Source, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	g.repl.onInstalled(g.syncPeers)
+	g.syncPeers()
 	g.obs.Reserve = g.src.Reserve()
 	if g.o.Interval == 0 {
 		g.o.Interval = defaultRetentionInterval
+	}
+	if g.o.ReleaseTimeout == 0 {
+		g.o.ReleaseTimeout = defaultReleaseTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g.cancel = cancel
@@ -172,6 +215,31 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 	n.services = append(n.services, g)
 	go g.run(ctx)
 	return nil
+}
+
+// syncPeers names the other nodes in S of the installed authority as the peers
+// of the source, none installed as unknown. It runs at the start and after every
+// change of the installed authority.
+func (g *retentionGC) syncPeers() {
+	g.peersMu.Lock()
+	defer g.peersMu.Unlock()
+	g.src.ExpectPeers(g.repl.installedPeers())
+}
+
+// installedPeers are the peers of this node in the installed authority, nil
+// without one.
+func (r *Replication) installedPeers() []record.UUID {
+	authority, _, _, ok := r.installedAt()
+	if !ok {
+		return nil
+	}
+	return peersOf(authority, r.local.Node)
+}
+
+// peersOf returns every node in S but self, never nil: a receiver takes streams
+// of all of them, replicas or not.
+func peersOf(a record.NormalAuthority, self record.UUID) []record.UUID {
+	return slices.DeleteFunc(append([]record.UUID{}, a.Admitted...), func(n record.UUID) bool { return n == self })
 }
 
 func (g *retentionGC) run(ctx context.Context) {
@@ -213,6 +281,7 @@ func (n *Node) RetentionObservation() (RetentionObservation, bool) {
 	o := g.obs
 	o.Reserve = g.src.Reserve()
 	o.Blocked, o.Undischarged = slices.Clone(o.Blocked), slices.Clone(o.Undischarged)
+	o.ChangesWaiting = g.repl.lease.waiting()
 	return o, true
 }
 
@@ -231,7 +300,11 @@ type gcPass struct {
 func (g *retentionGC) record(p gcPass) (stopped bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	o := &g.obs
+	g.obs.record(p)
+	return p.stop != nil
+}
+
+func (o *RetentionObservation) record(p gcPass) {
 	o.Passes++
 	o.Blocked, o.Undischarged, o.Err, o.Stopped = p.blocked, p.trim.Undischarged, p.err, p.stop
 	if n := len(p.trim.Reclaimed); n > 0 {
@@ -240,40 +313,84 @@ func (g *retentionGC) record(p gcPass) (stopped bool) {
 		o.Reclaimed += n
 		o.Through = max(o.Through, p.trim.Through)
 	}
-	return p.stop != nil
 }
 
-// pass runs one GC pass under one lease.
-func (g *retentionGC) pass(ctx context.Context) (p gcPass) {
-	authority, hash, generation, ok := g.repl.installedAt()
-	if !ok {
-		return gcPass{err: errRetentionNoAuthority}
+// pass runs one GC pass on the loop's own stream.
+func (g *retentionGC) pass(ctx context.Context) gcPass { return g.passOn(ctx, gcTarget{}) }
+
+// passOn runs one GC pass on target under one lease. It holds the installed authority
+// until it has ended, the reopen and the lease's release included; a change of
+// the authority, or a promise of this node, cancels it between two steps.
+func (g *retentionGC) passOn(ctx context.Context, target gcTarget) (p gcPass) {
+	ctx, release, err := g.repl.lease.take(ctx)
+	if err != nil {
+		return gcPass{err: err}
+	}
+	defer func() {
+		if cause := context.Cause(ctx); p.err != nil && errors.Is(cause, errAuthorityChange) {
+			p.err = fmt.Errorf("%w: %w", cause, p.err)
+		}
+		release()
+	}()
+	authority, hash, generation, err := g.installed()
+	if err != nil {
+		return gcPass{err: err}
 	}
 	lease, err := g.o.Leases.Acquire(ctx, g.o.Stream.Volume)
 	if err != nil {
 		return gcPass{err: err}
 	}
-	defer func() { p.err = errors.Join(p.err, lease.Release()) }()
+	defer func() { // also under a canceled pass, but never without a bound
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), g.o.ReleaseTimeout)
+		defer cancel()
+		p.err = errors.Join(p.err, lease.Release(ctx))
+	}()
 	ev := lease.Evidence()
+	t := &gcTrim{g: g, target: target, authority: authority, hash: hash, generation: generation, lease: lease, ev: ev}
 	in := ev.Inputs
 	in.Authority = authority
-	if !slices.Contains(in.Required, g.o.Stream) {
-		in.Required = append(slices.Clone(in.Required), g.o.Stream)
+	if !slices.Contains(in.Required, t.stream()) {
+		in.Required = append(slices.Clone(in.Required), t.stream())
 	}
-	m, err := ckpt.VerifyObject(ev.Manifest, ev.Checkpoint, in)
-	if err != nil {
+	if t.m, err = ckpt.VerifyObject(ev.Manifest, ev.Checkpoint, in); err != nil {
 		return gcPass{err: err}
 	}
-	t := &gcTrim{g: g, authority: authority, hash: hash, generation: generation, lease: lease, ev: ev, m: m}
-	p.err = g.sender.Maintain(ctx, g.o.Stream, func(in delivery.Input, src *segment.OriginSource) (bool, error) {
+	if target.copies != nil {
+		p.err = g.sender.Maintain(ctx, g.o.Stream, func(in delivery.Input, _ *segment.OriginSource) (bool, error) {
+			return false, t.runCopy(ctx, in, &p)
+		})
+		return p
+	}
+	p.err = g.sender.Maintain(ctx, t.stream(), func(in delivery.Input, src *segment.OriginSource) (bool, error) {
 		return t.run(ctx, in, src, &p)
 	})
 	return p
 }
 
+// installed is the authority that a pass may run under.
+func (g *retentionGC) installed() (record.NormalAuthority, record.Hash, uint64, error) {
+	authority, hash, generation, ok := g.repl.installedAt()
+	if !ok {
+		return authority, hash, 0, errRetentionNoAuthority
+	}
+	if g.generation != 0 && generation != g.generation {
+		return authority, hash, 0, errRetentionReinstalled
+	}
+	return authority, hash, generation, g.floorOpen(authority)
+}
+
+// floorOpen refuses an authority that a promise of this node has closed.
+func (g *retentionGC) floorOpen(a record.NormalAuthority) error {
+	if err := g.repl.auth.Closed(a); err != nil {
+		return fmt.Errorf("%w: %w", errAuthorityFloor, err)
+	}
+	return nil
+}
+
 // gcTrim is one pass's verified evidence.
 type gcTrim struct {
 	g          *retentionGC
+	target     gcTarget
 	authority  record.NormalAuthority
 	hash       record.Hash
 	generation uint64
@@ -282,51 +399,108 @@ type gcTrim struct {
 	m          record.ClosureCheckpoint
 }
 
-// run calculates and, when something may go, trims src. It reports whether
-// src was reopened.
-func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
-	t.g.cleanup(ctx, src)
-	if err := t.checkReplicas(in.Replicas); err != nil {
-		return false, err
+// gcTarget is what one pass trims. The zero value is the loop's own stream.
+// The release frame is always written to that one.
+type gcTarget struct {
+	stream record.OriginStream
+	copies *receiver.Receiver // set when stream is another node's: its copy
+}
+
+func (t *gcTrim) stream() record.OriginStream {
+	if t.target.stream == (record.OriginStream{}) {
+		return t.g.o.Stream
 	}
-	cut, err := t.sourceCut(in)
+	return t.target.stream
+}
+
+// run calculates and, when something may go, trims src, an own stream. It
+// reports whether src was reopened.
+func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
+	t.cleanup(ctx, src)
+	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src)
 	if err != nil {
 		return false, err
 	}
-	segments, low := inventoryOf(t.g.o.Stream, src)
-	input := retention.Input{Delivery: in, Segments: segments, Surveyed: t.ev.Surveyed, Holds: t.ev.Holds, Window: retention.Window{Frames: t.g.o.WindowFrames}}
-	if through := t.archived(low, cut.Through); through > 0 {
-		input.Releases = []retention.Release{{Stream: t.g.o.Stream, Through: through}}
-	}
-	if input.Pins, err = t.pins(); err != nil {
+	d, err := t.decide(ctx, in, src, pins, p)
+	if err != nil || d.through == 0 {
 		return false, err
-	}
-	rep := retention.Calculate(input)
-	grant, through := retention.GrantFor(rep, t.ev.Surveyed, t.g.o.Stream, cut.Through)
-	if through == 0 {
-		p.blocked = blockers(rep, grant, t.g.o.Stream)
-		through = interrupted(src) // Trim still holds it to every floor
-	}
-	if through == 0 || slices.ContainsFunc(grant.Floors, func(f record.CategoryFloor) bool { return f.State == record.FloorUnknown }) {
-		return false, nil
-	}
-	if err := t.lease.VerifyArchive(ctx, t.g.o.Stream, through); err != nil {
-		return false, fmt.Errorf("retention archive: %w", err)
 	}
 	var reopened bool
 	err = t.g.o.Exclusive(ctx, func() error {
 		var err error
-		t.g.clean = false
-		p.trim, err = retention.Trim(ctx, t.config(src, grant, through, in.Replicas, rep.Lag))
+		t.g.clean = nil
+		p.trim, err = retention.Trim(ctx, t.config(src, t.g.o.Backend, d, in.Replicas))
 		if !p.trim.Changed {
 			return err
 		}
 		reopened = true
-		// Not cut by Close: a canceled reopen would poison a sound source.
-		p.stop = src.Reopen(context.WithoutCancel(ctx))
+		// Not cut by Close: a canceled reopen would poison a sound source. A
+		// failed release frame poisons the loop's own stream, which may be
+		// another one than src.
+		p.stop = errors.Join(src.Reopen(context.WithoutCancel(ctx)), t.g.ownFailed(src))
 		return errors.Join(err, p.stop)
 	})
 	return reopened, err
+}
+
+// ownFailed is the failure of the loop's own stream, unless that is src.
+func (g *retentionGC) ownFailed(src *segment.OriginSource) error {
+	if g.src == src {
+		return nil
+	}
+	return g.src.Err()
+}
+
+// gcDecision is what a trim may do: through is the highest sequence that may
+// go, 0 for nothing.
+type gcDecision struct {
+	grant   retention.StreamGrant
+	through uint64
+	lag     []delivery.Lag
+}
+
+// decide joins the evidence for the stream held in src and has the lease holder
+// prove the archive of what may go. It writes nothing.
+func (t *gcTrim) decide(ctx context.Context, in delivery.Input, src *segment.OriginSource, pins []retention.Pin, p *gcPass) (gcDecision, error) {
+	if err := t.checkReplicas(in.Replicas); err != nil {
+		return gcDecision{}, err
+	}
+	cut, err := t.sourceCut(in)
+	if err != nil {
+		return gcDecision{}, err
+	}
+	segments, low := inventoryOf(t.stream(), src)
+	input := retention.Input{Delivery: in, Segments: segments, Surveyed: t.ev.Surveyed, Holds: t.ev.Holds, Window: retention.Window{Frames: t.g.o.WindowFrames}}
+	covered := cut.Through
+	if t.target.copies != nil && len(segments) > 0 {
+		// A copy may end below the cut: it lags, or only checkpoints follow,
+		// which nobody owes it.
+		covered = min(covered, segments[len(segments)-1].Last)
+	}
+	if through := t.archived(low, covered); through > 0 {
+		input.Releases = []retention.Release{{Stream: t.stream(), Through: through}}
+	}
+	if input.Pins, err = t.pins(); err != nil {
+		return gcDecision{}, err
+	}
+	input.Pins = append(input.Pins, pins...)
+	rep := retention.Calculate(input)
+	grant, through := retention.GrantFor(rep, t.ev.Surveyed, t.stream(), cut.Through)
+	if through == 0 {
+		p.blocked = blockers(rep, grant, t.stream())
+		through = interrupted(src) // Trim still holds it to every floor
+	}
+	if through == 0 || slices.ContainsFunc(grant.Floors, func(f record.CategoryFloor) bool { return f.State == record.FloorUnknown }) {
+		return gcDecision{}, nil
+	}
+	from := low
+	if src.Remnant() {
+		from = low - 1 // the end of the instance that is partly unlinked
+	}
+	if err := t.lease.VerifyArchive(ctx, t.stream(), from, through); err != nil {
+		return gcDecision{}, fmt.Errorf("retention archive: %w", err)
+	}
+	return gcDecision{grant: grant, through: through, lag: rep.Lag}, nil
 }
 
 // checkReplicas requires a current launch of every other node of R(v): one
@@ -334,7 +508,7 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 // Every replica counts as INCREMENTAL, also under a BASELINE_REQUIRED policy;
 // that only retains more.
 func (t *gcTrim) checkReplicas(known []record.Launch) error {
-	s := t.g.o.Stream
+	s := t.stream()
 	i := slices.IndexFunc(t.authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == s.Volume })
 	if i < 0 {
 		return fmt.Errorf("retention: volume not in the installed authority")
@@ -354,7 +528,7 @@ func (t *gcTrim) checkReplicas(known []record.Launch) error {
 // sourceCut returns the checkpoint's cut of the stream; when its last frame
 // is still retained here it must be exactly the one the checkpoint names.
 func (t *gcTrim) sourceCut(in delivery.Input) (record.SourceCut, error) {
-	i := slices.IndexFunc(t.m.Sources, func(c record.SourceCut) bool { return c.Stream == t.g.o.Stream })
+	i := slices.IndexFunc(t.m.Sources, func(c record.SourceCut) bool { return c.Stream == t.stream() })
 	if i < 0 {
 		return record.SourceCut{}, fmt.Errorf("retention: the checkpoint does not list the stream")
 	}
@@ -391,7 +565,7 @@ func (t *gcTrim) archived(low, through uint64) uint64 {
 	}
 	next := low
 	for _, a := range t.m.Archive { // ascending and disjoint per stream
-		if a.Stream == t.g.o.Stream && a.First <= next && a.Last >= next {
+		if a.Stream == t.stream() && a.First <= next && a.Last >= next {
 			next = a.Last + 1
 		}
 	}
@@ -444,18 +618,21 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 	return out
 }
 
-func (t *gcTrim) config(src *segment.OriginSource, grant retention.StreamGrant, through uint64, replicas []record.Launch, lag []delivery.Lag) retention.TrimConfig {
+func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gcDecision, replicas []record.Launch) retention.TrimConfig {
 	o := t.g.o
-	return retention.TrimConfig{Self: t.g.self, Own: src, OwnStream: o.Stream, Target: src, TargetStream: o.Stream, Backend: o.Backend,
-		Intents: o.Intents, IntentDir: o.IntentDir, Through: through,
-		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{grant}}},
+	return retention.TrimConfig{Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
+		Intents: o.Intents, IntentDir: o.IntentDir, Through: d.through, OtherRelease: t.g.releases,
+		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{d.grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
 			// The last check before anything is unlinked. lag predates this
 			// pass's release frame, so only a reused one is ever discharged.
 			if _, _, generation, ok := t.g.repl.installedAt(); !ok || generation != t.generation {
 				return nil, errRetentionReinstalled
 			}
-			return retention.Undischarged(lag, replicas, release), nil
+			if err := t.g.floorOpen(t.authority); err != nil {
+				return nil, err
+			}
+			return retention.Undischarged(d.lag, replicas, release), nil
 		})}
 }
 

@@ -63,7 +63,7 @@ set the redo merges a torn block under the S6b rule, records it, and the
 volume reopens (`TestTrimKillMidRewriteReopens`); reopen work is measured
 bounded (`TestRestartBoundedByHistory`). Trim may go on outside tests only
 after o55 (S7) passes (Durability.md "Journal trim"). Not built: catalog image 3.0 (Export refuses below a receipt floor), a
-frame-count window limit, trimming of reservation files and allocations,
+frame-count window limit, trimming of allocations (reservation files: vb5),
 a daemon key.
 
 Task k55, plan only, 2026-12-18, cloud container (`uname -n`: `vm`), on
@@ -417,6 +417,16 @@ without `Reuse` refuses at config load. Status and metrics show both.
 before `o55` (S7) has passed: power cut during writes, flushes, commits and
 trims on FreeBSD/ZFS, many rounds, with D11 and the record size measured.
 Until then the switches exist for tests and for `o55` itself only.
+
+**Quota test (part of `o55`, before any canary; gc5 review N4).** In a
+disposable FreeBSD guest, on a run-owned dataset with a `quota`: write until
+a journal frame fails with `EDQUOT`, stop the service normally, raise the
+quota and start. With `Reuse` and `Trim` off, `Reuse` on, and both on. Pass:
+the journal ends at a complete frame after the stop (the writer's undo could
+truncate at the quota), the start serves every acknowledged write, and the
+next clean stop works. Repeat with the pool itself full. Also record J0's
+time at start for a journal of the default maximum size. Until this has run,
+both are argued from OpenZFS behaviour only.
 
 **Rollback.**
 

@@ -141,6 +141,9 @@ func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	if m.frame.Kind == transport.NormalControl {
 		return s.control(ctx, l, m.frame.Body)
 	}
+	if m.frame.Kind == transport.Progress && s.progress != nil {
+		return s.progress(l.launch, l.header.Session, m.frame.Body)
+	}
 	return s.repl.Data(ctx, reversed(l.header), m.frame.Body)
 }
 
@@ -190,6 +193,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return nil
 	case record.FormationVote:
 		return s.repl.formationVote(id, c)
+	case record.SnapshotAsk, record.SnapshotAnswer:
+		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.PlacementSummary, record.PlacementAck:
 		if s.placement != nil {
 			s.placement(c, raw)

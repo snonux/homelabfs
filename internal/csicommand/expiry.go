@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/x509"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/metrics"
@@ -25,6 +27,11 @@ func firstEnd(certificates ...*x509.Certificate) (end time.Time) {
 		}
 	}
 	return end
+}
+
+// firstOf is the end that comes first.
+func firstOf(ends map[string]time.Time) time.Time {
+	return slices.MinFunc(slices.Collect(maps.Values(ends)), time.Time.Compare)
 }
 
 // watchExpiry logs when the credentials end: once at the start, and daily from

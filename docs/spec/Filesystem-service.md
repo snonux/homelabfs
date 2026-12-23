@@ -53,7 +53,8 @@ existing initialized owner stream from genesis, authoritative complete selected
 history, fresh private data/journal reconstruction roots and a fresh workspace
 UUID. Startup remains RECOVERING until complete replay and external readiness
 checks succeed. It never accepts `CURRENT`, opens a dirty image as a baseline,
-formats a source or repairs/truncates a torn tail. Suffix anchors and repair
+formats a source or repairs/truncates a torn tail (the running writer undoes
+only its own failed write, task gc5). Suffix anchors and repair
 callbacks are rejected by service configuration.
 
 Normal construction requires explicit `Protocol` and `PermissionPolicy`
@@ -82,8 +83,9 @@ administrative mutation/retention and concurrent writers, and admits real mount,
 ancestor/descendant and alias safety. The service checks distinct root physical
 identities, exact private root mode and UID. Source hierarchy preparation and
 protected volume initialization are explicit external operations. Old workspaces,
-progress images, source frames and allocation reservations are retained; no
-checkpoint acceptance or garbage collection is implied.
+progress images and source frames are retained, and with a Protocol so are the
+allocation reservations; no checkpoint acceptance or garbage collection is
+implied.
 
 ## Command ordering, durability and reads
 
@@ -275,8 +277,13 @@ Its 104 bytes contain `HFSRSV01`, home/allocation/operation UUIDs, 16 zero reser
 bytes and SHA-256 of the preceding 72 bytes. Discovery verifies exact filename,
 bytes, checksum, mode, UID, native link count and device; corrupt/partial evidence
 blocks recovery. All source allocations, including unselected MUTATION/PREPARED
-creations, and all reservations participate in collision checks. Neither new
-workspaces nor selected catalog absence permits reuse. Command UUIDs also check
+creations, all reservations and every live or retired catalog identity
+participate in collision checks. Neither new workspaces nor selected catalog
+absence permits reuse. In the disposable validation profile the service removes
+a reservation once the create is synced and applied, or was refused before its
+first frame, and a start removes leftovers (task vb5,
+[Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22));
+with a Protocol every file stays. Command UUIDs also check
 retained source/reservation identities; collision retries are finite.
 
 The local advisory locking and proof-gated orphan cleanup contract is specified
@@ -286,7 +293,7 @@ evidence; native FreeBSD, arbitrary identities and full kernel compatibility
 remain unproven.
 
 Default queue size is 64; I/O is capped at 1 MiB per request, open handles at
-1024, lookup references/reservations at 4096 and total logical bytes at 64 MiB.
+1024, lookup references and reservation files on disk at 4096 each and total logical bytes at 64 MiB.
 Lock ranges, pending/completed wait tokens, process identities and retired
 sessions each have a separate bound of `Limits.Locks` (default 4096) per serving
 generation. Retired identities and wait tokens are not reused within that generation.

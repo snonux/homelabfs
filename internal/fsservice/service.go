@@ -30,7 +30,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	handleHigh := c.restartHandle
 	c.restartIDs = nil
 	c.restartHandle = 0
-	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), releases: make(map[fsapi.ObjectID][]record.FrameRef), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
+	s := &Service{config: c, accepted: make(map[*fsapi.Request]bool), queue: make(chan command, c.Limits.Queue), done: make(chan struct{}), ids: ids, nextHandle: handleHigh, allocations: make(map[fsapi.ObjectID]bool), reserved: make(map[fsapi.UUID]reservation), releases: make(map[fsapi.ObjectID][]record.FrameRef), orphans: make(map[fsapi.ObjectID]int64), lifetimes: make(map[fsapi.ObjectID]*lifetime), handles: make(map[fsapi.OpenHandle]handle), pending: make(map[fsapi.UUID]command), waits: make(map[fsapi.UUID]fsapi.LockOwner), owners: make(map[fsapi.LockOwner]bool), sessions: make(map[fsapi.UUID]bool)}
 	s.setState(Recovering, "replaying-local-history")
 	if err := s.checkRoots(ctx); err != nil {
 		return nil, err
@@ -107,6 +107,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		if e != nil {
 			return record.Header{}
 		}
+		s.journaledID(id)
 		return s.header(id)
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
@@ -129,6 +130,13 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		_ = s.writer.Close()
 		return nil, err
 	}
+	// The journal is read and synced and the catalog open: no reservation
+	// file of an earlier run is needed any more (task vb5). A file that
+	// cannot be removed does not refuse the start.
+	if err = s.releaseReservations(ctx); err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
 	// Leftover orphans are offered once before the first serve, when no
 	// front-end reference can exist (task 265, S4 plan 5 and P8).
 	if err = s.startSweep(ctx); err != nil {
@@ -147,6 +155,9 @@ func New(ctx context.Context, c Config) (*Service, error) {
 // admission/waiting only; an accepted command runs using service-owned context.
 func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Command) error {
 	if c.DescriptionOnly && c.Operation != fsapi.Release {
+		return fsapi.Invalid
+	}
+	if c.Unreferenced && (c.Operation != fsapi.Lookup || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
 	if err := r.Validate(); err != nil {
@@ -231,18 +242,38 @@ func (s *Service) Close() error {
 	s.closeTrim()
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	end := s.cleanEnd()
 	err := s.writer.Close()
+	if err != nil {
+		end = 0
+	}
 	// Release the store's index file (g55); the store serves nothing after.
-	// The final commit names the journal's last selected frame: when its
-	// record reaches it (the suffix is empty), the S6b guard goes (U4).
+	// The final commit names the journal's end: when its record reaches it
+	// (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
-		var end uint64
-		if e := s.selection.Effects; len(e) > 0 && err == nil {
-			end = e[len(e)-1].Position.Sequence
-		}
 		err = errors.Join(err, s.applied.Store.CloseClean(end))
 	}
 	return err
+}
+
+// cleanEnd is the journal end a clean stop may name to drop the S6b guard,
+// or 0, which keeps it (task 0c5). A blocked service may have left a frame
+// in the file that it answered as failed: without the guard the next start
+// would take that suffix for an older binary's and refuse it for ever (U1);
+// with it the start redoes the suffix as after a crash. So the end is named
+// only when nothing blocked the service and the writer vouches that the file
+// ends at the last selected frame. Close calls it after the worker and the
+// background checks have stopped, and before it closes the writer.
+func (s *Service) cleanEnd() uint64 {
+	e := s.selection.Effects
+	if s.endedBlocked || s.stopReason.Load() != nil || len(e) == 0 {
+		return 0
+	}
+	selected := e[len(e)-1].Position.Sequence
+	if last, ok := s.writer.End(); !ok || last != selected {
+		return 0
+	}
+	return selected
 }
 
 func (s *Service) run() {
@@ -289,6 +320,7 @@ func (s *Service) run() {
 		delete(s.pending, id)
 	}
 	s.locks = nil
+	s.endedBlocked = s.State() != Serving // before the close itself blocks
 	s.setState(Blocked, "service-closed")
 }
 func (s *Service) evaluate(ctx context.Context, cmd command) fsapi.Result {
@@ -382,6 +414,10 @@ func (s *Service) discover(ctx context.Context) error {
 			return fsapi.NoSpace
 		}
 		s.ids[e.Record.Header.Operation] = true
+		if r, ok := s.reserved[e.Record.Header.Operation]; ok {
+			r.journaled = true
+			s.reserved[e.Record.Header.Operation] = r
+		}
 		selected.Through = e.Reference
 		switch p := e.Record.Payload.(type) {
 		case record.VolumeInit:
@@ -427,22 +463,38 @@ func (s *Service) discover(ctx context.Context) error {
 	return nil
 }
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
-	tier := serviceTier
+	var later []any
 	for _, p := range payloads {
-		if _, ok := p.(record.Mutation); ok {
-			tier = growingTier
+		if pin, ok := p.(record.HandlePin); ok {
+			later = append(later, s.releaseOf(pin.Pin, pin.Object))
 		}
 	}
-	return s.protectTier(ctx, tier, id, payloads...)
+	return s.protectTier(ctx, payloadTier(payloads), id, later, payloads...)
 }
 
 // protectTier is protect with the journal reserve tier the caller chose
-// (journal_budget.go): a client mutation's plan decides growing or freeing.
-func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, payloads ...any) error {
+// (journal_budget.go): a client mutation's plan decides it. later are the
+// frames the service will owe for these, charged now and appended later.
+func (s *Service) protectTier(ctx context.Context, tier journalTier, id fsapi.UUID, later []any, payloads ...any) error {
 	if err := s.checkProtect(ctx, false, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, tier, id, payloads)
+	return s.journalProtected(ctx, tier, id, later, payloads)
+}
+
+// unused forgets operation and pin IDs of a refused effect: while the
+// service still serves, a refusal came before the first append, so nothing
+// names them. Kept, the refusals of a full volume would use up the ID
+// allowance (newUUID) and with it every later remove (task 2c5). The one
+// exception is an operation whose reservation file could not be removed
+// (task vb5): the file still names it. The check of the state is extra
+// caution, which no test holds: a blocked service journals nothing more, so
+// its IDs no longer matter.
+func (s *Service) unused(ids ...fsapi.UUID) {
+	if s.State() != Serving {
+		return
+	}
+	s.forgetIDs(ids)
 }
 
 // protectRecovered protects one effect of a plan that was admitted before a
@@ -456,7 +508,7 @@ func (s *Service) protectRecovered(ctx context.Context, id fsapi.UUID, payload a
 	if err := s.checkProtect(ctx, true, id, payloads); err != nil {
 		return err
 	}
-	return s.journalProtected(ctx, serviceTier, id, payloads)
+	return s.journalProtected(ctx, serviceTier, id, nil, payloads)
 }
 
 // checkProtect is the controlled profile's source preflight of the effects
@@ -480,7 +532,7 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
-func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, payloads []any) error {
+func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, later, payloads []any) error {
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	// A trim since the last command moved the journal's start (S6).
@@ -489,7 +541,7 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	// The journal reserves refuse before the first append, so a refused
 	// command leaves nothing behind and the service keeps serving.
-	if err := s.admitJournal(ctx, tier, id, payloads); err != nil {
+	if err := s.admitJournal(ctx, tier, id, payloads, later); err != nil {
 		return err
 	}
 	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
@@ -570,6 +622,7 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 	if err != nil {
 		return segment.Entry{}, err
 	}
+	s.journaledID(id)
 	s.observedSource = receipt.Reference.Position
 	r.Header.Sequence = receipt.Reference.Position.Sequence
 	raw, err := record.Encode(r)

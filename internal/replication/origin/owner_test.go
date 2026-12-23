@@ -156,6 +156,10 @@ func TestSharedStreamMisuseIsRefused(t *testing.T) {
 	}
 	cases := map[string]func(*Config){
 		"remote origin":   func(c *Config) { c.Stream, c.Launch, c.Shared = remote.origin, remote.launch, other },
+		"owner as remote": func(c *Config) { c.RemoteShared = true },
+		"remote, wrong stream": func(c *Config) {
+			c.Launch, c.Shared, c.RemoteShared = remote.launch, other, true
+		},
 		"wrong stream":    func(c *Config) { c.Shared = other },
 		"second source":   func(c *Config) { c.Source = &memorySource{} },
 		"explicit next":   func(c *Config) { c.Next = 1 },

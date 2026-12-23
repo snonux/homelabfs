@@ -36,8 +36,9 @@ func (c *child) ended() bool {
 	}
 }
 
-// busy reports EBUSY. Only the text tells: umount.nfs exits 16 (EX_FILEIO) and
-// umount 32 for any failed umount(2), and both say "is busy" in the C locale.
+// busy reports EBUSY. Only the text tells: umount exits 32 for any failed umount(2)
+// and says "target is busy" in the C locale. The child of a driver from before "-i"
+// says "device is busy".
 func (c *child) busy() bool {
 	return (!c.known || c.code != 0) && strings.Contains(c.output, "is busy")
 }

@@ -195,13 +195,22 @@ set.
 
 ### Admin barrier operations
 
-The future `hfsctl snapshot` client sends these operations to the local admin
-socket of the closure's current sequencer A. Another node refuses with
-`not-sequencer`. The four `snapshot-*` operations are served only with an
+The `hfsctl snapshot` client (ab5: `homelabfs snapshot`, which also takes
+`--config` and, for `barrier`, `--expected-authority-sha256`) sends these
+operations to the local admin socket of the closure's current sequencer A.
+`hfsctl backup release` does not exist yet, and no Recovery principal can reach
+the operation: the socket is 0600 in a 0700 directory of the daemon's UID, the
+client library requires the server's UID, and the policy never gives that one
+Recovery. Only root could connect, if the policy lists UID 0 and the daemon is
+not root. A client and a socket for the recovery administrator are EW4.
+`homelabfs snapshot` fails when the reply names another set, and
+`release --abort` fails when the set is not `ABORTED`. Another node
+refuses with `not-sequencer`. The four `snapshot-*` operations are served only with an
 opt-in server hook, which only `replication-serve` sets, and only with
-`all_origin_snapshot_holder` (9b5); without it, and always
-for `backup-release`, admin1.0 denies and audits them like any unknown
-operation
+`all_origin_snapshot_holder` (9b5). `backup-release` (ab5) has its own hook,
+set with the same key, and needs the Recovery level of
+`all_origin_admin_policy`. Without its hook admin1.0 denies and audits an
+operation like any unknown one
 ([Administration](../Administration.md#snapshot-barrier-operations-sn08-reserved)).
 
 | Command | Admin operation | Level | Effect |
@@ -223,8 +232,9 @@ and validates them. It refuses before any effect when the authority hash
 differs (`authority-changed`); when another barrier of the closure is not
 terminal (`barrier-busy`); when a transition, loss, emergency, membership
 change or trim lease holds the closure (`barrier-conflict`); when two
-completed sets are already pinned (`retention-limit`); or when a deadline is
-above its cap (`deadline-cap`).
+completed sets are already pinned (`retention-limit`, which names them and
+[what each needs](#pins-block-new-barriers)); or when a deadline is above its
+cap (`deadline-cap`).
 
 **Lost replies.** A repeat with the same `set` and the same request digest
 returns the current state of that barrier and starts nothing. The same `set`
@@ -241,27 +251,39 @@ RAM, because a restart never resumes a gate.
 | `B2` | `CUT` | Capture a durable closure checkpoint (`checkpoint/closure.Capture`). Record the checkpoint digest, the per-member cut vector (generation, configuration, epoch, position) and the `SNAPSHOT` floor of every stream in kind 24 phase `CUT`. Bound: `cut_ms`. | yes |
 | `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source; a later A derives them by the [pin rule](#pins-of-a-set). | from `B2` |
 | `B4` | `HELD` | The gate holds. Status lists the allowlist entries still waiting. External tooling snapshots and holds each entry and sends hold-acks. Bound: `hold_ms` from entering `B4`. | no |
-| `B5` | `RELEASED` | When every entry has a verified hold-ack, write kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
+| `B5` | `RELEASED` | When every entry has a verified hold-ack, [decide](#deciding-the-end) kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs with B, write it, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
 
-**Abort.** Any of these writes kind 24 phase `ABORTED` with a reason and the
-last phase reached, then reopens admission: a deadline expiry (`gate-timeout`,
+**Abort.** Any of these [decides](#deciding-the-end) kind 24 phase `ABORTED`
+with a reason and the last phase reached, writes it, then reopens admission: a deadline expiry (`gate-timeout`,
 `cut-timeout`, `hold-timeout`); `snapshot-barrier-release --abort`
 (`operator`); a promotion, transition, loss, membership change or emergency
 action on the closure (`transition`); a refused or contradictory component
-(`ack-refused`); or a restart (`restart`). While the record cannot be
-written, for example on a full disk, admission stays closed past every
-deadline: the reopen needs a durable `ABORTED`. An abort reopens the **gate**. It
+(`ack-refused`); or a restart (`restart`). While A cannot write
+the decided record, for example on a full disk, admission stays closed past
+every deadline. While only B's answer is missing, admission reopens. An abort reopens the **gate**. It
 never releases the **pins**. The set is then `INCOMPLETE`: it stays pinned and
 charged until a `DISCARD` release, and every later hold-ack for it is refused
 with `barrier-aborted`.
+
+<a id="deciding-the-end"></a>
+**Deciding the end (bb5).** A alone cannot know whether a promotion replaced
+it. Before it writes or reports `RELEASED` or `ABORTED`, B and then A make the
+exact payload durable as the set's decision. B does so only while the asking
+authority is installed on B and no promise has closed it. Without B's answer A
+writes neither end and asks again for the same one. The steps, the reason why
+two sequencers cannot end a set differently, and what happens while B is away
+are in [How a set ends](04-how-a-set-ends.md#how-a-set-ends).
 
 **Deadlines and restart.** Deadlines run on A's monotonic clock from the
 moment the phase starts. A restart cannot measure elapsed time, so a barrier
 never survives a restart as a gate. Before it grants anything, the next A of
 the closure (the same node restarted, or a successor) looks for a kind 24 set
 with no terminal record. It first applies the [pin rule](#pins-of-a-set) to
-every set, then writes `ABORTED` for this one with reason `restart`, with `Previous` naming the
-set's last record, which may sit in an earlier sequencer's stream. The scan
+every set, then ends this one. If the pair knows a decision for it, the next
+A decides and writes exactly that end. Otherwise it decides `ABORTED` with reason
+`restart`, or `transition` if its own process already ran the closure's
+barriers under an earlier install, with `Previous` naming the set's last
+record, which may sit in an earlier sequencer's stream. The scan
 covers every earlier sequencer stream of the closure's lineage back to the
 oldest set that still holds pins, as the `ReplicaPolicy` re-assertion of
 [Checkpoints E3](../Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)
@@ -287,7 +309,9 @@ never drops the `BACKUP` pins of an advertised set, and never brings back
 **Status.** `snapshot-barrier-status` returns `set`, `phase`, `step`,
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
 `checkpoint_sha256`, `waiting` (allowlist entries without an ack),
-`deadline_remaining_ms` (`null` outside a bounded phase) and `pinned` (bool).
+`deadline_remaining_ms` (`null` outside a bounded phase), `pinned` (bool) and
+`release_pending` (bool: a release was asked for or is decided, and is not
+through; `false` does not exclude one that only an absent node knows).
 These are observations: status opens no gate and releases no pin. An ended
 set does not mean that admission is open again: its terminal record is
 published first, and A then opens the gate, with retries.
@@ -396,6 +420,12 @@ keeps its own floor.
   names the set. After retirement, the set is no longer recoverable through
   HomelabFS.
 
+<a id="pins-block-new-barriers"></a>**Two pinned sets block every new
+barrier.** A REPLACE keeps its set pinned, so only a DISCARD or a RETIRE makes
+room. Today's daemon refuses every RETIRE. So after two REPLACEs no barrier of
+the closure can start until a survey is wired, and nothing undoes a REPLACE.
+Until then, do not REPLACE a second set unless no further barrier is needed.
+
 The approval token is canonical JSON `homelabfs.backup-release-approval/1`:
 `action` (exactly `backup-release`), `mode`, `closure`, `set`,
 `request_sha256`, the kernel-observed approver peer (UID, GID, PID) and a
@@ -404,6 +434,46 @@ fresh nonce. `--confirm` must equal `backup-release <mode> <set-uuid>
 [accept-loss](../Takeover.md#accept-loss-command), `--yes`, `--approved-run` and
 other approvals never substitute, and the token grants nothing alone. Daemon
 GC never infers a release from age, count or schedule.
+
+**The operation (ab5).** Off by default. *Decided 2026-12-22 under the owner's
+standing rule (fail closed, smallest scope); the owner may override.*
+
+- **Request.** Canonical JSON `homelabfs.backup-release-request/1`: `closure`,
+  `set`, `mode`, `expected_authority_sha256`, `set_sha256` (REPLACE and
+  RETIRE), `inventory` with `sequence` and `sha256` (REPLACE) and `outcome`
+  (DISCARD: `CAPTURED` or `INCOMPLETE`, which must be the set's); a field of
+  another mode is `null`. The manifest, the seal and the whole inventory chain
+  travel with a REPLACE; a frame above 512 KiB gets 10 s instead of 2 s.
+- **Approval.** One call: the server compares `confirm` with the text above and
+  only then writes the token, from the peer it observed and a fresh nonce. The
+  record holds the token's SHA-256; the reply returns the token, and the
+  `requested` audit event holds all it is made of. REPLACE takes neither.
+- **Order.** Every check; then B holds every record; then B and A
+  [decide](04-how-a-set-ends.md#how-a-release-takes-effect) the exact payload,
+  durably, for the epoch; then A writes kind 26; then B holds that too; only
+  then the pins change, in one step, and the release is reported. A refusal
+  before the ask to B has no effect. After it the set keeps its pins and the
+  call answers `release-pending` until that order is through: the same request
+  resumes the same payload, and no other release of the set is taken.
+- **Next sequencer.** It completes the known decision of the highest epoch
+  before it serves. A decision that does not fit the set refuses the open.
+- **Repeats.** A request for what a record already did returns that record's
+  result, on any later sequencer. A record holds no request digest, so its
+  content is compared: mode, set and, by mode, set digest and inventory
+  record, or outcome. Other content is `release-conflict`.
+- **RETIRE** needs a survey of the restore, catch-up and transfer pins. Without
+  one it is refused (`set-referenced`), as in today's daemon. Where there is a
+  survey, a DISCARD needs it too. The next sequencer
+  [surveys both again](04-how-a-set-ends.md#surveyed-again) before it completes
+  a decided one.
+- **Refusals.** `unknown-set`, `not-terminal`, `not-pinned`, `mode-refused`,
+  `set-refused`, `approval-refused`, `set-referenced`, `release-conflict`,
+  `release-pending`, `partner-unavailable`, and `authority-changed`,
+  `barrier-busy`, `malformed-document`, `not-sequencer` and `step-running` as
+  for the barrier.
+- **Not checked.** The inventory is not signed, and a chain cut short at its
+  end is still a chain. A DISCARD or RETIRE does not look whether another
+  backup exists: that is what the approver confirms.
 
 ### Bounded defaults and owner decisions
 

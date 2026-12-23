@@ -9,7 +9,7 @@ import (
 // directory (task 105). A trim (retention.Trim) unlinks instances behind the
 // view and needs a reopen, but the creator, the sender and the trim share one
 // OriginSource, and a second one on the same directory is not allowed. Appends
-// and reads wait until it returns. The reopen verifies every retained byte
+// and new reads wait until it returns; a read already at its file goes on. The reopen verifies every retained byte
 // under the source's own limits and must end at exactly the same open
 // instance: a trim never changes the tail. Any failure, a canceled context
 // included, poisons the source like an uncertain append, so nothing is
@@ -29,10 +29,14 @@ func (s *OriginSource) Reopen(ctx context.Context) error {
 		s.err = err
 		return err
 	}
+	freed := fresh.sealFiles() < s.sealFiles()
 	s.first, s.base = fresh.first, fresh.base
 	s.anchors, s.lower, s.sealed = fresh.anchors, fresh.lower, fresh.sealed
-	s.partial, s.openHash = fresh.partial, fresh.openHash
+	s.partial, s.openHash, s.ghosts = fresh.partial, fresh.openHash, 0 // the open synced the directory
 	s.forgetReleased()
+	if freed {
+		s.renewCheckpointRoom()
+	}
 	return nil
 }
 

@@ -151,6 +151,12 @@ type Config struct {
 	// review k55s6 round 1 point 2). nil logs through the standard log
 	// package.
 	Logf func(format string, args ...any)
+	// Blocking, if set, is told why just before the service becomes Blocked, so before
+	// any caller can see it (task mc5). Blocked is only in memory: a new process on the same
+	// volume knows nothing of it. It is also told of the normal end, "service-closed". It can
+	// be called more than once and from several goroutines, must return soon, and must not
+	// call the service.
+	Blocking func(reason string)
 }
 
 type command struct {
@@ -197,6 +203,7 @@ type Service struct {
 	stopReason        atomic.Pointer[string]
 	pass              backgroundPass
 	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
+	endedBlocked      bool          // a failure had blocked serving when the worker ended; set before done closes (cleanEnd, task 0c5)
 	operation         atomic.Int64  // start of the worker's operation, 0 when idle (progress.go)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
@@ -208,8 +215,13 @@ type Service struct {
 	writer            *segment.Writer
 	applied           apply.Result
 	selection         apply.Selection
-	ids               map[fsapi.UUID]bool
+	ids               map[fsapi.UUID]bool // operation IDs in use (opids.go)
 	allocations       map[fsapi.ObjectID]bool
+	// reserved holds the complete reservation files on disk by operation
+	// (reservation_release.go, task vb5): at most Limits.Reservations. A
+	// trim does not forget their operations (opids.go, task q65).
+	reserved map[fsapi.UUID]reservation
+	kept     atomic.Int64 // Status.KeptReservations
 	// torn holds the reservation files scanReservations found unfinished
 	// (task f65); New removes them after discover unless the journal
 	// references their allocation.
@@ -218,7 +230,11 @@ type Service struct {
 	// a reclaim cites in PinsReleased (S4a A4): filled by discover from
 	// the journal it reads anyway and by journalProtected for every
 	// release it appends; an entry leaves with the object's reclaim.
-	releases    map[fsapi.ObjectID][]record.FrameRef
+	releases map[fsapi.ObjectID][]record.FrameRef
+	// orphans holds the objects this serving generation left without a
+	// name and has not reclaimed yet, with the size of their reclaim
+	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
+	orphans     map[fsapi.ObjectID]int64
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	handles     map[fsapi.OpenHandle]handle
 	nextHandle  fsapi.OpenHandle

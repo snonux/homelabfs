@@ -33,6 +33,19 @@ type NFS struct {
 	// (nfsfront.Server.LeakedReferences, task q55). They count against the
 	// service's lookup and handle limits until the volume closes.
 	Leaked uint64 `json:"leaked_references"`
+	// CSI is what nfs-supervise asks a daemon under nfs_csi; absent without that key.
+	CSI *NFSCSI `json:"csi,omitempty"`
+}
+
+// NFSCSI is read without the volume's worker or a disk, so it is answered while they hang.
+type NFSCSI struct {
+	// OperationMS is how long the volume's worker has been in its present operation, 0
+	// while it is idle.
+	OperationMS int64 `json:"operation_ms"`
+	// ClaimIOStage is the recorded stage that got NFS3ERR_IO because of its claim, now or
+	// in an earlier lifetime, or 0. It is set too while that cannot be recorded; then the
+	// answer is NFS3ERR_JUKEBOX.
+	ClaimIOStage uint64 `json:"claim_io_stage,omitempty"`
 }
 
 // nfsResponse answers an authorized nfs read. A request with control

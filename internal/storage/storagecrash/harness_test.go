@@ -23,6 +23,10 @@ const (
 	// leaving an empty next segment; a second child starts the volume again
 	// and is killed at the hook inside that start's recovery (task b65).
 	armRestart = "restart"
+	// armLeftover (task vb5): a first child is killed right before it
+	// removes its CutNth reservation file; a second child starts the volume
+	// again and is killed at the hook inside that start's removal.
+	armLeftover = "leftover"
 	// armRecover (task k55, S5): a first child with Reuse on is killed at
 	// apply.before_apply (CutNth): that durable frame is not yet applied,
 	// so the journal always has a suffix after the last committed record
@@ -270,6 +274,9 @@ type crashCase struct {
 	// SlowWorker sleeps at every apply.before_apply: the worker of a loaded
 	// host, slower than any commit (task l65's regression test only).
 	SlowWorker time.Duration
+	// ArmDelay holds up the goroutine of a SlowCommit kill (killInTurn), as
+	// a loaded host may (task 4c5's tests only).
+	ArmDelay time.Duration
 	// InFlight kills at the first hit of Hook (Nth unused) reached while a
 	// client's mutating command is sent and not acknowledged (task d65).
 	InFlight bool
@@ -342,7 +349,27 @@ type crashCase struct {
 	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
 	// record among them) or "last" (the last redo reported from Meta).
 	Unverified string
+	// NoJournalSync drops the child's journal syncs (noSyncFS): for a long
+	// history, whose syncs a SIGKILL does not need. The reopens keep theirs.
+	NoJournalSync bool
+	// Reopen, when set, is what the first reopen of a Reuse case must do:
+	// one of the values below (checkReuse, task ic5). A refused reuse
+	// serves the same bytes after a full replay, so no other check sees it.
+	Reopen string
+	// CutFrame, when set, cuts the CutAt-th journal frame of that kind
+	// (cutKinds) after the arming in half, with ENOSPC (undo_append_test.go).
+	CutFrame string
+	CutAt    uint64
 }
+
+// The values of crashCase.Reopen.
+const (
+	reopenReused  = "reused"
+	reopenRebuilt = "rebuilt"
+	// reopenLost: reused, or rebuilt because the kept index has no record
+	// or one too far behind the journal.
+	reopenLost = "reused, unless its commits were lost,"
+)
 
 func (c crashCase) name() string {
 	hit := fmt.Sprint(c.Nth)
@@ -382,6 +409,9 @@ func (c crashCase) name() string {
 	if c.Serve {
 		s += "/serve"
 	}
+	if c.CutFrame != "" {
+		s += fmt.Sprintf("/short-%s%d", c.CutFrame, c.CutAt)
+	}
 	if c.Middle != "" {
 		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")
 	}
@@ -412,7 +442,12 @@ func (c crashCase) durable() bool {
 	if c.Arm == armHeld || c.Arm == armHeldTruncate {
 		return true // killed while the held op's frame is durable
 	}
+	if c.Arm == armLeftover {
+		return true // the first kill followed the create's apply
+	}
 	switch c.Hook {
+	case failpoint.ReservationBeforeRemove, failpoint.ReservationAfterRemove:
+		return true // the script refuses no create, so each removal follows its apply
 	case failpoint.ApplyBeforeApply, failpoint.ApplyAfterApply, failpoint.StorageOverlayBuilt,
 		failpoint.StoragePayloadWritten, failpoint.StorageSumUpdated, failpoint.StorageApplyMerged,
 		failpoint.StorageObjectDir, failpoint.StorageObjectIdentity, failpoint.StorageObjectPayload,
@@ -453,7 +488,7 @@ func latestWorkspace(base string) uint64 {
 // plants its leftover in the new progress root (task g65).
 func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error) {
 	if v.Reuse {
-		return reopenReuse(t, v, mutant)
+		return reopenReuseWith(t, v, mutant, progress)
 	}
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
@@ -480,6 +515,9 @@ func reopen(t *testing.T, v volume, mutant bool, progress string) (*node, error)
 	}
 	if err == nil {
 		err = checkPreserved(v, k)
+	}
+	if err == nil && progress != "" {
+		err = checkPlanted(workspaceDir(v.Base, k), progress, uid(1000+k-1))
 	}
 	if err != nil {
 		n.close()
@@ -539,13 +577,15 @@ func checkPreserved(v volume, k uint64) error {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// crash runs the case's child (two for armRestart and armRecover: the
-// second serves no command, so the model stays the first's) and returns
-// the first's reports.
-func crash(t *testing.T, v volume, c crashCase) (reports, error) {
+// childrenOf are the case's children in order, the last one killed at the
+// case's point.
+func childrenOf(c crashCase) []crashCase {
 	first := c
 	if c.Arm == armRestart {
 		first = crashCase{Hook: "segment.after-create", Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
+	}
+	if c.Arm == armLeftover {
+		first = crashCase{Hook: failpoint.ReservationBeforeRemove, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops}
 	}
 	if c.Arm == armRecover {
 		first = crashCase{Hook: failpoint.ApplyBeforeApply, Nth: c.CutNth, Arm: armLive, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: c.Trim, Lockstep: true}
@@ -558,7 +598,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 	}
 	children := []crashCase{first}
 	switch c.Arm {
-	case armRestart, armRecover, armRedo2:
+	case armRestart, armLeftover, armRecover, armRedo2:
 		children = append(children, c)
 	case armRedo3:
 		middle := crashCase{Hook: failpoint.RecoverRedoWrite, Label: "last", Arm: armRedo2, Seed: c.Seed, Ops: c.Ops, Reuse: true, Trim: true, Workload: c.Workload}
@@ -567,6 +607,14 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		}
 		children = append(children, middle, c)
 	}
+	return children
+}
+
+// crash runs the case's child (two for armRestart and armRecover: the
+// second serves no command, so the model stays the first's) and returns
+// the first's reports.
+func crash(t *testing.T, v volume, c crashCase) (reports, error) {
+	children := childrenOf(c)
 	var rep reports
 	for i, child := range children {
 		serve := i > 0 && child.Serve
@@ -686,6 +734,13 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	if err != nil {
 		return result{outFailed, err}
 	}
+	if err = noReservations(v); err == nil {
+		err = checkReuse(n, c.Reopen)
+	}
+	if err != nil {
+		n.close()
+		return result{outFailed, err}
+	}
 	got, outcome, err := judge(c, n, ops, rep.inFlight, before)
 	if err == nil && outcome == outApplied && ops[rep.inFlight].Kind == "create" {
 		creates++
@@ -707,6 +762,16 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 		return result{outFailed, err}
 	}
 	return result{outcome: outcome}
+}
+
+// noReservations requires that no reservation file outlived a start or the
+// creates after it (task vb5).
+func noReservations(v volume) error {
+	files, err := os.ReadDir(filepath.Join(v.Base, "reservations"))
+	if err == nil && len(files) != 0 {
+		err = fmt.Errorf("%d reservation files left, the first %s", len(files), files[0].Name())
+	}
+	return err
 }
 
 // judge reads the reopened volume back and compares it with the model:
@@ -795,9 +860,18 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 		return fmt.Errorf("second reopen: %w", err)
 	}
 	defer m.close()
+	if v.Reuse && !mutant {
+		// After a clean stop nothing justifies a refusal (task ic5).
+		if err = checkReuse(m, reopenReused); err != nil {
+			return fmt.Errorf("second reopen: %w", err)
+		}
+	}
 	again, err := m.snapshot()
 	if err != nil {
 		return fmt.Errorf("second read back: %w", err)
+	}
+	if err = noReservations(v); err != nil {
+		return fmt.Errorf("second reopen: %w", err)
 	}
 	if d := diff(again, want); d != "" {
 		return fmt.Errorf("second reopen: %s", d)
@@ -806,6 +880,26 @@ func afterReopen(t *testing.T, v volume, n *node, got map[string][]byte, creates
 		return fmt.Errorf("second reopen: %w", err)
 	}
 	return m.stop()
+}
+
+// checkReuse requires that the start reused the kept workspace, or refused
+// it and rebuilt in a new one; "" requires nothing.
+func checkReuse(n *node, want string) error {
+	s := n.service.Reuse()
+	ok := true
+	switch want {
+	case reopenReused:
+		ok = s.Reused && s.Fallbacks == 0
+	case reopenRebuilt:
+		ok = !s.Reused && s.Fallbacks == 1
+	case reopenLost:
+		ok = s.Reused && s.Fallbacks == 0 || !s.Reused && s.Fallbacks == 1 &&
+			(strings.Contains(s.Refused, "no checkpoint record") || strings.Contains(s.Refused, "exceeds the redo bound"))
+	}
+	if !ok {
+		return fmt.Errorf("the start must have %s the kept workspace: %+v", want, s)
+	}
+	return nil
 }
 
 // checkUnverified is the verdict on the reopen's acceptance records.

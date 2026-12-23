@@ -229,7 +229,7 @@ The class is fixed by control kind, and any other class fails:
 | Class | Control kinds |
 |---|---|
 | Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45) |
-| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6) |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6) |
 
 Ordering:
 
@@ -237,7 +237,9 @@ Ordering:
   REQUEST/CANCEL exchange, so each direction stays ordered.
 - `Durable` may overtake the DATA frames it covers. M binds it only once it
   holds those frames.
-- Bulk carries only historical forwarding and catch-up.
+- Bulk carries only historical forwarding and catch-up: with
+  `all_origin_retention`, a creator's own frames
+  ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:
@@ -250,6 +252,9 @@ The future Authorizer checks each control kind against the roles that
   goes only to the installed sequencer and COMMITTED only from it, on the
   sending launch's negotiated session under the installed authority
   ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45));
+- `SnapshotAsk` (bb5) goes only from the installed sequencer to its owner
+  partner and `SnapshotAnswer` only back, and only on a lifetime with the
+  snapshot barrier's key;
 - `PlacementSummary` (W6, q15) goes from ORIGIN to the installed SEQUENCER,
   `PlacementAck` back. Only a lifetime that exchanges summaries
   (`all_origin_placement`) may send either or take an ack; any other drops an

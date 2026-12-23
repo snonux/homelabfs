@@ -326,6 +326,32 @@ func TestOSBackend(t *testing.T) {
 	want(t, x.Unstage(ctx, ref(volA, s), auth(103, 1), revoked), nil, "unstage")
 }
 
+// TestReadStages: a look writes nothing, sees every state, and reports whatever it
+// cannot read as an error, never as no stage.
+func TestReadStages(t *testing.T) {
+	claims := memoryClaims(t, volA)
+	s, fs := newHost(t, claims, "r0", 1)
+	if got, err := ReadStages(t.Context(), fs); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	claims.LoseNextReply()
+	if _, err := s.stage(t.Context(), stageReq(volA, boot1, auth(101, 1))); err == nil {
+		t.Fatal("staged without a reply of the claim store")
+	}
+	before := readAll(t, fs)
+	if got, err := ReadStages(t.Context(), fs); err != nil || len(got) != 1 || got[0].State != Claiming {
+		t.Fatal(got, err)
+	}
+	if string(readAll(t, fs)) != string(before) {
+		t.Fatal("the look changed the records")
+	}
+	_, err := ReadStages(t.Context(), simFS(t, vfs.Config{}))
+	want(t, err, ErrNoRecords, "no file")
+	if _, err := ReadStages(t.Context(), fsWith(t, before[:len(before)-1])); err == nil {
+		t.Fatal("torn records read as stages")
+	}
+}
+
 func readAll(t *testing.T, fs vfs.FS) []byte {
 	t.Helper()
 	f, err := fs.Open(t.Context(), recordName, os.O_RDONLY, 0)

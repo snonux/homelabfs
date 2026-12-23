@@ -43,9 +43,9 @@ replica that went away after reaching CURRENT, with nothing new owed to it,
 keeps reading CURRENT and is not listed as disconnected. A failing hook
 answers "replication lag unavailable", and an observation that would exceed
 the 16 KiB frame bound (roughly 35-40 entries) is refused rather than
-truncated. It uses
-the admin1.0 framing; status replies are unchanged. No daemon command sets the
-hook yet.
+truncated; with `all_origin_retention`, which sets the hook, it is cut and gains
+[`omitted` and `retention`](Checkpoints-W3-daemon-wiring.md#observation). It uses
+the admin1.0 framing; status replies are unchanged.
 
 ## Readiness (R22)
 
@@ -113,12 +113,12 @@ hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
 `max_connections`, `logical_bytes`, the authority's `epoch` and `serving`,
 `domain_closed` (`Authority.Quiesced`: the front end's cache domain, never a
 guest's page cache) and the front end's counters (`open_connections`,
-`accepted_connections`, `refused_connections`, `limited_connections`,
+`accepted_connections`, `refused_connections` (`nfs-supervise` adds 6 a minute by its own question), `limited_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
 (service references the front end failed to drop, task q55; added, no key
-changed). `status` is unchanged.
-Observation only: no field opens a gate, and no operation revokes or grants
-the authority. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
+changed). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
+Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
+Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 
 ## Replication-serve socket (155)
 
@@ -134,8 +134,8 @@ incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
-only with `all_origin_placement`; `replication-lag` is not admitted (the serve
-path runs no delivery loop). An existing path at the socket name is preserved and
+only with `all_origin_placement`; `replication-lag` only with
+`all_origin_retention`. An existing path at the socket name is preserved and
 refuses the start (the node is closed again). No control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
@@ -150,8 +150,8 @@ Each successfully reconstructed local volume has a separate socket at
 private mode 0700 directory owned by the effective daemon UID; the socket is mode
 0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
 are preserved and refused, including stale sockets after a crash. Inspect a stale
-path and confirm no daemon owns it before an administrator removes it. No stale
-socket recovery or automatic deletion is implemented. Keep the absolute socket
+path and confirm no daemon owns it before an administrator removes it. The daemon never
+deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. Keep the absolute socket
 path within the platform's Unix socket pathname limit (typically 104 bytes on
 FreeBSD and 108 bytes on Linux, including the terminating NUL).
 
@@ -279,8 +279,8 @@ Per-volume observations include:
   it took longer than its target, or its catalog check was skipped
   (it met an index commit on every attempt) in that many passes in a row
   (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
-- `catalog_checks_skipped`: those consecutive skipped catalog checks; a
-  completed check resets it to 0.
+- `catalog_checks_skipped`: those consecutive skips; a completed check clears it.
+- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and
@@ -548,10 +548,10 @@ operation: denied and audited with one `denied` event, the Read-level names
 included (`TestSnapshotHookAbsentKeepsAdmin10`); with document fields such a
 request is an `invalid request` without an event. With the hook
 (`barrier.Service`, `internal/admin/snapshot_serve.go`) the first four rows are
-served; `rollback-preview` and `backup-release` stay denied. `replication-serve`
-sets the hook with `all_origin_snapshot_holder`
+served; `rollback-preview` is [refused, naming what it lacks](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). `Config.BackupRelease` serves
+[`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-request with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because it has no checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |
@@ -559,7 +559,7 @@ request with `barrier-conflict`, because it has no checkpoint producer.
 | `snapshot-barrier-request` | Control | `requested`, then `applied` (barrier accepted, with `set` and `phase`) or `rejected` (with the refusal reason) |
 | `snapshot-hold-ack` | Control | `requested`, then `applied` or `rejected`, with `set`, `node` and `dataset` |
 | `snapshot-barrier-release` | Control | `requested`, then `applied` or `rejected`, with `set` and the phase reached |
-| `rollback-preview` | Read | none (writes a plan; no effect, like `loss-preview`) |
+| `rollback-preview` | Read | none (`preview-unavailable` today; later writes a plan, no effect, like `loss-preview`) |
 | `backup-release` | Recovery | `requested`, then `applied` or `rejected`, with `set`, `mode`, `request_sha256` and `approval_sha256` |
 
 - **Fields.** Besides `version` and `operation`: status takes `set`; request
@@ -567,8 +567,8 @@ request with `barrier-conflict`, because it has no checkpoint producer.
   document bytes, base64); release takes `set` and optional `abort`, and
   without `abort` only reports. Controls may add the expected target. A
   foreign, missing, duplicate, null or unknown field is an invalid request.
-- **Frames.** These four operations use frames up to 512 KiB, because a
-  256 KiB allowlist travels with the request; all others keep 16 KiB.
+- **Frames.** These four operations use frames up to 512 KiB, because a 256 KiB
+  allowlist travels with the request; `backup-release` 8 MiB, for its Recovery peers only; others 16 KiB.
 - **Reply and audit.** `snapshot` holds `status` or a named `refusal`. The
   events carry `snapshot` with `set`, `phase`, `reason`, `node` and `dataset`
   as known; a failure without a named refusal has reason `error`. An abort

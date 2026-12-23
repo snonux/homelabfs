@@ -144,7 +144,48 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without a
-  checkpoint producer the daemon refuses every barrier request.
+  checkpoint producer the daemon refuses every barrier request. **Set it on
+  every node**: with it, A admits work only once B has exchanged the snapshot
+  records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
+  without the key, or of a version without bb5, closes the session on A's first
+  ask, and A admits nothing.
+  - *Turning it on.* First bring every node to a version with bb5. Then set the
+    key and restart all nodes together, or one by one with the sequencer A
+    last. If A moves to a node with the key while its B has none, nothing is
+    admitted until B has it. With `all_origin_placement` in the same round this
+    order holds for both keys: **A restarts last**, although placement alone
+    would have A first.
+  - *A write to the stream fails.* A logs `a record may or may not be durable
+    in A's stream` and admits nothing more. Installing the same authority again
+    does not help: it takes a new epoch, that is a new authority.
+  - *The stream is full.* A logs `A's stream has no room for a record`. Nothing
+    was written. No barrier works until the next install, the same authority
+    included, and that needs room: a trim, or a new epoch.
+  - *B answers nothing useful.* A logs only that B did not store or returned no
+    item. The cause is in B's log, as `snapshot records, as the owner partner
+    (fetch|store|decide)`: once, then hourly while it lasts, and at most four
+    such lines an hour for each operation. `suppressed_before` counts the failures
+    not logged since the last line. `replication-serve fault ended` follows
+    when the operation works again.
+  - *Turning it off.* The sequencer A first. No snapshot pins are held then.
+  - *No way back.* Once a node has written a record of kind 24 to 26 into its
+    stream, a version without these kinds cannot read that stream. That node
+    cannot go back to one, with or without the key. A version before ab5 also
+    refuses, with the key, a `snapshot-records.log` that ab5 wrote to, and ab5
+    writes to it as soon as a pair serves.
+- `all_origin_snapshot_signer` (64 lowercase hex digits, needs
+  `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
+  seals. Without it `backup-release` refuses every REPLACE
+  ([ab5](Backup-policy.md#backup-ownership-and-release-record-kind-26)).
+- `all_origin_retention` (bool, needs `all_origin_promises` and
+  `all_origin_admin`): rolling journals, delivery of every node's stream to every
+  replica, copies there, and `replication-lag` on the admin socket
+  ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
+  journals and copies only grow. Set it on every node: one without it gets no
+  copies and the others wait for it. Nodes may be restarted one by one. A node
+  that writes nothing itself stops confirming new frames after 512 checkpoints
+  per lifetime
+  ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -160,6 +201,11 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
+  `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
+- `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
+  `nfs-serve`, `nfs-supervise` logs whether it
+  [would restart it](CSI-supervisor.md#would-it-restart-after-a-kill). It restarts nothing yet.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 
@@ -167,14 +213,14 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields are required:
+All fields but `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
   view is the read-write whole volume, the only kind served (D8).
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
-  the lock and `stop` (how the last server stopped).
+  the lock, `stop` (how the last server stopped) and `supervisor.lock`.
 - `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a
@@ -182,11 +228,24 @@ All fields are required:
   keys must be the daemon's own files, without group or other access; certificates
   must belong to it or to root and be writable by nobody else. All must be regular
   files: a symbolic link is refused.
+- `guest_vm` (optional, FreeBSD on amd64 only): bhyve's name of the VM that is `worker`.
+  The daemon then [observes its process](CSI-records.md#the-guests-vm-process-xb5), so
+  that a guest reboot frees the old stage. It must run outside a jail and see root's
+  processes, and `nfs_client` must be IPv4 on a bridge of this host. Every `Stage` needs the
+  [proof](CSI-records.md#the-named-vm-is-the-nfs-client-cc5) that this VM is `nfs_client`.
+  It cannot see a duplicate or shared address, proxy ARP, NAT or a clone: the operator
+  [makes sure](CSI-records.md#when-the-named-vm-is-proved-wrongly) that there is none.
+  **Refused at the start** until that proof is released: a wrong VM's name would free the
+  stage of a guest that runs.
 
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen`, and `drill_hold` is false: SIGUSR2 is ignored.
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
+in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
+exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
+makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
@@ -204,7 +263,13 @@ symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
 configuration names no cluster, and a node start refuses an authority of
 another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
-authority is the R17/R19 transition, not implemented). The file is written
+authority is the R17/R19 transition, not implemented). **Every new pair of
+sequencer and owner partner needs a higher volume epoch than any authority
+before it**, also when only a daemon of the pair restarted. The installer sees
+one file and cannot check this. With `all_origin_snapshot_holder` a node of the
+earlier pair refuses the reused epoch: A admits nothing, and that node logs
+`needs an authority with a higher epoch`
+([why](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)). The file is written
 private (0600, synced) under a temporary name, linked into place without
 replacing anything, and read back through the startup loader; it prints the
 installed path and the authority hash as JSON. A crash between linking and
@@ -212,6 +277,18 @@ removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
 removes the temporary name after checking it.
+
+`homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
+[barrier operation](Backup-policy.md#admin-barrier-operations) to the
+`replication-serve` socket of that node, which must be the sequencer, and
+prints the barrier's state as JSON. `barrier` also takes `--closure`,
+`--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
+optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
+`release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
+nothing more. No command waits. `rollback-preview` takes only `--config` and
+[always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
+naming what a preview still lacks. There is no client for `backup-release`.
+
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this
 disposable CLI profile.
@@ -354,8 +431,10 @@ daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
 serving handles and generations do not. All prior workspaces remain, including
-failed attempts. Permanent allocation reservations live outside these fresh
-workspaces and are rediscovered on every start. No cleanup/GC is implicit.
+failed attempts. Allocation reservations live outside these fresh workspaces;
+one lasts only as long as its create, and a start removes leftovers (task vb5,
+[Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
+No other cleanup/GC is implicit.
 
 Startup refuses corrupt or torn source history and preserves the original
 bytes; no repair, source reset, checkpoint selection or automatic truncation is

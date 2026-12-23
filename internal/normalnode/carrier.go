@@ -53,6 +53,10 @@ type SessionCarrier struct {
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
 	// a summary. Set before the first session.
 	placement func(c record.NormalControl, frame []byte)
+	// progress takes PROGRESS frames (task gb5); without it one closes its
+	// session. It runs on the worker and must not wait. Set before the first
+	// session.
+	progress func(from record.Launch, session record.UUID, frame []byte) error
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node
@@ -66,7 +70,7 @@ type SessionCarrier struct {
 
 	readCtx     context.Context // socket readers (OpenSocket) stop with it
 	stopReaders context.CancelFunc
-	readers     sync.WaitGroup
+	readers     sync.WaitGroup // and detached sends
 }
 
 // Link is one authenticated session's path to its peer. It must deliver in

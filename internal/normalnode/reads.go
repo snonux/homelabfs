@@ -38,6 +38,11 @@ func (r *Replication) AttachReads(source ReadSource) error {
 	if source == nil {
 		return fmt.Errorf("normalnode: no read source")
 	}
+	done, err := r.lease.change(context.Background()) // it may uninstall the authority
+	if err != nil {
+		return err
+	}
+	defer done()
 	r.mu.Lock()
 	if r.closed || r.source != nil {
 		r.mu.Unlock()
@@ -58,8 +63,12 @@ func (r *Replication) AttachReads(source ReadSource) error {
 	hooks := r.hooksLocked()
 	r.authority, r.reads = nil, nil
 	r.auth.Uninstall()
+	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
+	for _, hook := range installed {
+		hook()
+	}
 	return err
 }
 

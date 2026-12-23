@@ -5,7 +5,7 @@
 > performance work or a change to the write path's cost. **Sections:** Write
 > cost must not grow with stored data (Paul, 2026-12-17; per-dimension
 > numbers, f55 journal history, S2 lazy plan, S4a, user-visible cost before
-> and after over NFS, task 065, after S4, and after S6 journal trim, 2026-12-18; the S6b redo bound, 2026-12-19); Work scheduling
+> and after over NFS, task 065, after S4, and after S6 journal trim, 2026-12-18; the S6b redo bound, 2026-12-19; path walks, oc5); Work scheduling
 > and connections; Shared Go core; Disk and fairness; Measurement and tests;
 > Implemented admission component; Initial transport measurements; Canary
 > acceptance profiles. This summary is not normative; the text below decides.
@@ -424,7 +424,8 @@ reported, not asserted (K16).
 verifies, and the in-memory history follow the retained window, not the
 history. **Still grows slowly:** the S6 restart (6 -> 19 ms) with the
 catalog itself (the index pass at reuse recounts every catalog record);
-allocations and reservation files are not trimmed at S6.
+retired allocations are not trimmed at S6 (reservation files are removed since
+task vb5).
 
 ### After storage step S6b (2026-12-19, task m65 commit 8)
 
@@ -446,13 +447,19 @@ frames in the open pass each time, wrote L0 once and reused it k times.
 **Bounded:** the frames redone and read, the L0 entries and the J0 syncs
 follow the suffix, not N. **Still grows:** the wall time of both passes
 (10x for 16x N), with the receipts of the catalog, as after S6.
-**Finding (an S6 gap, not of the redo):** with Trim on, the service's set
-of operation IDs (`newUUID`) keeps IDs that the window does not drop
-(not yet located; pin and segment IDs are the candidates), so a long
-trimmed run reaches `NO_SPACE` at its ID
-budget (about 13,000 one-byte writes with the default limits). The test
-raises `Limits.Handles` and the operation limit to reach 64,000; a
-restart rebuilds the set from the retained window.
+**Finding (an S6 gap, not of the redo), fixed by q65:** with Trim on, the
+service's set of operation IDs (`newUUID`) kept the pin and segment IDs
+that no window drops, so a long trimmed run reached `NO_SPACE` at its ID
+budget (about 13,000 one-byte writes with the default limits). The set now
+follows the retained journal
+([Operation IDs under Trim](spec/Durability/03-reuse-trim-performance.md#operation-ids-under-trim-task-q65-2026-12-22)).
+The test still raises `Limits.Handles` and the operation limit.
+
+### Path walks of a small write (2026-12-23, task oc5)
+
+The walks of `vfs.OS` are 13-14% of a direct durable 4 KiB write on Linux (110
+opens, about 0.16 of 1.15 ms). No directory handle is kept for it:
+[measurement and reasons](spec/Local-io.md#cost-of-the-path-walk).
 
 ## Work scheduling and connections
 

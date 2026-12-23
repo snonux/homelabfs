@@ -3,6 +3,8 @@ package barrier
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,6 +169,27 @@ func TestServiceStartsNoStepWhileAnAbortWaits(t *testing.T) {
 	w.await(set, "HELD")
 }
 
+// An abort that comes while the driver already waits for the machine stops the
+// driver's step as well.
+func TestServiceStartsNoStepBeforeALateAbort(t *testing.T) {
+	w := newServiceWorld(t)
+	w.open(nil)
+	set := id(0x51)
+	w.s.preempt(1)
+	w.start(set, long)
+	w.s.lock <- struct{}{}
+	w.s.preempt(-1)
+	time.Sleep(3 * servicePoll) // the driver saw no abort and waits for the machine
+	w.s.preempt(1)
+	<-w.s.lock
+	time.Sleep(3 * servicePoll)
+	if st, err := w.s.BarrierStatus(t.Context(), set.String()); err != nil || st.Phase != "REQUESTED" || w.gate.isClosed() {
+		t.Fatalf("a step ran past a waiting abort: %s %v, gate closed %v", st.Phase, err, w.gate.isClosed())
+	}
+	w.s.preempt(-1)
+	w.await(set, "HELD")
+}
+
 // Close ends a running gate close, capture and driver reopen; none is waited
 // for until its own bound.
 func TestServiceCloseEndsARunningStep(t *testing.T) {
@@ -300,6 +323,84 @@ func TestServiceMissingPins(t *testing.T) {
 	}
 }
 
+// nc5: whoever logs what the service reports learns that a fault has ended: each
+// failed try is an error, and the first good one is nil, for each operation.
+func TestServiceReportsTheEndOfAFault(t *testing.T) {
+	w := newServiceWorld(t)
+	var mu sync.Mutex
+	results := map[string][]error{}
+	w.report = func(op string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		results[op] = append(results[op], err)
+	}
+	// ended waits until op failed n times in a row and then succeeded.
+	ended := func(op string, n int) {
+		t.Helper()
+		eventually(t, op+" ends", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			first := slices.IndexFunc(results[op], func(err error) bool { return err != nil })
+			if first < 0 || len(results[op]) <= first+n {
+				return false
+			}
+			for _, err := range results[op][first : first+n] {
+				if err == nil {
+					t.Fatalf("%s: a success between the failures: %v", op, results[op])
+				}
+			}
+			return results[op][first+n] == nil
+		})
+	}
+	fail := func(n int) {
+		w.pins.mu.Lock()
+		defer w.pins.mu.Unlock()
+		w.pins.fail = n
+	}
+	w.open(nil)
+	set := id(0x51)
+	fail(3) // of the running barrier: a step fails
+	w.start(set, long)
+	w.await(set, "HELD")
+	ended(ReportStep, 3)
+	fail(3) // of the abort, and then of the driver without a barrier
+	if _, err := w.s.BarrierRelease(t.Context(), set.String(), true); err != nil {
+		t.Fatal(err)
+	}
+	ended(ReportPins, 3)
+}
+
+// yc5, N3 of batch review 7: an operator's abort ends a step that fails, also
+// when no step succeeds any more.
+func TestServiceAbortEndsAFailingStep(t *testing.T) {
+	w := newServiceWorld(t)
+	var mu sync.Mutex
+	var last error // of the steps
+	w.report = func(op string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if op == ReportStep {
+			last = err
+		}
+	}
+	failing := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return last != nil
+	}
+	w.open(nil)
+	set := id(0x51)
+	w.pins.mu.Lock()
+	w.pins.fail = 1 << 30 // for good: only the abort can end the fault
+	w.pins.mu.Unlock()
+	w.start(set, long)
+	eventually(t, "a step fails", failing)
+	if _, err := w.s.BarrierRelease(t.Context(), set.String(), true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the fault of the step ends", func() bool { return !failing() })
+}
+
 // N3: an ack after the hold deadline keeps its reason when the pins fail.
 func TestLateAckKeepsItsReasonWithoutPins(t *testing.T) {
 	w := newWorld(t, 1)
@@ -320,7 +421,7 @@ func TestLateAckKeepsItsReasonWithoutPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.now += 60001 * time.Millisecond
-	w.m.log.f = &faultFile{File: w.m.log.f, failSync: 1}
+	w.log().f = &faultFile{File: w.log().f, failSync: 1}
 	if _, err := w.m.HoldAck(w.ctx, ack(t, set, allowlist().Entries[0])); !errors.Is(err, errFault) {
 		t.Fatalf("late ack without a record: %v", err)
 	}
