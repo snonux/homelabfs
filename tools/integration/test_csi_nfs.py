@@ -30,15 +30,28 @@ esac
 """
 
 
+# A disk that is full for a moment: tee makes the file, writes the first $CUT bytes
+# of it and fails.
+TEE = """#!/bin/bash
+case $1 in
+*/TestFail.verdict) head -c "$CUT" >"$1"; echo "tee: $1: No space left on device" >&2; exit 1 ;;
+esac
+exec /usr/bin/tee "$@"
+"""
+
+
 class Result(unittest.TestCase):
-    def run_cases(self, cases):
+    def run_cases(self, cases, prepare=lambda d: None, **more):
         with tempfile.TemporaryDirectory() as d:
             for name, text in (("cases.test", CASES), ("homelabfs", "#!/bin/sh\n")):
                 p = Path(d) / name
                 p.write_text(text)
                 p.chmod(0o755)
+            prepare(Path(d))
             env = {k: v for k, v in os.environ.items() if not k.startswith("HFS_CSI_")}
-            r = subprocess.run([str(SCRIPT), "run", d], env=env | {"FAKE": cases}, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([str(SCRIPT), "run", d], env=env | {"FAKE": cases} | more, capture_output=True, text=True, timeout=60)
+            self.stderr = r.stderr
+            self.left = {str(p.relative_to(d)) for p in Path(d).rglob("*")}
             result = Path(d) / "result.txt"
             return r.returncode, result.read_text().splitlines()[1:] if result.exists() else r.stderr
 
@@ -58,6 +71,46 @@ class Result(unittest.TestCase):
     def test_passed_with_a_skip(self):
         code, lines = self.run_cases("TestPass TestSkip")
         self.assertEqual((code, lines[-1]), (0, "total: 1 passed, 0 failed, 1 skipped"))
+
+    # B2 of the first review: the failed case was in no line and in no total.
+    def test_a_verdict_that_was_not_written_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as bin_dir:
+            tee = Path(bin_dir) / "tee"
+            tee.write_text(TEE)
+            tee.chmod(0o755)
+            for cut in ("0", "4", "10"):  # nothing, "FAIL", "FAIL TestF"
+                with self.subTest(cut=cut):
+                    code, lines = self.run_cases("TestPass TestFail", PATH=f"{bin_dir}:{os.environ['PATH']}", CUT=cut)
+                    self.assertEqual((code, lines), (1, ["PASS TestPass", "FAIL TestFail: no verdict", "total: 1 passed, 1 failed, 0 skipped"]))
+
+    # N8: DIR can be a directory in use, and "run" is root.
+    def test_only_its_own_logs_are_deleted(self):
+        def foreign_logs(d):
+            (d / "logs").mkdir()
+            (d / "logs" / "mine").write_text("x")
+
+        code, _ = self.run_cases("TestPass", foreign_logs)
+        self.assertEqual(code, 2)
+        self.assertIn("logs/mine", self.left)
+        self.assertNotIn("result.txt", self.left)
+
+        code, lines = self.run_cases("TestPass", lambda d: (d / "result.txt").write_text("mine\n"))
+        self.assertEqual((code, lines), (2, []))
+        self.assertNotIn("logs", self.left)
+
+    def test_a_second_run_replaces_the_first(self):
+        def first(d):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("HFS_CSI_")}
+            subprocess.run([str(SCRIPT), "run", str(d)], env=env | {"FAKE": "TestFail TestOther"}, capture_output=True, timeout=60)
+
+        code, lines = self.run_cases("TestPass", first)
+        self.assertEqual((code, lines), (0, ["PASS TestPass", "total: 1 passed, 0 failed, 0 skipped"]))
+        self.assertNotIn("logs/TestFail.log", self.left)
+
+    # N5: such a mount is copied into every case and counts as left behind.
+    def test_other_nfs_mounts_are_named_first(self):
+        self.run_cases("TestPass")
+        self.assertIn("NFSv3", self.stderr.splitlines()[0])
 
     def test_no_case_is_an_error(self):
         code, _ = self.run_cases("")
