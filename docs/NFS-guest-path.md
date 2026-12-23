@@ -139,7 +139,9 @@ The number holds for a volume filled by a binary with `2c5`: one that an older
 binary filled and read up to the limit starts, but may allow no remove at all.
 A gate step that must remove everything it made therefore needs far fewer files
 than fill the volume (create and remove together stay below 7/8 of 16,384
-operations), or Trim on.
+operations), or Trim on. Trim alone is not enough for a fast client: with the
+default sizes one that creates, writes and removes small files is still refused
+after about 2,800 of them, until a restart ([why](NFS11-result.md)).
 
 Known limit for G4 and every gate that lists a large directory (`q55`): READDIR
 cookies live in one FIFO table of 16,384 per server, and each listing issues new

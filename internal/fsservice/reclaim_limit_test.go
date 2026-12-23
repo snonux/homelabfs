@@ -236,6 +236,10 @@ func TestOtherReclaimEncodingErrorStillRefuses(t *testing.T) {
 	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: id, Count: 1})
 	once := f.service.releases[id]
 	f.service.releases[id] = append([]record.FrameRef{once[0]}, once...)
+	ids := len(f.service.ids)
 	assertCode(t, f.request(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "a"}), fsapi.IO)
+	if n := len(f.service.ids); n != ids {
+		t.Fatalf("%d IDs after the refusal, want %d", n, ids)
+	}
 	f.ok(fsapi.Command{Operation: fsapi.Lookup, Parent: f.c.Storage.Root, Name: "a", Unreferenced: true})
 }

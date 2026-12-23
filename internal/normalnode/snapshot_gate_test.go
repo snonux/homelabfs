@@ -242,6 +242,13 @@ func TestSnapshotCutCaptures(t *testing.T) {
 	if cut.Cut.Slot.Serial != 2 || cut.Own.Anchor != 1 || len(cut.Covered) != 1 {
 		t.Fatalf("cut %+v, anchor %d, covered %+v", cut.Cut.Slot, cut.Own.Anchor, cut.Covered)
 	}
+	cl, err := g.a.roles.closureFor(g.a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := uint64(len(cut.Own.Frames)); n == 0 || n != cl.serial.Next()-1 {
+		t.Fatalf("%d frames of A's stream, which goes on at %d", n, cl.serial.Next())
+	}
 	other := g.originStream(roleC)
 	short := other
 	short.Frames = short.Frames[:len(short.Frames)-1]
@@ -261,6 +268,24 @@ func TestSnapshotCutCaptures(t *testing.T) {
 	e.fail = errors.New("not durable")
 	if _, err := g.a.SnapshotCapturer(g.in.Generation, e).Capture(t.Context(), g.id); !errors.Is(err, e.fail) {
 		t.Fatalf("capture without a published manifest: %v", err)
+	}
+}
+
+// A hold alone is no drained gate: with accepted work left there is no cut,
+// although an earlier one is published.
+func TestSnapshotCutNeedsADrainedGate(t *testing.T) {
+	g := newGateWorld(t)
+	g.a.AdmitSnapshots(g.in.Generation)
+	g.wantRefused("published", false)
+	g.settle()
+	g.wantRefused("accepted", false)
+	g.a.snapshot.hold(holdBarrier)
+	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err == nil || !strings.Contains(err.Error(), "drained") {
+		t.Fatalf("cut with accepted work left: %v", err)
+	}
+	g.settle()
+	if _, err := g.a.SnapshotCut(t.Context(), g.in.Generation, g.id); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -71,6 +71,35 @@ func TestClosedDoesNotBlockOnGrantRead(t *testing.T) {
 	}
 }
 
+// TestOnChange: the hook runs before the promise is answered and sees the new
+// floor without blocking, also when a failed write closes everything. It is
+// bound once.
+func TestOnChange(t *testing.T) {
+	sim := newSim(t, 0, 1)
+	s := openReady(t, sim, noGrants(), vol1)
+	pred := authority(5, vol1)
+	var seen []error
+	if err := s.OnChange(func() { seen = append(seen, s.Closed(pred)) }); err != nil {
+		t.Fatal(err)
+	}
+	if s.OnChange(nil) == nil || s.OnChange(func() {}) == nil {
+		t.Fatal("absent or second hook accepted")
+	}
+	within(t, "Promise", func() { mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted) })
+	if len(seen) != 1 || !errors.Is(seen[0], ErrClosed) {
+		t.Fatalf("after a promise: %v", seen)
+	}
+	mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Duplicate) // no change
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Promise(gone, pred, promiseFor(t, pred, 8, 7, 7, 1), nil); !errors.Is(err, ErrFailed) {
+		t.Fatalf("failed write: %v", err)
+	}
+	if len(seen) != 2 || !errors.Is(seen[1], ErrFailed) {
+		t.Fatalf("after a failed write: %v", seen)
+	}
+}
+
 // TestPromiseRechecksFloorAfterGrantRead: the floor rises while the grant
 // read is in flight; the promise is decided again and superseded.
 func TestPromiseRechecksFloorAfterGrantRead(t *testing.T) {

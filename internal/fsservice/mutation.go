@@ -74,6 +74,8 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 	}
 	later, orphans, err := s.laterFrames(prepared.Operation, p)
 	if err != nil {
+		// Only a command that takes a last name is known to get here, so no
+		// test holds that a creation gives its file back too.
 		refused()
 		return result, err
 	}

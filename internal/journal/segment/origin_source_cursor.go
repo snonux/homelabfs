@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -19,6 +20,7 @@ var ErrReleased = errors.New("origin cursor below the released base")
 // delivery, durability or retention frontier; callers own those decisions.
 type OriginCursor struct {
 	source *OriginSource
+	mu     sync.Mutex // one Next at a time; taken before the source's
 	next   uint64
 	last   record.NormalRef
 }
@@ -28,9 +30,8 @@ type OriginCursor struct {
 // name an exact verified suffix frame (stream, sequence and hash), and the
 // cursor resumes at the following sequence.
 func (s *OriginSource) Cursor(ctx context.Context, after *record.NormalRef) (*OriginCursor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := &OriginCursor{source: s, next: s.first}
+	first, _ := s.bounds()
+	c := &OriginCursor{source: s, next: first}
 	if after == nil {
 		return c, nil
 	}
@@ -46,17 +47,21 @@ func (s *OriginSource) Cursor(ctx context.Context, after *record.NormalRef) (*Or
 // continue from the same position. After a Reopen that moved the base past the
 // cursor it returns ErrReleased.
 func (c *OriginCursor) Next(ctx context.Context) ([]byte, record.NormalRef, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	s := c.source
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if c.next < s.first {
+	first, next := s.bounds()
+	if c.next < first {
 		return nil, record.NormalRef{}, ErrReleased
 	}
-	if c.next >= s.next {
+	if c.next >= next {
 		return nil, record.NormalRef{}, io.EOF
 	}
 	data, err := s.readFile(ctx, originName(c.next), 200, record.MaxFrame)
 	if err != nil {
+		if first, _ := s.bounds(); c.next < first {
+			err = ErrReleased // a trim and its Reopen ran beside the read
+		}
 		return nil, record.NormalRef{}, err
 	}
 	ref, err := record.NormalReference(data)
@@ -73,4 +78,8 @@ func (c *OriginCursor) Next(ctx context.Context) ([]byte, record.NormalRef, erro
 
 // Position returns the last delivered (or resumed-after) exact reference; it is
 // zero before the first frame of a cursor started at the beginning.
-func (c *OriginCursor) Position() record.NormalRef { return c.last }
+func (c *OriginCursor) Position() record.NormalRef {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last
+}

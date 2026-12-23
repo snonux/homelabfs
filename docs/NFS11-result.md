@@ -182,13 +182,24 @@ over-budget) and has not run again.
   | create, remove | off | 2,868 | 2,868 | the operation receipts |
   | create, write, remove | off | 2,389 | 2,389 | the operation receipts |
   | create, remove | on | 4,095 | over 6,000 (test stopped) | not reached |
-  | create, write, remove | on | 2,813 | 2,813; goes on after a restart | probably the receipts, before the first trim |
+  | create, write, remove | on | 2,813 | 2,813 or more, by speed (below); goes on after a restart | the operation receipts, after two trims |
 
-  With `2c5` on top (measured 2026-12-23) two rows are lower, because growing
-  commands now leave room for the release of each of the 1,024 references the
-  front end holds: create and write 3,584, create and remove 2,867. The last
-  row is not a fixed number: that run took 5,777 files, where two earlier runs
-  took 2,813. The other rows are the same.
+  With `2c5` on top (measured 2026-12-23) two rows are lower. Create and write:
+  3,584, because growing commands now leave room for the release of each of the
+  1,024 references the front end holds. Create and remove: 2,867, because a
+  create now also counts its own pin and release. The other rows are the same.
+
+  **The last row depends on the speed.** Receipts are freed only when the store
+  cuts a checkpoint, and a cut frees those up to the last segment sealed before
+  the third cut back. A cut has two causes here: 16,384 changed index keys
+  (every 585 of these files) or 60 s since the first change. A client faster
+  than about 103 ms a file gets cuts by keys only, and is refused at 2,813
+  files, just before the cut that would free the next receipts. A slower one
+  gets cuts by age, each after fewer files, and goes on: one run at 107 ms a
+  file on average ended at 5,777, and three at about 120 ms had no refusal in
+  12,000. The counters are right: at the refusal and after 12,000 files they
+  equalled a recount of the catalog and of the journal, also in a copy opened
+  as after a kill and after a clean restart.
 
   "The operation receipts" are `StorageOperations` (16,384), of which growing
   commands may use 7/8 (14,336). With Trim off, as `nfs-serve` runs, they are
