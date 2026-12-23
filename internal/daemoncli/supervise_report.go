@@ -6,9 +6,11 @@ package daemoncli
 // holds only this goroutine.
 
 import (
-	"fmt"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,7 +33,7 @@ type reporter struct {
 	wake   chan struct{}
 	quit   chan struct{}
 	ended  chan struct{}
-	failed string // the last error, so that it is logged once
+	failed string // the last error without its path, so that it is logged once
 }
 
 // newReporter starts the writer. dir is compared with the daemon's own trees by name only:
@@ -87,12 +89,21 @@ func (r *reporter) write() {
 	if err == nil {
 		err = metrics.WriteTextfileAs(r.dir, metrics.SupervisorFileName(r.volume), body)
 	}
+	r.note(err)
+}
+
+// note logs an error once, until another one comes or a write works. The path in it is that
+// of a temporary file with a new random name each time, so it is no part of the comparison.
+func (r *reporter) note(err error) {
 	text := ""
 	if err != nil {
-		text = fmt.Sprint(err)
+		text = err.Error()
+		if p := (*fs.PathError)(nil); errors.As(err, &p) {
+			text = strings.ReplaceAll(text, p.Path, "")
+		}
 	}
 	if text != r.failed && text != "" {
-		r.logger.Error("the state was not written for the alarm; trying again", "textfile", filepath.Clean(r.dir), "error", text)
+		r.logger.Error("the state was not written for the alarm; trying again", "textfile", filepath.Clean(r.dir), "error", err)
 	}
 	r.failed = text
 }
