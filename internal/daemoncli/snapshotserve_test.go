@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -339,6 +340,33 @@ func TestSnapshotNextSequencerEndsTheSet(t *testing.T) {
 	}
 }
 
+type closeFunc func() error
+
+func (f closeFunc) Close() error { return f() }
+
+// A daemon stops while a barrier runs (uc5), also when another service takes
+// longer to close than the barrier's driver sleeps: the driver asks the node
+// whether its authority still holds, and the node's Close waits for the driver.
+func TestSnapshotDaemonStopsDuringABarrier(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	s.hold(uuidN(0x51), s.auth)
+	// Attached last, so closed before the barrier service.
+	if err := s.serves[0].node.Attach(closeFunc(func() error { time.Sleep(300 * time.Millisecond); return nil })); err != nil {
+		t.Fatal(err)
+	}
+	s.cancels[0]()
+	var err error
+	select {
+	case err = <-s.done[0]:
+	case <-time.After(30 * time.Second):
+		err = errors.New("the daemon does not stop")
+	}
+	s.done[0] = nil // the cleanup would wait for it without a bound
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The records are in A's stream: without its book A still knows them, and
 // the start scans them again.
 func TestSnapshotRecordsSurviveInTheStream(t *testing.T) {
@@ -436,6 +464,44 @@ func TestSnapshotBReportsAReturningError(t *testing.T) {
 	ask(record.SnapshotOK, record.SnapshotAsk{Op: record.SnapshotStore, Item: held.Item, Body: held.Body})
 	ask(record.SnapshotBusy, bad)
 	reports(2)
+}
+
+// jc5, the same on A: a failed install is reported once while the fault lasts,
+// and again when the identical fault returns after a service had opened. The
+// test runs A's loop itself, so that no other message comes in between.
+func TestSnapshotAReportsAReturningError(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	a, b := s.serves[0].snapshot, s.serves[1].snapshot
+	a.cancel()
+	<-a.done
+	const cause = "snapshot barrier: snapshot book: B returned no item 0"
+	before := strings.Count(s.logs[0].String(), cause)
+	attempt := func() error {
+		if old, _ := a.current(); old != nil { // as if the authority was installed again
+			a.set(nil, 0, nil)
+			old.Close()
+		}
+		err := a.reconcile(t.Context())
+		if err != nil {
+			a.report(reportOpen, err)
+		}
+		return err
+	}
+	for round := 1; round <= 2; round++ {
+		b.repl.AnswerSnapshots(nil) // every answer is BUSY
+		for range 3 {
+			if err := attempt(); err == nil {
+				t.Fatal("a service without B")
+			}
+		}
+		if n := strings.Count(s.logs[0].String(), cause) - before; n != round {
+			t.Fatalf("round %d: %d reports:\n%s", round, n, s.logs[0])
+		}
+		b.repl.AnswerSnapshots(b.answer)
+		if err := attempt(); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // N2 of the 9b5 review. The install closes admission until the service of

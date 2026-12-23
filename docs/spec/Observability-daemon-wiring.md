@@ -70,6 +70,7 @@ operation, which nothing then reads.
 | health | build, sampler | yes | yes |
 | `homelabfs_operation_age_seconds` | `Service.OperationAge` | yes | absent (no volume worker) |
 | `homelabfs_frontend_serving` | listener, `nfsfront.Authority`, with `nfs_csi` the claim gate | `nfs-serve` only | absent |
+| `homelabfs_csi_guest_refused` | the last CSI `Stage` | `nfs-serve` with `guest_vm` only | absent |
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | history use, unreclaimable orphans (`ec5`) | `fsservice.Status.History`, also `history` in the admin status | yes | absent (no volume worker) |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
@@ -102,6 +103,7 @@ nobody. That gap is a choice of thresholds, left for later calibration.
 
 The file is checked offline only (`TestRuleFilePromtool` runs promtool when it is
 on PATH or in `HOMELABFS_PROMTOOL`). It is installed in no Prometheus.
+The rules of the NFS export supervisor and its own textfile: [Alarms](CSI-supervisor.md#alarms).
 
 ## When a volume fills its history
 

@@ -27,6 +27,9 @@ type localService struct {
 	// frontend reports whether nfs-serve's front end admits volume calls;
 	// nil elsewhere. Only the metrics sampler reads it (task p15).
 	frontend func() bool
+	// guestRefused reports that the last CSI Stage was refused for its guest; nil
+	// without guest_vm. Only the metrics sampler reads it (task cc5).
+	guestRefused func() bool
 }
 
 type readyMessage struct {

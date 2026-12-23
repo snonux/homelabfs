@@ -101,6 +101,79 @@ func TestStartupOrderingAndDrain(t *testing.T) {
 	}
 	_ = next.Close()
 }
+
+// Close may wait for goroutines that use the node (uc5): it holds no lock of
+// the node while a service closes. Each call here gives up after a bound, so
+// the test ends without the fix too.
+func TestCloseHoldsNoLockWhileServicesClose(t *testing.T) {
+	cfg, _ := setup(t)
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]func(){
+		"snapshotTransition": func() { _ = n.snapshotTransition(id(1)) },
+		"AdminTransitions":   func() { _, _ = n.AdminTransitions(context.Background()) },
+		"AttachTransition":   func() { _ = n.AttachTransition(id(1), nil) },
+		"Participant":        func() { _, _ = n.TransitionParticipant(TransitionParticipantConfig{}) },
+		"Attach": func() {
+			if n.Attach(closer(func() error { return nil })) == nil {
+				t.Error("a closing node took a service")
+			}
+		},
+	}
+	if err := n.Attach(closer(func() error {
+		var errs []error
+		for name, call := range calls {
+			done := make(chan struct{})
+			go func() { defer close(done); call() }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				errs = append(errs, fmt.Errorf("%s waits for Close, which waits for it", name))
+			}
+		}
+		return errors.Join(errs...)
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A second Close waits for the first and returns its result.
+func TestConcurrentCloseWaitsForTheResult(t *testing.T) {
+	cfg, _ := setup(t)
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("service drain unknown")
+	closing, finish := make(chan struct{}), make(chan struct{})
+	if err := n.Attach(closer(func() error { close(closing); <-finish; return failed })); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	go func() { results <- n.Close() }()
+	<-closing
+	go func() { results <- n.Close() }()
+	select {
+	case err := <-results:
+		t.Errorf("a Close returned %v while a service was closing", err)
+		results <- err
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(finish)
+	for range 2 {
+		if err := <-results; !errors.Is(err, failed) {
+			t.Errorf("Close: %v", err)
+		}
+	}
+	// No real service runs here. Release only for bounded test cleanup.
+	_ = n.lifetime.Close()
+}
+
 func TestFailedBindReleasesOnlyAfterSocketShutdown(t *testing.T) {
 	cfg, network := setup(t)
 	network.fail = true

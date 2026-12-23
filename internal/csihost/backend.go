@@ -55,6 +55,11 @@ type Config struct {
 	Export     netip.AddrPort
 	RootFileID uint64
 	Health     func() Health
+	// RefuseAll says that the export is a refuse-all server (task 7c5). The Backend
+	// then only reports and ends what is recorded: it grants nothing, and refuses every
+	// Stage and Publish. Health Serving means that this server listens. Drop must fail
+	// while it does not, because something else may then serve the volume.
+	RefuseAll bool
 	// Stop is how the server stopped before this lifetime.
 	Stop csihostapi.Stop
 	// Launches observes the guest's VM process. Without it no reboot is ever
@@ -81,12 +86,16 @@ type Backend struct {
 	turn chan struct{}
 	// lost is the complete stage that got IO because its claim was seen to be
 	// another's. It is never readopted, whatever the claim says later. The daemon's
-	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
-	lost uint64
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step sets it.
+	lost atomic.Uint64
 	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
 	notClosed string
+	// proving is taken while one Stage proves its guest, outside a step.
+	proving chan struct{}
 
 	mu sync.Mutex
+	// guestRefused is why the guest of the last Stage was not proved, or nothing.
+	guestRefused string
 	// installed is the authority that the export has now or, while it does not
 	// serve, will have next. Its epoch is above every one that was granted or
 	// reported by Status before and is over.
@@ -115,7 +124,7 @@ func New(c Config) (*Backend, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	b := &Backend{c: c, turn: make(chan struct{}, 1),
+	b := &Backend{c: c, turn: make(chan struct{}, 1), proving: make(chan struct{}, 1),
 		installed: csirecord.Authority{Incarnation: c.Records.Incarnation(), Epoch: 1, Closure: c.Closure}}
 	if err := b.installed.Check(); err != nil {
 		return nil, err
@@ -188,6 +197,9 @@ func (b *Backend) current() (csirecord.Stage, bool) { return b.c.Records.Current
 
 // reason says why the view is not ServingReady, or nothing.
 func (b *Backend) reason() csihostapi.Reason {
+	if b.c.RefuseAll {
+		return csihostapi.ReasonNotReady
+	}
 	_, adopted, failed, broken := b.view()
 	switch h := b.c.Health(); {
 	case h == Blocked:
@@ -282,7 +294,7 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 	case ok && cur.State != csirecord.Staged:
 		state = nfsfront.ClaimRefused
 	case ok && state == nfsfront.ClaimRefused:
-		b.lost = cur.Generation
+		b.lost.Store(cur.Generation)
 	}
 	return state, denied
 }
@@ -290,7 +302,16 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 // gotIO reports that the current stage was refused for good in this lifetime.
 func (b *Backend) gotIO() bool {
 	cur, ok := b.current()
-	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+}
+
+// ClaimIO names the current stage if it got IO because of its claim (task 7c5). It waits
+// for no step.
+func (b *Backend) ClaimIO() (stage uint64, io bool) {
+	if !b.gotIO() {
+		return 0, false
+	}
+	return b.lost.Load(), true
 }
 
 // claimState is what the export answers after a claim check failed with err.
@@ -330,6 +351,12 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 func (b *Backend) answer() csihostapi.Answer {
 	_, serving := b.c.Authority.Serving()
 	health := b.c.Health()
+	if b.c.RefuseAll {
+		if health == Serving {
+			return csihostapi.AnswerRefusing
+		}
+		return csihostapi.AnswerWaiting
+	}
 	switch state := b.c.Gate.ClaimState(); {
 	case health == Blocked || state == nfsfront.ClaimRefused:
 		return csihostapi.AnswerRefusing
@@ -348,11 +375,25 @@ func (b *Backend) mine(volume csirecord.ID, view string) error {
 
 // Stage implements csihostapi.Backend.
 func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csihostapi.StageResult, err error) {
+	if b.c.Launches == nil {
+		return b.stage(ctx, r, "")
+	}
+	proved, err := b.prove(ctx, r)
+	if err == nil {
+		st, err = b.stage(ctx, r, proved)
+	}
+	b.noteGuest(ctx, r.Boot, proved, err)
+	return st, err
+}
+
+// stage is the Stage's one step. proved is the VM process of the boot, if there is an
+// observer. Everything that was checked before the proof is checked here again.
+func (b *Backend) stage(ctx context.Context, r csirecord.StageRequest, proved string) (st csihostapi.StageResult, err error) {
 	err = b.step(func() error {
 		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
 			return err
 		}
-		if err := b.enterBoot(ctx, r.Boot); err != nil {
+		if err := b.enterBoot(ctx, r.Boot, proved); err != nil {
 			return err
 		}
 		_, recorded := b.current()

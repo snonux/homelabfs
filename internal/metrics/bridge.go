@@ -223,7 +223,12 @@ func DecodeAdminReply(raw []byte) (string, error) {
 // uses the directory that was checked, whatever its path names later, and
 // the mode is set on the open file, never by name: the bridge often runs as
 // root, and a name can be swapped for a symlink to a private file.
-func WriteTextfile(dir string, node record.UUID, body []byte) (err error) {
+func WriteTextfile(dir string, node record.UUID, body []byte) error {
+	return WriteTextfileAs(dir, BridgeFileName(node), body)
+}
+
+// WriteTextfileAs is WriteTextfile for another file name in dir.
+func WriteTextfileAs(dir, file string, body []byte) (err error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -255,7 +260,7 @@ func WriteTextfile(dir string, node record.UUID, body []byte) (err error) {
 	if werr = errors.Join(werr, tmp.Close()); werr != nil {
 		return werr
 	}
-	if err := root.Rename(name, BridgeFileName(node)); err != nil {
+	if err := root.Rename(name, file); err != nil {
 		return err
 	}
 	return d.Sync()
