@@ -62,6 +62,7 @@ type Host struct {
 	store  *csirecord.Store
 	auth   csirecord.Authority
 	reason csihostapi.Reason
+	ro     bool // every view is read-only
 	answer csihostapi.Answer
 	faults map[csihostapi.Operation][]Fault
 	late   []func()
@@ -191,6 +192,13 @@ func (h *Host) EndBoot(volume csirecord.ID) {
 	if err := h.store.EndBoot(context.Background(), r, h.auth, func(context.Context) error { return nil }); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// SetReadOnly makes every view read-only, or none.
+func (h *Host) SetReadOnly(ro bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ro = ro
 }
 
 // SetReady makes every view ready (""), or not for reason.
@@ -380,7 +388,7 @@ func (h *Host) Status(ctx context.Context, volume csirecord.ID, view string) (r 
 			}
 			return err
 		}
-		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
+		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, ReadOnly: h.ro, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
 		if s, ok := h.store.Current(volume); ok && s.View == view {
 			r.Stage, r.Answer = &s, csihostapi.AnswerServing
 		}

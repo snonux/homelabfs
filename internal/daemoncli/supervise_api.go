@@ -77,7 +77,7 @@ func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *ref
 }
 
 func (s *supervisor) refusingBackend(h *csiHost, volume csirecord.ID, listening func() bool) csihost.Config {
-	return csihost.Config{Volume: volume, View: h.file.View, Worker: h.file.Worker, Closure: refusingClosure(s.c.VolumeID),
+	return csihost.Config{Volume: volume, View: h.file.View, ReadOnly: h.file.ReadOnly, Worker: h.file.Worker, Closure: refusingClosure(s.c.VolumeID),
 		Records: h.records, Claims: h.claims, Gate: &csihost.Gate{}, Authority: nfsfront.NewAuthority(), Export: s.n.listen,
 		RootFileID: 1, // required, but only a Stage would report it
 		RefuseAll:  true, Stop: csihostapi.StopKilled, Retry: csiRetry, Log: s.logger,

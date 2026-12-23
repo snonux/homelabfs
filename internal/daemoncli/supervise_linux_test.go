@@ -945,6 +945,7 @@ func TestSuperviseBadConfigKeepsDaemon(t *testing.T) {
 		{"the key of another certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APIKey = f.EtcdKey })},
 		{"the worker's certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APICert, f.APIKey = f.EtcdCert, f.EtcdKey })},
 		{"no claim store CA", r.c.NFSCSI, csiWith(func(f *csiFile) { f.EtcdCA = f.EtcdKey })},
+		{"the other kind of view", r.c.NFSCSI, csiWith(func(f *csiFile) { f.ReadOnly = true })},
 		{"guest_vm, refused until cc5", r.c.NFSCSI, csiWith(func(f *csiFile) { f.GuestVM = "rocky" })},
 	} {
 		put(t, x.file, x.raw)

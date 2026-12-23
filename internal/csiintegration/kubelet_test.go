@@ -25,9 +25,16 @@ import (
 
 const callTimeout = 40 * time.Second
 
-var writer = &csi.VolumeCapability{
-	AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
-	AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+var (
+	writer = capability(csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER)
+	reader = capability(csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY)
+)
+
+func capability(mode csi.VolumeCapability_AccessMode_Mode) *csi.VolumeCapability {
+	return &csi.VolumeCapability{
+		AccessMode: &csi.VolumeCapability_AccessMode{Mode: mode},
+		AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}},
+	}
 }
 
 func (e *export) handle() string { return e.volume.String() + "/" + viewName }
@@ -42,7 +49,7 @@ func (e *export) stageIn(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(e.staging()), 0o700); err != nil {
 		return err
 	}
-	_, err := e.w.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), VolumeCapability: writer})
+	_, err := e.w.node.NodeStageVolume(ctx, &csi.NodeStageVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), VolumeCapability: e.mode})
 	return err
 }
 
@@ -54,7 +61,7 @@ func (e *export) publish(pod string) error {
 			return err
 		}
 		_, err := e.w.node.NodePublishVolume(ctx, &csi.NodePublishVolumeRequest{VolumeId: e.handle(), StagingTargetPath: e.staging(), TargetPath: e.target(pod),
-			VolumeCapability: writer, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": pod}})
+			VolumeCapability: e.mode, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": pod}})
 		return err
 	})
 }

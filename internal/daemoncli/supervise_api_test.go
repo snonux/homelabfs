@@ -97,6 +97,37 @@ func TestSuperviseUnstageWhileRefusing(t *testing.T) {
 	stopsWithAPI(t, r, s)
 }
 
+// TestSuperviseReadOnlyUnstageWhileRefusing: the host API beside refuse-all knows the
+// read-only view as one, so its publication and its stage can end there too.
+func TestSuperviseReadOnlyUnstageWhileRefusing(t *testing.T) {
+	r := etcdRig(t)
+	r.readOnlyView(true)
+	s := supervise(t, r, "daemon")
+	daemon := s.want("serving", "")
+	staged := r.stageReader()
+	ref := csirecord.StageRef{Volume: r.volume, View: r.file.View, Boot: csiTestBoot, Stage: staged.Stage}
+	pod := csirecord.PublishRequest{StageRef: ref, Pod: "7d1c1c1e-0000-4000-8000-000000000001", Target: "/pods/a", Mode: csirecord.MultiNodeReaderOnly, Authority: r.ready().Authority}
+	var published csihostapi.PublishResult
+	if e := r.again(csihostapi.OpPublish, pod, &published); e != nil {
+		t.Fatal(e)
+	}
+	kill(t, daemon.PID)
+	s.want("refusing", "killed")
+	st := r.adopted()
+	if !st.ReadOnly || st.Ready || st.Stage == nil || !st.Stage.ReadOnly {
+		t.Fatalf("status %+v", st)
+	}
+	pod.Authority = st.Authority
+	if e := r.again(csihostapi.OpUnpublish, csihostapi.UnpublishRequest{PublishRequest: pod, Publication: published.Publication}, &csihostapi.Empty{}); e != nil {
+		t.Fatal(e)
+	}
+	if e := r.again(csihostapi.OpUnstage, csihostapi.UnstageRequest{StageRef: ref, Authority: st.Authority}, &csihostapi.Empty{}); e != nil {
+		t.Fatal(e)
+	}
+	r.claimIsFree()
+	stopsWithAPI(t, r, s)
+}
+
 // stopsWithAPI: a stop is accepted, and the host API is gone with the process.
 func stopsWithAPI(t *testing.T, r *csiRig, s *supervised) {
 	t.Helper()

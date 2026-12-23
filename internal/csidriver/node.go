@@ -241,7 +241,7 @@ func retryIf(left bool, err error) error {
 
 // stage follows docs/spec/CSI.md "Steps of NodeStageVolume".
 func (n *Node) stage(ctx context.Context, v view, path string, mode csirecord.Mode) error {
-	st, err := n.ready(ctx, v) // step 1
+	st, err := n.readyAs(ctx, v, mode) // step 1
 	if err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func (n *Node) stage(ctx context.Context, v view, path string, mode csirecord.Mo
 			return err
 		}
 		// What the host stages from here on is newer than every Unstage sent.
-		if st, err = n.ready(ctx, v); err != nil {
+		if st, err = n.readyAs(ctx, v, mode); err != nil {
 			return err
 		}
 	}
@@ -278,7 +278,7 @@ func (n *Node) stage(ctx context.Context, v view, path string, mode csirecord.Mo
 		return err
 	}
 	// Steps 4 and 5.
-	_, err = n.c.Mounts.Stage(ctx, nodemount.StageRequest{ID: v.identity(s.Stage, 0), Target: path, Port: s.Export.Port(), FileID: s.RootFileID})
+	_, err = n.c.Mounts.Stage(ctx, nodemount.StageRequest{ID: v.identity(s.Stage, 0), Target: path, Port: s.Export.Port(), ReadOnly: mode.ReadOnly(), FileID: s.RootFileID})
 	return err
 }
 
@@ -394,7 +394,7 @@ func (n *Node) mayBePublished(v view, target string) bool {
 }
 
 func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, staging string, readonly bool) error {
-	st, err := n.ready(ctx, v)
+	st, err := n.readyAs(ctx, v, p.Mode)
 	if err != nil {
 		return err
 	}
@@ -427,7 +427,7 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 		if err := n.unpublish(ctx, v, p.Target); err != nil {
 			return err
 		}
-		if st, err = n.ready(ctx, v); err != nil {
+		if st, err = n.readyAs(ctx, v, p.Mode); err != nil {
 			return err
 		}
 	}
@@ -439,7 +439,8 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 	if err != nil {
 		return err
 	}
-	_, err = n.c.Mounts.Publish(ctx, nodemount.PublishRequest{ID: v.identity(s.ID.Stage, g), Staged: staging, Target: p.Target, ReadOnly: readonly})
+	// Under a read-only stage the bind is read-only too, also for a pod that did not ask.
+	_, err = n.c.Mounts.Publish(ctx, nodemount.PublishRequest{ID: v.identity(s.ID.Stage, g), Staged: staging, Target: p.Target, ReadOnly: readonly || s.ReadOnly})
 	return err
 }
 
@@ -588,6 +589,19 @@ func authorized(st csihostapi.StatusResult) error {
 // ready asks the host for ServingReady.
 func (n *Node) ready(ctx context.Context, v view) (csihostapi.StatusResult, error) {
 	st, err := n.status(ctx, v)
+	if err == nil && !st.Ready {
+		err = notReady(st)
+	}
+	return st, err
+}
+
+// readyAs is ready for a view that mode fits. That is looked at first: a PV that does not
+// fit the view stays wrong however long kubelet waits.
+func (n *Node) readyAs(ctx context.Context, v view, mode csirecord.Mode) (csihostapi.StatusResult, error) {
+	st, err := n.status(ctx, v)
+	if err == nil {
+		err = checkKind(st.ReadOnly, mode)
+	}
 	if err == nil && !st.Ready {
 		err = notReady(st)
 	}

@@ -47,6 +47,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -503,7 +504,11 @@ func mainExport(c Config) [6]string {
 	return [6]string{c.NFSListen, c.NFSClient, c.NodeID, c.VolumeID, c.VolumeDir, c.ControlDir}
 }
 
-func csiExport(f csiFile) [4]string { return [4]string{f.Dir, f.ClusterID, f.Worker, f.View} }
+// csiExport has the view's kind too: a daemon does not start with the other one while a
+// stage is recorded, so SIGHUP must not stop the one that serves for it.
+func csiExport(f csiFile) [5]string {
+	return [5]string{f.Dir, f.ClusterID, f.Worker, f.View, strconv.FormatBool(f.ReadOnly)}
+}
 
 // check reads what would refuse a start of the daemon: the configuration, the keys, the
 // node's identity, the volume's record and the stages. It changes nothing and takes no

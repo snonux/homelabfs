@@ -106,9 +106,13 @@ const (
 	ReasonRecovering  Reason = "recovering"               // the daemon is not serving yet
 	ReasonUnverified  Reason = "stage-unverified"         // the stage or its claim is not verified yet
 	ReasonBlocked     Reason = "volume-blocked"           // the volume is blocked for good
-	ReasonEnforcement Reason = "view-enforcement-missing" // RO or subtree view (D8)
+	ReasonEnforcement Reason = "view-enforcement-missing" // the export does not enforce the view as asked (D8)
 	ReasonNotReady    Reason = "not-ready"                // anything else
 )
+
+// ReasonModeRefused refuses an access mode: one that is never served, or a writer's for a
+// read-only view.
+const ReasonModeRefused = "access-mode-refused"
 
 // Answer is what an export answers to volume calls.
 type Answer string
@@ -167,6 +171,10 @@ type StatusResult struct {
 	// and is empty if Ready.
 	Ready  bool
 	Reason Reason
+	// ReadOnly says that the export refuses every mutation of the volume. It is written
+	// only if set: a node service from before it then takes the report for malformed and
+	// mounts nothing, and reads that of every other view as before.
+	ReadOnly bool `json:",omitempty"`
 	// Answer is what the export answers to volume calls. Stop is how the
 	// server last stopped, StopUnknown if it never ran before. Both have the
 	// values of internal/nodemount.
@@ -326,7 +334,7 @@ var backendErrors = []struct {
 	{csirecord.ErrNoRecords, CodeInternal, "records-missing"},
 	{coord.ErrDenied, CodeInternal, "claim-store-denied"},
 	{csirecord.ErrInvalid, CodeInvalid, "invalid-request"},
-	{csirecord.ErrModeRefused, CodeInvalid, "access-mode-refused"},
+	{csirecord.ErrModeRefused, CodeInvalid, ReasonModeRefused},
 	{csirecord.ErrClaimMismatch, CodeRefused, "claim-mismatch"},
 	{csirecord.ErrNoClaim, CodeRefused, "claim-not-provisioned"},
 	{csirecord.ErrMismatch, CodeRefused, "generation-mismatch"},
