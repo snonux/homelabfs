@@ -101,9 +101,13 @@ func fillZFSFull(t *testing.T, b *vfs.OS, s Stream, from byte) (acked int, insid
 		return nil
 	}
 	w = mustWriter(t, b, s, o)
+	// Only frames that begin and end on a ZFS record left half a frame on
+	// FreeBSD 15.1 (review of gc5 on ZFS): align once, then 1 MiB frames.
+	alignZFS(t, w, s)
+	acked++
 	var err error
 	for ; err == nil && acked < 300; acked++ {
-		_, err = w.Append(context.Background(), bigRecord(s, 1<<20))
+		_, err = w.Append(context.Background(), sized(t, w, s, 8*zfsRecord))
 	}
 	acked-- // the last one failed
 	if !errors.Is(err, syscall.EDQUOT) && !errors.Is(err, syscall.ENOSPC) {
