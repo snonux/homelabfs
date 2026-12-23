@@ -22,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -327,23 +328,18 @@ func readManifest(dir string) (manifest, error) {
 
 // unfinished says what to do about a volume.json that is missing (cause) or ends
 // early. Nothing replaces it: its random identities are the only key to the
-// journal. Init writes it last and every Open makes a workspace, so without a
-// workspace nothing shows that the volume was ever used; only a human knows.
+// journal. Removing the directory is advised only if it provably holds nothing
+// but what init makes.
 func unfinished(dir string, cause error) error {
 	if cause == nil {
 		cause = io.ErrUnexpectedEOF
 	}
 	name := filepath.Join(dir, manifestName)
-	for _, sub := range []string{"workspaces", "reservations"} {
-		entries, err := os.ReadDir(filepath.Join(dir, sub))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.Join(cause, err)
-		}
-		if len(entries) != 0 {
-			return fmt.Errorf("nfsdev: %s is unfinished or missing, but the volume was opened before (%s is not empty), so this is damage: do not remove anything, restore the file from a snapshot: %w", name, sub, cause)
-		}
+	unused := []string{filepath.Join(dir, "workspaces"), filepath.Join(dir, "reservations")}
+	if doubt := initleft.VolumeDoubt(dir, manifestName, filepath.Join(dir, "source"), unused); doubt != "" {
+		return fmt.Errorf("nfsdev: %s is unfinished or missing, and %s, so %s: %w", name, doubt, initleft.Keep, cause)
 	}
-	return fmt.Errorf("nfsdev: %s is unfinished or missing and the volume has no workspace, as after an interrupted init: if it was never opened it holds no data; then remove the directory %s and run init again: %w", name, dir, cause)
+	return fmt.Errorf("nfsdev: %s is unfinished or missing, and the directory holds only what an interrupted init leaves, no data: if no init runs now, remove the directory %s and run init again: %w", name, dir, cause)
 }
 
 // lockVolume takes the exclusive per-volume lock; v.Close releases it.

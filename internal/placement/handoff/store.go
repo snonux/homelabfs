@@ -321,12 +321,19 @@ func recordError(name string, raw []byte, ordinal, last uint64, cause error) err
 	return fmt.Errorf("%s is unfinished: a power cut stopped it before it was confirmed; move that file out of the directory and keep it, then the attempt continues before that step: %w", name, cause)
 }
 
-// unfinished tells whether raw is empty or only the beginning of a record.
+// unfinished tells whether raw is empty or only the beginning of a record. The
+// header names the length twice, in total and of the body: only if both agree on
+// more bytes than raw has is it a beginning. A whole record with one damaged
+// length may have been confirmed (review N2).
 func unfinished(raw []byte) bool {
 	if k := min(len(raw), len(magic)); !bytes.Equal(raw[:k], magic[:k]) {
 		return false
 	}
-	return len(raw) < 20 || int64(binary.BigEndian.Uint32(raw[16:])) > int64(len(raw))
+	if len(raw) < headerBytes {
+		return true
+	}
+	total, body := int64(binary.BigEndian.Uint32(raw[16:])), int64(binary.BigEndian.Uint32(raw[20:]))
+	return total > int64(len(raw)) && total <= MaxRecordBytes && body == total-headerBytes-4
 }
 
 // scan counts record files and checks names, metadata and contiguity.

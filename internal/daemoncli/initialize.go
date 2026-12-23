@@ -14,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -138,6 +139,9 @@ func unfinishedNode(c Config, cause error) error {
 	if !unfinished(name, cause) {
 		return fmt.Errorf("%s: %w", name, cause)
 	}
+	if doubt := initleft.Doubt(c.ControlDir, "node.json"); doubt != "" {
+		return fmt.Errorf("%s is unfinished or missing: %w; %s, so %s; a new node-init would give the node another identity", name, cause, doubt, initleft.Keep)
+	}
 	return fmt.Errorf("%s is unfinished or missing: %w; if this node ran before, restore the file from a snapshot, because a new node-init gives the node another identity; "+
 		"if node-init was interrupted and the node never ran, remove the directory %s and run node-init again",
 		name, cause, c.ControlDir)
@@ -145,24 +149,18 @@ func unfinishedNode(c Config, cause error) error {
 
 // unfinishedVolume says what to do about an unfinished volume.json.
 // Nothing replaces it: its random identities are the only key to the journal.
-// volume-init writes it last and every start makes a workspace, so without one
-// nothing shows that the volume was ever used; only a human knows.
+// Removing the directory is advised only if it provably holds nothing but what
+// volume-init makes.
 func unfinishedVolume(c Config, cause error) error {
 	name := filepath.Join(c.VolumeDir, "volume.json")
 	if !unfinished(name, cause) {
 		return fmt.Errorf("%s: %w", name, cause)
 	}
-	for _, dir := range volumePaths(c)[1:] {
-		entries, err := os.ReadDir(dir)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.Join(cause, err)
-		}
-		if len(entries) != 0 {
-			return fmt.Errorf("%s is unfinished or missing: %w; the volume was opened before (%s is not empty), so this is damage: do not remove anything, restore the file from a snapshot", name, cause, dir)
-		}
+	if doubt := initleft.VolumeDoubt(c.VolumeDir, "volume.json", sourcePath(c), volumePaths(c)[1:]); doubt != "" {
+		return fmt.Errorf("%s is unfinished or missing: %w; %s, so %s", name, cause, doubt, initleft.Keep)
 	}
-	return fmt.Errorf("%s is unfinished or missing: %w; the volume has no workspace, as after an interrupted volume-init: if it was never opened it holds no data; "+
-		"then remove the directory %s and run volume-init again", name, cause, c.VolumeDir)
+	return fmt.Errorf("%s is unfinished or missing: %w; the directory holds only what an interrupted volume-init leaves, no data: "+
+		"if no volume-init runs now, remove the directory %s and run volume-init again", name, cause, c.VolumeDir)
 }
 
 func createPrivate(name string) error {
