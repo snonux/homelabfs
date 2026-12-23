@@ -299,14 +299,8 @@ func (g *retentionGC) passOn(ctx context.Context, target gcTarget) (p gcPass) {
 		}
 		release()
 	}()
-	authority, hash, generation, ok := g.repl.installedAt()
-	if !ok {
-		return gcPass{err: errRetentionNoAuthority}
-	}
-	if g.generation != 0 && generation != g.generation {
-		return gcPass{err: errRetentionReinstalled}
-	}
-	if err := g.floorOpen(authority); err != nil {
+	authority, hash, generation, err := g.installed()
+	if err != nil {
 		return gcPass{err: err}
 	}
 	lease, err := g.o.Leases.Acquire(ctx, g.o.Stream.Volume)
@@ -338,6 +332,18 @@ func (g *retentionGC) passOn(ctx context.Context, target gcTarget) (p gcPass) {
 		return t.run(ctx, in, src, &p)
 	})
 	return p
+}
+
+// installed is the authority that a pass may run under.
+func (g *retentionGC) installed() (record.NormalAuthority, record.Hash, uint64, error) {
+	authority, hash, generation, ok := g.repl.installedAt()
+	if !ok {
+		return authority, hash, 0, errRetentionNoAuthority
+	}
+	if g.generation != 0 && generation != g.generation {
+		return authority, hash, 0, errRetentionReinstalled
+	}
+	return authority, hash, generation, g.floorOpen(authority)
 }
 
 // floorOpen refuses an authority that a promise of this node has closed.

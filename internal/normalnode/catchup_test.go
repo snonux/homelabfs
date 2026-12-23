@@ -273,7 +273,15 @@ func checkpointAfterFault(t *testing.T, k int64) (hit bool) {
 	}
 	c.disks[roleB].step.Store(nil)
 	c.disks[roleB].Crash()
+	c.keptAtB(own, stream, frame)
+	return hit
+}
 
+// keptAtB opens B's disk after a crash: frame, B's checkpoint of stream that
+// another node got, is in its own stream, and so is all it covers in the copy.
+func (c *catchUpWorld) keptAtB(own, stream record.OriginStream, frame []byte) {
+	t := c.w.t
+	t.Helper()
 	ref, err := record.NormalReference(frame)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +293,7 @@ func checkpointAfterFault(t *testing.T, k int64) (hit bool) {
 	if got, err := journal.Read(t.Context(), ref); err != nil || !slices.Equal(got, frame) {
 		t.Fatalf("the crash took back checkpoint %d: %v", ref.Sequence, err)
 	}
-	r, err := receiver.Open(t.Context(), receiver.Config{Backend: c.disks[roleB], Self: record.Launch{Node: b.Node, Incarnation: id(201)}, Authority: c.w.authority,
+	r, err := receiver.Open(t.Context(), receiver.Config{Backend: c.disks[roleB], Self: record.Launch{Node: own.Origin, Incarnation: id(201)}, Authority: c.w.authority,
 		Volume: stream.Volume, Own: journal.OriginSource, OwnStream: own, OwnLimits: catchUpLimits})
 	if err != nil {
 		t.Fatal(err)
@@ -294,5 +302,4 @@ func checkpointAfterFault(t *testing.T, k int64) (hit bool) {
 	if st.State != receiver.StateOK || st.Through < st.CheckpointThrough || st.Through < 1 {
 		t.Fatalf("the crash took back a frame below a checkpoint: %+v", st)
 	}
-	return hit
 }

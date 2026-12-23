@@ -361,6 +361,24 @@ func TestTrimEachKind(t *testing.T) {
 	}
 }
 
+// logTrims shows the state of B's trims and of every copy after a failure.
+func (w *trimWorld) logTrims() {
+	t := w.w.t
+	if !t.Failed() {
+		return
+	}
+	for _, o := range w.svc[roleB].RetentionObservation() {
+		anchors, frames, lowest := w.layout(o.Stream)
+		t.Logf("stream %s of node %d: %d anchors, %d frames from %d; passes %d, trims %d, through %d, undischarged %d, blocked %d, err %v", o.Stream.Journal, w.streams[o.Stream],
+			anchors, frames, lowest, o.Passes, o.Trims, o.Through, len(o.Undischarged), len(o.Blocked), o.Err)
+	}
+	for m := range w.svc {
+		for s := range w.streams {
+			t.Logf("copy at %d of node %d's %s: %+v", m, w.streams[s], s.Journal, w.svc[m].current().receiver.Status(s))
+		}
+	}
+}
+
 // The service's own loop trims every stream of B beside delivery, checkpoints
 // and appends.
 func TestTrimLoop(t *testing.T) {
@@ -372,21 +390,7 @@ func TestTrimLoop(t *testing.T) {
 	loop.Go(func() { svc.runTrims(ctx) })
 	defer loop.Wait()
 	defer cancel()
-	defer func() {
-		if !t.Failed() {
-			return
-		}
-		for _, o := range svc.RetentionObservation() {
-			anchors, frames, lowest := w.layout(o.Stream)
-			t.Logf("stream %s of node %d: %d anchors, %d frames from %d; passes %d, trims %d, through %d, undischarged %d, blocked %d, err %v", o.Stream.Journal, w.streams[o.Stream],
-				anchors, frames, lowest, o.Passes, o.Trims, o.Through, len(o.Undischarged), len(o.Blocked), o.Err)
-		}
-		for m := range w.svc {
-			for s := range w.streams {
-				t.Logf("copy at %d of node %d's %s: %+v", m, w.streams[s], s.Journal, w.svc[m].current().receiver.Status(s))
-			}
-		}
-	}()
+	defer w.logTrims()
 	writes := 0
 	w.until("the trims of all streams", func() bool {
 		if writes++; writes <= 5 { // each may cost the others a checkpoint
