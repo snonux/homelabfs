@@ -29,8 +29,7 @@ The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
   lock file nor into a log.
 - **No new window while a run owes a finish.** A run owes one if its `state` has
   a `window` line and no `finish passed` after it, or cannot be read, unless it
-  was closed by hand (end of 5.1). `facts`,
-  `finish` and every refusal name each other run that does, as `OWES FINISH`.
+  was closed by hand (end of 5.1). `facts`, `finish` and refusals name it: `OWES FINISH`.
 - Rocky and a guest never run together. Rocky is stopped with `vm stop` only,
   and never forced. If it is not down after `vms.sh`'s 120 s, the exercise is
   cancelled: no guest starts, and no second stop is sent.
@@ -84,8 +83,7 @@ The last line and the exit code of a step:
 **Any other end is a STOP**, also a prompt without a `RESULT` line: do not go
 on, keep the evidence, see section 5. An `OWES FINISH` line anywhere is a STOP
 too: 5.1. Every step but `plan` writes its own log,
-`docs/lab/results/YYYYMMDD-fence-rN/driver.log`; the terminal only shows it. Do
-not pipe a step into `tee` (it would do no harm).
+`docs/lab/results/YYYYMMDD-fence-rN/driver.log`; the terminal only shows it.
 
 ### 2.1 Build and plan
 
@@ -325,7 +323,7 @@ tools/lab/fence-window.sh owed
 | `OWES FINISH RUN (...): cd ...` | **Rocky may be down.** Copy everything from `cd` on and run it as it is |
 | `none of the N runs ... owes a finish` | nothing: this exercise did not leave Rocky down. If it is down, ask who stopped it |
 | `NO RUN` | wrong checkout: go to the right one |
-| `CLOSED BY HAND RUN ...` | nothing: who ended that run's debt, and why |
+| `CLOSED BY HAND RUN ...` | nothing: when and why that run's debt was ended |
 
 The copied command may take an hour; let it run (5.3). It is done when it ends
 with `RESULT PASS finish` and `owed` says `none of the N runs`. Several `OWES`
@@ -368,9 +366,11 @@ with the run of the `OWES` line as `RUN` (first without `--apply`):
 tools/lab/fence-window.sh finish --run "$RUN" --close-by-hand 'REASON' --apply
 ```
 
+`REASON` becomes public with the evidence: it must hold no names, addresses or
+keys. The commit of the evidence says who closed it.
 It starts and stops nothing. It is refused while Rocky does not run or a guest
 is not proven down. It ends with `RESULT PASS close-by-hand`, and `state` and
-`owed` keep who and why. Then 4.2 with `--reviewed`: the key may still be there.
+`owed` keep the reason. Then 4.2 with `--reviewed`: the key may still be there.
 
 ### 5.2 After every failure: Rocky's state, and who tells the operator
 
@@ -508,7 +508,7 @@ failure, hang, signal and second start), `test_fence_restart.py` (what would
 keep Rocky down, and 5.3), `test_fence_dry_run.py` (dry runs, the last check and
 the records on the disk) and `test_fence_two_runs.py` (5.1 with two runs) run
 the real scripts, `vms.sh` and `nfs7-window.sh` included. The VMs are real
-`sleep` processes.
+`sleep` processes. All: `python3 -B -m unittest discover -s tools/lab -p 'test_fence_*.py'`.
 
 | Fake | Assumes | Checked on the lab, before anything disruptive |
 |---|---|---|
@@ -529,22 +529,22 @@ the real scripts, `vms.sh` and `nfs7-window.sh` included. The VMs are real
 | `zrepl status` | the recorded format | 2.2 |
 | `sync FILE DIR` on the workstation (the real one behind a recorder) | GNU coreutils: the file and its name are on the disk when it returns | the call works in 2.3 or 3, else cancelled; a real power cut is not tried |
 
-```bash
-python3 -B -m unittest discover -s tools/lab -p 'test_fence_*.py'
-```
-
 ## 8. Evidence
 
 In the run's folder; commit it after the run, whatever the result:
 `driver.log` (all output of all steps, no `tee` needed), `plan.sha256sums`,
 `run`, `commit` (of the checkout at `plan`), `state`, `journal`; `before-stop/`
 (`f3-before.txt`: processes, calls and the projected memory; `checked-at`: when
-they were read); `facts/` (f3's facts with the
-`vm list` times, snapshot, Rocky's baseline); `install/` (config, refused
-preflight); per case `config.json`, `enrolment.json`, `dry-run.out`,
+they were read); `facts/` (f3's facts with the `vm list` times, snapshot, Rocky's
+baseline); `install/` (config, refused preflight); per case `config.json`, `enrolment.json`, `dry-run.out`,
 `exercise/journal.jsonl`, `exercise/result.json`, `launch-dump.txt`,
 `rocky-down.txt`; `finish/` (Rocky after the start, admission, f3 after);
-`uninstall/launch-dump.txt`. The folder holds no key.
+`uninstall/launch-dump.txt`. The folder holds no key. It becomes public: the
+driver writes `~` for the home directory, and each `config.json` is a copy
+without the local paths (the one used stays in `$HOME/hfs-RUN`). An error of
+another program may still name them. So look before the commit, in the folder:
+`grep -rnF -e "$HOME/" -e "$(uname -n)" .` must print nothing; else replace the
+names it shows, and say so in the `README.md`.
 Write a `README.md` there with the results per case, and update the runbook's
 status line. Compare `AFTER-STOP` with the memory in `rocky-stop-after.txt`: it
 shows how good the projection is.

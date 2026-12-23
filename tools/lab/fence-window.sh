@@ -63,11 +63,26 @@ LOCK=$HOME/.hfs-fence.lock      # one driver per workstation user, whatever the 
 FRUN='' PRIV='' REVIEWED=0 FENCE_PID='' FAILS=0 NEWBOOT=0 TAIL='' OWED=0 WHY=''
 SELF='' UNASKED=0 # this run's folder; 1 once Rocky's stop was cancelled before the request
 CLOSING=0 REASON='' # finish --close-by-hand
+# shellcheck disable=SC2088 # written into the evidence as it is
+TILDE='~/'
 exec 8>&1
 
 # say: to the log; to the terminal if the log cannot be written. A reader that
-# is gone never fails a step.
-say() { printf '%s\n' "$*" 2>/dev/null || printf '%s\n' "$*" 2>/dev/null >&8 || true; }
+# is gone never fails a step. The log is committed to a public repository, so
+# it names neither the local user nor the workstation: the home directory
+# becomes ~ (a printed command still works), and Rocky's `who`, which
+# nfs7-window.sh's rocky_stop prints and which says from where, is left out.
+say() {
+	local s=$*
+	s=${s//"$HOME/"/"$TILDE"}
+	case $s in *'(who): '*) s="${s%%'(who): '*}(who), see who on Rocky" ;; esac
+	printf '%s\n' "$s" 2>/dev/null || printf '%s\n' "$s" 2>/dev/null >&8 || true
+}
+# plan_lines DIR: its plan.sha256sums with the home directory for ~.
+plan_lines() {
+	local l
+	while IFS= read -r l; do printf '%s\n' "${l/"  $TILDE"/"  $HOME/"}"; done <"$1/plan.sha256sums"
+}
 # die replaces nfs7-window.sh's: a refusal also names the runs that owe a finish.
 die() {
 	printf 'REFUSED %s\n' "$*" >&2
@@ -122,7 +137,7 @@ debt_of() {
 	elif [ -f "$1/state" ]; then
 		{ tr '\0' '?' 2>/dev/null <"$1/state" || echo '?'; } 2>/dev/null | awk '
 			/^[0-9]+ finish passed$/ {s = "done"; next}
-			/^[0-9]+ finish closed by hand: [^ ]+: ./ {s = "closed"; next}
+			/^[0-9]+ finish closed by hand: ./ {s = "closed"; next}
 			!/^[0-9]+ [a-z-]+ (started|passed|failed)$/ {s = "unread"; next}
 			$2 == "window" || $2 == "finish" {s = "owes"}
 			END {print s ? s : NR ? "none" : "unread"}'
@@ -140,7 +155,7 @@ finish_command() {
 	else
 		printf 'cd %q && tools/lab/fence-window.sh finish --run %s --evidence %q' "$REPO" "$2" "$1"
 	fi
-	priv=$(sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-fence$/\1/p' "$1/plan.sha256sums" 2>/dev/null)
+	priv=$(plan_lines "$1" 2>/dev/null | sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-fence$/\1/p')
 	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
 	echo ' --apply'
 }
@@ -158,14 +173,14 @@ owing() {
 		say "OWES FINISH $run ($why): $(finish_command "$d" "$run")"
 	done
 }
-# closed_runs: who closed a run's debt by hand, when and why.
+# closed_runs: when and why a run's debt was closed by hand.
 closed_runs() {
 	local d t rest
 	known_runs | while IFS= read -r d; do
 		[ "$(debt_of "$d")" = closed ] || continue
 		grep -aE '^[0-9]+ finish closed by hand: ' "$d/state" | tail -n 1 | {
 			read -r t rest
-			say "CLOSED BY HAND $(run_of "$d") $(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ) ${rest#finish closed by hand: }"
+			say "CLOSED BY HAND $(run_of "$d") $(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ): ${rest#finish closed by hand: }"
 		}
 	done
 }
@@ -353,7 +368,8 @@ fence_plan() {
 	cp "$BIN" "$PRIV/hfs-fence"
 	echo "$FRUN" >"$E/run"
 	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
-	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}" "$PRIV/hfs-fence") >"$E/plan.sha256sums"
+	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}") >"$E/plan.sha256sums"
+	echo "$(sha_of "$PRIV/hfs-fence")  ${PRIV/#"$HOME/"/"$TILDE"}/hfs-fence" >>"$E/plan.sha256sums"
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 }
 # fence_plan_ok: names the changed files and, if a finish is owed, the command
@@ -361,7 +377,7 @@ fence_plan() {
 fence_plan_ok() {
 	local more='' bad f files=() commit
 	[ "$(cat "$E/run" 2>/dev/null)" = "$FRUN" ] || die "$E holds no plan of $FRUN"
-	if bad=$(cd "$REPO" && sha256sum --quiet -c "$E/plan.sha256sums" 2>&1); then return 0; fi
+	if bad=$(cd "$REPO" && plan_lines "$E" | sha256sum --quiet -c - 2>&1); then return 0; fi
 	printf '%s\n' "$bad" >&2
 	case $(debt_of "$E") in
 	owes | unread)
@@ -422,10 +438,11 @@ close_ok() {
 		die 'a call that starts or stops Rocky may still run on f3: the debt stays'
 	gone guests 0 >&2 || die 'a guest is not proven down: the debt stays'
 }
-# fence_close: ends the debt without a finish. It only writes who and why.
+# fence_close: ends the debt without a finish. It only writes why; who it was,
+# the commit of the evidence says.
 fence_close() {
 	local line
-	line="closed by hand: $(id -un)@$(uname -n): $REASON"
+	line="closed by hand: $REASON"
 	if [ "$APPLY" = 0 ]; then
 		say "+ $E/state: finish $line"
 		return 0
@@ -550,15 +567,25 @@ could_return() {
 
 # --- installation ---------------------------------------------------------------------
 
-config() { # config FILE [NAME]: a configuration with fresh UUIDs
-	python3 - "$1" "${2:-hfs-test0}" "$PRIV/key" "$REPO/docs/lab/f3-host-known_hosts" <<'EOF'
+# used FILE: the configuration that hfs-fence reads for the one that the
+# evidence shows as FILE. It needs absolute local paths, so it stays with the key.
+used() {
+	local d=${1%/*}
+	echo "$PRIV/${d##*/}-${1##*/}"
+}
+config() { # config FILE [NAME]: a configuration with fresh UUIDs; FILE is a copy without the local paths
+	python3 - "$1" "${2:-hfs-test0}" "$PRIV/key" "$REPO/docs/lab/f3-host-known_hosts" "$(used "$1")" <<'EOF'
 import json, sys, uuid
-path, name, key, hosts = sys.argv[1:]
+path, name, key, hosts, used = sys.argv[1:]
 u = lambda: str(uuid.uuid4())
+c = {"ssh": {"address": "10.20.0.133", "user": "paul", "identity_file": key, "known_hosts": hosts},
+     "cluster": u(), "clients_enclosed": True,
+     "guests": [{"name": name, "node": u(), "incarnation": u(), "launch": u()}]}
+with open(used, "x") as f:
+    json.dump(c, f, indent=1)
+c["ssh"].update(identity_file="key", known_hosts="docs/lab/f3-host-known_hosts")
 with open(path, "x") as f:
-    json.dump({"ssh": {"address": "10.20.0.133", "user": "paul", "identity_file": key, "known_hosts": hosts},
-               "cluster": u(), "clients_enclosed": True,
-               "guests": [{"name": name, "node": u(), "incarnation": u(), "launch": u()}]}, f, indent=1)
+    json.dump(c, f, indent=1)
 EOF
 }
 blob() { cut -d' ' -f2 "$PRIV/key.pub"; }
@@ -596,7 +623,7 @@ fence_install() {
 	# The key, the forced command, the helper and its digest work, and Rocky
 	# running is seen: all before anything disruptive.
 	config "$E/install/config.json" || return 1
-	refused "$E/install/preflight.out" 'rocky is "' hf preflight -config "$E/install/config.json" -out "$E/install/enrolment.json" || return 1
+	refused "$E/install/preflight.out" 'rocky is "' hf preflight -config "$(used "$E/install/config.json")" -out "$E/install/enrolment.json" || return 1
 	mark install passed
 }
 
@@ -752,16 +779,16 @@ resume_guest() {
 # --- the cases -------------------------------------------------------------------------------
 
 enrol() { # fresh UUIDs, preflight, dry run; the enrolled pid must be the running one
-	config "$D/config.json" && hf preflight -config "$D/config.json" -out "$D/enrolment.json" || return 1
+	config "$D/config.json" && hf preflight -config "$(used "$D/config.json")" -out "$D/enrolment.json" || return 1
 	[ "$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1]))["guests"]; print(len(g), g[0]["name"], g[0]["pid"], g[0]["start"])' "$D/enrolment.json")" = "1 hfs-test0 $GPID $GSTART" ] ||
 		{ say 'FAIL the enrolment is not the running guest'; return 1; }
-	hf exercise -config "$D/config.json" -enrolment "$D/enrolment.json" -target hfs-test0 -run "$FRUN-$C" >"$D/dry-run.out" 2>&1 &&
+	hf exercise -config "$(used "$D/config.json")" -enrolment "$D/enrolment.json" -target hfs-test0 -run "$FRUN-$C" >"$D/dry-run.out" 2>&1 &&
 		grep -q 'matches its enrolment' "$D/dry-run.out" || { say "FAIL dry run: $(tail -n 1 "$D/dry-run.out")"; return 1; }
 }
 # exercise_bg: the real exercise, in the background; FENCE_PID is hfs-fence.
 exercise_bg() {
 	journal "intent exercise $C"
-	"$PRIV/hfs-fence" exercise -config "$D/config.json" -enrolment "$D/enrolment.json" -target hfs-test0 -run "$FRUN-$C" \
+	"$PRIV/hfs-fence" exercise -config "$(used "$D/config.json")" -enrolment "$D/enrolment.json" -target hfs-test0 -run "$FRUN-$C" \
 		-apply -evidence "$D/exercise" >"$D/exercise.out" 2>&1 8>&- &
 	FENCE_PID=$!
 }
@@ -810,16 +837,16 @@ case_clean_stop() {
 	host timing >"$D/timing.txt" 2>&1 || { tail -n 1 "$D/timing.txt"; return 1; }
 	tail -n 1 "$D/timing.txt"
 	enrol || return 1
-	refused "$D/target-rocky.out" '"rocky" is not enrolled' hf exercise -config "$D/config.json" -enrolment "$D/enrolment.json" -target rocky -run "$FRUN-$C" || return 1
+	refused "$D/target-rocky.out" '"rocky" is not enrolled' hf exercise -config "$(used "$D/config.json")" -enrolment "$D/enrolment.json" -target rocky -run "$FRUN-$C" || return 1
 	config "$D/config-rocky.json" rocky || return 1
-	refused "$D/config-rocky.out" 'target refused: "rocky"' hf preflight -config "$D/config-rocky.json" -out "$D/never.json" || return 1
+	refused "$D/config-rocky.out" 'target refused: "rocky"' hf preflight -config "$(used "$D/config-rocky.json")" -out "$D/never.json" || return 1
 	exercise_bg
 	exercise_end STOPPED && gone guests 30
 }
 # The enrolment of clean-stop names the previous boot of the guest.
 case_changed_launch() {
 	local old=$E/clean-stop
-	refused "$D/refused.out" 'changed since enrolment' hf exercise -config "$old/config.json" -enrolment "$old/enrolment.json" -target hfs-test0 -run "$FRUN-$C" \
+	refused "$D/refused.out" 'changed since enrolment' hf exercise -config "$(used "$old/config.json")" -enrolment "$old/enrolment.json" -target hfs-test0 -run "$FRUN-$C" \
 		-apply -evidence "$D/exercise" || return 1
 	! grep -Eq '"step":"(arm|stop)"' "$D/exercise/journal.jsonl" || { say 'FAIL it armed or stopped'; return 1; }
 	[ "$(host guest)" = "$GPID $GSTART" ] || { say 'FAIL the guest does not run unchanged'; return 1; }
