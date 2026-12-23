@@ -177,10 +177,18 @@ look() {
 	[ -z "$clones" ] || refuse "outside $OLD these depend on it: $clones"
 	echo "OK $OLD: $(printf '%s\n' "$there" | wc -l) names, all below it, no clone elsewhere"
 }
+# undestroyed: why, and what is left. The reason comes last, where the driver shows it.
+undestroyed() {
+	printf '%s\n' "$err"
+	echo 'still there:'
+	named
+	case $err in *'dataset is busy'*) refuse "$OLD is busy: no running process may use or have mounted anything of that run ($OLDROOT). What is destroyed stays so; the next --clean goes on" ;; esac
+	refuse "$OLD could not be destroyed: $err. What is destroyed stays so; the next --clean goes on"
+}
 clean() {
 	look "$1"
 	if [ -n "$there" ]; then
-		zfs destroy -r "$OLD" || refuse "it could not be destroyed; still there: $(named)"
+		err=$(zfs destroy -r "$OLD" 2>&1) || undestroyed
 		left=$(named)
 		[ -z "$left" ] || refuse "still there: $left"
 		# ZFS frees the blocks later, in the background, and setup wants the room now.

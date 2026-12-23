@@ -46,23 +46,19 @@ cost per key and freeing under snapshots (5.3).
   The name of the VM is fixed in the script and is no argument.
 - Never beside Rocky. Rocky is stopped with `vm stop` only and never forced;
   every way out ends in `finish`, which starts it again.
-- In the guest everything lives in the run's own dataset `hfsdata0/pc-RUN`,
-  which must be new. `hfsdata0/data`, `journal` and `control` are not touched.
-  One thing is ever destroyed: the dataset of an older, finished run that
-  `window --clean` names ([Afterwards](#afterwards)). No pattern, no `-R`, no `-f`.
+- In the guest everything lives in the run's own dataset `hfsdata0/pc-RUN`, which must be new.
+  `hfsdata0/data`, `journal` and `control` are not touched. Only `window --clean` destroys: the
+  dataset of an older, finished run (section 5).
 - f2's received sink is never contacted; iormesh is only looked at.
-- Nothing is installed on f3: its script runs from standard input. No key is
-  made or copied. The one file it can change is `hfs-test0.conf`, one line of it, by
-  hand and never in a window (5.1).
-- The lock, `finish`, exit codes, Rocky's stop and start, and the question
-  which run owes a finish are those of [`fence-window.sh`](Fence-exercise-sheet.md),
-  sourced unchanged (the lock and the debts: `fence-owed.sh`). The lock file is
-  shared, so the two drivers exclude each other.
-- **Replication from f3 to f2 goes on during the run.** It sends what the test
-  writes, up to about 30 GiB, and both sides keep it for up to 14 days. **Look at
-  f2's free space by hand before the run**; no script here asks f2. The transfers
-  also disturb the times of `j0` and `bench`. Section 6 says what a transfer at
-  the end does.
+- Nothing is installed on f3: its script runs from standard input. No key is made or copied. The
+  one file it can change is `hfs-test0.conf`, one line of it, by hand and never in a window (5.1).
+- The lock, `finish`, exit codes, Rocky's stop and start, and the question which run owes a finish
+  are those of [`fence-window.sh`](Fence-exercise-sheet.md), sourced unchanged (the lock and the
+  debts: `fence-owed.sh`). The lock file is shared, so the two drivers exclude each other.
+- **Replication from f3 to f2 goes on during the run.** It sends what the test writes, up to about
+  30 GiB, and both sides keep it for up to 14 days. **Look at f2's free space by hand before the
+  run**; no script here asks f2. The transfers also disturb the times of `j0` and `bench`. Section
+  6 says what a transfer at the end does.
 
 Defaults chosen, for the reviewer:
 
@@ -74,7 +70,7 @@ Defaults chosen, for the reviewer:
 | One step in the guest | 15 min; 30 min in `full` | the guest ends it itself. A measurement that takes longer is left out, any other step is a STOP |
 | One trace of `flush` | 60 s | no append begins after 45 s |
 | Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
-| Free space on f3 | in `facts` twice what the cases write, and 5 GiB (below); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
+| Free space on f3 | in `facts` twice what the cases write, and 5 GiB ([numbers](Power-cut-room.md#the-room-on-f3)); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
 | Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; a FAIL of `full` would end the window before the measurements |
@@ -83,30 +79,9 @@ Defaults chosen, for the reviewer:
 | Undo | only with `--undo` | opt-in; needs gc5, which is on main. An older build cannot be told beforehand: the case is then INCONCLUSIVE and says why |
 | First FAIL | no further case, go to `finish` | nothing writes over the evidence |
 
-**The room on f3**, from the bytes free before each case in r4 (`room_wanted` in the driver):
-
-| Part | Counted as |
-|---|---|
-| a plain round | 0.25 GiB (measured 0.23) |
-| `j0`, `bench` and `full` | 5.5 GiB: 4.2 measured for the first two; `full` ends after the last reading, so its 5 volumes of about 200 MB are added |
-| a round with `--trim` | four plain ones: **assumed, not measured** |
-| what `--undo` adds to a round | one plain one: assumed, it fills one journal of 48 MiB |
-
-| Run | Wants |
-|---|---|
-| `--short --last 2` | 6 GiB |
-| 12 rounds with every case; 24 rounds | 22 GiB; 28 GiB |
-| `--trim --short`, 12 rounds; 15; 24 | 29 GiB; 35 GiB; 53 GiB |
-| `--undo --short`, 12 rounds | 17 GiB |
-
-The quota is 40 GiB and about 37 GiB were free before r4. So **24 rounds with `--trim` do not
-pass `facts`**, nor do 12 with every other case (40 GiB): take `--short` and at most 15 rounds,
-or two runs, until a trim round has been measured.
-
-**The guest's own system disk has UFS and is cut too.** The driver syncs after
-the setup and writes nothing there later, but the guest might not boot after a
-cut. That is a STOP; its disks stay as they are, and f3 has the snapshots of
-[the replication](../Lab-replication.md).
+**The guest's own system disk has UFS and is cut too.** The driver syncs after the setup and
+writes nothing there later, but the guest might not boot after a cut. That is a STOP; its disks
+stay as they are, and f3 has the snapshots of [the replication](../Lab-replication.md).
 
 **The limits at 250 kB/s of synced writes.** An old note gives about that for `virtio-blk`
 on this host, without the size of a write. So each limit was checked twice: 250 kB/s for
@@ -341,59 +316,38 @@ GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/hfs-powercut.freebsd ./
 RUN=power-cut-YYYYMMDD-r1
 W=tools/lab/power-cut-window.sh
 $W plan   --run "$RUN" --bin /tmp/hfs-powercut --guest-bin /tmp/hfs-powercut.freebsd
-OPTS="--short --last 12 --clean power-cut-YYYYMMDD-rN"  # what this run is; the same in all three
-$W facts  --run "$RUN" $OPTS          # read-only
+$W facts  --run "$RUN" $OPTS          # read-only; OPTS: the window's, such as --short --last 12
 $W window --run "$RUN" $OPTS          # RESULT DRY RUN, exit 3: nothing was done
 $W window --run "$RUN" $OPTS --apply  # Rocky stops, the cases run, Rocky starts
 $W judge  docs/lab/results/YYYYMMDD-power-cut-r1
 ```
 
-**One build for all runs.** The plain run, the `--trim` run and the `--undo` run use
-the same two files (each run keeps them in `~/hfs-RUN`). If the build has to change
-in between, the plain run is repeated with the new one.
+**One build for all runs.** The plain run, the `--trim` run and the `--undo` run use the same two
+files (each run keeps them in `~/hfs-RUN`). If the build has to change in between, the plain run
+is repeated with the new one.
 
-- **`facts` gets the options of the window**, for it asks f3 for the room of exactly these
-  cases (section 2). A window that wants more than `facts` asked for is refused.
-- **A `NOTE` of `facts` about the guest's pool:** `setup` wants 11 GiB there and refuses
-  only after Rocky's stop. The guest is off, so `facts` reads the newest evidence that has
-  the number (`guest-free.txt`), adds what the runs of `--clean` used, and says if that is
-  too little, or that no run has recorded it yet. Name more runs with `--clean` then.
-- `facts` must be free of `BAD`. It is BAD if the data disk has a type for which bhyve
-  announces no write cache (5.1). `guest-setup.txt` says what the guest's kernel makes of
-  it: `takes flushes` or `takes NO flushes`. **Read `facts/power-cut.txt`:** the options of
-  the guest's disk (`disk1_opts`) and the `sync` property of the image's
-  dataset decide what a flush is worth. `sync=disabled` or `nocache`-like
-  options must be named in the result.
-- `--only-cuts` leaves out all but the cut rounds and `left`, `--short` keeps
-  `flush` as well (the two together are refused), `--first N` and `--last N` choose the rounds. A new run needs a
-  new run number; `judge` takes several evidence folders and judges their rounds
-  together. The first round of a run has no `start` job.
-- `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is
-  a run of its own, after a PASS without them. Give `judge` the same options, and
-  all evidence folders: the longer rounds of `--trim` rebuild more often, so that
-  a point of `start` may be missing there (2 of 4 rehearsals).
-- Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL,
-  4 INCONCLUSIVE, 2 error.
+- **`facts` gets the options of the window**, `--clean` too: it asks f3 for the room of these
+  cases, and a window that wants more is refused. Its `NOTE` about the guest's pool means that
+  `setup` would not find its 11 GiB: name more runs with `--clean`.
+- `facts` must be free of `BAD`. It is BAD if the data disk has a type for which bhyve announces
+  no write cache (5.1). `guest-setup.txt` says what the guest's kernel makes of it: `takes
+  flushes` or `takes NO flushes`. **Read `facts/power-cut.txt`:** the options of the guest's disk
+  (`disk1_opts`) and the `sync` property of the image's dataset decide what a flush is worth.
+  `sync=disabled` or `nocache`-like options must be named in the result.
+- `--only-cuts` leaves out all but the cut rounds and `left`, `--short` keeps `flush` as well (the
+  two together are refused), `--first N` and `--last N` choose the rounds. A new run needs a new
+  run number; `judge` takes several evidence folders and judges their rounds together. The first
+  round of a run has no `start` job.
+- `--trim` adds the trim, pace and pointer jobs, `--undo` the undo job. Each is a run of its own,
+  after a PASS without them. Give `judge` the same options, and all evidence folders: the longer
+  rounds of `--trim` rebuild more often, so that a point of `start` may be missing there (2 of 4
+  rehearsals).
+- Exit codes: 0 passed, 1 STOP, 2 refused, 3 dry run. `judge`: 0 PASS, 1 FAIL, 4 INCONCLUSIVE, 2
+  error.
 
-<a id="afterwards"></a>**Afterwards.** The guest keeps `hfsdata0/pc-RUN` with all volumes and their
-snapshots. After the review a later window removes it: `--clean RUN`, once for each run.
-`plan`, `facts` and the dry run take it too and change nothing.
-
-- **Refused before Rocky stops:** a name that is not exactly `power-cut-YYYYMMDD-rN`, this
-  run, one that is not older, one named twice, and one whose evidence folder is not beside
-  this run's or whose state does not say `finish passed` (closed by hand is not enough).
-  Whether the review is done no script can know: name only runs that were reviewed.
-- **Once the guest runs, before `setup`:** `zfs list -r -t all` of every named dataset goes
-  into `clean/RUN.before`. Each must hold nothing but names below its own, and no clone
-  elsewhere may depend on it. Then `zfs destroy -r` of each, and the list of what is left
-  in `clean/RUN.after`. It waits up to 10 minutes until ZFS has really freed the blocks.
-- **Any doubt is a STOP** before the first dataset is destroyed; a destroy that fails is one
-  too. No case runs then, and `finish` starts Rocky.
-- The mount point `/pc-RUN` on the guest's own disk goes as well if it is an empty folder.
-  If not, it stays, with a `NOTE`.
-- What is gone already is named and is no error, so an interrupted cleaning can be repeated.
-- After the cleaning and at the end of each run the free bytes of the pool, and what each
-  run's dataset uses, go into `guest-free.txt`.
+**Afterwards.** The guest keeps `hfsdata0/pc-RUN` with its volumes and snapshots. After
+the review a later window removes it with `--clean RUN`: [what that checks, refuses and
+writes down](Power-cut-room.md#cleaning).
 
 ### 5.1 The guest's data disk: `virtio-blk`
 
@@ -486,7 +440,9 @@ changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
   logged), `cut.json` (which process, when, both boots), `verify.json`, and in
   the last round `left.json`;
 - `flush/`: both traces, reduced to the syncs, and `flush.json`;
-- `full/attempt-K.json`; `j0/64.json`, `j0/1024.json`; `bench/bench.txt`.
+- `full/attempt-K.json`; `j0/64.json`, `j0/1024.json`; `bench/bench.txt`;
+- `facts/room-wanted` (GiB asked of f3), `guest-free.txt` (free and used bytes of the guest's
+  pool), `clean/OLDRUN.before` and `.after` (the lists of `--clean`).
 
 All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 

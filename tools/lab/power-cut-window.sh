@@ -37,7 +37,7 @@ GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
 # What a run writes on f3, in quarters of a GiB (room_wanted).
-ROUND=1 TRIMMED=3 UNDONE=1 MEASURED=22
+ROUND=1 TRIMMED=1 UNDONE=1 MEASURED=22
 CLEAN=()   # the older runs whose datasets are removed before setup
 LEFTOUT='' # what a slow disk left no time for
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
@@ -185,10 +185,12 @@ pc_host() { f3_tool power-cut-host.sh "$@"; }
 #   ROUND     a plain round: 5.9 GB for 24, so 0.23 GiB each
 #   MEASURED  j0 and bench: 4.2 GiB; and full, which ends after the last reading:
 #             5 volumes of about 200 MB
+# Measured on FreeBSD 15.1 in a VM of its own (2026-12-23):
+#   TRIMMED   what --trim adds: two rounds with the trim, pace and pointer jobs grew the
+#             disk image by 460 and 440 MB, so 0.43 GiB each, and two quarters in all
 # Not measured, so assumed:
-#   TRIMMED   what --trim adds: a trim round counts as four plain ones
-#   UNDONE    what --undo adds: one volume that fills a journal of 48 MiB, as in full,
-#             where that writes about 200 MB, so one more plain round
+#   UNDONE    what --undo adds: one volume that fills a journal dataset of 96 MiB, as in
+#             full, where that is about 200 MB, so one more plain round
 # flush writes next to nothing. The 15 GiB before j0 are below 2 * MEASURED + 5.
 room_wanted() {
 	local each=$ROUND quarters

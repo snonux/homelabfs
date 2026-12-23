@@ -123,7 +123,8 @@ create)
 	mkdir -p "$m"; echo "$last $m" >> "$T/zfs" ;;
 destroy)
 	[ ! -e "$T/slow-destroy" ] || { touch "$T/destroying"; sleep 3; }
-	[ ! -e "$T/no-destroy" ] || { echo 'cannot destroy: dataset is busy' >&2; exit 1; }
+	# Part of it goes, the snapshots, before it fails.
+	[ ! -s "$T/no-destroy" ] || { : > "$T/snaps"; cat "$T/no-destroy" >&2; exit 1; }
 	m=$(awk -v s="$last" '$1 == s {print $2}' "$T/zfs")
 	cat "$T/zfs" "$T/snaps" | below "$last" > "$T/gone"
 	for f in zfs snaps; do grep -vwFf "$T/gone" "$T/$f" > "$T/kept"; cp "$T/kept" "$T/$f"; done
@@ -354,7 +355,7 @@ class Scripts(Lab):
         """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
         for script in (WINDOW, HOST, GUEST):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
-            the_one = '\t\tzfs destroy -r "$OLD" || refuse'
+            the_one = '\t\terr=$(zfs destroy -r "$OLD" 2>&1) || undestroyed\n'
             self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
             code = code.replace(the_one, '')
             self.assertNotRegex(code, r'(zfs|vm) destroy|bhyvectl|zpool (create|destroy|export|labelclear)|rm -r[f ](?!"\$dir")')
@@ -526,14 +527,28 @@ class Clean(Lab):
         self.assertEqual(self.destroys(), [])
 
     def test_a_destroy_that_fails_is_a_stop(self):
-        write(self.t / 'no-destroy', '')
+        write(self.t / 'no-destroy', 'cannot destroy: I/O error\n')
         self.old_run()
         self.to_window()
         out = self.ok(self.window('--clean', OLD, '--apply'), 1)
-        self.assertIn('it could not be destroyed; still there: hfsdata0/pc-' + OLD, out)
+        self.assertIn('hfsdata0/pc-%s could not be destroyed: cannot destroy: I/O error' % OLD, out)
+        self.assertNotIn('is busy', out)
+        self.assertRegex((self.t / 'e/clean' / (OLD + '.after')).read_text(), r'still there:\nhfsdata0/pc-%s\n' % OLD)
         self.assertIn('is not cleaned', out)
         self.assertNotIn('zfs create', self.read('zfs-calls'))
         self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_busy_dataset_is_named_and_the_next_call_goes_on(self):
+        self.old_run()
+        self.vm('start', 'hfs-test0')
+        write(self.t / 'no-destroy', "cannot unmount '/pc-x': pool or dataset is busy\n")
+        out = self.ok(self.guest('clean', RUN, OLD), 2)
+        self.assertRegex(out.splitlines()[-1], 'REFUSED hfsdata0/pc-%s is busy: no running process may use or have mounted' % OLD)
+        # The snapshots are gone, the datasets are not.
+        self.assertEqual((self.read('snaps'), len(self.datasets())), ('', 2))
+        (self.t / 'no-destroy').unlink()
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, self.ok(self.guest('clean', RUN, OLD)))
+        self.assertEqual(self.datasets(), [])
 
     def in_the_cleaning(self, sig):
         self.old_run()
@@ -596,7 +611,8 @@ class Clean(Lab):
     def test_the_room_on_f3_comes_from_the_cases(self):
         for args, gib in (((), 22), (('--last', '24'), 28), (('--short', '--last', '24'), 17), (('--only-cuts', '--last', '2'), 6),
                           (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
-                          (('--trim', '--short', '--last', '15'), 35), (('--trim', '--short', '--last', '24'), 53), (('--trim', '--undo', '--short'), 35)):
+                          (('--trim', '--short'), 17), (('--trim', '--short', '--last', '24'), 29), (('--trim', '--undo', '--short'), 23),
+                          (('--trim', '--last', '24'), 40)):
             self.assertEqual(self.wanted(*args), gib, args)
         # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
         log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
@@ -607,9 +623,9 @@ class Clean(Lab):
 
     def test_facts_ask_f3_for_that_room(self):
         self.ok(self.plan())
-        write(self.t / 'f3-free', str(30 << 30))
+        write(self.t / 'f3-free', str(28 << 30))
         self.ok(self.drive('facts', '--last', '24'))
-        self.assertIn('want 53 GiB', self.ok(self.drive('facts', '--trim', '--short', '--last', '24'), 1))
+        self.assertIn('want 29 GiB', self.ok(self.drive('facts', '--trim', '--short', '--last', '24'), 1))
 
     def test_a_window_with_more_cases_than_facts_saw_is_refused(self):
         self.to_window()
