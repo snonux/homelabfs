@@ -14,6 +14,8 @@ type view struct {
 	auth             *installed
 	session          binding
 	formation        bool // FormationVote admitted (AdmitFormationVotes)
+	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
+	incoming         bool
 	sender, receiver record.Launch
 	// senderRoles and receiverRoles are the declared roles (zero before READY).
 	senderRoles, receiverRoles Role
@@ -81,7 +83,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, placement: a.placement, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -128,6 +130,16 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Sequencer, Reader)
 	case record.FormationVote:
 		return v.formationVote(p)
+	case record.PlacementSummary:
+		if !v.placement && !v.incoming {
+			return fmt.Errorf("placement summaries not admitted on this lifetime")
+		}
+		return v.need(Origin, Sequencer)
+	case record.PlacementAck:
+		if !v.placement {
+			return fmt.Errorf("placement acknowledgements not admitted on this lifetime")
+		}
+		return v.need(Sequencer, Origin)
 	}
 	return fmt.Errorf("unknown control body")
 }

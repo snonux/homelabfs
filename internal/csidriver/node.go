@@ -56,9 +56,13 @@ type NodeConfig struct {
 	// closed to group and other writers, survive the driver and be no other
 	// directory's use, that of nodemount included.
 	StateDir string
+	// KubeletDir is kubelet's root directory, without a symbolic link in its path.
+	// Staging paths must be below its plugins/kubernetes.io/csi and targets have the
+	// form pods/<UID>/volumes/kubernetes.io~csi/<name>/mount.
+	KubeletDir string
 	// GuestFilter reports whether the guest's filter rules that keep pods away
 	// from the host-only network are present. There is no default: without them
-	// nothing is staged.
+	// nothing is staged or published.
 	GuestFilter func(context.Context) error
 	Log         *slog.Logger // default slog.Default()
 }
@@ -116,6 +120,9 @@ func NewNode(c NodeConfig) (*Node, error) {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
+	if err := c.checkKubeletDir(); err != nil {
+		return nil, err
+	}
 	intents, err := loadIntents(c.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("csidriver: state directory: %w", err)
@@ -154,7 +161,7 @@ func (*Node) NodeGetCapabilities(context.Context, *csi.NodeGetCapabilitiesReques
 // NodeStageVolume makes the view's one NFS mount of this guest.
 func (n *Node) NodeStageVolume(ctx context.Context, q *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
 	mode, err := checkCapability(q.GetVolumeCapability())
-	v, err := parseRequest(q.GetVolumeId(), checkPath(q.GetStagingTargetPath(), "staging-path"), err, checkContext(q.GetVolumeContext()))
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkStaging(q.GetStagingTargetPath()), err, checkContext(q.GetVolumeContext()))
 	if err != nil {
 		return nil, err
 	}
@@ -172,10 +179,19 @@ func (n *Node) stageOnce(ctx context.Context, v view, path string, mode csirecor
 		return err
 	}
 	defer done()
+	if err := n.filtered(ctx); err != nil {
+		return err
+	}
+	return n.stage(ctx, v, path, mode)
+}
+
+// filtered is asked before every new mount. Unpublish and unstage do not ask it:
+// they only end what the records name, and that must stay possible.
+func (n *Node) filtered(ctx context.Context) error {
 	if err := n.c.GuestFilter(ctx); err != nil {
 		return fail(codes.FailedPrecondition, "guest-filter-missing", "%v", err)
 	}
-	return n.stage(ctx, v, path, mode)
+	return nil
 }
 
 // mayBeStaged reports whether the host may hold a stage of v for this node, or
@@ -286,7 +302,7 @@ func (n *Node) status(ctx context.Context, v view) (csihostapi.StatusResult, err
 
 // NodeUnstageVolume unmounts the view and then ends its stage at the host.
 func (n *Node) NodeUnstageVolume(ctx context.Context, q *csi.NodeUnstageVolumeRequest) (*csi.NodeUnstageVolumeResponse, error) {
-	v, err := parseRequest(q.GetVolumeId(), checkPath(q.GetStagingTargetPath(), "staging-path"))
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkStaging(q.GetStagingTargetPath()))
 	if err != nil {
 		return nil, err
 	}
@@ -308,14 +324,17 @@ func (n *Node) NodeUnstageVolume(ctx context.Context, q *csi.NodeUnstageVolumeRe
 // NodePublishVolume bind-mounts the staged view at a pod's target.
 func (n *Node) NodePublishVolume(ctx context.Context, q *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
 	mode, err := checkCapability(q.GetVolumeCapability())
-	v, err := parseRequest(q.GetVolumeId(), checkPath(q.GetTargetPath(), "target-path"), err, checkContext(q.GetVolumeContext()))
+	pod := q.GetVolumeContext()[podUIDKey]
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath(), pod), err, checkContext(q.GetVolumeContext()))
 	if err != nil {
 		return nil, err
 	}
 	if q.GetStagingTargetPath() == "" {
 		return nil, fail(codes.FailedPrecondition, "not-staged", "no staging path")
 	}
-	pod := q.GetVolumeContext()[podUIDKey]
+	if err := n.c.checkStaging(q.GetStagingTargetPath()); err != nil {
+		return nil, err
+	}
 	if pod == "" {
 		return nil, fail(codes.InvalidArgument, "pod-info-missing", "the CSIDriver object must set podInfoOnMount")
 	}
@@ -332,6 +351,9 @@ func (n *Node) publishOnce(ctx context.Context, v view, p csirecord.PublishReque
 		return err
 	}
 	defer done()
+	if err := n.filtered(ctx); err != nil {
+		return err
+	}
 	return n.publish(ctx, v, p, staging, readonly)
 }
 
@@ -394,9 +416,9 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 	return err
 }
 
-// NodeUnpublishVolume unmounts and removes a pod's target.
+// NodeUnpublishVolume unmounts a pod's target and removes it if a record knows it.
 func (n *Node) NodeUnpublishVolume(ctx context.Context, q *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
-	v, err := parseRequest(q.GetVolumeId(), checkPath(q.GetTargetPath(), "target-path"))
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath(), "")) // the call has no pod UID
 	if err != nil {
 		return nil, err
 	}
@@ -412,6 +434,7 @@ func (n *Node) NodeUnpublishVolume(ctx context.Context, q *csi.NodeUnpublishVolu
 }
 
 func (n *Node) unpublish(ctx context.Context, v view, target string) error {
+	r, known := n.c.Mounts.Lookup(target)
 	if err := n.unmount(ctx, v, target, true); err != nil {
 		return err
 	}
@@ -431,11 +454,7 @@ func (n *Node) unpublish(ctx context.Context, v view, target string) error {
 	n.mu.Lock()
 	delete(n.asked, target)
 	n.mu.Unlock()
-	// Rmdir removes only an empty directory with nothing mounted on it.
-	if err := unix.Rmdir(target); err != nil && !errors.Is(err, unix.ENOENT) {
-		return fail(codes.Internal, "target-not-removed", "%s: %v", target, err)
-	}
-	return nil
+	return n.removeTarget(v, target, r, known)
 }
 
 // unmount ends what this node's records say about path. Without a record it

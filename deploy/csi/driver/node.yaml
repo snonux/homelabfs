@@ -40,6 +40,8 @@ spec:
             - --node=$(NODE_NAME)
             - --nodes=/config/nodes.json
             - --install-dir=/guest-libexec
+            # A path on the guest. The unit writes there, not this pod, which mounts nothing for it.
+            - --metrics-dir=/var/lib/node_exporter/textfile_collector
           env:
             - name: NODE_NAME
               valueFrom:

@@ -192,18 +192,31 @@ type releaseFrame struct {
 }
 
 // release reuses the newest durable SourceRelease for (stream, n,
-// checkpoint) whose instance fields match, or appends a new one to Own.
+// checkpoint) whose instance fields match, or appends a new one to Own. It
+// appends none while the newest release of the stream is undischarged: a
+// replica that misses that frame would miss a later one too, and a stream
+// near its bound has room for few (segment.ReserveRelease).
 func (t *trim) release(ctx context.Context, n uint64, sg StreamGrant, res *TrimResult) (releaseFrame, error) {
 	want, haveLast, err := t.expected(ctx, n)
 	if err != nil {
 		return releaseFrame{}, err
 	}
-	found, ok, err := t.findRelease(ctx, n, want)
+	found, newest, ok, err := t.findRelease(ctx, n, want)
 	if err != nil || ok {
 		return found, err
 	}
 	if !haveLast {
 		return releaseFrame{}, fmt.Errorf("%w: frame %d is gone and no release under this checkpoint names it", ErrGrant, n)
+	}
+	if newest != (record.NormalRef{}) {
+		res.Undischarged, err = t.cfg.Discharge.Undischarged(ctx, newest)
+		if err != nil {
+			return releaseFrame{}, err
+		}
+		if len(res.Undischarged) > 0 {
+			res.Release, res.Reused = newest, true
+			return releaseFrame{}, ErrNotDischarged
+		}
 	}
 	return t.appendRelease(ctx, n, sg, want, res)
 }
@@ -249,28 +262,31 @@ func (t *trim) expected(ctx context.Context, n uint64) (releaseFrame, bool, erro
 	return want, false, nil
 }
 
-// findRelease scans Own's retained suffix for the newest matching release.
-func (t *trim) findRelease(ctx context.Context, n uint64, want releaseFrame) (releaseFrame, bool, error) {
+// findRelease scans Own's retained suffix for the newest matching release and
+// the newest release of the target stream whatever it names.
+func (t *trim) findRelease(ctx context.Context, n uint64, want releaseFrame) (found releaseFrame, newest record.NormalRef, ok bool, err error) {
 	cur, err := t.cfg.Own.Cursor(ctx, nil)
 	if err != nil {
-		return releaseFrame{}, false, err
+		return releaseFrame{}, newest, false, err
 	}
-	var found releaseFrame
-	ok := false
 	for {
 		b, ref, err := cur.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return found, ok, nil
+			return found, newest, ok, nil
 		}
 		if err != nil {
-			return releaseFrame{}, false, err
+			return releaseFrame{}, newest, false, err
 		}
 		r, err := record.DecodeNormal(b)
 		if err != nil {
 			continue
 		}
 		p, isRel := r.Payload.(record.SourceRelease)
-		if isRel && p.Stream == t.cfg.TargetStream && p.Through == n && p.Checkpoint == t.grant.Checkpoint &&
+		if !isRel || p.Stream != t.cfg.TargetStream {
+			continue
+		}
+		newest = ref
+		if p.Through == n && p.Checkpoint == t.grant.Checkpoint &&
 			p.Index == want.index && p.Seal == want.seal && p.Last.SHA256 == want.last.SHA256 {
 			found, ok = releaseFrame{ref: ref, last: p.Last, index: p.Index, seal: p.Seal, reused: true}, true
 		}
@@ -289,7 +305,7 @@ func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want
 	if err := ctx.Err(); err != nil {
 		return releaseFrame{}, err
 	}
-	temp := "tmp-" + t.grant.Lease.String() + "-release"
+	temp := spoolPrefix + t.grant.Lease.String() + releaseSuffix
 	ref, err := t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, temp)
 	if err != nil {
 		t.dropSpooled(ctx, temp, err)
@@ -321,7 +337,7 @@ func (t *trim) publishAnchor(ctx context.Context, a segment.OriginAnchor, res *T
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	temp := "tmp-" + t.grant.Lease.String() + "-anchor"
+	temp := spoolPrefix + t.grant.Lease.String() + anchorSuffix
 	err = segment.PublishOriginFile(context.WithoutCancel(ctx), t.cfg.Backend, t.cfg.TargetStream, segment.OriginAnchorName(a.Index), b, temp, nil)
 	t.dropSpooled(ctx, temp, err)
 	res.Changed = !errors.Is(err, segment.ErrNotPublished)
@@ -341,9 +357,15 @@ func (t *trim) writeIntent(ctx context.Context, in ReclaimIntent) error {
 	if err != nil {
 		return err
 	}
-	err = writeExclusive(ctx, t.cfg.Intents, t.cfg.IntentDir, "reclaim-"+in.Lease.String(), b)
+	name := intentPrefix + in.Lease.String()
+	err = writeExclusive(ctx, t.cfg.Intents, t.cfg.IntentDir, name, b)
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%w: lease %s is not fresh: %v", ErrGrant, in.Lease, err)
+	}
+	if err != nil {
+		// The trim stops here, before its anchor and first unlink, so this
+		// intent is evidence of nothing. Best effort, as dropSpooled.
+		_ = t.cfg.Intents.Unlink(context.WithoutCancel(ctx), t.cfg.IntentDir+"/"+name)
 	}
 	return err
 }

@@ -17,8 +17,9 @@ import (
 type testFaults struct{ journalBeforeSync atomic.Bool }
 
 type adminService struct {
-	server *admin.Server
-	audit  *admin.AuditLog
+	server  *admin.Server
+	audit   *admin.AuditLog
+	metrics *metricsSampler // the metrics key, or nil
 }
 
 func (f *testFaults) toggle(ctx context.Context, fault string, enabled bool) error {
@@ -59,19 +60,26 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 		}
 	}()
 	generation := l.service.FrontendInfo().Generation.String()
-	s, err := admin.Listen(ctx, admin.Config{SocketPath: socketPath(c), NodeID: c.NodeID, VolumeID: c.VolumeID, Generation: generation, EnableTestHooks: c.EnableTestHooks, ToggleFault: l.faults.toggle, Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
+	config := admin.Config{SocketPath: socketPath(c), NodeID: c.NodeID, VolumeID: c.VolumeID, Generation: generation, EnableTestHooks: c.EnableTestHooks, ToggleFault: l.faults.toggle, Audit: a.Record, Status: func(ctx context.Context) (admin.Status, error) {
 		if err := ctx.Err(); err != nil {
 			return admin.Status{}, err
 		}
 		volume := volumeStatus(c.VolumeID, generation, l.service.Status())
 		return admin.Status{NodeID: c.NodeID, TestHooksEnabled: c.EnableTestHooks, EnabledFaults: l.faults.enabled(), Volumes: []admin.VolumeStatus{volume}}, nil
-	}, NFS: nfs})
+	}, NFS: nfs}
+	m := serveMetrics(c, &config, nil, l)
+	s, err := admin.Listen(ctx, config)
 	if err != nil {
+		m.close()
 		return nil, err
 	}
-	return &adminService{server: s, audit: a}, nil
+	return &adminService{server: s, audit: a, metrics: m}, nil
 }
-func (a *adminService) close() error { return errors.Join(a.server.Close(), a.audit.Close()) }
+func (a *adminService) close() error {
+	err := a.server.Close()
+	a.metrics.close()
+	return errors.Join(err, a.audit.Close())
+}
 func adminPosition(p fsapi.Position) *admin.Position {
 	if !p.Valid() {
 		return nil

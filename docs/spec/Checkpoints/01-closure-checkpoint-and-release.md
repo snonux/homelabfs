@@ -307,7 +307,8 @@ least f-1.
   suffix whose stream, `Through`, checkpoint, `Index`, `Seal` and last-frame hash
   all equal the instance ending at N (or, once that instance is partly gone,
   the anchor starting at N+1). Any other release frame is ignored, never
-  reused. When the anchor exists, the frame at N is gone and no matching
+  reused, and while the newest one is undischarged no other is appended (task
+  ib5). When the anchor exists, the frame at N is gone and no matching
   release exists under the grant's checkpoint, the trim is refused (a new
   release would need the frame's full ref).
 - *Discharge.* Trim takes a `Discharger`; `retention.Undischarged` reads a
@@ -323,8 +324,9 @@ least f-1.
   when none is written), per instance u64 index, first and last, and a trailing
   SHA-256 of all preceding bytes. It is created exclusively and synced with its
   directory; an existing name means the lease is not fresh and refuses the trim.
-  Trim never reads an intent back and never unlinks one (retiring old intents
-  belongs to daemon GC, W3).
+  Trim never reads an intent back, and unlinks one only when it could not write
+  it whole; retiring old ones is daemon GC
+  ([W3 cleanup](../Checkpoints-W3-cleanup.md)).
 - *Remnant and stale view.* Before planning, Trim checks the Target's verified
   view against its directory: every reported instance must be whole and the
   anchor files must match, else `ErrStale` (reopen after every trim or crash).

@@ -35,23 +35,35 @@ func shown(o string) []string {
 var unwanted = []string{"soft", "softerr", "softreval", "noac", "nocto", "lookupcache", "acregmin", "acregmax",
 	"acdirmin", "acdirmax", "noresvport", "fsc", "nosharecache"}
 
-func (m *Manager) options(r Record) []string {
-	mode := "rw"
+// noPrivilege are the options of every mount, the binds included: the volume is
+// mounted in the guest's root namespace, where a pod's setuid file or device node
+// must mean nothing. The kernel keeps them for each mount, as it does ro.
+var noPrivilege = []string{"nosuid", "nodev"}
+
+func mode(r Record) string {
 	if r.ReadOnly {
-		mode = "ro"
+		return "ro"
 	}
-	return append([]string{mode, fmt.Sprintf("port=%d", r.Port), fmt.Sprintf("mountport=%d", r.Port)}, m.opts...)
+	return "rw"
+}
+
+// options are those that the superblock has.
+func (m *Manager) options(r Record) []string {
+	return append([]string{fmt.Sprintf("port=%d", r.Port), fmt.Sprintf("mountport=%d", r.Port)}, m.opts...)
 }
 
 func (m *Manager) mountArgv(r Record) []string {
-	switch {
-	case !r.bind():
-		return []string{m.c.Mount, "-t", "nfs", "-o", strings.Join(m.options(r), ","), r.Source, r.Target}
-	case r.ReadOnly:
-		return []string{m.c.Mount, "-o", "bind,ro", r.Staged, r.Target}
-	default:
-		return []string{m.c.Mount, "-o", "bind", r.Staged, r.Target}
+	if !r.bind() {
+		all := slices.Concat([]string{mode(r)}, noPrivilege, m.options(r))
+		return []string{m.c.Mount, "-t", "nfs", "-o", strings.Join(all, ","), r.Source, r.Target}
 	}
+	// A bind copies the staged mount's options; with any option of its own, mount
+	// sets them all again. So each is named.
+	bind := []string{"bind"}
+	if r.ReadOnly {
+		bind = append(bind, "ro")
+	}
+	return []string{m.c.Mount, "-o", strings.Join(append(bind, noPrivilege...), ","), r.Staged, r.Target}
 }
 
 // StageRequest asks for the NFS mount of one view.
@@ -449,17 +461,17 @@ func (m *Manager) verify(ctx context.Context, e *entry, r Record) error {
 }
 
 func (m *Manager) checkOptions(r Record, here mountEntry) error {
-	want := m.options(r)
-	mode, rest := want[0], want[1:]
-	if !slices.Contains(here.Options, mode) {
-		return differs("mounted without %s: %v", mode, here.Options)
+	for _, o := range append([]string{mode(r)}, noPrivilege...) {
+		if !slices.Contains(here.Options, o) {
+			return differs("mounted without %s: %v", o, here.Options)
+		}
 	}
 	// A read-only bind of a writable stage has a writable superblock.
-	if !r.bind() && !slices.Contains(here.SBOptions, mode) {
-		return differs("superblock without %s: %v", mode, here.SBOptions)
+	if !r.bind() && !slices.Contains(here.SBOptions, mode(r)) {
+		return differs("superblock without %s: %v", mode(r), here.SBOptions)
 	}
 	var expected []string
-	for _, o := range rest {
+	for _, o := range m.options(r) {
 		expected = append(expected, shown(o)...)
 	}
 	for _, o := range expected {

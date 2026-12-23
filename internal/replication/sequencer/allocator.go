@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 // ErrStreamGated reports that A's shared stream had an uncertain sync. No
@@ -15,10 +16,17 @@ import (
 var ErrStreamGated = errors.New(errPrefix + ": shared stream gated")
 
 // Source is A's durable origin stream. Append returns only after the frame
-// and its whole contiguous prefix are synced; any error is uncertain.
+// and its whole contiguous prefix are synced. segment.ErrNoRoom refuses the
+// frame before anything is written; any other error is uncertain.
 // *segment.OriginSource satisfies it.
 type Source interface {
 	Append(ctx context.Context, frame []byte) (record.NormalRef, error)
+}
+
+// Admitter is a Source or Ledger that can say beforehand that it has no room
+// for a frame, with segment.ErrNoRoom.
+type Admitter interface {
+	Admits(frame []byte) error
 }
 
 // StreamAllocator is the sequencer's shared stream allocator (R10 first cut).
@@ -42,7 +50,8 @@ type Source interface {
 // decision (b) rejects for adding an A fsync to every remote write; the owner
 // may override (b), so the choice is not settled, and R11 must either move
 // the sync to the FIFO append queue of (b) or record the override. A refused
-// frame writes nothing; a failed sync gates the allocator.
+// frame writes nothing and gates nothing, also when the source has no room for
+// it; a failed sync gates the allocator.
 //
 // Nothing constructs it by default: it is off until a caller configures it.
 type StreamAllocator struct {
@@ -63,6 +72,16 @@ func NewStreamAllocator(stream record.OriginStream, next uint64, source Source) 
 
 // Stream returns the one stream this allocator places frames in.
 func (s *StreamAllocator) Stream() record.OriginStream { return s.stream }
+
+// Admits returns segment.ErrNoRoom when the source would refuse frame before
+// writing it. It takes no lock, so an encoder that Place runs may call it. A
+// source that cannot tell admits every frame.
+func (s *StreamAllocator) Admits(frame []byte) error {
+	if a, ok := s.source.(Admitter); ok {
+		return a.Admits(frame)
+	}
+	return nil
+}
 
 // Next returns the next free position.
 func (s *StreamAllocator) Next() uint64 {
@@ -127,6 +146,10 @@ func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, fra
 	got, err := s.source.Append(ctx, frame)
 	if err == nil && got != ref {
 		err = fmt.Errorf("source returned %+v, want %+v", got, ref)
+	}
+	if errors.Is(err, segment.ErrNoRoom) {
+		// Nothing was written: the position stays free, the stream open.
+		return record.NormalRef{}, fmt.Errorf("%s: position %d: %w", errPrefix, s.next, err)
 	}
 	if err != nil {
 		s.gated = fmt.Errorf("%w: uncertain sync at position %d: %v", ErrStreamGated, s.next, err)

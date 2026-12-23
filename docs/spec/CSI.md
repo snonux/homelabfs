@@ -14,9 +14,9 @@ from the 9p draft of 2026-12-13 (`SN26`). **Not in use.** The
 host side runs in the daemon since task `sa5`, off by default
 ([`nfs_csi`](Configuration.md#nfs-csi)): the [records and claims](#record-bytes-and-claim-steps)
 (`qa5`), the [host API](#host-api-security) (`ra5`) and the backend between them and the
-export (`internal/csihost`). Nothing starts the guest side: the
-[driver's CSI services](CSI-driver.md) (`internal/csidriver`, `va5`) and the node's
-mount library (`internal/nodemount`, `ua5`). The choices in
+export (`internal/csihost`). Nothing starts the guest side, the command
+[`homelabfs-csi`](CSI-deployment.md#state-of-the-command) (`sb5`): the [driver's services](CSI-driver.md)
+(`va5`) and the node's mount library (`internal/nodemount`, `ua5`). The choices in
 [Decisions](#decisions) are the defaults in force under Paul's standing rule;
 he may override each. Nothing here grants an installation, a listener, a
 credential, a VM window, a fence enrollment or a lab run. Scope is disposable
@@ -278,11 +278,11 @@ be published then; P2, the P1 reader and the P4 alias cannot.
 
 `vers=3,proto=tcp,port=P,mountport=P,mountproto=tcp,nolock,hard,timeo=600,retrans=2`,
 source `<host-only address of f<n>>:/`, plus NFS6's cache options
-`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)). These are cluster configuration, not PV or StorageClass
-`mountOptions`: a PV that names mount options is refused, so no PV can ask for
-`soft`, `noresvport` or another server. `P` and the address come from the host
-API. The guest uses the stock kernel and stock `nfs-utils`; rpcbind and
-rpc.statd are not needed.
+`actimeo=1,lookupcache=positive` ([result](../NFS6-result.md)), plus `nosuid,nodev`, which every bind mount
+names too: a pod's setuid file or device node must mean nothing in the guest. These are cluster configuration, not
+PV or StorageClass `mountOptions`: a PV that names mount options is refused, so no PV can ask
+for `soft`, `noresvport` or another server. `P` and the address come from the host API. The
+guest uses the stock kernel and stock `nfs-utils`; rpcbind and rpc.statd are not needed.
 
 The mount is made in the guest's root mount namespace, so it does not depend
 on the driver pod's lifetime. A driver restart changes no mount. The process
@@ -331,10 +331,9 @@ guarantee.
 Pods must not reach any export or the host API. For both, the host admits one
 client address and only reserved source ports (below 1024), which an
 unprivileged process on the guest cannot bind; the guest's filter rules (NFS7) drop pod
-traffic to the host-only network. The node service checks before staging that
+traffic to the host-only network. The node service checks before staging and publishing that
 those rules are present and refuses with `guest-filter-missing` if not
-([hook](CSI-driver.md#the-guest-filter-check); the real check is open). It
-never installs them. A pod with `hostNetwork` or privileged rights is outside
+([check](CSI-driver.md#the-guest-filter-check)). It never installs them. A pod with `hostNetwork` or privileged rights is outside
 this protection, so the canary namespaces admit none. The driver has its own.
 
 ## Unmounting: bounded retry, never forced
@@ -377,11 +376,12 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    node's durable record, the log and a metric. A wait of 0 is recorded too.
    The 15 s of rule 3 and gate G8 mean this end of the umount. When the
    [superblock was gone](#proof-that-a-view-is-gone) is recorded apart from it:
-   the unmount succeeds only then, but a late page is not an overrun. Two cases
-   are inconclusive for G8, neither pass nor failure: an overrun marked unproven
-   (a pause, an unseen end, or no busy answer from 15 s on), and an unconfirmed
-   attempt (the driver died before it could say that its umount started). An
-   overrun or a defect is reported when the umount ends, or by the next driver.
+   the unmount succeeds only then, but a late page is not an overrun. Without a
+   defect, three cases are inconclusive for G8, neither pass nor failure: an overrun
+   marked unproven (a pause, an unseen end, no busy answer from 15 s on), an unconfirmed
+   attempt (the driver died before it could say that its umount started), and a wait
+   that ended as `superseded` or `ended-with-reboot`. An overrun or a defect is
+   reported when the umount or its wait ends, or by the next driver.
 
 Gate G8 is stricter than this rule and unchanged by it: after a **clean** stop
 the first attempt must work. The driver still retries then, because it cannot
@@ -590,8 +590,8 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   pod, mount children too. So the driver runs [outside the pod's cgroup](CSI-deployment.md#the-node-service): designed, not tried on Rocky.
 - Retired node records are never deleted; a retention rule is needed before
   long use.
-- For the driver: the [command and image](CSI-deployment.md#what-the-command-must-provide)
-  that the manifests name, the real guest filter check, and an endpoint for its metrics.
+- For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
+  manifests name.
 - Who keeps a refuse-all server up when the daemon is gone.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
   guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7

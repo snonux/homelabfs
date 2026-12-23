@@ -46,8 +46,13 @@ const defaultRetentionInterval = time.Minute
 // Backend. Journal is this node's current origin journal ID, and Stream must
 // be of it (an earlier journal's stream is refused); with Roles set it must
 // also be theirs. Intents/IntentDir is an existing private directory outside
-// every stream directory for the reclaim intents. Exclusive runs its
-// argument while every other append to the source is excluded: a trim appends
+// every stream directory for the reclaim intents; those of earlier releases
+// are retired when Intents can list it (segment.Backend). No other trim may
+// use Backend. From the start on the source refuses new work that would leave
+// no room for open grants and release frames (segment.ReserveRelease); with too
+// few or small instances the start is refused. The source stays like that when
+// the start fails later or the node closes: open it anew to use it without
+// retention. Exclusive runs its argument while every other append to the source is excluded: a trim appends
 // a release frame at the next free sequence. WindowFrames keeps that many frames more
 // than any category needs. Interval spaces the passes (zero: one minute).
 type RetentionOptions struct {
@@ -70,7 +75,9 @@ type RetentionLeaser interface {
 
 // RetentionLease excludes membership, closure, checkpoint, backup, transfer,
 // emergency, promotion, release and pin changes until Release, which the
-// loop calls once per pass, after the last unlink or on any refusal.
+// loop calls once per pass, after the last unlink or on any refusal. A release
+// takes two passes under the same checkpoint: a holder that names a new one in
+// every pass is never trimmed and uses up the reserve of a full stream.
 type RetentionLease interface {
 	Evidence() RetentionEvidence
 	// VerifyArchive proves that durable, published archives of the
@@ -102,7 +109,10 @@ type RetentionEvidence struct {
 // Err are of the last pass: Blocked says what kept the journal when nothing
 // could be released, and Err is nil when the pass trimmed or had nothing to
 // do. Stopped is the failure that ended the loop, if any: the shared source
-// could not be reopened after a trim, and it now refuses appends.
+// could not be reopened after a trim, and it now refuses appends. Cleanup is
+// about files that earlier trims left and does not affect Err. Reserve is the
+// present room of the stream: Short and TooSmall say that its limits do not
+// fit retention, Withheld how many frames new work can never use.
 type RetentionObservation struct {
 	Passes       uint64
 	Trims        int
@@ -112,6 +122,8 @@ type RetentionObservation struct {
 	Undischarged []record.Launch
 	Err          error
 	Stopped      error
+	Cleanup      RetentionCleanup
+	Reserve      segment.ReserveState
 }
 
 type retentionGC struct {
@@ -119,11 +131,13 @@ type retentionGC struct {
 	self      record.Launch
 	repl      *Replication
 	sender    *delivery.Sender
+	src       *segment.OriginSource
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
 	mu        sync.Mutex
 	obs       RetentionObservation
+	clean     bool // the loop's goroutine only; see cleanup
 }
 
 func (n *Node) startRetention(c ReplicationConfig) error {
@@ -132,16 +146,23 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 		return nil
 	}
 	id := n.lifetime.Identity()
-	held := d != nil && slices.ContainsFunc(d.Held, func(h delivery.Held) bool { return h.Stream == o.Stream })
+	held := -1
+	if d != nil {
+		held = slices.IndexFunc(d.Held, func(h delivery.Held) bool { return h.Stream == o.Stream })
+	}
 	switch {
-	case !held || o.Stream.Origin != id.Node:
+	case held < 0 || o.Stream.Origin != id.Node:
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
 	case o.Stream.Journal != o.Journal || c.Roles != nil && c.Roles.Journal != o.Journal:
 		return fmt.Errorf("retention trims only the stream of this node's current origin journal")
 	case o.Backend == nil || o.Intents == nil || o.IntentDir == "" || o.Leases == nil || o.Exclusive == nil || o.Interval < 0:
 		return fmt.Errorf("invalid retention configuration")
 	}
-	g := &retentionGC{o: *o, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	if err := d.Held[held].Source.ReserveRelease(context.Background()); err != nil {
+		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
+	}
+	g := &retentionGC{o: *o, src: d.Held[held].Source, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, repl: n.repl, sender: n.delivery.sender, done: make(chan struct{})}
+	g.obs.Reserve = g.src.Reserve()
 	if g.o.Interval == 0 {
 		g.o.Interval = defaultRetentionInterval
 	}
@@ -190,6 +211,7 @@ func (n *Node) RetentionObservation() (RetentionObservation, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	o := g.obs
+	o.Reserve = g.src.Reserve()
 	o.Blocked, o.Undischarged = slices.Clone(o.Blocked), slices.Clone(o.Undischarged)
 	return o, true
 }
@@ -263,6 +285,7 @@ type gcTrim struct {
 // run calculates and, when something may go, trims src. It reports whether
 // src was reopened.
 func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
+	t.g.cleanup(ctx, src)
 	if err := t.checkReplicas(in.Replicas); err != nil {
 		return false, err
 	}
@@ -293,6 +316,7 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	var reopened bool
 	err = t.g.o.Exclusive(ctx, func() error {
 		var err error
+		t.g.clean = false
 		p.trim, err = retention.Trim(ctx, t.config(src, grant, through, in.Replicas, rep.Lag))
 		if !p.trim.Changed {
 			return err

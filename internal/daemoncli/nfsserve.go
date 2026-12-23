@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -41,9 +42,20 @@ type nfsLifetime struct {
 	auth   *nfsfront.Authority
 	done   chan error // Serve's result; nil once read or never started
 	logger *slog.Logger
+	// listening is true from the opened listener until Serve returns or the
+	// lifetime closes.
+	listening atomic.Bool
+}
+
+// serving reports whether a volume call can be admitted now: the listener is
+// open and the authority serves, which a held or closed domain does not.
+func (l *nfsLifetime) serving() bool {
+	_, serving := l.auth.Serving()
+	return serving && l.listening.Load()
 }
 
 func (l *nfsLifetime) close() error {
+	l.listening.Store(false)
 	var err error
 	if l.server != nil {
 		err = l.server.Close()
@@ -150,6 +162,7 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		policy.SetReferences(server.Holds) // task 265
 	}
 	l.server = server
+	local.frontend = l.serving
 	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, server, auth)); err != nil {
 		return err
 	}
@@ -158,7 +171,12 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		return err
 	}
 	l.done = make(chan error, 1)
-	go func() { l.done <- server.Serve(listener) }()
+	l.listening.Store(true)
+	go func() {
+		err := server.Serve(listener)
+		l.listening.Store(false)
+		l.done <- err
+	}()
 	logger.Info("disposable NFS front end ready", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "logical_bytes", n.budget.LogicalBytes)
 	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
 		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true}); err != nil {

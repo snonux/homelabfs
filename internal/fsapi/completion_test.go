@@ -2,6 +2,7 @@ package fsapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,27 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
+
+// NotOwner reaches the waiter but no encoded form: the guest bridge and the
+// controlled records keep their bytes (task 1c5).
+func TestNotOwnerStaysInProcess(t *testing.T) {
+	marked := fsapi.Result{Code: fsapi.Permission, NotOwner: true}
+	completion := fsapi.NewCompletion[fsapi.Result]()
+	if err := completion.Complete(marked); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := completion.Wait(t.Context()); err != nil || !r.NotOwner || r.Code != fsapi.Permission {
+		t.Fatal(r, err)
+	}
+	a, err := json.Marshal(marked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(fsapi.Result{Code: fsapi.Permission})
+	if err != nil || string(a) != string(b) {
+		t.Fatalf("encoded %s, plain Permission %s (%v)", a, b, err)
+	}
+}
 
 func TestCompletionConcurrentPublish(t *testing.T) {
 	completion := fsapi.NewCompletion[fsapi.Result]()
@@ -133,6 +155,8 @@ func TestCompletionRejectsInvalidResultWithoutConsumingReply(t *testing.T) {
 		{Code: fsapi.Errno(255)},
 		{Count: -1},
 		{Code: fsapi.IO, Data: []byte("false success")},
+		{NotOwner: true},
+		{Code: fsapi.IO, NotOwner: true},
 		{Attr: &fsapi.Attr{}},
 	} {
 		completion := fsapi.NewCompletion[fsapi.Result]()

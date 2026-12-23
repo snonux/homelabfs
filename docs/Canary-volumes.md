@@ -18,9 +18,11 @@
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
 > zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
 > *Historical (9p)* describes the frozen path and stays as record. The NFS front
-> end is tested off the lab only; the CSI driver and RO or subtree exports do not
-> exist yet, and its host API is a library that nothing starts. Publication follows the [CSI spec](spec/CSI.md)
-> (task `za5`).
+> end passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest
+> gate has not run. The CSI driver is a library that no command starts, and its host API
+> is off by default ([`nfs_csi`](spec/Configuration.md#nfs-csi)). RO and subtree exports
+> exist in the front end, but no configuration key turns them on. Publication follows the
+> [CSI spec](spec/CSI.md) (task `za5`).
 
 For S, the guest reaches the volume over a local NFS mount from its own host's
 HomelabFS daemon instead of a 9p share. Each (volume, view) has its own export,

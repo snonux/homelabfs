@@ -32,6 +32,11 @@ func Build() error {
 			return fmt.Errorf("build %s: %w", target, err)
 		}
 	}
+	// The CSI driver runs in Linux guests only.
+	env := map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
+	if err := sh.RunWithV(env, "go", "build", "-o", filepath.Join("bin", "linux-amd64", "homelabfs-csi"), "./cmd/homelabfs-csi"); err != nil {
+		return fmt.Errorf("build homelabfs-csi: %w", err)
+	}
 	return nil
 }
 

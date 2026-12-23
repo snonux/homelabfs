@@ -28,6 +28,8 @@ const (
 	famBuildInfo        = "homelabfs_build_info"
 	famUp               = "homelabfs_up"
 	famSnapshotAge      = "homelabfs_snapshot_age_seconds"
+	famOperationAge     = "homelabfs_operation_age_seconds"
+	famFrontendServing  = "homelabfs_frontend_serving"
 	famDropped          = "homelabfs_metrics_dropped_series_total"
 	famScrapeSuccess    = "homelabfs_scrape_success"
 	famBridgeLastRun    = "homelabfs_bridge_last_run_timestamp_seconds"
@@ -81,10 +83,12 @@ var catalog = []spec{
 	{famBuildInfo, Gauge, sectionHealth, false, "Build identity of the daemon serving the volume."},
 	{famUp, Gauge, sectionHealth, false, "Liveness of the daemon serving the volume."},
 	{famSnapshotAge, Gauge, sectionHealth, false, "Age of the published snapshot the exposition was built from."},
+	{famOperationAge, Gauge, sectionHealth, false, "Time the volume's worker has been in its present operation, 0 when idle."},
+	{famFrontendServing, Gauge, sectionHealth, false, "1 when the NFS front end listens and its authority admits volume calls."},
 	{famDropped, Counter, sectionHealth, false, "Series not emitted from this volume's reply because of a bound."},
 	{famScrapeSuccess, Gauge, sectionHealth, true, "1 when the volume's metrics call succeeded and passed the bridge merge checks."},
 	{famBridgeLastRun, Gauge, sectionHealth, true, "Unix time the bridge wrote this node's textfile."},
-	{famReadiness, Gauge, sectionReadiness, false, "Readiness conditions of the volume's closure (recovery.Status.Readiness)."},
+	{famReadiness, Gauge, sectionReadiness, false, "Readiness conditions of the volume's closure (recovery.Status.Readiness), and whether the node admits serving."},
 	{famAdminState, Gauge, sectionReadiness, false, "One-hot admin state of the volume's closure."},
 	{famRestartPhase, Gauge, sectionReadiness, false, "One-hot restart phase of the volume's closure."},
 	{famRestartHold, Gauge, sectionReadiness, false, "One-hot restart hold of the volume's closure."},
