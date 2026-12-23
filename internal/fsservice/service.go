@@ -555,12 +555,12 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	if step, err = s.admitPaced(ctx, step, tier, id, payloads, later); err != nil {
 		return err
 	}
+	before := s.writer.Usage()
 	if step {
 		if err = s.takeStep(ctx); err != nil {
 			return s.block(err)
 		}
 	}
-	before := s.writer.Usage()
 	proposal, err := s.appendBatch(ctx, id, payloads)
 	if err != nil {
 		return s.block(err)

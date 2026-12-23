@@ -137,12 +137,15 @@ func (s *Service) historyDue(ctx context.Context) (bool, error) {
 
 // redoDue keeps the suffix a crash leaves within the redo bound (R5): a start
 // with Trim on that meets a longer one fails closed. The suffix is at most
-// two steps, each a fifth of the bound and one command, or one command alone
-// when that is larger. So it fits while a command is less than half the
-// bound, five checkpoint intervals.
+// two steps: the next one waits for the commit of the first. A step is less
+// than a quarter of the bound and one command; a command of a quarter or more
+// is a step alone. So two steps fit while a command, with the step's SEAL, is
+// at most half the bound, five checkpoint intervals. Counting the SEAL is
+// extra caution, which no test holds: the first batch of the older step lies
+// before the mark, is larger than a SEAL and counts too.
 func (s *Service) redoDue() bool {
 	frames, bytes := apply.RedoBound(s.config.Storage)
-	return s.pace.grown.frames >= frames/5 || s.pace.grown.bytes >= bytes/5
+	return s.pace.grown.frames >= frames/4 || s.pace.grown.bytes >= bytes/4
 }
 
 // admitPaced is admitJournal for a batch before which a step is due. Near a
@@ -157,9 +160,10 @@ func (s *Service) admitPaced(ctx context.Context, step bool, tier journalTier, i
 }
 
 // takeStep closes the segment, asks for the cut and starts the growth anew:
-// the batch that follows is the first of the new step and counts. The SEAL
-// precedes the batch's frames, so the cut at the batch's first applied
-// operation is above it. The caller holds the source lock and has admitted the rotation.
+// the SEAL and the batch that follows are the first of the new step and
+// count (grew). The SEAL precedes the batch's frames, so the cut at the
+// batch's first applied operation is above it. The caller holds the source
+// lock and has admitted the rotation.
 func (s *Service) takeStep(ctx context.Context) error {
 	if err := s.writer.Seal(ctx); err != nil {
 		return err

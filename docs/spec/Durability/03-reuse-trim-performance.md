@@ -191,7 +191,7 @@ key). With it off nothing below applies. With it on
   and all defaults stay as they are.
 - **The rule.** With Trim on the service takes a *step* before a journal
   command once the history grew, since the last step, by 1/16 of any limit
-  (frames, journal bytes, receipts, segments) or by 1/5 of the redo bound
+  (frames, journal bytes, receipts, segments) or by 1/4 of the redo bound
   (R5). A step waits for the pending commit and its trim, closes the
   segment, and has the store cut at the next applied operation. While more
   than half of a limit is held a step is due at 1/256. At a start everything
@@ -203,8 +203,8 @@ key). With it off nothing below applies. With it on
   held, and five are assumed. A step is at most one command longer than its
   share. A start with Trim on whose limits cannot hold five steps below the
   growing commands' share (7/8) is refused; the error names the limit. A
-  kill leaves at most two steps to redo, which the redo bound holds while a
-  command is smaller than five checkpoint intervals. A configuration with a
+  kill leaves at most two steps to redo. The redo bound holds them while a
+  command, with a SEAL, is at most five checkpoint intervals. A configuration with a
   smaller `IntervalBytes` than that is not refused: a start after a kill may
   then need a larger `IntervalBytes` (the operator rule above).
 - **What it does not cover.** A failed trim or commit, a floor holder that
