@@ -11,8 +11,8 @@ import (
 
 // n45 (D45-1): the d45 diagnostic step's ftruncate of its 4 MiB file got
 // ENOSPC after T1-T4. These tests rehearse that off-lab at the exact zq3
-// Service limits (internal/runtimeprep/testdata/zq3-spec.json), with the
-// files T1-T4 leave (tools/lab/retained9p/guest.py, fd_attr on as in the
+// Service limits (testdata/zq3-spec.json), with the files T1-T4 leave
+// (tools/lab/retained9p/guest.py at the tag last-9p, fd_attr on as in the
 // d45 fill) present, released, and released after a size-zeroing release.
 //
 // The accounting under test is admitPlan (mutation.go): the sum of
@@ -71,10 +71,10 @@ var d45Cases = []struct {
 const d45PayloadBytes = 12 + 15 + 16 + 12 + 13 + 4096 + 8 + 19 + 8
 
 // zq3ServiceLimits reads the Service limits of the committed zq3 spec; the
-// runtime pins LogicalBytes to exactly 4 MiB (runtime_config.go, controlled.go).
+// controlled profile pins LogicalBytes to exactly 4 MiB (daemoncli/controlled.go).
 func zq3ServiceLimits(t *testing.T) Limits {
 	t.Helper()
-	raw, err := os.ReadFile("../runtimeprep/testdata/zq3-spec.json")
+	raw, err := os.ReadFile("testdata/zq3-spec.json")
 	if err != nil {
 		t.Fatal(err)
 	}

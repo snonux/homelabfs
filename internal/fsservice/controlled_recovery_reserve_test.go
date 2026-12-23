@@ -106,7 +106,8 @@ func crashedCreate(t *testing.T, f *fixture) (ControlledPlan, int64) {
 	// completed apply (ApplyControlled).
 	plan.Result.Generation = uid(63)
 	// Recovery reads the plan back from where it was persisted: the mutation
-	// comes from its record encoding (controlledvalidation's ledger load).
+	// comes from its record encoding (as controlledvalidation's ledger load
+	// did; tag last-9p).
 	decoded, err := record.Decode(plan.MutationEncoding)
 	if err != nil {
 		t.Fatal(err)

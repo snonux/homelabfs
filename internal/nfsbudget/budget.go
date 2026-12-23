@@ -1,8 +1,8 @@
 // Package nfsbudget is the reviewed volume budget for NFS-served disposable
 // volumes (task e55, NFS11). It is off by default: nothing uses it unless a
 // caller asks for it explicitly. The 4 MiB controlled profile
-// (internal/daemoncli serviceConfig, OpenControlled, internal/controlledruntime)
-// does not use this package and is unchanged.
+// (internal/daemoncli serviceConfig, OpenControlled) does not use this package
+// and is unchanged.
 //
 // A logical budget alone is not enough. Unlinked, unpinned orphans keep
 // counting until an authorized reclaim (docs/lab/D45-1-enospc.md), the owner
