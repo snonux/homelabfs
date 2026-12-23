@@ -567,7 +567,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - One daemon serves one volume, so each volume has its own API port and records. D7 between two
   volumes does not arise. A driver can [know several APIs](#multi-volume-pods-k05-gv3-p2) (`lc5`).
 - **A slow umount.** `umount.nfs` first asks the server's portmapper (TCP 111, unreserved source port). The filter rules drop
-  that, so it waits 10 s before the umount itself (a pod's bind mount: 0.49 s in all). A retry window holds only the start of a second attempt: from about 11.5 s to 22 s. So after a server restart every `EBUSY` on a staged mount ends as an overrun, a harmless one too, which matters for G8. `umount -i` skips the helper (0.14 s). Not changed yet.
+  that, so it waits 10 s before the umount itself (a pod's bind mount: 0.3 to 1.2 s in all). A retry window holds only the start of a second attempt: from about 11.5 s to 22 s. So after a server restart every `EBUSY` on a staged mount ends as an overrun, a harmless one too, which matters for G8. `umount -i` skips the helper (0.14 s). Not changed yet.
 - The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
   and a daemon that hangs is not detected.
 - A privileged process on the guest without a certificate can keep the 4
