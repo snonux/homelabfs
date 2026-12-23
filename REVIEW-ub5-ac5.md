@@ -14,6 +14,42 @@ Report only; no product code was changed. Reviewed on 2026-12-23:
 No acknowledged write was lost, and no file that a later start needed was
 deleted, in any run below. "By reading" marks what was not run.
 
+## Second round of ac5: `43d26304`: **PASS** for the merge into main
+
+It replaces the BLOCKED above. B1, N5, N6, N7 and F1 to F3 are closed. Findings S1 to S5 do not block.
+
+- **Nothing needed is lost.** No code reads the citations of a RECLAIM: apply takes the object and its two revisions, the format checks only their
+  stream kind. Every release stays a frame of its own, and the store still refuses a reclaim while a pin is active, so snapshots and pinned readers
+  hold the object as before. The trims of gb5 delete sealed parts of origin streams by floors and never follow a citation. (By reading.)
+- **Same at replay and on every node.** The writer chooses once and journals the result; replay and replicas take the frame. This round changes no
+  product code in apply, journal, index or storage. The tests replay both forms in a fresh workspace. (Two real nodes: not run.)
+- **Citations a trim dropped** (run, both forms, every citation at or below the floor): reclaimed, and three more starts serve.
+- **`ENOSPC` and crashes.** Between the forms nothing is on disk: the first is refused before its first append. `ENOSPC` inside the reclaim's frame
+  (both forms), or the SEAL or OPEN before the long one, at none, half or all of its bytes: the service blocks, never tries the second form, and
+  the next start ends without the object. The branch's power cuts and kills pass, but cover the long form only.
+- **500 KiB left, worn file removed, then other files until refused:**
+
+  | Pins | Way | Citations | Bytes left | Further removes |
+  |---|---|---|---|---|
+  | 4,100 | unlink | 1 | 510,187 (was 104,782) | 279 (was 57) |
+  | 4,100 | start sweep | 1 | 511,602 | 279 |
+  | 4,000 | unlink / start sweep | 4,001 | 114,187 / 115,602 | 62 / 62 |
+
+- **F1 holds.** Followed word for word at 36 limits, the old limit took the volume in all 33 cases where the line's condition was met; at 30 of them
+  100 creates followed. With 0 to 29 creates more before the change back, 16 limits, 480 starts: none refused.
+- **S1:** at 5 segments and at 10,000 and 20,000 journal bytes use never fell to half (60 starts, 300 creates), so the advice never ends. Safe, as
+  the larger limit serves. Say in the line or the spec that such a limit must stay raised.
+- **S2:** a list that fits one frame is never shortened. With 4 KiB left (8 KiB segments) the start sweep reclaims an orphan with 100 pins and leaves
+  one with 50; 4,000 pins still take the room of about 217 removes. As before ac5; the newest release alone would do there too.
+- **S3, mutants.** 14 of 16 are found: tiers of both forms, either form missing, none or the oldest cited, a false "done", each part of the new
+  lines. Two survive: going on after a block (also under the `ENOSPC` runs: the failed writer refuses anyway) and the ID not given back. Test or mark as caution.
+- **Merge with main `b71b815d`:** no conflict; `go test ./internal/...` passes (99 packages); the tests of this round also pass with `-race`.
+- **S4, merge with xc5 (`a4fa17b6`): not automatic.** Conflicts in `journal_budget.go` and `lifetimes.go`, and `reclaim_limit_test.go` does not compile
+  (`want`). Use `settle` for both `delete(s.orphans, ...)`, else the reported owed bytes stay too high; call `orphanStays` on both ways out.
+- **S5:** resolved so, fsservice, daemoncli, metrics, admin, storage and nfsfront pass but for three tests that need an orphan no frame can hold:
+  `TestHistoryUseCountsUnreclaimableOrphans`, `...ForgetsAReclaimedOrphan`, `...ChangesWithoutAFrame`. Build them from missing room, as for B1.
+  The metric and its alert then mean "no room", not "opened too often": change their texts.
+
 ## Follow-up: `efaa8378` (N1 to N4 on ub5): **PASS**
 
 - **N1 closed.** Both callers of `trimTo` hold `sourceCut`, taken once; the order (`sourceCut`, `tail.mu`, `trim.mu`) is unchanged. The new
