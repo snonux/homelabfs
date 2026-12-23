@@ -228,14 +228,16 @@ All data is synthetic. The two binaries are in `$HOME/hfs-RUN`, not here.
 | Test | What | Result on 2026-12-23 |
 |---|---|---|
 | `TestKillKeepsEveryAcknowledgement` (always) | the same rounds with `kill -9` | every volume whole; the judge says INCONCLUSIVE, because a kill does not hurt the control |
-| `HFS_POWERCUT_LOOP=1 go test -run LoopCut ./internal/powercut` (root) | ext4 on a loop device whose backing store is cut, 12 rounds, with trim | all six cases PASS, 12 of 12 rounds count |
+| `HFS_POWERCUT_LOOP=1 go test -run LoopCut ./internal/powercut` (root) | ext4 on a loop device whose backing store is cut, 12 rounds, with trim | all six cases PASS with the exception below, 12 of 12 rounds count |
 | `HFS_POWERCUT_LOOP=1 go test -run FillTmpfs ./internal/powercut` (root) | a full tmpfs instead of a quota | without gc5 FAIL (half a frame); with gc5 merged it opens with all 348 commands |
 | `tools/lab/test_power_cut.py` | the three scripts against fake hosts with the real tool | whole run, dry runs, refusals, interrupt, loss, guest that stays away |
 
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
-stream, so it says nothing about 9c5. One of its 70 volumes ended in zeros after
-the last synced byte and refused to start; the 9c5 design knows this and does not
-expect it on ZFS. Here it would be a FAIL, and the report names the zeros.
+stream, so it says nothing about 9c5. **Its PASS has one exception that the lab
+does not have:** in each of two runs 1 or 2 of 70 volumes ended in zeros after the
+last synced byte and refused to start, with nothing acknowledged missing. The 9c5
+design knows this and does not expect it on ZFS. The rehearsal alone counts it as
+half a frame; in the lab it is a FAIL, and the verdict names the zeros.
 
 ## 9. Open before the run
 
