@@ -233,7 +233,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.Synced[r.Job]) {
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
 				t.Errorf("round %d: %+v: %s", n, r, r.Block)
 			}
 		}

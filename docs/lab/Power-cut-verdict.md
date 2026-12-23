@@ -58,8 +58,8 @@ job of a later round of the same run, or the case `left`
     checkpointed one if nothing rewrote it, and **any version, also one since the
     checkpoint, if a later version of the block had been synced**. A mix is as old as its
     older part;
-  - INCONCLUSIVE: a mix with the checkpointed version, a later version of which nobody knows
-    whether it was synced, or not decidable.
+  - INCONCLUSIVE: a mix with the checkpointed version, a later version of which the evidence
+    does not say whether it was synced, or not decidable.
 
   **A start that was cut before this one excuses only what its redo had written again.** At
   `index opened` that is nothing. At `redo write` it is one frame, the first command after the
@@ -72,8 +72,13 @@ job of a later round of the same run, or the case `left`
   These volumes sync a block that is written again in one place only: each index commit
   syncs the files of its interval before the index names it (C1, `beforeCommit` in
   `internal/storage/committer.go`). The writer says in which command such a commit had cut
-  (`synced.go`): surely at `flushed` or `pages`, otherwise with its next command, so a cut
-  in between leaves that sync unknown.
+  and **which frame of the journal that cut names as its checkpoint** (`synced.go`): surely at
+  `flushed` or `pages`, otherwise with its next command, so a cut in between leaves that sync
+  unknown. **The frame decides:** a version whose COMMIT is at or below it was synced, and lost
+  it is a FAIL; any other was not, and lost it is harmless. The command alone does not decide,
+  for a write first opens its file, and that frame can bring about the cut, before the write
+  itself. If the cut fell in the very command that rewrites the block and the evidence has no
+  frame, it is `not decided`, by that name, and INCONCLUSIVE.
 
   (A start with no frame to redo passes `redo write` without a rebuild; that is
   harmless too.) Every other reason, or none, is a `FINDING`: nothing is lost, but
@@ -148,7 +153,10 @@ job of a later round of the same run, or the case `left`
   points, so no round cuts it in its start. The verdict on `start` says how many
   that were: `N of M starts rebuilt and were not cut in their start`.
 - **Damage to a block that the redo does not read**, for no start names it. If the redo
-  writes over it, nothing is lost.
+  writes over it, nothing is lost. **A start that rebuilds names one block, the first that it
+  could not use**, and builds a new store from the journal. If a cut was allowed to take that
+  one, a lost sync in another block of the same volume is not seen. So the volumes that were
+  reused are the proof, and those that rebuilt prove only their one block.
 - **A cut in the start of a volume that was trimmed before.** The `left` volume of
   a round has no Trim, also with `--trim`; the `trim` volume is opened after its
   cut, but not cut again.

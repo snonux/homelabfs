@@ -458,6 +458,7 @@ func (s *Store) beforeCommit(job *commitJob) error {
 			return fmt.Errorf("C1 payload sync %s: %w", p, err)
 		}
 	}
+	s.payloadsSynced.Store(MarkSequence(job.record.Through))
 	job.hook("commit-flushed")
 	if prev := s.committed.Load(); prev != nil && job.record.Through.Slots < prev.Through.Slots {
 		return fmt.Errorf("%w: C2: record %d marks slot %d behind record %d at %d", fsapi.IO, job.record.Epoch, job.record.Through.Slots, prev.Epoch, prev.Through.Slots)

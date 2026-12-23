@@ -41,6 +41,9 @@ type Acks struct {
 	// Synced is, per job, the command in which the last cut of the index fell
 	// whose payload files were synced (synced.go).
 	Synced map[string]int `json:"synced"`
+	// SyncedThrough is, per job, the frame of the journal that this cut names: what it
+	// synced ends there.
+	SyncedThrough map[string]uint64 `json:"synced_through"`
 	// Open names the starts that were under way, without an answer, when a
 	// round ended that never asked for its cut: nobody knows how they went.
 	Open []string `json:"open"`

@@ -82,6 +82,14 @@ func (s *Service) catalogStatus() storage.Committed {
 	return c
 }
 
+// PayloadsSynced is storage.Store.PayloadsSynced, for the power-cut test.
+func (s *Service) PayloadsSynced() uint64 {
+	if s.applied.Store == nil {
+		return 0
+	}
+	return s.applied.Store.PayloadsSynced()
+}
+
 // PassStatus reports the background pass: passes completed, the last one,
 // and the block reason after a confirmed mismatch.
 func (s *Service) PassStatus() storage.PassStatus {

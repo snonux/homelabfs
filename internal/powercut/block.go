@@ -55,6 +55,8 @@ type BlockReport struct {
 	// Rewritten is the first command that changed the block after the version found, of
 	// a mix after the older one (0: none).
 	Rewritten int `json:"rewritten"`
+	// RewrittenAt is the frame of its COMMIT in the journal.
+	RewrittenAt uint64 `json:"rewritten_at"`
 	// Redone: the version found, of a mix the older one, is that of the one command which
 	// the start before this one had redone when it was cut. It may be that redo's.
 	Redone bool `json:"redone"`
@@ -71,9 +73,9 @@ type BlockReport struct {
 // harmless reports that a cut leaves such a block without a fault: it holds only what
 // commands after the checkpoint gave it, or it stands at the checkpoint and the journal
 // holds a later command that rewrites it. In both cases that later write was not synced.
-// synced is the command in which the last cut fell whose files were synced (0: none is
-// known); whether that command itself was, nobody knows. A missing number proves
-// nothing. That the rebuilt state is right is judged apart.
+// Every command before synced was synced and none behind it (0: none is known); of that
+// command itself nobody knows (syncedTo.against, which decides it by the journal). A
+// missing number proves nothing. That the rebuilt state is right is judged apart.
 func (b *BlockReport) harmless(synced int) bool {
 	if b == nil || b.Error != "" || b.Checkpoint < 1 {
 		return false
@@ -204,6 +206,9 @@ func (b *BlockReport) examine(j Job, kept string) error {
 	sum := sha256.Sum256(got)
 	b.SHA256 = hex.EncodeToString(sum[:])
 	b.compare(got, versions)
+	if b.Rewritten > 0 {
+		b.RewrittenAt = commands[b.Rewritten-1].sequence
+	}
 	return nil
 }
 

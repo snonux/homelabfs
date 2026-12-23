@@ -431,6 +431,25 @@ without root: 146 of 160 long frames lay on a record border
 rebuild was told apart (`TestAFlippedBlockIsNoLostWrite`). **Whether a write fails inside a
 frame on ZFS with 16K records and a quota, only the lab can show.**
 
+**A correct run passes** (`TestACorrectRunPassesAndALossDoesNot`, Linux, 4 CPUs, 46 min): the
+volume jobs with the lab's plan, sizes and pauses over a model of a disk that loses only what
+nobody had synced: all of it, all after one moment (as ZFS), or each block at a moment of its
+own (harsher than ZFS). The streams are made up. A few rounds run with the other tests; long:
+`HFS_POWERCUT_MODEL=9 go test ./internal/powercut -run TestACorrectRunPassesAndALossDoesNot -v -timeout 3h`.
+
+| 24 rounds a run | plain | `--trim` |
+|---|---|---|
+| Runs (rounds) | 9 (216) | 9 (216) |
+| PASS / FAIL / INCONCLUSIVE | 9 / 0 / 0 | 9 / 0 / 0 |
+
+505 of 2,808 volumes were rebuilt. In 102 (5.7 a run) the cut fell in the very command that
+rewrites the block: without its frame each is INCONCLUSIVE, with it each was harmless. 18 runs
+without an undecided one do not prove less than 1 % a run (95 %: below about 15 %).
+**The mirror**, one synced version put back per volume: FAIL in all 1,288 volumes whose start
+met it, 17 of them at the command of the cut. In 187 more volumes no start met one in up to 6 tries: it
+had stopped at a block that the cut was allowed to take, or the redo wrote over it
+([Power-cut-verdict.md](Power-cut-verdict.md), "Not tested").
+
 The loop test is ext4, not ZFS, and does not cut inside a write: it had no torn
 stream, so it says nothing about 9c5.
 
