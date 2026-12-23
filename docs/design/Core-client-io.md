@@ -91,8 +91,8 @@ operation was rolled back." So three answers must stay apart:
 | The daemon restarts | `Unavailable` until a new authority names the new incarnation | gone with the process, in doubt |
 
 On main a session that ends revokes the origin until the next install, and an
-idle session ends after 30 s: writes then stay refused. Task 1d5 lets the origin
-return on the next session if nothing is in doubt.
+idle session ends after 30 s: writes then stay refused, and one in flight can end in
+doubt (seen in a test). Task 1d5 lets the origin return if nothing is in doubt.
 
 **One lost origin stops all writers.** A slot whose origin went away after the grant
 stays open at A, and one slot is open at a time. Writes on every node then wait, and

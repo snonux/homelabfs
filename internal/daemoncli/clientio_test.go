@@ -300,7 +300,11 @@ func TestClientIOFullViewRefuses(t *testing.T) {
 	for name, size := range map[string]int{"small": 1, "largest": 16 << 10} {
 		t.Run(name, func(t *testing.T) {
 			s := newClientCluster(t)
-			s.run(retentionServeOptions)
+			// An idle session ends after this timeout (task 1d5). Here B is idle
+			// while C fills the view, which is slow under the race detector.
+			opts := retentionServeOptions
+			opts.timeout = time.Minute
+			s.run(opts)
 			root := s.root(2)
 			file := s.must(2, createCommand(root, "file")).Attr.Object
 			write := fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte("x"), size)}
