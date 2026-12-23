@@ -89,6 +89,20 @@ func TestCaptureFromSimCommittedView(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A chain's anchor below the view's is taken, one above it or none is not.
+	stream := w.Stream(simtest.NodeC)
+	for i := range v.Streams {
+		if v.Streams[i].Stream == stream {
+			for first, ok := range map[uint64]bool{0: false, v.Streams[i].Anchor: true, v.Streams[i].Anchor + 1: false} {
+				meta := simMeta()
+				meta.Anchors = map[record.OriginStream]uint64{stream: first}
+				if _, err := Capture(v, meta); (err == nil) != ok {
+					t.Fatalf("anchor %d: %v", first, err)
+				}
+			}
+		}
+	}
+
 	// The W2 case: the same manifest without W2's stream is refused.
 	cut := m
 	cut.Sources = nil

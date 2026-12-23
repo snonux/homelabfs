@@ -230,8 +230,8 @@ an authority change, guest faults, restarts of driver and daemon, and guest
 reboots. It checks after every step: no mount without
 a record and the claim; no success without a mount; no stage that kubelet has
 forgotten. At the end, once faults stop, no mount and no claim may be left. `TestDriverWalks` in
-`internal/csihost` runs the same walks over the daemon's real backend, one view per volume, and
-assumes the observer of VM processes that the daemon still lacks. Seeds
+`internal/csihost` runs the same walks over the daemon's real backend, one view per volume, with
+a stand-in for the observer of VM processes (`guest_vm`). Seeds
 are fixed, and each test stops after about 20 s. `HFS_CSI_WALKS=20000` searches
 longer, without that limit.
 

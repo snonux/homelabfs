@@ -1,0 +1,478 @@
+// Package book keeps the snapshot barrier's records (kinds 24 to 26) of one
+// volume's closures on a node (docs/spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md,
+// "Records in A's stream"). The sequencer A writes each record into its own
+// origin stream. A Book is the node's durable copy of every such record it
+// wrote, was sent as the owner partner B, or fetched from B, plus the
+// decisions: how a sequencer ends a set, on B and then on A before A writes
+// the terminal record (04-how-a-set-ends.md in the same folder).
+//
+// A Book grants nothing and never leaves out what it lost: it knows how many
+// items it was told to hold, and a node whose books together hold fewer does
+// not open a barrier service.
+package book
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// itemCount is an entry without an item: it only raises the expected count.
+const itemCount = 0
+
+// ErrMissing reports that the pair holds fewer records than one of them was
+// told exist. No service opens: a missing set could lose its pins.
+var ErrMissing = errors.New("snapshot book: records of earlier sets are missing on A and B")
+
+// item is one record frame or decision (record.SnapshotItemRecord/Decision).
+type item struct {
+	kind uint8
+	body []byte
+}
+
+func (i item) key() [32]byte { return sha256.Sum256(append([]byte{i.kind}, i.body...)) }
+
+type position struct {
+	stream   record.OriginStream
+	sequence uint64
+}
+
+// ending is one decision for a set: its epoch and the terminal payload.
+type ending struct {
+	epoch uint64
+	end   []byte
+}
+
+type setEpoch struct {
+	set   record.UUID
+	epoch uint64
+}
+
+// Book is safe for concurrent use. Its lock orders the decisions this node
+// records against the reads of every later sequencer (decideLocked).
+type Book struct {
+	self    record.Launch
+	cluster record.UUID
+	volume  record.UUID
+
+	mu      sync.Mutex
+	log     *barrier.Log
+	items   []item
+	at      map[position]record.NormalRef
+	ended   map[record.UUID]bool
+	known   map[[32]byte]bool      // the decisions in items
+	decided map[setEpoch][]byte    // every decision
+	last    map[record.UUID]ending // of each set, the decision of the highest epoch
+	epoch   uint64                 // the highest epoch whose sequencer read this book in this lifetime
+	want    uint64
+	unsaved []item          // in this node's stream, not in the file yet
+	doubt   [][]byte        // frames whose write failed: in this node's stream or not
+	streams segment.Backend // of this node's streams, from Scan
+}
+
+// Open opens (creating it if absent) the book of volume in the file name.
+func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, cluster, volume record.UUID) (*Book, error) {
+	// The entries' own positions mean nothing; the stream only names the file.
+	stream := record.OriginStream{Cluster: cluster, Volume: volume, Generation: volume, Configuration: volume, Epoch: 1, Origin: self.Node, Journal: volume}
+	log, err := barrier.OpenLog(ctx, fsys, name, stream)
+	if err != nil {
+		return nil, err
+	}
+	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, ended: map[record.UUID]bool{},
+		known: map[[32]byte]bool{}, decided: map[setEpoch][]byte{}, last: map[record.UUID]ending{}}
+	for _, e := range log.Entries() {
+		if err := b.replay(e); err != nil {
+			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
+		}
+	}
+	return b, nil
+}
+
+func (b *Book) replay(e barrier.Entry) error {
+	if len(e.Body) < 8 || e.Kind > uint16(record.SnapshotItemDecision) {
+		return errors.New("unknown entry")
+	}
+	i := item{uint8(e.Kind), e.Body[8:]}
+	apply, err := b.check(i)
+	if err != nil {
+		return err
+	}
+	b.want = max(b.want, binary.BigEndian.Uint64(e.Body))
+	if apply != nil {
+		apply()
+	}
+	return nil
+}
+
+// Close closes the file.
+func (b *Book) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.log.Close()
+}
+
+// Scan adds every record this node wrote as a sequencer in an earlier
+// lifetime. The book normally has them; the stream decides, because a crash
+// can fall between the stream and the book. It skips the journal this
+// lifetime writes: place keeps those records, and what a failed write left
+// there is settled before anyone reads the book (settleLocked).
+func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
+	b.mu.Lock()
+	b.streams = backend
+	b.mu.Unlock()
+	streams, err := segment.OriginStreams(ctx, backend, b.cluster, b.volume, b.self.Node)
+	if err != nil {
+		return err
+	}
+	for _, s := range streams {
+		if s.Journal == skip {
+			continue
+		}
+		err := segment.ScanOriginSource(ctx, backend, s, segment.OriginLimits{}, func(ref record.NormalRef, frame []byte) error {
+			if ref.Kind < record.NormalSnapshotBarrierKind || ref.Kind > record.NormalBackupReleaseKind {
+				return nil
+			}
+			return b.put(ctx, item{record.SnapshotItemRecord, bytes.Clone(frame)}, 0)
+		})
+		if err != nil {
+			return fmt.Errorf("snapshot book: scan journal %s: %w", s.Journal, err)
+		}
+	}
+	return nil
+}
+
+// put makes i durable and remembers that want items exist. It does nothing
+// for a known item and refuses one that contradicts a known item.
+func (b *Book) put(ctx context.Context, i item, want uint64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.putLocked(ctx, i, want)
+}
+
+func (b *Book) putLocked(ctx context.Context, i item, want uint64) error {
+	apply, err := b.check(i)
+	if err != nil {
+		return err
+	}
+	if apply == nil {
+		if want <= b.want {
+			return nil
+		}
+		i = item{kind: itemCount}
+	}
+	body := append(binary.BigEndian.AppendUint64(nil, want), i.body...)
+	if _, err := b.log.Append(ctx, b.self, uint16(i.kind), body); err != nil {
+		return err
+	}
+	b.want = max(b.want, want)
+	if apply != nil {
+		apply()
+	}
+	return nil
+}
+
+// check decodes i and returns what adds it, or nil for a known item.
+func (b *Book) check(i item) (apply func(), err error) {
+	switch i.kind {
+	case itemCount:
+		if len(i.body) != 0 {
+			return nil, errors.New("count entry with a body")
+		}
+		return nil, nil
+	case record.SnapshotItemDecision:
+		return b.checkDecision(i)
+	}
+	r, err := record.DecodeNormal(i.body)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := record.NormalReference(i.body)
+	if err != nil {
+		return nil, err
+	}
+	if ref.Kind < record.NormalSnapshotBarrierKind || ref.Kind > record.NormalBackupReleaseKind || r.Stream.Cluster != b.cluster || r.Stream.Volume != b.volume {
+		return nil, errors.New("not a snapshot record of this volume")
+	}
+	at := position{ref.Stream, ref.Sequence}
+	if old, ok := b.at[at]; ok {
+		if old != ref {
+			return nil, fmt.Errorf("another record at position %d", ref.Sequence)
+		}
+		return nil, nil
+	}
+	return func() {
+		b.items, b.at[at] = append(b.items, i), ref
+		if p, ok := r.Payload.(record.SnapshotBarrier); ok && p.Phase.Terminal() {
+			b.ended[p.Set] = true
+		}
+	}, nil
+}
+
+// checkDecision is check for a decision. Two sequencers may decide differently
+// in different epochs. In one epoch there is one sequencer, and B records only
+// one end for it.
+func (b *Book) checkDecision(i item) (func(), error) {
+	d, err := record.DecodeSnapshotDecision(i.body)
+	if err != nil {
+		return nil, err
+	}
+	if p := d.End.Previous.Stream; p.Cluster != b.cluster || p.Volume != b.volume {
+		return nil, errors.New("not a decision of this volume")
+	}
+	k := i.key()
+	if b.known[k] {
+		return nil, nil
+	}
+	end, err := record.EncodeSnapshotPayload(d.End)
+	if err != nil {
+		return nil, err
+	}
+	at := setEpoch{d.End.Set, d.Epoch}
+	if old, ok := b.decided[at]; ok && !bytes.Equal(old, end) {
+		return nil, fmt.Errorf("another decision for set %s in epoch %d", at.set, at.epoch)
+	}
+	return func() {
+		b.items, b.known[k], b.decided[at] = append(b.items, i), true, end
+		if d.Epoch >= b.last[at.set].epoch {
+			b.last[at.set] = ending{d.Epoch, end}
+		}
+	}, nil
+}
+
+// count is how many items this node holds or was told exist.
+func (b *Book) countLocked() uint64 { return max(b.want, uint64(len(b.items))) }
+
+// place runs write, which puts one record into this node's stream, and keeps
+// the frame. Both happen under the lock: this node may at the same time be
+// asked as the next sequencer's partner, and must not answer between them. If
+// the file does not take the frame now, nothing is answered or listed until
+// it does. write returns the frame with its error too, unless it wrote nothing.
+func (b *Book) place(ctx context.Context, write func() ([]byte, error)) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	frame, err := write()
+	if err != nil {
+		if len(frame) > 0 {
+			b.doubt = append(b.doubt, bytes.Clone(frame))
+		}
+		return nil, err
+	}
+	b.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, bytes.Clone(frame)})
+	_ = b.saveLocked(ctx) // retried by every reader
+	return frame, nil
+}
+
+// settleLocked finds out whether the frames of failed writes are in this
+// node's stream. A failed write ends the stream's writer, so the answer is
+// final. What is there was never confirmed, but a later start would find it:
+// from here on it is a record like any other. A lookup that fails, a missing
+// file included, leaves the frame in doubt.
+func (b *Book) settleLocked(ctx context.Context) error {
+	for len(b.doubt) > 0 {
+		frame := b.doubt[0]
+		ref, err := record.NormalReference(frame)
+		if err != nil {
+			return err
+		}
+		if b.streams == nil {
+			return errors.New("snapshot book: a write failed before the streams were scanned")
+		}
+		found, err := segment.HasOriginFrame(ctx, b.streams, ref)
+		if err != nil {
+			return fmt.Errorf("snapshot book: look for a record after its write failed: %w", err)
+		}
+		if found {
+			b.unsaved = append(b.unsaved, item{record.SnapshotItemRecord, frame})
+		}
+		b.doubt = b.doubt[1:]
+	}
+	return nil
+}
+
+// saveLocked brings everything that this node's stream holds into the book.
+// Every reader calls it first: every install reads the book, as A or as B.
+func (b *Book) saveLocked(ctx context.Context) error {
+	if err := b.settleLocked(ctx); err != nil {
+		return err
+	}
+	for len(b.unsaved) > 0 {
+		if err := b.putLocked(context.WithoutCancel(ctx), b.unsaved[0], 0); err != nil {
+			return fmt.Errorf("snapshot book: save a record of this node's stream: %w", err)
+		}
+		b.unsaved = b.unsaved[1:]
+	}
+	return nil
+}
+
+func (b *Book) list(ctx context.Context) (items []item, count uint64, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.saveLocked(ctx); err != nil {
+		return nil, 0, err
+	}
+	return b.items[:len(b.items):len(b.items)], b.countLocked(), nil
+}
+
+// Entries returns the known records, or ErrMissing when this node was told of
+// more than it holds.
+func (b *Book) Entries(ctx context.Context) ([]barrier.Entry, error) {
+	items, count, err := b.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if count > uint64(len(items)) {
+		return nil, ErrMissing
+	}
+	return entries(items)
+}
+
+func entries(items []item) ([]barrier.Entry, error) {
+	var out []barrier.Entry
+	for _, i := range items {
+		if i.kind != record.SnapshotItemRecord {
+			continue
+		}
+		r, err := record.DecodeNormal(i.body)
+		if err != nil {
+			return nil, err
+		}
+		ref, err := record.NormalReference(i.body)
+		if err != nil {
+			return nil, err
+		}
+		body, err := record.EncodeSnapshotPayload(r.Payload)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, barrier.Entry{Ref: ref, Kind: ref.Kind, Body: body})
+	}
+	return out, nil
+}
+
+// epochOf is the epoch of the book's volume in authority.
+func (b *Book) epochOf(authority record.NormalAuthority) (uint64, error) {
+	for _, v := range authority.Volumes {
+		if v.Volume == b.volume {
+			return v.Epoch, nil
+		}
+	}
+	return 0, errors.New("snapshot book: the authority does not cover the volume")
+}
+
+// readLocked notes that the sequencer of epoch reads the book: from now on no
+// earlier sequencer decides here.
+func (b *Book) readLocked(epoch uint64) error {
+	if epoch < b.epoch {
+		return fmt.Errorf("snapshot book: the sequencer of epoch %d already read it, not %d", b.epoch, epoch)
+	}
+	b.epoch = epoch
+	return nil
+}
+
+// Answer is B's side: it answers one ask of the installed sequencer. authority
+// returns the asker's authority while it is installed on B and no promise
+// closed it, and an error otherwise. It is read under the book's lock and must
+// not wait for a disk or the network. An answer other than OK or END says
+// nothing about what B holds; err is why.
+func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := record.SnapshotAnswer{Nonce: ask.Nonce, State: record.SnapshotOK}
+	err := b.saveLocked(ctx)
+	switch {
+	case err != nil:
+	case ask.Op == record.SnapshotFetch:
+		if err = b.fetched(authority); err != nil {
+			break
+		}
+		if ask.Index < uint64(len(b.items)) {
+			i := b.items[ask.Index]
+			a.Item, a.Body = i.kind, i.body
+		} else {
+			a.State = record.SnapshotEnd
+		}
+	case ask.Op == record.SnapshotStore:
+		err = b.putLocked(ctx, item{ask.Item, ask.Body}, ask.Index)
+	case ask.Op == record.SnapshotDecide:
+		err = b.decideLocked(ctx, ask.Body, authority)
+	default:
+		err = errors.New("unknown operation")
+	}
+	if err != nil {
+		a.State = record.SnapshotBusy
+	}
+	a.Count = b.countLocked()
+	return a, err
+}
+
+func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
+	asker, err := authority()
+	if err != nil {
+		return err
+	}
+	epoch, err := b.epochOf(asker)
+	if err != nil {
+		return err
+	}
+	return b.readLocked(epoch)
+}
+
+// decideLocked records the decision body, on B when A asks and then on A. A
+// repeat of a recorded one succeeds whatever happened since: the first answer
+// may have been lost.
+//
+// Authority and write are one step under the lock, and so is every read of a
+// later sequencer, which comes after its install here. So that read either
+// finds this decision or comes first, and then authority or the epoch refuses
+// it. A promise need not wait: it closes nothing that such a read has seen.
+func (b *Book) decideLocked(ctx context.Context, body []byte, authority func() (record.NormalAuthority, error)) error {
+	i := item{record.SnapshotItemDecision, bytes.Clone(body)}
+	if b.known[i.key()] {
+		return nil
+	}
+	d, err := record.DecodeSnapshotDecision(body)
+	if err != nil {
+		return err
+	}
+	asker, err := authority()
+	if err != nil {
+		return err
+	}
+	hash, err := record.NormalAuthorityHash(asker)
+	if err != nil {
+		return err
+	}
+	set := d.End.Set
+	switch epoch, err := b.epochOf(asker); {
+	case err != nil:
+		return err
+	case d.Authority != hash || d.Epoch != epoch:
+		return errors.New("a decision of another authority")
+	case epoch < b.epoch:
+		return fmt.Errorf("the sequencer of epoch %d already read this book", b.epoch)
+	case b.ended[set]:
+		return fmt.Errorf("set %s has ended", set)
+	}
+	for _, ref := range append([]record.NormalRef{*d.End.Previous}, d.End.Acks...) {
+		if b.at[position{ref.Stream, ref.Sequence}] != ref {
+			return fmt.Errorf("set %s: record %d is not held here", set, ref.Sequence)
+		}
+	}
+	end, err := record.EncodeSnapshotPayload(d.End)
+	if err != nil {
+		return err
+	}
+	if last, ok := b.last[set]; ok && !bytes.Equal(last.end, end) { // A read it and has to keep it
+		return fmt.Errorf("set %s was decided otherwise in epoch %d", set, last.epoch)
+	}
+	return b.putLocked(ctx, i, 0)
+}

@@ -104,7 +104,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	closed   bool
-	listener []net.Listener
+	ports    []*port // port.go
+	renewed  bool    // renew ran once
 	conns    map[*served]bool
 	wg       sync.WaitGroup // Serve loops
 	connWG   sync.WaitGroup // connections
@@ -175,6 +176,9 @@ func New(c Config) (*Server, error) {
 	if _, err := rand.Read(s.verifier[:]); err != nil {
 		return nil, err
 	}
+	auth.mu.Lock()
+	auth.servers = append(auth.servers, s)
+	auth.mu.Unlock()
 	return s, nil
 }
 
@@ -187,13 +191,26 @@ func (s *Server) Serve(l net.Listener) error {
 		_ = l.Close()
 		return nil
 	}
-	s.listener = append(s.listener, l)
+	p := newPort(l)
+	if s.renewed { // l can have collected connections from before RevokeAll
+		if err := p.reopen(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
+	s.ports = append(s.ports, p)
 	s.wg.Add(1)
 	s.idleOnce.Do(func() { s.wg.Add(1); go s.idleLoop() })
 	s.mu.Unlock()
 	defer s.wg.Done()
 	for {
+		if l = s.listenerOf(p); l == nil {
+			return nil // closed
+		}
 		conn, err := l.Accept()
+		if err != nil && s.replaced(p, l) {
+			continue
+		}
 		if err != nil {
 			s.mu.Lock()
 			closed := s.closed
@@ -224,7 +241,13 @@ func (s *Server) Serve(l net.Listener) error {
 			<-s.slots
 			return nil
 		}
-		c := &served{conn: conn}
+		if p.l != l {
+			s.mu.Unlock()
+			(&served{conn: conn}).close(closeRefused) // of before RevokeAll, unread
+			<-s.slots
+			continue
+		}
+		c := &served{conn: conn, gone: make(chan struct{})}
 		s.conns[c] = true
 		s.connWG.Add(1)
 		s.counters.accepted.Add(1)
@@ -279,8 +302,10 @@ func (s *Server) Close() error {
 	}
 	s.mu.Lock()
 	var err error
-	for _, l := range s.listener {
-		err = errors.Join(err, l.Close())
+	for _, p := range s.ports {
+		if p.l != nil {
+			err = errors.Join(err, p.l.Close())
+		}
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
@@ -388,6 +413,7 @@ func (s *Server) endConn(c *served, ct connTrace, why error) {
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
+	close(c.gone)
 	ev := TraceEvent{Event: "close"}
 	if why != nil {
 		ev.Err = why.Error()

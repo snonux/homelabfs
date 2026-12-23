@@ -56,12 +56,16 @@ type OriginInspection struct {
 // or sealed frame, or a complete final frame that fails to decode, is
 // ErrCorrupt.
 func InspectOriginSource(ctx context.Context, backend Backend, stream record.OriginStream, limit OriginLimits) (OriginInspection, error) {
-	var out OriginInspection
 	limit, err := limit.normalize()
 	if err != nil {
-		return out, err
+		return OriginInspection{}, err
 	}
 	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
+	return s.inspect(ctx)
+}
+
+func (s *OriginSource) inspect(ctx context.Context) (OriginInspection, error) {
+	var out OriginInspection
 	layout, err := s.discover(ctx)
 	if err != nil {
 		return out, err
