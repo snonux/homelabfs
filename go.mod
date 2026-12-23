@@ -5,6 +5,7 @@ go 1.26.0
 require github.com/magefile/mage v1.15.0
 
 require (
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/hanwen/go-fuse/v2 v2.9.0
 	go.etcd.io/etcd/api/v3 v3.6.16
 	go.etcd.io/etcd/client/pkg/v3 v3.6.16

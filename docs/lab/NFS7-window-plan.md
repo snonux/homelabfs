@@ -489,9 +489,9 @@ fail-for-good). `HARD` =
 On `w6`, new lifetime: mount `HARD`; write and fsync 1 MiB; clean stop
 while mounted and idle; start a new lifetime within 10 s (if it fails,
 §5.3's no-daemon rule starts refuse-all at once); the next read on the old
-mount returns the same SHA-256 (the hard mount waits, then continues:
-G8's first half); `umount` at the first try. Wait recorded in seconds.
-STOP: data differs, wait > 60 s, a watchdog action. Evidence `$E/W7/`.
+mount, `O_DIRECT`, returns the same SHA-256 (it waits, seconds recorded, then
+continues: G8's first half) and raises READ in `mountstats`; `umount` first try.
+STOP: data differs, no READ, wait > 60 s, a watchdog action. Evidence `$E/W7/`.
 
 ### W8. 955 (NFS6): the mount profile with one and two clients
 

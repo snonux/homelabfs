@@ -203,6 +203,10 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 		if current < 0 || current != len(r.Waits)-1 {
 			if n := len(r.Waits); n > 0 && r.Waits[n-1].Outcome == OutcomePending {
 				w := &r.Waits[n-1]
+				retried := *w
+				retried.Attempts++ // the next wait's first attempt is also this one's retry
+				w.Defect = defect(retried)
+				w.Unreported = w.Defect != ""
 				w.Outcome, w.GaveUp = OutcomeSuperseded, m.sys.boottime()-w.First
 				superseded = true
 			}
@@ -217,8 +221,16 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 		w.Starting, w.Last, w.LastWorked = true, now, false
 		return nil
 	})
-	if superseded && len(r.Waits) > 1 {
-		m.reportWait(r, r.Waits[len(r.Waits)-2], slog.LevelWarn)
+	if n := len(r.Waits) - 2; superseded && n >= 0 {
+		old := r.Waits[n]
+		if !old.Unreported {
+			m.reportWait(r, old, slog.LevelWarn)
+			return err
+		}
+		m.reportWait(r, old, slog.LevelError)
+		if _, uerr := m.update(e, func(r *Record) error { r.Waits[n].Unreported = false; return nil }); err == nil {
+			err = uerr
+		}
 	}
 	return err
 }
@@ -329,7 +341,7 @@ func (m *Manager) reported(e *entry) (Record, error) {
 
 // defect applies gate G8: after a clean stop the first attempt must work.
 func defect(w Wait) string {
-	if w.Window && w.Stop == StopClean && (w.Attempts > 1 || w.GaveUp > 0) {
+	if w.Window && w.Stop == StopClean && (w.Attempts > 1 || w.GaveUp > 0 || w.Busy) {
 		return DefectRetryAfterCleanStop
 	}
 	return ""
@@ -350,6 +362,7 @@ func (m *Manager) giveUp(e *entry, why Outcome, c *child) (Record, error) {
 			w.overrun(w.Last-w.First >= window) // busy when the window was over, or only shortly before
 		}
 		w.Outcome = why
+		w.LastWorked = false // the mount is still there: a umount that exited 0 did not end it
 		w.Defect = defect(*w)
 		return nil
 	})

@@ -17,8 +17,9 @@ import (
 	"time"
 )
 
-// As shown by Linux 6.8 for a mount and a bind of the NFS front end.
-const recorded = `29 27 0:26 / /var/tmp/m rw,relatime shared:5 - nfs 127.0.0.1:/ rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=127.0.0.1,mountvers=3,mountport=20490,mountproto=tcp,lookupcache=pos,local_lock=all,addr=127.0.0.1
+// As shown by Linux 6.8 for a mount and a bind of the NFS front end; nosuid and
+// nodev were added later, by hand.
+const recorded = `29 27 0:26 / /var/tmp/m rw,nosuid,nodev,relatime shared:5 - nfs 127.0.0.1:/ rw,vers=3,rsize=65536,wsize=65536,namlen=255,acregmin=1,acregmax=1,acdirmin=1,acdirmax=1,hard,nolock,proto=tcp,port=20490,timeo=600,retrans=2,sec=sys,mountaddr=127.0.0.1,mountvers=3,mountport=20490,mountproto=tcp,lookupcache=pos,local_lock=all,addr=127.0.0.1
 31 27 0:26 / /var/tmp/a\040b ro,relatime - nfs 127.0.0.1:/ rw,vers=3,hard,port=20490
 `
 

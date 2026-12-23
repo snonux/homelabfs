@@ -1,9 +1,11 @@
 # HomelabFS alert rules (task SN13; normative source docs/spec/Observability.md,
 # "Alert rules"). Prometheus 2.x/3.x rule file format.
 #
-# Status: not installed anywhere. Installing this file into the f3s Prometheus
-# is outside SN13 and outside the project's lab-only scope until the owner
-# approves it (W5). No rule restarts, fences or kills anything; alerts notify.
+# Status: not installed anywhere, checked offline only (W5, task p15).
+# Installing this file into the f3s Prometheus is a deployment step outside the
+# project's lab-only scope. No rule restarts, fences or kills anything.
+# A rule whose series no daemon path emits yet can never fire: see
+# docs/spec/Observability-daemon-wiring.md, "What the daemon emits".
 #
 # Thresholds are lab/canary defaults, not measured SLOs. They are parameters:
 # replace them from the approved acceptance profiles once calibrated
@@ -17,6 +19,9 @@
 # zfs_pool_size_bytes and zfs_dataset_used_by_snapshots_bytes are parameters:
 # map them to the f3s exporter's series before installing, and drop those two
 # rules on hosts without such an exporter.
+# HomelabFSCSICredentialsExpire reads the guest's own textfile of the CSI node
+# service (docs/spec/CSI-driver.md, "Metrics"), without volume and node labels:
+# the scrape's instance label says which guest it is.
 #
 # Severity: page = act now; warn = look during working hours.
 groups:
@@ -177,6 +182,24 @@ groups:
         annotations:
           summary: "HomelabFS metrics of node {{ $labels.node }} are failing or stale"
           description: "A volume's metrics call failed or was rejected, or the textfile is older than three 30 s intervals."
+      - alert: HomelabFSSnapshotStale
+        expr: homelabfs_snapshot_age_seconds > 60 or homelabfs_operation_age_seconds > 60
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "HomelabFS on node {{ $labels.node }} is stuck or shows old state for volume {{ $labels.volume }}"
+          description: "Either the snapshot is over 60 s old, so the daemon cannot read its own state and the volume's other series are as old, or the volume's worker has been in one operation for over 60 s, as on a hung disk. `homelabfs status` shows the wait reason."
+      - alert: HomelabFSVolumeBlocked
+        expr: >-
+          homelabfs_admin_state{admin_state="BLOCKED"} == 1
+          unless on (volume, node) homelabfs_operator_needed == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} is BLOCKED"
+          description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
       - alert: HomelabFSOperatorNeeded
         expr: homelabfs_operator_needed == 1
         for: 0m
@@ -245,3 +268,20 @@ groups:
         annotations:
           summary: "Volume {{ $labels.volume }} dropped metric series ({{ $labels.reason }})"
           description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."
+      # The CSI node service. 14 days is also when its own log starts to warn.
+      - alert: HomelabFSCSICredentialsExpire
+        expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 1209600
+        for: 15m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The CSI credentials on {{ $labels.instance }} end in less than 14 days"
+          description: "Replace the files of --credentials, then restart the node service's pod: they are read once, at the start."
+      - alert: HomelabFSCSICredentialsExpire
+        expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 172800
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "The CSI credentials on {{ $labels.instance }} end in less than 2 days or have expired"
+          description: "Once they have expired no volume can be mounted or unmounted there. Replace the files of --credentials, then restart the node service's pod."
