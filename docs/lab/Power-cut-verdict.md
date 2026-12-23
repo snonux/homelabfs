@@ -157,9 +157,17 @@ job of a later round of the same run, or the case `left`
   could not use**, and builds a new store from the journal. If a cut was allowed to take that
   one, a lost sync in another block of the same volume is not seen. So the volumes that were
   reused are the proof, and those that rebuilt prove only their one block.
+- **A sync that the writer had not reported when the power went.** The judge then does not
+  know of it, so a version lost under it passes as harmless: at most about 4.5 % of the
+  volumes that keep writing (review of o55, round 4).
 - **A cut in the start of a volume that was trimmed before.** The `left` volume of
   a round has no Trim, also with `--trim`; the `trim` volume is opened after its
   cut, but not cut again.
+
+**So a report says no more than this:** no acknowledged command was lost in N cuts; in the
+volumes whose store was reused, everything a client can read was right; in those that were
+rebuilt from the journal, the one block that the start named was one that the cut was
+allowed to take, and their other blocks were not examined. With the three numbers.
 
 The verdict `runs` names each run that was read, its rounds and its build.
 **`judge` cannot know of a folder that it was not given.** So every run that began
