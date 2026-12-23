@@ -72,7 +72,10 @@ func wantPinsCounted(f *fixture, when string) {
 
 // fullRig is a volume filled up to one limit of its history. "off" and "on"
 // are Trim; "later" fills with Trim off and starts with it on from then on,
-// which fills a volume also where Trim keeps a history short.
+// which fills a volume also where Trim keeps a history short. With "on" the
+// volume need not fill: a trim paced by the limits (task ub5) makes room in
+// time, but not for certain under limits as small as these. Then r.roomy is
+// set, after more files than fit without a trim.
 func fullRig(t *testing.T, c removeCase, trim string) *removeRig {
 	f := &fixture{t: t, backend: "sim", counter: 20000}
 	if trim != "off" { // only a persistent index can start on a trimmed journal
@@ -86,13 +89,20 @@ func fullRig(t *testing.T, c removeCase, trim string) *removeRig {
 	f.c.Storage.Reuse, f.c.Storage.Trim = trim == "on", trim == "on"
 	f.start()
 	r := &removeRig{fixture: f, c: c, other: map[string]string{}}
-	r.fill()
+	if trim == "on" {
+		r.roomy = !r.fillTo(trimmedFiles)
+	} else {
+		r.fill()
+	}
 	last := r.names[len(r.names)-1]
 	if f.ok(fsapi.Command{Operation: fsapi.Lookup, Parent: r.root(), Name: last, Unreferenced: true}).Attr.Size == 0 {
 		r.other[last] = "" // its write was the refused command
 	}
 	return r
 }
+
+// trimmedFiles is more than any history case holds with Trim off.
+const trimmedFiles = 200
 
 func TestReadAtEveryHistoryLimit(t *testing.T) {
 	for _, c := range removeCases() {
@@ -104,8 +114,10 @@ func TestReadAtEveryHistoryLimit(t *testing.T) {
 				t.Parallel()
 				r := fullRig(t, c, trim)
 				r.readAll("serving")
-				r.wear() // setattrs and lookups use up all they may
-				r.readAll("worn")
+				if !r.roomy {
+					r.wear() // setattrs and lookups use up all they may
+					r.readAll("worn")
+				}
 				if trim == "later" {
 					r.forget(len(r.held))
 					if err := r.service.Close(); err != nil {
@@ -124,7 +136,12 @@ func TestReadAtEveryHistoryLimit(t *testing.T) {
 				if done := r.remove(); done < 3 {
 					t.Fatalf("only %d removing commands passed after the reads", done)
 				}
-				r.other[r.names[0]] = "con" // remove shortened it
+				if trim == "off" && len(r.names) == 0 {
+					t.Fatal("every remove passed on a full history that nothing trims")
+				}
+				if len(r.names) != 0 { // else trims made room for every remove
+					r.other[r.names[0]] = "con" // remove shortened it
+				}
 				r.readAll("after the removes")
 			})
 		}
