@@ -207,7 +207,6 @@ func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim, si
 func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim record.Reclaim) (done bool, err error) {
 	// It is owed no more. laterFrames never charged a reclaim that does not
 	// fit; one that fitted then can have got a late pin since (oweCitation).
-	// No test holds this line.
 	s.settle(reclaim.Object)
 	for _, try := range []struct {
 		tier journalTier
