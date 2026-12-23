@@ -1,14 +1,14 @@
 {
  "about": "NFS guest gate (task tb5, docs/lab/Guest-gate.md): every value that only the r8 window, a read-only look at Rocky after it, or the review of the build can give. null means not set: guestgate.sh refuses to plan and to run. The rules for each value are PLACEHOLDERS in tools/lab/guestgate_eval.py.",
  "placeholders": [
-  {"name": "R8_RUN", "value": null, "from": "run name of the NFS7 window whose W6, W7, W8 and W9 passed"},
-  {"name": "R8_W9", "value": null, "from": "outcome of W9 in that window's state.json: passed"},
-  {"name": "KERNEL", "value": null, "from": "uname -r in that window's W9-final/rocky.txt"},
-  {"name": "PROFILE", "value": null, "from": "the mount profile that W8 showed to be usable; must be p2, the one internal/nodemount mounts with"},
+  {"name": "R8_RUN", "value": "nfs7-20261223-r8", "from": "run name of the NFS7 window whose W6, W7, W8 and W9 passed"},
+  {"name": "R8_W9", "value": "passed", "from": "outcome of W9 in that window's state.json: passed"},
+  {"name": "KERNEL", "value": "5.14.0-741.35.1.el9_9.x86_64", "from": "uname -r in that window's W9-final/rocky.txt"},
+  {"name": "PROFILE", "value": "p2", "from": "the mount profile that W8 showed to be usable; must be p2, the one internal/nodemount mounts with"},
   {"name": "HOMELABFS_COMMIT", "value": null, "from": "the full hash of the reviewed commit of main that contains vb5, 1c5 and 2c5; homelabfs and guestgate-mount are both built from a clean checkout of it"},
   {"name": "HOMELABFS_SHA256", "value": null, "from": "SHA-256 of homelabfs as the reviewer built it from HOMELABFS_COMMIT with the command of docs/lab/Guest-gate-run.md; not the binary of the window"},
-  {"name": "MSYNC_LIMIT_MS", "value": null, "from": "G5's stated time: 3 x the largest msync_ms of W8/p2/b/mmap.out, at most 60000"},
-  {"name": "OP_SLOWEST_MS", "value": null, "from": "the largest time of a PROGRESS line in W8/p2/a/put.out and W8/p2/e/rename.out; sets the time caps of G4"},
-  {"name": "G7_IMAGE", "value": null, "from": "full ID of a container image with sh, cat, date, dd, mv, sleep and tr that is in Rocky's podman store (podman images --no-trunc); nothing is pulled"}
+  {"name": "MSYNC_LIMIT_MS", "value": 822, "from": "G5's stated time: 3 x the largest msync_ms of W8/p2/b/mmap.out, at most 60000"},
+  {"name": "OP_SLOWEST_MS", "value": 16.8, "from": "the largest time of a PROGRESS line in W8/p2/a/put.out and W8/p2/e/rename.out; sets the time caps of G4"},
+  {"name": "G7_IMAGE", "value": "9e021fdeb530397bee9505039ee4349da531384721884871692ac86dc4119c21", "from": "full ID of a container image with sh, cat, date, dd, mv, sleep and tr that is in Rocky's podman store (podman images --no-trunc); nothing is pulled"}
  ]
 }
