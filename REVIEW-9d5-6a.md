@@ -131,3 +131,78 @@ an authority, and later absence changes nothing. It does cost availability: see 
 The full suites, the lab, FreeBSD, a real power cut or SIGKILL, four nodes (M2), and mutants.
 Of the author's tests only `TestNewAuthority...` and `TestSameAuthority...` in `daemoncli`
 ran, as a baseline, and passed. My tests ran with `-race`.
+
+# Round 2
+
+**PASS with conditions.** Only the difference `cb0510d5..039a46e3`. M1 to M7 are answered, and
+kind 14 held against every attack. The conditions are two corrections of message text, R2-1
+and R2-2. Neither blocks.
+
+## Findings
+
+**R2-1. A's log offers a replacement for a node that is refusing because it holds the data.
+Does not block; condition.**
+
+- *Reproduce:* `TestR9d56a2StepsReplaceTheRefusingHolder`. Only C's disk holds the
+  acknowledged write (32 files), and C refuses. A's log lists C under "no session yet" and
+  gives the steps, with "put a replacement into the cluster file". With C replaced, A
+  grants, and B creates the same file name in an empty volume. No node refuses.
+- The text does say "see the log there" and "gone for good", so this needs an operator who
+  replaces a node that is alive, or one who cannot read the log of a dead one. But nothing says
+  what is at stake. The design does ("A disk that is gone cannot be asked"); the log does not.
+- Without a replacement the same steps are safe: C refuses again and A grants nothing
+  (`TestR9d56a2StepsWithTheHolder`).
+- *Cure:* say in the log: "Never replace a node that refuses: it holds data. A replaced node's
+  disk is not asked; if the volume was ever written, it may hold the only copy."
+
+**R2-2. "A write cut that way was never acknowledged" is not true for every file it is said
+about. Does not block; condition.**
+
+- *Reproduce:* `TestR9d56a2TornCopyOfAnAcknowledgedWrite`. The only file is a torn copy in
+  `replica-v3` of a write of C that was acknowledged. The message still says it. By reading,
+  it is the same for a frame that was whole for long and went bad later, and for many
+  damaged files at once.
+- The advice after it is safe, because it depends on "if nobody ever wrote to this volume".
+  The sentence before it can make somebody believe that this is so.
+- *Cure:* say it only for a single damaged file in `origin-v3`, and as "can be"; or drop it.
+
+## The word of a node (kind 14)
+
+| Attack | Result |
+|---|---|
+| Who sends it, for whom | only for itself: header, envelope and session must name the same launch. Only to A. A node that lies is not covered, as with every other message |
+| Replayed from an earlier session | refused without a session and on the next one; it does not count (`TestR9d56a2ReplayedWord`) |
+| Another authority | refused by its hash; an install of another authority clears it on both sides (`TestR9d56a2WordOfAnotherAuthority`) |
+| Another boot | A is named with its launch, so a restarted A is not A under that authority. A restarted B is not admitted; for C, A keeps to the launch it saw first |
+| Before the check has ended | not possible: the pass is kept only after the scan, and a session needs the install that follows it |
+| Before a later write of the same node | harmless: after the install it writes only under this authority. Copies of old streams that it takes later are refused by its next scan |
+| Lost | A goes on waiting; the next session brings it (`TestR9d56a2LostWord`). A failed send ends the session (`TestR9d56a2WordNotSent`) |
+| Before the sender's READY | counts only with it (`TestR9d56a2WordBeforeReady`) |
+| Peer without the key, or older | says nothing, and A names it. An older A ends the session of a node that sends it; the design says to update all nodes first |
+| Restart of A or of the sender | all of it is in memory only and gone; the old authority cannot be completed then, which is safe |
+| Existing kinds, journal on disk | unchanged: tag 14 comes after 13, and the numbers 20 and 23 are fixed. It is a control body, which the journal's decoder rejects by its magic. The existing codec, transport and authz tests pass |
+
+If C runs without the key, setting it and restarting C is not enough, since C's launch is
+another one then. A's log says so only after that restart (`TestR9d56a2KeySetLater`). One
+more half sentence in the first message would save a round.
+
+## The earlier findings
+
+| Finding | Now |
+|---|---|
+| M1 | cured: A grants nothing beside a node that did not say that it looked |
+| M2 | named in the design, not cured; R2-1 is the way to it |
+| M3 | cured, but for R2-2 |
+| M4 | cured: a read error is looked at again, ten times. If data shows up in a later look, it stays refused |
+| M5 | cured: the steps are in the log and in the design; but see R2-1 |
+| M6, M7 | taken over into the design |
+
+One thing to keep in mind: the design says that the loss of one node hides no acknowledged
+write, because it is on O's disk and its grant on A's. That is true today only because A takes
+no client calls. Once A does, O and A are the same disk, and the sentence and the steps must
+be looked at again.
+
+## Not run in round 2
+
+The full suites, the lab, FreeBSD, a real power cut, a real mix of old and new binaries, and
+mutants. My tests ran with `-race`, 10 times in `normalnode` and 3 times in `daemoncli`.
