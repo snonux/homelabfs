@@ -3,9 +3,9 @@
 // (internal/csihostapi) and the guest's mount library (internal/nodemount). It
 // builds on Linux only.
 //
-// It is a library. Nothing in this repository starts it, no command links it,
-// and it opens no listener: a caller registers the services with its own gRPC
-// server. The storage daemon must never import it.
+// It is a library and opens no listener: a caller registers the services with its
+// own gRPC server. Only the command homelabfs-csi links it (internal/csicommand).
+// The storage daemon must never import it.
 //
 // The Controller validates static canary PVs and nothing else: no CreateVolume,
 // no ControllerPublishVolume, no contact with a host or a guest.

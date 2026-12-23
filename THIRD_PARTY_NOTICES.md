@@ -2,8 +2,8 @@
 
 > **What:** The license notices of the pinned third-party Go modules and how
 > they are scoped. **When:** Before adding or upgrading a dependency or
-> shipping a binary. **Sections:** github.com/hanwen/go-fuse/v2 v2.9.0;
-> golang.org/x/sys v0.49.0 and v0.28.0; github.com/magefile/mage v1.15.0
+> shipping a binary. **Sections:** github.com/godbus/dbus/v5 v5.2.4;
+> github.com/hanwen/go-fuse/v2 v2.9.0; golang.org/x/sys v0.49.0 and v0.28.0; github.com/magefile/mage v1.15.0
 > (build tooling); github.com/winfsp/cgofuse v1.6.0 (comparison experiment).
 > This summary is not normative; the text below decides.
 
@@ -17,7 +17,8 @@ daemon binary.
 |---|---|---|---|
 | `github.com/magefile/mage` | v1.15.0 | Root build tooling (`magefile.go`), not linked into the daemon or controllers | Apache-2.0 |
 | `golang.org/x/sys` | v0.49.0 | Root local-I/O support | BSD-3-Clause |
-| `github.com/container-storage-interface/spec` | v1.14.0 | Generated CSI gRPC types for `internal/csidriver`; no command links it yet. Uses the gRPC and protobuf modules that were there already | Apache-2.0 |
+| `github.com/container-storage-interface/spec` | v1.14.0 | Generated CSI gRPC types for `internal/csidriver`; only the command `homelabfs-csi` links it. Uses the gRPC and protobuf modules that were there already | Apache-2.0 |
+| `github.com/godbus/dbus/v5` | v5.2.4 | System bus client of `homelabfs-csi node-launch`, whose image has no other program that could ask systemd | BSD-2-Clause |
 | `sigs.k8s.io/yaml` | v1.4.0 | Test of the CSI manifests (`deploy/csi`); it was an indirect module of etcd already | MIT and BSD-3-Clause, parts Apache-2.0 |
 | Kubernetes OpenAPI definitions | v1.36.5 | Excerpt in `deploy/csi/testdata/k8s-schema.json`, for the same test; never shipped ([license](deploy/csi/testdata/LICENSE-kubernetes)) | Apache-2.0 |
 | `github.com/kubernetes-csi/csi-test/v5` | v5.6.0 | csi-sanity test tool only, own module | Apache-2.0 |
@@ -33,6 +34,34 @@ below matches those pinned module sources. Build tooling notices apply when
 redistributing that tooling; they do not imply Mage is linked into runtime
 binaries. System FUSE libraries and kernel components used to run the experiments
 are supplied separately and retain their own distribution notices.
+
+## github.com/godbus/dbus/v5 v5.2.4
+
+Copyright (c) 2013, Georg Reinke (<guelfey at gmail dot com>), Google
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## github.com/hanwen/go-fuse/v2 v2.9.0
 

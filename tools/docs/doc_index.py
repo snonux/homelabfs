@@ -132,7 +132,7 @@ LIVE = [
         ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
         ("docs/spec/CSI-driver.md", "CSI driver services: capabilities, PV form, error codes, interrupted calls, csi-sanity and its skips."),
-        ("docs/spec/CSI-deployment.md", "CSI deployment manifests (never applied): decisions, how the node service runs, what the missing command must provide."),
+        ("docs/spec/CSI-deployment.md", "CSI deployment manifests (never applied): decisions, how the node service runs, what the command homelabfs-csi provides."),
         ("docs/spec/Kernel-policy.md", "Canary kernel and artifact policy."),
         ("docs/spec/Acceptance-profiles.md", "Synthetic canary acceptance profiles."),
         ("docs/spec/Disposable-behavior.md", "Disposable native behavior command."),
@@ -358,8 +358,7 @@ def render(root=ROOT):
             if parts:
                 out.append(parts_line(path, parts, root))
     out += ["\n", "## History: do not load unless needed\n", "\n",
-            "Frozen or superseded material, one line per folder. Open a file only when\n",
-            "a task names it.\n", "\n"]
+            "Frozen or superseded, one line per folder. Open a file only when a task names it.\n", "\n"]
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
         out.append(f"- [{target}]({link(target)}) ({n} files): {desc}\n")

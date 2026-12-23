@@ -388,6 +388,7 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 | `HomelabFSFrontierUnknown` | `homelabfs_frontier_known == 0` while `serving_ready == 1` | 10m |
 | `HomelabFSPlacementIncomplete` | `increase(homelabfs_placement_incomplete_total[30m]) > 0` | warn only; placement is advisory |
 | `HomelabFSMetricsDropped` | `increase(homelabfs_metrics_dropped_series_total[1h]) > 0` | warn |
+| `HomelabFSCSICredentialsExpire` | `homelabfs_csi_credentials_expiry_timestamp_seconds - time()` below 14 days (warn) or 2 days (page); from the [CSI node service](CSI-driver.md#metrics), not the daemon | 15m |
 
 No rule restarts, fences or kills anything; alerts notify. Installing the rule
 file into the f3s Prometheus is outside SN13 and outside this project's
