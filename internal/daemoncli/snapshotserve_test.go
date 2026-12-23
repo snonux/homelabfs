@@ -430,10 +430,11 @@ func TestSnapshotServiceNeedsB(t *testing.T) {
 	a := s.serves[0]
 	next := s.auth
 	next.OwnerPartner.Incarnation = uuidN(0x66) // a launch that never answers
+	before := len(s.logs[0].String())           // A reported while B was not READY at the start
 	if err := a.node.Replication().Install(next); err != nil {
 		t.Fatal(err)
 	}
-	s.await("a report", func() bool { return strings.Contains(s.logs[0].String(), "snapshot barrier") })
+	s.await("a report", func() bool { return strings.Contains(s.logs[0].String()[before:], "snapshot barrier") })
 	if v, _ := a.snapshot.current(); v != nil {
 		t.Fatal("a service without B")
 	}
