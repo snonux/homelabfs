@@ -3,7 +3,8 @@
 > **What:** independent review, round 1, of `origin/ec5-journal-use` at
 > `bdde8747` against `origin/main` at `a845ec0c`. Report only, no code changed.
 > **When:** before ec5 is merged. **Sections:** Verdict; Blocking;
-> Non-blocking; The questions; Checks run; Not checked.
+> Non-blocking; The questions; Checks run; Not checked; Round 2.
+> **Round 2, at the end, is the current verdict: PASS.** The rest is round 1.
 
 ## Verdict
 
@@ -157,3 +158,31 @@ On the merged tree unless noted:
 FreeBSD and ZFS runs, a real Prometheus with the bridge, a real Linux NFS
 client (it caches reads, which may save some pins), `-race` for `metrics` and
 `daemoncli`, `crap-check.sh` (not available here).
+
+## Round 2
+
+`git diff ae80b8f5 738cd48d`, tested on the head `404f5f32`. **PASS**: B1, B2 and
+B3 are closed, N1 to N5 answered.
+
+| Finding | State | How checked |
+|---|---|---|
+| B1 copy too late | closed | The paragraph and both alert texts say: copy at 80 %, no restart, nothing twice. Its numbers are those of round 1 |
+| B2 way out | closed | `bytes` and `segments`: raise `nfs_logical_bytes` and restart, and keep it. `operations` and `frames`: a new volume |
+| B3 alerts too late | closed | `for: 0m` in both; the page text also fits a full volume. The filling volume of round 1 is now a promtool test: warning at minute 12, page at 18, full at 20 |
+| N1 blocked volume | answered | Described in `Observability.md` |
+| N2, N3 | answered | Both are in the paragraph |
+| N4 mutants | answered | 4 of the 6 survivors are killed now. `owe-no-diff` and `published-start` still survive and look equivalent |
+| N5 timing without promtool | answered | `TestHistoryAlertsFireInTime` checks threshold plus wait in every run |
+
+Checks: `metrics` with promtool 0.317.0, `admin`, and the history tests of
+`fsservice` and `daemoncli`: ok. Apart from a comment, no product code changed
+since round 1, so I did not repeat its long runs.
+
+Non-blocking:
+
+- **R2-1.** `xc5` makes part of this text untrue: with it a full volume can be
+  copied at any time, also after restarts. Whichever of the two is merged second
+  must change the `operations` item of the paragraph and both alert texts.
+  The two branches merge without a text conflict, so nothing will point it out.
+- **R2-2.** For `bytes` and `segments` at 128 MiB already, the text names no way
+  out. It is the same as for `operations`: a new volume.
