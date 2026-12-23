@@ -1,9 +1,9 @@
-# Review of zb5, round 1: PASS
+# Review of zb5: round 1 PASS, round 2 (the merge) PASS
 
 > **What:** independent security review of `origin/zb5-views` (`b0db6888`) against main `772ac14a`:
 > read-only views under CSI, and the design of subtree views. Report only. **When:** before the
 > merge with `mc5`, and before subtree views are built. **Sections:** Verdict; Findings; Answers
-> 1 to 7; Mutants; What ran; Not checked.
+> 1 to 7; Mutants; What ran; Not checked; Round 2, the merge and N1 to N7.
 
 ## Verdict
 
@@ -198,5 +198,28 @@ same value today; together with a front end that is not told, it is killed.
 - `TestK05ReadOnlyView` and every other real mount: this machine has no NFS client. I read the test.
 - FreeBSD at run time, and any lab host.
 - The whole `daemoncli` suite, `gb5` beyond its list of files, and mc5's slice 1 as such.
+
+## Round 2, the merge and N1 to N7
+
+**PASS** for the merge `0b863513` and `0b863513..6e432670`. N1 to N7 are done; nothing blocks.
+
+- **Merge:** right. `ReadOnly: server.ReadOnly()` is in the new `csihost.Config`; `backend.go` tells
+  `refusing` before the revocation and before every mark, and keeps the check of the kind.
+- **Another kind or view than the stage's: never served** (tried). 270 random steps with real processes: key
+  right, wrong kind, other view, unreadable; SIGHUP; daemon, supervisor or both killed; start, stop, Stage,
+  Unstage. Restoring the key and SIGHUP served the same stage every time. The daemon still decides by itself.
+- **Host API beside refuse-all** (tried in the same steps): it refused every Stage and Publish, of both kinds and
+  both views, and an Unstage with another generation, epoch or view. The records stayed as they were. A right
+  Unstage freed the claim. It opens only under the records' lock, after the daemon was reaped, and its
+  `Drop` still fails while refuse-all does not listen (read), so no claim goes with an open domain.
+- **Ready line** (tried): without `read_only` it counts as read-write, so an older daemon passes only for a
+  writer's view. `tells_no_restart` is taken as before. mc5's verdict: "would restart" for a reader's
+  stage, also after a wrong start; "would not", with the key's name, while the key is wrong.
+- **Without the key** (tried): ready line, `Status` and record have the same bytes as main `8203bd29`.
+- **Not blocking, tests only:** 17 mutants, 12 killed. No test needs the comparison **without** a stage (three
+  mutants), the recorded **view** in the host API (only the kind), or the pod's mode in the bind (N5).
+  Each fails closed or has another barrier behind it.
+- **Ran:** CSI, supervisor and verdict tests of `daemoncli`, and `csihost`, `csirecord`, `csihostapi`,
+  `csidriver`: passed. `go vet` for FreeBSD and the document checks: clean. No real mount, no FreeBSD run.
 
 **PASS**
