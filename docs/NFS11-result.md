@@ -4,7 +4,8 @@
 > NFS-served volumes (`internal/nfsbudget`, default 64 MiB, at most 128 MiB),
 > its tests, and findings NFS11-F1 (no reopen after about 500 writes; fixed
 > by storage step S4a),
-> NFS11-F2 (soft-mount timeout) and NFS11-F3 (REMOVE returns no budget).
+> NFS11-F2 (soft-mount timeout) and NFS11-F3 (REMOVE returns no budget), and
+> how many small files a volume takes in its life (task vb5).
 > **When:** before changing a volume budget or the journal, replay or progress
 > limits, before G5 or G9, or before running `tools/lab/nfs11-budget.sh`.
 > **Sections:** what was built, evidence, findings, for the orchestrator.
@@ -167,6 +168,29 @@ over-budget) and has not run again.
   with 512 KiB writes got NOSPC at write 127 (about 63.5 MiB). It does not
   accept a journal it cannot replay, but every byte ever written counts.
   This is why the budget raises the journal and replay bounds together.
+
+- **Small files in a volume's life (task vb5, 2026-12-22).** Reservation
+  files were never removed, so no volume took more than about 4,096 creates.
+  With the default NFS budget another limit ends most volumes earlier. Files
+  accepted until NOSPC, over NFS RPC on one connection
+  (`HFS_VB5_EVIDENCE=1 go test ./internal/nfsfront -run SmallCreateBudget -v`):
+
+  | Each file | Trim | Before vb5 | Since vb5 | What ends it now |
+  | --- | --- | --- | --- | --- |
+  | create | off | 4,095 | 4,095 | the 4,096 live objects |
+  | create, 1-byte write | off | 3,840 | 3,840 | the operation receipts |
+  | create, remove | off | 2,868 | 2,868 | the operation receipts |
+  | create, write, remove | off | 2,389 | 2,389 | the operation receipts |
+  | create, remove | on | 4,095 | over 6,000 (test stopped) | not reached |
+  | create, write, remove | on | 2,813 | 2,813; goes on after a restart | probably the receipts, before the first trim |
+
+  "The operation receipts" are `StorageOperations` (16,384), of which growing
+  commands may use 7/8 (14,336). With Trim off, as `nfs-serve` runs, they are
+  never freed, also not by a restart. So **the guest gate is not stopped by
+  reservation files, before or after vb5**: its largest case, G4, names 1,500
+  files, and its fill case ends at the objects limit by design, each on a new
+  volume. A volume that lives longer than some 2,400 small files needs Trim
+  or a larger receipt limit, not only vb5.
 
 ## For the orchestrator (local Linux machine)
 
