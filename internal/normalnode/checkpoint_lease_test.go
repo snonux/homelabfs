@@ -701,14 +701,33 @@ func TestLeaseVerifiesWhatItPromised(t *testing.T) {
 		if err := l.VerifyArchive(t.Context(), c.stream(), 1, m.Archive[i].Last); err != nil {
 			t.Error(err)
 		}
-		if err := l.VerifyArchive(t.Context(), c.stream(), 1, cut.Through+1); err == nil {
-			t.Error("verified beyond the cut")
+		if err := l.VerifyArchive(t.Context(), c.stream(), 1, cut.Through+1); err == nil || !strings.Contains(err.Error(), "leased checkpoint does not cover") {
+			t.Errorf("beyond the leased cut: %v", err)
 		}
 		if err := l.VerifyArchive(t.Context(), m.Sources[(slices.Index(m.Sources, cut)+1)%len(m.Sources)].Stream, 1, 1); err == nil {
 			t.Error("verified another node's stream")
 		}
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// remnantJournal is a journal whose first instance a trim left in part.
+type remnantJournal struct{ ownJournal }
+
+func (remnantJournal) Remnant() bool { return true }
+
+// A release whose last instance is only partly unlinked is not finished, though
+// no whole instance below its end is left.
+func TestLeaseARemnantIsNotFinished(t *testing.T) {
+	c := newLeaseWorld(t)
+	first := c.given()
+	c.trimmedRoom()
+	for partly, src := range map[bool]ownJournal{false: c.ownSource(), true: remnantJournal{c.ownSource()}} {
+		got, err := surveyOwn(t.Context(), c.stream(), src)
+		if err != nil || (got.unfinished != nil) != partly || partly && got.unfinished.Checkpoint != first {
+			t.Errorf("partly unlinked %v: %+v, %v", partly, got.unfinished, err)
+		}
 	}
 }
 
