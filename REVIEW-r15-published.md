@@ -1,6 +1,6 @@
 # Review r15, slice 3a: published transactions
 
-**BLOCKED** on D.
+**BLOCKED** for the merge, on D.
 
 > **What:** independent review of `origin/claude/homelab-fs-r15-published`
 > (`c61ccf8f`) against its base `e840dd35`. **When:** before the merge of slice
@@ -85,7 +85,15 @@ one more pair of references for each slot, for its lifetime.
 | `golangci-lint` | the one old issue, `reopen_budget_test.go:488` |
 | Docs checks | sizes and links pass; the index misses only `REPORT-r15.md` |
 
-Race suites on the merged tree are still running; see the table in the next commit.
+Suites on the merged tree, without my tests:
+
+| Suite | Result |
+|---|---|
+| `-race`: `origintxn`, `replication/simtest`, `replication/verify`, `journal/record`, `logicalview`, `txconformance`, `recovery/selection` | ok |
+| `-race`: `fsservice`, transaction and real-verifier tests | ok |
+| `normalnode`, without `-race` | ok |
+| `-race`: all other `fsservice` tests | not run (stopped before a result) |
+| `-race`: `normalnode` | not run |
 
 ## What holds
 

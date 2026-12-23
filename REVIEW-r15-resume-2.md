@@ -1,6 +1,6 @@
 # Review r15, resume part, round 2
 
-**BLOCKED** on C. My A and B from round 1 are fixed.
+**BLOCKED** for the merge, on C. My A and B from round 1 are fixed.
 
 > **What:** independent review of `origin/r15-resume-fix` (`05234075`; code hunks
 > `8628d3c3..003ee4b0`). **When:** before the merge of the resume part.
@@ -102,7 +102,15 @@ gave another outcome in 5 of 6 lengths; with the copy in none.
 
 The first model run stopped at N1. After that, my model's caller keeps the union.
 
-Race suites on the merged tree are still running; see the table in the next commit.
+Suites on the merged tree, without my tests:
+
+| Suite | Result |
+|---|---|
+| `-race`: `origintxn`, `replication/simtest`, `replication/verify`, `journal/record`, `logicalview`, `txconformance`, `recovery/selection` | ok |
+| `-race`: `fsservice`, transaction and real-verifier tests | ok |
+| `normalnode`, without `-race` | ok |
+| `-race`: all other `fsservice` tests | not run (stopped before a result) |
+| `-race`: `normalnode` | not run |
 
 ## What holds
 
