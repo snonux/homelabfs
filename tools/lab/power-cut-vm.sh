@@ -94,9 +94,10 @@ full() {
 }
 
 # zfsfull: each line of rounds.txt has both boots and the acknowledged count, without which
-# the second run proves nothing. At "failed" a refused start is the known gap (task 9c5).
+# the second run proves nothing. At "failed" a start that half a frame refuses is the known
+# gap (task 9c5), if every acknowledged record is in front of it. Any other error is a FAIL.
 zfsfull() {
-	local k at name dir log acked boot rc
+	local k at name dir log acked boot rc gap
 	mkdir "$E/zfsfull"
 	put "$BIN/segment.test" bin/segment.test && "$VM/vssh" "chmod 0500 $ROOT/bin/segment.test" || stop 'segment.test'
 	for k in $(seq "$LAST"); do
@@ -114,10 +115,24 @@ zfsfull() {
 			start_vm
 			segment_test "HFS_ZFS_FULL_ACKED=$acked" >"$log.after" 2>&1 || rc=$?
 			grep -q '^=== RUN  *TestZFSFull$' "$log.after" || stop "$name: the second run gave no answer"
-			echo "$name acknowledged $acked boot_before $boot boot_after $(boot_of) exit $rc" | tee -a "$E/zfsfull/rounds.txt"
-			[ "$at$rc" = failed1 ] || [ "$rc" = 0 ] || stop "$name: FAIL ($log.after)"
+			gap=''
+			if [ "$at$rc" = failed1 ] && in_front; then gap=' half a frame, every acknowledged record in front of it'; fi
+			echo "$name acknowledged $acked boot_before $boot boot_after $(boot_of) exit $rc$gap" | tee -a "$E/zfsfull/rounds.txt"
+			[ "$rc" = 0 ] || [ -n "$gap" ] || stop "$name: FAIL ($log.after)"
 		done
 	done
+}
+# in_front: the second run says only that half a frame refused it, and not how many records
+# are in front. So the same test counts them in a copy that is cut there; the volume stays.
+in_front() {
+	local tail file from size dir=$dir
+	tail=$(sed -n 's/^ *[a-z_]*_test\.go:[0-9]*: \(.*\)$/\1/p' "$log.after")
+	[[ $tail =~ ^incomplete\ journal\ tail\ (segments/[A-Za-z0-9/._-]+)\ at\ ([0-9]+)\ of\ ([0-9]+)$ ]] || return 1
+	file=${BASH_REMATCH[1]} from=${BASH_REMATCH[2]} size=${BASH_REMATCH[3]}
+	[ "$from" -lt "$size" ] || return 1
+	"$VM/vssh" "mkdir $dir-front && cp -Rp $dir/segments $dir-front/ && truncate -s $from $dir-front/$file" </dev/null || stop "$name: the copy without its half frame"
+	dir=$dir-front
+	segment_test "HFS_ZFS_FULL_ACKED=$acked" >"$log.front" 2>&1 && grep -q 'the journal opens with [0-9]* records$' "$log.front"
 }
 segment_test() { timeout 3600 "$VM/vssh" "cd $dir && env HFS_ZFS_FULL=$dir $1 $ROOT/bin/segment.test -test.run '^TestZFSFull\$' -test.v" </dev/null; }
 off_now() { grep -q '^POWER OFF NOW' "$1" || ! kill -0 "$RECORDER" 2>/dev/null; }

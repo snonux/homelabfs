@@ -312,9 +312,11 @@ env HFS_ZFS_FULL=$PWD HFS_ZFS_FULL_ACKED=N /root/segment.test -test.run '^TestZF
 - **Record for each power-off: both boots (they must differ) and the acknowledged count N.** The
   test also passes without a power-off, and without N it accepts a journal with any number of
   records. A round that lacks one of the three proves nothing and does not count.
-- After `undone` the second run must pass. After `failed` it passes, or half a frame refuses the
-  start: that is the gap below, counted and no FAIL. A second run that passes the start and has
-  fewer than N records is a loss, at either point.
+- After `undone` the second run must pass. After `failed` it passes, or it says only
+  `incomplete journal tail FILE at B of S`: that is the gap below, counted and no FAIL **if all N
+  records are in front of B**. The refusal does not say so: copy `segments` to a new directory, cut
+  FILE there to B bytes and run the second command on the copy; it must pass. `zfsfull` does that.
+  Fewer than N records, in the volume or in the copy, are a loss, and any other error is a FAIL.
 
 **What stays open:** a power loss within about 5 s of the failed write, before ZFS has written
 the cut's transaction group, can bring half a frame back. Every start then refuses the volume;

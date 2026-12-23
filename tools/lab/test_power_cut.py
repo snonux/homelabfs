@@ -88,7 +88,7 @@ esac
 END = {'file': 's', 'size': 5000, 'frame': 5000}
 ATTEMPT = {'name': 'v', 'filler': 1, 'acked': 300, 'failed': 'IO', 'full': True, 'stop': '', 'file': 's', 'size_at_failure': 9000,
            'frame_at': 5000, 'undo_stages': ['before-undo'], 'write_error': 'write: full', 'undo_error': 'truncate: full',
-           'unmeasured': '', 'after': END, 'earlier': None, 'result': None}
+           'start_error': '', 'refused': '', 'no_room': False, 'unmeasured': '', 'after': END, 'earlier': None, 'result': None}
 RESULT = {'job': 'v', 'outcome': 'ok', 'error': '', 'logged': 300, 'at': 300, 'reused': False, 'fallback': '', 'block': None,
           'unverified': 0, 'tail': None, 'zeros': None, 'journal': END, 'unmeasured': '', 'streams': None}
 
@@ -704,7 +704,10 @@ class Window(Lab):
         self.assert_no_local_path()
         self.assertNotRegex(self.read('ssh'), r' f2( |$)')
         r = subprocess.run([str(WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
-        self.assertEqual((r.returncode, r.stdout), (4, verdict))
+        # The driver judged while its window ran, so its verdict names a window without an end.
+        running = [l for l in verdict.splitlines(True) if 'and no end: it runs yet, or its driver was killed' in l]
+        self.assertEqual(len(running), 2, verdict)
+        self.assertEqual((r.returncode, r.stdout), (4, ''.join(l for l in verdict.splitlines(True) if l not in running)))
         self.assertIn('ran already', self.ok(self.drive('window', '--apply'), 2))
 
     def test_no_window_with_a_disk_that_takes_no_flush(self):

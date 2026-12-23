@@ -49,7 +49,10 @@ case $c in
 	echo '=== RUN   TestZFSFull'
 	case $c in
 	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while alive; do sleep 0.02; done; exit 255 ;;
-	*zfsfull-failed-*) exit 1 ;;
+	*zfsfull-failed-*-front*)
+		[ "$(stat -c %%s "$T"/groot/pc-*/zfsfull-failed-1-front/segments/s/1.open.hfj)" = 5000 ] || exit 1
+		cat "$T/front"; ! grep -q want "$T/front"; exit ;;
+	*zfsfull-failed-*) d=${c#*HFS_ZFS_FULL=}; d=${d%%%% *}; mkdir -p "$d/segments/s"; truncate -s 9000 "$d/segments/s/1.open.hfj"; cat "$T/refused"; exit 1 ;;
 	esac ;;
 '/bin/sh -s -- '*)
 	sed -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' > "$T/gstdin"
@@ -59,6 +62,10 @@ case $c in
 *) eval "$c" ;;
 esac
 """
+# What TestZFSFull prints when half a frame refuses the start, and when it starts.
+TORN = '    undo_zfs_test.go:180: incomplete journal tail segments/s/1.open.hfj at 5000 of 9000\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
+OPENS = '    undo_zfs_test.go:187: the journal opens with %d records\n'
+LOST = OPENS % 3 + '    undo_zfs_test.go:189: 3 records, want the 41 acknowledged ones\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
 
 
 def setUpModule():
@@ -89,6 +96,8 @@ class VM(unittest.TestCase):
         shutil.copy(pc.BUILT / 'tool', t / 'bin/hfs-powercut')
         write(t / 'bin/hfs-powercut.freebsd', 'fake')
         write(t / 'bin/segment.test', 'fake')
+        write(t / 'refused', TORN)
+        write(t / 'front', OPENS % 41)
         self.env = dict(os.environ, T=str(t), HFS_POWERCUT_VM_WAIT='60')
 
     def off(self):
@@ -128,11 +137,34 @@ class VM(unittest.TestCase):
         lines = (self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()
         self.assertEqual([l.split()[0] for l in lines], ['undone-1', 'failed-1', 'undone-2', 'failed-2'])
         for line in lines:
-            m = re.fullmatch(r'(\w+)-\d acknowledged 41 boot_before (\S+ \S+) boot_after (\S+ \S+) exit (\d)', line)
+            m = re.fullmatch(r'(\w+)-\d acknowledged 41 boot_before (\S+ \S+) boot_after (\S+ \S+) exit (\d)(.*)', line)
             self.assertTrue(m, line)
             self.assertNotEqual(m[2], m[3])
             self.assertEqual(m[4], '1' if m[1] == 'failed' else '0')
-        self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 4)
+            self.assertEqual(m[5], ' half a frame, every acknowledged record in front of it' if m[1] == 'failed' else '')
+        # Two second runs at each point, and at "failed" the count in a copy cut at the half frame.
+        self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 6)
+        for k in (1, 2):
+            self.assertEqual((self.t / ('groot/pc-%s/zfsfull-failed-%d/segments/s/1.open.hfj' % (RUN, k))).stat().st_size, 9000)
+
+    def test_zfsfull_takes_nothing_else_for_the_known_gap(self):
+        whole = TORN.replace('5000 of 9000', '9000 of 9000')
+        cases = {'records were lost': (LOST, OPENS % 41), 'lost in front of the half frame': (TORN, LOST),
+                 'another error': ('    undo_zfs_test.go:180: J0 sync x: input/output error\n', OPENS % 41),
+                 'half a frame and another error': (TORN + '    undo_zfs_test.go:189: more\n', OPENS % 41),
+                 'no word': ('', OPENS % 41), 'no half frame': (whole, OPENS % 41), 'nothing counted': (TORN, '')}
+        for n, (name, (refused, front)) in enumerate(cases.items()):
+            with self.subTest(name):
+                write(self.t / 'refused', refused)
+                write(self.t / 'front', front)
+                shutil.rmtree(self.t / 'groot')
+                (self.t / 'groot').mkdir()
+                for f in ('zfs', 'snaps', 'origins'):
+                    if (self.t / f).is_file():
+                        (self.t / f).unlink()
+                self.assertIn('failed-1: FAIL', self.drive('--last', '1', 'zfsfull', want=1, evidence='e%d' % n))
+                self.assertIn('window failed', (self.t / ('e%d/state' % n)).read_text())
+                self.assertNotIn('in front', (self.t / ('e%d/zfsfull/rounds.txt' % n)).read_text())
 
     def test_a_killed_vm_that_nobody_has_reaped_yet_does_not_run(self):
         # run.sh leaves the dead VM in the process table for a second, as init may.

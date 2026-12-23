@@ -55,7 +55,8 @@ type BlockReport struct {
 	// Rewritten is the first command that changed the block after the version found, of
 	// a mix after the older one (0: none).
 	Rewritten int `json:"rewritten"`
-	// Redone: a start before this one may have run its redo over the block.
+	// Redone: the version found, of a mix the older one, is that of the one command which
+	// the start before this one had redone when it was cut. It may be that redo's.
 	Redone bool `json:"redone"`
 	// Found is what stood there, Parts the commands that gave it (two for a mix,
 	// which changes at byte Border).
@@ -85,13 +86,13 @@ func (b *BlockReport) harmless(synced int) bool {
 		return b.Rewritten > b.Checkpoint && b.Rewritten > synced
 	}
 	return !slices.ContainsFunc(b.Parts, func(n int) bool { return n <= b.Checkpoint }) &&
-		(b.Redone || b.Rewritten == 0 || b.Rewritten > synced)
+		(b.Rewritten == 0 || b.Rewritten > synced)
 }
 
 // fault reports that the block holds what no lost write can leave there: also a version
 // that a later command had replaced and a sync had covered, and the checkpointed one if
-// no later command rewrote it. After an earlier start (Redone) only the checkpointed one
-// is held against the syncs, for the redo writes the versions since it again.
+// no later command rewrote it. A version that an earlier start may have written again
+// (Redone) is neither: under a later sync it is not decided.
 func (b *BlockReport) fault(synced int) bool {
 	if b == nil || b.Error != "" {
 		return false
@@ -151,13 +152,15 @@ func keptWorkspace(dir string) string {
 // returns nil if why is another reason. The start is over by then, but the block is as
 // the cut left it: the rebuild writes into a new workspace, and the redo before it
 // checks a block before it writes there and gives it its new sum, so a block that it
-// refuses is one it has not touched. redone: that is not the first start after the cut.
+// refuses is one it has not touched. redone: the start before this one was cut when its redo
+// had done one frame (RecoverRedoWrite, Nth 1). It had committed nothing, so that frame is
+// the first command after the checkpoint.
 func examine(j Job, kept, why string, redone bool) *BlockReport {
 	m := rewritten.FindStringSubmatch(why)
 	if m == nil {
 		return nil
 	}
-	b := &BlockReport{Redone: redone}
+	b := &BlockReport{}
 	seq, err := strconv.ParseUint(m[1], 10, 64)
 	if err == nil {
 		b.Sequence = seq
@@ -169,6 +172,7 @@ func examine(j Job, kept, why string, redone bool) *BlockReport {
 	if err != nil {
 		b.Found, b.Parts, b.Error = "", nil, err.Error()
 	}
+	b.Redone = redone && (b.Found == BlockSince || b.Found == BlockMix) && slices.Min(b.Parts) == b.Checkpoint+1
 	return b
 }
 

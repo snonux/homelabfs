@@ -79,6 +79,9 @@ func TestJudgeFull(t *testing.T) {
 		{"no command", four(func(a []FullAttempt) { a[1].Acked, a[1].Result.At = 0, 0 }), Inconclusive},
 		{"the undo left a part of the frame", four(func(a []FullAttempt) { a[1].After = &End{"s", 5096, 1000} }), Fail},
 		{"a part of the frame after the restart", four(func(a []FullAttempt) { a[1].Result.Journal = &End{"s", 5096, 1000} }), Fail},
+		{"a start on the full dataset was refused", four(func(a []FullAttempt) { a[1].Refused = "input/output error" }), Fail},
+		{"it had no room for its payload", four(func(a []FullAttempt) { a[1].Refused, a[1].NoRoom = "no space", true }), Inconclusive},
+		{"a start's truncate failed", four(func(a []FullAttempt) { a[1].StartError = "truncate: input/output error" }), Pass},
 		{"cut, and the undo returned an error", four(func(a []FullAttempt) { a[1].UndoError, a[1].Stages = "truncate: quota", []string{"before-undo"} }), Pass},
 	} {
 		if v := together(JudgeFull(tc.a)); v.Verdict != tc.want || len(v.Why) == 0 {

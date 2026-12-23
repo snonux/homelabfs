@@ -62,10 +62,19 @@ func TestCopiedEvidence(t *testing.T) {
 // is named in the first and in the last verdict.
 func TestHowTheWindowEnded(t *testing.T) {
 	dir := writeEvidence(t, madeUp(12, Options{}))
+	if err := os.Remove(filepath.Join(dir, "state")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "no state", Pass, "its state is missing", dir)
 	for _, tc := range []struct{ state, why string }{
 		{"1 window started\n2 window failed\n3 finish passed\n", "window failed"},
 		{"1 window started\n3 finish passed\n", "not how it ended"},
-		{"1 window started\n2 cut-01 passed\n", ""},
+		{"1 window started\n2 cut-01 passed\n", "no end: it runs yet, or its driver was killed"},
+		{"", "missing or empty"},
+		{"\n", "missing or empty"},
+		{"1 plan passed\n2 facts passed\n", "names no window"},
+		{"1 window sta", "which is no end"},
+		{"1 window start\n", "which is no end"},
 		{"1 window started\n2 window passed\n3 finish failed\n4 finish passed\n", ""},
 	} {
 		putText(t, dir, "state", tc.state)
@@ -75,7 +84,7 @@ func TestHowTheWindowEnded(t *testing.T) {
 		}
 		for _, v := range []Verdict{vs[0], vs[len(vs)-1]} {
 			text := strings.Join(v.Why, "\n")
-			if v.Verdict != Pass || !strings.Contains(text, tc.why) || (tc.why == "") == strings.Contains(text, "its state says") {
+			if v.Verdict != Pass || !strings.Contains(text, tc.why) || (tc.why == "") == strings.Contains(text, "its state ") {
 				t.Errorf("%q: %+v", tc.state, v)
 			}
 		}

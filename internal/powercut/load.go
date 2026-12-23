@@ -24,7 +24,7 @@ type run struct {
 	// missing are files that must be there and are not, or cannot be read; losses
 	// what a file says all the same that cannot be read whole.
 	missing, losses []string
-	// ended says that the window did not end well ("" if it did, or nobody knows).
+	// ended says that the window did not end well, or that nobody knows ("" if it did).
 	ended    string
 	flush    *FlushEvidence
 	attempts []FullAttempt
@@ -116,8 +116,8 @@ func (r *run) readSums() {
 	}
 }
 
-// windowEnd reads the driver's state. A window that runs yet, whose evidence the driver
-// has judged after each case, has no end and no finish.
+// windowEnd reads the driver's state. The driver judges after each case, so a window that
+// runs yet has no end either; the verdict that counts is made afterwards.
 func windowEnd(state string) string {
 	window, finish := "", false
 	for line := range strings.Lines(state) {
@@ -132,8 +132,16 @@ func windowEnd(state string) string {
 	switch {
 	case window == "failed":
 		return "its state says 'window failed': a step ended the window early"
+	case strings.TrimSpace(state) == "":
+		return "its state is missing or empty: nobody knows how the window ended"
+	case window == "":
+		return "its state names no window: nobody knows how it ended"
 	case window == "started" && finish:
 		return "its state says that the window began, and not how it ended"
+	case window == "started":
+		return "its state says that the window began, and no end: it runs yet, or its driver was killed"
+	case window != "passed":
+		return "its state says 'window " + window + "', which is no end"
 	}
 	return ""
 }
