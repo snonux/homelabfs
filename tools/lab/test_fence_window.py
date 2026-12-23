@@ -467,7 +467,7 @@ class Window(Lab):
         self.ok(self.drive('facts'))
         keys, rocky = self.keys.read_bytes(), self.pid('rocky')
         for action in ('install', 'window', 'finish', 'uninstall'):
-            self.assertIn('+ ', self.ok(self.drive(action)))
+            self.assertIn('+ ', self.ok(self.drive(action), 3))
         self.assertEqual(self.calls(), [])
         self.assertEqual((self.keys.read_bytes(), self.pid('rocky'), self.root.exists()), (keys, rocky, False))
 

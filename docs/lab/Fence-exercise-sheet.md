@@ -5,9 +5,9 @@
 > `hfs-test0`, and a separate test of the broker's file store on f3's ZFS.
 > When: for the review of this fill, then for the run. Sections: 1 rules and
 > defaults; 2 before the window, with the list to compare by eye (2.5); 3 the
-> window; 4 after it; 5 if something stops, with the table "who tells the
-> operator" (5.2) and the signals (5.3); 6 facts only f3 can answer; 7 fakes;
-> 8 evidence; 9 store on FreeBSD.
+> window; 4 after it; 5 if something stops: is Rocky down (5.1), "who tells the
+> operator" (5.2), the signals and how to end `finish` (5.3); 6 facts only f3
+> can answer; 7 fakes; 8 evidence; 9 store on FreeBSD.
 
 Status: **prepared, not run**. Everything here was tested against fakes only.
 The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
@@ -45,7 +45,9 @@ Defaults chosen, for the reviewer:
 | Guests | `hfs-test0` only, four boots | the task card; the runbook's "each guest once" is not done |
 | Order | clean stop first | the riskier cases need a proven normal one |
 | Install | before Rocky's stop | key, forced command and digest are proven while nothing is disturbed |
+| End of a dry run | `RESULT DRY RUN STEP: nothing was done`, exit 3 | never `RESULT PASS`, never 0: neither a person nor a script can take it for done |
 | `vm list` limit | 1.5 s | `arm` calls it four times and fails at about 2 s a call |
+| Last look at f3's processes | at most 60 s before Rocky's stop is asked for, else cancelled | a session that names Rocky or a guest can be opened at any time and bars the restart |
 | Last new case | 45 min after Rocky's stop | bounds Rocky's downtime |
 | Lost connection | the runner's own `ssh` children are killed for 40 s | no firewall change on any host |
 | Rocky's kernel | must be the default kernel already | this run is not also a kernel change |
@@ -65,9 +67,18 @@ that makes it refuse. Then `ssh()` in `fence-window.sh` keeps only its timeout.
 
 Run everything on the workstation, in the reviewed checkout, in `tmux`, from
 `bash`. The workstation must not sleep or shut down until `finish` has passed.
-Each step ends with `RESULT PASS STEP` and exit 0. **Any other end is a
-STOP**, also a prompt without a `RESULT` line: do not go on, keep the evidence,
-see section 5. Every step but `plan` writes its own log,
+The last line and the exit code of a step:
+
+| Last line | Exit | Meaning |
+|---|---|---|
+| `RESULT PASS STEP` | 0 | done |
+| `RESULT DRY RUN STEP: nothing was done` | 3 | `install`, `window`, `finish` or `uninstall` without `--apply`; its checks passed |
+| `RESULT DRY RUN STEP: nothing was done, and a check FAILED` | 1 | STOP |
+| `RESULT STOP STEP` | 1 | STOP |
+| `REFUSED ...` | 2 | STOP; the step did not begin, or `finish` owes nothing |
+
+**Any other end is a STOP**, also a prompt without a `RESULT` line: do not go
+on, keep the evidence, see section 5. Every step but `plan` writes its own log,
 `docs/lab/results/YYYYMMDD-fence-rN/driver.log`; the terminal only shows it. Do
 not pipe a step into `tee` (it would do no harm).
 
@@ -83,10 +94,11 @@ tools/lab/fence-window.sh plan --run "$RUN" --bin /tmp/hfs-fence-build
 
 Build after the last merge of `main`: lb5 changed `hfs-fence`. Expected:
 `git status` prints nothing; then one line
-`plan .../plan.sha256sums sha256 HASH`. It makes
+`plan .../plan.sha256sums sha256 HASH` (`plan` has no `RESULT` line). It makes
 `docs/lab/results/YYYYMMDD-fence-rN/`. Every later step refuses if a tool, a
-known-hosts file or the binary changed since. STOP if the commit is not the
-reviewed one, or on `REFUSED`. A new attempt takes the next number.
+known-hosts file or the binary changed since, so **leave this checkout alone
+until `finish` has passed**: no pull, no other branch. STOP if the commit is
+not the reviewed one, or on `REFUSED`. A new attempt takes the next number.
 
 ### 2.2 Facts (read-only)
 
@@ -94,11 +106,11 @@ reviewed one, or on `REFUSED`. A new attempt takes the next number.
 tools/lab/fence-window.sh facts --run "$RUN"
 ```
 
-Rocky keeps running. Expected: twelve `PASS` lines and no `FAIL` or `BAD`:
-every fact on f3, upload right, VM states, swap 0, VNC console, replication,
-no NFS7 pin, Rocky's baseline, LAN and boot units, the dry run of Rocky's stop,
-and the projection of its start. `facts/f3-facts.txt` holds one line per fact
-of section 6, the five `vm list` times and the memory:
+Rocky keeps running. Expected: twelve `PASS` lines, no `FAIL` or `BAD`, and
+`RESULT PASS facts`: every fact on f3, upload right, VM states, swap 0, VNC
+console, replication, no NFS7 pin, Rocky's baseline, LAN and boot units, the dry
+run of Rocky's stop, and the projection of its start. `facts/f3-facts.txt` holds
+one line per fact of section 6, the five `vm list` times and the memory:
 
 ```text
 vm list run 1: N.NN s
@@ -113,7 +125,7 @@ login on Rocky, a running transfer. `NOTE no earlier guest stop` is allowed;
 then the clean case is the first to show bhyve's exit status. The result is
 valid for one hour, for `install` and for `window`; before the install, repeat
 `facts` after that. After the install it can only say `BAD`, because the helper
-is there: if the hour ends then, run `uninstall` (4.2) and take a new run
+is there: if the hour ends then, run `uninstall --apply` (4.2) and take a new run
 number.
 
 ### 2.3 Install the helper
@@ -123,7 +135,8 @@ tools/lab/fence-window.sh install --run "$RUN"
 tools/lab/fence-window.sh install --run "$RUN" --apply
 ```
 
-The first call prints each change. The second makes a new key,
+The first call prints each change and ends with
+`RESULT DRY RUN install: nothing was done`. The second makes a new key,
 `/var/db/homelabfs-fence` and one line in paul's `authorized_keys`, and ends
 with:
 
@@ -144,7 +157,8 @@ tools/lab/fence-window.sh window --run "$RUN"
 ```
 
 Expected: the six checks of section 3's first row pass, then each change as a
-`+` line, nothing changed, `RESULT PASS window`.
+`+` line, `Rocky on f3 now: running`, and
+`RESULT DRY RUN window: nothing was done`.
 
 ### 2.5 Compare by eye, then start
 
@@ -159,8 +173,9 @@ runs, so nothing is lost.
    these.
 3. **Processes on f3:** `ps -ax -ww -o pid,args`. With the word `rocky` only
    `bhyve: rocky (bhyve)` and vm-bhyve's `_run rocky`; nothing with
-   `hfs-test0` to `hfs-test2`. The driver reads this too, seconds before the
-   stop; a session opened after that keeps Rocky down until it is closed.
+   `hfs-test0` to `hfs-test2`. The driver reads this too, as its last check and
+   at most 60 s before the stop; a session opened after that keeps Rocky down
+   until it is closed.
 4. **Memory:** `AFTER-STOP` in `facts/f3-facts.txt` is clearly above 13 GiB
    (13958643712), not just above. r8 had 14.4 GiB (15.44e9) after the stop.
 5. **`facts/f3-facts.txt`:** read each `NOTE`, the date and the five `vm list`
@@ -176,8 +191,8 @@ runs, so nothing is lost.
 9. **`authorized_keys` on f3:** exactly one `s15-RUN` line with
    `restrict,command=`, and the other lines are as before.
 10. **Workstation:** no sleep, on power, inside `tmux`, a second pane with
-    `tail -F driver.log`. Leave Ctrl-\ alone: it cannot end the driver, but it
-    ends the running case.
+    `tail -F` of the log (section 3). Leave Ctrl-\ alone: it cannot end the
+    driver, but it ends the running case.
 
 ## 3. The window
 
@@ -185,10 +200,11 @@ runs, so nothing is lost.
 tools/lab/fence-window.sh window --run "$RUN" --apply
 ```
 
-In a second `tmux` pane, the same text from the log:
+In a second `tmux` pane, in the same checkout, the same text from the log (of
+the run that the lock file names):
 
 ```bash
-tail -F docs/lab/results/*-fence-r1/driver.log
+tail -F "$(sed -n 's/.* log //p' "$HOME/.hfs-fence.lock")"
 ```
 
 One command, so that every path reaches `finish`. Ctrl-C or SIGTERM also goes
@@ -198,8 +214,8 @@ and Ctrl-\ (5.3). Three cases take the full 120 s each or nearly so.
 
 | Step | What it does | Expected | STOP or cancel |
 |---|---|---|---|
-| before Rocky's stop | read again: replication idle; what would bar a start of Rocky or the guest (a process that names one, a `vms.sh` call still running, a context, `hfs-zq3-*`); every other VM Stopped; swap 0; no pin; Rocky up on its default kernel; its projected restart | six `PASS` lines, no `FAIL` | `CANCELLED: Rocky was not asked to stop` |
-| Rocky stops | replication still idle, `who` empty, iormesh clean, `vms.sh stop-rocky` | `rocky ... Stopped` | `CANCELLED`: no guest starts |
+| before Rocky's stop | read again: replication idle; no pin; Rocky up on its default kernel; every other VM Stopped; swap 0; last, what would bar a start of Rocky or the guest (a process that names one, a `vms.sh` call still running, a context, `hfs-zq3-*`), and with it the projected restart | six `PASS` lines, no `FAIL` | `CANCELLED: Rocky was not asked to stop` |
+| Rocky stops | replication still idle, `who` empty, iormesh clean; the last look at the processes is at most 60 s old; `vms.sh stop-rocky` | `rocky ... Stopped` | `CANCELLED`: no guest starts |
 | before each guest | `rocky-down`, `guests-down`: `vm list`, vmm contexts, processes, no `hfs-zq3-*` | silent | `STOP: Rocky is not proven down` |
 | guest start | `vms.sh start-guest0` (swap 0, 6 GiB, nothing else runs), wait for ssh | `hfs-test0 runs: pid N, start S` | refused, or no ssh in 180 s |
 | 1 `clean-stop` | `vm list` time again; preflight, dry run; Rocky as target and in the config; exercise | two `PASS refused`, `result: STOPPED 1 False hfs-test0 (rc 0)` | other result |
@@ -220,8 +236,9 @@ attempts, `fence_proof` and target.
 2. Stop this run's `hfs-test0` if it is left: SIGCONT if it was suspended, then
    `vms.sh stop-lab`; SIGCONT again, then `shutdown -p now` inside it; all that
    twice. `stop-lab` is not used while `hfs-test1` or `hfs-test2` is not
-   Stopped, read again before each use, and a guest this run did not start is
-   left alone.
+   Stopped, read again before each use (a failed read is repeated), and a guest
+   this run did not start is left alone. If this run started none and all three
+   are Stopped, there is nothing to stop.
 3. Only with nothing of a guest left, and no `vms.sh` call still running on f3:
    read Rocky's state, start it under the 13 GiB rule, repeat both for 10 min,
    wait for ssh. After a stop request that was not seen to work it first waits
@@ -230,7 +247,8 @@ attempts, `fence_proof` and target.
    failed unit, same state of k3s, k3s-agent, sshd, NetworkManager and wg0,
    no NFS mount, LAN check, boot check. A service that ran before and does not
    now is a `NOTE`: read it.
-5. Replication is done without an error.
+5. Replication is done without an error. Only then `state` gets
+   `finish passed`.
 
 ## 4. After the window
 
@@ -244,6 +262,7 @@ cat "$E/clean-stop/exercise/result.json"
 
 Expected: `passed` for `facts`, `install`, the five cases, `window` and
 `finish`. STOP and report if any is missing. The date is the one in `$RUN`.
+Only a step with `--apply` (and `facts`) writes to `state`.
 
 ### 4.2 Roll back the installation
 
@@ -252,14 +271,19 @@ tools/lab/fence-window.sh uninstall --run "$RUN"
 tools/lab/fence-window.sh uninstall --run "$RUN" --apply
 ```
 
-Expected: `RESULT PASS uninstall`. It copies the launch records into the
+Expected: `RESULT DRY RUN uninstall: nothing was done`, then
+`RESULT PASS uninstall`. The second copies the launch records into the
 evidence, removes the key line, then exactly the files the install and the
 helper made, and the local key. It refuses while a guest or supervisor runs,
 if a broker store or an unknown file is there, or if another run installed it.
 
-After a window that did not pass it only removes the key line and says
+After a window that did not pass, `--apply` only removes the key line and says
 `STOP: the window did not pass`: the launch records stay on f3 for the review.
-Then add `--reviewed`.
+After the review:
+
+```bash
+tools/lab/fence-window.sh uninstall --run "$RUN" --reviewed --apply
+```
 
 Check by hand:
 
@@ -276,51 +300,69 @@ if the file had no final newline; a
 
 ## 5. If something stops
 
-### 5.1 Look first, then repeat finish
+### 5.1 Is Rocky down? Look first, then repeat finish
 
-A lost terminal does not end the driver. Look for it first; both commands only
-read:
-
-```bash
-flock -n "$HOME/.hfs-fence.lock" echo 'no driver lives' || cat "$HOME/.hfs-fence.lock"
-tail -n 20 docs/lab/results/*-fence-r1/driver.log
-```
-
-If one lives, wait for its `RESULT` line with `tail -F`. If the file names a pid
-that is gone, its last call still runs: wait 6 minutes. With `no driver lives`
-and no `RESULT PASS` of `window` or `finish`, Rocky may be down. Repeat, from any
-state, also after a reboot of the workstation or of f3. A new shell has no
-`$RUN`: the lock file still names the last driver's run and log. Read it, then
-set it:
+A lost terminal does not end the driver, and a reboot of the workstation leaves
+a shell without `$RUN` in another directory. The lock file still names the last
+driver's run and log. In `bash`; this only reads:
 
 ```bash
 cat "$HOME/.hfs-fence.lock"
 RUN=$(grep -oE 'fence-[0-9]{8}-r[0-9]+' "$HOME/.hfs-fence.lock")
-echo "$RUN"
+E=$(dirname "$(sed -n 's/.* log //p' "$HOME/.hfs-fence.lock")")
+cd "$E" && cd "$(git rev-parse --show-toplevel)"
+echo "$RUN in $E, checkout $PWD"
+flock -n "$HOME/.hfs-fence.lock" echo 'no driver lives' || echo 'A DRIVER LIVES'
+tail -n 20 "$E/driver.log"
+grep -E ' (window|finish) ' "$E/state"
+```
+
+If `RUN` or `E` is empty, take both from the folder: `YYYYMMDD-fence-rN` in the
+checkout's `docs/lab/results` is the run `fence-YYYYMMDD-rN`.
+
+1. **`A DRIVER LIVES`:** start nothing. Follow it with `tail -F "$E/driver.log"`
+   to its `RESULT` line. If the pid in the lock file is gone, its `finish` may
+   still go on, for as long as `finish` takes (5.3), or its last call (up to
+   5 min): the log grows until then. Then run the block again.
+2. **`no driver lives`: only the last command tells whether Rocky may be down.**
+
+| Last command prints | Rocky |
+|---|---|
+| no `window` line | this run never stopped it |
+| a line `TIME finish passed` | up and checked at that time; this run owes nothing |
+| anything else, also `window passed` alone | **may be down**: repeat, with `--apply` |
+
+A `RESULT` line in the log is no answer: `RESULT PASS` may be from `facts` or
+`install`, and `RESULT DRY RUN` did nothing.
+
+```bash
 tools/lab/fence-window.sh finish --run "$RUN" --apply
 ```
 
-If `echo` prints nothing, take the run from the folder's name:
-`YYYYMMDD-fence-rN` is `fence-YYYYMMDD-rN`. `finish` is refused if this run had
-no window, or once it has passed: then it owes nothing, and a VM that is up or
-down is somebody else's.
+It works from any state, also after a reboot of the workstation or of f3.
+**Without `--apply` it does nothing**: it names Rocky's state as just read, or
+says `NOT READ`, and ends with `RESULT DRY RUN finish: nothing was done`. It is
+refused if this run had no window, or once it has passed: then a VM that is up
+or down is somebody else's.
 
 | Message or state | Meaning | Do |
 |---|---|---|
-| `another driver holds` | see 5.1 | never start a second one from elsewhere |
-| `CANCELLED: Rocky was not asked to stop` | a check failed before the stop; Rocky kept running | read the `FAIL` and `BAD` lines; `uninstall --reviewed`; a new run number |
+| `another driver holds` | 5.1, item 1 | never start a second one from elsewhere |
+| `RESULT DRY RUN` where something had to be done | `--apply` was forgotten | the same command with `--apply` |
+| `ROCKY MAY BE DOWN` (`differs from the reviewed fill`) | a tool or the binary changed after the plan, for example by a pull; `finish` did not begin | bring back the files named above it: `git checkout COMMIT`, with the commit in the message (also in `$E/commit`). Then `finish --apply` |
+| `CANCELLED: Rocky was not asked to stop` | a check failed before the stop, or the last look at the processes got older than 60 s, or the disk did not take the record; Rocky kept running | read the `FAIL` and `BAD` lines; if `finish` has passed, `uninstall --reviewed --apply`; a new run number |
 | `CANCELLED: Rocky was asked to stop once` | it did not stop in 120 s, or the answer was lost | nothing; `finish` ran. It waits up to 10 min for the late stop and starts Rocky again, or checks it if it runs on 4 min after the request |
-| `Rocky is not healthy` right after a cancel | Rocky may still be shutting down | look at the VNC console; repeat `finish`. Never `vm poweroff`, never a second stop |
-| `a guest is not proven down` | `hfs-test0` ignored both graceful ways twice, or f3 did not answer | Rocky stays down. Tell Paul. Keep everything; repeat `finish` once it is down |
+| `Rocky is not healthy` right after a cancel | Rocky may still be shutting down | look at the VNC console; repeat `finish --apply`. Never `vm poweroff`, never a second stop |
+| `a guest is not proven down` | `hfs-test0` ignored both graceful ways twice, or f3 did not answer | Rocky stays down. Tell Paul. Keep everything; repeat `finish --apply` once it is down |
 | `left alone` | a guest runs that this run did not start | ask its owner; Rocky must not start beside it |
-| `Rocky is down and was not started` | the lines above it: memory, swap, a foreign VM, busy replication, or `BAD` for a context, process or call that still shows Rocky or a guest | wait or have its owner clear it; repeat `finish`. Do not start Rocky by hand (two bhyves on one disk) |
-| `Rocky on f3 now: locked`, or `admission: hfs-test0 is not stopped` with nothing of it running | f3 crashed: vm-bhyve keeps the VM's `run.lock` and `vm list` says `Locked (HOST)`; `vms.sh` then starts no Rocky | tell Paul; the lock is his to clear, with nothing of that VM running. Then `finish` |
+| `Rocky is down and was not started` | the lines above it: memory, swap, a foreign VM, busy replication, or `BAD` for a context, process or call that still shows Rocky or a guest | wait or have its owner clear it; repeat `finish --apply`. Do not start Rocky by hand (two bhyves on one disk) |
+| `Rocky on f3 now: locked`, or `admission: hfs-test0 is not stopped` with nothing of it running | f3 crashed: vm-bhyve keeps the VM's `run.lock` and `vm list` says `Locked (HOST)`; `vms.sh` then starts no Rocky | tell Paul; the lock is his to clear, with nothing of that VM running. Then `finish --apply` |
 | `Rocky is down, but this run did not stop it` | somebody else did | ask; `finish` never starts it then |
-| `key is STILL ENABLED` | the line in `authorized_keys` stayed | repeat `finish`, or `uninstall --apply` |
-| `finish has not passed` (from `uninstall`) | Rocky may be down | `finish` first; `--reviewed` only when Rocky was checked by hand |
+| `key is STILL ENABLED` | the line in `authorized_keys` stayed | repeat `finish --apply`, or `uninstall --apply` |
+| `finish has not passed` (from `uninstall`) | Rocky may be down | `finish --apply` first; `uninstall --reviewed --apply` only when Rocky was checked by hand |
 | `Rocky is not healthy` | the `FAIL` lines above it say what | rescue console: `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on `localhost:5900` |
-| `replication is not done` | read `finish/f3-after.txt` | repeat `finish` after the next cycle; never touch the sink |
-| f3 rebooted | Rocky autostarts; no guest does | `finish`: it only checks. A guest that ran is then `Locked (HOST)`, which counts as down with a `NOTE` |
+| `replication is not done` | read `finish/f3-after.txt` | repeat `finish --apply` after the next cycle; never touch the sink |
+| f3 rebooted | Rocky autostarts; no guest does | `finish --apply`: it only checks. A guest that ran is then `Locked (HOST)`, which counts as down with a `NOTE` |
 
 An unexpected `UNKNOWN`, or any `STOPPED` in case 3 or 4, is a result to
 report, not to repeat. Keep the guest's files, the launch records and the
@@ -335,21 +377,25 @@ evidence as they are.
 | Point | One call fails or hangs | Ctrl-C, SIGTERM, dead `tee`, exit by a bug | Second start | Driver killed, workstation off |
 |---|---|---|---|---|
 | `plan`, `facts`, `install`, `uninstall` | up; log | up; prompt | refused; up | up; nothing to tell |
-| `window` before the stop request | up; log `CANCELLED`. Also for a process, call or lack of memory that would bar the restart | up; `finish` removes the key and checks Rocky; log | refused | up; the key stays enabled; 5.1 |
+| any dry run | as it was; log | as it was; prompt | refused | as it was; nothing to tell |
+| `window` before the stop request | up; log `CANCELLED`. Also for a process, call or lack of memory that would bar the restart, and if the checks took too long | up; `finish` removes the key and checks Rocky; log | refused | up; the key stays enabled; 5.1 |
 | stop request | asked once, never again. `finish` waits for the late stop, then up again or found running; log | the call ends first, then the same | refused | **down or going down; nobody tells** |
 | guest start, cases 1 to 5 | down at most until `finish`, which first ends `hfs-fence`; then up; log | the same. Ctrl-\ ends only `hfs-fence`: the case fails | refused; the guest is not touched | **down, a guest may be suspended; nobody tells** |
 | `finish`, guest stop | repeated; up. After two full rounds: down, kept; log | ignored, Ctrl-\ too | refused | driver alone: its subshell goes on, brings Rocky up, only the log tells. All of it: **down; nobody tells** |
 | `finish`, Rocky's start | state read, then repeated for 10 min; up. Else down; log | ignored, Ctrl-\ too | refused | driver alone: as above. All of it: up or **down; nobody tells** |
 | `finish`, checks | up; log says what failed | ignored, Ctrl-\ too | refused | up; 5.1 |
-| after `RESULT PASS` | up | no driver | refused: owes nothing | no driver |
+| after `finish passed` | up | no driver | refused: owes nothing | no driver |
 
 **Nobody tells** after SIGKILL, a crash, a power cut or sleep of the
 workstation: no process is left that could. The signs are a prompt without a
 `RESULT` line, or a log that has not grown for 15 minutes. So a person stays
-with the window until `RESULT`, and then does 5.1. A sleeping workstation goes
-on when it wakes; its time limits are over then, so `finish` may stop loudly
-after one try: repeat it. If only the driver was killed inside `finish`, a new
-one is refused until the subshell that goes on has ended.
+with the window until `RESULT`, and then does 5.1. A power cut loses no record
+that `finish` needs: the start of the window, the stop request, a guest's start
+and its suspension are on the disk before the step itself. A sleeping
+workstation goes on when it wakes; its time limits are over then, so `finish`
+may stop loudly after one try: repeat it with `--apply`. If only the driver was
+killed inside `finish`, a new one is refused until the subshell that goes on
+has ended.
 
 Other causes, at any point:
 
@@ -357,15 +403,26 @@ Other causes, at any point:
 |---|---|---|
 | f3 reboots | autostarts; no guest does | the case fails, `finish` checks Rocky's new boot; log. A guest that ran is `Locked (HOST)` and counts as down |
 | f3 crashes and Rocky does not autostart | down; not started beside a `Locked` guest, nor if locked itself | log: `admission:` or `Locked`, for 10 min; 5.1's table |
-| f3 or the network is away longer than 10 min | down | log: `f3 gives no answer`; repeat `finish` |
-| swap, a foreign VM or little memory appears while Rocky is down | down | log: `admission:` names it, for 10 min or more; repeat `finish` |
+| f3 or the network is away longer than 10 min | down | log: `f3 gives no answer`; repeat `finish --apply` |
+| swap, a foreign VM or little memory appears while Rocky is down | down | log: `admission:` names it, for 10 min or more; repeat `finish --apply` |
 | someone opens a session that names Rocky or a guest while Rocky is down | down until it is closed | log: `BAD processes name`; repeated |
 | a cut call goes on on f3 | no start while it lives | log: `BAD lifecycle call still runs`; repeated |
-| the evidence disk is full | up before the stop (100 MiB are needed); later down. No guest is suspended without its record | only the terminal; free space, repeat `finish` |
+| the evidence disk is full | up before the stop (100 MiB are needed, and the stop needs its record); later down. No guest is suspended without its record | only the terminal; free space, repeat `finish --apply` |
+| the checkout changes during the run | as it was; no later step begins | `REFUSED`, with `ROCKY MAY BE DOWN` if `finish` is owed; 5.1's table |
 | Ctrl-S, a dead terminal | no effect | the log |
 | a driver of another user, another workstation, or a55's driver | **not excluded by the lock** | rule 1 of section 1; an install that is already on f3 is refused |
 
-### 5.3 Signals, shells and subshells
+### 5.3 Signals, shells and subshells; how to end finish
+
+**How to end a driver.** `facts`, `install`, `uninstall`: Ctrl-C, after the call
+that runs. `window` up to its last case: Ctrl-C or SIGTERM, and `finish`
+follows. **`finish` cannot be ended by a key or SIGTERM, and waiting is right**:
+it is what brings Rocky back. It takes some minutes if nothing fails. If calls
+fail it repeats them, each for at most 10 min, and that can add up to an hour or
+more; every loop has a limit, so it always ends with a `RESULT` line. Read the
+log to see what it waits for, and clear that. Only SIGKILL ends it early, to the
+driver **and** its subshell (`ps -o pid,args --ppid PID`; to the driver alone it
+goes on). That may leave Rocky down with nobody to tell: then 5.1.
 
 A subshell `( ... )` or `$( ... )` inherits only *ignored* signals. It loses the
 driver's traps and also bash's own habit of ignoring QUIT. So what must not end
@@ -427,9 +484,10 @@ a zq3 launch; it stays unchecked, and this run does not use it.
 ## 7. Fakes
 
 `tools/lab/test_fence_window.py`, `test_fence_endings.py` (section 5.2: each
-failure, hang, signal and second start) and `test_fence_restart.py` (what would
-keep Rocky down, and 5.3) run the real scripts, `vms.sh` and `nfs7-window.sh`
-included. The VMs are real `sleep` processes.
+failure, hang, signal and second start), `test_fence_restart.py` (what would
+keep Rocky down, and 5.3) and `test_fence_dry_run.py` (dry runs, 5.1, the last
+check and the records on the disk) run the real scripts, `vms.sh` and
+`nfs7-window.sh` included. The VMs are real `sleep` processes.
 
 | Fake | Assumes | Checked on the lab, before anything disruptive |
 |---|---|---|
@@ -448,6 +506,7 @@ included. The VMs are real `sleep` processes.
 | `hfs-fence` | messages and files of the Go code (a test compares them); SIGQUIT ends it | 2.3; the dry run before each exercise |
 | Rocky: `who`, `systemctl`, `grubby`, iormesh, LAN and boot checks | answer as recorded | 2.2, all of them |
 | `zrepl status` | the recorded format | 2.2 |
+| `sync FILE DIR` on the workstation (the real one behind a recorder) | GNU coreutils: the file and its name are on the disk when it returns | the call works in 2.3 or 3, else cancelled; a real power cut is not tried |
 
 ```bash
 python3 -B -m unittest discover -s tools/lab -p 'test_fence_*.py'
@@ -457,8 +516,9 @@ python3 -B -m unittest discover -s tools/lab -p 'test_fence_*.py'
 
 In the run's folder; commit it after the run, whatever the result:
 `driver.log` (all output of all steps, no `tee` needed), `plan.sha256sums`,
-`run`, `state`, `journal`; `before-stop/` (`f3-before.txt`: processes, calls and
-the projected memory); `facts/` (f3's facts with the
+`run`, `commit` (of the checkout at `plan`), `state`, `journal`; `before-stop/`
+(`f3-before.txt`: processes, calls and the projected memory; `checked-at`: when
+they were read); `facts/` (f3's facts with the
 `vm list` times, snapshot, Rocky's baseline); `install/` (config, refused
 preflight); per case `config.json`, `enrolment.json`, `dry-run.out`,
 `exercise/journal.jsonl`, `exercise/result.json`, `launch-dump.txt`,

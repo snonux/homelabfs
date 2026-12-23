@@ -18,7 +18,9 @@
 # a VM off, starts a guest beside Rocky or Rocky beside a guest, or opens a
 # connection to f2 (the received sink).
 # One driver at a time ($HOME/.hfs-fence.lock). Output goes to driver.log in
-# the evidence. `window` always ends in `finish`. Exit: 0 passed, 1 STOP, 2 refused.
+# the evidence. `window` always ends in `finish`. Exit: 0 passed, 1 STOP, 2
+# refused, 3 a dry run (install, window, finish or uninstall without --apply):
+# its checks passed and nothing was done, so it is never 0.
 # shellcheck disable=SC2034 # E, STEP and AF are nfs7-window.sh's.
 # shellcheck source=tools/lab/nfs7-window.sh
 source "$(dirname "${BASH_SOURCE[0]}")/nfs7-window.sh"
@@ -46,7 +48,8 @@ HELPER=$REPO/internal/fencebroker/sshexec/hfs-fence-host.sh
 CASES=(clean-stop changed-launch lost-supervisor hung-guest lost-connection)
 LIMIT=${HFS_FENCE_LIMIT:-2700} # no new case later than this after Rocky's stop
 FACTS_AGE=${HFS_FENCE_FACTS_AGE:-3600}
-LATE=${HFS_FENCE_LATE:-600} # finish: wait for a late stop of Rocky
+CHECK_AGE=${HFS_FENCE_CHECK_AGE:-60} # Rocky's stop: age of the last look at f3's processes
+LATE=${HFS_FENCE_LATE:-600}          # finish: wait for a late stop of Rocky
 GUEST_WAIT=${HFS_FENCE_GUEST_WAIT:-180}
 CUT=${HFS_FENCE_CUT:-40} # lost-connection: seconds without SSH
 TICK=${HFS_FENCE_TICK:-2}
@@ -76,7 +79,7 @@ again() {
 # that call ends.
 take_lock() {
 	exec 9<>"$LOCK" || die "cannot open $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -f its driver.log). If that pid is gone, its last call still ends: wait 6 minutes, then repeat"
+	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
 	echo "pid $$, $FRUN $ACTION since $(stamp), log $E/driver.log" >"$LOCK"
 }
 # start_log: the driver writes only to its log. A tail shows it on the
@@ -161,6 +164,29 @@ state_lines() { [ ! -f "$E/state" ] || cat "$E/state"; }
 marked() { state_lines | awk -v s="$1" '$2 == s {o = $3} END {print (o ? o : "none")}'; }
 marked_at() { state_lines | awk -v s="$1" '$2 == s {t = $1} END {print t + 0}'; }
 
+# journal replaces nfs7-window.sh's: each line is on the disk before the step
+# goes on, so that a power cut of the workstation cannot take back what finish
+# needs. rocky_stop writes "intent rocky-stopped" directly before it asks for
+# the stop. That is the last moment to cancel: if the look at f3's processes is
+# old, or this line cannot be kept.
+journal() {
+	local age
+	[ "$APPLY" = 1 ] || return 0
+	if [ "$*" = 'intent rocky-stopped' ]; then
+		age=$(($(now) - $(cat "$E/before-stop/checked-at" 2>/dev/null || echo 0)))
+		[ "$age" -le "$CHECK_AGE" ] || cancel "the look at f3's processes is $age s old, limit $CHECK_AGE"
+	fi
+	if printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal" && sync "$E/journal" "$E"; then return 0; fi
+	[ "$*" != 'intent rocky-stopped' ] || cancel 'the stop could not be noted in the journal'
+	return 1
+}
+# cancel WHY: ends the window before Rocky's stop; on_exit runs finish.
+cancel() {
+	WHY=$1
+	say "CANCELLED: Rocky was not asked to stop ($WHY); no guest is started"
+	exit 1
+}
+
 host() { f3_tool fence-host.sh "$@"; }
 # host_do: a changing action; a dry run prints it.
 host_do() {
@@ -171,7 +197,7 @@ host_do() {
 
 fence_plan() {
 	local c
-	for c in ssh ssh-keygen python3 pkill sha256sum flock timeout tail; do type -P "$c" >/dev/null || die "this workstation has no $c"; done
+	for c in ssh ssh-keygen python3 pkill sha256sum flock timeout tail sync; do type -P "$c" >/dev/null || die "this workstation has no $c"; done
 	[ -f "$BIN" ] || die 'plan needs --bin (hfs-fence for this workstation)'
 	[ ! -e "$E/plan.sha256sums" ] || die "$E is used: a run number and its folder are never reused"
 	[ "$("$BIN" helper-sha256)" = "$(sha_of "$HELPER")" ] || die 'hfs-fence was built with another helper'
@@ -179,12 +205,18 @@ fence_plan() {
 	(umask 077 && mkdir "$PRIV") || die "cannot make $PRIV"
 	cp "$BIN" "$PRIV/hfs-fence"
 	echo "$FRUN" >"$E/run"
+	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
 	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}" "$PRIV/hfs-fence") >"$E/plan.sha256sums"
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 }
 fence_plan_ok() {
+	local more=''
 	[ "$(cat "$E/run" 2>/dev/null)" = "$FRUN" ] || die "$E holds no plan of $FRUN"
-	(cd "$REPO" && sha256sum --quiet -c "$E/plan.sha256sums") || die 'a tool or hfs-fence differs from the reviewed fill'
+	if (cd "$REPO" && sha256sum --quiet -c "$E/plan.sha256sums"); then return 0; fi
+	if [ "$(marked window)" != none ] && [ "$(marked finish)" != passed ]; then
+		more=". The window began and finish has not passed: ROCKY MAY BE DOWN. Bring back the files named above (the plan was made at commit $(cat "$E/commit" 2>/dev/null || echo unknown)), then finish --apply"
+	fi
+	die "a tool or hfs-fence differs from the reviewed fill$more"
 }
 
 # --- facts: read-only, Rocky running ----------------------------------------------
@@ -282,18 +314,21 @@ fence_facts() {
 
 # could_return: directly before Rocky's stop, read again all that its restart
 # and the guest need. Any failure or unread value cancels while Rocky runs.
+# f3's processes come last: a session can be opened at any time, and journal
+# cancels a stop that comes later than CHECK_AGE s after this look.
 # Called in a subshell: its APPLY=0 must not reach the finish after a signal.
 could_return() {
 	repl_idle || return 1
 	D=$E/before-stop FAILS=0 APPLY=0 AF=()
 	mkdir -p "$D"
-	need 'nothing on f3 bars a start of Rocky or the guest' f3_says before-stop "$D/f3-before.txt"
-	f3_snapshot >"$D/f3.txt" 2>&1
-	need 'VM states: Rocky runs, every other VM is Stopped' others_stopped "$D/f3.txt"
-	need 'f3 swap 0' swap_zero "$D/f3.txt"
 	need 'no NFS7 pin' no_pin
 	rocky_look >"$D/rocky.txt" 2>&1
 	need 'Rocky is up, on its default kernel, without NFS' look_ok "$D/rocky.txt"
+	f3_snapshot >"$D/f3.txt" 2>&1
+	need 'VM states: Rocky runs, every other VM is Stopped' others_stopped "$D/f3.txt"
+	need 'f3 swap 0' swap_zero "$D/f3.txt"
+	now >"$D/checked-at" || return 1
+	need 'nothing on f3 bars a start of Rocky or the guest' f3_says before-stop "$D/f3-before.txt"
 	need 'Rocky could be started again (13 GiB rule, projected)' could_start "$D/f3-before.txt" "$D/f3.txt"
 	[ "$FAILS" = 0 ]
 }
@@ -353,18 +388,23 @@ fence_install() {
 }
 
 key_off() { [ ! -f "$PRIV/key.pub" ] || host_do key-off "$FRUN" "$(blob)"; }
-key_stays() { say "STOP: the run's key is STILL ENABLED in paul's authorized_keys on f3; repeat $ACTION"; }
+key_stays() {
+	local again=$ACTION
+	[ "$ACTION" != window ] || again=finish
+	say "STOP: the run's key is STILL ENABLED in paul's authorized_keys on f3; repeat $again --apply"
+}
 
 fence_uninstall() {
-	if [ "$APPLY" = 1 ]; then
-		[ "$(marked window)" = none ] || [ "$(marked finish)" = passed ] || [ "$REVIEWED" = 1 ] ||
-			die 'finish has not passed: Rocky may be down. Run finish --apply first'
-		mkdir -p "$E/uninstall"
+	if [ "$(marked window)" != none ] && [ "$(marked finish)" != passed ] && [ "$REVIEWED" = 0 ]; then
+		[ "$APPLY" = 0 ] || die 'finish has not passed: Rocky may be down. Run finish --apply first'
+		say 'FAIL finish has not passed: Rocky may be down, and uninstall --apply is refused. First: finish --apply'
+		return 1
 	fi
+	[ "$APPLY" = 0 ] || mkdir -p "$E/uninstall"
 	key_off || { key_stays; return 1; }
 	if [ "$APPLY" = 1 ]; then host launch-dump >"$E/uninstall/launch-dump.txt" || return 1; fi
 	if [ "$(marked window)" != passed ] && [ "$(marked window)" != none ] && [ "$REVIEWED" = 0 ]; then
-		say 'STOP: the window did not pass; the key is off, the launch records stay on f3. After the review: uninstall --reviewed'
+		say 'STOP: the window did not pass: uninstall --apply takes only the key line, the launch records stay on f3. After the review: uninstall --reviewed --apply'
 		return 1
 	fi
 	host_do remove "$FRUN" || return 1
@@ -416,11 +456,18 @@ guests_read() {
 	f3_snapshot >"$E/guests.txt" 2>&1 || return 1
 	for g in 0 1 2; do [ -n "$(vm_state_of "$E/guests.txt" "hfs-test$g")" ] || return 1; done
 }
-# others_up: the guests that are not this run's and not Stopped, read now.
+# others_up: the guests that are not this run's and not Stopped, read now. One
+# failed call is no answer: it is repeated.
 others_up() {
 	local g
-	guests_read || { echo ' hfs-test1 and hfs-test2 (no answer)'; return; }
+	again "$RETRY" guests_read || { echo ' hfs-test1 and hfs-test2 (no answer)'; return; }
 	for g in hfs-test1 hfs-test2; do [ "$(vm_state_of "$E/guests.txt" "$g")" = Stopped ] || printf ' %s' "$g"; done
+}
+# none_ours: this run started no guest, and guests.txt shows all three Stopped.
+none_ours() {
+	local g
+	! journaled guest-started || return 1
+	for g in 0 1 2; do [ "$(vm_state_of "$E/guests.txt" "hfs-test$g")" = Stopped ] || return 1; done
 }
 # stop_guest: graceful only, and only the hfs-test0 this run started. 0 when
 # no guest is left. A suspended guest cannot act on any request, so SIGCONT is
@@ -433,6 +480,12 @@ stop_guest() {
 	fi
 	if guests_gone 0 >/dev/null; then return 0; fi
 	again "$RETRY" guests_read || { say 'STOP: f3 gives no answer about the guests'; return 1; }
+	# A session or call that names a guest is nothing to stop. start_rocky
+	# still wants guests-down before any start.
+	if none_ours; then
+		say 'every guest is Stopped and this run started none: nothing to stop'
+		return 0
+	fi
 	own=$(vm_state_of "$E/guests.txt" hfs-test0)
 	if [ "$own" != Stopped ] && ! journaled guest-started; then
 		say 'STOP: hfs-test0 runs, but this run did not start it: left alone'
@@ -458,10 +511,10 @@ stop_guest() {
 	return 1
 }
 
-# suspend_guest: no SIGSTOP without the record that tells finish whom to
-# continue (a full disk).
+# suspend_guest: no SIGSTOP without the record, on the disk, that tells finish
+# whom to continue.
 suspend_guest() {
-	echo "$GPID $GSTART" >"$E/suspended" || { say 'FAIL the suspension could not be noted: nothing is suspended'; return 1; }
+	echo "$GPID $GSTART" >"$E/suspended" && sync "$E/suspended" "$E" || { say 'FAIL the suspension could not be noted: nothing is suspended'; return 1; }
 	host suspend "$GPID" "$GSTART" apply
 }
 # resume_guest: repeated while the call fails; a refusal (2: the pid is no
@@ -635,6 +688,7 @@ fence_window() {
 		OWED=1
 		trap '' HUP
 		trap 'WHY=interrupted; exit 1' INT TERM
+		sync "$E/state" "$E" || cancel 'the start of the window could not be written to the disk'
 	fi
 	STEP=rocky-stop
 	say '== Rocky stops cleanly'
@@ -740,12 +794,12 @@ start_rocky() {
 			;;
 		locked) say 'vm list says "Locked" for Rocky: down, but vm-bhyve keeps a run.lock for it, and vms.sh does not start it then' ;;
 		*)
-			say 'STOP: f3 gives no answer about Rocky, which is probably down; repeat finish'
+			say 'STOP: f3 gives no answer about Rocky, which is probably down; repeat finish --apply'
 			return 1
 			;;
 		esac
 		if [ $(($(now) - t0)) -ge "$RETRY" ]; then
-			say 'STOP: Rocky is down and was not started. The lines above say why; clear that, then repeat finish'
+			say 'STOP: Rocky is down and was not started. The lines above say why; clear that, then repeat finish --apply'
 			return 1
 		fi
 		say 'Rocky is not started yet; its state is read again, then the next try'
@@ -773,9 +827,9 @@ repl_read() { f3_preflight >"$E/finish/f3-after.txt" 2>&1 && repl_done "$E/finis
 
 # fence_finish: from any state to "no guest, Rocky up and healthy". Every
 # part can be repeated. It never starts Rocky while a guest is left. Only
-# end_well calls it.
+# end_well calls it. A dry run reads Rocky's state once and names it.
 fence_finish() {
-	local rc=0 keyed=1
+	local rc=0 keyed=1 state
 	STEP=finish/rocky NEWBOOT=0
 	if [ "$APPLY" = 1 ]; then
 		[ "$(marked window)" != none ] || die 'this run had no window, so finish has nothing to do; uninstall undoes the install'
@@ -788,19 +842,22 @@ fence_finish() {
 		resume_guest
 		stop_guest
 		say '+ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt'
+		state=$(rocky_now)
+		[ "$state" != unknown ] || state='NOT READ, f3 gave no answer'
+		say "Rocky on f3 now: $state. A dry run starts nothing: only finish --apply does"
 		return 0
 	fi
 	if stop_guest; then
 		finish_rocky || rc=1
 	else
-		say 'STOP: a guest is not proven down. Rocky stays as it is; nothing is forced. Tell Paul, then repeat finish'
+		say 'STOP: a guest is not proven down. Rocky stays as it is; nothing is forced. Tell Paul, then repeat finish --apply'
 		rc=1
 	fi
 	[ "$keyed" = 1 ] || again $((RETRY / 5)) key_off || { key_stays; rc=1; }
 	[ "$rc" = 0 ] || return 1
 	again $((RETRY / 5)) repl_read || {
 		cat "$E/finish/replication.txt"
-		say 'STOP: Rocky is healthy, but replication is not done or has an error; read finish/f3-after.txt, repeat finish later'
+		say 'STOP: Rocky is healthy, but replication is not done or has an error; read finish/f3-after.txt, repeat finish --apply later'
 		return 1
 	}
 	mark finish passed
@@ -828,7 +885,18 @@ fence_main() {
 		"fence_$ACTION" || rc=1
 	fi
 	[ "$rc" = 0 ] || rc=1
-	if [ "$rc" = 0 ]; then say "RESULT PASS $ACTION"; else say "RESULT STOP $ACTION"; fi
+	# facts only reads, so it has no dry run.
+	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
+		if [ "$rc" = 0 ]; then
+			say "RESULT DRY RUN $ACTION: nothing was done"
+			exit 3
+		fi
+		say "RESULT DRY RUN $ACTION: nothing was done, and a check FAILED"
+	elif [ "$rc" = 0 ]; then
+		say "RESULT PASS $ACTION"
+	else
+		say "RESULT STOP $ACTION"
+	fi
 	exit "$rc"
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then fence_main "$@"; fi
