@@ -151,3 +151,57 @@ func TestRecordNamesOtherEnds(t *testing.T) {
 		}
 	}
 }
+
+// refusedRound records round 2 of a plan whose start job says line instead of
+// standing at its point, and puts it into good evidence.
+func refusedRound(t *testing.T, line string) []RoundEvidence {
+	t.Helper()
+	e := madeUp(12, false)
+	p := startPeer(t, e[1].Round)
+	go func() {
+		for p.in.Scan() { // the confirmations
+		}
+	}()
+	for _, j := range e[1].Round.Jobs {
+		for _, k := range j.Keys() {
+			for n := 1; !j.Resume && n <= j.MinAcks; n++ {
+				p.say("A %s %d", k, n)
+			}
+		}
+		if j.Point != "" && !j.Resume {
+			p.say("P %s %s", j.Name, j.Point)
+		}
+	}
+	p.say("%s", line)
+	if !p.requested(10 * time.Second) {
+		t.Fatal("no request for the cut")
+	}
+	if err := os.WriteFile(filepath.Join(p.dir, CutDone), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := <-p.done
+	a.Count = e[1].Acks.Count
+	e[1].Acks = a
+	return e
+}
+
+// TestARefusedStartFails: the start job is the first opener of a volume that
+// was cut. If it is refused, the volume does not open: FAIL, also when the next
+// start, after another cut, opens it. A start that only passed its point is
+// none, and half a frame is counted as everywhere else.
+func TestARefusedStartFails(t *testing.T) {
+	for _, tc := range []struct{ line, start, all, why string }{
+		{"N start index.db: checksum mismatch", Fail, Fail, "checksum mismatch"},
+		{"N start", Pass, Pass, ""},
+		{"T start torn tail in s at 738 of 985", Pass, Pass, ""},
+	} {
+		vs := JudgeCuts(refusedRound(t, tc.line), false)
+		v, all := verdictOf(t, vs, CaseStart), verdictOf(t, vs, "all")
+		if v.Verdict != tc.start || all.Verdict != tc.all || !strings.Contains(strings.Join(v.Why, "\n"), tc.why) {
+			t.Errorf("%q: %+v, %+v", tc.line, v, all)
+		}
+		if tails := strings.Join(verdictOf(t, vs, "torn tails").Why, "\n"); strings.HasPrefix(tc.line, "T") != strings.Contains(tails, "738 of 985") {
+			t.Errorf("%q: %s", tc.line, tails)
+		}
+	}
+}

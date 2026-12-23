@@ -30,7 +30,18 @@ func madeUp(n int, trim bool) []RoundEvidence {
 		logged = 500
 		out = append(out, e)
 	}
+	if n > 0 {
+		// No later round opens the last left volume, so the driver does.
+		e := &out[n-1]
+		i := slices.IndexFunc(e.Round.Jobs, func(j Job) bool { return j.Left })
+		e.Results = append(e.Results, goodResult(e.Round.Jobs[i]))
+	}
 	return out
+}
+
+// drop removes the results of the named job in round i.
+func drop(e []RoundEvidence, i int, job string) {
+	e[i].Results = slices.DeleteFunc(e[i].Results, func(r Result) bool { return r.Job == job })
 }
 
 func goodCount(j Job) int {
@@ -136,6 +147,9 @@ func TestJudgeCuts(t *testing.T) {
 		}, CaseWrite, Fail, "zeros"},
 		{"the verifier did not finish", 12, func(e []RoundEvidence) { e[7].Results = nil }, "all", Inconclusive, "round 8"},
 		{"a job without a result", 12, func(e []RoundEvidence) { e[7].Results = e[7].Results[1:] }, "all", Inconclusive, "plain"},
+		{"nobody opened the last left volume", 12, func(e []RoundEvidence) { drop(e, 11, "left") }, "all", Inconclusive, "round 12: left"},
+		{"the last left volume lost a write", 12, func(e []RoundEvidence) { r := result(e, 11, "left"); r.Outcome, r.At = OutcomeLost, 480 }, CaseStart, Fail, "round 12 left"},
+		{"the opener of a left volume was told too few", 12, func(e []RoundEvidence) { e[4].Acks.Count["left"] = 600 }, CaseStart, Fail, "600 acknowledged"},
 		{"a point never held", 12, func(e []RoundEvidence) {
 			for i := 1; i < 12; i += 3 {
 				delete(e[i].Acks.Held, "rotate")
@@ -212,4 +226,39 @@ func TestJudgeTrimIsOptIn(t *testing.T) {
 	if v := verdictOf(t, JudgeCuts(e, true), "all"); v.Verdict != Fail {
 		t.Fatalf("%+v", v)
 	}
+}
+
+// TestEveryCutVolumeIsJudged is the rule of section 4: every volume and every
+// stream that was cut is opened and judged, or the run is INCONCLUSIVE at best
+// and names it. It takes each result of each round away in turn.
+func TestEveryCutVolumeIsJudged(t *testing.T) {
+	check := func(e []RoundEvidence, name string) {
+		t.Helper()
+		v := verdictOf(t, JudgeCuts(e, true), "all")
+		if v.Verdict != Inconclusive || !strings.Contains(strings.Join(v.Why, "\n"), name) {
+			t.Errorf("without %s: %+v", name, v)
+		}
+	}
+	for i, r := range madeUp(12, true) {
+		for _, job := range r.Round.Jobs {
+			if job.Left && i < 11 {
+				continue // the next round's start is its result
+			}
+			e := madeUp(12, true)
+			drop(e, i, job.Name)
+			check(e, job.Name)
+			for k := range job.Streams {
+				if job.NoSync {
+					break
+				}
+				e = madeUp(12, true)
+				s := &result(e, i, job.Name).Streams
+				*s = slices.Delete(*s, k, k+1)
+				check(e, job.Keys()[k])
+			}
+		}
+	}
+	// A round that is missing as a whole takes the opener of a left volume along.
+	e := madeUp(12, true)
+	check(slices.Delete(e, 6, 7), "round 6: left")
 }

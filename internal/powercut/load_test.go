@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -28,6 +29,12 @@ func writeEvidence(t *testing.T, rounds []RoundEvidence) string {
 		}
 		if e.Cut != nil {
 			write(sub, "cut.json", e.Cut)
+		}
+		// The driver keeps the last left volume's result in a file of its own.
+		i := slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == "left" })
+		if i >= 0 {
+			write(sub, "left.json", e.Results[i])
+			e.Results = slices.Delete(slices.Clone(e.Results), i, i+1)
 		}
 		if e.Results != nil {
 			write(sub, "verify.json", e.Results)
@@ -68,6 +75,10 @@ func TestJudgeAll(t *testing.T) {
 	}
 	e = madeUp(12, false)
 	e[11].Results, e[11].Cut, e[11].Acks.CutAsked = nil, nil, false
+	if got := all(writeEvidence(t, e)); got != Inconclusive {
+		t.Errorf("a last round that never began, and nobody opened the volume before it: %s", got)
+	}
+	e[10].Results = append(e[10].Results, goodResult(Job{Name: "left", Kind: KindVolume, Reuse: true}))
 	if got := all(writeEvidence(t, e)); got != Pass {
 		t.Errorf("a last round that never began: %s", got)
 	}
