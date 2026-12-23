@@ -418,6 +418,16 @@ before `o55` (S7) has passed: power cut during writes, flushes, commits and
 trims on FreeBSD/ZFS, many rounds, with D11 and the record size measured.
 Until then the switches exist for tests and for `o55` itself only.
 
+**Quota test (part of `o55`, before any canary; gc5 review N4).** In a
+disposable FreeBSD guest, on a run-owned dataset with a `quota`: write until
+a journal frame fails with `EDQUOT`, stop the service normally, raise the
+quota and start. With `Reuse` and `Trim` off, `Reuse` on, and both on. Pass:
+the journal ends at a complete frame after the stop (the writer's undo could
+truncate at the quota), the start serves every acknowledged write, and the
+next clean stop works. Repeat with the pool itself full. Also record J0's
+time at start for a journal of the default maximum size. Until this has run,
+both are argued from OpenZFS behaviour only.
+
 **Rollback.**
 
 | From | To | How | Data |

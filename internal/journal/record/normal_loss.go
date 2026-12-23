@@ -42,8 +42,9 @@ func lossContext(r NormalRecord, p NormalLossRecovery) error {
 // new authority's Sequencer; the new authority's recovery generation and every
 // volume generation equal NewGeneration and its closure is Closure; every
 // Predecessors hash names a supplied authority of another recovery
-// generation; every cut's slot authority is in Predecessors. It proves byte
-// shape, never approval, exclusion or preservation.
+// generation; every cut's slot authority is in Predecessors; every volume's
+// epoch exceeds that of each supplied predecessor. It proves byte shape, never
+// approval, exclusion or preservation.
 func VerifyNormalLoss(open, frame []byte, successor NormalAuthority, predecessors []NormalAuthority) (NormalLossRecovery, error) {
 	o, err := DecodeNormal(open)
 	if err != nil {
@@ -66,7 +67,25 @@ func VerifyNormalLoss(open, frame []byte, successor NormalAuthority, predecessor
 	if err := lossPredecessors(p, predecessors); err != nil {
 		return NormalLossRecovery{}, err
 	}
+	if err := lossEpochs(successor, predecessors); err != nil {
+		return NormalLossRecovery{}, err
+	}
 	return p, nil
+}
+
+// lossEpochs keeps a volume's epochs rising across recovery generations. The
+// snapshot book orders the decisions of two sequencers by epoch alone.
+func lossEpochs(successor NormalAuthority, predecessors []NormalAuthority) error {
+	for _, v := range successor.Volumes {
+		for _, a := range predecessors {
+			for _, old := range a.Volumes {
+				if old.Volume == v.Volume && old.Epoch >= v.Epoch {
+					return failure("normal loss graph: new epoch does not exceed a predecessor's")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func lossAuthority(r NormalRecord, p NormalLossRecovery, a NormalAuthority) error {

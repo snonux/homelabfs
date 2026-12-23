@@ -464,9 +464,11 @@ func TestOpenRefusesABrokenChain(t *testing.T) {
 	w := newWorld(t, 1)
 	set := id(0x51)
 	w.start(set)
-	// A second REQUESTED for the same set is not a valid chain.
-	b, _ := snapshot.DecodeBarrier(w.m.log.Entries()[0].Body)
-	b.Request = hash(0x42)
+	// An end with other request values than its REQUESTED is not a valid chain.
+	first := w.m.log.Entries()[0]
+	b, _ := snapshot.DecodeBarrier(first.Body)
+	b.Request, b.Previous = hash(0x42), &first.Ref
+	b.Phase, b.Reason = snapshot.PhaseAborted, snapshot.ReasonOperator
 	body, _ := snapshot.EncodeBarrier(b)
 	if _, err := w.m.log.Append(w.ctx, launch(nodeA), snapshot.BarrierKind, body); err != nil {
 		t.Fatal(err)
@@ -477,7 +479,7 @@ func TestOpenRefusesABrokenChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Open(w.ctx, l, w.config()); err == nil {
-		t.Fatal("a duplicate REQUESTED was replayed")
+		t.Fatal("an end with changed request values was replayed")
 	}
 }
 

@@ -28,6 +28,20 @@ type vmLaunches struct {
 	now  string
 	over []string
 	err  error
+	// notClient is why the VM is not proved to be the NFS client.
+	notClient error
+}
+
+func (l *vmLaunches) Client(context.Context, string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.notClient
+}
+
+func (l *vmLaunches) proof(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.notClient = err
 }
 
 func (l *vmLaunches) set(now string, err error) {
@@ -76,9 +90,9 @@ func TestCSIGuestReboot(t *testing.T) {
 		vm := &vmLaunches{now: "run 1"}
 		old := openLaunches
 		t.Cleanup(func() { openLaunches = old })
-		openLaunches = func(name string) (csihost.Launches, error) {
-			if name != "rocky" || !observed {
-				t.Errorf("observer of %q", name)
+		openLaunches = func(name string, client netip.Addr) (csihost.Launches, error) {
+			if name != "rocky" || !observed || client.String() != r.c.NFSClient {
+				t.Errorf("observer of %q at %s", name, client)
 			}
 			return vm, nil
 		}
@@ -121,6 +135,13 @@ func TestCSIGuestReboot(t *testing.T) {
 		if e := r.stageBoot(other); e == nil || e.Reason != "other-boot" {
 			t.Fatal("a boot of the process that is gone:", e)
 		}
+		// Another VM is the NFS client: the new boot is refused, and nothing is served.
+		vm.proof(errors.New("another VM"))
+		if e := r.stageBoot(boot2); e == nil || e.Reason != "guest-not-client" {
+			t.Fatal("not the client:", e)
+		}
+		r.wantNFS("not the client", nfs3StatusIO)
+		vm.proof(nil)
 		if e := r.stageBoot(boot2); e != nil {
 			t.Fatal(e)
 		}
@@ -195,21 +216,21 @@ func TestNFSLifetimeLostListener(t *testing.T) {
 	}
 }
 
-// allowGuestVM turns guest_vm on, which the daemon refuses until task cc5 is done.
+// allowGuestVM turns guest_vm on, which the daemon refuses (guestVMReleased).
 func allowGuestVM(t *testing.T) {
 	old := guestVMAllowed
 	t.Cleanup(func() { guestVMAllowed = old })
 	guestVMAllowed = true
 }
 
-// TestCSIGuestVMRefusedUntilCC5: on every system, also with a good name, before the
+// TestCSIGuestVMRefusedUntilReleased: on every system, also with a good name, before the
 // observer is made and before anything is locked, served or written. The message says why.
-func TestCSIGuestVMRefusedUntilCC5(t *testing.T) {
+func TestCSIGuestVMRefusedUntilReleased(t *testing.T) {
 	r := newCSIRig(t)
 	r.init()
 	old := openLaunches
 	t.Cleanup(func() { openLaunches = old })
-	openLaunches = func(string) (csihost.Launches, error) {
+	openLaunches = func(string, netip.Addr) (csihost.Launches, error) {
 		t.Error("the observer was made")
 		return nil, errors.New("no")
 	}

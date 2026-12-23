@@ -185,7 +185,7 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 	if state.Answer != AnswerServing && state.Answer != AnswerRefusing {
 		return fail(CodeUnavailable, "not-answering", "the export answers %q: a umount could block", state.Answer)
 	}
-	superseded := false
+	superseded := -1 // the index of the wait that this attempt closes
 	r, err = m.start(e, "umount", m.umountArgv(r.Target), func(r *Record) error {
 		if r.Observed == nil {
 			r.Observed = observe(here)
@@ -208,7 +208,7 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 				w.Defect = defect(retried)
 				w.Unreported = w.Defect != ""
 				w.Outcome, w.GaveUp = OutcomeSuperseded, m.sys.boottime()-w.First
-				superseded = true
+				superseded = n - 1
 			}
 			w := m.newWait(*r, state)
 			w.Window = w.Window && current < 0 // an authority that came back had its window
@@ -221,7 +221,9 @@ func (m *Manager) attempt(ctx context.Context, e *entry, here mountEntry) error 
 		w.Starting, w.Last, w.LastWorked = true, now, false
 		return nil
 	})
-	if n := len(r.Waits) - 2; superseded && n >= 0 {
+	// Without the next wait after it the record was not written, and the wait is
+	// still pending there.
+	if n := superseded; n >= 0 && n+1 < len(r.Waits) {
 		old := r.Waits[n]
 		if !old.Unreported {
 			m.reportWait(r, old, slog.LevelWarn)
