@@ -67,7 +67,9 @@ and by the parts that run in the real daemon.
 Tests: a quick set per change, the full suite per ten merges (Paul, 2026-12-23;
 details in `docs/Test-automation.md`, "Which tests run when"). It overrides
 older test instructions in tasks and prompts:
-- After a change and before its merge: only the quick set, at most 5 minutes.
+- Every change brings small isolated tests that cover it. After a change and
+  before its merge run those and the quick set, at most 5 minutes together;
+  not the whole suite.
   This includes storage-critical changes; those keep their independent review.
 - Review: the reviewer's own attacks; do not repeat the author's runs.
 - After every 10 merges: the full race suite once. Collect all failures, fix them

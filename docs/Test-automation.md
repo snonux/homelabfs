@@ -157,7 +157,7 @@ change gets a quick set, and the full suite runs once per ten merges:
 
 | When | What runs |
 |---|---|
-| After every change, and before its merge | **Quick set**, at most 5 minutes: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
+| After every change, and before its merge | **The change's own tests** (small, isolated, covering what it changes) and the **quick set**, at most 5 minutes together: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
 | Review | The reviewer's own attacks and probes; no repeat of the author's runs |
 | After every 10 merges to `main` | **Full suite**: `go test -race ./...` with the long crash, random and simulation tests |
 | Before a lab window, and at the end of the project | The full suite on exactly the commit whose program goes to the lab, plus the lab drivers' own tests. It must pass |
