@@ -297,7 +297,7 @@ groups:
           severity: warn
         annotations:
           summary: "{{ $value }} removed files on volume {{ $labels.volume }} keep their space"
-          description: "Each was opened or looked up too often for one journal frame to reclaim it. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
+          description: "The journal history has no room for their reclaim. A start with a larger history limit, or a trim and then a start, gives the space back. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
       # The NFS export supervisor (docs/spec/CSI-supervisor.md, "Alarms").
       - alert: HomelabFSExportRefused
         expr: homelabfs_supervisor_state{state="refusing"} == 1

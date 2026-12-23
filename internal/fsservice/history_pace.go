@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -88,23 +89,35 @@ func (c *Config) trimLimits() []string {
 		share          func(int64) int64
 	}{
 		{"Apply.MaxFrames", l.frames, paceFrames, growing},
-		{c.bytesLimit(), l.bytes, int64(c.Limits.IOBytes) + paceBytes, growing},
+		{journalBytes, l.bytes, int64(c.Limits.IOBytes) + paceBytes, growing},
 		{"Storage.Limits.Operations", l.effects, 1, growing},
 		{"Segment.Recovery.Limits.Segments", l.segments, 1, segments},
 	} {
 		if enough := roomFor(v.command, v.share); v.limit < enough {
-			short = append(short, fmt.Sprintf("%s is %d: below %d a command can get NO_SPACE before a trim makes room", v.name, v.limit, enough))
+			short = append(short, fmt.Sprintf("%s: below %d a command can get NO_SPACE before a trim makes room", c.limitsBelow(v.name, v.limit, enough), enough))
 		}
 	}
 	return short
 }
 
-// bytesLimit names the smaller of the two limits of journal bytes.
-func (c *Config) bytesLimit() string {
-	if c.Segment.Recovery.Limits.Bytes < c.Apply.MaxBytes {
-		return "Segment.Recovery.Limits.Bytes"
+// journalBytes stands for the two limits of journal bytes.
+const journalBytes = "journal bytes"
+
+// limitsBelow says what the named limit is. Two limits count the journal's
+// bytes: each one below enough is named, because raising one alone would not
+// help.
+func (c *Config) limitsBelow(name string, limit, enough int64) string {
+	if name != journalBytes {
+		return fmt.Sprintf("%s is %d", name, limit)
 	}
-	return "Apply.MaxBytes"
+	var names []string
+	if n := c.Apply.MaxBytes; n < enough {
+		names = append(names, fmt.Sprintf("Apply.MaxBytes is %d", n))
+	}
+	if n := c.Segment.Recovery.Limits.Bytes; n < enough {
+		names = append(names, fmt.Sprintf("Segment.Recovery.Limits.Bytes is %d", n))
+	}
+	return strings.Join(names, " and ")
 }
 
 // roomFor is the smallest limit from which on the share holds paceHeld steps,
@@ -119,45 +132,50 @@ func roomFor(command int64, share func(int64) int64) int64 {
 	return limit
 }
 
-// logFullHistory says at the start that the history leaves no room for the
-// steps before the next trim. A volume that Trim off had filled, its removes
-// included, then stays full: a step needs a SEAL, a new segment and a command,
-// and removes may use a limit to its end. Only a larger limit gets it going.
-// The line names one that is enough for small commands. It is caution: such a
-// volume may also recover by itself.
-func (s *Service) logFullHistory(ctx context.Context) error {
+// logHistory logs at a start with Trim on how much of the history is used,
+// and which limits leave no room for the steps before the next trim. A volume
+// that Trim off had filled, its removes included, then stays full: a step
+// needs a SEAL, a new segment and a command, and removes may use a limit to
+// its end. Only a larger limit gets it going. The line names one that is
+// enough for small commands, and when the old one is safe again: too early it
+// would refuse the start. It is caution: such a volume may also recover by
+// itself. A log line refuses no start, so without the counts there is none.
+func (s *Service) logHistory(ctx context.Context) {
 	if !s.config.Storage.Trim {
-		return nil
+		return
 	}
 	held, err := s.heldHistory(ctx)
 	if err != nil {
-		return err
+		return
 	}
+	s.logAtStart(fmt.Sprintf("history used: Apply.MaxFrames %d, %s %d, Storage.Limits.Operations %d, Segment.Recovery.Limits.Segments %d", held.frames, journalBytes, held.bytes, held.effects, held.segments))
 	l := s.pace.limits
 	for _, v := range []struct {
 		name               string
 		used, limit, small int64 // small: a step's frames and a small command
 	}{
 		{"Apply.MaxFrames", held.frames, l.frames, paceFrames},
-		{s.config.bytesLimit(), held.bytes, l.bytes, paceBytes},
+		{journalBytes, held.bytes, l.bytes, paceBytes},
 		{"Storage.Limits.Operations", held.effects, l.effects, 2},
 		{"Segment.Recovery.Limits.Segments", held.segments, l.segments, 1},
 	} {
 		// While the history is long a step is due each 1/lateShare.
 		need := v.used + (paceHeld-1)*(paceStep(v.limit, lateShare)+v.small)
 		if need > v.limit && v.used > v.limit/2 {
-			s.logTrim(fmt.Sprintf("%s is %d and %d are used: the history is full or nearly so, and a trim may never come. To free it, start with %d or more, change something, and start with the old value again", v.name, v.limit, v.used, need+need/4))
+			enough := need + need/4
+			s.logTrim(fmt.Sprintf("%s; %d are used: the history is full or nearly so, and a trim may never come. To free it, start with %d or more and keep that until a start logs at most %d of them used; with the old value before that the volume may not start", s.config.limitsBelow(v.name, v.limit, enough), v.used, enough, v.limit/2))
 		}
 	}
-	return nil
 }
 
-func (s *Service) logTrim(line string) {
+func (s *Service) logTrim(line string) { s.logAtStart("Storage.Trim: " + line) }
+
+func (s *Service) logAtStart(line string) {
 	logf := s.config.Logf
 	if logf == nil {
 		logf = log.Printf
 	}
-	logf("fsservice: start: Storage.Trim: %s", line)
+	logf("fsservice: start: %s", line)
 }
 
 // startPace opens the account at a start: everything retained counts as

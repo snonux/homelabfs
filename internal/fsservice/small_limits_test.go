@@ -319,66 +319,157 @@ func TestAnchorReadUnderSourceLock(t *testing.T) {
 }
 
 // TestVolumeFilledWithoutTrimStaysFull: a volume that Trim off filled, its
-// removes included, stays full with Trim on. The start says so and names a
-// limit; one run with it frees the history for the old limit.
+// removes included, stays full with Trim on. The start names every limit in
+// the way, one that is enough, and how little must be used before the old
+// limits take the volume again. Followed to the letter, the advice frees it.
 func TestVolumeFilledWithoutTrimStaysFull(t *testing.T) {
-	for name, set := range map[string]func(*Config){
-		"Apply.MaxFrames":               func(c *Config) { c.Apply.MaxFrames = 512 },
-		"Storage.Limits.Operations":     func(c *Config) { c.Storage.Limits.Operations = 200 },
-		"Apply.MaxBytes":                func(c *Config) { c.Apply.MaxBytes = 155170 },
-		"Segment.Recovery.Limits.Bytes": func(c *Config) { c.Segment.Recovery.Limits.Bytes = 155170 },
+	const frames, effects, bytes, replay, segments = "Apply.MaxFrames", "Storage.Limits.Operations", "Apply.MaxBytes", "Segment.Recovery.Limits.Bytes", "Segment.Recovery.Limits.Segments"
+	set := map[string]func(*Config, int){
+		frames:   func(c *Config, n int) { c.Apply.MaxFrames = n },
+		effects:  func(c *Config, n int) { c.Storage.Limits.Operations = n },
+		bytes:    func(c *Config, n int) { c.Apply.MaxBytes = int64(n) },
+		replay:   func(c *Config, n int) { c.Segment.Recovery.Limits.Bytes = int64(n) },
+		segments: func(c *Config, n int) { c.Segment.Recovery.Limits.Segments, c.Segment.MaximumBytes = n, 5000 },
+	}
+	for _, v := range []struct {
+		limit int
+		names []string
+	}{
+		{512, []string{frames}}, {4096, []string{frames}}, {200, []string{effects}}, {40, []string{segments}},
+		{155170, []string{bytes}}, {155170, []string{replay}}, {155170, []string{bytes, replay}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s-%d", strings.Join(v.names, "+"), v.limit), func(t *testing.T) {
 			t.Parallel()
-			v := newSmallVolume(t, paceSizes{configure: set}, false)
-			upTo(1000, v.grow)
-			upTo(1000, v.remove)
-			for v.setMode() {
-			}
-			var lines []string
-			v.c.Logf = func(format string, args ...any) {
-				if line := fmt.Sprintf(format, args...); strings.Contains(line, "may never come") {
-					lines = append(lines, line)
+			limits := func(c *Config, n int) {
+				for _, name := range v.names {
+					set[name](c, n)
 				}
 			}
-			v.restart()
-			if len(lines) != 0 {
-				t.Fatalf("Trim off: %q", lines)
-			}
-			v.c.Storage.Trim = true
-			v.restart()
-			if len(lines) != 1 || !strings.Contains(lines[0], name+" is ") {
-				t.Fatalf("lines %q", lines)
-			}
-			old, room := v.c, 0
-			if _, err := fmt.Sscanf(lines[0][strings.Index(lines[0], "start with "):], "start with %d or more", &room); err != nil {
-				t.Fatal(err)
-			}
-			if v.grow() || v.remove() {
-				t.Fatal("fixture: the volume is not full")
-			}
-			switch name {
-			case "Apply.MaxFrames":
-				v.c.Apply.MaxFrames = room
-			case "Storage.Limits.Operations":
-				v.c.Storage.Limits.Operations = room
-			case "Apply.MaxBytes":
-				v.c.Apply.MaxBytes = int64(room)
-			default:
-				v.c.Segment.Recovery.Limits.Bytes = int64(room)
-			}
-			v.restart()
-			if n := upTo(20, v.grow); n != 20 {
-				t.Fatalf("%d creates with the limit %d, want 20: %+v", n, room, v.service.writer.Usage())
-			}
-			v.c.Apply, v.c.Storage.Limits, v.c.Segment.Recovery.Limits = old.Apply, old.Storage.Limits, old.Segment.Recovery.Limits
-			lines = nil
-			v.restart()
-			if n := upTo(100, v.grow); n != 100 || len(lines) != 0 {
-				t.Fatalf("%d creates with the old limit, want 100; lines %q", n, lines)
-			}
+			followFullAdvice(t, v.limit, v.names, limits)
 		})
 	}
+}
+
+func followFullAdvice(t *testing.T, limit int, names []string, limits func(*Config, int)) {
+	v := newSmallVolume(t, paceSizes{configure: func(c *Config) { limits(c, limit) }}, false)
+	upTo(2000, v.grow)
+	upTo(2000, v.remove)
+	for v.setMode() {
+	}
+	var full, used []string
+	v.c.Logf = func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		if strings.Contains(line, "may never come") {
+			full = append(full, line)
+		} else if strings.Contains(line, "history used:") {
+			used = append(used, line)
+		}
+	}
+	v.restart()
+	if len(full)+len(used) != 0 {
+		t.Fatalf("Trim off: %q, %q", full, used)
+	}
+	v.c.Storage.Trim = true
+	v.restart()
+	if len(full) != 1 {
+		t.Fatalf("lines %q", full)
+	}
+	for _, name := range names {
+		if !strings.Contains(full[0], fmt.Sprintf("%s is %d", name, limit)) {
+			t.Fatalf("%s is not named: %s", name, full[0])
+		}
+	}
+	var room, most int
+	if _, err := fmt.Sscanf(full[0][strings.Index(full[0], "start with "):], "start with %d or more and keep that until a start logs at most %d", &room, &most); err != nil {
+		t.Fatalf("%v: %s", err, full[0])
+	}
+	if v.grow() || v.remove() {
+		t.Fatal("fixture: the volume is not full")
+	}
+	limits(&v.c, room)
+	for starts := 0; ; starts++ {
+		used = nil
+		v.restart()
+		if len(used) != 1 {
+			t.Fatalf("history lines %q", used)
+		}
+		name := names[0]
+		if strings.HasSuffix(name, "Bytes") {
+			name = "journal bytes"
+		}
+		var n int
+		if _, err := fmt.Sscanf(used[0][strings.Index(used[0], name):], name+" %d", &n); err != nil {
+			t.Fatalf("%v: %s", err, used[0])
+		}
+		if n <= most {
+			break
+		}
+		if n := upTo(5, v.grow); n != 5 || starts == 50 {
+			t.Fatalf("%d creates with the limit %d after %d starts: %+v", n, room, starts, v.service.writer.Usage())
+		}
+	}
+	limits(&v.c, limit)
+	full = nil
+	v.restart()
+	if n := upTo(100, v.grow); n != 100 || len(full) != 0 {
+		t.Fatalf("%d creates with the old limit, want 100; lines %q", n, full)
+	}
+}
+
+// TestOldLimitTooEarlyRefusesTheStart is why the advice says how long to keep
+// the larger limit: after one change the old one refuses the start, and the
+// larger one takes the volume again.
+func TestOldLimitTooEarlyRefusesTheStart(t *testing.T) {
+	limit := func(c *Config, n int) { c.Segment.Recovery.Limits.Segments, c.Segment.MaximumBytes = n, 5000 }
+	v := newSmallVolume(t, paceSizes{configure: func(c *Config) { limit(c, 40) }}, false)
+	upTo(2000, v.grow)
+	upTo(2000, v.remove)
+	for v.setMode() {
+	}
+	v.c.Storage.Trim = true
+	limit(&v.c, 60)
+	v.restart()
+	if !v.grow() {
+		t.Fatal("a create with the larger limit was refused")
+	}
+	v.stop()
+	limit(&v.c, 40)
+	v.counter++
+	v.c.Workspace.ID = uid(v.counter)
+	if s, err := New(t.Context(), v.c); err == nil {
+		v.service = s
+		v.stop()
+		t.Fatal("the old limit took the volume after one change")
+	}
+	limit(&v.c, 60)
+	v.counter++
+	v.c.Workspace.ID = uid(v.counter)
+	v.start()
+	if !v.grow() {
+		t.Fatal("a create after the refused start was refused")
+	}
+	v.stop()
+}
+
+// TestHistoryLinesNeverRefuseAStart: a start whose context ends when its
+// workspace is ready serves; the lines about the history are left out.
+func TestHistoryLinesNeverRefuseAStart(t *testing.T) {
+	v := newSmallVolume(t, paceSizes{configure: func(*Config) {}}, true)
+	v.grow()
+	v.stop()
+	v.counter++
+	v.c.Workspace.ID = uid(v.counter)
+	ctx, cancel := context.WithCancel(t.Context())
+	v.c.WorkspaceReady = func(context.Context) error { cancel(); return nil }
+	s, err := New(ctx, v.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.service = s
+	if !v.grow() {
+		t.Fatal("a create was refused")
+	}
+	v.stop()
 }
 
 // setMode changes nothing but the root's mode.

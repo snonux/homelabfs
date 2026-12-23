@@ -434,7 +434,7 @@ tests:
           - exp_labels: {severity: warn, volume: v1, node: n1}
             exp_annotations:
               summary: "2 removed files on volume v1 keep their space"
-              description: "Each was opened or looked up too often for one journal frame to reclaim it. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
+              description: "The journal history has no room for their reclaim. A start with a larger history limit, or a trim and then a start, gives the space back. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
 
   # ec5: a volume with the daemon's limits that fills by one small file (6
   # operations) a second from 50%: 80% in minute 12, 95% in minute 18, full in

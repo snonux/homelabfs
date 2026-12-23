@@ -108,7 +108,7 @@ var catalog = []spec{
 	{famHistoryGrowthLimit, Gauge, sectionHistory, false, "Use at which the volume refuses commands that grow it."},
 	{famHistoryLimit, Gauge, sectionHistory, false, "History limit a restart of the volume enforces."},
 	{famHistoryFirstLimit, Gauge, sectionHistory, false, "One-hot history limit closest to where growing stops."},
-	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files whose space no journal frame can give back before a trim."},
+	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files that keep their space because the history has no room for their reclaim."},
 	{famUnreclaimableOrphanBytes, Gauge, sectionHistory, false, "Logical bytes of the unreclaimable orphans."},
 	{famFrontierSeq, Gauge, sectionFrontier, false, "Received or durable origin sequence of the origin's open stream on this node."},
 	{famFrontierSerial, Gauge, sectionFrontier, false, "Minimum known slot serial of the frontier under the current authority and sequencer."},

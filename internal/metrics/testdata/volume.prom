@@ -78,7 +78,7 @@ homelabfs_history_first_limit{limit="frames",volume="01010101-0101-0101-0101-010
 homelabfs_history_first_limit{limit="operations",volume="01010101-0101-0101-0101-010101010101"} 1
 homelabfs_history_first_limit{limit="reservations",volume="01010101-0101-0101-0101-010101010101"} 0
 homelabfs_history_first_limit{limit="segments",volume="01010101-0101-0101-0101-010101010101"} 0
-# HELP homelabfs_unreclaimable_orphans Removed files whose space no journal frame can give back before a trim.
+# HELP homelabfs_unreclaimable_orphans Removed files that keep their space because the history has no room for their reclaim.
 # TYPE homelabfs_unreclaimable_orphans gauge
 homelabfs_unreclaimable_orphans{volume="01010101-0101-0101-0101-010101010101"} 2
 # HELP homelabfs_unreclaimable_orphan_bytes Logical bytes of the unreclaimable orphans.

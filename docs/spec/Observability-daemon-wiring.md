@@ -130,9 +130,10 @@ one can take the use from 92 % to 100 %: then the page comes when writes already
 fail. `NO_SPACE` with a low use here has another cause: logical bytes, 4,096
 objects, names, pins or lookups.
 `HomelabFSOrphansUnreclaimable` is no danger to data: those removed files keep
-their space, without a trim for as long as the volume exists, and a binary from
-before `2c5` does not start such a volume. If the space matters, copy to a new
-volume too.
+their space because the history has no room for their reclaim, and a binary from
+before `2c5` does not start such a volume. A start with a larger history limit
+reclaims them (`ac5`), and so does a start after a trim. Where neither is
+possible and the space matters, copy to a new volume too.
 
 ## Remaining slices, in order
 

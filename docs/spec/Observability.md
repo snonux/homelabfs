@@ -262,7 +262,7 @@ append that failed); nothing is admitted there, and the next start is exact.
 | `homelabfs_history_growth_limit` | gauge | `volume`, `limit` | Use at which growing commands stop; one that would pass it is refused. |
 | `homelabfs_history_limit` | gauge | `volume`, `limit` | The limit a restart enforces. For `bytes` the smaller of the apply and the journal limit. |
 | `homelabfs_history_first_limit` | gauge 0/1 | `volume`, `limit` | One-hot: the largest use / growth limit, so the first one reached if the volume keeps filling in the same proportions. |
-| `homelabfs_unreclaimable_orphans` | gauge | `volume` | Removed files whose reclaim no journal frame could hold when last tried (more than 4,096 releases, or too big for a segment). Orphans that wait for a pin or reference are not counted. |
+| `homelabfs_unreclaimable_orphans` | gauge | `volume` | Removed files for whose reclaim the history had no room when last tried. Only files with more releases than one frame cites (4,096, or what a segment holds): the room of their shortened reclaim is not reserved. Orphans that wait for a pin or reference are not counted. |
 | `homelabfs_unreclaimable_orphan_bytes` | gauge | `volume` | Their logical sizes. |
 
 ## The five frontiers and origin durable sources
