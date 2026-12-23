@@ -2,72 +2,62 @@ package daemoncli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"net/netip"
-	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/csihost"
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-type reviewLog struct {
-	mu   sync.Mutex
-	text strings.Builder
+// heldProof is a proof that waits for the test.
+type heldProof struct {
+	*vmLaunches
+	entered, leave chan struct{}
 }
 
-func (l *reviewLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.text.Write(p)
+func (h *heldProof) Client(context.Context, string) error {
+	h.entered <- struct{}{}
+	<-h.leave
+	return nil
 }
 
-func (l *reviewLog) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.text.String()
-}
-
-// TestReviewRefusalIsLogged: the spec says of a Stage without a proof that "the log has
-// the reason".
-func TestReviewRefusalIsLogged(t *testing.T) {
+// TestReview2StopDuringTheProof: the daemon is stopped while a guest is proved. It must
+// wait for that Stage, so that nothing is granted or recorded after its end, and the next
+// lifetime must find a state that it can go on with.
+func TestReview2StopDuringTheProof(t *testing.T) {
 	allowGuestVM(t)
 	r := newCSIRig(t)
-	vm := &vmLaunches{now: "run 1", notClient: errors.New("the bridge does not know the guest")}
+	vm := &heldProof{&vmLaunches{now: "run 1"}, make(chan struct{}, 9), make(chan struct{})}
 	old := openLaunches
 	t.Cleanup(func() { openLaunches = old })
 	openLaunches = func(string, netip.Addr) (csihost.Launches, error) { return vm, nil }
 	r.file.GuestVM = "rocky"
 	r.save()
 	r.init()
-	ctx, cancel := context.WithCancel(t.Context())
-	log, done := &reviewLog{}, make(chan error, 1)
-	pr, pw := io.Pipe()
-	go func() {
-		err := Run(ctx, []string{"nfs-serve", "--config", r.config, "--disposable-validation"}, pw, log)
-		_ = pw.CloseWithError(io.EOF)
-		done <- err
-	}()
-	var ready map[string]any
-	if err := json.NewDecoder(pr).Decode(&ready); err != nil {
-		cancel()
-		t.Fatal(err, <-done)
+	_, stop := startNFSServe(t, r.config)
+	boot := csirecord.ID(uuidN(43))
+	asked := make(chan struct{})
+	go func() { defer close(asked); _ = r.stageBoot(boot) }()
+	<-vm.entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- stop() }()
+	select {
+	case err := <-stopped:
+		t.Fatal("the daemon ended beside a running Stage:", err)
+	case <-time.After(500 * time.Millisecond):
 	}
-	for range 3 {
-		if e := r.stageBoot(csirecord.ID(uuidN(43))); e == nil || e.Reason != "guest-not-client" {
-			t.Error(e)
-		}
+	close(vm.leave)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
 	}
-	st := r.status()
-	cancel()
-	if err := <-done; err != nil {
-		t.Error(err)
+	_, stop = startNFSServe(t, r.config)
+	<-asked
+	if e := r.stageBoot(boot); e != nil {
+		t.Fatal(e)
 	}
-	t.Log("status meanwhile: ready", st.Ready, st.Reason)
-	if !strings.Contains(log.String(), "does not know the guest") {
-		t.Errorf("the reason is nowhere in the log:\n%s", log.String())
+	r.wantNFS("staged again", 0)
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
 }
