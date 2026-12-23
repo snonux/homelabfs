@@ -257,8 +257,8 @@ sheet are right; what is wrong is in four tests.
    `docs/lab/results`. It now holds `fence-20261223-r1` and `-r2`, so the answer is 3 or 4. The
    tool is right, the tests are not isolated.
    - This branch: `test_guest_vm_aborts.py:139` (`Crash.test_both_locked_end_the_debt`) and `:185`
-     (`Owing.test_the_fence_window_and_this_one_see_each_other`). They passed on `102c1443`'s
-     contents and broke by the merge.
+     (`Owing.test_the_fence_window_and_this_one_see_each_other`). The evidence came
+     with the merge; I did not run them on `102c1443`.
    - Main, since `af2b00ea`: `test_fence_two_runs.py:206` and `test_fence_dry_run.py:119`.
 
    *Reproduce:* `PYTHONPATH=tools/lab python3 -B -m unittest test_guest_vm_aborts.Crash.test_both_locked_end_the_debt`.
