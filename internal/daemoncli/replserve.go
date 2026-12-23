@@ -163,10 +163,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, s.closeJournal(err)
 	}
 	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
-	replication := serveReplication(c, s.roles, s.grantSource())
-	if opts.assemble != nil {
-		opts.assemble(c, s.journal, &replication)
-	}
+	replication := s.replication(c)
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true},
@@ -179,6 +176,19 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	s.serveRestart(ctx) // --restart only (task 355)
 	return s, nil
+}
+
+// replication is the node's replication configuration, with what only a running
+// daemon has: the journal root, which the client path checks for earlier data.
+func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
+	r := serveReplication(c, s.roles, s.grantSource())
+	if r.Client != nil {
+		r.Client.Journal = s.journal
+	}
+	if s.opts.assemble != nil {
+		s.opts.assemble(c, s.journal, &r)
+	}
+	return r
 }
 
 // startServices starts what runs beside the node, each only with its key. On an

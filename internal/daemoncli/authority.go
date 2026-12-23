@@ -5,15 +5,18 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,7 +35,8 @@ const maxAuthorityInput = 1 << 20
 // configuration has no cluster, and a node start refuses an authority of
 // another cluster, so the installer refuses it first), admit this node and
 // name this volume; and only a first install is allowed
-// (normalnode.InstallAuthorityFile). It runs offline: it never starts,
+// (normalnode.InstallAuthorityFile). With all_origin_client_io it also refuses
+// an authority over earlier data of the volume. It runs offline: it never starts,
 // contacts or signals a daemon. A daemon reads the file at its next start,
 // and a running replication-serve without an installed authority at its next
 // dial tick (task 435).
@@ -66,6 +70,9 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 	if err == nil {
 		err = checkAuthorityNode(c, a)
 	}
+	if err == nil && c.AllOriginClientIO {
+		err = checkEarlierData(ctx, filepath.Join(c.ControlDir, "normal-journal"), a)
+	}
 	if err == nil {
 		err = normalnode.InstallAuthorityFile(c.AllOriginAuthority, a)
 	}
@@ -77,6 +84,25 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 		return err
 	}
 	return json.NewEncoder(output).Encode(map[string]string{"installed": c.AllOriginAuthority, "authority_hash": hex.EncodeToString(hash[:])})
+}
+
+// checkEarlierData refuses a over a journal root that holds other data of its
+// volume (task 9d5, slice 6a), so that not even the authority file is written.
+// The daemon checks again before it installs. A root that does not exist holds
+// nothing, and is not created here.
+func checkEarlierData(ctx context.Context, dir string, a record.NormalAuthority) (retErr error) {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := checkPath(dir, false); err != nil {
+		return err
+	}
+	root, err := vfs.NewOS(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, root.Close()) }()
+	return normalnode.CheckEarlierData(ctx, root, a)
 }
 
 // readAuthority reads exactly one canonical NormalAuthority from a bounded

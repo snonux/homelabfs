@@ -56,6 +56,8 @@ func (s *catchUpCluster) run(opts serveOptions) {
 	s.start(opts)
 	s.auth = s.install(0, 1)
 	s.await("three daemons READY", s.allReady)
+	// With the client path A grants only once every node had a session with it.
+	s.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
 }
 
 // restart stops every daemon and runs new lifetimes under a new authority.

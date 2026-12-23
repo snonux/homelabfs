@@ -1,0 +1,125 @@
+package normalnode
+
+// What the nodes tell A about their check for earlier data (task 9d5, slice 6a;
+// docs/design/Core-client-io.md, "Restart and retirement"). A cannot see another
+// node's disk. A session alone says nothing about it: a node without the client
+// path installs an authority without the check. So a node that did look says so,
+// and A grants nothing before every node that the authority names has.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// earlierDataRule is the version of CheckEarlierData's rule that a node reports.
+const earlierDataRule = 1
+
+// selfChecked keeps that this node's disk passed the check for the authority hash.
+func (r *Replication) selfChecked(hash record.Hash) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checked = hash
+}
+
+// tellsChecked reports whether this node tells peer of its check: it passed it
+// for the installed authority, and peer is A.
+func (r *Replication) tellsChecked(peer record.Launch) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.authority != nil && r.checked == r.hash && peer == r.authority.Sequencer
+}
+
+// peerChecked takes the word of the peer of session id. The Authorizer has bound
+// it to that session, the peer's launch and the installed authority.
+func (r *Replication) peerChecked(id fsapi.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, err := r.sessionLocked(id)
+	if err != nil {
+		return err
+	}
+	s.checked = true
+	r.confirmLocked(s)
+	return nil
+}
+
+// confirmLocked counts the peer of a READY session that said that it looked.
+func (r *Replication) confirmLocked(s *session) {
+	if !s.ready || !s.checked {
+		return
+	}
+	if r.confirmed == nil {
+		r.confirmed = map[fsapi.UUID]bool{}
+	}
+	r.confirmed[s.peer.Node] = true
+}
+
+// unconfirmed lists, on A with the client path, the nodes the authority names
+// that did not say yet that they looked for earlier data: absent ones have no
+// READY session now, silent ones have one. A looks itself. Once a node said it,
+// its later absence changes nothing.
+func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil || r.local != r.authority.Sequencer || r.roles == nil || r.roles.cfg.planner == nil {
+		return nil, nil
+	}
+	ready := []fsapi.UUID{r.local.Node}
+	for _, s := range r.sessions {
+		if s.ready {
+			ready = append(ready, s.peer.Node)
+		}
+	}
+	for _, node := range r.authority.Admitted {
+		switch {
+		case r.confirmed[node] || node == r.local.Node && r.checked == r.hash:
+		case slices.Contains(ready, node):
+			silent = append(silent, node)
+		default:
+			absent = append(absent, node)
+		}
+	}
+	return absent, silent
+}
+
+// newStart is the way on for an authority that can never be complete, because it
+// names a launch or a node that will not come back. authority-install does not do
+// it: it cannot know that no daemon runs under the old authority any more.
+const newStart = "Never replace or empty a node that refuses: it holds data. Nobody asks the disk of a replaced node; if the volume was ever written, it may hold the only copy. " +
+	"Only if the volume was never written, and a node was restarted or is gone for good, so that it cannot join this authority: " +
+	"stop the daemons on all nodes; put a replacement for a node that is gone into the cluster file; move the authority file away on every node, but no journal; " +
+	"start the daemons; install a new authority with the next epoch and the new launches of A and B on every node. " +
+	"authority-install replaces no file by itself. Each node that is left looks at its disk again"
+
+// FirstWriteWait reports on A that it grants nothing yet, because a node has not
+// said that it holds no earlier data, or nil. A cannot tell a node that refuses
+// from one that is down: without an installed authority neither has a session.
+func (r *Replication) FirstWriteWait() error {
+	absent, silent := r.unconfirmed()
+	if len(absent)+len(silent) == 0 {
+		return nil
+	}
+	var why []string
+	if len(silent) > 0 {
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (all_origin_client_io is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
+	}
+	if len(absent) > 0 {
+		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))
+	}
+	return fmt.Errorf("BLOCKED(missing-report): no write is granted until every node that the authority names said that its disk holds no earlier data; %s. %s", strings.Join(why, "; "), newStart)
+}
+
+// refuseFirst denies a request while a node is unconfirmed, and reports whether
+// it did. It runs inside serial.Sequence. The request was never granted.
+func (c *closure) refuseFirst(ctx context.Context, q sequencer.Request, unconfirmed bool) (sequencer.Event, bool, error) {
+	if !unconfirmed || c.machine.InUse(q.Wire.Operation) {
+		return sequencer.Event{}, false, nil
+	}
+	return c.unavailable(ctx, q)
+}
