@@ -72,7 +72,7 @@ all-origin path and source-aware recovery gates are in [Replication](Replication
 | [Local administration](spec/Administration.md) | Private peer-authenticated Unix status socket, control audit and explicit bounded test hook; no recovery authority |
 | [Immutable checkpoints](spec/Checkpoints.md) | Local immutable checkpoint artifacts; distributed acceptance/retention and daemon source-trim integration remain external |
 | [Platform interfaces](Platform-interfaces.md) | Shared core, two FUSE adapters, and the earlier bhyve virtio-9p path |
-| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; first slices (NFS1, NFS2) in `internal/nfsfront`, tested off the lab only |
+| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; the front end (`internal/nfsfront`) passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest gate has not run |
 | [Security](Security.md) | Proposed WireGuard transport, node identity, authorization, and encryption |
 | [Snapshots and restore](Snapshots-and-restore.md) | External ZFS snapshots and coordinated restore |
 | [Integration tests](Integration-tests.md) | 36 native FreeBSD scenario families, assertions, and rollout gates |
