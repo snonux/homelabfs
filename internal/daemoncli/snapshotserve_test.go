@@ -455,7 +455,7 @@ func TestSnapshotAReportsAReturningError(t *testing.T) {
 		}
 		err := a.reconcile(t.Context())
 		if err != nil {
-			a.failed(err)
+			a.report(reportOpen, err)
 		}
 		return err
 	}
