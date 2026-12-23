@@ -246,6 +246,9 @@ type Service struct {
 	trimmedStart bool
 	trim         trimState
 	prepared     preparedHolder
+	// pace is the worker's account of the history grown since the last
+	// step (history_pace.go); unused with Trim off.
+	pace historyPace
 }
 
 var _ fsapi.Filesystem = (*Service)(nil)

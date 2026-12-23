@@ -137,6 +137,10 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		_ = s.writer.Close()
 		return nil, err
 	}
+	if err = s.startPace(ctx); err != nil {
+		_ = s.writer.Close()
+		return nil, err
+	}
 	// Leftover orphans are offered once before the first serve, when no
 	// front-end reference can exist (task 265, S4 plan 5 and P8).
 	if err = s.startSweep(ctx); err != nil {
@@ -533,6 +537,10 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
 func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, later, payloads []any) error {
+	step, err := s.historyDue(ctx)
+	if err != nil {
+		return err
+	}
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	// A trim since the last command moved the journal's start (S6).
@@ -541,61 +549,21 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	// The journal reserves refuse before the first append, so a refused
 	// command leaves nothing behind and the service keeps serving.
-	if err := s.admitJournal(ctx, tier, id, payloads, later); err != nil {
+	if step, err = s.admitPaced(ctx, step, tier, id, payloads, later); err != nil {
 		return err
 	}
-	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
-	for _, p := range payloads {
-		if m, ok := p.(record.Mutation); ok {
-			e, err := s.append(ctx, id, m)
-			if err != nil {
-				return s.block(err)
-			}
-			proposal.Frames = append(proposal.Frames, e)
-			p = record.Commit{Mutation: e.Reference, Authority: s.config.Authority, Dependencies: []fsapi.Position{s.selection.Through.Position}}
-		}
-		e, err := s.append(ctx, id, p)
-		if err != nil {
+	before := s.writer.Usage()
+	if step {
+		if err = s.takeStep(ctx); err != nil {
 			return s.block(err)
 		}
-		proposal.Frames = append(proposal.Frames, e)
-		proposal.Through = e.Reference
-		proposal.Selection.Through = e.Reference
-		proposal.Selection.Effects = append(proposal.Selection.Effects, e.Reference)
 	}
-	type answer struct {
-		proof []byte
-		err   error
-	}
-	ch := make(chan answer, 1)
-	if s.config.Validation == nil {
-		go func() { p, e := s.config.Protocol.Protect(ctx, cloneProposal(proposal)); ch <- answer{p, e} }()
-	} else {
-		ch <- answer{proof: []byte("disposable-local-validation-v1")}
-	}
-	if err := s.tail.hit("appended"); err != nil {
+	proposal, err := s.appendBatch(ctx, id, payloads)
+	if err != nil {
 		return s.block(err)
 	}
-	s.publishStatus("local-journal-flush")
-	localErr := s.writer.Flush(ctx)
-	if s.config.Validation == nil {
-		s.publishStatus("partner-protection")
-	}
-	remote := <-ch
-	if localErr != nil {
-		return s.block(localErr)
-	}
-	if remote.err != nil {
-		return s.block(remote.err)
-	}
-	if len(remote.proof) == 0 || len(remote.proof) > 1<<20 {
-		return s.block(fsapi.Invalid)
-	}
-	proposal.Selection.Proof = slices.Clone(remote.proof)
-	if err := s.check(ctx); err != nil {
-		return s.block(err)
-	}
-	if err := s.tail.hit("synced"); err != nil {
+	s.grew(step, before, len(payloads))
+	if err = s.protectBatch(ctx, &proposal); err != nil {
 		return s.block(err)
 	}
 	// Read back and verify only the frames just appended (task f55,
@@ -615,6 +583,70 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	s.publishStatus("")
 	return nil
+}
+
+// appendBatch appends the frames of one batch, each MUTATION with its
+// COMMIT, and returns the proposal that selects them.
+func (s *Service) appendBatch(ctx context.Context, id fsapi.UUID, payloads []any) (Proposal, error) {
+	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
+	for _, p := range payloads {
+		if m, ok := p.(record.Mutation); ok {
+			e, err := s.append(ctx, id, m)
+			if err != nil {
+				return proposal, err
+			}
+			proposal.Frames = append(proposal.Frames, e)
+			p = record.Commit{Mutation: e.Reference, Authority: s.config.Authority, Dependencies: []fsapi.Position{s.selection.Through.Position}}
+		}
+		e, err := s.append(ctx, id, p)
+		if err != nil {
+			return proposal, err
+		}
+		proposal.Frames = append(proposal.Frames, e)
+		proposal.Through = e.Reference
+		proposal.Selection.Through = e.Reference
+		proposal.Selection.Effects = append(proposal.Selection.Effects, e.Reference)
+	}
+	return proposal, nil
+}
+
+// protectBatch syncs the appended frames locally while the partner protects
+// them, and puts the proof into the proposal's selection. Every error
+// follows an append, so the caller blocks the service on it.
+func (s *Service) protectBatch(ctx context.Context, proposal *Proposal) error {
+	type answer struct {
+		proof []byte
+		err   error
+	}
+	ch := make(chan answer, 1)
+	if s.config.Validation == nil {
+		go func() { p, e := s.config.Protocol.Protect(ctx, cloneProposal(*proposal)); ch <- answer{p, e} }()
+	} else {
+		ch <- answer{proof: []byte("disposable-local-validation-v1")}
+	}
+	if err := s.tail.hit("appended"); err != nil {
+		return err
+	}
+	s.publishStatus("local-journal-flush")
+	localErr := s.writer.Flush(ctx)
+	if s.config.Validation == nil {
+		s.publishStatus("partner-protection")
+	}
+	remote := <-ch
+	if localErr != nil {
+		return localErr
+	}
+	if remote.err != nil {
+		return remote.err
+	}
+	if len(remote.proof) == 0 || len(remote.proof) > 1<<20 {
+		return fsapi.Invalid
+	}
+	proposal.Selection.Proof = slices.Clone(remote.proof)
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.tail.hit("synced")
 }
 func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Entry, error) {
 	r := record.Record{Header: s.header(id), Payload: p}
@@ -755,8 +787,13 @@ func configure(c *Config) error {
 			c.Segment.MaximumBytes = trimSegmentBytes
 		}
 	}
-	if c.Storage.Trim && c.Segment.Recovery.Limits.Bytes == 0 {
-		c.Segment.Recovery.Limits.Bytes = trimWindowBytes
+	if c.Storage.Trim {
+		if c.Segment.Recovery.Limits.Bytes == 0 {
+			c.Segment.Recovery.Limits.Bytes = trimWindowBytes
+		}
+		if err := c.checkTrimLimits(); err != nil {
+			return err
+		}
 	}
 	c.Selection = cloneSelection(c.Selection)
 	return nil
