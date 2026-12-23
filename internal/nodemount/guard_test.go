@@ -245,13 +245,12 @@ func TestDirectoryBelow(t *testing.T) {
 	}
 }
 
-// Exit status 16 is EX_FILEIO: umount.nfs returns it for every umount(2) that
-// failed. Only the text says busy.
-func TestExitStatus16IsNotBusy(t *testing.T) {
+// Exit status 32 is umount's for every umount(2) that failed. Only the text says busy.
+func TestExitStatus32IsNotBusy(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
 		r.stage(1)
 		r.serve(AnswerServing, "inc2/1", StopKilled)
-		r.umounts = slices.Repeat([]step{{code: 16, out: "umount.nfs: /x: Input/output error"}}, 20)
+		r.umounts = slices.Repeat([]step{{code: 32, out: "umount: /x: can't write superblock."}}, 20)
 		_, err := r.unmount(1)
 		wantReason(t, err, CodeInternal, "umount-failed")
 		if w := r.last(); r.umountCount() != 1 || w.Outcome != OutcomeFailed || w.Overrun {
