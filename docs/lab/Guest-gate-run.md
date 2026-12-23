@@ -263,19 +263,19 @@ Two steps are no gate case:
 - `audit-control`: the two records of G7 are written and found. SKIP, with the reason,
   where `ausearch` or `auditctl` is missing or auditd does not run.
 
-The orchestrator runs it on a Linux client (7.3, soft mounts). The last run, on 2026-12-23
-with tools and daemon of `772ac14a`, the commit of the fill: 22 steps PASS, no FAIL, SKIP
-`G7-podman-selinux`, `G8-clean` and `G8-killed`. G4 ended after 2,867 files, 64 files and 52
-rounds, as computed (Guest-gate, "where a full volume stops"). The run before it, with
-`4ae17540`, gave the same. `TestRealNFSMount`, which
+The orchestrator runs it on a Linux client (7.3, soft mounts). The last run, the fourth, on
+2026-12-23 with the daemon of `772ac14a`, the commit of the fill, and the tools of
+`5d9b9bce`: 22 steps PASS, no FAIL, SKIP `G7-podman-selinux`, `G8-clean` and `G8-killed`.
+The third, with tools and daemon of `772ac14a`, gave the same. G4 ended after 2,867 files, 64 files and 52
+rounds, as computed (Guest-gate, "where a full volume stops"). So did the second, with
+`4ae17540`. `TestRealNFSMount`, which
 stands in for the two G8 cases, passed on `772ac14a` too, so with the umount command of
 kc5. The first run, with the
 daemon of `1ec3769c`, had two FAIL, both of the tools: `cleanup-pinned` (zombie processes,
 pc5) and `G4-objects` (the evaluator's old minimum, tb5).
 
-A change of the daemon or of these tools needs a new rehearsal before the window. The tools
-changed after `772ac14a` (task 5d5), the daemon did not: the fourth rehearsal is due, with
-the daemon of `772ac14a` and the new tools. The rehearsal does not cover:
+A change of the daemon or of these tools needs a new rehearsal before the window. After the
+fourth one only the text of this sheet changed. The rehearsal does not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
   `sudo HFS_NODEMOUNT_NFS=1 go test -run '^TestRealNFSMount$' -v ./internal/nodemount`.
