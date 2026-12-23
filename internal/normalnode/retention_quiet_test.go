@@ -65,13 +65,12 @@ func TestSnapshotRecordsInTheBookLetGo(t *testing.T) {
 func TestTrimPassesSnapshotRecordsInTheBook(t *testing.T) {
 	for _, relaunch := range []bool{false, true} {
 		t.Run(fmt.Sprint(relaunch), func(t *testing.T) {
-			t.Parallel()
 			w := newTrimWorld(t, 392)
 			own := w.own(roleB)
 			at := w.writeSnapshotRecord()
 			w.write(roleB, 2*trimFrames)
-			last := own.Next() - 1
-			w.until("B's frames elsewhere", func() bool { return w.through(roleB, roleA) >= last && w.through(roleB, roleC) >= last })
+			past := at + trimFrames // in the next instance; not the tail, which may be a checkpoint that nobody owes
+			w.until("B's frames elsewhere", func() bool { return w.through(roleB, roleA) >= past && w.through(roleB, roleC) >= past })
 			book := &heldRecords{n: -1}
 			w.options.Retention.Records = book
 			w.published = nil
