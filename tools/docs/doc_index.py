@@ -191,6 +191,7 @@ LIVE = [
         ("internal/journal/emergency/testdata/control/README.md", "Control-object fixtures (EM04)."),
         ("internal/journal/emergency/testdata/checkpoint/README.md", "Checkpoint, exit and migration fixtures (EM06)."),
         ("THIRD_PARTY_NOTICES.md", "Third-party dependency licenses."),
+        ("REVIEW-sb5-2.md", "Second security review of task sb5; dropped at the merge."),
     ]),
 ]
 
