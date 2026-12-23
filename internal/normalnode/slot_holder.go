@@ -62,6 +62,11 @@ func (c *closure) refuseBehind(ctx context.Context, q sequencer.Request) (sequen
 	if h, open := c.machine.Holder(); late == nil || !open || h != *late || c.machine.InUse(q.Wire.Operation) {
 		return sequencer.Event{}, false, nil
 	}
+	return c.unavailable(ctx, q)
+}
+
+// unavailable denies a request that was never granted, inside serial.Sequence.
+func (c *closure) unavailable(ctx context.Context, q sequencer.Request) (sequencer.Event, bool, error) {
 	e := sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: fsapi.Unavailable}
 	return e, true, c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: e.Operation, State: replyDenied, Code: uint16(e.Code)})
 }

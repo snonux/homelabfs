@@ -1,0 +1,29 @@
+{
+ "count": {
+  "commit": 136,
+  "control.0": 117,
+  "left": 166,
+  "plain": 194,
+  "reuse": 165,
+  "rotate": 462,
+  "tear1m.0": 46,
+  "tear1m.1": 46,
+  "tear1m.2": 42,
+  "tear1m.3": 47,
+  "tear4k.0": 48,
+  "tear4k.1": 51,
+  "tear4k.2": 64,
+  "tear4k.3": 52,
+  "tear66k.0": 51,
+  "tear66k.1": 47,
+  "tear66k.2": 46,
+  "tear66k.3": 52
+ },
+ "held_ms": {
+  "commit": 628,
+  "rotate": 381,
+  "start": 205
+ },
+ "cut_asked": true,
+ "ended": "silence"
+}

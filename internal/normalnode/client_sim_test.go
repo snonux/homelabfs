@@ -10,6 +10,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -22,7 +23,8 @@ type clientWorld struct {
 	*simWorld
 	net     *memNet
 	clients [roles]*Client
-	ac      fsapi.UUID // the session A-C
+	disks   [roles]segment.Backend // each node's journal root
+	ac      fsapi.UUID             // the session A-C
 }
 
 func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWorld {
@@ -36,6 +38,7 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 	var nodes [roles]*Node
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
+		c.disks[i] = rc.Journals.(SegmentJournals).Backend
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
 		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})
@@ -48,6 +51,10 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 	})
 	c.install()
 	for i, n := range nodes {
+		n.journal = c.disks[i]
+		if err := n.refuseEarlierData(t.Context(), c.authority); err != nil { // as before an install
+			t.Fatal(err)
+		}
 		n.startClient()
 		c.clients[i] = n.client
 		t.Cleanup(func() { _ = n.client.Close() })

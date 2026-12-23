@@ -1,0 +1,14 @@
+{
+ "name": "v",
+ "acked": 741,
+ "failed": "operation 6 on \"\": IO\noperation 19 on \"\": UNAVAILABLE",
+ "full": true,
+ "size_at_failure": 401437,
+ "result": {
+  "job": "v",
+  "outcome": "ok",
+  "logged": 741,
+  "at": 741,
+  "reused": false
+ }
+}

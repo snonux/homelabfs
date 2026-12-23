@@ -426,7 +426,10 @@ the journal ends at a complete frame after the stop (the writer's undo could
 truncate at the quota), the start serves every acknowledged write, and the
 next clean stop works. Repeat with the pool itself full. Also record J0's
 time at start for a journal of the default maximum size. Until this has run,
-both are argued from OpenZFS behaviour only.
+both are argued from OpenZFS behaviour only. The writer alone has been measured
+on full datasets, with power cuts (2026-12-23,
+[Durability](../spec/Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset));
+the service with these switches has not.
 
 **Rollback.**
 

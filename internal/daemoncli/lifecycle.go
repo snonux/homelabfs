@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -67,7 +68,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	local := &localService{faults: &testFaults{}}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, local.close())
+			retErr = errors.Join(retErr, local.closeAfter(retErr))
 		}
 	}()
 	if local.lock, err = lockVolume(c); err != nil {
@@ -129,7 +130,7 @@ func lockVolume(c Config) (_ *os.File, retErr error) {
 		}
 	}()
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
+		return nil, fmt.Errorf("exclusive volume lifecycle: %w", segment.LockRefused(lock, err))
 	}
 	// An init that was killed after it renamed volume.json or node.json did not
 	// sync the name (task 2d5). A power cut would take it, and with volume.json
@@ -142,7 +143,11 @@ func lockVolume(c Config) (_ *os.File, retErr error) {
 	return lock, nil
 }
 
-func (l *localService) close() error {
+func (l *localService) close() error { return l.closeAfter(nil) }
+
+// closeAfter is close after a start that failed with cause. The volume's lock
+// stays while an undo of the journal still runs (segment.CloseLock).
+func (l *localService) closeAfter(cause error) error {
 	var err error
 	if l.service != nil {
 		err = l.service.Close()
@@ -153,7 +158,7 @@ func (l *localService) close() error {
 	}
 	l.roots = nil
 	if l.lock != nil {
-		err = errors.Join(err, l.lock.Close())
+		err = errors.Join(err, segment.CloseLock(l.lock, errors.Join(cause, err)))
 		l.lock = nil
 	}
 	return err

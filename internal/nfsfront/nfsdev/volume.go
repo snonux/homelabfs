@@ -241,7 +241,7 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	v.Reclamation, _ = c.Reclamation.(*fsservice.LocalReclamation)
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, v.Close())
+			retErr = errors.Join(retErr, v.closeAfter(retErr))
 		}
 	}()
 	if err := v.lockVolume(dir); err != nil {
@@ -350,7 +350,7 @@ func (v *Volume) lockVolume(dir string) error {
 	}
 	v.lock = os.NewFile(uintptr(fd), "nfsdev volume lock")
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("nfsdev: volume in use: %w", err)
+		return fmt.Errorf("nfsdev: volume in use: %w", segment.LockRefused(v.lock, err))
 	}
 	return nil
 }
@@ -384,7 +384,11 @@ func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID
 }
 
 // Close drains the service and releases the volume.
-func (v *Volume) Close() error {
+func (v *Volume) Close() error { return v.closeAfter(nil) }
+
+// closeAfter is Close after an open that failed with cause. The volume's lock
+// stays while an undo of the journal still runs (segment.CloseLock).
+func (v *Volume) closeAfter(cause error) error {
 	var err error
 	if v.Service != nil {
 		err = v.Service.Close()
@@ -395,7 +399,7 @@ func (v *Volume) Close() error {
 	}
 	v.roots = nil
 	if v.lock != nil {
-		err = errors.Join(err, v.lock.Close())
+		err = errors.Join(err, segment.CloseLock(v.lock, errors.Join(cause, err)))
 		v.lock = nil
 	}
 	return err

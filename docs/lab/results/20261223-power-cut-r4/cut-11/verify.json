@@ -1,0 +1,164 @@
+[
+ {
+  "job": "plain",
+  "outcome": "ok",
+  "logged": 168,
+  "at": 169,
+  "reused": false
+ },
+ {
+  "job": "reuse",
+  "outcome": "ok",
+  "logged": 144,
+  "at": 145,
+  "reused": true
+ },
+ {
+  "job": "commit",
+  "outcome": "ok",
+  "logged": 123,
+  "at": 124,
+  "reused": true
+ },
+ {
+  "job": "rotate",
+  "outcome": "ok",
+  "logged": 457,
+  "at": 457,
+  "reused": false
+ },
+ {
+  "job": "start",
+  "outcome": "ok",
+  "logged": 157,
+  "at": 158,
+  "reused": true
+ },
+ {
+  "job": "tear4k",
+  "outcome": "ok",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "streams": [
+   {
+    "key": "tear4k.0",
+    "logged": 59,
+    "whole": 60,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear4k.1",
+    "logged": 64,
+    "whole": 65,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear4k.2",
+    "logged": 59,
+    "whole": 60,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear4k.3",
+    "logged": 73,
+    "whole": 73,
+    "rest": 0,
+    "prefix": false
+   }
+  ]
+ },
+ {
+  "job": "tear66k",
+  "outcome": "ok",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "streams": [
+   {
+    "key": "tear66k.0",
+    "logged": 52,
+    "whole": 52,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear66k.1",
+    "logged": 52,
+    "whole": 53,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear66k.2",
+    "logged": 55,
+    "whole": 56,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear66k.3",
+    "logged": 61,
+    "whole": 62,
+    "rest": 0,
+    "prefix": false
+   }
+  ]
+ },
+ {
+  "job": "tear1m",
+  "outcome": "ok",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "streams": [
+   {
+    "key": "tear1m.0",
+    "logged": 47,
+    "whole": 48,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear1m.1",
+    "logged": 50,
+    "whole": 51,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear1m.2",
+    "logged": 49,
+    "whole": 50,
+    "rest": 0,
+    "prefix": false
+   },
+   {
+    "key": "tear1m.3",
+    "logged": 52,
+    "whole": 52,
+    "rest": 0,
+    "prefix": false
+   }
+  ]
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 98,
+    "whole": 75,
+    "rest": 0,
+    "prefix": false
+   }
+  ]
+ }
+]

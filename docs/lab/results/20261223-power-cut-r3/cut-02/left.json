@@ -1,0 +1,8 @@
+{
+ "job": "left",
+ "outcome": "ok",
+ "logged": 154,
+ "at": 155,
+ "reused": false,
+ "fallback": "storage: kept store not reused: redo source sequence 601: IO: payload block checksum mismatch: block 0"
+}

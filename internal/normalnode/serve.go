@@ -170,6 +170,9 @@ func (n *Node) InstallAuthority() (bool, error) {
 	case authority.Cluster != n.Cluster():
 		return false, fmt.Errorf("installed authority names another cluster")
 	}
+	if err := n.refuseEarlierData(context.Background(), authority); err != nil {
+		return false, err // before the promise floor writes anything
+	}
 	// The grant read is bounded by the coordination client's own deadline
 	// (InstallAuthority takes no context); without a floor it is skipped.
 	if err := n.promiseStartup(context.Background(), authority); err != nil {

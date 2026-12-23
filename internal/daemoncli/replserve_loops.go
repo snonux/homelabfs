@@ -171,6 +171,7 @@ func (s *replicationServe) step(ctx context.Context) {
 		s.report("origin", fsapi.UUID{}, r.OriginGate())
 	}
 	s.report("writes", fsapi.UUID{}, r.SlotWait())
+	s.report("first write", fsapi.UUID{}, r.FirstWriteWait())
 	if ready != s.ready {
 		s.ready = ready
 		s.log.Info("replication READY changed", "ready", ready)

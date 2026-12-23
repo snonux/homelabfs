@@ -31,6 +31,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
@@ -39,7 +40,13 @@ import (
 // for A (zero: 5 s), HolderWait the wait of a mutation behind another node's
 // slot (zero: slotHolderWait). Every node of a cluster has the client path, or
 // none.
-type ClientOptions struct{ ReadTimeout, HolderWait time.Duration }
+//
+// Journal is this node's journal root. A started node needs it: the node installs
+// no authority over earlier data that it finds there (CheckEarlierData).
+type ClientOptions struct {
+	ReadTimeout, HolderWait time.Duration
+	Journal                 segment.Backend
+}
 
 // Bounds of one node's client path. Mutations run one at a time; the rest
 // waits. Beyond a bound a call is refused with Busy.

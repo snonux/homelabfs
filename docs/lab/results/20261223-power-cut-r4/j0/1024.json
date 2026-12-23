@@ -1,0 +1,38 @@
+[
+ {
+  "case": "clean",
+  "segments": 1024,
+  "bytes": 1073741824,
+  "repeats": 5,
+  "min_us": 78819,
+  "median_us": 79534,
+  "max_us": 86141
+ },
+ {
+  "case": "last-dirty",
+  "segments": 1024,
+  "bytes": 1073741824,
+  "repeats": 5,
+  "min_us": 83228,
+  "median_us": 86160,
+  "max_us": 89620
+ },
+ {
+  "case": "all-dirty",
+  "segments": 1024,
+  "bytes": 1073741824,
+  "repeats": 5,
+  "min_us": 196897,
+  "median_us": 326176,
+  "max_us": 498665
+ },
+ {
+  "case": "read",
+  "segments": 1024,
+  "bytes": 1073741824,
+  "repeats": 5,
+  "min_us": 1069765,
+  "median_us": 1130168,
+  "max_us": 1851682
+ }
+]
