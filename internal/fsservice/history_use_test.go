@@ -321,7 +321,7 @@ func TestHistoryUseForgetsAReclaimedOrphan(t *testing.T) {
 	trim.mu.Lock()
 	trim.ready = false // every release stays until the unlink
 	trim.mu.Unlock()
-	h :=f.create(f.c.Storage.Root, "busy").Handle
+	h := f.create(f.c.Storage.Root, "busy").Handle
 	makeWorn(f, fsapi.Unlink)
 	wearPins(f, "worn", 100)
 	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
