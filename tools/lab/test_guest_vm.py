@@ -164,7 +164,7 @@ class Lab(fence.Lab):
                 ('pfctl', '#!/bin/sh\n[ ! -e "$T/pf-closed" ] || exit 1\necho "pass in quick on vm-public from <trusted_lan> to (vm-public) flags S/SA keep state"\n'),
                 ('timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n'),
                 # ssh passes on no descriptor of the driver (its lock, its terminal).
-                ('daemon', '#!/bin/sh\nshift 2\nlog=$1; shift\nsetsid "$@" >> "$log" 2>&1 < /dev/null 8>&- 9>&- &\n')):
+                ('daemon', '#!/bin/sh\nshift\nlog=/dev/null\nif [ "$1" = -o ]; then log=$2; shift 2; fi\nsetsid "$@" >> "$log" 2>&1 < /dev/null 8>&- 9>&- &\n')):
             (t / 'f3' / name).unlink(missing_ok=True)
             write(t / 'f3' / name, text)
         sysctl = "elif me == 'sysctl':\n    if a[-1] == 'security.jail.jailed': print(0); sys.exit()\n"
