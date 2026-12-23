@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // By default the command asks one host API, and that serves one volume: a second one
@@ -89,9 +90,19 @@ func TestK05SilentAPIStopsNoOther(t *testing.T) {
 	w.startDriverForAll()
 	a.up("pod-1")
 	mend := l.cut(a.api)
-	stuck := make(chan error, 1)
-	go func() { stuck <- a.unpublish("pod-1") }()
-	time.Sleep(time.Second)
+	stop, calls := make(chan struct{}), make(chan []error, 1)
+	go func() { // kubelet repeats it all the time
+		var answers []error
+		for {
+			answers = append(answers, a.unpublish("pod-1"))
+			select {
+			case <-stop:
+				calls <- answers
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 	start := time.Now()
 	b.up("pod-1")
 	must(t, save(filepath.Join(b.target("pod-1"), "data"), "b\n"))
@@ -100,17 +111,18 @@ func TestK05SilentAPIStopsNoOther(t *testing.T) {
 	if took > 30*time.Second { // one look of 5 s, and a slow umount
 		t.Fatalf("the life of the other volume took %s", took)
 	}
-	select {
-	case err := <-stuck:
-		t.Fatal("the call to the silent API ended before the other volume's: ", err)
-	default:
+	close(stop)
+	answers := <-calls
+	for _, err := range answers {
+		if c := status.Code(err); c != codes.Unavailable && c != codes.DeadlineExceeded && c != codes.Aborted {
+			t.Fatal("the silent API's volume: ", err)
+		}
 	}
 	if len(l.mountsAt(a.target("pod-1"))) != 1 {
 		t.Fatal("something was unmounted without the host's answer")
 	}
-	l.step("a's API is silent: b was staged, published, written, unpublished and unstaged in %.1f s", took.Seconds())
+	l.step("a's API is silent: b was staged, published, written, unpublished and unstaged in %.1f s; all %d calls for a were refused and its mount stays", took.Seconds(), len(answers))
 	mend()
-	<-stuck // whatever it says, kubelet repeats it
 	a.down("pod-1")
 	l.end()
 }
