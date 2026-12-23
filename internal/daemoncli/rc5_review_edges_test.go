@@ -149,7 +149,7 @@ func TestRC5ReviewFilledByRemovesOverNFS(t *testing.T) {
 	c, _ := nfsFixture(t, func(c *Config) { validNFS(c); c.Metrics = true })
 	l := openNFSVolume(t, c)
 	names := 0
-	for ; names < 1500/nfsShare() &&makeFile(t, l, fmt.Sprint(names)) == fsapi.OK; names++ {
+	for ; names < 1500/nfsShare() && makeFile(t, l, fmt.Sprint(names)) == fsapi.OK; names++ {
 	}
 	h := numbered(t, l, true)
 	for try(t, l, fsapi.Command{Operation: fsapi.Write, Handle: h, Generation: l.service.FrontendInfo().Generation, Data: []byte{1}}) == fsapi.OK {
