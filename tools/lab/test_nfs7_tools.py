@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -638,6 +639,139 @@ class Rocky(unittest.TestCase):
         d.mkdir(parents=True)
         p = self.rk('pin-check')
         self.assertEqual(p.returncode, 2, p.stdout)
+        # Task pc5: the message names the process and why.
+        self.assertIn('PIN-CHECK FAILED: cannot read the mount table of 77: not a regular file', p.stdout)
+
+    # Task pc5: a zombie's /proc/PID/mountinfo exists and passes -r, but its
+    # read gives EINVAL (measured: Linux 7.3 and 6.18). In the fakes a
+    # directory stands in for a mountinfo that cannot be read.
+    def task(self, pid, tid, state, mountinfo=None):
+        """/proc/PID (and /proc/PID/task/TID) with STATE; MOUNTINFO None:
+        one that cannot be read (a directory)."""
+        for d in {self.r.root / ('proc/%d' % pid), self.r.root / ('proc/%d/task/%d' % (pid, tid))}:
+            d.mkdir(parents=True, exist_ok=True)
+        t = self.r.root / ('proc/%d/task/%d' % (pid, tid))
+        (t / 'status').write_text('Name:\tx\nState:\t%s\n' % state)
+        if mountinfo is None:
+            (t / 'mountinfo').mkdir(exist_ok=True)
+        else:
+            (t / 'mountinfo').write_text(mountinfo)
+        return t
+
+    def zombie(self, pid, *live):
+        """PID's main thread a zombie; LIVE: (tid, state, mountinfo) of its
+        other threads."""
+        self.task(pid, pid, 'Z (zombie)')
+        d = self.r.root / ('proc/%d' % pid)
+        (d / 'status').write_text('Name:\tx\nState:\tZ (zombie)\n')
+        (d / 'mountinfo').mkdir(exist_ok=True)
+        for tid, state, mi in live:
+            self.task(pid, tid, state, mi)
+
+    def test_pin_check_a_zombie_holds_no_mount_namespace(self):
+        self.zombie(88)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn('RESULT NOT PINNED', p.stdout)
+        (self.r.root / 'proc/88/status').write_text('State:\tX (dead)\n')
+        self.assertEqual(self.rk('pin-check').returncode, 0)
+
+    def test_pin_check_reads_the_live_threads_of_a_zombie(self):
+        """The main thread ended, another thread lives: its table counts."""
+        self.zombie(89, (90, 'S (sleeping)', MOUNTINFO_ROOT + MOUNTINFO_PIN), (91, 'Z (zombie)', None))
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 3, p.stdout)
+        self.assertIn('PIN ? 89/90 /var/tmp/hfs-nfs7-%s/mnt-a 172.31.254.1:/' % RUN, p.stdout)
+        # A live thread whose table cannot be read: fail closed, by name.
+        self.zombie(92, (93, 'R (running)', None))
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 92/93: not a regular file (state R)', p.stdout)
+
+    def test_pin_check_names_every_process_it_cannot_read(self):
+        for pid in (77, 78):
+            (self.r.root / ('proc/%d/mountinfo' % pid)).mkdir(parents=True)
+        (self.r.root / 'proc/78/status').write_text('State:\tS (sleeping)\n')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('of 77: not a regular file (state unknown)', p.stdout)
+        self.assertIn('of 78: not a regular file (state S)', p.stdout)
+
+    def fifo_status(self, d, first, then):
+        """d/status answers FIRST to the first read and THEN to every later
+        one (a process or thread that changes between two reads): a FIFO
+        whose path, once the first reader has it open, becomes a regular file
+        with THEN before FIRST is written (no second writer on the FIFO, so
+        no answer goes into the wrong read)."""
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / 'status'
+        os.mkfifo(path)
+
+        def feed():
+            with open(path, 'w') as f:
+                path.unlink()
+                path.write_text('State:\t%s\n' % then)
+                f.write('State:\t%s\n' % first)
+
+        t = threading.Thread(target=feed, daemon=True)
+        t.start()
+
+        def release():
+            if t.is_alive():  # never read: open the FIFO here
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                t.join(5)
+                os.close(fd)
+        self.addCleanup(release)
+        return t
+
+    def test_pin_check_race_a_process_becomes_a_zombie_between_reads(self):
+        d = self.r.root / 'proc/94'
+        (d / 'mountinfo').mkdir(parents=True)
+        (d / 'task/94').mkdir(parents=True)
+        (d / 'task/94/status').write_text('State:\tZ (zombie)\n')
+        feed = self.fifo_status(d, 'R (running)', 'Z (zombie)')
+        p = self.rk('pin-check')
+        # R alone leaves a table that cannot be read (rc 2): 0 needs the second read.
+        self.assertEqual(p.returncode, 0, p.stdout)
+        feed.join(5)
+        self.assertFalse(feed.is_alive(), 'the state was never read')
+
+    def test_pin_check_race_a_thread_ends_between_reads(self):
+        self.zombie(95)
+        t = self.r.root / 'proc/95/task/96'
+        (t / 'mountinfo').mkdir(parents=True)
+        feed = self.fifo_status(t, 'S (sleeping)', 'Z (zombie)')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        feed.join(5)
+        self.assertFalse(feed.is_alive(), "the thread's state was never read")
+
+    def test_pin_check_race_a_process_ends_after_its_state_was_read(self):
+        """It ends (its directory goes) while its state is read: skipped.
+        The directory goes before the read sees its end of file."""
+        d = self.r.root / 'proc/97'
+        (d / 'mountinfo').mkdir(parents=True)
+        path = d / 'status'
+        os.mkfifo(path)
+
+        def feed():
+            with open(path, 'w') as f:
+                f.write('State:\tR (running)\n')
+                f.flush()
+                shutil.rmtree(d)
+
+        t = threading.Thread(target=feed, daemon=True)
+        t.start()
+
+        def release():
+            if t.is_alive():  # never read (the tool before pc5): open it here
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                t.join(5)
+                os.close(fd)
+        self.addCleanup(release)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertFalse(d.exists())
 
     def test_rollback_resumes_cut_short_prep_net(self):
         """prep-net cut short after the connection: rollback removes what
@@ -660,6 +794,97 @@ class Rocky(unittest.TestCase):
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('this run did not make it', p.stderr)
+
+
+# A process whose main thread ends while another thread lives, in a mount
+# namespace of its own with a private tmpfs whose source is F3's export (task
+# pc5). Prints "PID TID DIR", then the main thread calls pthread_exit.
+MAIN_ENDS = r'''
+import ctypes, os, sys, tempfile, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+MS_REC, MS_PRIVATE = 16384, 1 << 18
+d = tempfile.mkdtemp(dir=sys.argv[1])
+os.unshare(os.CLONE_NEWNS)
+if libc.mount(None, b'/', None, MS_REC | MS_PRIVATE, None):
+    sys.exit('make-rprivate: %s' % os.strerror(ctypes.get_errno()))
+if libc.mount(b'172.31.254.1:/', d.encode(), b'tmpfs', 0, b'size=1m'):
+    sys.exit('mount: %s' % os.strerror(ctypes.get_errno()))
+t = threading.Thread(target=time.sleep, args=(60,))
+t.start()
+print(os.getpid(), t.native_id, d, flush=True)
+libc.pthread_exit(None)
+'''
+
+
+def proc_state(pid):
+    try:
+        for line in Path('/proc/%d/status' % pid).read_text().splitlines():
+            if line.startswith('State:'):
+                return line.split()[1]
+    except OSError:
+        return None
+
+
+def read_error(path):
+    """The errno of reading PATH (None: it reads)."""
+    try:
+        Path(path).read_bytes()
+    except OSError as e:
+        return e.errno
+
+
+class RockyRealProc(unittest.TestCase):
+    """Task pc5 on this machine's own /proc (Linux), not a fake: the window's
+    rehearsal failed in cleanup-pinned because a zombie's mountinfo exists,
+    passes -r and gives EINVAL on read, so pin-check answered 2 (treat as
+    pinned) and would block cleanup and rollback on Rocky for good."""
+
+    def setUp(self):
+        if not Path('/proc/self/mountinfo').exists():
+            self.skipTest('no Linux /proc here')
+        self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
+        rocky_host(self.r)
+        self.r.text = self.r.text.replace('\nPROC=$ROOT/proc\n', '\nPROC=/proc\n', 1)
+        assert '\nPROC=/proc\n' in self.r.text
+
+    def wait_state(self, pid, want='Z'):
+        deadline = time.time() + 10
+        while proc_state(pid) != want and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(proc_state(pid), want)
+
+    def test_a_real_zombie_is_not_a_pin(self):
+        z = subprocess.Popen(['true'])
+        self.addCleanup(z.wait)
+        self.wait_state(z.pid)
+        self.assertEqual(read_error('/proc/%d/mountinfo' % z.pid), 22, 'a zombie mountinfo gives EINVAL')
+        self.assertTrue(os.access('/proc/%d/mountinfo' % z.pid, os.R_OK))
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('RESULT NOT PINNED', p.stdout)
+        self.assertEqual(proc_state(z.pid), 'Z', 'the zombie lived through the check')
+
+    def test_a_live_thread_of_a_process_whose_main_thread_ended_counts(self):
+        helper = self.r.tmp / 'main_ends.py'
+        helper.write_text(MAIN_ENDS)
+        h = subprocess.Popen([sys.executable, '-I', str(helper), str(self.r.tmp)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(h.communicate)
+        self.addCleanup(lambda: h.poll() is None and h.kill())
+        line = h.stdout.readline().split()
+        if len(line) != 3:
+            h.kill()
+            self.skipTest('no mount namespace here: %s' % h.stderr.read()[-300:])
+        pid, tid, d = int(line[0]), int(line[1]), line[2]
+        self.wait_state(pid)
+        self.assertEqual(read_error('/proc/%d/mountinfo' % pid), 22)
+        self.assertIsNone(read_error('/proc/%d/task/%d/mountinfo' % (pid, tid)))
+        # tmpfs stands in for NFS: the same source, F3's export.
+        self.r.text = self.r.text.replace('/^nfs4?$/', '/^(nfs4?|tmpfs)$/', 1)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %d/%d %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
+        self.assertIn('RESULT PINNED', p.stdout)
 
 
 # --- nfs7-serve.sh ----------------------------------------------------------------------
@@ -1781,18 +2006,12 @@ def tree(*dirs):
 READ_ONLY_ACTIONS = ('status', 'mountstats', 'pin-check', 'lan-check', 'boot-check', 'undo-check', 'verify')
 
 
-# Task bc5 leaves nfs7-rocky.sh as it is (owner's decision): any change outside
-# nfs7_recorded.NOT_RUN loses r5's recorded pin-check answer (rocky_sha,
-# CARRIED), which is evidence; the window's own last line covers its dry runs.
-# DryRunSweep.test_rocky_dry_run_end stays an expected failure.
-DEFERRED = ('nfs7-rocky.sh',)
-
-
-def dry_end(args, p, tool=None):
+def dry_end(args, p):
     """What is wrong with the end of a dry run P of ARGS (task bc5): one that
     passed ends with its own line, never with the PASS line of an apply; one
-    that failed ends with neither."""
-    if '--apply' in args or args[0] in READ_ONLY_ACTIONS or tool in DEFERRED:
+    that failed ends with neither. nfs7-rocky.sh too since task pc5 (bc5
+    deferred it to keep r5's recorded pin-check, which pc5 drops anyway)."""
+    if '--apply' in args or args[0] in READ_ONLY_ACTIONS:
         return []
     lines = p.stdout.rstrip('\n').splitlines() or ['']
     want = W.DRY_END % args[0]
@@ -1850,7 +2069,7 @@ class DryRunSweep(unittest.TestCase):
                         bad.append('%s: called %s' % (where, c))
                 if check:
                     bad += ['%s: %s' % (where, m) for m in check()]
-                bad += ['%s: %s' % (where, m) for m in dry_end(args, p, r.tool)]
+                bad += ['%s: %s' % (where, m) for m in dry_end(args, p)]
         self.assertEqual(bad, [])
 
     def fixture(self, cls):
@@ -1893,10 +2112,9 @@ class DryRunSweep(unittest.TestCase):
                        ('dry-run', []), ('prep-packages', []), ('prep-net', []), ('rollback', []),
                        ('rollback', ['--packages']), ('status', []), ('pin-check', []))])
 
-    @unittest.expectedFailure
     def test_rocky_dry_run_end(self):
-        """Task bc5, deferred (see DEFERRED): nfs7-rocky.sh still ends a dry run
-        with its apply's PASS line. Fixing it makes this an unexpected success."""
+        """Task pc5 (bc5 deferred it): nfs7-rocky.sh ended a dry run with its
+        apply's PASS line; now with its own dry-run line."""
         f = self.fixture(Rocky)
         bad = []
         for args in (['dry-run'], ['prep-packages'], ['prep-net'], ['rollback'], ['rollback', '--packages']):

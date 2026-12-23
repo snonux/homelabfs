@@ -7,37 +7,38 @@
 #       read (a read in a recorded state: recordable read-only now).
 # Only "r5 end (r6-undo dry run, 2026-12-19)" has recordings so far.
 
-## Rocky (125)
-r5 end (r6-undo dry run, 2026-12-19)	undo-w3 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261218-r5 --apply 
+## Rocky (126)
+r5 end (r6-undo dry run, 2026-12-19)	undo-w3 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261218-r5 --apply 
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	-	true
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	-	who
+r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261218-r5 
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
 in undo-w3 apply, from vms.sh stop-rocky on	W0	read-after-apply	heredoc:echo '== uname'; uname -r@4a895abed242	bash -s
 in undo-w3 apply, from vms.sh stop-rocky on	W0	read-after-apply	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
-in undo-w3 apply, from vms.sh stop-rocky on	W1 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- prep-packages --run nfs7-20261219-r7 --apply 
-in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- lan-pin --run nfs7-20261219-r7 
-in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- nm-private --run nfs7-20261219-r7 
-in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- prep-packages --run nfs7-20261219-r7 
+in undo-w3 apply, from vms.sh stop-rocky on	W1 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- prep-packages --run nfs7-20261219-r7 --apply 
+in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- lan-pin --run nfs7-20261219-r7 
+in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- nm-private --run nfs7-20261219-r7 
+in undo-w3 apply, from vms.sh stop-rocky on	W1 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- prep-packages --run nfs7-20261219-r7 
 in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	-	true
 in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	-	uname -r
-in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- boot-check --run nfs7-20261218-r5 
-in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- lan-check --run nfs7-20261218-r5 
-in W1 apply, from nfs7-rocky.sh prep-packages on	W1 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- lan-pin --run nfs7-20261219-r7 --apply 
-in W1 apply, from nfs7-rocky.sh prep-packages on	W1 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- nm-private --run nfs7-20261219-r7 --apply 
+in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- boot-check --run nfs7-20261218-r5 
+in undo-w3 apply, from vms.sh stop-rocky on	undo-w3 apply	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- lan-check --run nfs7-20261218-r5 
+in W1 apply, from nfs7-rocky.sh prep-packages on	W1 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- lan-pin --run nfs7-20261219-r7 --apply 
+in W1 apply, from nfs7-rocky.sh prep-packages on	W1 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- nm-private --run nfs7-20261219-r7 --apply 
 in W1a apply, from nfs7-net.sh switch-apply on	W1b dry run	read-after-apply	-	who
 in W1a apply, from nfs7-net.sh switch-apply on	W1b dry run	read-after-apply	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
 in W1b apply, from vms.sh stop-rocky on	W1b apply	read-after-apply	-	true
 in W1b apply, from vms.sh stop-rocky on	W1b apply	read-after-apply	-	uname -r
-in W1b apply, from vms.sh stop-rocky on	W1b apply	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- lan-check --run nfs7-20261219-r7 
+in W1b apply, from vms.sh stop-rocky on	W1b apply	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- lan-check --run nfs7-20261219-r7 
 in W1b apply, from vms.sh stop-rocky on	W2 dry run	read-after-apply	-	who
 in W1b apply, from vms.sh stop-rocky on	W2 dry run	read-after-apply	rocky-iormesh-check.sh@bdf7f0c132a4	bash -s
 in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	-	ip -br link
 in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	-	true
 in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	-	uname -r
-in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- boot-check --run nfs7-20261219-r7 
-in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- lan-check --run nfs7-20261219-r7 --with-nic 
-in W5b apply, from vms.sh start-rocky on	W5c apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- prep-net --run nfs7-20261219-r7 --apply 
-in W5b apply, from vms.sh start-rocky on	W5c dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- prep-net --run nfs7-20261219-r7 
+in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- boot-check --run nfs7-20261219-r7 
+in W5b apply, from vms.sh start-rocky on	W5b apply	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- lan-check --run nfs7-20261219-r7 --with-nic 
+in W5b apply, from vms.sh start-rocky on	W5c apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- prep-net --run nfs7-20261219-r7 --apply 
+in W5b apply, from vms.sh start-rocky on	W5c dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- prep-net --run nfs7-20261219-r7 
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 apply	apply	nfs7-client.py@408ab2590bd1	umask 077; mkdir -p /var/tmp/hfs-nfs7-nfs7-20261219-r7/bin && chmod 0700 /var/tmp/hfs-nfs7-nfs7-20261219-r7 && cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/nfs7-client.py
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-up --run nfs7-20261219-r7 --py-sha 408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb --apply 
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p1 
@@ -50,7 +51,7 @@ in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-cl
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a -- verify --file drill --sha256 0 
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a -- writer --max-seconds 110 
 in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a -- writer --max-seconds 61 
-in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 
+in W5c apply, from nfs7-rocky.sh prep-net on	W6 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p1 --apply 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 --apply 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- refusal-probe --run nfs7-20261219-r7 --apply 
@@ -60,7 +61,7 @@ in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@93980257
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --apply -- verify --file drill --sha256 0 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --apply -- writer --max-seconds 110 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --apply -- writer --max-seconds 61 
-in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
+in W6 apply, from nfs7-client.sh ns-up on	W6 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
 in W6 apply, from nfs7-client.sh ns-up on	W6 apply	read-after-apply	nfs7-client.sh@939802575387	bash -s -- mountstats --run nfs7-20261219-r7 
 in W6 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.py@408ab2590bd1	umask 077; mkdir -p /var/tmp/hfs-nfs7-nfs7-20261219-r7/bin && chmod 0700 /var/tmp/hfs-nfs7-nfs7-20261219-r7 && cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/nfs7-client.py
 in W6 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-up --run nfs7-20261219-r7 --py-sha 408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb --apply 
@@ -70,13 +71,13 @@ in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-clien
 in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- umount --run nfs7-20261219-r7 --mnt a 
 in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a -- put --file w7.bin --size 1048576 
 in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a -- verify --file w7.bin --direct --sha256 0 
-in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 
+in W6 apply, from nfs7-client.sh ns-up on	W7 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p1 --apply 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 --apply 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- umount --run nfs7-20261219-r7 --mnt a --apply 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --apply -- put --file w7.bin --size 1048576 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --apply -- verify --file w7.bin --direct --sha256 ab 
-in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
+in W7 apply, from nfs7-client.sh ns-up on	W7 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
 in W7 apply, from nfs7-client.sh ns-up on	W7 apply	read-after-apply	nfs7-client.sh@939802575387	bash -s -- mountstats --run nfs7-20261219-r7 
 in W7 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.py@408ab2590bd1	umask 077; mkdir -p /var/tmp/hfs-nfs7-nfs7-20261219-r7/bin && chmod 0700 /var/tmp/hfs-nfs7-nfs7-20261219-r7 && cat >/var/tmp/hfs-nfs7-nfs7-20261219-r7/bin/nfs7-client.py
 in W7 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-up --run nfs7-20261219-r7 --py-sha 408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb --apply 
@@ -99,7 +100,7 @@ in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-clien
 in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --other b -- staleness --count 20 
 in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --other b -- staleness --count 20 --must-see 
 in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt b -- verify --file fsync.bin --direct --sha256 0 
-in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 
+in W7 apply, from nfs7-client.sh ns-up on	W8 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p1 --apply 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p2 --apply 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- mount --run nfs7-20261219-r7 --mnt a --profile p3 --apply 
@@ -118,21 +119,21 @@ in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@93980257
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --other b --apply -- staleness --count 20 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt a --other b --apply -- staleness --count 20 --must-see 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-client.sh@939802575387	bash -s -- workload --run nfs7-20261219-r7 --mnt b --apply -- verify --file fsync.bin --direct --sha256 ab 
-in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
+in W8 apply, from nfs7-client.sh ns-up on	W8 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
 in W8 apply, from nfs7-client.sh ns-up on	W8 apply	read-after-apply	nfs7-client.sh@939802575387	bash -s -- mountstats --run nfs7-20261219-r7 
 in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	-	uname -r; findmnt -n -t nfs,nfs4 || true
 in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 
-in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- rollback --run nfs7-20261219-r7 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 
+in W8 apply, from nfs7-client.sh ns-up on	W9 dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- rollback --run nfs7-20261219-r7 
 in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 --apply 
-in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- rollback --run nfs7-20261219-r7 --apply 
+in W9 apply, from nfs7-serve.sh stop on	W9 apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- rollback --run nfs7-20261219-r7 --apply 
 in W9 apply, from nfs7-serve.sh stop on	W9 apply	read-after-apply	-	uname -r; findmnt -n -t nfs,nfs4 || true
-in W9 apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
+in W9 apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 --apply 
 in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- pin-check --run nfs7-20261219-r7 
-in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- rollback --run nfs7-20261219-r7 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- pin-check --run nfs7-20261219-r7 
+in W9 apply, from nfs7-serve.sh stop on	rollback dry run	read-after-apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- rollback --run nfs7-20261219-r7 
 in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-client.sh@939802575387	bash -s -- ns-down --run nfs7-20261219-r7 --apply 
-in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-rocky.sh@2b423fa7bca5	bash -s -- rollback --run nfs7-20261219-r7 --apply 
+in rollback apply, from nfs7-serve.sh stop on	rollback apply	apply	nfs7-rocky.sh@a3ca7b99e014	bash -s -- rollback --run nfs7-20261219-r7 --apply 
 
 ## f3 (380)
 r5 end (r6-undo dry run, 2026-12-19)	undo-w3 dry run	read	-	test -e /var/tmp/hfs-nfs7-PINNED
