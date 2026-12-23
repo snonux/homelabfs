@@ -241,27 +241,39 @@ RAM, because a restart never resumes a gate.
 | `B2` | `CUT` | Capture a durable closure checkpoint (`checkpoint/closure.Capture`). Record the checkpoint digest, the per-member cut vector (generation, configuration, epoch, position) and the `SNAPSHOT` floor of every stream in kind 24 phase `CUT`. Bound: `cut_ms`. | yes |
 | `B3` | `PINNED` | Install the `SNAPSHOT` category pins (E4 tag 7) at those floors. The `CUT` record is their source; a later A derives them by the [pin rule](#pins-of-a-set). | from `B2` |
 | `B4` | `HELD` | The gate holds. Status lists the allowlist entries still waiting. External tooling snapshots and holds each entry and sends hold-acks. Bound: `hold_ms` from entering `B4`. | no |
-| `B5` | `RELEASED` | When every entry has a verified hold-ack, write kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
+| `B5` | `RELEASED` | When every entry has a verified hold-ack, [decide](#deciding-the-end) kind 24 phase `RELEASED` with outcome `CAPTURED` and the hold-ack refs with B, write it, then reopen admission. Release is automatic, so the pause never waits for a client. | yes |
 
-**Abort.** Any of these writes kind 24 phase `ABORTED` with a reason and the
-last phase reached, then reopens admission: a deadline expiry (`gate-timeout`,
+**Abort.** Any of these [decides](#deciding-the-end) kind 24 phase `ABORTED`
+with a reason and the last phase reached, writes it, then reopens admission: a deadline expiry (`gate-timeout`,
 `cut-timeout`, `hold-timeout`); `snapshot-barrier-release --abort`
 (`operator`); a promotion, transition, loss, membership change or emergency
 action on the closure (`transition`); a refused or contradictory component
-(`ack-refused`); or a restart (`restart`). While the record cannot be
-written, for example on a full disk, admission stays closed past every
-deadline: the reopen needs a durable `ABORTED`. An abort reopens the **gate**. It
+(`ack-refused`); or a restart (`restart`). While A cannot write
+the decided record, for example on a full disk, admission stays closed past
+every deadline. While only B's answer is missing, admission reopens. An abort reopens the **gate**. It
 never releases the **pins**. The set is then `INCOMPLETE`: it stays pinned and
 charged until a `DISCARD` release, and every later hold-ack for it is refused
 with `barrier-aborted`.
+
+<a id="deciding-the-end"></a>
+**Deciding the end (bb5).** A alone cannot know whether a promotion replaced
+it. Before it writes or reports `RELEASED` or `ABORTED`, B and then A make the
+exact payload durable as the set's decision. B does so only while the asking
+authority is installed on B and no promise has closed it. Without B's answer A
+writes neither end and asks again for the same one. The steps, the reason why
+two sequencers cannot end a set differently, and what happens while B is away
+are in [How a set ends](04-how-a-set-ends.md#how-a-set-ends).
 
 **Deadlines and restart.** Deadlines run on A's monotonic clock from the
 moment the phase starts. A restart cannot measure elapsed time, so a barrier
 never survives a restart as a gate. Before it grants anything, the next A of
 the closure (the same node restarted, or a successor) looks for a kind 24 set
 with no terminal record. It first applies the [pin rule](#pins-of-a-set) to
-every set, then writes `ABORTED` for this one with reason `restart`, with `Previous` naming the
-set's last record, which may sit in an earlier sequencer's stream. The scan
+every set, then ends this one. If the pair knows a decision for it, the next
+A decides and writes exactly that end. Otherwise it decides `ABORTED` with reason
+`restart`, or `transition` if its own process already ran the closure's
+barriers under an earlier install, with `Previous` naming the set's last
+record, which may sit in an earlier sequencer's stream. The scan
 covers every earlier sequencer stream of the closure's lineage back to the
 oldest set that still holds pins, as the `ReplicaPolicy` re-assertion of
 [Checkpoints E3](../Checkpoints.md#e3-replica-policy-record-persisted-across-promotions)

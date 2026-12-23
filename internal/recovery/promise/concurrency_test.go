@@ -71,6 +71,43 @@ func TestClosedDoesNotBlockOnGrantRead(t *testing.T) {
 	}
 }
 
+// TestOnChange: the hook runs before the promise is answered and sees the new
+// floor without blocking, also when a failed write closes everything. A caller
+// that gave up before the decision changes nothing, so the hook does not run. It
+// is bound once.
+func TestOnChange(t *testing.T) {
+	root := &syncHook{Root: newSim(t, 0, 1), hook: func() {}}
+	s := openReady(t, root, noGrants(), vol1)
+	pred := authority(5, vol1)
+	var seen []error
+	if err := s.OnChange(func() { seen = append(seen, s.Closed(pred)) }); err != nil {
+		t.Fatal(err)
+	}
+	if s.OnChange(nil) == nil || s.OnChange(func() {}) == nil {
+		t.Fatal("absent or second hook accepted")
+	}
+	within(t, "Promise", func() { mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Accepted) })
+	if len(seen) != 1 || !errors.Is(seen[0], ErrClosed) {
+		t.Fatalf("after a promise: %v", seen)
+	}
+	mustPromise(t, s, pred, promiseFor(t, pred, 9, 6, 6, 1), nil, Duplicate) // no change
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Promise(gone, pred, promiseFor(t, pred, 8, 7, 7, 1), nil); !errors.Is(err, context.Canceled) || errors.Is(err, ErrFailed) {
+		t.Fatalf("a caller that gave up: %v", err)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("after a caller that gave up: %v", seen)
+	}
+	root.fail = errors.New("disk fault")
+	if _, err := s.Promise(context.Background(), pred, promiseFor(t, pred, 8, 7, 7, 1), nil); !errors.Is(err, ErrFailed) {
+		t.Fatalf("failed write: %v", err)
+	}
+	if len(seen) != 2 || !errors.Is(seen[1], ErrFailed) {
+		t.Fatalf("after a failed write: %v", seen)
+	}
+}
+
 // TestPromiseRechecksFloorAfterGrantRead: the floor rises while the grant
 // read is in flight; the promise is decided again and superseded.
 func TestPromiseRechecksFloorAfterGrantRead(t *testing.T) {

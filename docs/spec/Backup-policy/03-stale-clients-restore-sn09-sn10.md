@@ -7,7 +7,7 @@
 > routes, rollback through RESTORE_BASELINE and the SN09/SN10 decisions.
 > **Sections:** Stale clients after an older coordination restore; Restore
 > routes; Rollback through RESTORE_BASELINE; SN09 implementation decisions;
-> W10 implementation decisions; Daemon wiring decisions (9b5); SN10 implementation decisions. This summary is not normative; the text below
+> W10 implementation decisions; Daemon wiring decisions (9b5); Records in A's stream and on B (bb5); SN10 implementation decisions. This summary is not normative; the text below
 > decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -216,13 +216,11 @@ the owner may override*.
   external inventory. `internal/snapshot/barrier` is the B0–B5 machine.
   `internal/admin/snapshot_codec.go` holds the operation names and levels and
   the request, allowlist, hold-ack and status documents.
-- **Union registration deferred.** The payload bodies use the HFSNREC field
-  encoding and embed `NormalCut` bytes exactly as `internal/journal/record`
-  does, but kinds 24–26 are not yet in the union: `record.DecodeNormal` and
-  `NormalRef` (`enum=1:33`) still refuse them, and no minor is taken. Until
-  the wiring task registers them, `barrier.Log`, an append-only synced file
-  with CRC-32C framing, stands in for A's stream; a record's `NormalRef` names
-  its log position, its creator and the SHA-256 of its frame.
+- **Union registration.** Done by task `bb5`: kinds 24–26 are HFSNREC 3.4
+  kinds in `internal/journal/record` (`normal_snapshot_types.go`), with the
+  payload bytes of the SN09 golden vectors unchanged. A record's `Operation`
+  is its set, and what it names in its own stream lies before it.
+  `internal/snapshot` keeps the names and the pin rule.
 - **Field presence of kind 24.** `Checkpoint`, `Cuts` and `Floors` are
   present exactly on `CUT`, `Acks` exactly on `RELEASED`, and a non-zero
   `Reason` exactly on `ABORTED`. Each deadline is 1 to its cap. The request
@@ -279,8 +277,8 @@ the owner may override*.
   manifest adapter. The seal `signer` is the lowercase hex SHA-256 of the raw
   Ed25519 public key. Inventory `time` is canonical RFC 3339 UTC.
 - **Not implemented here.** The `I6`-equivalent closure gate (the machine
-  takes a `Gate` interface); the scan of earlier sequencer streams by a
-  successor A (one log per closure); the `backup-release` operation and its
+  takes a `Gate` interface; since 9b5, below); the scan of earlier sequencer
+  streams by a successor A (since bb5, below); the `backup-release` operation and its
   REPLACE checks (only the kind 26 codec and the pin rule exist); the admin
   server dispatch (since W10, below); the S01 and S02 sims (SN10, SN11).
 
@@ -319,14 +317,14 @@ smallest scope); the owner may override.*
   gate, because the close may already have stopped admission. Before W10 a
   gate-timeout left it closed.
 - **Stop.** Closing the service writes nothing and opens no gate; the next
-  open ends the set with `ABORTED(restart)`, as after a crash, and then
+  open ends the set, as after a crash, and then
   reopens admission, because the gate may have outlived the service. It does
   so whenever the log holds a set, since an earlier reopen may have been
   pending. So `Open` must never end a closing that another owner holds.
 - **Change of authority.** The precondition t15 set for any daemon key is met
   by [task 9b5](#daemon-wiring-decisions-9b5).
-- **Not implemented here.** `backup-release` and `rollback-preview`; kinds
-  24–26 in A's stream; an `hfsctl snapshot` command; the lab part.
+- **Not implemented here.** `backup-release` and `rollback-preview`; an
+  `hfsctl snapshot` command; the lab part.
 
 ### Daemon wiring decisions (9b5)
 
@@ -352,26 +350,96 @@ closed, smallest scope); the owner may override.*
   failed one included, closes admission before anything else changes. It opens
   once the barrier service of that install holds the pins of every set.
 - **Transition.** The authority is checked at every step, at every hold-ack
-  and right before `CUT` and `RELEASED`; a new install or a promise that
-  closes the authority ends the barrier with `ABORTED(transition)`. The set
-  is complete at the check that follows the last hold-ack, while admission is
-  still closed; an install after that check does not undo it. The service is
-  replaced only once the abort is durable; until then it is retried with
-  admission closed.
-- **Order.** Recovery installs all pins, then writes `ABORTED(restart)`, then
+  and right before `CUT` and the choice of the end. A promise that closes it on
+  A, or a transition attached over the closure that has not reached `SERVING`,
+  makes A choose `ABORTED(transition)` if it has chosen no end yet. That end
+  too needs [B's record](04-how-a-set-ends.md#how-a-set-ends), which B refuses once it promised the
+  authority away; then only the pause ends. An install closes the service,
+  which writes nothing more, and the next A ends the set (bb5).
+- **Order.** Recovery installs all pins, then ends every open set, then
   reopens; if one fails, the service does not open. An abort tries its pins
   before the reopen, and a pin failure does not prolong the pause. The driver
   retries failed pins before a pending reopen.
-- **Log.** `control_dir/snapshot-barrier.log`, one per node and synced with
-  its directory after every replay. A damaged log refuses the start. Its refs
-  use a fixed stream name, because journal and epoch change between
-  lifetimes. A node that is not A installs the pins of its log and writes
-  nothing.
-- **Limits.** The log is local to A and not synchronous with B: an A that has
-  not learned of a promotion can still end a set `RELEASED`. Bb5 moves the
-  records into A's stream. Retention must read `snapshotServe.Pins`, which
-  fails until the pins are known; the daemon runs no retention yet (fb5).
-  Transactions (r15) must check the same gate before they are wired.
+- **Records.** In A's stream and on B, by
+  [task bb5](#records-in-as-stream-and-on-b-bb5).
+- **Limits.** Retention must read `snapshotServe.Pins`. It fails until the
+  pins are known, from the moment a `CUT` may be durable until its pins are
+  installed, and after a failed install. A result holds only for the moment of
+  the call, so a release must not outlive a later `CUT`; the daemon runs no
+  retention yet (fb5). Transactions (r15)
+  must check the same gate before they are wired.
+
+### Records in A's stream and on B (bb5)
+
+Status: implemented and tested in process, task `bb5`, 2026-12-22, behind the
+same key; not run on the lab. *Decided under the owner's standing rule (fail
+closed, smallest scope); the owner may override.*
+
+- **Stream.** A writes kinds 24 to 26 at the next positions of its origin
+  stream. After a write that may or may not be durable it appends nothing and
+  decides nothing in that lifetime.
+- **Book.** `control_dir/snapshot-records.log` (`internal/snapshot/book`) is
+  each node's durable copy: exact frames it wrote, was sent as B or fetched
+  from B, and the [decisions](04-how-a-set-ends.md#how-a-set-ends). At start the node adds what its
+  own earlier streams hold. A damaged book or stream, or a non-empty
+  `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
+  its write never ended, so it was never confirmed, and it is dropped.
+- **Damage or torn.** A torn append leaves one entry, short or with a wrong
+  checksum, and nothing after it. So the start is refused when more bytes
+  follow than the entry's length names or than any entry has, when a whole
+  entry follows, or when only the length is wrong and the rest has the right
+  checksum. A last entry with damage in its body or checksum looks like a torn
+  one and is dropped, although it may have been confirmed. The stream or the
+  exchange brings it back. Two faults together lose it unnoticed: such damage
+  to a decision on B, and the loss of A before the next exchange. The next pair
+  may then end the set otherwise. A higher count would not help: written before
+  the decision, a crash between the two would leave B missing a record that
+  nobody has, and no service would open again.
+- **Exchange.** Control kinds 12 and 13
+  ([Normal format](../Normal-format/02-control-async-release-transition.md))
+  on the READY session: A fetches, stores and asks for a decision; B answers.
+  The Authorizer denies both without the key. **B needs the key too**: without
+  it B closes the session on the first ask
+  ([order of turning it on](../Configuration.md), `all_origin_snapshot_holder`).
+- **Install.** The new A first exchanges all records with B, so both hold the
+  union. Then it installs pins, ends open sets and admits. **Until B answers,
+  admission stays closed**, after every install.
+- **Before an effect.** A lets B store every record before it closes the gate,
+  captures, enters `HELD` and asks for a decision. Terminal records reach B
+  with the next exchange; B has the decision by then. If B stays away before
+  `HELD`, the phase deadline makes A choose an abort; after the last hold-ack,
+  `hold_ms` does, unless A has chosen `RELEASED`.
+- **Missing records.** During the exchange after an install each store names
+  how many records A holds. A pair that together holds fewer than either was
+  told of opens no service, and `Pins` fails. If A dies in the middle of that
+  exchange, B therefore waits for A or another node with all records. Later
+  stores count only what B gets, because the rest had no effect yet.
+- **Lost records: the operator's way out.** If a node dies for good in the
+  middle of that exchange, no later pair without it opens a service, and with
+  the key on nothing is admitted.
+  1. Bring that node or its disk back, if only for one exchange. This is the
+     only way that keeps the sets.
+  2. Otherwise turn the key off on every node and restart them. Normal writes
+     run again. No snapshot pins are held any more, so treat every earlier set
+     as discarded, whatever was reported for it.
+  There is no supported way to turn the key on again for that closure without
+  the lost records. Moving the books away is not one: a surviving record can
+  follow a lost one, and that refuses the service too.
+- **Several sequencers.** The records of a set are linked by `Previous`, not
+  by position. Two sequencers may both end a set in the same way. A set with
+  `RELEASED` and `ABORTED`, or one request with two `CUT` records, opens no
+  service. A set that was requested twice, because the first `REQUESTED` record
+  was not known, does: its end or its decision
+  [says which request counts](04-how-a-set-ends.md#how-a-set-ends).
+- **Limits.** A set whose end was decided while A lost its session stays open
+  until B answers or the next install. A new B that never got a record cannot
+  tell that records exist, so a pair without a node of the old pair starts
+  empty; the [takeover rules](../Takeover.md) keep one. Losing both nodes
+  loses the records.
+- **Growth.** The book is never trimmed. Every install fetches every item of B,
+  one round trip each, before it admits anything, and every start reads all own
+  earlier streams. Both grow with the number of sets ever taken. A closure with
+  many sets needs trimming and a batched fetch first; neither exists.
 
 ### SN10 implementation decisions
 
