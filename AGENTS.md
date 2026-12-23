@@ -72,6 +72,8 @@ older test instructions in tasks and prompts:
 - Review: the reviewer's own attacks; do not repeat the author's runs.
 - After every 10 merges: the full race suite once. Collect all failures, fix them
   together, find the cause with `git bisect --first-parent`.
+  While it runs, go on with the next changes in separate branches; merges to
+  `main` wait for its result.
 - Before a lab window and at the end of the project: the full suite on exactly
   that commit; it must pass.
 - Heavy runs do not belong on the laptop. No test is deleted or weakened.

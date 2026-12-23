@@ -170,8 +170,11 @@ change gets a quick set, and the full suite runs once per ten merges:
 - **Counting.** Every merge that changes something other than Markdown counts. A
   stack counts as the number of changes in it. The orchestrator records the commit,
   result and wall time of each full run on a task and in its merge note, starts the
-  next run at the tenth merge at the latest, and not on the laptop. Merging may go on
-  while it runs, but a second full run is never overdue at the same time.
+  next run at the tenth merge at the latest, and not on the laptop.
+- **While a full run is going, nobody waits:** agents go on with the next changes, each
+  in its own branch, with quick set and review as usual. Merges to `main` wait for the
+  result, so that the tested ten stay separate from what follows. After a pass the
+  finished branches merge at once; after a failure see below.
 - **When a full run fails,** collect all failures first, then fix them together. Find
   the merge that caused each one with `git bisect start --first-parent` between the
   last passing full run and the failing one, running only the failing test. Until it
