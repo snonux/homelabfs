@@ -367,8 +367,8 @@ after a server restart a normal umount can answer `EBUSY` for a few seconds
    stays on record.
 6. **A umount that does not return** is not killed and not doubled. The call
    returns `DEADLINE_EXCEEDED` after 15 s, and later calls join the running
-   attempt. An unmount that waits for a running `mount`, or for an answer of the host (rule 2), is
-   on record first: that generation then only ends, and a later publish at the path makes a new one.
+   attempt. An unmount that waits for a running `mount` or for the host (rule 2) is on record first: that generation
+   then only ends (`UNAVAILABLE` if asked for). A repeated stage or publish ends it first and gets a new one.
    One that times out behind another call (`call-running`) leaves no record.
 7. **Record every wait**: volume, view, `s`, number of attempts, seconds from
    the first attempt to the end of the umount (the target is free) or to
@@ -520,7 +520,7 @@ what the node service must do: [CSI host publication API](CSI-host-api.md) (task
 |---|---|---|
 | K01 pod crash | The containers | The bind mount stays; repeated calls are idempotent. No host or cluster action |
 | K01 driver pod crash | The node service | Mounts stay (root namespace). It reloads its records, compares them with `mountinfo`, and joins or finishes interrupted steps. An umount window is not renewed |
-| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers, so every CSI call is `UNAVAILABLE`, unpublish and unstage too, and nothing is unmounted. If the volume cannot serve again, pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
+| K01 HomelabFS daemon crash | The server; no mount | The [supervisor](CSI-supervisor.md) answers `NFS3ERR_IO` until an operator brings the daemon back (SIGHUP). The guest drops unwritten pages and reports the error; data answered by `fsync` survives (G3). Then as for a planned restart. Until then no host API answers: stage, publish and unpublish are `UNAVAILABLE`, and nothing is unmounted. If the volume cannot serve again, pods stay in `Terminating` ([open](CSI-supervisor.md#open)) |
 | K01 HomelabFS planned daemon restart | The server; no mount | The hard mounts wait and get no `NFS3ERR_IO`. The daemon restarts through RECOVERING, answers JUKEBOX, re-adopts the records, then serves. No remount, no pod restart, no promotion. This rests on G8 |
 | K01 Rocky guest or bhyve crash | All mounts and caches in that guest; unsynced data is lost, as in any crash | After boot the same worker may stage again under a new boot ID and `s`, once ServingReady and once the host itself sees that the old VM process ended. The daemon is unaffected. The old `s` stays recorded as ended without proof, also after the new one is unstaged, and keeps blocking **another** worker wherever it conflicts (D7, RWO): a reboot claim is not [exclusion](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), and no approved proof of the old launch's end exists for Rocky (D5) |
 | K02 old pod survives a partition | Nothing | Only [cooperative release or a fence](#rwo-exclusivity-and-the-old-guest); otherwise blocked |
@@ -567,7 +567,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - One daemon serves one volume, so each volume has its own API port and records. D7 between two
   volumes does not arise. Open: one API for a host with several, or a driver that knows several APIs (K05).
 - **A slow umount.** `umount.nfs` first asks the server's portmapper (TCP 111, unreserved source port). The filter rules drop
-  that, so it waits 10 s before the umount itself, and a retry window holds two attempts. `umount -i` skips the helper (0.15 s). Not changed yet.
+  that, so it waits 10 s before the umount itself, and a retry window holds two attempts. `umount -i` skips the helper (0.14 s). Not changed yet.
 - The [supervisor's open points](CSI-supervisor.md#open): no host API while it refuses,
   and a daemon that hangs is not detected.
 - A privileged process on the guest without a certificate can keep the 4
