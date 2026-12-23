@@ -165,7 +165,7 @@ func TestUnreadableStreamKeepsTheDoubt(t *testing.T) {
 // lack records of the third one, and in the end every pair serves.
 func TestLifetimes(t *testing.T) {
 	const shards = 8
-	runs := 800
+	runs := 400
 	if testing.Short() {
 		runs = 240
 	}

@@ -284,16 +284,16 @@ func (s *Service) drive() {
 // advance runs the machine as far as it goes and reports whether it still
 // has work: a running barrier, a pending reopen or a failed pin install.
 func (s *Service) advance() bool {
-	s.mu.Lock()
-	waiting := s.aborts > 0
-	s.mu.Unlock()
-	if waiting {
-		return true
-	}
 	if s.acquire(s.run) != nil {
 		return s.run.Err() == nil // an admin call holds the machine: retry
 	}
 	defer func() { <-s.lock }()
+	s.mu.Lock()
+	waiting := s.aborts > 0 // read with the machine: it may have come during the wait
+	s.mu.Unlock()
+	if waiting {
+		return true
+	}
 	if s.m.active == nil { // before a pending reopen: pins, then admission
 		for set, pins := range s.failed {
 			if err := (servicePins{s}).SetPins(set, pins); err != nil {

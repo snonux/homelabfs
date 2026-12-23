@@ -167,6 +167,27 @@ func TestServiceStartsNoStepWhileAnAbortWaits(t *testing.T) {
 	w.await(set, "HELD")
 }
 
+// An abort that comes while the driver already waits for the machine stops the
+// driver's step as well.
+func TestServiceStartsNoStepBeforeALateAbort(t *testing.T) {
+	w := newServiceWorld(t)
+	w.open(nil)
+	set := id(0x51)
+	w.s.preempt(1)
+	w.start(set, long)
+	w.s.lock <- struct{}{}
+	w.s.preempt(-1)
+	time.Sleep(3 * servicePoll) // the driver saw no abort and waits for the machine
+	w.s.preempt(1)
+	<-w.s.lock
+	time.Sleep(3 * servicePoll)
+	if st, err := w.s.BarrierStatus(t.Context(), set.String()); err != nil || st.Phase != "REQUESTED" || w.gate.isClosed() {
+		t.Fatalf("a step ran past a waiting abort: %s %v, gate closed %v", st.Phase, err, w.gate.isClosed())
+	}
+	w.s.preempt(-1)
+	w.await(set, "HELD")
+}
+
 // Close ends a running gate close, capture and driver reopen; none is waited
 // for until its own bound.
 func TestServiceCloseEndsARunningStep(t *testing.T) {
