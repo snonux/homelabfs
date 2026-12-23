@@ -216,6 +216,100 @@ func TestNewAuthorityOverDataOnOne(t *testing.T) {
 	}
 }
 
+// M1: only C holds the data, and C runs without the key, so it installs the
+// authority without a look, as older software does. It says nothing to A, and A
+// names it and grants nothing: no empty volume beside the data.
+func TestNewAuthorityBesideANodeWithoutTheKey(t *testing.T) {
+	s := onlyC(t)
+	s.configs[2].AllOriginClientIO = false
+	writeAllOrigin(t, configName(s.configs[2]), s.configs[2])
+	before := s.journalFiles(2)
+	s.start(retentionServeOptions)
+	s.install(0, 1)
+	s.await("three daemons READY", s.allReady)
+	s.await("A to name C alone", func() bool {
+		err := s.serves[0].node.Replication().FirstWriteWait()
+		return err != nil && !strings.Contains(err.Error(), "no session yet") && strings.Contains(err.Error(), s.configs[2].NodeID) && !strings.Contains(err.Error(), s.configs[1].NodeID)
+	})
+	s.await("the log", func() bool { return strings.Contains(s.logs[0].String(), "did not say that they looked") })
+	_, err := s.call(1, clientRoot, createCommand(s.root(1), "over it"))
+	refused(t, "a write beside the data", err, fsapi.Unavailable)
+	s.stop()
+	if !maps.Equal(before, s.journalFiles(2)) || len(s.journalFiles(0))+len(s.journalFiles(1)) != 0 {
+		t.Fatal("the journals changed")
+	}
+}
+
+// newStart follows the steps that A's log gives for an authority that can never
+// be complete, with the real command.
+func (s *catchUpCluster) newStart() {
+	s.t.Helper()
+	for _, c := range s.configs {
+		if err := os.Rename(c.AllOriginAuthority, c.AllOriginAuthority+".old"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.t.Fatal(err)
+		}
+	}
+	s.start(retentionServeOptions)
+	s.pairs++
+	source := writeSource(s.t, s.authorityOf(0, 1, 2), nil)
+	for _, c := range s.configs {
+		var out bytes.Buffer
+		if err := Run(s.t.Context(), install(configName(c), source), &out, &out); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+}
+
+// M5: B restarts, or C is gone for good, before the first write. A waits and its
+// log names the steps; they lead to a volume that takes writes. After a write the
+// same steps are refused.
+func TestNewStartBeforeTheFirstWrite(t *testing.T) {
+	s := newClientCluster(t)
+	s.start(retentionServeOptions)
+	auth := s.authorityOf(0, 1, 2)
+	s.installOn(auth, 0, 2)
+	s.stopOne(1)
+	s.startOne(1, retentionServeOptions) // B's launch in auth is gone
+	s.installOn(auth, 1)
+	s.await("the steps", func() bool {
+		log := s.logs[0].String()
+		return strings.Contains(log, s.configs[1].NodeID) && strings.Contains(log, "move the authority file away on every node, but no journal")
+	})
+	s.stop()
+	s.replaceC()
+	s.newStart()
+	s.await("the first write", func() bool {
+		return s.serves[0].node.Replication().Ready() == nil && s.serves[0].node.Replication().FirstWriteWait() == nil
+	})
+	s.await("C READY", func() bool { return s.serves[2].node.Replication().Ready() == nil })
+	s.must(2, createCommand(s.root(2), "file"))
+	s.reboot(func(int, string) {}) // the steps again, after a write
+	s.start(retentionServeOptions)
+	s.install(0, 1)
+	s.refuses(0, "origin-v3")
+	s.refuses(2, "origin-v3")
+}
+
+// replaceC puts a new node with a new control directory in the place of C, whose
+// host is gone, also in the cluster file that all three read.
+func (s *catchUpCluster) replaceC() {
+	s.t.Helper()
+	old := s.configs[2]
+	c, _ := fixtureConfig(s.t)
+	fresh := old
+	fresh.NodeID, fresh.ControlDir, fresh.VolumeDir, fresh.Mountpoint = c.NodeID, c.ControlDir, c.VolumeDir, c.Mountpoint
+	fresh.AllOriginAuthority = filepath.Join(c.ControlDir, "authority")
+	writeAllOrigin(s.t, configName(fresh), fresh)
+	raw, err := os.ReadFile(fresh.AllOriginCluster)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(fresh.AllOriginCluster, bytes.ReplaceAll(raw, []byte(old.NodeID), []byte(fresh.NodeID)), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	s.configs[2] = fresh
+}
+
 // What goes on as before: a volume that was never written takes a new authority,
 // also after a restart, and new, empty directories are the way out of a refusal.
 func TestNewAuthorityOverNothing(t *testing.T) {

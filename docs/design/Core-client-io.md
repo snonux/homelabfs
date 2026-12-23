@@ -92,7 +92,7 @@ operation was rolled back." So three answers must stay apart:
 | O stops cleanly | `Unavailable` | done, or `Unavailable`: not done |
 | C (third node) away | go on; its copy falls behind. What it had queued at A is withdrawn | same |
 | A away | `Unavailable` on every node | in doubt |
-| A new authority on an empty volume | `Unavailable` until every node had one session with A under it | none |
+| A new authority on an empty volume | `Unavailable` until every node told A that its disk holds no earlier data | none |
 | A new authority over earlier data | `Unavailable`: refused (6a) | none |
 | The daemon restarts | `Unavailable` on that node; for A on every node | gone with the process, in doubt |
 
@@ -222,8 +222,9 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
   `sequencer/holder.go` (who holds the slot, the denial of those behind it),
   `normalnode/slot_holder.go` (the bounded wait, repeated frames, CANCEL, the status),
   `published.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
-- 6a: `normalnode/earlier_data.go` (the scan, the refusal, A's wait for every node), called
-  by `Start`, `InstallAuthority` and `daemoncli/authority.go`.
+- 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`,
+  `InstallAuthority` and `daemoncli/authority.go`; `earlier_report.go` (what the nodes tell
+  A, and A's wait for it).
 
 ## Without takeover (task ad5)
 
@@ -247,34 +248,67 @@ would look empty, and new writes would build on that. So, with `all_origin_clien
   configuration and epoch of the volume. **Any file is data**, also a lone grant, a fragment
   without a COMMIT, a copy of another node's stream or a file nobody knows. Empty
   directories, and the directories of another volume, are not.
-- **What cannot be read or decoded is refused**, never taken for empty.
+- **What cannot be read or decoded is refused**, never taken for empty. A read error can
+  pass, so the daemon looks again after 5 s, then after ever longer pauses of at most 5 min,
+  ten times in all; after that only a restart looks again. Data that was read, or a damaged
+  frame, stays refused.
 - **The same authority passes.** A frame that names it was written after a check that
   passed, so the node only restarted.
-- **A grants nothing until every admitted node had one READY session under this authority.**
-  The node with data may be another one than A. A session binds both sides to the same
-  authority, and a node that refuses it never has one. Until then a write gets
-  `Unavailable` and had no effect. A node that goes away later changes nothing.
+- **A grants nothing until every node that the authority names said that it looked.** The
+  node with data may be another one than A. Each says so right after its READY
+  (`EarlierDataChecked`, [control kind 14](../spec/Normal-format/02-control-async-release-transition.md)),
+  bound to the session, its launch and the authority. A node without the key, or with older
+  software, says nothing and so counts as **not checked**. A itself counts the same way.
+  Until then a write gets `Unavailable` and had no effect. Later absence changes nothing.
 - `authority-install` makes the same check, and then does not write the authority file.
 
 The daemon logs the refusal and serves nothing: `WAITING(sequencer-transition)`, or
 `WAITING(partner-transition)` when only B changed. It names the volume, the files found, the
 other authority or the damaged file, and that the data is still on the disk. A without the
-report of a node logs `BLOCKED(missing-report)` with that node's ID.
+word of a node logs `BLOCKED(missing-report)` with that node's ID, and whether it has no
+session or is connected and silent.
 
 **The way out** for disposable data is only new, empty directories: a new `control_dir` on
 each node. The old one stays as it is. No option skips the check.
+
+**A power cut in the first frame** can leave a damaged file and nothing that shows whose it
+is. The node then refuses also the authority that is installed already: the disk cannot
+prove that it is only that. The log says so. A write cut that way was never acknowledged.
+If nobody ever wrote to the volume, start it again with new, empty directories on every
+node; otherwise keep the disk. No service is lost by the refusal: a restarted node is a new
+launch and gets no session under the old authority anyway.
+
+**A node that is lost before the first write.** The authority names B's launch, so a B that
+restarted cannot join it, nor can a C that is gone for good. A then waits for ever.
+**`authority-install` cannot repair this safely, and does not try:** it replaces no authority
+file, and it cannot know that no daemon runs under the old one any more. By hand, in this
+order (A's log gives the same steps):
+
+1. Stop the daemons on **all** nodes. A's restart ends the old authority for good.
+2. If a node is gone for good, put its replacement, a new node with a new `control_dir`,
+   into the cluster file (`all_origin_cluster`) of every node.
+3. On every node move the file `all_origin_authority` away. Touch no journal.
+4. Start the daemons. Make a new authority with the next epoch, the new launches of A and B
+   and the nodes that exist now.
+5. Run `authority-install` with it on every node.
+
+Every node looks at its disk again, so after a write the steps end in the refusal: a write
+that was acknowledged is on O's disk and its grant on A's, so the loss of one node does not
+hide it. A disk that is gone cannot be asked for data of *earlier* authorities.
 
 **What worked before and ends here**, only with the key:
 
 1. A new authority over directories in which the volume was written, after any restart. It
    gave an empty volume. A volume that was never written still takes one.
-2. The first write of an authority while B or C has not been there yet.
+2. The first write of an authority while B or C has not been there yet, or runs without the
+   key or with older software.
 3. A restart under the *same* authority, in one corner: the node holds files, but no
-   readable frame that names an authority (for example only a damaged one).
+   readable frame that names an authority (the power cut above).
 
-**What it does not see:** a node without the key makes no check (set it on every node), the
-local volume in `volume_dir` was never part of the distributed one, and files that somebody
-deleted look like files that never were.
+**What it does not see:** the local volume in `volume_dir` was never part of the distributed
+one. Files that somebody deleted, or a journal directory whose dataset is not mounted, look
+like files that never were. An A of older software ends the session of a node that says kind
+14, so update every node before setting the key.
 
 ### The design of the rest
 
@@ -363,7 +397,8 @@ by the start itself. Today every row ends in the refusal above, and nothing is d
 Two findings from reading the code: `Retire` keeps every claim ID in `identities`, on
 purpose, and that map holds 128. Alone it therefore only moves the limit to below 128; the
 IDs need a durable ledger with a bounded cache. And `CheckpointState` writes only the claims
-still in the view, so the checkpoint *after* a retirement would lose the retired ones. It
+still in the view, with their evidence, so the checkpoint *after* a retirement would lose
+those of the retired ones (their IDs, allocations and used objects are still written). It
 must carry them over from the one before. "Compacting the payload state is not permission
 to erase permanent identity/decision evidence."
 
@@ -405,6 +440,9 @@ WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
 1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
    order: 6b, 6c, `ad5` with 6e; 6d can go beside them.
    **For 6b:** `internal/logicalview/checkpoint.go`, `Store.CheckpointState`, writes only the claims still in the view, so a checkpoint after `Store.Retire` (`store.go`) loses the retired ones; carry them over.
+   **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps `used` too (every object ever created, at most 128, `identity.go` `ReserveIdentity`), so an ID ledger for claims alone does not lift the limit for CREATE; and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
+   **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
+   **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
 3. *A write that waits for ever*: the holder's own call has no limit while its session
    with A lives but A does not answer; it needs a limit or an operator's way out.
@@ -447,5 +485,6 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
   slot; beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
 - 6a acts only with this key: without it a new authority over old journals goes on as before.
-- 6a asks for every admitted node once, not for a majority: any one may hold the only copy.
+- 6a asks every named node once, not a majority: any one may hold the only copy.
+- 6a keeps no mark on the disk that a check passed, so a torn first frame stays refused.
 - A without B only with this key, after B's first session; without it, and for A's own writes, A needs B as before.

@@ -106,7 +106,7 @@ func wantRefusal(t *testing.T, disk segment.Backend, a record.NormalAuthority, s
 	if !errors.Is(err, ErrEarlierData) {
 		t.Fatalf("not refused: %v", err)
 	}
-	for _, s := range append(says, "WAITING(", a.Volumes[0].Volume.String(), "still on the disk", "new, empty directories") {
+	for _, s := range append(says, "WAITING(", a.Volumes[0].Volume.String(), "Nothing was written") {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("%q is not in: %v", s, err)
 		}
@@ -166,7 +166,7 @@ func TestEarlierDataRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			disk := diskWith(t, test.files)
 			before := diskFiles(t, disk)
-			wantRefusal(t, disk, next, test.says...)
+			wantRefusal(t, disk, next, append(test.says, "still on the disk", "new, empty directories")...)
 			if !maps.Equal(before, diskFiles(t, disk)) {
 				t.Fatal("the check changed the disk")
 			}
@@ -232,7 +232,10 @@ func TestEarlierDataUnreadable(t *testing.T) {
 	fragment, _ := frameOn(t, ofC, record.NormalFragmentKind)
 	empty := diskWith(t, map[string]string{path.Dir(fragment) + "/": ""})
 	for _, name := range []string{".", "origin-v3", path.Dir(fragment)} {
-		wantRefusal(t, unreadable{empty, name}, next, "a directory that cannot be read", "Damaged: "+name, "input/output error")
+		wantRefusal(t, unreadable{empty, name}, next, "a directory that cannot be read", "not taken for empty", "Damaged: "+name, "input/output error")
+		if err := CheckEarlierData(t.Context(), unreadable{empty, name}, next); strings.Contains(err.Error(), "still on the disk") {
+			t.Errorf("it claims data that nobody saw: %v", err)
+		}
 	}
 	wantRefusal(t, unreadable{diskWith(t, ofC), fragment}, next, "Damaged: "+fragment, "input/output error")
 	ended, cancel := context.WithCancel(t.Context())
@@ -274,6 +277,104 @@ func TestFirstWriteWaitsForEveryNode(t *testing.T) {
 		if err := c.nodes[i].r.FirstWriteWait(); err != nil {
 			t.Fatalf("a node that is not A: %v", err)
 		}
+	}
+}
+
+// M3: a first frame that a power cut left torn does not show its authority. The
+// refusal says so, and what to do; one over a whole frame does not say it.
+func TestEarlierDataAfterAPowerCut(t *testing.T) {
+	c, _, ofC := written(t, 6104)
+	fragment, data := frameOn(t, ofC, record.NormalFragmentKind)
+	wantRefusal(t, diskWith(t, map[string]string{fragment: data[:100]}), c.authority,
+		"can also be of this same one", "A power cut during the first write", "never acknowledged", "If nobody ever wrote to this volume", "Otherwise keep this disk")
+	next := successor(6104, c.authority)
+	for name, disk := range map[string]segment.Backend{
+		"a whole frame": diskWith(t, map[string]string{fragment: data}),
+		"a read error":  unreadable{diskWith(t, map[string]string{fragment: data}), fragment},
+	} {
+		if err := CheckEarlierData(t.Context(), disk, next); !errors.Is(err, ErrEarlierData) || strings.Contains(err.Error(), "power cut") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// M4: a read error is looked at again after a pause, at most earlierRereads times.
+// Data that was read is not.
+func TestEarlierDataReadsAgain(t *testing.T) {
+	c, _, ofC := written(t, 6105)
+	next := successor(6105, c.authority)
+	hash, err := record.NormalAuthorityHash(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragment, _ := frameOn(t, ofC, record.NormalFragmentKind)
+	empty := diskWith(t, map[string]string{path.Dir(fragment) + "/": ""})
+	bad := unreadable{empty, "origin-v3"}
+	n := &Node{repl: c.nodes[roleC].r, journal: bad}
+	refused := func(when string) {
+		t.Helper()
+		if err := n.refuseEarlierData(t.Context(), next); !errors.Is(err, ErrEarlierData) {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	refused("the read error")
+	n.journal = empty
+	refused("before the pause ended")
+	n.earlier.next = time.Time{} // the pause ends
+	if err := n.refuseEarlierData(t.Context(), next); err != nil {
+		t.Fatalf("a healthy, empty disk: %v", err)
+	}
+	if n.repl.checked != hash {
+		t.Fatal("the pass is not kept for A")
+	}
+	n.journal = bad
+	pause := time.Duration(0)
+	for look := range earlierRereads + 1 {
+		refused(fmt.Sprint("look ", look))
+		if n.earlier.left != earlierRereads-look || time.Until(n.earlier.next) <= pause/2 || n.earlier.pause > earlierPauseMax {
+			t.Fatalf("look %d: %+v", look, n.earlier)
+		}
+		pause, n.earlier.next = min(earlierPause<<look, earlierPauseMax), time.Time{}
+	}
+	n.journal = empty
+	refused("after the last look")
+	if !strings.Contains(n.earlier.err.Error(), "only after a restart") {
+		t.Fatal(n.earlier.err)
+	}
+	n.earlier, n.journal = earlierFinding{}, diskWith(t, ofC)
+	refused("data")
+	n.earlier.next, n.journal = time.Time{}, empty
+	refused("data is no passing error")
+}
+
+// M1: a session alone is no word about the disk. A names the node that is there
+// and says nothing, as one without the key or of older software, and itself if it
+// did not look.
+func TestFirstWriteNeedsTheWord(t *testing.T) {
+	c := newClientWorld(t, 6106, time.Second)
+	a, b := c.nodes[roleA], c.nodes[roleB]
+	a.r.CloseSession(c.sessionOf(roleB))
+	for _, r := range []*Replication{a.r, b.r} {
+		r.mu.Lock()
+		r.checked, r.confirmed = record.Hash{}, map[fsapi.UUID]bool{c.nodes[roleC].launch.Node: true}
+		r.mu.Unlock()
+	}
+	c.net.open(roleA, roleB)
+	absent, silent := a.r.unconfirmed()
+	if len(absent) != 0 || len(silent) != 2 || !slices.Contains(silent, a.launch.Node) || !slices.Contains(silent, b.launch.Node) {
+		t.Fatalf("absent %v, silent %v", absent, silent)
+	}
+	if err := a.r.FirstWriteWait(); !strings.Contains(err.Error(), "did not say that they looked") || !strings.Contains(err.Error(), "all_origin_client_io") {
+		t.Fatal(err)
+	}
+	if r, err := c.create(roleC, "early"); err != nil || c.code(r) != fsapi.Unavailable || c.published() != 0 {
+		t.Fatalf("a write beside a silent node: %v, %d slots", err, c.published())
+	}
+	a.r.selfChecked(a.r.hash)
+	b.r.selfChecked(b.r.hash)
+	c.net.open(roleA, roleB)
+	if r, err := c.create(roleC, "late"); err != nil || c.code(r) != fsapi.OK {
+		t.Fatal(err, a.r.FirstWriteWait())
 	}
 }
 

@@ -190,8 +190,10 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
   slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none. Once
-  every node had a session with A, A serves the other nodes without B. It refuses writes
+  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
+  and only when all run this version. A grants the first write only after every node of the
+  authority told it that its disk holds no earlier data; one without the key never does, and
+  A's log names it. From then on A serves the other nodes without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be

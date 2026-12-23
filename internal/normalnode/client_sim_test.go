@@ -51,6 +51,10 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 	})
 	c.install()
 	for i, n := range nodes {
+		n.journal = c.disks[i]
+		if err := n.refuseEarlierData(t.Context(), c.authority); err != nil { // as before an install
+			t.Fatal(err)
+		}
 		n.startClient()
 		c.clients[i] = n.client
 		t.Cleanup(func() { _ = n.client.Close() })

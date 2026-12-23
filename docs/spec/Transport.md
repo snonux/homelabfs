@@ -228,7 +228,7 @@ The class is fixed by control kind, and any other class fails:
 
 | Class | Control kinds |
 |---|---|
-| Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45) |
+| Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45), `EarlierDataChecked` (kind 14, 9d5) |
 | Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6) |
 
 Ordering:
@@ -257,6 +257,8 @@ The future Authorizer checks each control kind against the roles that
   goes only to the installed sequencer and COMMITTED only from it, on the
   sending launch's negotiated session under the installed authority
   ([Replication protocol](Replication-protocol.md#authenticated-formation-w1-z45));
+- `EarlierDataChecked` (9d5) goes only to the installed sequencer and needs no READY: it
+  follows the sender's own, before the sequencer's may have arrived;
 - `SnapshotAsk` (bb5) goes only from the installed sequencer to its owner
   partner and `SnapshotAnswer` only back, and only on a lifetime with the
   snapshot barrier's key;
@@ -267,7 +269,7 @@ The future Authorizer checks each control kind against the roles that
   opaquely, up to 16 KiB; the collector checks it
   ([W6 wiring](Preferred-owner-W6-wiring.md));
 - until both READYs arrive on the current session, only `SessionManifest`,
-  `SessionReady`, `FormationVote` and historical-forwarding DATA are
+  `SessionReady`, `FormationVote`, `EarlierDataChecked` and historical-forwarding DATA are
   allowed. Every other
   stream message needs both READYs.
 

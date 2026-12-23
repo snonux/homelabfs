@@ -125,7 +125,8 @@ type Replication struct {
 	authority *record.NormalAuthority
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
-	confirmed map[fsapi.UUID]bool // nodes that had a READY session under hash (unconfirmed)
+	checked   record.Hash         // the authority this node's own disk passed the check for
+	confirmed map[fsapi.UUID]bool // nodes that said so of theirs, under hash (unconfirmed)
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
