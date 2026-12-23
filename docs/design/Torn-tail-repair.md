@@ -27,6 +27,18 @@ below in these points. The first only refuses more:
   tail, at the first bytes of one at the tail's end, and at that end. If the
   checksum is right once both length fields say so, frame n is whole and only
   damaged, not cut off (K1 of the code review).
+- **C6, how it is computed (task rc5).** It took the checksum anew for each magic, so its
+  time grew with the square of the tail. Now every checksum follows exactly from kept
+  sums of the tail's beginnings (`tail_sums.go`). It still tries every place and every
+  end. For an inner frame the identity, the sequence and the checksum decide, without
+  `record.Decode`, which requires the same checksum: this refuses more, never less.
+  Worst tails, one core at 2.3 GHz:
+
+  | Tail | Full of magics: before, now | Full of headers of frame n: before, now |
+  | --- | --- | --- |
+  | 64 KiB, the most the service writes in one frame | 11 ms, 4 ms | 2 ms, 0.4 ms |
+  | 1 MiB, a whole segment of today's volumes | 2.5 s, 0.07 s | 0.3 s, 0.01 s |
+  | 8 MiB, the most the format allows | 212 s, 0.7 s | 25 s, 0.07 s |
 - **S4 on a full dataset.** ZFS can cut and still return `EDQUOT`, and no fsync
   makes that cut durable. So the truncate is repeated for up to 15 s, nothing is
   synced before one has succeeded, and if none does the command says `NOT done`.

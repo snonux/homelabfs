@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -224,8 +223,9 @@ func checkNoWholeFrame(stream Stream, n uint64, tail []byte) error {
 	refuse := func(sequence uint64, at int) error {
 		return &TailRefusal{6, fmt.Sprintf("frame %d is whole at byte %d of the %d bytes behind the last good frame: a frame there is damaged, not cut off", sequence, at, len(tail))}
 	}
+	sums := sumTail(tail)
 	for part := range len(frameMagic) {
-		if end := len(tail) - part; bytes.HasSuffix(tail, []byte(frameMagic[:part])) && endsAt(tail, end) {
+		if end := len(tail) - part; bytes.HasSuffix(tail, []byte(frameMagic[:part])) && endsAt(sums, end) {
 			return damaged(end)
 		}
 	}
@@ -235,39 +235,39 @@ func checkNoWholeFrame(stream Stream, n uint64, tail []byte) error {
 			return nil
 		}
 		at += next
-		if sequence, ok := wholeFrame(stream, n, tail[at:]); ok {
+		if sequence, ok := wholeFrame(stream, n, sums, at); ok {
 			return refuse(sequence, at)
 		}
-		if endsAt(tail, at) {
+		if endsAt(sums, at) {
 			return damaged(at)
 		}
 	}
 	return nil
 }
 
-var castagnoli = crc32.MakeTable(crc32.Castagnoli)
-
-// endsAt tells whether the first end bytes of tail are a whole frame once both
+// endsAt tells whether the first end bytes of the tail are a whole frame once both
 // length fields say so. The checksum alone decides: checkTailHeader has seen the
-// header. This reads up to end bytes for each magic, so a tail full of magics takes
-// time with the square of its length: 13 ms for 64 KiB, which is the most the service
-// writes in one frame, 3 s for 1 MiB (a whole segment of today's volumes), minutes for
-// the 8 MiB the format allows. Accepted: an operator waits for it, and rarely.
-func endsAt(tail []byte, end int) bool {
+// header. It comes from sums, because a file may be full of magics and this runs
+// for each of them.
+func endsAt(sums tailSums, end int) bool {
 	if end < frameExtra {
 		return false
 	}
-	header := bytes.Clone(tail[:frameHeader])
+	var header [frameHeader]byte
+	copy(header[:], sums.tail)
 	binary.BigEndian.PutUint32(header[20:], uint32(end))
 	binary.BigEndian.PutUint32(header[24:], uint32(end-frameExtra))
-	sum := crc32.Update(crc32.Checksum(header, castagnoli), castagnoli, tail[frameHeader:end-4])
-	return sum == binary.BigEndian.Uint32(tail[end-4:])
+	return sums.replaced(header[:], end-4) == binary.BigEndian.Uint32(sums.tail[end-4:])
 }
 
-// wholeFrame tells whether b begins with a whole frame of stream from sequence
-// n on. The identity comes first: it is cheap, and the checksum is not in a file
-// that is full of headers.
-func wholeFrame(stream Stream, n uint64, b []byte) (uint64, bool) {
+// wholeFrame tells whether a whole frame of stream from sequence n on begins at at.
+// The identity comes first: it is cheap. Then the checksum decides, from sums, for a
+// file that is full of headers with this identity. record.Decode requires the same
+// checksum and more, so this passes over no frame that it would take. It is not asked
+// for the rest: a frame with its right checksum that it does not take is no half
+// frame either, and a file full of those would make it read the tail for each.
+func wholeFrame(stream Stream, n uint64, sums tailSums, at int) (uint64, bool) {
+	b := sums.tail[at:]
 	if len(b) < frameExtra {
 		return 0, false
 	}
@@ -279,8 +279,7 @@ func wholeFrame(stream Stream, n uint64, b []byte) (uint64, bool) {
 	if !begins(b, 32, slices.Concat(stream.Volume[:], stream.Generation[:], stream.Configuration[:], binary.BigEndian.AppendUint64(nil, stream.Epoch))) {
 		return 0, false
 	}
-	_, err := record.Decode(b[:total])
-	return sequence, err == nil
+	return sequence, sums.between(at, at+int(total)-4) == binary.BigEndian.Uint32(b[total-4:])
 }
 
 // FrameAt is the exact reference of the whole frame with that sequence.

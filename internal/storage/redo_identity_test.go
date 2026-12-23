@@ -18,7 +18,7 @@ import (
 // It returns the creation and the identity file as the creation wrote it.
 func createdThenCut(t *testing.T, trim bool, kind fsapi.Kind, plant func(f *fixture, p string, raw []byte)) (*fixture, Operation, string, []byte) {
 	t.Helper()
-	const at, id = 36, 30
+	const id = 30
 	f := reuseOSFixture(t)
 	f.config.Trim, f.store.config.Trim = trim, trim
 	f.apply(f.create("a", fsapi.Regular, commitObject))
@@ -36,6 +36,15 @@ func createdThenCut(t *testing.T, trim bool, kind fsapi.Kind, plant func(f *fixt
 		t.Fatal(err)
 	}
 	plant(f, p, raw)
+	reopenForRedo(f, objectID(id))
+	return f, create, p, raw
+}
+
+// reopenForRedo reopens the abandoned store of f, ready to redo the creation
+// of id at frame 36.
+func reopenForRedo(f *fixture, id fsapi.ObjectID) {
+	t, trim := f.t, f.config.Trim
+	t.Helper()
 	s, rec, err := Reopen(t.Context(), f.data, f.journal, f.config, f.position())
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -45,11 +54,10 @@ func createdThenCut(t *testing.T, trim bool, kind fsapi.Kind, plant func(f *fixt
 		t.Fatalf("floor %d with trim %v", MarkSequence(rec.Floor), trim)
 	}
 	f.store = s
-	plan := RedoPlan{Frames: 1, End: RedoEnd{Sequence: at}, Objects: map[fsapi.ObjectID]*PlanObject{objectID(id): {Create: at, Reclaim: -1}}}
+	plan := RedoPlan{Frames: 1, End: RedoEnd{Sequence: 36}, Objects: map[fsapi.ObjectID]*PlanObject{id: {Create: 36, Reclaim: -1}}}
 	if err = s.BeginRedo(t.Context(), plan); err != nil {
 		t.Fatalf("begin redo: %v", err)
 	}
-	return f, create, p, raw
 }
 
 // identityStates are what an identity.json can look like at a start. A cut

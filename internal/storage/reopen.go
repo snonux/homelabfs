@@ -88,13 +88,17 @@ func (s *Store) openKept(ctx context.Context) (rec index.Checkpoint, err error) 
 	if !ok || host.HostPath() == "" {
 		return rec, refuse("no persistent index on this backend")
 	}
-	if _, err = s.data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+	info, err := s.data.Stat(ctx, indexFile)
+	if errors.Is(err, fs.ErrNotExist) {
 		return rec, refuse("no index.db: no checkpoint to reuse")
 	} else if err != nil {
 		return rec, err
 	}
 	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
 		return rec, refuse("index.db: %v", err)
+	}
+	if info.Size == 0 { // bbolt would fill it, and a refusal changes no file
+		return rec, refuse("open index: the file is empty")
 	}
 	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
 	if err != nil {
@@ -272,7 +276,8 @@ func KeptRecord(ctx context.Context, data Filesystem) (rec index.Checkpoint, fou
 	if !ok || host.HostPath() == "" {
 		return rec, false, nil
 	}
-	if _, err = data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+	info, err := data.Stat(ctx, indexFile)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && info.Size == 0 { // empty: as in openKept
 		return rec, false, nil
 	} else if err != nil {
 		return rec, false, err
