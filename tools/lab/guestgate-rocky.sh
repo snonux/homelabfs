@@ -21,6 +21,7 @@
 #   superblock -- SECONDS           waits until the kernel dropped the export
 #   below --mnt a -- before|after   the directory under the mount point
 #   facts | kernlog -- EPOCH        read-only
+#   image -- IMAGE                  read-only: G7's image as podman has it, one IMAGE line
 #   left                            read-only: this gate's connection, nftables
 #                                   table and holder, one "LEFT WHAT" line each
 #   audit-mark -- TOKEN             one record of our own into the audit log, by
@@ -83,6 +84,7 @@ mount_context() {
 # shellcheck disable=SC2016 # the container's shell expands it
 POD_SH='me=$1 peer=$2 n=$3 i=1
 bad() { echo "POD $me FAIL round $i: $*"; exit 1; }
+echo "POD $me START"
 cd /data || bad "no /data"
 while [ "$i" -le "$n" ]; do
 	t=$(date +%s)
@@ -121,6 +123,22 @@ pods() {
 	for p in a b; do in_ns podman pod rm "hfs-gate-$p" >/dev/null || rc=1; done
 	journal "result pods rc=$rc"
 	return "$rc"
+}
+
+# image: what decides how the pods' `sh -c` runs. Without a value podman leaves a field
+# out or empty; both are null here.
+image() {
+	[[ ${EXTRA[0]-} =~ ^[0-9a-f]{64}$ ]] || usage
+	local rc=0 out
+	podman image exists "${EXTRA[0]}" || rc=$?
+	[ "$rc" != 1 ] || { say "IMAGE absent"; return 0; }
+	[ "$rc" = 0 ] && out=$(podman image inspect "${EXTRA[0]}") || fail "podman did not answer"
+	python3 -c '
+import json, sys
+i, = json.loads(sys.argv[1])
+c = i.get("Config") or {}
+null = lambda v: json.dumps(v or None, separators=(",", ":"))
+print("IMAGE user=[%s] entrypoint=%s cmd=%s arch=%s os=%s volumes=%s" % (c.get("User") or i.get("User") or "", null(c.get("Entrypoint")), null(c.get("Cmd")), i["Architecture"], i["Os"], null(c.get("Volumes"))))' "$out"
 }
 
 # pods_rm: hfs-gate-a and hfs-gate-b, if their label names this run. Never with
@@ -292,7 +310,7 @@ gate_main() {
 	GATE_PY=$RUNDIR/bin/guestgate-client.py
 	if [ "$ACTION" = workload-root ]; then pick_py "${EXTRA[1]-}"; else pick_py "${EXTRA[0]-}"; fi
 	case $ACTION in
-	staged | nm | superblock | below | facts | left | kernlog | avc | pods | workload) "$ACTION" ;;
+	staged | nm | superblock | below | facts | image | left | kernlog | avc | pods | workload) "$ACTION" ;;
 	workload-root) workload_root ;;
 	nm-record) nm_record ;;
 	pods-rm) pods_rm ;;

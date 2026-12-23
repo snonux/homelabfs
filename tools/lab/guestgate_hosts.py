@@ -16,8 +16,10 @@ faulty part. So as much as possible is real here:
 
 Daemon, workloads and mounts a and b are played from guestgate_fixtures.py. The
 state is one file per value in $T; a test writes them as well:
-faults ("WORD COUNT fail|hang"; start-again is the start after a kill), busy, nm-busy, lost, slow, silent, rss, mounts, unread,
-alive, pod-busy, f3.txt, exit (the daemon's status at a clean stop), jail-stays.
+faults ("WORD COUNT fail|hang|no"; no is an answer: the tool says FAIL; start-again is the start after a kill), busy, nm-busy, lost, slow, silent, rss, mounts, unread,
+alive, pod-busy, f3.txt, exit (the daemon's status at a clean stop), jail-stays,
+df (KiB free on f3), no-switch, image.json (podman's inspect; absent: no image). up
+set to 0 is a daemon that ended by itself: meant is the last lifetime that a tool ended.
 """
 import hashlib
 import json
@@ -61,6 +63,8 @@ PODMAN = r'''#!/bin/sh
 echo "podman $*" >>"$T/podman.log"
 for name; do :; done # the last argument
 case "$1 $2" in
+'image exists') [ -e "$T/image.json" ] ;;
+'image inspect') cat "$T/image.json" ;;
 'pod exists') grep -q "^$name " "$T/pods" 2>/dev/null ;;
 'pod inspect') sed -n "s/^$name //p" "$T/pods" ;;
 'pod rm')
@@ -97,8 +101,8 @@ def install(t, rig=None):
     t = Path(t)
     me = 'exec python3 -B "%s" "$0" "$@"\n' % Path(__file__).resolve()
     files = {'bin/ssh': '#!/bin/sh\n' + me, 'bin/sleep': '#!/bin/sh\nexec /bin/sleep 0.05\n', 'f3bin/doas': '#!/bin/sh\n' + me,
-             'f3bin/ifconfig': '#!/bin/sh\nexit 0\n', 'f3bin/jls': JLS, 'rockybin/nmcli': NMCLI, 'rockybin/nft': NFT,
-             'f3bin/df': '#!/bin/sh\necho "Filesystem 1K-blocks Used Avail Capacity Mounted"\necho "zroot/tmp 99999999 1 99999998 0% /var/tmp"\n',
+             'f3bin/ifconfig': '#!/bin/sh\n[ ! -e "$T/no-switch" ]\n', 'f3bin/jls': JLS, 'rockybin/nmcli': NMCLI, 'rockybin/nft': NFT,
+             'f3bin/df': '#!/bin/sh\necho "Filesystem 1K-blocks Used Avail Capacity Mounted"\necho "zroot/tmp 99999999 1 $(cat "$T/df" 2>/dev/null || echo 99999998) 0% /var/tmp"\n',
              'rockybin/ausearch': AUSEARCH, 'rockybin/auditctl': AUDITCTL, 'rockybin/podman': PODMAN,
              'rocky/%s/bin/guestgate-mount' % RUNDIR: '#!/bin/sh\nexport NODEMOUNT_GUESTGATE="$T/guest.json"\n[ ! -e "$T/nm-busy" ] || export NODEMOUNT_GUESTGATE_BUSY=1\n'
              'exec "%s" -test.run "^TestGuestgateTool\\$" -- "$@"\n' % (rig or 'false')}
@@ -108,9 +112,11 @@ def install(t, rig=None):
         p.write_text(text)
         p.chmod(0o755)
     (t / 'f3/var/tmp').mkdir(parents=True)
-    (t / 'rocky/proc/1').mkdir(parents=True)
+    (t / 'rocky/proc/1/task').mkdir(parents=True)
     (t / 'audit.log').write_text('')
     (t / 'pods').write_text('')
+    # As podman writes it: a field without a value is left out.
+    (t / 'image.json').write_text(json.dumps([{'Id': fx.VALUES['G7_IMAGE'], 'Architecture': 'amd64', 'Os': 'linux', 'User': '', 'Config': {'Cmd': ['/bin/bash']}}]))
 
 
 def get(name, default=''):
@@ -161,6 +167,8 @@ def fault(word):
             put('faults', '\n'.join(' '.join(x) for x in faults))
             if f[2] == 'hang':
                 time.sleep(600)
+            if f[2] == 'no':
+                sys.exit(print('FAIL %s (made up)' % word, file=sys.stderr) or 1)
             sys.exit(255)
 
 
@@ -190,9 +198,15 @@ def play_f3(words, text):
     if name:
         put('volume', name)
     held = marker.exists() or option(words, '--pin') == 'held'
+    # As guestgate-f3.sh: before every stop and hung, and once found it is said again.
+    if action in ('stop', 'hung', 'kill9') and '--apply' in words and get('up') == '0' and life and get('meant') != str(life):
+        put('meant', life)
+        put('found', '%s ENDED BY ITSELF life=%d status=2 ready=yes' % (name, life))
+    found = get('found').partition(' ')
+    said = found[2] + '\n' if found[0] == name else ''
     if action == 'pin' or action == 'stop' and not vol.exists():
         real('/bin/sh', text, words, F3, 'f3bin')
-    if '--apply' not in words and action != 'status':
+    if '--apply' not in words and action not in ('status', 'logs'):
         out('+ ' + action)
     if action == 'apply':  # nfs7-jail.sh
         put('jail', '1')
@@ -221,25 +235,32 @@ def play_f3(words, text):
         put('life', life + 1)
         put('up', '1')
         put('mode', 'run')
+        put('found', '')
         out(fx.READY.replace('67108864', '16777216') if name.startswith('g4-journal') else fx.READY)
     if action == 'stop':
         after = {'--restart', '--g8', '--then-refuse-all'} & set(words)
         if held and not after:
             out('REFUSED pin holds', 2)
         if get('up') != '1':
-            out('no live lifetime')
+            out(said + 'no live lifetime')
         put('up', '0')
+        put('meant', life)
         if get('mode') == 'refuse-all':
-            out('')  # nfs7-serve.sh gives no status for that one
+            out(said)  # nfs7-serve.sh gives no status for that one
         code = get('exit', '0')
-        line = 'exit status %s\n' % code
+        line = said + 'exit status %s\n' % code
         if '--restart' in words:  # a new lifetime starts also after a bad end
             put('life', life + 1)
             put('up', '1')
             line += fx.READY
         out(line, int(code != '0'))
+    if action == 'logs':
+        out('== life-1/server.err 0 bytes\n\nLOGS END')
     if action == 'kill9':
+        if get('up') != '1':
+            out(said + 'REFUSED no live nfs-serve', 2)
         put('up', '0')
+        put('meant', life)
         out('KILLED pid=4711 life=%d status=137' % life)
     if action == 'fail':
         put('failed', '1')
@@ -318,6 +339,7 @@ def holder(there):
     for who, ns in (('4242', 'mnt:[1]'), ('self', 'mnt:[2]')):
         d = ROCKY / 'proc' / who
         (d / 'ns').mkdir(parents=True)
+        (d / 'task').mkdir()
         (d / 'ns/mnt').symlink_to(ns)
         (d / 'mountinfo').write_text('')
         (d / 'cmdline').write_text('systemd-inhibit\0--who=hfs-nfs7\0')
@@ -328,7 +350,7 @@ def play_rocky(words, text):
     action, extra, life = words[0], words[words.index('--') + 1:] if '--' in words else [], int(get('life', '0'))
     mounts = set(get('mounts').split())
     mnt = option(words, '--mnt')
-    if action in ('pin-check', 'nm', 'nm-record', 'audit-mark', 'avc', 'pods-rm', 'left'):
+    if action in ('pin-check', 'nm', 'nm-record', 'audit-mark', 'avc', 'pods-rm', 'left', 'image'):
         mountinfo(mounts)
         real('bash', text, words, ROCKY, 'rockybin')
     if '--apply' not in words and action not in ('mountstats', 'facts', 'kernlog'):
@@ -343,7 +365,7 @@ def play_rocky(words, text):
         holder(False)
     if action in ('mount', 'mount-context'):
         put('mounts', ' '.join(mounts | {mnt}))
-        out('PASS mount')
+        out(fx.MOUNTED)
     if action == 'umount':
         if mnt not in mounts:
             out('not mounted')
