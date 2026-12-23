@@ -239,40 +239,31 @@ view confines lookups (`..` included) and handles to its subtree. The guest's
 `ro` mount flag is set too, but is never the enforcement: the canary mapping
 requires RO ["at publication and for every mutation"](../Canary-volumes.md#views-and-complete-placement-constraints).
 
-The front end can enforce this since task `oa5` (`internal/nfsfront`:
-`Config.View`, `ViewSet`), exactly as follows:
+What the front end enforces, in detail, what the daemon serves of it and the design for
+subtrees: [CSI views](CSI-views.md).
 
-- **RO.** SETATTR, WRITE, CREATE, MKDIR, SYMLINK, MKNOD, REMOVE, RMDIR, RENAME,
-  LINK and also COMMIT answer `NFS3ERR_ROFS`, whatever their arguments; ACCESS
-  offers no write. A view that is not serving answers JUKEBOX or IO first.
-- **Subtree.** The subtree's directory is the export's `/` and its own `..`. A
-  handle of an object that is not below it at any moment of the call answers
-  `NFS3ERR_STALE`, for uid 0 too; so does `..` of a directory that has left.
-  A path that keeps changing during the check answers JUKEBOX. The check needs
-  no state from before a restart. A handle from outside costs one search of the
-  subtree, on every call, or up to four while the subtree changes. As long as
-  entries anywhere in the subtree keep changing, such a call may answer JUKEBOX
-  every time and never STALE, so a hard mount repeats it without end. This fails
-  closed. An answer for a handle inside the view rests only on the directories
-  of its own path once that path is known; until then, for example after a
-  restart, it needs the same search. FSSTAT reports the whole volume.
-- **Moves during a call.** No RENAME, REMOVE or RMDIR through a view of the same
-  `ViewSet` runs between the check of a call and its reply. A change that does
-  not come through that `ViewSet` (a FUSE mount or another server on the same
-  service, another origin of the volume) can still land there. If it moves the
-  object out of the view just then, that one call still reads or changes it
-  outside the view; the next one answers STALE.
-- **Subtree identity.** The view is bound to the directory's object, not its
-  path. The host resolves the canary mapping's path once, at `Stage`; a renamed
-  directory stays exported, a deleted one answers STALE.
+**Status of `zb5`** (read-only and subtree views, several volumes and their
+certificates), before its first change. Delivered by `lc5`:
 
-The daemon serves one view per volume, the RW volume root, as a `ViewSet` of one.
-The allowlist is fixed at start and the view's listener is always open, answering
-IO without a stage, so `Stage` and `Unstage` change only the view's authority and
-claim source. Until the daemon serves the others, the host **refuses every view that is RO
-or a subtree** with reason `view-enforcement-missing` (D8). Of the canary mapping only
-`music-writer`, `music-state`, `sync-config`, `sync-data` and `video-rw` can
-be published then; P2, the P1 reader and the P4 alias cannot.
+- One driver knows several host APIs, one for each volume, and the volume alone
+  chooses ([several volumes](#multi-volume-pods-k05-gv3-p2)). Each has its own
+  credentials in the driver's configuration, and one that is silent does not stop the others.
+- One daemon for each volume, with its own API port, records and server certificate.
+  So several volumes in one guest work without a change to the daemon.
+
+Left:
+
+- **Read-only views.** The front end enforces them (`oa5`), the daemon has no key for
+  one, and records, host API and driver refuse the mode (D8).
+- **Subtree views.** The front end confines them. Nothing resolves the path at `Stage`
+  or records which directory it was.
+- **Several views of one volume** in one daemon: one `ViewSet`, a stage for each view,
+  and a claim that shows read-only stages. The same claim is needed before several
+  workers may read one volume.
+- **Certificates.** All APIs of a host have one address, so a server certificate
+  tells two volumes apart only if each daemon has a CA of its own. Nothing checks
+  that, and issuing and renewing them is open.
+- One daemon for several volumes is not needed for any of this, and not planned.
 
 ### Mount options
 
@@ -553,14 +544,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 - RO and subtree views in the daemon (D8): several views per volume in one
   `ViewSet`, the subtree's path resolved at `Stage`, and a claim and record
-  format that holds them.
-- A guest that keeps using a handle from outside its subtree makes every such
-  call search the subtree. The search holds the `ViewSet`'s shared lock, so it
-  delays every RENAME, REMOVE and RMDIR of the volume, through any view: with 300
-  directories and four such callers the worst RENAME took 235 ms, against 16 ms
-  when quiet, and it grows with the subtree. While the subtree keeps changing the
-  guest also repeats the call without end (JUKEBOX, see Subtree above). A limit
-  or a short negative cache is worth deciding before the daemon serves views.
+  format that holds them ([views](CSI-views.md#subtree-views-design-only)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.

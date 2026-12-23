@@ -111,6 +111,7 @@
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
 - [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (S): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
+- [docs/spec/CSI-views.md](spec/CSI-views.md) (S): CSI read-only and subtree views: what the front end enforces, what the daemon serves, the subtree design.
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (M): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-supervisor.md](spec/CSI-supervisor.md) (M): CSI export supervisor (off by default): refuse-all when the daemon is gone, locks, stale socket, signals.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
@@ -192,8 +193,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/lab/results/](lab/results/) (188 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r4; later runs are live.
 - [docs/lab/](lab/) (28 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17).
-- [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
-- [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
+- [docs/spec/](spec/) (13 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).
