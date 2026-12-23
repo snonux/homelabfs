@@ -1,0 +1,127 @@
+package nativesuite
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"os"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// OnDisk is one stream as it lies on a node's disk: how many frames, and one
+// SHA-256 over all their bytes in order. Err says why it could not be read.
+type OnDisk struct {
+	Origin  int    `json:"origin"`
+	Journal string `json:"journal"`
+	Frames  uint64 `json:"frames"`
+	SHA256  string `json:"sha256"`
+	Err     string `json:"err,omitempty"`
+}
+
+// digest hashes frames with their lengths, so that two cuts of the same bytes
+// differ.
+type digest struct {
+	h hash.Hash
+	n uint64
+}
+
+func newDigest() *digest { return &digest{h: sha256.New()} }
+
+func (d *digest) add(frame []byte) {
+	_, _ = fmt.Fprintf(d.h, "%d:", len(frame))
+	_, _ = d.h.Write(frame)
+	d.n++
+}
+
+func (d *digest) sum() string { return hex.EncodeToString(d.h.Sum(nil)) }
+
+// Seed writes a journal of frames valid frames, as an earlier lifetime of this
+// node would have left it. The daemon must not run. They are synthetic frames of
+// the loopback tests' form, not client writes, and nothing calls them
+// acknowledged data.
+func (g Guest) Seed(ctx context.Context, part string, number int, frames uint64) (Seed, error) {
+	if _, err := g.ask("daemon", "status"); err == nil {
+		return Seed{}, errors.New("seed: the daemon runs")
+	}
+	if err := os.Mkdir(g.journals(part), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return Seed{}, err
+	}
+	disk, err := vfs.NewOS(ctx, g.journals(part))
+	if err != nil {
+		return Seed{}, err
+	}
+	defer func() { _ = disk.Close() }()
+	stream := g.Stream(g.Self, derived("journal", part, g.Self, number))
+	j, err := normalnode.NewSharedJournals(disk, segment.OriginLimits{}).Journal(ctx, stream)
+	if err != nil {
+		return Seed{}, err
+	}
+	if j.Next() != 1 {
+		return Seed{}, fmt.Errorf("seed: journal %d of this part is not new", number)
+	}
+	d := newDigest()
+	for n := uint64(1); n <= frames; n++ {
+		raw, err := seedFrame(stream, n)
+		if err != nil {
+			return Seed{}, err
+		}
+		if _, err := j.Append(ctx, raw); err != nil {
+			return Seed{}, fmt.Errorf("seed: frame %d: %w", n, err)
+		}
+		d.add(raw)
+	}
+	s := Seed{Node: g.Self, Journal: stream.Journal.String(), Frames: frames, SHA256: d.sum()}
+	return s, appendLine(filepath.Join(g.partDir(part), "seeds.jsonl"), s)
+}
+
+func seedFrame(stream record.OriginStream, n uint64) ([]byte, error) {
+	r := record.NormalRecord{Stream: stream, Sequence: n, Operation: derived("operation", stream.Journal, n),
+		Creator: record.Launch{Node: stream.Origin, Incarnation: derived("incarnation", stream.Journal)},
+		Payload: record.OriginOpen{Segment: derived("segment", stream.Journal), MaximumBytes: 1024}}
+	if n > 1 {
+		r.Payload = record.OriginSeal{Segment: derived("segment", stream.Journal), First: n - 1, Last: n - 1, Bytes: 1,
+			SHA256: sha256.Sum256(fmt.Append(nil, stream.Journal, n))}
+	}
+	return record.EncodeNormal(r)
+}
+
+// Inspect lists every stream on this node's disk, read-only, into frames.json.
+// The daemon must have ended.
+func (g Guest) Inspect(ctx context.Context, part string) ([]OnDisk, error) {
+	if _, err := g.ask("daemon", "status"); err == nil {
+		return nil, errors.New("inspect: the daemon runs")
+	}
+	disk, err := vfs.NewOS(ctx, g.journals(part))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = disk.Close() }()
+	held := []OnDisk{}
+	for origin := range Nodes {
+		streams, err := segment.OriginStreams(ctx, disk, g.uuid(g.Cluster), g.uuid(g.Volume), g.uuid(g.Nodes[origin].ID))
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range streams {
+			d := newDigest()
+			err := segment.ScanOriginSource(ctx, disk, s, segment.OriginLimits{}, func(_ record.NormalRef, frame []byte) error {
+				d.add(frame)
+				return nil
+			})
+			h := OnDisk{Origin: origin, Journal: s.Journal.String(), Frames: d.n, SHA256: d.sum()}
+			if err != nil {
+				h.Err = err.Error()
+			}
+			held = append(held, h)
+		}
+	}
+	return held, writeJSON(filepath.Join(g.partDir(part), "frames.json"), held)
+}
