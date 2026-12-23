@@ -128,10 +128,14 @@ func (r *labRig) wantProbe(what string, status uint32) {
 	}
 }
 
-// TestGuestVMLabRehearsal is case `whole` of docs/lab/Guest-vm-window.md with a made-up
-// VM: the claim store is down while the guest's end is decided, so that end cannot
-// complete, and the daemon is killed right there. The next daemon finishes it.
+// TestGuestVMLabRehearsal is `install`, `guest-end` and the part after Rocky's return in
+// docs/lab/Guest-vm-window.md, with a made-up VM: the claim store is down while the
+// guest's end is decided, so that end cannot complete, and the daemon is killed right
+// there. The next daemon finishes it.
 func TestGuestVMLabRehearsal(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root: the real client of the host API, which asks for the stage, takes a source port below 1024")
+	}
 	r := newLabRig(t)
 	r.once("prepare")
 	stopEtcd := r.start("etcd")

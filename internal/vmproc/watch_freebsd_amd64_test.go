@@ -10,7 +10,8 @@ import (
 )
 
 // TestRealEnd watches the VM that runs now until its process has ended, and prints each
-// change with its time. It only reads: somebody else ends the guest meanwhile. It needs
+// change with its time. It fails at once if no tap has the VM's PID now. It only reads:
+// somebody else ends the guest meanwhile. It needs
 //
 //	HOMELABFS_GUEST_VM=hfs-test0 HOMELABFS_GUEST_CLIENT=192.0.2.11 HOMELABFS_GUEST_END=again
 //
