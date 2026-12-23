@@ -349,6 +349,10 @@ type crashCase struct {
 	// rule 4): "none" (count 0), "some" (count >= 1), "D" (a clause D
 	// record among them) or "last" (the last redo reported from Meta).
 	Unverified string
+	// CutFrame, when set, cuts the CutAt-th journal frame of that kind
+	// (cutKinds) after the arming in half, with ENOSPC (undo_append_test.go).
+	CutFrame string
+	CutAt    uint64
 }
 
 func (c crashCase) name() string {
@@ -388,6 +392,9 @@ func (c crashCase) name() string {
 	}
 	if c.Serve {
 		s += "/serve"
+	}
+	if c.CutFrame != "" {
+		s += fmt.Sprintf("/short-%s%d", c.CutFrame, c.CutAt)
 	}
 	if c.Middle != "" {
 		s += "/after-" + strings.TrimPrefix(strings.TrimPrefix(string(c.Middle), "storage."), "recover.")

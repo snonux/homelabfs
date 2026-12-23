@@ -250,6 +250,9 @@ func newChild(t *testing.T, spec childSpec) *child {
 		return nil
 	}
 	ch.n.c.Segment.Recovery.Failpoint = ch.n.c.Segment.Failpoint
+	if ch.c.CutFrame != "" {
+		ch.cutFrame()
+	}
 	return ch
 }
 

@@ -2,19 +2,52 @@
 
 > **What:** part 3 of 3 of [Durability and read freshness](../Durability.md),
 > lines 466-594 of the old single file, moved with rebased links (task v55);
-> task m65 (commit 9b) then added the S6b text. **When:** for reuse of the
+> task m65 (commit 9b) then added the S6b text, task gc5 J0. **When:** for
+> the journal sync at every start (J0), reuse of the
 > store across a restart (S5), journal trim (S6) with the S6b redo of a torn
-> block, and the performance consequence. **Sections:** Reuse of the store
+> block, and the performance consequence. **Sections:** A start syncs the
+> journal before it reads it (J0, also on the default path); Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18), with the
 > operator rule on `IntervalBytes` after a crash; Journal trim
 > (storage step S6, task k55 part 2, 2026-12-18), with Operation IDs under
 > Trim (task q65) and Redo of a torn block
-> (storage step S6b: J0, durable L0, the merge rule, acceptance records and
-> the residual, upgrade and U1, a blocked stop, downgrade, bounded reopen,
+> (storage step S6b: durable L0, the merge rule, acceptance records and
+> the residual, upgrade and U1, a blocked stop and the undo of a failed
+> journal write, downgrade, bounded reopen,
 > when Trim may go on); Performance consequence and validation. This summary is not
 > normative; the text below decides.
 
-<!-- moved text below (task v55); the S6b subsection was added by task m65 -->
+<!-- moved text below (task v55); the S6b subsection was added by task m65,
+the J0 section by task gc5 -->
+## A start syncs the journal before it reads it (J0, task gc5, 2026-12-23)
+
+Every start, with `Reuse` and `Trim` on or off, first syncs the segment
+files it will depend on and the journal directory (`segment.SyncAfter`,
+`recover.journal-synced`), and only then reads a frame. A failed sync
+refuses the start. J0 changes no byte of the journal.
+
+- **Why.** A killed run can leave its last frame written but not synced. A
+  start reads that frame, applies it and commits an index record that names
+  it, before `NewWriter` syncs the file. A power cut in between took the
+  frame and left the record. Before gc5 only a start over a floor ran J0.
+- **Which files.** Over a kept record: every segment that may hold a frame
+  after its mark. With Reuse off, with an empty workspace, and again before
+  the rebuild after a refused reuse (a refused record's mark proves
+  nothing): every segment.
+- **The default path.** This is the one change gc5 makes with Reuse off:
+  one sync per segment and one directory sync more at start. The rest of the
+  start is the same (`TestDefaultStartOnlyAddsJ0`). A workspace built with
+  Reuse off is not reused today (its record names no mark), so there J0
+  guards against a start's own power cut tearing the last frame.
+- **Cost.** `BenchmarkSyncAfter`, a clean 1 GiB journal (the default
+  maximum) on a Linux VM's disk: 2 ms with 64 segments of 16 MiB, 34 ms with
+  1,024 segments; one read of the same files, which every start does, took
+  138 and 183 ms. Not measured on ZFS.
+- Tests: `TestStartSyncsBeforeItCommits` (kept record, empty workspace,
+  fallback, Reuse off; a power cut that drops or tears the frame),
+  `TestRedoAfterUnsyncedTailDropped`, `TestFallbackSyncsTheWholeJournal`,
+  `TestFailedJ0RefusesTheStart`.
+
 ## Reuse of the store across a restart (storage step S5, task k55, 2026-12-18)
 
 Switch `storage.Config.Reuse`, **off by default** and not switched on
@@ -189,10 +222,8 @@ are cited by number). With no floor, everything above is unchanged.
   durable (pinned in a test, commit 1). The journal, `index.db` and the
   payloads are on one ZFS dataset; another layout needs its own power-cut
   run first (plan 0).
-- **J0.** Before the start reads the suffix, every segment file that may
-  hold a frame after the kept record's mark, and the journal directory,
-  are synced (`segment.SyncAfter`, `recover.journal-synced`). A failed sync
-  fails the start. Every later pass therefore reads the same suffix.
+- **J0** (above) ran before the start read the suffix. Every later pass
+  therefore reads the same suffix.
 - **Durable L0.** The first redo pass of epoch P stats every payload the
   suffix changes (the set X), writes those lengths (L0), a header naming
   P, its record digest and the suffix end, and a pass counter to the
@@ -239,9 +270,20 @@ are cited by number). With no floor, everything above is unchanged.
   or be absent; an error never promised a rollback
   ([Filesystem service](../Filesystem-service.md)). Before, such a stop
   dropped the guard with a suffix left, and U1 refused every later start.
-  Half a frame at the end (a short write) still refuses every start, with
-  Trim on or off: the service never repairs a torn tail
-  (`TestBlockedCloseTornFrame`).
+- **A failed journal write is undone (task gc5; every mode, Trim on or
+  off).** When a frame write fails or comes up short (`ENOSPC`, `EIO`), the
+  writer cuts the file back to the end of its last complete frame and syncs
+  it, then reports the error
+  ([rule](../Journal-format/02-record-kinds-and-segments.md#torn-tails-corruption-and-recovery)).
+  The service still blocks, and `segment.Writer.End` still vouches for
+  nothing, so the guard is kept although the file now ends cleanly: the next
+  start takes the crash path above, finds no trace of the failed frame, and
+  the next clean stop drops the guard. So a volume whose pool filled up
+  starts again once there is space (`TestUndoneWriteReopens`,
+  `TestKernelShortWriteReopens`). If the cut itself fails, or a kill or a
+  power cut comes before it is durable, half a frame can be left. Every
+  start then refuses it, with Trim on or off, and the guard stays: the
+  service never repairs a torn tail (`TestFailedUndoReopen`).
 - **Downgrade.** Start S6b to a clean stop, then downgrade. A start on a
   journal that ends in an unselected frame (a SEAL, or a MUTATION without
   its COMMIT) needs one more journaled command before its stop is clean.

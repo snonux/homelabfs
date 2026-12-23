@@ -303,6 +303,17 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   command with the failed one whole or absent, and the next clean stop must
   drop the guard (default 60 seeds; `HFS_CRASH_SEEDS`; at least half must
   block on a floored record).
+- **Undone journal write (task gc5, `undo_append_test.go`).** A case with
+  `CutFrame` cuts one frame write of the child in half with `ENOSPC` (a
+  MUTATION, COMMIT, SEAL or OPEN) and kills it inside the writer's undo:
+  after the truncate (`segment.undo-truncated`) and after its sync
+  (`segment.undo-synced`), with Reuse and Trim off, Reuse on, and both on.
+  All 24 reopen. A kill before the truncate leaves half a frame and every
+  start refuses it, as before (`TestKilledBeforeUndoRefuses`).
+  `TestStopSeedsBlocked` also cuts a frame at a random byte.
+- **J0 at every start (task gc5, `s6b_j0_test.go`).**
+  `TestStartSyncsBeforeItCommits` cuts the power at the writer's first sync,
+  after a commit per frame, on every path of a start without a floor.
 - **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
   redo of that op only. The parent decodes the suffix, finds the one frame of
   the op, and the child enables the kill at that frame's `apply.before_apply`.
@@ -383,6 +394,8 @@ column) varies between runs.
 | storage.object-payload (g65) | 3 | 1 | 2 | 0 |  |
 | storage.payload-unlinked (g65) | 3 | 3 | 0 | 0 |  |
 | segment.before-rename | 2 | 2 | 0 | 0 |  |
+| segment.undo-truncated (gc5, 2026-12-23) | 12 | 4 | 0 | 8 |  |
+| segment.undo-synced (gc5, 2026-12-23) | 12 | 4 | 0 | 8 |  |
 | segment.before-create | 2 | 2 | 0 | 0 |  |
 | segment.after-create | 2 | 2 | 0 | 0 |  |
 | segment.before-remove (`restart`) | 2 | 2 | 0 | 0 |  |
