@@ -80,6 +80,7 @@ var csiFileFields = []string{"format_version", "cluster_id", "worker", "view", "
 
 const (
 	csiRetry       = time.Second     // between two tries to settle or to listen
+	csiSteady      = time.Minute     // a run of the host API that ends its last failure
 	csiEtcdTimeout = 3 * time.Second // per request; a Stage needs up to six
 )
 
@@ -455,7 +456,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }() // before l.close
 	running.Go(func() { d.backend.Run(work) })
-	running.Go(func() { serveHostAPI(work, d.hostAPI, logger) })
+	running.Go(func() { serveHostAPI(work, d.hostAPI.ListenAndServe, logger) })
 	running.Go(func() { reportEvents(work, d.sink, 10*time.Second, logger) })
 	if err := d.announce(output); err != nil {
 		return err
@@ -621,18 +622,24 @@ func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsser
 }
 
 // serveHostAPI keeps the API listening. Its failure must not end the export,
-// which running pods need.
-func serveHostAPI(ctx context.Context, s *csihostapi.Server, logger *slog.Logger) {
-	last := ""
+// which running pods need. serve is the server's ListenAndServe: it returns at
+// once when the address cannot be opened. A failure ends when a later run lasts
+// for csiSteady: an API that listens and then fails at once has not recovered.
+func serveHostAPI(ctx context.Context, serve func(context.Context) error, logger *slog.Logger) {
+	const op = "host API"
+	faults := newFaultLog(time.Now, func(_ string, _ fsapi.UUID, err error, suppressed int) {
+		logger.Error("CSI host API does not listen; trying again", suppressedAttr([]any{"error", err.Error()}, suppressed)...)
+	})
 	for ctx.Err() == nil {
-		err := s.ListenAndServe(ctx)
+		start := time.Now()
+		err := serve(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if text := fmt.Sprint(err); text != last {
-			logger.Error("CSI host API does not listen; trying again", "error", text)
-			last = text
+		if time.Since(start) >= csiSteady {
+			faults.report(op, fsapi.UUID{}, nil)
 		}
+		faults.report(op, fsapi.UUID{}, err)
 		select {
 		case <-ctx.Done():
 		case <-time.After(csiRetry):

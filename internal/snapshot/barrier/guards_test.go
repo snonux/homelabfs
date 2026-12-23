@@ -3,6 +3,8 @@ package barrier
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -319,6 +321,53 @@ func TestServiceMissingPins(t *testing.T) {
 			}
 		})
 	}
+}
+
+// nc5: whoever logs what the service reports learns that a fault has ended: each
+// failed try is an error, and the first good one is nil, for each operation.
+func TestServiceReportsTheEndOfAFault(t *testing.T) {
+	w := newServiceWorld(t)
+	var mu sync.Mutex
+	results := map[string][]error{}
+	w.report = func(op string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		results[op] = append(results[op], err)
+	}
+	// ended waits until op failed n times in a row and then succeeded.
+	ended := func(op string, n int) {
+		t.Helper()
+		eventually(t, op+" ends", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			first := slices.IndexFunc(results[op], func(err error) bool { return err != nil })
+			if first < 0 || len(results[op]) <= first+n {
+				return false
+			}
+			for _, err := range results[op][first : first+n] {
+				if err == nil {
+					t.Fatalf("%s: a success between the failures: %v", op, results[op])
+				}
+			}
+			return results[op][first+n] == nil
+		})
+	}
+	fail := func(n int) {
+		w.pins.mu.Lock()
+		defer w.pins.mu.Unlock()
+		w.pins.fail = n
+	}
+	w.open(nil)
+	set := id(0x51)
+	fail(3) // of the running barrier: a step fails
+	w.start(set, long)
+	w.await(set, "HELD")
+	ended(ReportStep, 3)
+	fail(3) // of the abort, and then of the driver without a barrier
+	if _, err := w.s.BarrierRelease(t.Context(), set.String(), true); err != nil {
+		t.Fatal(err)
+	}
+	ended(ReportPins, 3)
 }
 
 // N3: an ack after the hold deadline keeps its reason when the pins fail.
