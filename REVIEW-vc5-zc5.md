@@ -168,3 +168,115 @@ Reproduce: `test_f10_a_kill_between_copy_and_cut_leaves_no_lasting_alarm`.
    | the exact artifact set of the NFS7 plan | the same, plus `fence-owed.sh` |
 
    Nothing else was removed.
+
+## Round 2
+
+**BLOCKED.** Subject: d63bcdb4 only. F2 to F10 are cured, F1 is not cured at its
+cause (G1), and one printed way out is refused while Rocky is down (G3). G2, G4,
+G5 and G6 are conditions. All are in the new "owes nothing" end mark and the new
+printed commands; the lock itself is right.
+
+Tests: `vc5-zc5-review-tests`, now on top of d63bcdb4, no tool changed. Every
+`test_f*` and guard is green, every `test_g*` is red until settled:
+
+    python3 -B -m unittest discover -s tools/lab -p test_vc5_zc5_review.py -k test_g1_ -v
+    go test ./internal/powercut -run TestReview -v
+
+Run as root on fake hosts only; no lab host was contacted. Not run: the full Go
+suite, and the author's tests except `test_a_dead_driver_leaves_no_lock`,
+`TestNeverStood` and `TestKillResult` (green).
+
+### Findings
+
+**G1, blocks (F1 again). W4 and W5 write "owes nothing" while Rocky is down.** W2
+stops Rocky and W5b starts it. `run_step` leaves out the end mark only for W2 and
+W3, but W4 and W5 pass in between, so in the ordinary order `owed` ends 0 with
+Rocky `Stopped`: from W4's end until W5b begins. A second way: W1b is killed after
+the stop (`owed` 1, right), then W1a of the same run is repeated and passes:
+Rocky is `Stopped`, `owed` 0. In both cases the lock no longer bars another run.
+Reproduce: `test_g1_no_end_of_the_line_while_rocky_is_down`,
+`test_g1_an_earlier_step_again_does_not_settle_a_kill`.
+Way out: decide by the journal (a `rocky-stopped` without a later
+`rocky-started`), not by the step's name.
+
+**G3, blocks. A killed `undo-w3` names a way out that is refused, with Rocky
+down.** SIGKILL after its stop of Rocky: `owed` prints `nfs7-window.sh rollback
+--run R ...`. That ends "REFUSED rollback: ... is undo-w3's run" (B7), and Rocky
+stays down. `undo-w3 --run R --from FROM --apply` again brings Rocky up and settles
+the line, but nothing names it.
+Reproduce: `test_g3_the_way_out_of_a_killed_undo_w3_brings_rocky_up`.
+
+**G2, condition. After W5b the named rollback never settles the debt.** W6 is
+killed; Rocky runs with its second NIC, so `rollback --apply` undoes what it can and
+ends "STOP rollback rc 1", each time (plan section 9: by design). The line stays, and
+every other window and gate is refused. Only `cleanup --apply` (W9) settles it, and
+nothing says so. Fails closed, Rocky is up; but it is not a way out.
+Reproduce: `test_g2_the_way_out_of_a_window_killed_after_w5b_settles_it`.
+
+**G4, condition. A step that is refused leaves a debt.** The line is written
+before `step_gate` (the cure of F3), and a refusal does not end it. A step typed too
+early, `--step W10`, or any step on a finished run turns "owes nothing" into `OWES
+ROLLBACK`; a gate's `run` before `prepare` into `OWES CLEANUP`. All other runs are
+then barred, and the printed way out would undo a healthy window. On a finished run
+it also runs into G2: rollback ends 1 and still owes; W9 again settles it.
+Reproduce: `test_g4_a_refused_step_leaves_no_debt`,
+`test_g4_a_refused_gate_leaves_no_debt`.
+Way out: read the gate after `take_lock`, but before `note_lock`.
+
+**G5, condition; older than this commit. A rollback starts a Rocky that its run had
+already brought back.** `rollback_all` asks only whether the journal has a
+`rocky-stopped`, not whether a `rocky-started` came after it. After a passed W1b,
+with Rocky then stopped by somebody else, it calls `start-rocky`. The admission
+(guests stopped, memory) still guards it. It matters more now, because G4 prints
+this command for runs that owe nothing. The new sentence in the code, "never a start
+of a stop that is not ours", is not kept here.
+Reproduce: `test_g5_a_rollback_does_not_start_a_rocky_that_its_run_brought_back`.
+
+**G6, condition. The gate prints a command that cannot start Rocky.** The gate runs
+from `EVIDENCE/reviewed`, so for an NFS7 debt it prints `cd EVIDENCE/reviewed &&
+tools/lab/nfs7-window.sh rollback ...`. That copy has no `vms.sh`, which
+`plan_ok` hashes and `rocky_start` calls. By reading, the same holds for a fence run
+in a folder of its own (`fence-window.sh` is not in the copy). `fence-window.sh
+owed` in the checkout prints the right path.
+Reproduce: `test_g6_the_gate_names_a_way_out_that_can_start_rocky`.
+
+**Minor.** `state_undone` runs before the pin check: a rollback that ends PINNED and
+undid nothing still marks the steps "rolled back" in `state.json`. Rollback and W9
+still run after it.
+
+### The five questions
+
+1. **F1 to F8 at their cause?** F1: no, see G1; the killed step itself is named now.
+   F2: yes, for every child that can outlive its driver. F3: yes, but G4. F4: yes, but
+   G6. F5, F6, F7, F8: yes. F9 and F10: yes.
+2. **The two red tests: the author is right**, and I corrected both. An empty lock or
+   a killed window must bar a step that opens something. `Together` now wants, for
+   all 15 pairs and every lock file: never two in; each one that is not in says why;
+   none in at all only where a debt is named; a rollback still gets in then; and
+   once the debt is settled exactly one gets in. `TestReviewStartOfATornVolume` calls
+   `neverStood` in place of its copy of the old condition.
+3. **A lock as main writes it.** Main writes no NFS7 or gate lines, only fence,
+   power-cut and guest-vm ones. If the run's folder is there and says `finish
+   passed`, nothing is owed and the first window opens
+   (`test_a_finished_run_in_the_form_of_main_owes_nothing`). The runs recorded in this
+   repository owe nothing. If the folder is gone, or the lock is empty, the first
+   window is refused; new is that NFS7 windows and gates are too. The way out is sheet
+   5.1 ("Never found": look, then `mv`): right and safe, but the message does not
+   name the sheet.
+   **An old finished run's rollback, copied as printed**, does call f3 and Rocky:
+   pin-check, `nfs7-serve.sh stop` per volume, `ns-down`, then the rollbacks of
+   `nfs7-rocky.sh` and `nfs7-jail.sh`. By reading, these act only on what the run's
+   own journal on that host made, so another run's jail, table or connection is refused
+   or left. The exception is Rocky's start (G5): with Rocky stopped by another, the
+   fake got `start-rocky`. If the tools changed since the run's plan, the command is
+   refused before any call. Cleanup never starts or stops Rocky (by reading).
+4. **HOME per test hides nothing that was tested before.** Inside one test all drivers
+   still share it, and `Together` runs every pair on one. What was missing is one run's
+   debt against another run's window with the real steps; it is right, and now a guard:
+   `test_a_killed_window_bars_another_run_and_its_way_out_works`.
+5. **The read-only fallback: no, never two.** flock holds the inode, however it was
+   opened. Shown on a home mounted read-only, for each pair of rollback and finish,
+   three times, and for one that opened read-only against one that came after the
+   remount (`test_a_read_only_home`). Drivers that open a window do not get in there.
+   On NFS an exclusive lock on a read-only descriptor should fail, which refuses (not
+   tested).
