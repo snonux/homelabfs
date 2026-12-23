@@ -194,9 +194,11 @@ Proof
     sync it. A power cut could then take a confirmed copy away. `mkdirAll` of the
     receiver now syncs every parent (`TestConfirmedCopySurvivesKillBeforeDirectorySync`).
     The same pattern, by reading and not fixed here:
-    - before a trim, since they hold evidence of a journal or a copy: `mkdirPrivate`
-      (`segment/origin_source_torn.go`: torn and quarantined tails), and `preserve`
-      (`receiver/paths.go`), which takes an existing file without syncing it;
+    - before a trim, since it holds evidence of a journal: `mkdirPrivate`
+      (`segment/origin_source_torn.go`: torn and quarantined tails);
+    - before `AdvanceResync` is wired: `installRoot` (`receiver/resync.go`), which
+      takes an artifact already renamed without syncing its directory; a power cut
+      then leaves ROOT naming a baseline that is gone;
     - before their own feature is wired: `mkdirAll` (`emergency/admit/suffix.go`:
       suffix copies), `ensureDir` (`recovery/transition/store.go` and
       `placement/handoff/store.go`: logs), `ensureObjectsDir`

@@ -370,7 +370,9 @@ func writeNewJSON(ctx context.Context, name string, value any) error {
 	return errors.Join(vfs.PublishFile(ctx, dir, base+".tmp", base, append(raw, '\n'), nil), dir.Close())
 }
 
-func syncDir(name string) error {
+// syncDir makes the entries of a directory durable (a variable so a test can see
+// the calls and fail one).
+var syncDir = func(name string) error {
 	f, err := os.Open(name)
 	if err != nil {
 		return err

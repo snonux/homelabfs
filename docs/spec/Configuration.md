@@ -438,6 +438,8 @@ initialization durably creates the source directory ancestry and a real
 `VOLUME_INIT` record before publishing the manifest. Files are created exclusively
 and their contents and parent directories are synced. Interrupted attempts remain
 preserved; creation never replaces an existing root or retries it as a fresh volume.
+Every start syncs the control and the volume directory again before it serves: an
+initialization killed before its last sync left names a power cut could still take.
 
 A nonblocking exclusive file lock on the volume manifest prevents two compliant
 daemons from opening the same source writer. It remains held through service
