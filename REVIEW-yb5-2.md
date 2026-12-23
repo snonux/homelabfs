@@ -168,6 +168,7 @@ of `csihost`, `csirecord`, `admin` and `daemoncli` pass, ta5's own included.
 
 ## What held
 
+- The full `go test ./...` on the branch: pass.
 - `go test -race` of `csihost`, `csirecord`, `admin`, `csihostapi`, `csidriver`,
   `nodemount` and `nfsfront`: pass.
 - `go vet` for FreeBSD without cgo of `admin`, `csihost`, `csirecord` and `daemoncli`:
@@ -179,8 +180,6 @@ of `csihost`, `csirecord`, `admin` and `daemoncli` pass, ta5's own included.
 
 ## Not checked
 
-- The end of the full `go test ./...` on the branch: still running when this was first
-  pushed. Every package up to `internal/storage` passed.
 - `TestCSIRepeatsUnderAPod` failed once in the trial merge with `main` (connection refused
   on the host API's port for 30 s), while other test runs used the machine. Alone it passed
   three times. A port taken by another test is likely, not proved.
