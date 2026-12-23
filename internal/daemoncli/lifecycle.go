@@ -78,6 +78,14 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
 	}
+	// An init that was killed after it renamed volume.json or node.json did not
+	// sync the name (task 2d5). A power cut would take it, and with volume.json
+	// the only key to the journal, after this start has acknowledged writes.
+	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, fmt.Errorf("make the identity in %s durable: %w", dir, err)
+		}
+	}
 	fc, err := config(v)
 	if err != nil {
 		return nil, err
