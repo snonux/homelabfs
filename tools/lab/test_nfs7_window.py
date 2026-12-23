@@ -615,9 +615,7 @@ if args[:1] == ['--approved-action'] and state is not None:
     if not state.startswith('in %s, ' % step):
         R.harness_write(T, 'state', R.HARNESS['in %s, from vms.sh %s on' % (step, args[1])])
     if args[1] in ('stop-rocky', 'stop-lab'):
-        import nfs7_fixtures as fx
-        if open(T + '/snap-stopped').read() != fx.snapshot_after_stop(open(T + '/snap-running').read()):
-            sys.exit('nfs7 harness: snap-stopped is not fx.snapshot_after_stop(snap-running) (fx.ASSUMED_HELPERS)')
+        R.check_stopped_snapshot(T)
 """
 FAKE_VMS_STATE = FAKE_VMS_STATE.replace('PYTHON', sys.executable, 1).replace('LABDIR', str(HERE), 1)
 

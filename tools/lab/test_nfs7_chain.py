@@ -27,6 +27,7 @@ import os
 import re
 import sys
 import time
+import types
 import unittest
 
 import nfs7_fixtures as fx
@@ -51,14 +52,21 @@ def read_only(e):
         r'doas -n cat /var/tmp/hfs-nfs7-keep/nfs7-\d{8}-r\d+/rocky\.conf\.before', e['cmd']) is not None)
 
 
-def walk():
-    """Run the chain once. Returns the steps [(name, rc, output tail)] and
-    the calls [(step, state, entry, answer or None)]."""
-    h = W.Hosts(unittest.TestCase().addCleanup)
-    h.env.update(GIT_KEYS, REPODIR=str(REPO))
+def served_answers():
+    """rec.answers() as the fake ssh is served them (its host names)."""
     table = rec.answers()
     for a in table:
         a['host'] = SSH_HOST[a['host']]
+    return table
+
+
+def walk():
+    """Run the chain once. Returns the steps [(name, rc, output tail)], the
+    calls [(step, state, entry, answer or None)], and the answer tables as
+    served after the walk: recorded.json and the one lookups used."""
+    h = W.Hosts(unittest.TestCase().addCleanup)
+    h.env.update(GIT_KEYS, REPODIR=str(REPO))
+    table = served_answers()
     (h.t / 'recorded.json').write_text(json.dumps(table))
     (h.t / 'snap-running').write_text(SNAP)
     (h.t / 'snap-stopped').write_text(SNAP_STOPPED)
@@ -100,7 +108,7 @@ def walk():
         dry_and_apply(step, e_win, WIN, 'run', '--step', step)
     dry_and_apply('W9', e_win, WIN, 'cleanup')
     dry_and_apply('rollback', e_win, WIN, 'rollback')
-    return steps, calls
+    return steps, calls, (json.loads((h.t / 'recorded.json').read_text()), table)
 
 
 def kind(state, e):
@@ -188,7 +196,7 @@ def base_list():
 class Chain(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.steps, cls.calls = walk()
+        cls.steps, cls.calls, cls.served = walk()
         cls.by_host = unrecorded(cls.calls)
         cls.found = {key(h, r): r for h, rows in cls.by_host.items() for r in rows}
         if os.environ.get('HFS_NFS7_WRITE_UNRECORDED') == '1':
@@ -247,22 +255,46 @@ class Chain(unittest.TestCase):
 
     def test_recorded_answers_carry_no_state_label(self):
         """recorded.json holds the answers and where they came from, never the
-        state label: that is the start label (rec.harness_write). The scan
-        does not follow list.append into recorded.json, so this checks it."""
+        state label: that is the start label (rec.harness_write)."""
         for a in rec.answers():
             self.assertEqual(set(a), {'host', 'cmd', 'kind', 'sha', 'out', 'rc', 'source'})
 
+    def test_served_answers_are_the_recordings(self):
+        """p65 review, non-blocking 1: the scan does not follow list.append
+        into recorded.json, so the tables the walk served (recorded.json
+        after the walk, and the one lookups used) must equal rec.answers():
+        a row added or changed in the test would count as RECORDED."""
+        on_disk, looked_up = self.served
+        self.assertEqual(on_disk, served_answers())
+        self.assertEqual(looked_up, served_answers())
+
+    def test_the_walk_never_returns_to_a_state_it_left(self):
+        """p65 review, non-blocking 2: a state set back (START again before
+        W0) would list later reads as recordable in r5's end state."""
+        order = []
+        for _, s, _, _ in self.calls:
+            if not order or order[-1] != s:
+                self.assertNotIn(s, order, 'the walk returned to %r' % (s,))
+                order.append(s)
+        self.assertEqual(order[0], rec.START)
+
     def test_harness_labels_are_the_chains(self):
-        """p65: rec.HARNESS is closed and exact. The scan's file names are
-        nfs7_recorded's, the state labels are the states the walk met and the
-        list's states, and the step labels are the chain's steps."""
+        """p65: rec.HARNESS is closed and exact: read-only, and the labels
+        the chain meets, no more. The scan's file names are nfs7_recorded's;
+        each file's set is START, the states the walk met (also the list's
+        states) or the chain's steps."""
         import nfs7_fakescan
         self.assertEqual(nfs7_fakescan.HARNESS_FILES, rec.HARNESS_FILES)
+        self.assertIsInstance(rec.HARNESS, types.MappingProxyType)
+        self.assertIsInstance(rec.HARNESS_SETS, types.MappingProxyType)
         met = {s for _, s, _, _ in self.calls if s is not None} - {rec.START}
         listed = {k[1] for k in self.listed} - {rec.START}
+        steps = {n for n, _, _ in self.steps}
         self.assertEqual(set(rec.STATE_LABELS), met)
         self.assertEqual(set(rec.STATE_LABELS), listed)
-        self.assertEqual({n for n, _, _ in self.steps}, set(rec.STEP_LABELS))
+        self.assertEqual(set(rec.STEP_LABELS), steps)
+        self.assertEqual(set(rec.HARNESS), {rec.START} | met | steps)
+        self.assertEqual(dict(rec.HARNESS_SETS), {'start': {rec.START}, 'state': {rec.START} | met, 'step': steps})
 
     def test_assumed_snapshots_are_listed(self):
         """fx.snapshot_after_stop is ASSUMED: after r5's end (every state an

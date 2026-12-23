@@ -2,11 +2,13 @@
 
 Not a window test, so nfs7_fakescan does not read it: it plants a host
 answer in the harness directory on purpose, past harness_write, which the
-scan would rightly report in a window test. It shows that harness_write
-refuses a value outside HARNESS or another name, and that harness_read, the
-fake ssh and vms.sh's state helper stop loudly on such a value, so no path
-the scan cannot see carries an answer into a host command. In the chain,
-vms.sh's stop also takes only fx.snapshot_after_stop's stopped snapshot.
+scan would rightly report in a window test (test_nfs7_fixtures.SCAN_EXCEPTION).
+It shows that harness_write refuses a value outside the file's set or
+another name, and that harness_read, the fake ssh and vms.sh's state helper
+stop loudly on such a value. The limit: this holds for readers that use
+harness_read; a fake that hides the path when it writes and when it reads
+has no run-time check. In the chain, vms.sh's stop also takes only
+fx.snapshot_after_stop's stopped snapshot.
 """
 import subprocess
 import unittest
@@ -40,6 +42,22 @@ class Guard(unittest.TestCase):
             with self.assertRaises(SystemExit) as c:
                 rec.harness_write(self.h.t, name, value)
             self.assertIn('nfs7 harness:', str(c.exception))
+
+    def test_each_file_takes_only_its_own_set(self):
+        """p65 review, non-blocking 3: start only START, state no step label,
+        step no state; and the set cannot grow at run time."""
+        later = rec.STATE_LABELS[0]
+        for name, value in (('start', later), ('state', 'W1 apply'), ('step', later), ('step', rec.START)):
+            with self.assertRaises(SystemExit) as c:
+                rec.harness_write(self.h.t, name, value)
+            self.assertIn('for %s' % name, str(c.exception))
+        for name, value in (('start', rec.START), ('state', later), ('step', 'W1 apply')):
+            rec.harness_write(self.h.t, name, value)
+            self.assertEqual(rec.harness_read(self.h.t, name), value)
+        with self.assertRaises(TypeError):
+            rec.HARNESS[self.answer] = self.answer
+        with self.assertRaises(TypeError):
+            rec.HARNESS_SETS['step'] = frozenset((self.answer,))
 
     def test_read_refuses_a_planted_answer(self):
         self.plant('state')

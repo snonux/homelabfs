@@ -42,6 +42,7 @@ command, for these reasons:
   output of rocky-iormesh-check.sh (it never prints "12 programs").
 """
 from pathlib import Path
+from types import MappingProxyType
 import hashlib
 import re
 import subprocess
@@ -57,13 +58,17 @@ HOSTS = {'f3': 'f3', 'root@rocky.lan': 'Rocky', 'root@172.31.253.11': 'guest'}
 #
 # test_nfs7_chain keeps three files in $T/harness/: start (the state the
 # answers above were recorded in), state (the hosts' state now) and step (the
-# step being run). Every value there is a label of HARNESS, a fixed set:
-# START, the states an apply makes, the chain's step labels, the step names
-# and the run names. Only harness_write and harness_read touch the directory.
-# Both refuse another name or a value outside HARNESS. A fake that reads a
-# value that came in any other way stops loudly. nfs7_fakescan reports every
-# other harness path and every harness_write whose value is not HARNESS[...]
-# or START. So harness/ never holds a host answer.
+# step being run). Each file has its own fixed set (HARNESS_SETS): start
+# holds START; state START or a state an apply makes; step a step label of
+# the chain. HARNESS is their union, read-only; test_nfs7_chain checks that
+# it is exactly what the chain meets. Only harness_write and harness_read
+# touch the directory. Both refuse another name or a value outside the
+# file's set, and harness_read stops a fake loudly on anything else found
+# there. nfs7_fakescan reports every other harness path, every harness_write
+# whose value is not HARNESS[...] or START, and every label that reaches
+# output. The limit: a reader that hides the path from the scan and does
+# not use harness_read has no run-time check (the scan guards against
+# mistakes, not an attacker).
 HARNESS_FILES = ('start', 'state', 'step')
 CHAIN_RUNS = ('nfs7-20261219-r6', 'nfs7-20261219-r7')    # undo-w3's run, then the window's
 STEP_NAMES = ('undo-w3', 'W0', 'W1', 'W1a', 'W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c', 'W6', 'W7', 'W8', 'W9',
@@ -80,7 +85,9 @@ STATE_CHANGES = (
 STEP_LABELS = tuple(['plan ' + r for r in CHAIN_RUNS] + ['W0']
                     + [n + m for n in STEP_NAMES if n != 'W0' for m in (' dry run', ' apply')])
 STATE_LABELS = tuple('in %s apply, from %s on' % c for c in STATE_CHANGES)
-HARNESS = {v: v for v in (START,) + STATE_LABELS + STEP_LABELS + STEP_NAMES + CHAIN_RUNS}
+HARNESS_SETS = MappingProxyType({'start': frozenset((START,)), 'state': frozenset((START,) + STATE_LABELS),
+                                 'step': frozenset(STEP_LABELS)})
+HARNESS = MappingProxyType({v: v for v in (START,) + STATE_LABELS + STEP_LABELS})
 
 
 def _harness_file(t, name):
@@ -89,11 +96,15 @@ def _harness_file(t, name):
     return Path(t) / 'harness' / name
 
 
+def _is_label(name, value):
+    return isinstance(value, str) and HARNESS.get(value) == value and value in HARNESS_SETS[name]
+
+
 def harness_write(t, name, value):
-    """Write VALUE, a label of HARNESS, to $T/harness/NAME."""
+    """Write VALUE, a label of HARNESS_SETS[NAME], to $T/harness/NAME."""
     p = _harness_file(t, name)
-    if not isinstance(value, str) or HARNESS.get(value) != value:
-        raise SystemExit('nfs7 harness: %r is not a label of nfs7_recorded.HARNESS' % (value,))
+    if not _is_label(name, value):
+        raise SystemExit('nfs7 harness: %r is not a label of nfs7_recorded.HARNESS for %s' % (value, name))
     p.parent.mkdir(exist_ok=True)
     p.write_text(value)
 
@@ -105,9 +116,20 @@ def harness_read(t, name):
     if not p.exists():
         return None
     value = p.read_text()
-    if HARNESS.get(value) != value:
-        raise SystemExit('nfs7 harness: %s holds %r, not a label of nfs7_recorded.HARNESS' % (p, value[:80]))
+    if not _is_label(name, value):
+        raise SystemExit('nfs7 harness: %s holds %r, not a label of nfs7_recorded.HARNESS for %s'
+                         % (p, value[:80], name))
     return value
+
+
+def check_stopped_snapshot(t):
+    """In the chain, the stopped snapshot a stop copies into place is
+    fx.snapshot_after_stop(snap-running), the one ASSUMED helper; any other
+    content stops the caller (vms.sh's fake) loudly."""
+    import nfs7_fixtures as fx
+    t = Path(t)
+    if (t / 'snap-stopped').read_text() != fx.snapshot_after_stop((t / 'snap-running').read_text()):
+        raise SystemExit('nfs7 harness: snap-stopped is not fx.snapshot_after_stop(snap-running) (fx.ASSUMED_HELPERS)')
 
 
 def sha(data):
