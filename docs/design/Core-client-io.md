@@ -5,8 +5,8 @@
 > what is missing, what is refused, and the slices. It invents no protocol.
 > **When:** before changing the client path of `internal/normalnode`, a REQUEST
 > planner, or a refusal of `all_origin`. **Sections:** A write; A read; What a
-> client sees; Who does each step; The glue; Without takeover; Slices;
-> Refusals; Defaults taken. This summary is not normative; the text below, and
+> client sees; What is lost when; Who does each step; The glue; Without takeover;
+> Remaining slices; Refusals; Defaults taken. This summary is not normative; the text below, and
 > above it the quoted specs, decide.
 
 2026-12-23. **Slice 1 is built**, off by default, and has run on loopback only;
@@ -83,24 +83,32 @@ operation was rolled back." So three answers must stay apart:
 | Event | New calls | Calls in flight |
 |---|---|---|
 | O's gate closes (session with M ended, failed sync) | `Unavailable` | write: `IO`, in doubt. Read: `Unavailable` |
-| B away, O is not A | go on with `all_origin_readiness`. Without it A is not READY and refuses everything | same |
+| B away, O is not A | go on: O's disk and A's memory hold them | go on |
 | B away, O is A | wait or `Unavailable` | in doubt |
-| C (third node) away | go on; its copy falls behind | same |
+| C (third node) away | go on; its copy falls behind. What it had queued at A is withdrawn | same |
 | A away | `Unavailable` on every node | in doubt |
 | Authority changes | `Unavailable` until the new one is READY | `IO`; nothing is carried over |
 | The daemon restarts | `Unavailable` until a new authority names the new incarnation | gone with the process, in doubt |
 
-On main a session that ends revokes the origin until the next install, and an
-idle session ends after 30 s: writes then stay refused, and one in flight can end in
-doubt (seen in a test). Task 1d5 lets the origin return if nothing is in doubt.
+A session that ends revokes the origin until the next install, and an idle one ends
+after 30 s: writes then stay refused, and one in flight can end in doubt. Setting
+`all_origin_readiness` is no way out: it keeps every node unready (nothing reports SERVING).
 
 **One lost origin stops all writers.** A slot whose origin went away after the grant
-stays open at A, and one slot is open at a time. Writes on every node then wait, and
-end in doubt, until a new authority. Reads go on.
+stays open at A, even one that A published but could not report (PUBLISHED). Writes on
+every node then wait, with no time limit, until a new authority. Reads go on.
 
-**A restart loses sight of the data.** Each lifetime needs a new authority and
-starts from an empty baseline (RC21). Acknowledged writes are in the journals,
-but no daemon shows them. Until slice 6 this path is for disposable data only.
+## What is lost when
+
+| Lost | Acknowledged writes | Service today |
+|---|---|---|
+| O alone | A's memory has them, its disk soon after | O's open slot may stop all writers |
+| A alone | on O's disk | nothing until a new authority, then an **empty** volume |
+| O's disk **and** A's memory, before delivery | **lost**; the contract accepts it, with or without takeover | the same |
+| any restart of A or B | on disk, but no daemon shows them | the same |
+
+"On disk" is not "safe": **no tool brings the data back today.** Each authority starts
+from an empty baseline (RC21). Until slice 6 this path is for disposable data only.
 
 ## Who does each step today
 
@@ -121,31 +129,20 @@ but no daemon shows them. Until slice 6 this path is for disposable data only.
 
 ## The glue of slice 1, file by file
 
-1. `normalnode/client_intent.go`: **G-09** for class 2 documents, both ways in one
-   place: command to intent at O, intent to command at A. O compares the grant with
-   its request byte for byte, so the intent must be exactly the planner's.
-2. `normalnode/client.go`, `client_calls.go`: the `fsapi.Filesystem` of a node. It picks IDs, submits,
-   waits, and gives the three answers above.
-3. `normalnode/client_replies.go`: A's REQUEST and READ replies from the carrier's
-   `Observe` to the waiting call; a closed session wakes every waiter. A reply
-   must not cancel a Send: that closes the connection.
-4. `normalnode/client_plan.go`: a WRITE without a handle opens and releases one
-   inside its own planning observation, as A's read server does for READ.
-5. `replication/origin/outcome.go`: the granted attributes and the cut of a replied
-   operation.
-6. `daemoncli/clientio.go`: the key, the trust delegate, the start.
-
-Changes in existing files:
-
+- `normalnode/client_intent.go`: **G-09** for class 2 documents, both ways. O compares
+  the grant with its request byte for byte, so the intent must be the planner's.
+- `client.go`, `client_calls.go`, `client_replies.go`: the `fsapi.Filesystem` of a node
+  and A's replies to its calls. A reply must not cancel a Send: that ends the connection.
+- `client_plan.go`: a WRITE without a handle opens and releases one in its own plan.
+- `replication/origin/outcome.go`: the attributes and the cut of a replied operation.
+- `daemoncli/clientio.go`: the key and the trust delegate.
 - `sequencer/machine.go`: a candidate the view has no room for (`NoSpace`) is denied.
-  Today it stays at the head for ever.
 - `normalnode/closure.go`: with the key A's memory role holds three acceptances per
   claim of the view. With 64 it was full at mutation 22, after the grant.
-- `normalnode/empty_baseline.go`: with the key the root's ID comes from the
-  authority's hash. Today it is random and only A knows it.
-- `daemoncli/replserve.go`: with the key the permission view's ID is common to the
-  cluster. Today it is random per node, and A refuses a read that names another.
-- the link test of `sequencer`: `normalnode`, and nothing else, may import `allorigin`.
+- `normalnode/empty_baseline.go`, `daemoncli/replserve.go`: with the key every node
+  derives the same root and permission view. Without it both are random.
+- `normalnode/roles.go`, `closure.go`: a closed session withdraws its queued requests,
+  and a grant or denial that cannot be sent ends its own session, not another's step.
 
 ## Without takeover (task ad5)
 
@@ -157,20 +154,24 @@ certificate and no PUBLISHED, so O cannot reply; a call in flight ends with `IO`
 a new one with `Unavailable`. There is no local mode. The operator installs a new
 authority, until slice 6 over an empty volume.
 
-Accepted by the contract, with or without takeover: O's disk **and** A's memory
-lost together, before delivery, lose an acknowledged write.
+## Remaining slices
 
-## Slices
+In this order: the cures first, and slice 6 before 5. Slice 1 is built (O is not A;
+CREATE, WRITE and reads by object ID), and of 2a the withdrawal and A without B.
 
 | # | Content | Proof |
 |---|---|---|
-| 1 | O is not A. CREATE, WRITE and reads by object ID through `fsapi.Filesystem`; the key; no mount, no listener | one of three daemons writes; the reply follows the rule; both others hold the frames after a stop |
-| 2 | The other mutations, READDIR with kind and revision; the return of the origin (1d5); room given back after a denial | every operation; session loss at every step |
+| 2a | The origin returns after a reconnect (1d5) **and** resumes what is in doubt: A and O send their last messages again | idle runs; session loss at every step |
+| 2b | The other mutations, READDIR with kind and revision; room given back after a denial | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER and CANCEL on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
-| 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 6 | A committed store instead of the empty baseline; retirement; restart (with ad5) | acknowledged data is served after a restart |
+| 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
+
+Before slice 5 also: a client's own request ID reaches A, so that an NFS retry of a
+CREATE is recognized; a limit or an operator's way out for a write that waits for ever;
+what an NFS client sees for `IO` in doubt, which applications take as failed.
 
 Limits until slice 6: nothing is retired, so an authority takes at most 63
 mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
@@ -196,4 +197,4 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
   WRITE is checked against the file's mode: there is no handle.
 - READDIR, handles, `Sync` and locks answer `Unsupported`, never a false success.
 - A read waits at most 5 s for A. A write has no time limit; its session's end ends it.
-- Slice 1 builds on 9b5: without it a DURABLE that overtakes its frame closes the session.
+- A without B only with this key; without it, and for A's own writes, A needs B as before.

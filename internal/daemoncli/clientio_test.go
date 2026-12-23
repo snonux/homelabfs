@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
@@ -222,17 +224,53 @@ func TestClientIOWriteIsHeldByAllThree(t *testing.T) {
 	}
 }
 
-// Without all_origin_readiness an A without its partner B is not READY and
-// admits nothing. A write is then refused or in doubt, never acknowledged.
+// A does not need B for C's writes: C's disk and A's memory hold them. B's
+// absence closes A's own origin only, which takes no client call yet.
 func TestClientIOWithoutB(t *testing.T) {
 	s := newClientCluster(t)
 	s.run(retentionServeOptions)
 	root := s.root(2)
 	s.must(2, createCommand(root, "before"))
 	s.stopOne(1)
+	a := s.serves[0].node.Replication()
+	s.await("A without B", func() bool { return a.OwnerOriginReady() != nil })
+	if err := a.Ready(); err != nil {
+		t.Fatalf("A does not serve C without B: %v", err)
+	}
+	file := s.must(2, createCommand(root, "after")).Attr.Object
+	s.must(2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("without B")})
+	if r := s.must(2, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 64}); string(r.Data) != "without B" {
+		t.Fatalf("read %q", r.Data)
+	}
+}
+
+// Without the client path A still needs B (Replication-protocol, "Node READY").
+func TestAWithoutBAndWithoutTheKey(t *testing.T) {
+	s := newCatchUpCluster(t)
+	s.run(retentionServeOptions)
+	s.stopOne(1)
 	s.await("A without B", func() bool { return s.serves[0].node.Replication().Ready() != nil })
-	if r, err := s.call(2, clientRoot, createCommand(root, "after")); err == nil {
-		t.Fatalf("acknowledged by an A that is not READY: %+v", r)
+}
+
+// The trust delegate accepts the baseline, reads and handles without mounted
+// domains, and nothing else: every other phase fails closed, with and without
+// domains, an unknown one too.
+func TestClientTrustAcceptsOnlyItsPhases(t *testing.T) {
+	accepted := []logicalview.Phase{logicalview.Baseline, logicalview.ReadObservation, logicalview.HandleAdmission, logicalview.HandleRetirement}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for phase := range logicalview.Phase(255) {
+		c := logicalview.Check{Phase: phase}
+		if err, want := (clientTrust{}).Check(t.Context(), c), slices.Contains(accepted, phase); (err == nil) != want {
+			t.Errorf("phase %d: %v, accepted should be %v", phase, err, want)
+		}
+		if (clientTrust{}).Check(ended, c) == nil {
+			t.Errorf("phase %d: accepted for a call that ended", phase)
+		}
+		c.Domains = make([]logicalview.Domain, 1)
+		if (clientTrust{}).Check(t.Context(), c) == nil {
+			t.Errorf("phase %d: accepted with a mounted domain", phase)
+		}
 	}
 }
 
