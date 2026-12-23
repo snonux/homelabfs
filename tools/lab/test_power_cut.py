@@ -8,6 +8,7 @@ What only measures (fill, j0, bench) is a stub. Run with:
     python3 -B -m unittest discover -s tools/lab -p 'test_power_cut.py' -v
 """
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -326,6 +327,65 @@ class Window(Lab):
         self.assertEqual(json.loads((self.t / 'e/cut-01/left.json').read_text())['outcome'], 'ok')
         self.assertNotIn('nobody opened', self.judge())
         self.assertIn('PASS Rocky is healthy', out)
+
+    def lose(self, action, count):
+        """The first `count` calls of an f3 action get no answer from ssh."""
+        ssh = (self.t / 'bin/ssh').read_text()
+        head = '''#!/bin/sh
+case "$*" in *"-- %s "*)
+	if [ "$(cat "$T/lost-%s" 2>/dev/null | wc -l)" -lt %d ]; then echo x >> "$T/lost-%s"; echo 'Connection timed out' >&2; exit 255; fi ;;
+esac
+''' % (action, action, count, action)
+        write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', head, 1))
+
+    def test_one_lost_call_does_not_end_the_window(self):
+        self.to_window()
+        self.lose('space', 1)
+        self.lose('guest', 1)
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'))
+        self.assertEqual((self.read('lost-space'), self.read('lost-guest')), ('x\n', 'x\n'))
+        self.assertIn('PASS case left', out)
+        self.assertNotIn('no room', out)
+
+    def test_no_answer_is_not_no_room(self):
+        self.to_window()
+        self.lose('space', 99)
+        self.env['HFS_POWERCUT_ASK'] = '2'
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'), 1)
+        self.assertIn('no answer', out)
+        self.assertNotIn('no room', out)
+        self.assertGreater(self.read('lost-space').count('x'), 1)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_refused_start_without_a_cut_is_a_loss(self):
+        """R1 of review round 2: the start is refused, then another job fails."""
+        self.to_window()
+        write(self.t / 'tool', TOOL.replace('case $1 in\n', '''case "$1 $*" in
+"write "*r02.json) "$T/real-tool" "$@" | sed -u 's/^[NP] start.*/N start index.db: checksum mismatch\\nE reuse command 80: input\\/output error/'; exit ;;
+esac
+case $1 in
+''', 1))
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '3', '--apply'), 1)
+        self.assertIn('never came to its cut', out)
+        self.assertRegex(out, 'FAIL the evidence so far.*checksum mismatch')
+        self.assertNotIn('case cut-03', out)
+        # Nothing opens the volume over the evidence of the refusal.
+        self.assertFalse((self.t / 'e/cut-01/left.json').exists())
+        self.assertIn('FAIL all', self.judge())
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_short_window(self):
+        """The first look: flush, the cuts and the last left volume."""
+        self.to_window()
+        out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'))
+        self.assertEqual(re.findall(r'^PASS case (\S+)$', out, re.M), ['flush', 'cut-01', 'left'])
+
+    def test_the_verdict_names_the_build(self):
+        self.to_window()
+        self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'))
+        verdict = (self.t / 'e/verdict.txt').read_text()
+        self.assertIn(hashlib.sha256((self.t / 'freebsd').read_bytes()).hexdigest()[:12], verdict)
+        self.assertIn(RUN, verdict)
 
     def test_a_lost_answer_of_the_cut_is_still_a_cut(self):
         self.to_window()
