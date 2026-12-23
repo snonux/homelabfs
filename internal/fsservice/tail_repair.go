@@ -82,8 +82,9 @@ type TailRecord struct {
 	NextFloor     uint64 `json:"next_floor"`
 	Guard         bool   `json:"guard"`
 	// Anchor is the frame after which the journal is read, 0 for genesis. It is
-	// above Floor when the commit that raised the floor was lost.
-	Anchor uint64 `json:"anchor"`
+	// above Floor when the commit that raised the floor was lost. It is not in the
+	// digest: the cut is the same wherever a trim left the journal's beginning.
+	Anchor uint64 `json:"-"`
 }
 
 // tornTail is what one look at the volume found.

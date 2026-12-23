@@ -201,9 +201,10 @@ func (s *Service) closeTrim() {
 
 // startAnchor (S6, B3) chooses where a start reads the journal from: after
 // the kept record's floor when it names one, or after its next_floor when
-// files above the floor are gone and none above the next_floor is (a lost
-// commit, D4), also when there is no floor yet. Genesis otherwise. Any other
-// start of the journal fails closed: the kept index is stale.
+// the files up to the floor are gone and the first one left starts right
+// after the next_floor (a lost commit, D4), also when there is no floor yet.
+// Genesis otherwise. Any other start of the journal fails closed: the kept
+// index is stale.
 //
 // After a lost first trim the redo has no floor and so no guard (S6b): a torn
 // block refuses the start, as it does on a volume that was never trimmed.
@@ -276,12 +277,12 @@ func chooseAnchor(ctx context.Context, c *Config, data storage.Filesystem, read 
 	switch {
 	case first != 0 && first <= floor+1:
 		a.mark = rec.Floor // none before the first trim: genesis
-	case first != 0 && next != 0 && first <= next+1:
-		// The commit that raised the floor to next was lost, and its trim was not:
-		// it dropped everything up to next, or was interrupted before that. The
-		// very first trim is no exception, although its record has no floor yet
-		// (review of rc5, N1). next is at or below the record's mark, so the store
-		// holds what is missing, and the OPEN after it has to name that SEAL.
+	case next != 0 && (first == next+1 || floor == 0 && first != 0 && first <= next):
+		// The commit that raised the floor to next was lost, and its trim was not.
+		// The very first trim is no exception, although its record has no floor yet
+		// (review of rc5, N1); it drops many segments, so it may also have been
+		// interrupted. next is at or below the record's mark, so the store holds
+		// what is missing, and the OPEN after it has to name that SEAL.
 		a.mark = rec.NextFloor
 	case floor == 0:
 		// Read from genesis, where the missing first frame refuses the start.

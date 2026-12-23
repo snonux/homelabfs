@@ -57,9 +57,18 @@ func flooredVolume(t *testing.T, trim bool, configure func(*Config)) *historyLoa
 // leaves, and returns a volume over the copy that is not started.
 func (f *fixture) killed(trim bool) *fixture {
 	f.t.Helper()
-	base := filepath.Join(f.t.TempDir(), "killed")
-	if out, err := exec.Command("cp", "-a", f.base, base).CombinedOutput(); err != nil {
-		f.t.Fatalf("%v: %s", err, out)
+	var base string
+	for tries := 1; ; tries++ {
+		base = filepath.Join(f.t.TempDir(), "killed")
+		out, err := exec.Command("cp", "-a", f.base, base).CombinedOutput()
+		if err == nil {
+			break
+		}
+		// The volume runs on, and a trim can take a segment that cp has listed. Such
+		// a copy is no moment of the volume: take another one.
+		if tries == 20 || !bytes.Contains(out, []byte("No such file or directory")) {
+			f.t.Fatalf("%v: %s", err, out)
+		}
 	}
 	k := &fixture{t: f.t, backend: "os", c: fixtureConfig("os"), base: base}
 	var roots []*vfs.OS

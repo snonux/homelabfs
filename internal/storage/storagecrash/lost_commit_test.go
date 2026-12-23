@@ -126,8 +126,10 @@ func requireStaleAfterTrim(t *testing.T, v volume, want map[string][]byte, begin
 }
 
 // TestLostCommitInterruptedTrim (N1): the commit is lost and its trim was
-// interrupted, so a segment between the floor and next_floor is still there. A
-// segment that reaches over next_floor is none that a trim leaves.
+// interrupted, so a segment below next_floor is still there. The first trim, which
+// drops many, starts. A later one is refused as before rc5, fail closed (see also
+// TestReviewTrimmedFurther). A segment that reaches over next_floor is none that a
+// trim leaves.
 func TestLostCommitInterruptedTrim(t *testing.T) {
 	for _, first := range []bool{false, true} {
 		t.Run(fmt.Sprintf("first trim %v", first), func(t *testing.T) {
@@ -140,6 +142,10 @@ func TestLostCommitInterruptedTrim(t *testing.T) {
 					t.Fatal(err)
 				}
 				return c
+			}
+			if !first {
+				requireRefused(t, plant(begin-1), "a later trim was interrupted")
+				return
 			}
 			for _, on := range []bool{true, false} {
 				c := plant(begin - 1)

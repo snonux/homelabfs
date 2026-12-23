@@ -168,9 +168,10 @@ volume that was trimmed before (the pace, below). With it on
   the floor was lost (R2), also when that was the very first trim and the
   record has no floor yet (`TestRC5ReviewLostCommitOfFirstTrim`; the redo
   is then unguarded, so a torn block refuses the start). Leftovers of a
-  cut-short trim at or below that anchor are skipped, in both cases
-  (`TestLostCommitInterruptedTrim`). A journal that starts anywhere else is a stale index:
-  the start fails closed, with no rebuild (genesis is gone), and journal
+  cut-short trim at or below that anchor are skipped, except when the commit
+  of a later trim is lost and that trim was cut short as well: this is
+  refused, although nothing is missing (`TestLostCommitInterruptedTrim`).
+  A journal that starts anywhere else is a stale index: the start fails closed, with no rebuild (genesis is gone), and journal
   and workspace stay as they are. The history, selection, operation IDs
   and receipts (D3) are kept only for the retained window; a reference
   below the floor is refused. An operation journaled again with the same
@@ -438,7 +439,8 @@ are cited by number). With no floor, everything above is unchanged.
      from before the first trim, and knows that going back to it discards every write
      acknowledged since.
   5. A lost commit of the first trim, or one before a start with the key off, leaves a
-     volume that starts. **Closed** (N1 and B1 of the rc5 review).
+     volume that starts. **Closed** (N1 and B1 of the rc5 review). Open, refused and
+     nothing lost: a later trim that was cut short, with its commit lost as well.
 
 ## The undo on a full ZFS dataset
 
