@@ -53,6 +53,15 @@ func isGrant(f transport.Frame) bool {
 	return f.Kind == transport.Data && err == nil && ref.Kind == record.NormalGrantKind
 }
 
+func isPublished(f transport.Frame) bool {
+	c, err := record.DecodeControl(f.Body)
+	if err != nil {
+		return false
+	}
+	_, ok := c.Payload.(record.Published)
+	return ok
+}
+
 // queue lets node i create name and waits until A has the request in its queue,
 // behind the open slot.
 func (c *clientWorld) queue(i int, name string) *fsapi.Request {

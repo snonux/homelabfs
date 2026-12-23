@@ -44,10 +44,12 @@ import (
 //     (admission.DefaultConfig cannot hold A's committed view), so role
 //     state without them is refused at attach.
 //   - One origin per install: when the session it is bound to closes it is
-//     revoked (gated, durable state kept) and its journal fenced. Every
-//     install (the identical authority included) releases it, and the next
-//     READY session with M builds a new one over the reopened journal.
-//     Recovery reopening a revoked origin without an install is RC/W work.
+//     gated (durable state kept), and the next READY session with the same M
+//     lifts that gate only if nothing is in doubt (task 1d5,
+//     origin_return.go). Every install (the identical authority included)
+//     releases it and fences its journal, and the next READY session with M
+//     builds a new one over the reopened journal. Resolving what is in doubt
+//     without an install is RC/W work.
 //   - A re-install of the identical authority keeps A's closure (Machine,
 //     committed view, published history). Any other install, a failed one
 //     and Close release it: its journal is fenced and its view closed, which
@@ -158,7 +160,7 @@ type roleState struct {
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to
-// the session with M it was built on.
+// the session with M it was built on or returned to (under roleState.mu).
 type boundOrigin struct {
 	origin  *origin.Origin
 	hash    record.Hash
@@ -218,8 +220,8 @@ func (s *roleState) carrier() Carrier {
 	return s.cfg.Carrier
 }
 
-// sessionClosed revokes the origin bound to a closed session, drops the
-// DURABLE assertions that wait on it and withdraws its queued requests
+// sessionClosed gates the origin bound to a closed session (origin.Away), drops
+// the DURABLE assertions that wait on it and withdraws its queued requests
 // (Replication-protocol, cancellation). The withdrawal comes last: with the
 // client path it waits for the stream lock, and so perhaps for a Send of A's to
 // another node.
@@ -230,8 +232,8 @@ func (s *roleState) sessionClosed(id fsapi.UUID) {
 	if c != nil {
 		c.early.drop(id)
 	}
-	if o != nil && o.session == id {
-		o.origin.Revoke(fmt.Errorf("session with the memory recipient closed"))
+	if o != nil {
+		o.origin.Away(id)
 	}
 	if c != nil {
 		c.withdraw(id)
