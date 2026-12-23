@@ -58,10 +58,11 @@ import (
 var evidenceLimits = segment.OriginLimits{Instance: segment.Limits{Segments: 3}, Instances: 64}
 
 // evidenceJournals are rolling journals. With bounded, a stream has so many
-// instances and keeps retention's reserve.
+// instances, and with reserve it keeps retention's reserve.
 type evidenceJournals struct {
 	normalnode.SegmentJournals
 	bounded int
+	reserve bool
 }
 
 func (j evidenceJournals) Open(ctx context.Context, stream record.OriginStream) (origin.Source, uint64, error) {
@@ -73,7 +74,7 @@ func (j evidenceJournals) Open(ctx context.Context, stream record.OriginStream) 
 	if err != nil {
 		return nil, 0, err
 	}
-	if j.bounded > 0 {
+	if j.reserve {
 		if err := src.ReserveRelease(ctx, []record.UUID{}); err != nil {
 			return nil, 0, err
 		}
@@ -157,6 +158,7 @@ type evidenceCluster struct {
 	*snapshotCluster
 	data    []byte // of the baseline's file
 	bounded int    // instances of daemon 0's own stream, 0: many
+	reserve bool   // daemon 0's own stream keeps retention's reserve
 	// patience is how long submit waits for a reply.
 	patience time.Duration
 
@@ -169,7 +171,12 @@ type evidenceCluster struct {
 
 func newEvidenceCluster(t *testing.T, bounded int) *evidenceCluster {
 	t.Helper()
-	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, data: make([]byte, 5000), bounded: bounded,
+	return newRoomCluster(t, bounded, false)
+}
+
+func newRoomCluster(t *testing.T, bounded int, reserve bool) *evidenceCluster {
+	t.Helper()
+	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)}, data: make([]byte, 5000), bounded: bounded, reserve: reserve,
 		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}, copies: map[record.OriginStream]*segment.OriginSource{}}
 	e.published, e.patience = true, 20*time.Second
 	if _, err := rand.Read(e.data); err != nil {
@@ -189,7 +196,7 @@ func (e *evidenceCluster) awaitAdmission(a int) {
 func (e *evidenceCluster) assemble(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig) {
 	j := evidenceJournals{SegmentJournals: normalnode.SegmentJournals{Backend: journal}}
 	if c.NodeID == e.configs[0].NodeID {
-		j.bounded = e.bounded
+		j.bounded, j.reserve = e.bounded, e.reserve
 	}
 	r.Roles.Journals, r.Roles.Committed, r.Roles.Trust = j, fileBaseline{e.data}, everyPhase{}
 	r.Carrier = &normalnode.CarrierOptions{Planner: e.plan, Observe: e.observe}
