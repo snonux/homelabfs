@@ -20,8 +20,9 @@ import (
 type View struct {
 	Volume csirecord.ID
 	Name   string
-	// ReadOnly and Subtree describe the view in the canary mapping. Until the
-	// daemon enforces them (D8), Stage and Publish of such a view are refused.
+	// ReadOnly and Subtree describe the view in the canary mapping. A read-only one is
+	// staged and published only as MULTI_NODE_READER_ONLY, and no other one is. Until the
+	// daemon serves subtrees (D8), Stage and Publish of one are refused.
 	ReadOnly, Subtree bool
 }
 

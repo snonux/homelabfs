@@ -62,6 +62,7 @@ type Host struct {
 	store  *csirecord.Store
 	auth   csirecord.Authority
 	reason csihostapi.Reason
+	ro     bool // every view is read-only
 	answer csihostapi.Answer
 	faults map[csihostapi.Operation][]Fault
 	late   []func()
@@ -73,6 +74,8 @@ type Host struct {
 
 	// Garble makes the answer of the next successful Stage unreadable.
 	Garble bool
+	// Ended, if set, runs once after the next Unstage or Unpublish was carried out.
+	Ended func()
 }
 
 // Claims makes the claim store that the hosts of a test share.
@@ -191,6 +194,13 @@ func (h *Host) EndBoot(volume csirecord.ID) {
 	if err := h.store.EndBoot(context.Background(), r, h.auth, func(context.Context) error { return nil }); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// SetReadOnly makes every view read-only, or none.
+func (h *Host) SetReadOnly(ro bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ro = ro
 }
 
 // SetReady makes every view ready (""), or not for reason.
@@ -380,7 +390,7 @@ func (h *Host) Status(ctx context.Context, volume csirecord.ID, view string) (r 
 			}
 			return err
 		}
-		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
+		r = csihostapi.StatusResult{Ready: h.reason == "", Reason: h.reason, ReadOnly: h.ro, Answer: csihostapi.AnswerRefusing, Stop: csihostapi.StopUnknown, Authority: h.auth}
 		if s, ok := h.store.Current(volume); ok && s.View == view {
 			r.Stage, r.Answer = &s, csihostapi.AnswerServing
 		}
@@ -438,6 +448,7 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 			return h.daemon.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority)
 		}
 		store, _ := h.state()
+		defer h.ended()
 		return store.Unstage(context.WithoutCancel(ctx), q.StageRef, q.Authority, func(context.Context) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -448,6 +459,13 @@ func (h *Host) Unstage(ctx context.Context, q csihostapi.UnstageRequest) error {
 			return nil
 		})
 	})
+}
+
+func (h *Host) ended() {
+	if f := h.Ended; f != nil {
+		h.Ended = nil
+		f()
+	}
 }
 
 // Publish implements csidriver.Host.
@@ -471,6 +489,7 @@ func (h *Host) Unpublish(ctx context.Context, q csihostapi.UnpublishRequest) err
 			return h.daemon.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 		}
 		store, _ := h.state()
+		defer h.ended()
 		return store.Unpublish(context.WithoutCancel(ctx), q.PublishRequest, q.Publication)
 	})
 }

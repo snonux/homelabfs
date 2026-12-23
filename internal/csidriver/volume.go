@@ -87,12 +87,25 @@ func checkCapability(c *csi.VolumeCapability) (csirecord.Mode, error) {
 	case csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER:
 		return csirecord.SingleNodeMultiWriter, nil
 	case csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY:
-		return "", fail(codes.FailedPrecondition, string(csihostapi.ReasonEnforcement), "%s needs RO views (D8)", m)
+		return csirecord.MultiNodeReaderOnly, nil
 	case csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER:
-		return "", fail(codes.FailedPrecondition, "access-mode-refused", "%s (D1)", m)
+		return "", fail(codes.FailedPrecondition, csihostapi.ReasonModeRefused, "%s (D1)", m)
 	default:
-		return "", fail(codes.InvalidArgument, "access-mode-refused", "%s", m)
+		return "", fail(codes.InvalidArgument, csihostapi.ReasonModeRefused, "%s", m)
 	}
+}
+
+// checkKind refuses an access mode that is not of the view's kind. A reader's PV for a
+// view that can write would trust the guest's mount flag, which is no enforcement; a
+// writer's PV for a read-only view would give a pod a volume that refuses its writes.
+func checkKind(readOnly bool, m csirecord.Mode) error {
+	switch {
+	case m.ReadOnly() && !readOnly:
+		return fail(codes.FailedPrecondition, string(csihostapi.ReasonEnforcement), "%s needs a read-only view", m)
+	case readOnly && !m.ReadOnly():
+		return fail(codes.FailedPrecondition, csihostapi.ReasonModeRefused, "%s for a read-only view", m)
+	}
+	return nil
 }
 
 const (
