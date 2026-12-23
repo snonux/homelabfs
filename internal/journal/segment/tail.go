@@ -249,8 +249,10 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // endsAt tells whether the first end bytes of tail are a whole frame once both
 // length fields say so. The checksum alone decides: checkTailHeader has seen the
-// header. This reads up to end bytes for each magic, which is quick for the
-// frames of at most 64 KiB that the service writes, also if they are full of magics.
+// header. This reads up to end bytes for each magic, so a tail full of magics takes
+// time with the square of its length: 13 ms for 64 KiB, which is the most the service
+// writes in one frame, 3 s for 1 MiB (a whole segment of today's volumes), minutes for
+// the 8 MiB the format allows. Accepted: an operator waits for it, and rarely.
 func endsAt(tail []byte, end int) bool {
 	if end < frameExtra {
 		return false

@@ -426,13 +426,18 @@ check, to see what today's start does with the result.
   `EDQUOT`, and a power cut at once after the failed write leaves a refused
   volume, 2 of 2 (numbers in Durability, linked above). P6 used a file size limit
   and P8 a truncate as stand-ins.
-- **The repair on ZFS: measured by Paul** on FreeBSD 15.1 with ZFS in a local VM
-  (6441bab6, 2026-12-23). `TestZFSTornTail` passed 7 of 7: one plain, 3 with the
-  power off at "done", 3 with a full dataset, where the truncate met the quota,
-  and the power off at "done". Each time all 40 acknowledged files were there.
-  Not measured yet: the power off between the evidence and the truncate
-  (`HFS_ZFS_TAIL_STOP=evidence`) and between the truncate and its sync (`=cut`);
-  a device that lies about a flush.
+- **The repair on ZFS: measured** on FreeBSD 15.1 with ZFS in a local VM, the power
+  cut by killing qemu (2026-12-23). `TestZFSTornTail` passed 14 of 14, each time
+  with all 40 acknowledged files:
+  - 6441bab6: one plain, 3 with the power off at "done", 3 with a full dataset, where
+    the truncate met the quota, and the power off at "done";
+  - ec777f81: one plain, 2 with the power off when the evidence was durable, 3 after
+    the truncate and before its sync, one with a full dataset at "done". In those
+    5 the half frame was there again after the boot, the start refused it, and a
+    second dry run and confirmed run repaired it. So a truncate without its sync is
+    not durable on ZFS, and "done" has to wait for the sync.
+
+  Not measured: a host that loses its power, and a device that lies about a flush.
 - **Other filesystems.** The command is meant for ZFS only. Elsewhere, CI hosts
   included, a power cut can leave zeros at full length, as the simulator does
   in 4 of 6 seeds (P16). That is refused as today and stays refused.

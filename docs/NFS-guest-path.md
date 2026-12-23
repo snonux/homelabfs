@@ -298,8 +298,9 @@ at all: see [below](#the-command-does-not-come-back).
 
 ### The command does not come back
 
-Up to 15 seconds on a full dataset is normal, and it says so. If it stays longer,
-the pool probably does not answer. In a second terminal look at `zpool status -x`:
+Up to 15 seconds on a full dataset is normal, and it says so. A large tail can take
+some seconds more to be searched. If it stays longer than a minute, the pool
+probably does not answer. In a second terminal look at `zpool status -x`:
 `SUSPENDED` means that a device is gone.
 
 - **Do:** bring the device back, then `zpool clear POOL`. The command goes on by
