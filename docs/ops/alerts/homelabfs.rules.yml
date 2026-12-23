@@ -268,6 +268,32 @@ groups:
         annotations:
           summary: "Volume {{ $labels.volume }} dropped metric series ({{ $labels.reason }})"
           description: "The origin cap, series budget or reply bound removed series; dropped families are absent, not zero."
+      # The history limits (ec5). A volume refuses what grows it at the growth
+      # limit; what to do is in docs/spec/Observability-daemon-wiring.md.
+      - alert: HomelabFSHistoryFilling
+        expr: homelabfs_history_use / homelabfs_history_growth_limit > 0.8
+        for: 10m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} has used more than 80% of its {{ $labels.limit }} before writes stop"
+          description: "At 100% the volume refuses writes and creates; removes still work. Deleting files does not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - alert: HomelabFSHistoryFilling
+        expr: homelabfs_history_use / homelabfs_history_growth_limit > 0.95
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} is about to refuse writes: more than 95% of its {{ $labels.limit }} used"
+          description: "At 100% the volume refuses writes and creates; removes still work. Deleting files does not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - alert: HomelabFSOrphansUnreclaimable
+        expr: homelabfs_unreclaimable_orphans > 0
+        for: 1h
+        labels:
+          severity: warn
+        annotations:
+          summary: "{{ $value }} removed files on volume {{ $labels.volume }} keep their space"
+          description: "Each was opened or looked up too often for one journal frame to reclaim it. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
       # The CSI node service. 14 days is also when its own log starts to warn.
       - alert: HomelabFSCSICredentialsExpire
         expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 1209600

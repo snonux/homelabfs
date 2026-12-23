@@ -80,6 +80,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 		return nil, err
 	}
 	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
+	fc.ReportHistory = c.Metrics // the only reader that warns anybody (task ec5)
 	workspace, err := freshID()
 	if err != nil {
 		return nil, err

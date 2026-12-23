@@ -1,0 +1,338 @@
+package fsservice
+
+import (
+	"fmt"
+	"io/fs"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/workstats"
+)
+
+// Task ec5: Status.History shows how far a volume is from the limits at which
+// 2c5 refuses growth. The numbers are running ones; these tests recount them.
+
+// recounted is what the files, the index and the worker's own sets hold,
+// by the name of the limit.
+func recounted(f *fixture) map[string]int64 {
+	f.t.Helper()
+	s := f.service
+	totals, err := s.applied.Store.VerifyIndex(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	r, err := segment.Recover(f.t.Context(), s.config.Source, s.config.Stream, s.recovery())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var bytes int64
+	for _, one := range r.Segments {
+		bytes += one.Size
+	}
+	owed, err := s.owed(uid(9999), nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	files := 0
+	dir, err := s.config.Reservations.OpenDir(f.t.Context(), ".")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	page, _ := dir.ReadDir(f.t.Context(), 1000) // io.EOF with the last page
+	for _, e := range page {
+		if e.Info.Mode&fs.ModeDir == 0 {
+			files++
+		}
+	}
+	return map[string]int64{
+		"operations":   int64(totals.Receipts) + owed.effects,
+		"frames":       int64(r.Next-r.Segments[0].Open.First) + owed.frames,
+		"bytes":        bytes + owed.bytes,
+		"segments":     int64(len(r.Segments)),
+		"reservations": int64(files),
+	}
+}
+
+// historyOf is the reported use by limit.
+func historyOf(f *fixture) map[string]int64 {
+	f.t.Helper()
+	h := f.service.Status().History
+	if h == nil {
+		f.t.Fatal("no history use reported")
+	}
+	use := map[string]int64{}
+	for _, l := range h.Limits {
+		use[l.Name] = l.Use
+	}
+	return use
+}
+
+func limitOf(f *fixture, name string) HistoryLimit {
+	f.t.Helper()
+	for _, l := range f.service.Status().History.Limits {
+		if l.Name == name {
+			return l
+		}
+	}
+	f.t.Fatalf("limit %q is not reported", name)
+	return HistoryLimit{}
+}
+
+func wantRecount(f *fixture, when string) {
+	f.t.Helper()
+	want := recounted(f)
+	if got := historyOf(f); fmt.Sprint(got) != fmt.Sprint(want) {
+		f.t.Fatalf("%s: reported %v, recounted %v", when, got, want)
+	}
+}
+
+// historyWorkload is a mix of commands that journal, that only read, and that
+// are refused. after runs behind each one.
+func historyWorkload(f *fixture, after func(string)) {
+	f.t.Helper()
+	root := f.c.Storage.Root
+	step := func(name string, c fsapi.Command) fsapi.Result {
+		f.t.Helper()
+		r := f.ok(c)
+		after(name)
+		return r
+	}
+	flags := fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}
+	a := step("create", fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "a", Mode: 0o666, Flags: flags})
+	step("write", fsapi.Command{Operation: fsapi.Write, Handle: a.Handle, Data: make([]byte, 700)})
+	d := step("mkdir", fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: "d", Mode: 0o777})
+	step("getattr", fsapi.Command{Operation: fsapi.Getattr, Object: root})
+	assertCode(f.t, f.request(fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: "d", Mode: 0o777}), fsapi.Exists)
+	after("refused mkdir")
+	step("rename", fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "a", Destination: root, NewName: "b"})
+	step("unlink while open", fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "b"})
+	step("release", fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
+	step("last forget", fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
+	step("rmdir", fsapi.Command{Operation: fsapi.Rmdir, Parent: root, Name: "d"})
+	step("forget the directory", fsapi.Command{Operation: fsapi.Forget, Object: d.Attr.Object, Count: 1})
+}
+
+func TestHistoryUseEqualsARecount(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.ReportHistory = true
+	f.c.Segment.MaximumBytes = 4 << 10 // some rotations on the way
+	f.c.Reclamation = localPolicy(t, f)
+	f.start()
+	wantRecount(f, "after the start")
+	for range 3 {
+		historyWorkload(f, func(name string) { wantRecount(f, name) })
+	}
+	f.create(f.c.Storage.Root, "held") // its pin is given up by no one
+	if err := f.service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopen(f); err != nil {
+		t.Fatal(err)
+	}
+	wantRecount(f, "after a restart")
+}
+
+// An orphan the policy keeps for now is owed a reclaim. It counts in the use
+// and not as unreclaimable.
+func TestHistoryUseCountsOwedReclaims(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.ReportHistory = true
+	policy := localPolicy(t, f)
+	held := true
+	policy.SetReferences(func(fsapi.ObjectID) bool { return held })
+	f.c.Reclamation = policy
+	f.start()
+	orphanOf(f, "a")
+	orphanOf(f, "b")
+	if n := len(f.service.orphans); n != 2 {
+		t.Fatalf("fixture: %d reclaims owed, want 2", n)
+	}
+	wantRecount(f, "two reclaims owed")
+	if h := f.service.Status().History; h.UnreclaimableOrphans != 0 || h.UnreclaimableBytes != 0 {
+		t.Fatalf("orphans that wait for a reference count as unreclaimable: %+v", h)
+	}
+	held = false
+	f.ok(fsapi.Command{Operation: fsapi.Reap})
+	if n := len(f.service.orphans); n != 0 {
+		t.Fatalf("%d reclaims owed after the sweep", n)
+	}
+	wantRecount(f, "after the sweep")
+}
+
+// Reservation files that cannot be removed are the use of their limit.
+func TestHistoryUseCountsKeptReservations(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.ReportHistory = true
+	f.c.Logf = func(string, ...any) {}
+	f.c.Reservations = &failingRoot{Filesystem: f.c.Reservations, syncs: 1 << 30}
+	f.start()
+	for i := range 5 {
+		f.create(f.c.Storage.Root, fmt.Sprint(i))
+	}
+	assertCode(t, createAny(f, fsapi.Create, "0"), fsapi.Exists)
+	wantRecount(f, "with kept files")
+	if l := limitOf(f, "reservations"); l.Use < 5 || l.Limit != 4096 || l.GrowthLimit != l.Limit {
+		t.Fatalf("reservations: %+v", l)
+	}
+}
+
+// With Trim on the history also shrinks, on another goroutine than the
+// worker's and with no command after it. The report follows.
+func TestHistoryUseFollowsATrim(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.ReportHistory = true
+	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
+	f.c.Storage.IntervalBytes = 1 << 10
+	f.c.Segment.MaximumBytes = 4 << 10
+	f.c.Reclamation = localPolicy(t, f)
+	f.start()
+	h := f.create(f.c.Storage.Root, "busy").Handle
+	for i := 1; i <= 200; i++ {
+		f.writeCommit(h, i)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		want := recounted(f)
+		got := historyOf(f)
+		if fmt.Sprint(got) == fmt.Sprint(want) && f.service.Trim().Removed > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reported %v, recounted %v, trim %+v", got, want, f.service.Trim())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if l := limitOf(f, "frames"); l.Use >= 400 {
+		t.Fatalf("%d frames used after 200 writes with trims", l.Use)
+	}
+}
+
+// Whichever limit a volume runs into, the report names it first, and shows it
+// four fifths full while creates still pass: the threshold of the warning.
+func TestHistoryUseWarnsBeforeGrowthStops(t *testing.T) {
+	names := map[string]string{"operations": "operations", "frames": "frames", "replay-bytes": "bytes", "segment-bytes": "bytes", "segments": "segments", "reservations": "reservations"}
+	for _, c := range removeCases() {
+		name, ok := names[c.name]
+		if !ok {
+			continue // a budget of the catalog, not of the history
+		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fixture{t: t, backend: "sim", counter: 20000}
+			setupIn(t, f)
+			f.c.ReportHistory = true
+			f.c.Segment.MaximumBytes = 64 << 10
+			f.c.Limits.Reservations = 400
+			c.configure(&f.c)
+			f.c.Reclamation = localPolicy(t, f)
+			f.start()
+			r := &removeRig{fixture: f, c: c}
+			warned := 0
+			for i := 0; ; i++ {
+				if i == 1000 {
+					t.Fatal("the volume never filled")
+				}
+				l := limitOf(f, name)
+				if l.Use > l.GrowthLimit || l.GrowthLimit >= l.Limit && name != "reservations" {
+					t.Fatalf("%+v while growth passes", l)
+				}
+				if 5*l.Use > 4*l.GrowthLimit {
+					warned++
+				}
+				if len(r.held) == heldFiles {
+					r.forget(1)
+				}
+				if code := r.grow(fmt.Sprintf("f%04d", i)); code == fsapi.NoSpace {
+					break
+				} else if code != fsapi.OK {
+					t.Fatal(code)
+				}
+			}
+			h, l := f.service.Status().History, limitOf(f, name)
+			t.Logf("%d files, %d of them after the warning, %+v", len(r.names), warned-1, l)
+			if h.First != name || warned < 2 || 10*l.Use < 9*l.GrowthLimit {
+				t.Fatalf("first limit %q, want %q; %d creates tried after the warning; %+v", h.First, name, warned, h)
+			}
+		})
+	}
+}
+
+// An orphan no reclaim frame can hold is counted with its bytes, also by the
+// start's sweep after a restart. A later command does not change it.
+func TestHistoryUseCountsUnreclaimableOrphans(t *testing.T) {
+	f := setup(t, "sim")
+	wornConfig(t, f, false)
+	f.c.Segment.MaximumBytes = 8 << 10
+	f.start()
+	makeWorn(f, fsapi.Unlink)
+	h, code := openFile(f, "worn")
+	assertCode(t, fsapi.Result{Code: code}, fsapi.OK)
+	f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: make([]byte, 321)})
+	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: h})
+	wearPins(f, "worn", 100)
+	want := func(when string, orphans int, bytes int64) {
+		t.Helper()
+		if h := f.service.Status().History; h.UnreclaimableOrphans != orphans || h.UnreclaimableBytes != bytes {
+			t.Fatalf("%s: %d unreclaimable orphans with %d bytes, want %d with %d", when, h.UnreclaimableOrphans, h.UnreclaimableBytes, orphans, bytes)
+		}
+	}
+	want("before the unlink", 0, 0)
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
+	want("after the unlink", 1, 321)
+	f.ok(fsapi.Command{Operation: fsapi.Reap})
+	orphanOf(f, "other")
+	want("after a sweep and another file", 1, 321)
+	wantRecount(f, "with an unreclaimable orphan")
+	again(f)
+	want("after a restart", 1, 321)
+}
+
+// Default path: without ReportHistory nothing is kept or reported. With it
+// the same commands write the same journal bytes and do the same counted
+// work, and a publication allocates nothing.
+func TestHistoryReportAddsNoWork(t *testing.T) {
+	run := func(report bool) (*fixture, workstats.Snapshot) {
+		f := setup(t, "sim")
+		f.c.ReportHistory = report
+		f.c.Random = &sequence{}
+		f.c.Reclamation = localPolicy(t, f)
+		f.start()
+		before := workstats.Read()
+		historyWorkload(f, func(string) {})
+		return f, workstats.Read().Sub(before)
+	}
+	off, offWork := run(false)
+	on, onWork := run(true)
+	if off.service.history != nil || off.service.Status().History != nil {
+		t.Fatal("a history report without the switch")
+	}
+	if offWork != onWork {
+		t.Fatalf("work without the report %+v, with it %+v", offWork, onWork)
+	}
+	if a, b := off.service.selection.Through, on.service.selection.Through; a != b {
+		t.Fatalf("the journals differ: %+v and %+v", a, b)
+	}
+	s := on.service
+	if n := testing.AllocsPerRun(100, func() {
+		s.history.published = historyMark{} // as after a journaled command
+		s.publishHistory()
+	}); n != 0 {
+		t.Fatalf("a publication allocates %v times", n)
+	}
+}
+
+// sequence is a reader whose bytes only depend on how many were read.
+type sequence struct{ n uint64 }
+
+func (s *sequence) Read(p []byte) (int, error) {
+	for i := range p {
+		s.n = s.n*6364136223846793005 + 1442695040888963407
+		p[i] = byte(s.n >> 56)
+	}
+	return len(p), nil
+}

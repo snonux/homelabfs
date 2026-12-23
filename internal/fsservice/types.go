@@ -146,6 +146,9 @@ type Config struct {
 	// 24 h, the first pass one period after the start) and the other
 	// fields pace it (storage.PassOptions defaults).
 	Pass storage.PassOptions
+	// ReportHistory adds History to the status (history_use.go, task ec5).
+	// Off, nothing is copied and the status has none.
+	ReportHistory bool
 	// Logf receives the service's start line with Storage.Reuse on (the
 	// reuse outcome and the redo's unverified blocks, storage step S6,
 	// review k55s6 round 1 point 2). nil logs through the standard log
@@ -229,6 +232,7 @@ type Service struct {
 	// name and has not reclaimed yet, with the size of their reclaim
 	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
 	orphans     map[fsapi.ObjectID]int64
+	history     *historyReport // nil without Config.ReportHistory
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	handles     map[fsapi.OpenHandle]handle
 	nextHandle  fsapi.OpenHandle

@@ -383,6 +383,67 @@ tests:
               summary: "Volume v1 on node n1 is BLOCKED"
               description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
 
+  # ec5: growing stops at 1000. operations is over 80%, frames over 95% and
+  # bytes exactly at 80%; segments was over both for 4 minutes only. v2 is far
+  # from its limits and has no orphans.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_history_use{limit="operations",volume="v1",node="n1"}'
+        values: '801x70'
+      - series: 'homelabfs_history_growth_limit{limit="operations",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_limit{limit="operations",volume="v1",node="n1"}'
+        values: '1143x70'
+      - series: 'homelabfs_history_use{limit="frames",volume="v1",node="n1"}'
+        values: '951x70'
+      - series: 'homelabfs_history_growth_limit{limit="frames",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_use{limit="bytes",volume="v1",node="n1"}'
+        values: '800x70'
+      - series: 'homelabfs_history_growth_limit{limit="bytes",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_use{limit="segments",volume="v1",node="n1"}'
+        values: '990x4 100x65'
+      - series: 'homelabfs_history_growth_limit{limit="segments",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_use{limit="operations",volume="v2",node="n1"}'
+        values: '10x70'
+      - series: 'homelabfs_history_growth_limit{limit="operations",volume="v2",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_unreclaimable_orphans{volume="v1",node="n1"}'
+        values: '2x70'
+      - series: 'homelabfs_unreclaimable_orphans{volume="v2",node="n1"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts:
+          - exp_labels: {severity: warn, limit: operations, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 has used more than 80% of its operations before writes stop"
+              description: "At 100% the volume refuses writes and creates; removes still work. Deleting files does not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+          - exp_labels: {severity: warn, limit: frames, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 has used more than 80% of its frames before writes stop"
+              description: "At 100% the volume refuses writes and creates; removes still work. Deleting files does not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+          - exp_labels: {severity: page, limit: frames, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 is about to refuse writes: more than 95% of its frames used"
+              description: "At 100% the volume refuses writes and creates; removes still work. Deleting files does not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - eval_time: 59m
+        alertname: HomelabFSOrphansUnreclaimable
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: HomelabFSOrphansUnreclaimable
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "2 removed files on volume v1 keep their space"
+              description: "Each was opened or looked up too often for one journal frame to reclaim it. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
+
   # sb5: the evaluation starts at Unix 0, so a value is what is left then. At 20m
   # a has over 14 days, b under 14, c under 2, and d ended at 5m.
   - interval: 1m

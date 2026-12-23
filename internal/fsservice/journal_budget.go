@@ -68,6 +68,12 @@ const (
 // within reports whether used+add fits the tier's share of limit, less at
 // least margin.
 func (t journalTier) within(used, add, limit, margin int64) bool {
+	return add <= t.upTo(limit, margin)-used
+}
+
+// upTo is how much of limit the tier may use: its share, less at least
+// margin.
+func (t journalTier) upTo(limit, margin int64) int64 {
 	share := int64(0)
 	switch t {
 	case growingTier:
@@ -77,7 +83,15 @@ func (t journalTier) within(used, add, limit, margin int64) bool {
 	case pinTier:
 		share = limit / 32
 	}
-	return add <= limit-max(share, margin)-used
+	return limit - max(share, margin)
+}
+
+// operationsLimit is Storage.Limits.Operations or its default.
+func (s *Service) operationsLimit() int64 {
+	if n := s.config.Storage.Limits.Operations; n != 0 {
+		return int64(n)
+	}
+	return 16384
 }
 
 // segmentsFor is the tier's share of the segment count.
@@ -147,13 +161,9 @@ func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.U
 	if err != nil {
 		return err
 	}
-	operations := s.config.Storage.Limits.Operations
-	if operations == 0 {
-		operations = 16384
-	}
 	if !tier.within(u.Frames, frames, int64(s.config.Apply.MaxFrames), startFrames) || !tier.within(u.Bytes, bytes, s.config.Apply.MaxBytes, startBytes) ||
 		!tier.within(u.Bytes, bytes, u.BytesLimit, startBytes) || u.Segments+int(rotations) > tier.segmentsFor(u.SegmentsLimit) ||
-		!tier.within(int64(totals.Receipts), effects, int64(operations), 0) {
+		!tier.within(int64(totals.Receipts), effects, s.operationsLimit(), 0) {
 		return fsapi.NoSpace // journal history limit: nothing trims it before S6
 	}
 	return nil

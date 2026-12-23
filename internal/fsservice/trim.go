@@ -79,7 +79,11 @@ func (s *Service) Trim() TrimStatus {
 type trimmer struct{ s *Service }
 
 func (t trimmer) Trim(ctx context.Context, floor index.Mark) error {
-	return t.s.trimJournal(ctx, floor)
+	err := t.s.trimJournal(ctx, floor)
+	if t.s.history != nil {
+		t.s.copyHistory(nil)
+	}
+	return err
 }
 
 // trimJournal is T2 for one committed floor.
