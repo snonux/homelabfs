@@ -9,40 +9,50 @@ import (
 )
 
 // The records of the snapshot barrier (task bb5) in a stream that keeps
-// retention's reserve (task ib5). They are new work: a set's REQUESTED holds no
-// room for its end, so the end can be refused, with nothing written. The room
-// for release frames stays, and a closure checkpoint covers and archives the
-// records like other frames, so that a trim can make room again
-// (docs/spec/Checkpoints-W3-cleanup.md, "Not done" 9).
+// retention's reserve (task hc5; docs/spec/Checkpoints-W3-cleanup.md, "Room for
+// a snapshot set"). A set that began writes its CUT, its end and its release
+// into a stream that is full by then. One without room for all of that does not
+// begin. A closure checkpoint covers and archives the records like others.
 func TestSnapshotRecordsInAFullStream(t *testing.T) {
-	c := newBoundedCheckpointWorld(t, boundedInstances)
+	c := newBoundedCheckpointWorld(t, 92) // 276 frames; a set needs 261
 	c.create("one", "two")
 	link, set := c.a.SnapshotLink(c.in), c.in.Authority.Registry
-	b := record.SnapshotBarrier{Closure: c.id, Set: set, Phase: record.SnapshotRequested, Request: record.Hash{1}, GateMS: 1, CutMS: 1, HoldMS: 1}
-	frame, err := link.Place(t.Context(), set, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requested, err := record.NormalReference(frame)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for n := byte(1); !c.ownSource().Reserve().Full; n++ {
-		other := b
-		other.Set = record.UUID{15: n}
-		if _, err := link.Place(t.Context(), other.Set, other); err != nil {
-			t.Fatalf("record %d: %v", n, err)
+	place := func(b record.SnapshotBarrier) (record.NormalRef, error) {
+		frame, err := link.Place(t.Context(), b.Set, b)
+		if err != nil {
+			return record.NormalRef{}, err
 		}
+		return record.NormalReference(frame)
 	}
-	c.wantFull("records", 15)
+	b := record.SnapshotBarrier{Closure: c.id, Set: set, Phase: record.SnapshotRequested, Request: record.Hash{1}, GateMS: 1, CutMS: 1, HoldMS: 1}
+	requested, err := place(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := b
+	other.Set = record.UUID{15: 1}
+	if _, err := place(other); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatalf("a second set: %v", err)
+	}
+	// Ends of sets of other streams take what new work leaves for finishing.
+	other.Phase, other.Previous, other.Reason = record.SnapshotAborted, &requested, 1
+	for err == nil {
+		other.Set[14]++
+		_, err = place(other)
+	}
+	if !errors.Is(err, segment.ErrNoRoom) || !c.ownSource().Reserve().Full {
+		t.Fatalf("filling: %v, %+v", err, c.ownSource().Reserve())
+	}
 
 	end := b
 	end.Phase, end.Previous, end.Reason = record.SnapshotAborted, &requested, 1
-	if frame, err := link.Place(t.Context(), set, end); !errors.Is(err, segment.ErrNoRoom) || frame != nil {
-		t.Fatalf("the end of the set: frame of %d bytes, %v", len(frame), err)
+	aborted, err := place(end)
+	if err != nil {
+		t.Fatalf("the end of the set: %v", err)
 	}
-	c.wantFull("the end was refused", 15)
-
+	if st := c.ownSource().Reserve(); st.Sets != 0 || st.Owed != 0 {
+		t.Fatalf("after the end: %+v", st)
+	}
 	c.pass()
 	m, ok := c.current("records")
 	if !ok {
@@ -54,9 +64,8 @@ func TestSnapshotRecordsInAFullStream(t *testing.T) {
 			archived = max(archived, a.Last)
 		}
 	}
-	// The records begin at 11, and only sealed instances are archived: 13 to 15
-	// are the open one.
-	if requested.Sequence != 11 || archived != 12 || len(m.Unresolved) != 0 {
-		t.Fatalf("archived through %d, unresolved %d", archived, len(m.Unresolved))
+	// Only sealed instances of three frames are archived.
+	if want := (aborted.Sequence - 1) / 3 * 3; archived != want || len(m.Unresolved) != 0 {
+		t.Fatalf("archived through %d, want %d, unresolved %d", archived, want, len(m.Unresolved))
 	}
 }

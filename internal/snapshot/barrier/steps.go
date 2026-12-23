@@ -36,6 +36,9 @@ const (
 	RefuseUnknownSet       = "unknown-set"
 	RefuseNoBarrier        = "no-barrier"
 	RefuseMalformed        = "malformed-document"
+	// RefuseNoRoom: A's own stream has no room for all records of the set
+	// (task hc5). Nothing changed.
+	RefuseNoRoom = "no-room"
 	// RefuseStepRunning is the Service's: a step held the machine for the
 	// whole call, or the service is closed; nothing changed.
 	RefuseStepRunning = "step-running"
@@ -84,7 +87,9 @@ func (m *Machine) Request(ctx context.Context, reqBytes, allowBytes []byte) (adm
 		Allowlist: sha256.Sum256(allowBytes), Authority: m.authHash,
 		GateMS: req.Deadlines.GateMS, CutMS: req.Deadlines.CutMS, HoldMS: req.Deadlines.HoldMS}
 	b.Plan = hashOf(req.PlanSHA256)
-	if _, err := m.append(ctx, b); err != nil {
+	if _, err := m.append(ctx, b); errors.Is(err, ErrNoSetRoom) {
+		return admin.SnapshotBarrierStatus{}, refuse(RefuseNoRoom, "%v; a trim, or the DISCARD or RETIRE of an earlier set, makes room", err)
+	} else if err != nil {
 		return admin.SnapshotBarrierStatus{}, err
 	}
 	if m.crash(PointRequested) {

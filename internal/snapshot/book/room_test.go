@@ -39,8 +39,18 @@ func TestRefusedForRoomLeavesNoDoubt(t *testing.T) {
 			if _, err := a.place(t.Context(), set, requested()); err != nil { // position 1
 				t.Fatal(err)
 			}
+			for range 2 { // no set began, so the service goes on
+				if _, err := try(t, r, requested()); !errors.Is(err, segment.ErrNoRoom) || !errors.Is(err, barrier.ErrNoSetRoom) || errors.Is(err, barrier.ErrRefused) || errors.Is(err, barrier.ErrUncertain) {
+					t.Errorf("request: %v", err)
+				}
+				if err := r.Settle(t.Context()); err != nil {
+					t.Errorf("settle after a refused request: %v", err)
+				}
+			}
+			end := requested()
+			end.Phase, end.Previous, end.Reason = record.SnapshotAborted, &record.NormalRef{Stream: a.stream, Sequence: 1, Creator: a.book.self, Kind: record.NormalSnapshotBarrierKind}, 4
 			for range 2 { // the service stops at the first refusal
-				if _, err := try(t, r, requested()); !errors.Is(err, segment.ErrNoRoom) || !errors.Is(err, barrier.ErrRefused) || errors.Is(err, barrier.ErrUncertain) {
+				if _, err := try(t, r, end); !errors.Is(err, segment.ErrNoRoom) || !errors.Is(err, barrier.ErrRefused) || errors.Is(err, barrier.ErrUncertain) {
 					t.Errorf("append: %v", err)
 				}
 			}

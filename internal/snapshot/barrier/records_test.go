@@ -27,6 +27,7 @@ type pairRecords struct {
 	decideRelease error
 	releases      [2][]byte
 	write, after  error
+	request       error // of the next kind 24
 }
 
 func (p *pairRecords) Settle(context.Context) error {
@@ -37,6 +38,9 @@ func (p *pairRecords) Settle(context.Context) error {
 }
 
 func (p *pairRecords) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
+	if p.request != nil && kind == snapshot.BarrierKind {
+		return record.NormalRef{}, p.request
+	}
 	if p.write != nil && kind == snapshot.ReleaseKind {
 		return record.NormalRef{}, p.write
 	}
@@ -643,5 +647,23 @@ func TestServiceEndsAWaitForB(t *testing.T) {
 	w.s.Close()
 	if took := time.Since(began); took > 20*time.Second { // far above every bound here, far below the deadlines
 		t.Fatalf("took %v", took)
+	}
+}
+
+// A stream without room for a whole set refuses the request by name. Nothing
+// changes: admission stays open, and the same request is taken once there is room.
+func TestRequestWithoutRoom(t *testing.T) {
+	w := newWorld(t, 1)
+	p, allow := pair(w), encodeAllowlist(t, allowlist())
+	req := encodeRequest(t, request(t, id(0x51), allow))
+	p.request = fmt.Errorf("the stream: %w", ErrNoSetRoom)
+	for range 2 {
+		if _, err := w.m.Request(w.ctx, req, allow); refusal(err) != RefuseNoRoom || w.gate.closed || w.m.active != nil || len(w.m.sets) != 0 {
+			t.Fatalf("%v, gate closed %v, %d sets", err, w.gate.closed, len(w.m.sets))
+		}
+	}
+	p.request = nil
+	if st, err := w.m.Request(w.ctx, req, allow); err != nil || st.Phase != "REQUESTED" {
+		t.Fatalf("with room: %+v %v", st, err)
 	}
 }
