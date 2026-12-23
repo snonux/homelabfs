@@ -285,8 +285,15 @@ func TestFirstWriteWaitsForEveryNode(t *testing.T) {
 func TestEarlierDataAfterAPowerCut(t *testing.T) {
 	c, _, ofC := written(t, 6104)
 	fragment, data := frameOn(t, ofC, record.NormalFragmentKind)
-	wantRefusal(t, diskWith(t, map[string]string{fragment: data[:100]}), c.authority,
-		"can also be of this same one", "A power cut during the first write", "never acknowledged", "If nobody ever wrote to this volume", "Otherwise keep this disk")
+	for _, name := range []string{fragment, "replica-v3" + strings.TrimPrefix(fragment, "origin-v3")} {
+		disk := diskWith(t, map[string]string{name: data[:100]})
+		wantRefusal(t, disk, c.authority, "can also be of this same one", "A power cut while a file was written can leave this",
+			"does not show which, nor whether the write was acknowledged", "Only if you know that nobody ever wrote to this volume", "Otherwise keep this disk")
+		// C's write was acknowledged: no word may say that it was not.
+		if err := CheckEarlierData(t.Context(), disk, c.authority); strings.Contains(err.Error(), "never acknowledged") {
+			t.Error(err)
+		}
+	}
 	next := successor(6104, c.authority)
 	for name, disk := range map[string]segment.Backend{
 		"a whole frame": diskWith(t, map[string]string{fragment: data}),

@@ -272,17 +272,23 @@ session or is connected and silent.
 each node. The old one stays as it is. No option skips the check.
 
 **A power cut in the first frame** can leave a damaged file and nothing that shows whose it
-is. The node then refuses also the authority that is installed already: the disk cannot
-prove that it is only that. The log says so. A write cut that way was never acknowledged.
-If nobody ever wrote to the volume, start it again with new, empty directories on every
-node; otherwise keep the disk. No service is lost by the refusal: a restarted node is a new
+is. The node then refuses also the authority that is installed already. The disk proves
+neither the cause (a later fault of the disk looks the same) nor that the write was not
+acknowledged: a torn copy in `replica-v3` can be of an acknowledged one. The log says so.
+Only if you know that nobody ever wrote to the volume, start it again with new, empty
+directories on every node; otherwise keep the disk. No service is lost by the refusal: a restarted node is a new
 launch and gets no session under the old authority anyway.
 
 **A node that is lost before the first write.** The authority names B's launch, so a B that
 restarted cannot join it, nor can a C that is gone for good. A then waits for ever.
 **`authority-install` cannot repair this safely, and does not try:** it replaces no authority
-file, and it cannot know that no daemon runs under the old one any more. By hand, in this
-order (A's log gives the same steps):
+file, and it cannot know that no daemon runs under the old one any more.
+
+**Never replace or empty a node that refuses: it holds data.** Nobody asks the disk of a
+replaced node; if the volume was ever written, it may hold the only copy, and the steps then
+end in an empty volume beside it. A cannot tell a node that refuses from one that is away,
+since neither has a session: read the log of that node first. Only for a volume that was
+never written, by hand, in this order (A's log says the same):
 
 1. Stop the daemons on **all** nodes. A's restart ends the old authority for good.
 2. If a node is gone for good, put its replacement, a new node with a new `control_dir`,
@@ -292,9 +298,9 @@ order (A's log gives the same steps):
    and the nodes that exist now.
 5. Run `authority-install` with it on every node.
 
-Every node looks at its disk again, so after a write the steps end in the refusal: a write
-that was acknowledged is on O's disk and its grant on A's, so the loss of one node does not
-hide it. A disk that is gone cannot be asked for data of *earlier* authorities.
+Every node that is left looks at its disk again. A write acknowledged under *this* authority
+is on O's disk and its grant on A's, so the loss of one node does not hide it and the steps
+end in the refusal. Data of *earlier* authorities can be on the lost disk alone.
 
 **What worked before and ends here**, only with the key:
 
@@ -443,6 +449,7 @@ WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps `used` too (every object ever created, at most 128, `identity.go` `ReserveIdentity`), so an ID ledger for claims alone does not lift the limit for CREATE; and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
    **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
+   **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
 3. *A write that waits for ever*: the holder's own call has no limit while its session
    with A lives but A does not answer; it needs a limit or an operator's way out.

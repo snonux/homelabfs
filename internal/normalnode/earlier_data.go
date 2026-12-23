@@ -270,9 +270,12 @@ func (s *earlierScan) refusal() error {
 }
 
 // cutFirstFrame is for damage beside which nothing shows an authority. The disk
-// cannot prove that it is only that power cut, so the node stays refused.
-const cutFirstFrame = "A power cut during the first write leaves such a file, also under the authority that is installed already; " +
-	"a write cut that way was never acknowledged. If nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
+// proves neither its cause nor that the write was not acknowledged: a copy in
+// replica-v3, or a frame that went bad later, can be of an acknowledged one. So
+// the node stays refused.
+const cutFirstFrame = "A power cut while a file was written can leave this, also under the authority that is installed already; so can a later fault of the disk. " +
+	"The disk does not show which, nor whether the write was acknowledged; also a copy in replica-v3 can be of an acknowledged write. " +
+	"Only if you know that nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
 	"Otherwise keep this disk"
 
 // takeJournal keeps the journal root for the check, which only the client path has.

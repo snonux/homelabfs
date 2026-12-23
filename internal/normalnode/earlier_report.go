@@ -91,13 +91,15 @@ func (r *Replication) unconfirmed() (absent, silent []fsapi.UUID) {
 // newStart is the way on for an authority that can never be complete, because it
 // names a launch or a node that will not come back. authority-install does not do
 // it: it cannot know that no daemon runs under the old authority any more.
-const newStart = "If one of them was restarted or is gone for good before the first write, it cannot join this authority: " +
-	"stop the daemons on all nodes; put a replacement into the cluster file; move the authority file away on every node, but no journal; " +
+const newStart = "Never replace or empty a node that refuses: it holds data. Nobody asks the disk of a replaced node; if the volume was ever written, it may hold the only copy. " +
+	"Only if the volume was never written, and a node was restarted or is gone for good, so that it cannot join this authority: " +
+	"stop the daemons on all nodes; put a replacement for a node that is gone into the cluster file; move the authority file away on every node, but no journal; " +
 	"start the daemons; install a new authority with the next epoch and the new launches of A and B on every node. " +
-	"authority-install replaces no file by itself. Each node looks at its disk again"
+	"authority-install replaces no file by itself. Each node that is left looks at its disk again"
 
 // FirstWriteWait reports on A that it grants nothing yet, because a node has not
-// said that it holds no earlier data, or nil.
+// said that it holds no earlier data, or nil. A cannot tell a node that refuses
+// from one that is down: without an installed authority neither has a session.
 func (r *Replication) FirstWriteWait() error {
 	absent, silent := r.unconfirmed()
 	if len(absent)+len(silent) == 0 {
@@ -105,12 +107,12 @@ func (r *Replication) FirstWriteWait() error {
 	}
 	var why []string
 	if len(silent) > 0 {
-		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (all_origin_client_io is off there, or the software is older)", silent))
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked: %v (all_origin_client_io is off there, or the software is older; a node that is restarted to change that needs a new authority too)", silent))
 	}
 	if len(absent) > 0 {
-		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority; see the log there). %s", absent, newStart))
+		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))
 	}
-	return fmt.Errorf("BLOCKED(missing-report): no write is granted until every node that the authority names said that its disk holds no earlier data; %s", strings.Join(why, "; "))
+	return fmt.Errorf("BLOCKED(missing-report): no write is granted until every node that the authority names said that its disk holds no earlier data; %s. %s", strings.Join(why, "; "), newStart)
 }
 
 // refuseFirst denies a request while a node is unconfirmed, and reports whether

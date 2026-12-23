@@ -275,6 +275,11 @@ func TestNewStartBeforeTheFirstWrite(t *testing.T) {
 		log := s.logs[0].String()
 		return strings.Contains(log, s.configs[1].NodeID) && strings.Contains(log, "move the authority file away on every node, but no journal")
 	})
+	for _, warning := range []string{"Never replace or empty a node that refuses: it holds data", "Nobody asks the disk of a replaced node", "A cannot tell which, only the log of that node does"} {
+		if !strings.Contains(s.logs[0].String(), warning) {
+			t.Errorf("A's log does not say %q", warning)
+		}
+	}
 	s.stop()
 	s.replaceC()
 	s.newStart()
