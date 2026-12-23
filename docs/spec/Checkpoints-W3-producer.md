@@ -431,7 +431,8 @@ its mutex over the file. They return the same bytes and errors.
     is refused and nothing is closed. Without the reserve this item stays.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
-    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).
+    these records. gb5 pins them (`ownEvidencePins`), since qb5 only from the first
+    one on that the book does not hold durably. One in doubt is never among those.
     On this code alone a trim removes them (review of slice 4, by test). So **gb5
     must land before any wiring**.
 14. **One transaction frame stops the trim for good (required before wiring).** A

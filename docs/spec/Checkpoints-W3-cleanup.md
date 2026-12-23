@@ -412,9 +412,9 @@ it go when the present own stream holds one for the same foreign stream that is
 all, so it still sees a loss (`TestEarlierEvidenceMovesToTheOwnStream`). A lower one
 replaces nothing: the copy lost frames since.
 
-What stays in an earlier stream: policy frames, snapshot records, the checkpoint of
-a stream whose origin left S, and the last instance, which is never sealed. So the
-directory itself stays and counts in `streams`.
+What stays in an earlier stream: policy frames, what
+[qb5](Checkpoints-W3-daemon-retention.md#own-stream-evidence) keeps, and the last
+instance, which is never sealed. So the directory stays and counts in `streams`.
 
 ## Room for a snapshot set
 

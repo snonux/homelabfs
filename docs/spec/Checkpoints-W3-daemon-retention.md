@@ -160,15 +160,23 @@ replace them. The loop pins them there itself, as RECOVERY
   LOST, although their creator may have released them on that checkpoint;
 - every retained `ReplicaPolicy` frame, from the first: a chain is verified
   from its first frame, and a checkpoint cannot name a policy yet (RC22);
-- every retained snapshot record (kinds 24 to 26, bb5), from the first: A's record
-  book saves them after the append and keeps a failed save in memory only, so
-  the stream may hold the only durable copy.
+- the retained snapshot records (kinds 24 to 26, bb5), from the first one on that
+  A's record book does not hold durably (qb5). The book saves them after the append
+  and keeps a failed save in memory only, so the stream may hold the only durable
+  copy. The loop asks the book (`RetentionOptions.Records`, `book.Durable`). The
+  book tries a failed save again first, and counts only synced records that are the
+  same byte for byte. Without a book to ask, every record stays.
 
 A quiet foreign stream, or one whose origin left S, would hold the journal from
 its last checkpoint on, until appends stop. So the receiver writes such a
 checkpoint again near the tail
 ([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). In the stream of
-an earlier lifetime it goes once the present one has a checkpoint as high. Policy
+an earlier lifetime it goes once the present one has a checkpoint as high. For an
+origin in S the first `Flush` writes that one. For an origin that left S the receiver
+verifies the copy in full and writes it if everything claimed is there (qb5). If the
+copy is shorter, damaged or gone, the old checkpoint stays and holds its stream: it is
+the only proof of the loss. In the stream of this lifetime, that ends in appends that
+stop. `Status` reports LOST or FAILED with Blocked; a human or a resync must settle it. Policy
 frames still hold it; see "Not done" 10.
 
 ## Files a trim writes

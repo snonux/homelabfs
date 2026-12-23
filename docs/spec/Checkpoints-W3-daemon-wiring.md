@@ -125,8 +125,8 @@ release frame always goes into the current own stream.
   are unlinked under the own stream's lock, those of a copy also inside the
   receiver.
 - **A stream whose origin left S** has its checkpoint written again near the tail
-  like that of a quiet one, but only from the present own stream. One in an
-  earlier stream stays there and holds that stream.
+  like that of a quiet one. One in an earlier stream is written to the present one
+  first, if the copy holds what it claims (qb5).
 
 ## Observation
 
@@ -176,8 +176,9 @@ Code
    [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
 10. **hc5**: done, many journals and the 65th restart. **sc5**: the checkpoint
     budget (limit 1).
-11. **qb5**: [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
-    that never moves.
+11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
+    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`;
+    without it limit 4 stays.
 12. A way out for a torn earlier journal, which stops every trim for good.
 
 Proof
@@ -202,11 +203,10 @@ Proof
    closure checkpoint and no trim. The directory of an earlier journal never goes.
    `homelabfs_journals_left` counts down to it
    ([rule](Checkpoints-W3-cleanup.md#how-many-journals-an-epoch-has-room-for)).
-3. An earlier stream keeps policy frames, snapshot records and the checkpoint of a
-   stream whose origin left S for good, since nothing appends to it any more (qb5).
-4. **Snapshot records stay.** From the first record of kind 24 to 26 on, the own
-   stream keeps everything: the record book may have failed to save what only
-   the stream holds.
+3. An own stream keeps policy frames for good, and the checkpoint of a stream whose
+   origin left S while the copy does not hold what it claims.
+4. **Snapshot records stay** without `CatchUpRetention.Records`, or from the first
+   one on that the record book could not save.
 5. A trim holds the own stream, and for a copy the receiver, until the reopen
    has read every retained byte. Writes wait meanwhile.
 6. A peer that takes nothing can hold up a delivery pass or a PROGRESS for 10 s.

@@ -141,11 +141,11 @@ func TestOwnEvidenceUnreadableCheckpoint(t *testing.T) {
 	f := newGCFixture(t, 1, 1)
 	f.writeOwn(ownCheckpointOf(id(3), id(99), 4))
 	frames, _ := ownFrames(t, f.src)
-	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src, nil); err != nil || len(pins) != 1 {
+	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src, elsewhere{}); err != nil || len(pins) != 1 {
 		t.Fatalf("readable: %+v, %v", pins, err)
 	}
 	frames[1].Ref.SHA256[0] ^= 1
-	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src, nil); err == nil {
+	if pins, err := ownEvidencePins(ctx, id(2), deliveryStream(id(2)), frames, f.src, elsewhere{}); err == nil {
 		t.Fatalf("an unreadable checkpoint is ignored: %+v", pins)
 	}
 }
@@ -164,7 +164,7 @@ func TestOwnEvidencePinsMatchReceiver(t *testing.T) {
 		}
 		own := openOrigin(t, disk, id(4))
 		frames, bySeq := ownFrames(t, own)
-		pins, err := ownEvidencePins(ctx, id(4), deliveryStream(id(4)), frames, own, nil)
+		pins, err := ownEvidencePins(ctx, id(4), deliveryStream(id(4)), frames, own, elsewhere{})
 		if err != nil {
 			t.Fatal(err)
 		}
