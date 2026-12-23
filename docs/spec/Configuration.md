@@ -249,7 +249,7 @@ makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
-for `homelabfs metrics` and `homelabfs health`
+for `homelabfs metrics` and `homelabfs health`, and adds `history` to the status
 ([daemon wiring](Observability-daemon-wiring.md)).
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is

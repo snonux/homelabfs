@@ -295,6 +295,7 @@ func (s *Service) run() {
 		if cmd.controlled != nil {
 			s.tail.busy.Add(1)
 			cmd.controlled(ctx)
+			s.publishHistory()
 			s.tail.busy.Add(-1)
 			s.retryLocks(ctx)
 			continue
@@ -319,6 +320,7 @@ func (s *Service) run() {
 		}
 		s.tail.busy.Add(1)
 		result := s.evaluate(ctx, cmd)
+		s.publishHistory()
 		s.tail.busy.Add(-1)
 		if cmd.value.Operation == fsapi.WaitLock && result.Code == fsapi.WouldBlock {
 			s.pending[cmd.value.Lock.WaitID] = cmd

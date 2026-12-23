@@ -363,11 +363,12 @@ what it makes weaker:
 - **Full history with Trim off.** The history limits never shrink, so a
   remove makes no room in them. Removes work until the last share is used,
   also after a restart, and then get `NO_SPACE` for good. How many that is
-  for the NFS volume: [guest path](../../NFS-guest-path.md). Reads stop
-  earlier, at the pin tier: every serving generation journals a pin and a
-  release for each file it reads. The NFS front end then answers a LOOKUP
-  without a journaled reference, so a client can still look up what it
-  removes. The front end does the same when the `NO_SPACE` comes from a full
+  for the NFS volume: [guest path](../../NFS-guest-path.md). Every
+  serving generation journals a pin and a release for each file it reads,
+  up to the pin tier. From there on an open for reading goes without a pin
+  ([task xc5](04-reads-of-a-full-history.md)), and the NFS front end answers a
+  LOOKUP without a journaled reference, so a client can still look up what it
+  reads or removes. The front end does the same when the `NO_SPACE` comes from a full
   request queue, `Limits.Lookups` or `Limits.Pins`; such a handle answers
   `STALE` once its object has no name.
 - **An object with too many released pins stays an orphan.** A reclaim cites

@@ -109,6 +109,7 @@ func wornConfig(t *testing.T, f *fixture, trim bool) {
 	f.c.Storage.Limits.Operations = 1 << 17
 	f.c.Storage.Reuse, f.c.Storage.Trim = trim, trim
 	f.c.Reclamation = localPolicy(t, f)
+	f.c.ReportHistory = true
 }
 
 // makeWorn makes the object "worn" that a case removes with op, and forgets it.
@@ -301,6 +302,9 @@ func removeWorn(t *testing.T, c wornCase, worn *wornVolume) {
 	if n := orphanCount(f); n != want {
 		t.Fatalf("%d orphans after the removal with %d releases retained, want %d", n, retained, want)
 	}
+	if n := f.service.Status().History.UnreclaimableOrphans; n != want {
+		t.Fatalf("%d unreclaimable orphans reported, want %d", n, want)
+	}
 	if len(f.service.orphans) != 0 {
 		t.Fatal("a reclaim that cannot be journaled is owed")
 	}
@@ -320,6 +324,9 @@ func removeWorn(t *testing.T, c wornCase, worn *wornVolume) {
 	}
 	if n := orphanCount(f); n != want {
 		t.Fatalf("%d orphans after the last start, want %d", n, want)
+	}
+	if n := f.service.Status().History.UnreclaimableOrphans; n != want {
+		t.Fatalf("%d unreclaimable orphans reported after the last start, want %d", n, want)
 	}
 	orphanOf(f, "last")
 }

@@ -3,13 +3,14 @@ package metrics
 // section is a family group of Observability.md, in document order. Families
 // of sectionHealth are never dropped; under the series budget or the reply
 // bound the others are dropped whole, last catalog entry first, so placement
-// goes before retention, retention before frontiers, frontiers before
-// readiness (Observability.md, "Series budget").
+// goes before retention, retention before frontiers, frontiers before the
+// history use, that before readiness (Observability.md, "Series budget").
 type section uint8
 
 const (
 	sectionHealth section = iota + 1
 	sectionReadiness
+	sectionHistory
 	sectionFrontier
 	sectionRetention
 	sectionPlacement
@@ -75,6 +76,13 @@ const (
 	famRejected         = "homelabfs_placement_summaries_rejected_total"
 	famConfirmations    = "homelabfs_placement_confirmations"
 	famPreferred        = "homelabfs_placement_preferred_owner"
+
+	famHistoryUse               = "homelabfs_history_use"
+	famHistoryGrowthLimit       = "homelabfs_history_growth_limit"
+	famHistoryLimit             = "homelabfs_history_limit"
+	famHistoryFirstLimit        = "homelabfs_history_first_limit"
+	famUnreclaimableOrphans     = "homelabfs_unreclaimable_orphans"
+	famUnreclaimableOrphanBytes = "homelabfs_unreclaimable_orphan_bytes"
 )
 
 // catalog is every family HomelabFS exposes, in Observability.md order.
@@ -96,6 +104,12 @@ var catalog = []spec{
 	{famRestartHold, Gauge, sectionReadiness, false, "One-hot restart hold of the volume's closure."},
 	{famPhaseSeconds, Gauge, sectionReadiness, false, "Time since the current restart phase or hold was entered."},
 	{famOperatorNeeded, Gauge, sectionReadiness, false, "1 when the closure is held NEEDS_OPERATOR or QUARANTINED."},
+	{famHistoryUse, Gauge, sectionHistory, false, "Use of a history limit, with the releases and reclaims the volume still owes."},
+	{famHistoryGrowthLimit, Gauge, sectionHistory, false, "Use at which the volume refuses commands that grow it."},
+	{famHistoryLimit, Gauge, sectionHistory, false, "History limit a restart of the volume enforces."},
+	{famHistoryFirstLimit, Gauge, sectionHistory, false, "One-hot history limit closest to where growing stops."},
+	{famUnreclaimableOrphans, Gauge, sectionHistory, false, "Removed files whose space no journal frame can give back before a trim."},
+	{famUnreclaimableOrphanBytes, Gauge, sectionHistory, false, "Logical bytes of the unreclaimable orphans."},
 	{famFrontierSeq, Gauge, sectionFrontier, false, "Received or durable origin sequence of the origin's open stream on this node."},
 	{famFrontierSerial, Gauge, sectionFrontier, false, "Minimum known slot serial of the frontier under the current authority and sequencer."},
 	{famFrontierKnown, Gauge, sectionFrontier, false, "0 when the frontier is unknown or under another authority or sequencer."},

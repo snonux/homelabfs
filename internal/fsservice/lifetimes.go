@@ -173,14 +173,16 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 		// No frame can hold it (review 2c5-1 B1): the orphan stays and keeps
 		// counting, and the command or start that offered it goes on.
 		s.unused(op)
-		delete(s.orphans, request.Object.Attr.Object)
+		s.settle(request.Object.Attr.Object)
+		s.orphanStays(request.Object.Attr.Object, request.Object.Attr.Size, true)
 		return nil
 	}
 	if e = s.protect(ctx, op, reclaim); e != nil {
 		return e
 	}
 	delete(s.releases, request.Object.Attr.Object)
-	delete(s.orphans, request.Object.Attr.Object)
+	s.settle(request.Object.Attr.Object)
+	s.orphanStays(request.Object.Attr.Object, 0, false)
 	return nil
 }
 func validEvidence(r record.FrameRef) bool {
@@ -194,7 +196,14 @@ func validEvidence(r record.FrameRef) bool {
 // service (a policy error, a failure after the first append, a store
 // error), whatever its code, fails New: a block is never overwritten by
 // Serving (review 265-1).
+//
+// The history report (task ec5) starts here: the sweep finds the orphans no
+// reclaim frame can hold.
 func (s *Service) startSweep(ctx context.Context) error {
+	if err := s.startHistory(); err != nil {
+		return err
+	}
+	defer s.publishHistory()
 	err := s.sweep(ctx)
 	if err == nil {
 		return nil
