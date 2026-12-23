@@ -28,7 +28,7 @@ const (
 	// maxOps and maxStreamBytes stop a writer when the cut does not come.
 	// maxOps keeps the journal below the 256 segments of the budget.
 	maxOps         = 5000
-	maxStreamBytes = 256 << 20
+	maxStreamBytes = 128 << 20
 )
 
 // writer is the side of a round that is cut.

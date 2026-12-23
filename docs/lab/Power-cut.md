@@ -64,7 +64,7 @@ Defaults chosen, for the reviewer:
 | Last new case | 90 min after Rocky's stop | bounds Rocky's downtime; a second run can add rounds |
 | Waits of one round | 4 min until the jobs are ready, then 1 min for the held ones, 2 min for the cut | the recorder ends by itself |
 | One step in the guest | 15 min | |
-| Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full |
+| Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
 | Free space on f3 | at least 35 GiB in `facts`; before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
@@ -105,8 +105,8 @@ One round runs these jobs at once, each with its own files:
    acknowledged once it is in that log.** A volume may be at most 8 operations
    ahead of it.
 3. When every job has its least number of acknowledgements, the points are
-   armed. When the held jobs stand there, the streams start to write, and half a
-   second later the recorder asks for the cut.
+   armed. When the held jobs stand there, the streams start to write, and 0.2 s
+   later the recorder asks for the cut.
 4. f3 powers the guest off. The guest starts again.
 5. A snapshot of the volumes is taken before anything opens them. Then each
    volume is started and compared, by an independent model, with the state after
@@ -311,4 +311,4 @@ it: the repair is part of task 9c5.**
    its virtio threads name the sync call (the first trace line is kept), the
    columns of `iostat -Ixd` in the guest, how long one round takes, whether
    a held start reaches `redo write` often enough, and whether the 1 MiB streams
-   (256 MiB each) are still writing when the power goes.
+   (128 MiB each) are still writing when the power goes.

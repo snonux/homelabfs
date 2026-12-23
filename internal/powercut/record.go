@@ -34,7 +34,7 @@ type RecordTimes struct {
 
 // DefaultTimes are the bounds of a lab round.
 func DefaultTimes() RecordTimes {
-	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 500 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
+	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
 // recorder is the state of one recording.
