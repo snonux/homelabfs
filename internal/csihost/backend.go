@@ -87,8 +87,8 @@ type Backend struct {
 	boots map[csirecord.ID]string
 	// lost is the complete stage that got IO because its claim was seen to be
 	// another's. It is never readopted, whatever the claim says later. The daemon's
-	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
-	lost uint64
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step sets it.
+	lost atomic.Uint64
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
@@ -271,7 +271,7 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 	case ok && cur.State != csirecord.Staged:
 		state = nfsfront.ClaimRefused
 	case ok && state == nfsfront.ClaimRefused:
-		b.lost = cur.Generation
+		b.lost.Store(cur.Generation)
 	}
 	return state, denied
 }
@@ -279,7 +279,16 @@ func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
 // gotIO reports that the current stage was refused for good in this lifetime.
 func (b *Backend) gotIO() bool {
 	cur, ok := b.current()
-	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+}
+
+// ClaimIO names the current stage if it got IO because of its claim (task 7c5). It waits
+// for no step.
+func (b *Backend) ClaimIO() (stage uint64, io bool) {
+	if !b.gotIO() {
+		return 0, false
+	}
+	return b.lost.Load(), true
 }
 
 // claimState is what the export answers after a claim check failed with err.

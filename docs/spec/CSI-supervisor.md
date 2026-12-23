@@ -42,10 +42,23 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 claim is refused only as long as that daemon lives
 ([IO stays](CSI-records.md#lost-claim-answers)). The new daemon serves it again if the claim
 names it by then, also while another worker still has its own stage: then both write. The
-checks do not look at this, and the state is `serving` although the daemon answers IO.
-So first ask the export or `Status`. If it answers IO, or refuse-all runs and the daemon's
-log says "the stage got IO", make sure at every other host that none has or had a stage since.
-That holds for new certificates too, for a new supervisor and for a reboot of this host.
+state is `serving` although the daemon answers IO. So before SIGHUP look at the log, and if
+it names this, make sure at every other host that none has or had a stage since. That holds
+for new certificates too, for a new supervisor and for a reboot of this host.
+
+**The supervisor warns** (task `7c5`, `supervise_claim.go`). It asks the daemon with the
+[questions of every 10 s](#a-daemon-that-hangs) and once more on SIGHUP:
+
+| Log line | When |
+|---|---|
+| "the export answers IO because of its claim" | While it does, every minute |
+| "SIGHUP ALTHOUGH THE STAGE GOT IO" | On SIGHUP, if the daemon says so, or a dead one said so last and its stage is still recorded, or the refusing host API sees it |
+| "it is not known whether the stage got IO" | On SIGHUP, if the daemon does not answer, or no host API could check the claim since it ended |
+
+It only warns: the restart goes on as asked. If the warning comes as a surprise, SIGUSR1 makes
+the new daemon answer IO again. **No warning is no proof:** the supervisor forgets this when it
+ends, and misses an IO of the daemon's last 10 s if the claim was restored before the host
+API looked. The durable mark is task `fc5`.
 
 **The checks:** the configuration and the `nfs_csi` file are valid and name the supervised
 export; the parent directories exist; the keys and certificates can be used; the node's
@@ -282,6 +295,8 @@ first.
   no answer, so it does not unmount ([rule 2](CSI.md#unmounting-bounded-retry-never-forced)),
   and pods stay in `Terminating` until an operator acts.
 - **A daemon that hangs is only reported.** Until an operator acts, the guest waits.
+- **An IO because of the claim is only warned of**, not remembered over a new supervisor (task
+  `fc5`), and it has no alarm of its own: the state stays `serving`.
 - The alarm is a file: before any canary uses this, install the rules and turn `--textfile` on.
 - FreeBSD: compiled and vetted, not run. The `rc.d` script ran under Linux with stand-ins for
   `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.

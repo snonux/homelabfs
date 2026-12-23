@@ -160,6 +160,7 @@ func (r *refusal) handOver(ctx context.Context) bool {
 		err = s.markKilled() // or the daemon might say that the last server stopped cleanly
 	}
 	if err == nil {
+		r.warnStart(ctx) // asks the host API
 		err = r.endAPI() // the daemon opens the same records
 	}
 	if err != nil {

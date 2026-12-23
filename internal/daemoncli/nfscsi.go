@@ -443,7 +443,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
 	local.frontend = func() bool { return l.serving() && gate.ClaimState() == nfsfront.ClaimCurrent }
-	if l.admin, err = startAdmin(ctx, c, local, csiObservation(nfsObservation(n, l.server, auth), local.service), provisionHook(backend)); err != nil {
+	if l.admin, err = startAdmin(ctx, c, local, csiObservation(nfsObservation(n, l.server, auth), local.service, backend), provisionHook(backend)); err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", n.listen.String())
@@ -493,10 +493,11 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 }
 
 // csiObservation adds what the supervisor asks to the "nfs" observation.
-func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service) func(context.Context) (admin.NFS, error) {
+func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		n, err := nfs(ctx)
-		n.CSI = &admin.NFSCSI{OperationMS: service.OperationAge().Milliseconds()}
+		stage, _ := backend.ClaimIO()
+		n.CSI = &admin.NFSCSI{OperationMS: service.OperationAge().Milliseconds(), ClaimIOStage: stage}
 		return n, err
 	}
 }

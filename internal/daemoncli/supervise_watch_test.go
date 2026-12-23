@@ -148,8 +148,6 @@ func TestHungWorker(t *testing.T) {
 		n    *admin.NFS
 		hung string
 	}{
-		{nil, "no observation"},
-		{&admin.NFS{}, "no observation"},
 		{&admin.NFS{CSI: &admin.NFSCSI{}}, ""},
 		{&admin.NFS{CSI: &admin.NFSCSI{OperationMS: limit}}, ""},
 		{&admin.NFS{CSI: &admin.NFSCSI{OperationMS: limit + 1}}, "one operation"},

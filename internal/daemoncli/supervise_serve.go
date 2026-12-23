@@ -56,8 +56,8 @@ func (s *supervisor) serve(ctx context.Context) {
 			d.isReady(ctx, line)
 		case <-d.timer.C:
 			d.late()
-		case err := <-d.watch.answers:
-			d.answered(err)
+		case a := <-d.watch.answers:
+			d.answered(a)
 		case <-d.watch.ticks():
 			d.overdue()
 		case <-remind.C:
@@ -119,9 +119,12 @@ func (d *child) late() {
 	}
 }
 
-func (d *child) answered(err error) {
-	d.watch.answered(err)
-	if err == nil && d.hung != "" {
+func (d *child) answered(a answer) {
+	if a.csi != nil {
+		d.s.seeClaim(a.csi.ClaimIOStage)
+	}
+	d.watch.answered(a.err)
+	if a.err == nil && d.hung != "" {
 		d.hung = ""
 		d.s.tell("serving", "", d.pid)
 		d.s.logger.Warn("the daemon answers again", "pid", d.pid)
@@ -149,6 +152,8 @@ func (d *child) remind() {
 		d.s.logger.Error("nothing may answer the export: the daemon is starting or ending", "pid", d.pid, "ending", d.ending, "reason", d.why)
 	case d.hung != "":
 		d.s.logger.Error(hangs, "pid", d.pid, "reason", d.hung)
+	case d.s.claimIO != 0:
+		d.s.logger.Error(gotIO, "stage", d.s.claimIO)
 	}
 }
 
@@ -170,6 +175,7 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 			s.logger.Error("not restarted: the daemon goes on serving, but could not be started again", "pid", d.pid, "hung", d.hung, "error", err)
 			return
 		}
+		s.warnRestart(ctx, d.pid)
 		s.logger.Info("restarting the daemon")
 		d.restart = true
 		d.end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)

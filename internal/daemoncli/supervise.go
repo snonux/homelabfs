@@ -119,6 +119,7 @@ type supervisor struct {
 	reason    string // why not
 	stopping  bool   // a stop was accepted; decide again once the daemon is gone
 	elsewhere bool   // the last daemon that got ready used other records than rec
+	claimIO   uint64 // the stage last seen to get IO because of its claim, or 0
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.

@@ -104,7 +104,7 @@ another state always gets `NFS3ERR_IO`):
   JUKEBOX. So before an old claim is restored, or an old copy of the claim store comes
   back, the operator must know that no other worker has or had a stage since `s`; the
   daemon does not prevent it after a restart. A durable mark needs a new record field and
-  an audited command that lifts it: a task of its own.
+  an audited command that lifts it: task `fc5`. Until then `nfs-supervise` [warns](CSI-supervisor.md#what-it-does).
 - **Cleaning up after IO.** `Status` then names no authority, so the driver sends no
   `Unstage` and the volume stays blocked for this worker. The guest can unmount by hand.
   The host would accept an `Unstage` under the authority in the stage's record, but no

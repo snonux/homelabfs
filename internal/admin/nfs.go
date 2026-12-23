@@ -42,6 +42,8 @@ type NFSCSI struct {
 	// OperationMS is how long the volume's worker has been in its present operation, 0
 	// while it is idle.
 	OperationMS int64 `json:"operation_ms"`
+	// ClaimIOStage is the recorded stage that got NFS3ERR_IO because of its claim, or 0.
+	ClaimIOStage uint64 `json:"claim_io_stage,omitempty"`
 }
 
 // nfsResponse answers an authorized nfs read. A request with control

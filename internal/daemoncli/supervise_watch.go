@@ -31,11 +31,18 @@ const (
 	superviseOperation = time.Minute
 )
 
+// answer is what one question gave: err is nil if it is a good one, and csi is set if the
+// daemon said something about its claim.
+type answer struct {
+	csi *admin.NFSCSI
+	err error
+}
+
 // watch asks the daemon from a goroutine of its own, one question at a time. A question
 // that hangs, on the disk of the admin socket for example, delays nothing: the intervals
 // are counted, not the answers. The zero value watches nothing.
 type watch struct {
-	answers <-chan error
+	answers <-chan answer
 	tick    *time.Ticker
 	cancel  context.CancelFunc
 	missed  int   // intervals since the last good answer
@@ -44,12 +51,12 @@ type watch struct {
 
 func (s *supervisor) watchDaemon(ctx context.Context, pid int) watch {
 	ctx, cancel := context.WithCancel(ctx)
-	answers := make(chan error)
+	answers := make(chan answer)
 	go func() {
 		for ctx.Err() == nil {
-			err := s.ask(ctx, pid)
+			a := s.ask(ctx, pid)
 			select {
-			case answers <- err:
+			case answers <- a:
 			case <-ctx.Done():
 				return
 			}
@@ -96,28 +103,37 @@ func (w *watch) overdue() string {
 	return "the daemon does not answer: " + w.last.Error()
 }
 
-// ask returns nil if the daemon answers at the export, and at its admin socket that its
+// ask gives a good answer if the daemon answers at the export, and at its admin socket that its
 // volume's worker does not hang. pid makes sure that it is this daemon. A volume that
 // answers JUKEBOX or IO does answer.
-func (s *supervisor) ask(ctx context.Context, pid int) error {
+func (s *supervisor) ask(ctx context.Context, pid int) answer {
 	if err := askExport(ctx, s.n.listen); err != nil {
-		return fmt.Errorf("the export: %w", err)
+		return answer{err: fmt.Errorf("the export: %w", err)}
 	}
+	n, err := s.observe(ctx, pid)
+	if err != nil {
+		return answer{err: err}
+	}
+	return answer{n.CSI, hungWorker(n)}
+}
+
+// observe asks the admin socket of exactly this daemon.
+func (s *supervisor) observe(ctx context.Context, pid int) (*admin.NFS, error) {
 	ctx, cancel := context.WithTimeout(ctx, superviseAnswer)
 	defer cancel()
 	r, err := admin.CallProcess(ctx, socketPath(s.c), admin.Request{Version: 1, Operation: "nfs"}, pid)
 	if err != nil {
-		return fmt.Errorf("the admin socket: %w", err)
+		return nil, fmt.Errorf("the admin socket: %w", err)
 	}
-	return hungWorker(r.NFS)
+	if r.NFS == nil || r.NFS.CSI == nil {
+		return nil, errors.New("the admin socket: no observation of a daemon under nfs_csi")
+	}
+	return r.NFS, nil
 }
 
 // hungWorker finds a worker that hangs on the volume's disk. The front end then still
 // answers what needs no worker, so nothing else here shows it.
 func hungWorker(n *admin.NFS) error {
-	if n == nil || n.CSI == nil {
-		return errors.New("the admin socket gave no observation of a daemon under nfs_csi")
-	}
 	if age := time.Duration(n.CSI.OperationMS) * time.Millisecond; age > superviseOperation {
 		return fmt.Errorf("the volume's worker has been in one operation for %s", age.Round(time.Second))
 	}
