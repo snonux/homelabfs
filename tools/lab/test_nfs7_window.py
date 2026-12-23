@@ -30,6 +30,9 @@ import nfs7_fixtures as fx
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / 'nfs7-window.sh'
 RUN = 'nfs7-20261218-r1'
+# A dry run's last line (task bc5), in the driver and in every tool that takes
+# --apply: never the RESULT PASS or PASS line an apply ends with.
+DRY_END = 'RESULT DRY RUN %s: nothing was done'
 GIB = 1 << 30
 
 PRELUDE = '''
@@ -1249,6 +1252,22 @@ class W6Checks(unittest.TestCase):
             self.assertLessEqual(t - planned, self.LIMIT, 'ssh %s s' % ssh)
             eio = clock + ssh + 5                        # the fail's call, the client's next try
             self.assertLessEqual(eio - held, self.EIO_S + 1, 'ssh %s s' % ssh)
+
+
+class ResultReaders(unittest.TestCase):
+    """Task bc5: the driver's readers of a workload's RESULT line (result_of,
+    w8_summary) skip a dry run's own last line, which holds no JSON."""
+
+    def test_a_dry_runs_line_is_not_a_result(self):
+        b = Bash(self)
+        p = b.run('STEP=W8; mkdir -p "$E/W8/p1/a"\n'
+                  'printf \'%s\\n\' \'RESULT {"ok": true}\' \'RESULT DRY RUN workload: nothing was done\' >"$E/W8/x.out"\n'
+                  'cp "$E/W8/x.out" "$E/W8/p1/a/put.out"\n'
+                  'echo "field=$(result_field x ok)"; w8_summary; echo "summary rc=$?"; cat "$E/W8/summary.json"')
+        self.assertIn('field=True', p.stdout, p.stdout + p.stderr)
+        self.assertIn('summary rc=0', p.stdout, p.stderr)
+        self.assertEqual(json.loads(p.stdout.split('summary rc=0\n', 1)[1])['results'],
+                         {'p1/a/put': {'ok': True}, 'x': {'ok': True}})
 
 
 class W7ReadBack(unittest.TestCase):

@@ -506,7 +506,8 @@ workload() {
 	serve status --name "$vol" >"$E/$STEP/$name.nfs-status" 2>&1 || true
 	return "$rc"
 }
-result_of() { sed -n 's/^RESULT //p' "$E/$STEP/$1.out" | tail -n 1; }
+# result_of NAME: the workload's RESULT (JSON); a dry run's own last line is none (bc5).
+result_of() { sed -n '/^RESULT DRY RUN /d; s/^RESULT //p' "$E/$STEP/$1.out" | tail -n 1; }
 result_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$(result_of "$1")" "$2" 2>/dev/null; }
 
 # --- W0: preflight (read-only) ---------------------------------------------------------
@@ -1667,7 +1668,7 @@ import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 out = {"clients": "two caches, one host", "results": {}}
 for f in sorted(root.rglob("*.out")):
-    lines = [l[7:] for l in f.read_text().splitlines() if l.startswith("RESULT ")]
+    lines = [l[7:] for l in f.read_text().splitlines() if l.startswith("RESULT ") and not l.startswith("RESULT DRY RUN ")]
     if lines:
         out["results"][str(f.relative_to(root))[:-4]] = json.loads(lines[-1])
 (root / "summary.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
@@ -1836,6 +1837,9 @@ w9() {
 
 # --- steps -------------------------------------------------------------------------------
 
+# dry_run_end STEP (task bc5): a dry run's last line, never an apply's RESULT PASS.
+dry_run_end() { say "RESULT DRY RUN $1: nothing was done"; }
+
 # run_step STEP FUNCTION: journal, log, state; a STOP rolls back (section 6).
 run_step() {
 	local step=$1 rc
@@ -1849,7 +1853,8 @@ run_step() {
 	journal "result $step rc=$rc"
 	if [ "$rc" = 0 ]; then
 		state_set "$step" passed
-		say "RESULT PASS $step"
+		# bc5: a dry run has its own last line; W0 only reads, its PASS is real.
+		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then say "RESULT PASS $step"; else dry_run_end "$step"; fi
 		return 0
 	fi
 	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
@@ -1924,7 +1929,7 @@ main() {
 		undo_free
 		STEP=rollback
 		mkdir -p "$E/rollback"
-		rollback_all
+		rollback_all && { [ "$APPLY" = 1 ] || dry_run_end rollback; }
 		;;
 	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
 	undo-w3)

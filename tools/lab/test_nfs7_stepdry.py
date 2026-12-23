@@ -182,12 +182,16 @@ class StepDryRuns(unittest.TestCase):
         p = h.main(*args)
         cls.dry[key or name] = (p, [e['cmd'] for e in h.log() if not W.read_only(e)], h.tree() != before)
 
-    def check(self, name, result='RESULT PASS', rc=0):
+    def check(self, name, result=W.DRY_END, rc=0):
+        """The dry run's checks; RESULT: its last line, with the step's name
+        (task bc5: a dry run never ends in RESULT PASS, as an apply does)."""
         p, changes, changed = self.dry[name]
         out = p.stdout + p.stderr
         self.assertEqual(p.returncode, rc, out[-3000:])
+        self.assertNotIn('RESULT PASS', out)
         if result:
-            self.assertIn('%s %s' % (result, name), out)
+            want = result % name if '%s' in result else result
+            self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], want, out[-3000:])
         self.assertEqual(changes, [], name)
         self.assertFalse(changed, '%s: the dry run changed a fake host' % name)
         return out
@@ -274,7 +278,7 @@ class StepDryRuns(unittest.TestCase):
         # 1: Rocky runs with the NIC; NIC and switch stay (review 2, P2)
         for name, rc in (('rollback after W4', 0), ('rollback after W5c', 1), ('rollback after W8', 1)):
             with self.subTest(name):
-                self.check(name, result=None, rc=rc)
+                self.check(name, result=W.DRY_END % 'rollback' if rc == 0 else None, rc=rc)
 
 
 if __name__ == '__main__':

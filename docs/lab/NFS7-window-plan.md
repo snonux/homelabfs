@@ -234,12 +234,12 @@ command line). Driver: `tools/lab/nfs7-window.sh` (executable). Fixed
 values (§9): switch `hfsnfs` (bridge `vm-hfsnfs`), jail `172.31.254.1/24`,
 Rocky `172.31.254.2/24`, port `32049`, NIC MAC `58:9c:fc:0a:55:02`.
 
-Any STOP: the driver stops dependent work, runs `pin-check`, then the
-rollback of the steps done so far in reverse order (only those listed as
-safe to roll back at that point, and none of those §5a pins while the pin
-holds), restores the end state of section 2 as far as the pin allows,
-keeps every failed resource and writes `RESULT STOP <step> <reason>`
-(`RESULT STOP PINNED ...` while the pin holds).
+Any STOP: the driver stops dependent work, runs `pin-check`, then the rollback of the steps done
+so far in reverse order (only those listed as safe to roll back at that point, and none of those
+§5a pins while the pin holds), restores the end state of section 2 as far as the pin allows, keeps
+every failed resource and writes `RESULT STOP <step> <reason>` (`RESULT STOP PINNED ...` while the
+pin holds). A passing apply ends `RESULT PASS <step>`, a passing dry run `RESULT DRY RUN <step>: nothing
+was done` (bc5; W0 only reads), as does each `--apply` tool's but nfs7-rocky.sh (keeps r5's pin-check).
 
 ### W0. Preflight (read-only) and fill
 

@@ -229,7 +229,7 @@ class Chain(unittest.TestCase):
         self.assertIn(('root@rocky.lan', 'bash -s -- pin-check --run %s' % R5), used)
         self.assertIn(('f3', 'doas -n zrepl status --mode dump'), used)
         dry = [s for s in self.steps if s[0] == 'undo-w3 dry run'][0]
-        self.assertIn('RESULT PASS undo-w3', dry[2])
+        self.assertEqual(dry[2].rstrip('\n').splitlines()[-1], W.DRY_END % 'undo-w3')   # task bc5
 
     def test_a_recording_holds_only_outside_the_functions_r5_did_not_run(self):
         """NOT_RUN names nft_file, prep_net_table and prep_net_verify. A change

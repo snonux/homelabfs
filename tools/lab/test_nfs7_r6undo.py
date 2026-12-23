@@ -281,7 +281,7 @@ D4 = ['PASS undo-check',                                            # 1: pin, th
       'dry run: admission projected as after stop-rocky',          # 4: the admission, read now
       '+ vms.sh --approved-action start-rocky',
       '+ wait for ssh; uname -r = %s; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check' % KERNEL,  # 5
-      'RESULT PASS undo-w3']
+      W.DRY_END % 'undo-w3']                                         # task bc5: a dry run says so last
 
 
 class UndoW3OnR6Undo(unittest.TestCase):
@@ -312,6 +312,7 @@ class UndoW3OnR6Undo(unittest.TestCase):
         at = [out.find(s) for s in D4]
         self.assertNotIn(-1, at, [s for s, i in zip(D4, at) if i < 0])
         self.assertEqual(at, sorted(at), 'D4 order')
+        self.assertNotIn('RESULT PASS', out)
         # G2: the projected admission number, from the snapshot read now.
         self.assertIn('available = M0 read now with Rocky running', out)
         self.assertIn('admission: available %d bytes' % (m0(SNAP) + 12 * 2 ** 30), out)

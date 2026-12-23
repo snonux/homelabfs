@@ -672,6 +672,14 @@ main() {
 	pin) pin_marker ;;
 	*) usage ;;
 	esac
+	dry_run_end $?
+}
+
+# dry_run_end RC (task bc5): a dry run that passed ends with its own line,
+# never the PASS line of an apply; status only reads. Returns RC.
+dry_run_end() {
+	[ "$1" != 0 ] || [ "$APPLY" = 1 ] || [ "$ACTION" = status ] || say "RESULT DRY RUN $ACTION: nothing was done"
+	return "$1"
 }
 
 main "$@"

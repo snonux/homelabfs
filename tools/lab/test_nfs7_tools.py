@@ -27,6 +27,7 @@ import unittest
 
 import nfs7_fixtures as fx
 import nfs7_jailmodel as model
+import test_nfs7_window as W
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ['nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
@@ -1620,6 +1621,31 @@ def tree(*dirs):
     return out
 
 
+# Task bc5: actions that only read (no --apply form) keep their own last line.
+READ_ONLY_ACTIONS = ('status', 'mountstats', 'pin-check', 'lan-check', 'boot-check', 'undo-check', 'verify')
+
+
+# Task bc5 deferred nfs7-rocky.sh: any change outside nfs7_recorded.NOT_RUN loses
+# r5's recorded pin-check answer (rocky_sha, CARRIED) and grows the shrink-only
+# list. DryRunSweep.test_rocky_dry_run_end stays an expected failure until then.
+DEFERRED = ('nfs7-rocky.sh',)
+
+
+def dry_end(args, p, tool=None):
+    """What is wrong with the end of a dry run P of ARGS (task bc5): one that
+    passed ends with its own line, never with the PASS line of an apply; one
+    that failed ends with neither."""
+    if '--apply' in args or args[0] in READ_ONLY_ACTIONS or tool in DEFERRED:
+        return []
+    lines = p.stdout.rstrip('\n').splitlines() or ['']
+    want = W.DRY_END % args[0]
+    if p.returncode == 0 and lines[-1] != want:
+        return ['passed, but its last line is %r, not %r' % (lines[-1], want)]
+    if p.returncode != 0 and (lines[-1].startswith('PASS ') or want in lines):
+        return ['failed (rc %d), but ends %r' % (p.returncode, lines[-1])]
+    return []
+
+
 class DryRunSweep(unittest.TestCase):
     def sweep(self, fixture, journal, applies, actions, check=None):
         """fixture: a set-up test case whose .r is the tool's Rig; journal:
@@ -1667,6 +1693,7 @@ class DryRunSweep(unittest.TestCase):
                         bad.append('%s: called %s' % (where, c))
                 if check:
                     bad += ['%s: %s' % (where, m) for m in check()]
+                bad += ['%s: %s' % (where, m) for m in dry_end(args, p, r.tool)]
         self.assertEqual(bad, [])
 
     def fixture(self, cls):
@@ -1705,6 +1732,17 @@ class DryRunSweep(unittest.TestCase):
                    [[a, '--run', RUN] + x for a, x in (
                        ('dry-run', []), ('prep-packages', []), ('prep-net', []), ('rollback', []),
                        ('rollback', ['--packages']), ('status', []), ('pin-check', []))])
+
+    @unittest.expectedFailure
+    def test_rocky_dry_run_end(self):
+        """Task bc5, deferred (see DEFERRED): nfs7-rocky.sh still ends a dry run
+        with its apply's PASS line. Fixing it makes this an unexpected success."""
+        f = self.fixture(Rocky)
+        bad = []
+        for args in (['dry-run'], ['prep-packages'], ['prep-net'], ['rollback'], ['rollback', '--packages']):
+            p = f.r.run(args[0], '--run', RUN, *args[1:])
+            bad += ['%s: %s' % (args, m) for m in dry_end(args, p)]
+        self.assertEqual(bad, [])
 
     def test_serve(self):
         f = self.fixture(Serve)
