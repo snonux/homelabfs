@@ -87,7 +87,7 @@ func (r *nodeRig) run(t *testing.T) (stop func() error) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter, every: r.every, ends: r.ends,
+		done <- serveNode(ctx, r.config, nodeParts{host: r.host, boot: fakehost.ID(20), filter: r.filter, every: r.every, ends: map[string]time.Time{"": r.ends},
 			open: func(c nodemount.Config) (mounts, error) {
 				if r.guest.open || c.Server != r.config.host.Addr() || c.StateDir != filepath.Join(r.config.state, "mounts") || c.Export != (csidriver.Export{Host: r.host}) || c.Observe == nil {
 					return nil, errors.New("a wrong configuration of the mount library, or a second driver")

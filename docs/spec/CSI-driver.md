@@ -147,7 +147,10 @@ repeat it:
   at each stage, unstage, publish, unpublish, stats or health call for any volume
   ([rule and limit](CSI-host-api.md)). A look that fails is made again at the next
   contact. While the host does not answer at all, only the first call waits for a
-  look (at most 5 s); the looks go on once the host has answered something. A
+  look (at most 5 s); the looks go on once the host has answered something. With
+  [several host APIs](CSI.md#multi-volume-pods-k05-gv3-p2) (`Hosts`) that holds for each alone:
+  they are looked at side by side, and a silent one again after a minute, because its volume can
+  be unstaged and then no call would ever ask it. A
   view that the guest cannot clear does not stop the looks at others. One that
   the host refuses (`view-not-allowed`) is dropped if this boot never asked for it.
 - **A `statfs` that still runs** would make a umount busy. The umount waits for it

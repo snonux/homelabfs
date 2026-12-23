@@ -261,7 +261,7 @@ driver's own validation. Names follow the
 ## Checks
 
 `go test ./internal/csicommand` tests the command: the services over the stand-ins of
-`va5` through a real socket, the launcher against a fake systemd. The run above is off
+`va5` through a real socket, the launcher against a fake systemd. The form for several APIs is read from this document. The run above is off
 unless asked for, because it needs root, systemd and dbus-daemon:
 
 ```sh

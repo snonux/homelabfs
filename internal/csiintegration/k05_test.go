@@ -3,6 +3,7 @@
 package csiintegration
 
 import (
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -11,9 +12,9 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
-// The command as it is asks one host API, and that serves one volume. A pod with
-// two volumes needs two, so today it cannot start (docs/spec/CSI.md, "Multi-volume
-// pods"). The other K05 cases use the routed driver of this package.
+// By default the command asks one host API, and that serves one volume: a second one
+// is refused (docs/spec/CSI.md, "Multi-volume pods"). A driver that is started again
+// with the APIs of both keeps the first volume as it is and serves the second.
 func TestK05OneHostAPIPerDriver(t *testing.T) {
 	l := newLab(t, "r0")
 	l.volume("a", "r0")
@@ -21,11 +22,96 @@ func TestK05OneHostAPIPerDriver(t *testing.T) {
 	w := l.workers["r0"]
 	a, b := w.export("a"), w.export("b")
 	w.startDriver() // with the host API of a
-	a.works("stage a", a.stage)
+	a.up("pod-1")
 	l.wantError(b.stage(), codes.NotFound, "view-not-allowed")
 	b.wantClaim("", 0)
 	l.step("the second volume is NOT_FOUND (view-not-allowed) and nothing was claimed")
-	a.down()
+	before := a.generations()
+	w.stopDriver(syscall.SIGTERM)
+	w.startDriverForAll()
+	b.up("pod-1")
+	a.wantSame(before)
+	l.step("the same state directory with both APIs: a is the same, and the pod has both volumes")
+	b.down("pod-1")
+	a.down("pod-1")
+	l.end()
+}
+
+// Each API is checked against its own credentials and the guest's filter, and a
+// volume that no API is named for is not guessed.
+func TestK05EachAPIIsChecked(t *testing.T) {
+	l := newLab(t, "r0")
+	l.volume("a", "r0")
+	l.volume("b", "r0")
+	l.volume("c", "r0")
+	w := l.workers["r0"]
+	a, b, c := w.export("a"), w.export("b"), w.export("c")
+	w.exports = []*export{a, b} // the driver is not told of c
+	w.startDriverForAll()
+	l.wantError(c.stage(), codes.NotFound, "view-not-allowed")
+	c.wantClaim("", 0)
+	l.step("a volume without an API is NOT_FOUND, though its API is there and would serve it")
+
+	w.stopDriver(syscall.SIGTERM)
+	ca := w.path("credentials", b.volume.String(), "host-ca.crt")
+	other, err := os.ReadFile(newPKI(t, l.path("other-pki")).ca)
+	must(t, err)
+	must(t, os.WriteFile(ca, other, 0o600))
+	w.startNode("--host-apis=" + a.volume.String() + "=" + a.address() + "," + b.volume.String() + "=" + b.address())
+	a.up("pod-1")
+	l.wantError(b.stage(), codes.Unavailable, "host-unreachable")
+	b.wantClaim("", 0)
+	l.step("b's API is not trusted by b's own CA file, and a's file does not take its place")
+
+	w.stopDriver(syscall.SIGTERM)
+	w.startDriverForAll() // which writes the good file again
+	must(t, w.ns.run("", "/usr/sbin/nft", "delete", "table", "inet", "homelabfs_csi"))
+	l.wantError(b.stage(), codes.FailedPrecondition, "guest-filter-missing")
+	l.wantError(a.publish("pod-2"), codes.FailedPrecondition, "guest-filter-missing")
+	b.wantClaim("", 0)
+	must(t, w.ns.run(filterRules(t, w.guest.String(), w.host.String()), "/usr/sbin/nft", "-f", "-"))
+	b.up("pod-1")
+	l.step("without the guest's filter rules neither volume gets a new mount; with them b does")
+	b.down("pod-1")
+	a.down("pod-1")
+	w.exports = []*export{a, b, c}
+	l.end()
+}
+
+// The API of one volume does not answer: packets to it are dropped. The other volume
+// goes through its whole life meanwhile, and the first one is ended afterwards.
+func TestK05SilentAPIStopsNoOther(t *testing.T) {
+	l := newLab(t, "r0")
+	l.volume("a", "r0")
+	l.volume("b", "r0")
+	w := l.workers["r0"]
+	a, b := w.export("a"), w.export("b")
+	w.startDriverForAll()
+	a.up("pod-1")
+	mend := l.cut(a.api)
+	stuck := make(chan error, 1)
+	go func() { stuck <- a.unpublish("pod-1") }()
+	time.Sleep(time.Second)
+	start := time.Now()
+	b.up("pod-1")
+	must(t, save(filepath.Join(b.target("pod-1"), "data"), "b\n"))
+	b.down("pod-1")
+	took := time.Since(start)
+	if took > 30*time.Second { // one look of 5 s, and a slow umount
+		t.Fatalf("the life of the other volume took %s", took)
+	}
+	select {
+	case err := <-stuck:
+		t.Fatal("the call to the silent API ended before the other volume's: ", err)
+	default:
+	}
+	if len(l.mountsAt(a.target("pod-1"))) != 1 {
+		t.Fatal("something was unmounted without the host's answer")
+	}
+	l.step("a's API is silent: b was staged, published, written, unpublished and unstaged in %.1f s", took.Seconds())
+	mend()
+	<-stuck // whatever it says, kubelet repeats it
+	a.down("pod-1")
 	l.end()
 }
 
@@ -38,7 +124,7 @@ func TestK05UnevenReadiness(t *testing.T) {
 	w := l.workers["r0"]
 	a, b := w.export("a"), w.export("b")
 	b.killDaemon()
-	w.startRoutedDriver()
+	w.startDriverForAll()
 	a.up("pod-1")
 	ready := a.generations()
 	for range 2 {
@@ -69,8 +155,8 @@ func TestK05ClaimsWaitOnEachOther(t *testing.T) {
 	l.volume("a", "r0", "r1")
 	l.volume("b", "r0", "r1")
 	r0, r1 := l.workers["r0"], l.workers["r1"]
-	r0.startRoutedDriver()
-	r1.startRoutedDriver()
+	r0.startDriverForAll()
+	r1.startDriverForAll()
 	r0.export("a").up("pod-0")
 	r1.export("b").up("pod-1")
 	s0, s1 := r0.export("a").generations(), r1.export("b").generations()
@@ -89,7 +175,7 @@ func TestK05ClaimsWaitOnEachOther(t *testing.T) {
 	l.step("each worker holds one volume and is UNAVAILABLE for the other; nothing moves")
 
 	r1.stopDriver(syscall.SIGTERM) // not even a driver restart changes it
-	r1.startRoutedDriver()
+	r1.startDriverForAll()
 	l.wantError(r1.export("a").stage(), codes.Unavailable, "claim-held")
 	r1.export("b").down("pod-1") // pod-1 is deleted
 	r0.export("b").up("pod-0")

@@ -42,7 +42,8 @@ type nodeParts struct {
 	filter func(context.Context) error
 	open   func(nodemount.Config) (mounts, error)
 	every  time.Duration // between two metrics files
-	ends   time.Time     // of the credentials
+	// ends of the credentials, by volume; "" is the one API's.
+	ends map[string]time.Time
 }
 
 func openMounts(c nodemount.Config) (mounts, error) { return nodemount.Open(c) }
@@ -62,7 +63,7 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 		return err
 	}
 	var waits csidriver.WaitMetrics
-	m, err := p.open(nodemount.Config{StateDir: records, Server: c.host.Addr(), Export: csidriver.Export{Host: p.host}, Log: log, Observe: waits.Observe})
+	m, err := p.open(nodemount.Config{StateDir: records, Server: c.address(), Export: csidriver.Export{Host: p.host}, Log: log, Observe: waits.Observe})
 	if err != nil {
 		return err
 	}
@@ -98,12 +99,18 @@ func serveNode(ctx context.Context, c nodeConfig, p nodeParts, log *slog.Logger)
 	work, cancel := context.WithCancel(context.WithoutCancel(ctx)) // until the last call has ended
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }()
-	running.Go(func() { watchExpiry(work, p.ends, log) })
+	for volume, end := range p.ends {
+		log := log
+		if volume != "" {
+			log = log.With("volume", volume)
+		}
+		running.Go(func() { watchExpiry(work, end, log) })
+	}
 	if metricsDir != nil {
-		families := func() []metrics.Family { return append(waits.Families(), expiryMetric(p.ends)) }
+		families := func() []metrics.Family { return append(waits.Families(), expiryMetric(firstOf(p.ends))) }
 		running.Go(func() { writeMetrics(work, metricsDir, c.worker, families, p.every, log) })
 	}
-	log.Info("CSI node service", "worker", c.worker, "host", c.host.String(), "boot", p.boot.String(), "socket", c.socket)
+	log.Info("CSI node service", "worker", c.worker, "host", c.hosts(), "boot", p.boot.String(), "socket", c.socket)
 	err = serve(ctx, l, log, func(s *grpc.Server) { csi.RegisterNodeServer(s, node) })
 	stuck = errors.Is(err, errStuck)
 	return err

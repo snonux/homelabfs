@@ -36,7 +36,7 @@ const (
 func TestMain(m *testing.M) {
 	switch role := os.Getenv(envRole); role {
 	case "":
-	case "etcd", "driver", "routed-driver":
+	case "etcd", "driver":
 		if err := runRole(role, os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, role+":", err)
 			os.Exit(1)
@@ -59,10 +59,7 @@ func runRole(role string, args []string) error {
 		return runEtcd(ctx, args)
 	}
 	defer nodemount.PrivateNamespaceForTest(os.Getenv(envHard) != "1")()
-	if role == "driver" {
-		return csicommand.Run(ctx, args, os.Stderr)
-	}
-	return runRoutedDriver(ctx, args)
+	return csicommand.Run(ctx, args, os.Stderr)
 }
 
 // missing names what this machine lacks for the cases, or is empty.
