@@ -319,6 +319,15 @@ class Sheet(unittest.TestCase):
         for want in ('is not there', 'OWES FINISH ?', 'NO RECORD', 'git stash', 'the user who ran the window'):
             self.assertIn(want, part)
 
+    def test_a_full_disk_has_its_row(self):  # zc5, batch review 7 N8
+        part = dr.SHEET.read_text().split('### 5.1 ')[1].split('### 5.2 ')[0]
+        row = [l for l in part.splitlines() if l.startswith('| `cannot be written`')]
+        self.assertEqual(len(row), 1, 'one row for the messages of fence-window.sh')
+        for want in ('`cannot write`', '`does not take the line`', '.hfs-fence.lock', 'f3.txt', 'driver.log', 'Rocky stays down', '`owed`'):
+            self.assertIn(want, row[0])
+        for message in ('cannot be written: the lines above', 'f3.txt cannot be written', 'cannot write $E/driver.log', 'does not take the line'):
+            self.assertIn(message, (fw.HERE / 'fence-window.sh').read_text() + (fw.HERE / 'fence-host.sh').read_text())
+
 
 class Language(Owed):  # X5
     def test_sha256sum_speaks_english(self):

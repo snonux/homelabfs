@@ -347,7 +347,7 @@ ends in any other way, find the line in its output:
 | `Rocky is not healthy` | the `FAIL` lines above it say what; it may still be shutting down or booting | look at its console: `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on `localhost:5900`. Then the same command |
 | `replication is not done` | Rocky is up | the same command after the next cycle (10 min); never touch the sink |
 | `key is STILL ENABLED` | the line in `authorized_keys` stayed | the same command again |
-| `does not take the line` | Rocky is up; the evidence disk is full or `state` is no file | clear that, then the same command |
+| `cannot be written`, `cannot write`, `does not take the line` (zc5) | a full disk or a file that is no file. `.hfs-fence.lock`: the step ended as the lines above say, the lock does not name it; `f3.txt`, `driver.log`: Rocky stays down, finish starts nothing without its record; `state`: Rocky is up | free space (`df -h ~ EVIDENCE`), then `owed`, then the same command |
 
 **Close by hand**, only if `finish --apply` ran and each `FAIL` it still prints
 has a known, wanted cause, such as a new kernel. In the checkout, look:
