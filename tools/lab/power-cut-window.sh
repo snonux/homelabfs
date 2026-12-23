@@ -84,9 +84,10 @@ fence_parse() {
 	[[ $FIRST =~ ^[1-9][0-9]?$ && $LAST =~ ^[1-9][0-9]?$ ]] && [ "$FIRST" -le "$LAST" ] || die '--first and --last are round numbers from 1 to 99'
 	ROOT=/pc-$FRUN
 	TOOL=$PRIV/hfs-powercut
-	# The cuts come before what only measures: the time may run out.
+	# The cuts come before what only measures: the time may run out. "full"
+	# is last: it fails on a build without task gc5, and a FAIL ends the window.
 	mapfile -t CASES < <(seq -f 'cut-%02g' "$FIRST" "$LAST")
-	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}" full j0 bench)
+	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}" j0 bench full)
 }
 
 # take_lock: the holder's line is written only once the plan is known to be
