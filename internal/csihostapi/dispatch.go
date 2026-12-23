@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/secevent"
@@ -89,8 +90,8 @@ func run[T interface{ Check() error }](ctx context.Context, s *Server, q Request
 	switch {
 	case o == OpRequestExclusion:
 		return nil, s.refuse(secevent.HostAPIOperationRefused, o, k.volume, CodeRefused, "exclusion-unavailable")
-	case (view.ReadOnly || view.Subtree) && (o == OpStage || o == OpPublish):
-		return nil, s.refuse(secevent.HostAPIOperationRefused, o, k.volume, CodeRefused, "view-enforcement-missing")
+	case view.refuses(r) != "":
+		return nil, s.refuse(secevent.HostAPIOperationRefused, o, k.volume, CodeRefused, view.refuses(r))
 	case ctx.Err() != nil:
 		return nil, s.refuse(secevent.HostAPIRequestExpired, o, k.volume, CodeDeadline, "request-expired")
 	}
@@ -105,6 +106,27 @@ func run[T interface{ Check() error }](ctx context.Context, s *Server, q Request
 	return result, nil
 }
 
+// refuses returns why the view is never staged or published as r asks, or nothing. Every
+// other request passes: what is recorded must be possible to end.
+func (v View) refuses(r any) string {
+	var mode csirecord.Mode
+	switch r := r.(type) {
+	case csirecord.StageRequest:
+		mode = r.Mode
+	case csirecord.PublishRequest:
+		mode = r.Mode
+	default:
+		return ""
+	}
+	switch {
+	case v.Subtree, mode.ReadOnly() && !v.ReadOnly:
+		return string(ReasonEnforcement)
+	case v.ReadOnly && !mode.ReadOnly():
+		return ReasonModeRefused
+	}
+	return ""
+}
+
 func (s *Server) status(ctx context.Context, r ViewRequest) (any, error) {
 	st, err := s.c.Backend.Status(ctx, r.Volume, r.View)
 	if err != nil {
@@ -115,6 +137,11 @@ func (s *Server) status(ctx context.Context, r ViewRequest) (any, error) {
 	}
 	if st.Stage != nil && (st.Stage.Volume != r.Volume || st.Stage.View != r.View) {
 		st.Stage = nil // another view's; the caller did not ask for that one
+	}
+	// The export is what enforces the view, so it must be of the kind that the allowlist
+	// says, and so must the stage.
+	if ro := s.views[viewOf(r)].ReadOnly; st.ReadOnly != ro || st.Stage != nil && st.Stage.ReadOnly != ro {
+		return nil, fmt.Errorf("the export or its stage is not of the view's kind (read-only %t)", ro)
 	}
 	return st, nil
 }

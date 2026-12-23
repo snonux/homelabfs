@@ -36,6 +36,7 @@ type closure struct {
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
 	carrier        Carrier
+	early          earlyDurable
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -119,11 +120,7 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 		return fmt.Errorf("normalnode: A's journal: %w", err)
 	}
 	c.source = &fencedSource{source: src}
-	alloc, err := sequencer.NewStreamAllocator(stream, next, c.source)
-	if err != nil {
-		return err
-	}
-	if c.serial, err = NewSerialStream(alloc); err != nil {
+	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
 	}
 	c.published, err = NewPublishedLog(c.carrier)
@@ -202,7 +199,15 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 			return fmt.Errorf("normalnode: origin journal: %w", err)
 		}
 		source = &fencedSource{source: src}
-		cfg.Source, cfg.Next = source, next
+		if _, shared := src.(*SharedJournal); shared {
+			serial, err := serialOver(cfg.Stream, next, source)
+			if err != nil {
+				return err
+			}
+			cfg.Shared, cfg.RemoteShared = remoteStream{serial, source}, true
+		} else {
+			cfg.Source, cfg.Next = source, next
+		}
 	}
 	o, err := origin.New(cfg)
 	if err != nil {

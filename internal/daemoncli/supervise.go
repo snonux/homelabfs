@@ -112,6 +112,7 @@ type supervisor struct {
 
 	// One look at a time: at the configuration and the volume, and at the records.
 	volume, records slot
+	verdict         slot          // for claimNames and poolWaits only
 	ready           time.Duration // for the next start
 
 	start     bool   // run the daemon next; otherwise refuse
@@ -120,6 +121,9 @@ type supervisor struct {
 	stopping  bool   // a stop was accepted; decide again once the daemon is gone
 	elsewhere bool   // the last daemon that got ready used other records than rec
 	claimIO   uint64 // the stage last seen to get IO because of its claim, or 0
+	judges    bool   // nfs_restart_after_kill, as of the last start
+	tells     bool   // the last daemon that got ready says what speaks against a restart
+	last      *ended // the daemon that ended last, until the verdict on it; only if judges
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
@@ -404,6 +408,7 @@ func (s *supervisor) takeRecords(ctx context.Context) (stopped bool) {
 		if last.IsZero() || time.Since(last) >= superviseReminder {
 			pid := s.otherPID(ctx)
 			if last.IsZero() {
+				s.conclude("another daemon has the CSI records")
 				s.tell("waiting", "another daemon uses "+s.rec.file.Dir, pid)
 			}
 			last = time.Now()
@@ -503,7 +508,33 @@ func mainExport(c Config) [6]string {
 	return [6]string{c.NFSListen, c.NFSClient, c.NodeID, c.VolumeID, c.VolumeDir, c.ControlDir}
 }
 
-func csiExport(f csiFile) [4]string { return [4]string{f.Dir, f.ClusterID, f.Worker, f.View} }
+func csiExport(f csiFile) [3]string { return [3]string{f.Dir, f.ClusterID, f.Worker} }
+
+// checkView refuses a view, or a kind of it, that is not the recorded stage's: a daemon does
+// not start with it, so SIGHUP must not stop one that serves. What the supervisor was
+// started with does not count then. The key may have been wrong at the start, and
+// restoring it must be enough, because a stop is refused as long as the stage is there.
+// Without a stage a new supervisor has to be started for another view.
+func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
+	for _, x := range stages {
+		if x.View != f.View {
+			return fmt.Errorf("view is %q in the nfs_csi file, but stage %d was taken as view %q: restore the key and send SIGHUP, or unstage first", f.View, x.Generation, x.View)
+		}
+		if x.ReadOnly != f.ReadOnly {
+			return fmt.Errorf("read_only is %t in the nfs_csi file, but stage %d was taken with read_only %t: restore the key and send SIGHUP, or unstage first", f.ReadOnly, x.Generation, x.ReadOnly)
+		}
+	}
+	if was := s.rec.file; len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly) {
+		return fmt.Errorf("the nfs_csi file has view %q with read_only %t, but %q with %t is supervised: no stage is recorded, so stop the supervisor and start it again", f.View, f.ReadOnly, was.View, was.ReadOnly)
+	}
+	return nil
+}
+
+// checked is a configuration that passed check.
+type checked struct {
+	Config
+	csi csiFile
+}
 
 // check reads what would refuse a start of the daemon: the configuration, the keys, the
 // node's identity, the volume's record and the stages. It changes nothing and takes no
@@ -512,39 +543,44 @@ func csiExport(f csiFile) [4]string { return [4]string{f.Dir, f.ClusterID, f.Wor
 // worker; whether the disk takes writes; whether the ports, the admin socket and the
 // volume's lock will be free; and whatever changes after the look. The daemon finds
 // those itself, and then the export refuses.
-func (s *supervisor) check(ctx context.Context) (Config, error) {
+func (s *supervisor) check(ctx context.Context) (x checked, err error) {
 	c, err := loadConfig(ctx, s.config)
 	if err != nil {
-		return c, err
+		return x, err
 	}
 	h := &csiHost{}
 	if h.file, h.cluster, err = loadCSI(c); err != nil {
-		return c, err
+		return x, err
 	}
+	x = checked{c, h.file}
 	if mainExport(c) != mainExport(s.c) || csiExport(h.file) != csiExport(s.rec.file) {
-		return c, errOtherExport
+		return x, errOtherExport
 	}
 	if _, err := h.file.observer(c); err != nil {
-		return c, err
+		return x, err
 	}
 	if err := s.rec.unmoved(h.file.Dir); err != nil {
-		return c, err
+		return x, err
 	}
 	if err := h.file.checkFiles(); err != nil {
-		return c, err
+		return x, err
 	}
 	if _, err := inspectVolume(c); err != nil {
-		return c, fmt.Errorf("the volume at %s cannot be opened: %w", c.VolumeDir, err)
+		return x, fmt.Errorf("the volume at %s cannot be opened: %w", c.VolumeDir, err)
 	}
 	for _, dir := range []string{h.file.Dir, filepath.Join(h.file.Dir, "records")} {
 		if err := privateDir(dir); err != nil {
-			return c, fmt.Errorf("nfs_csi: %w", err)
+			return x, fmt.Errorf("nfs_csi: %w", err)
 		}
 	}
-	if _, err := readStages(ctx, h.file.Dir); err != nil {
-		return c, fmt.Errorf("the CSI records: %w", err)
+	stages, err := readStages(ctx, h.file.Dir)
+	if err != nil {
+		return x, fmt.Errorf("the CSI records: %w", err)
 	}
-	return c, s.checkKeys(ctx, c, h)
+	if err := s.checkView(h.file, stages); err != nil {
+		return x, err
+	}
+	return x, s.checkKeys(ctx, c, h)
 }
 
 // checkKeys is the part of check that uses the keys and certificates of both sides, the
@@ -581,19 +617,21 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			return err
 		}
 	}
-	c, err := within(&s.volume, "the check of the configuration and the volume", func() (Config, error) {
+	c, err := within(&s.volume, "the check of the configuration and the volume", func() (checked, error) {
 		c, err := s.check(ctx)
 		if err != nil {
 			return c, err
 		}
-		if volumeHeld(c) {
+		if volumeHeld(c.Config) {
 			return c, errVolumeHeld
 		}
-		return c, removeStaleSocket(c)
+		return c, removeStaleSocket(c.Config)
 	}, nil)
 	if err != nil {
 		return err
 	}
+	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
+	s.judges = c.NFSRestartAfterKill
 	s.ready = superviseReadyTimeout
 	if c.NFSReadyTimeoutMS != 0 {
 		s.ready = time.Duration(c.NFSReadyTimeoutMS) * time.Millisecond
@@ -670,24 +708,36 @@ func removeStaleSocket(c Config) (err error) {
 	return syncDir(c.ControlDir)
 }
 
-// firstLine hands the first line written to it to ready. It never blocks its writer.
+// firstLine hands the first line written to it to ready, and keeps the start of what comes
+// after it. It never blocks its writer.
 type firstLine struct {
 	ready chan []byte
 	raw   []byte
 	done  bool
+	after []byte        // at most afterBytes; not to be read before ended
+	ended chan struct{} // closed by the writer's owner once nothing more comes
 }
 
-func newFirstLine() *firstLine { return &firstLine{ready: make(chan []byte, 1)} }
+const afterBytes = 4 << 10
+
+func newFirstLine() *firstLine {
+	return &firstLine{ready: make(chan []byte, 1), ended: make(chan struct{})}
+}
 
 func (f *firstLine) Write(p []byte) (int, error) {
+	n := len(p)
 	if !f.done {
 		f.raw = append(f.raw, p...)
-		if i := bytes.IndexByte(f.raw, '\n'); i >= 0 || len(f.raw) > 64<<10 {
-			f.done = true
-			f.ready <- f.raw[:max(i, 0)]
+		i := bytes.IndexByte(f.raw, '\n')
+		if i < 0 && len(f.raw) <= 64<<10 {
+			return n, nil
 		}
+		f.done = true
+		f.ready <- f.raw[:max(i, 0)]
+		p = f.raw[i+1:]
 	}
-	return len(p), nil
+	f.after = append(f.after, p[:min(len(p), afterBytes-len(f.after))]...)
+	return n, nil
 }
 
 // checkReady accepts only a daemon under nfs_csi on exactly this export, with the
@@ -708,5 +758,9 @@ func (s *supervisor) checkReady(line []byte) error {
 	if s.elsewhere = r.CSIDir != s.rec.id; s.elsewhere {
 		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
 	}
+	if r.ReadOnly != s.rec.file.ReadOnly {
+		return fmt.Errorf("the daemon serves the view with read_only %t, but %t is supervised: the nfs_csi file changed meanwhile", r.ReadOnly, s.rec.file.ReadOnly)
+	}
+	s.tells = r.TellsNoRestart
 	return nil
 }

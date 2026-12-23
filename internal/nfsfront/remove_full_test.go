@@ -1,6 +1,7 @@
 package nfsfront
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -70,9 +71,9 @@ func fullVolumeRig(t *testing.T) (*rig, int) {
 
 // TestRemoveOnVolumeFullOfEmptyFiles (task 2c5): an NFS volume is filled
 // with empty files until NO_SPACE. While it serves, a few files go; after a
-// clean stop and start every file is listed, the reads take what they may,
-// and still at least guaranteedRemoves files can be looked up and removed.
-// Whatever is left survives another start.
+// clean stop and start every file is listed and can be read, also after a
+// second start (task xc5), and still at least guaranteedRemoves files can be
+// looked up and removed. Whatever is left survives another start.
 func TestRemoveOnVolumeFullOfEmptyFiles(t *testing.T) {
 	r, operations := fullVolumeRig(t)
 	c := r.dial()
@@ -96,17 +97,20 @@ func TestRemoveOnVolumeFullOfEmptyFiles(t *testing.T) {
 			t.Fatalf("REMOVE %s on the full volume: %d", name, st)
 		}
 	}
-	r.restart()
-	c = r.dial()
-	root = c.mnt("/")
-	listed := c.list(true, root, 32<<10)
-	t.Logf("%d files listed after the restart", len(listed))
-	reads := 0
-	for ; reads < len(listed); reads++ {
-		if st, _, _ := c.read(listed[reads].fh, 0, 1); st == nfs3ErrNoSpc {
-			break
-		} else if st != nfs3OK {
-			t.Fatalf("READ %d: %d", reads, st)
+	var listed []dirent
+	for start := range 2 {
+		r.restart()
+		c = r.dial()
+		root = c.mnt("/")
+		listed = c.list(true, root, 32<<10)
+		t.Logf("%d files listed after start %d", len(listed), start+1)
+		for i, f := range listed {
+			if st, fh := c.lookup(root, f.name); st != nfs3OK || !bytes.Equal(fh, f.fh) {
+				t.Fatalf("LOOKUP %d after start %d: %d", i, start+1, st)
+			}
+			if st, _, _ := c.read(f.fh, 0, 1); st != nfs3OK {
+				t.Fatalf("READ %d of %d after start %d: %d", i, len(listed), start+1, st)
+			}
 		}
 	}
 	removed := 0
@@ -120,7 +124,7 @@ func TestRemoveOnVolumeFullOfEmptyFiles(t *testing.T) {
 		}
 		removed++
 	}
-	t.Logf("%d files read, then %d removed; the next REMOVE answered %d", reads, removed, st)
+	t.Logf("%d files read twice, then %d removed; the next REMOVE answered %d", len(listed), removed, st)
 	if st != nfs3ErrNoSpc && removed != len(listed) {
 		t.Fatalf("REMOVE answered %d", st)
 	}

@@ -153,11 +153,20 @@ type Config struct {
 	// 24 h, the first pass one period after the start) and the other
 	// fields pace it (storage.PassOptions defaults).
 	Pass storage.PassOptions
+	// ReportHistory adds History to the status (history_use.go, task ec5).
+	// Off, nothing is copied and the status has none.
+	ReportHistory bool
 	// Logf receives the service's start line with Storage.Reuse on (the
 	// reuse outcome and the redo's unverified blocks, storage step S6,
 	// review k55s6 round 1 point 2). nil logs through the standard log
 	// package.
 	Logf func(format string, args ...any)
+	// Blocking, if set, is told why just before the service becomes Blocked, so before
+	// any caller can see it (task mc5). Blocked is only in memory: a new process on the same
+	// volume knows nothing of it. It is also told of the normal end, "service-closed". It can
+	// be called more than once and from several goroutines, must return soon, and must not
+	// call the service.
+	Blocking func(reason string)
 }
 
 type command struct {
@@ -170,11 +179,13 @@ type command struct {
 // lifetime counts an object's lookup and open-handle references in this
 // serving generation. pin is the journaled HandlePin that keeps the object
 // from being reaped while referenced; it is the zero UUID for the volume
-// root, which journals no pin (pinlessLifetime).
+// root, which journals no pin (pinlessLifetime), and while unpinned: then
+// only readers hold it, for whose pin there was no room (task xc5).
 type lifetime struct {
-	pin     fsapi.UUID
-	lookups uint64
-	handles uint64
+	pin      fsapi.UUID
+	lookups  uint64
+	handles  uint64
+	unpinned bool
 }
 type handle struct {
 	object fsapi.ObjectID
@@ -236,7 +247,9 @@ type Service struct {
 	// name and has not reclaimed yet, with the size of their reclaim
 	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
 	orphans     map[fsapi.ObjectID]int64
+	history     *historyReport // nil without Config.ReportHistory
 	lifetimes   map[fsapi.ObjectID]*lifetime
+	unpinned    int // lifetimes without the pin they should have (task xc5)
 	handles     map[fsapi.OpenHandle]handle
 	nextHandle  fsapi.OpenHandle
 	lookupCount uint64

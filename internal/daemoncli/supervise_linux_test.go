@@ -37,6 +37,7 @@ const (
 	shortEnv    = "HFS_SUPERVISE_SHORT"
 	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
 	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
+	poolEnv     = "HFS_SUPERVISE_POOL"     // the failmode of the pool that the volume is said to be on
 	holdEnv     = "HFS_SUPERVISE_HOLD"     // a file: while it exists, claim stores opened before do not close
 )
 
@@ -70,6 +71,9 @@ func TestSuperviseHelper(t *testing.T) {
 	}
 	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
 		superviseProbe, superviseAnswer = d, time.Second
+	}
+	if mode := os.Getenv(poolEnv); mode != "" {
+		supervisePool = func(context.Context, string) (string, string, error) { return "lab", mode, nil }
 	}
 	if name := os.Getenv(holdEnv); name != "" && role == "supervise" {
 		holdClaims(name)
@@ -169,8 +173,19 @@ func fakeDaemon(config, how string) int {
 	if err != nil {
 		return 2
 	}
-	raw, _ := json.Marshal(csiReady{nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, "127.0.0.2:1", id})
+	raw, _ := json.Marshal(csiReady{nfsReady: nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, CSIListen: "127.0.0.2:1", CSIDir: id, TellsNoRestart: c.NFSRestartAfterKill})
 	fmt.Println(string(raw))
+	if how == "told" { // says why not, and is killed at once
+		fmt.Println(`{"no_restart":"synthetic"}`)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
+	if how == "heir" { // leaves a process that has its standard output
+		heir := exec.Command("sleep", "5")
+		heir.Stdout = os.Stdout
+		if heir.Start() != nil {
+			return 2
+		}
+	}
 	_ = os.WriteFile(filepath.Join(f.Dir, "printed"), nil, 0o600)
 	if how == "stuck" { // stops serving, but does not end
 		signal.Ignore(syscall.SIGQUIT)
@@ -945,6 +960,7 @@ func TestSuperviseBadConfigKeepsDaemon(t *testing.T) {
 		{"the key of another certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APIKey = f.EtcdKey })},
 		{"the worker's certificate", r.c.NFSCSI, csiWith(func(f *csiFile) { f.APICert, f.APIKey = f.EtcdCert, f.EtcdKey })},
 		{"no claim store CA", r.c.NFSCSI, csiWith(func(f *csiFile) { f.EtcdCA = f.EtcdKey })},
+		{"the other kind of view", r.c.NFSCSI, csiWith(func(f *csiFile) { f.ReadOnly = true })},
 		{"guest_vm, refused until cc5", r.c.NFSCSI, csiWith(func(f *csiFile) { f.GuestVM = "rocky" })},
 	} {
 		put(t, x.file, x.raw)

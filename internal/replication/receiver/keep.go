@@ -23,9 +23,10 @@ func trimmed(s segment.ReserveState) bool { return s.Withheld > 0 }
 // behind reports whether c's latest checkpoint must be written again to let
 // r's own stream be trimmed: it lies behindInstances back, or in the oldest
 // instance of a full stream. More frames than there are foreign streams must
-// follow it, so that writing them all again never makes the first one due.
+// follow it, so that writing them all again never makes the first one due. One
+// in an earlier lifetime's stream holds up nothing here.
 func (r *Receiver) behind(c *copyState, room segment.ReserveState) bool {
-	if !trimmed(room) || c.ck == nil {
+	if !trimmed(room) || c.ck == nil || c.ck.seq == 0 {
 		return false
 	}
 	instances := r.cfg.Own.Instances()

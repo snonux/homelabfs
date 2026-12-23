@@ -163,11 +163,12 @@ func (s *Service) reapObject(ctx context.Context, request RetirementRequest, act
 		}
 		releases = append(releases, s.selection.Through)
 	}
-	return s.journalReclaim(ctx, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases})
+	return s.journalReclaim(ctx, record.Reclaim{Object: request.Object.Attr.Object, ExpectedObjectRevision: request.Object.Attr.Revision, ExpectedLedgerRevision: request.Object.LedgerRevision, Retention: proof.Retention, PinsReleased: releases}, request.Object.Attr.Size)
 }
 
-// journalReclaim protects the reclaim of an authorized object.
-func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) error {
+// journalReclaim protects the reclaim of an authorized object of that logical
+// size.
+func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim, size int64) error {
 	op, err := s.newUUID()
 	if err != nil {
 		return err
@@ -181,6 +182,7 @@ func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) er
 	} else {
 		var done bool
 		if done, err = s.shortReclaim(ctx, op, reclaim); err == nil && !done {
+			s.orphanStays(reclaim.Object, size, true)
 			return nil
 		}
 	}
@@ -188,7 +190,8 @@ func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) er
 		return err
 	}
 	delete(s.releases, reclaim.Object)
-	delete(s.orphans, reclaim.Object)
+	s.settle(reclaim.Object)
+	s.orphanStays(reclaim.Object, 0, false)
 	return nil
 }
 
@@ -202,9 +205,10 @@ func (s *Service) journalReclaim(ctx context.Context, reclaim record.Reclaim) er
 // Without that room done is false: the object stays an orphan, and the
 // command or start that offered it goes on.
 func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim record.Reclaim) (done bool, err error) {
-	// It is not owed. laterFrames never charged a reclaim that does not fit,
-	// so this is extra caution, which no test holds.
-	delete(s.orphans, reclaim.Object)
+	// It is owed no more. laterFrames never charged a reclaim that does not
+	// fit; one that fitted then can have got a late pin since (oweCitation).
+	// No test holds this line.
+	s.settle(reclaim.Object)
 	for _, try := range []struct {
 		tier journalTier
 		most int
@@ -219,6 +223,9 @@ func (s *Service) shortReclaim(ctx context.Context, op fsapi.UUID, reclaim recor
 		if err = s.protectTier(ctx, try.tier, op, nil, short); err == nil {
 			return true, nil
 		}
+		// A failed append can be NoSpace too, but it blocks. The look at the
+		// state is extra caution, which no test holds: the failed writer would
+		// refuse the second form as well.
 		if !errors.Is(err, fsapi.NoSpace) || s.State() == Blocked {
 			return false, err
 		}
@@ -261,7 +268,14 @@ func validEvidence(r record.FrameRef) bool {
 // service (a policy error, a failure after the first append, a store
 // error), whatever its code, fails New: a block is never overwritten by
 // Serving (review 265-1).
+//
+// The history report (task ec5) starts here: the sweep finds the orphans for
+// whose shortened reclaim there is no room.
 func (s *Service) startSweep(ctx context.Context) error {
+	if err := s.startHistory(); err != nil {
+		return err
+	}
+	defer s.publishHistory()
 	err := s.sweep(ctx)
 	if err == nil {
 		return nil

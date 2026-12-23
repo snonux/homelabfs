@@ -27,7 +27,8 @@ import (
 //   - freeing client commands that remove nothing (setattr, truncate to the
 //     same size) stop at 15/16 and at Segments - 2;
 //   - pins (the first lookup or open of an object) stop at 31/32 and at
-//     Segments - 1, so a full volume can still be read;
+//     Segments - 1; a read-only open then goes without one, so a full volume
+//     can still be read (task xc5, referenced);
 //   - removing client commands (unlink, rmdir, truncate to smaller) may use
 //     the limit: reads never take the last share from them;
 //   - releases and reclaims may use the limit; they were charged before.
@@ -69,6 +70,12 @@ const (
 // within reports whether used+add fits the tier's share of limit, less at
 // least margin.
 func (t journalTier) within(used, add, limit, margin int64) bool {
+	return add <= t.upTo(limit, margin)-used
+}
+
+// upTo is how much of limit the tier may use: its share, less at least
+// margin.
+func (t journalTier) upTo(limit, margin int64) int64 {
 	share := int64(0)
 	switch t {
 	case growingTier:
@@ -78,7 +85,15 @@ func (t journalTier) within(used, add, limit, margin int64) bool {
 	case pinTier:
 		share = limit / 32
 	}
-	return add <= limit-max(share, margin)-used
+	return limit - max(share, margin)
+}
+
+// operationsLimit is Storage.Limits.Operations or its default.
+func (s *Service) operationsLimit() int64 {
+	if n := s.config.Storage.Limits.Operations; n != 0 {
+		return int64(n)
+	}
+	return 16384
 }
 
 // segmentsFor is the tier's share of the segment count.
@@ -152,13 +167,9 @@ func (s *Service) admitJournal(ctx context.Context, tier journalTier, id fsapi.U
 	if err != nil {
 		return err
 	}
-	operations := s.config.Storage.Limits.Operations
-	if operations == 0 {
-		operations = 16384
-	}
 	if !tier.within(u.Frames, frames, int64(s.config.Apply.MaxFrames), startFrames) || !tier.within(u.Bytes, bytes, s.config.Apply.MaxBytes, startBytes) ||
 		!tier.within(u.Bytes, bytes, u.BytesLimit, startBytes) || u.Segments+int(rotations) > tier.segmentsFor(u.SegmentsLimit) ||
-		!tier.within(int64(totals.Receipts), effects, int64(operations), 0) {
+		!tier.within(int64(totals.Receipts), effects, s.operationsLimit(), 0) {
 		return fsapi.NoSpace // journal history limit: only a trim makes room (Storage.Trim)
 	}
 	return nil
@@ -218,7 +229,7 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 		// A copy: syncWindow compacts s.releases in place after a trim, before
 		// these are charged. The size then counts citations the trim dropped.
 		releases := append([]record.FrameRef(nil), s.releases[id]...)
-		if s.lifetimes[id] != nil {
+		if life := s.lifetimes[id]; life != nil && !life.unpinned {
 			// It will also cite the release of the pin held now.
 			releases = append(releases, s.selection.Through)
 		}
@@ -234,6 +245,34 @@ func (s *Service) laterFrames(op fsapi.UUID, p *plan) ([]any, map[fsapi.ObjectID
 		sizes[id] = n
 	}
 	return later, sizes, nil
+}
+
+// oweCitation makes the owed reclaim of an orphan, if id is one, larger by the
+// release of the pin about to be journaled for it: it had none when it lost
+// its name, or that one was released since. It comes before the pin, so the
+// pin is admitted with it; undo is for a pin that was refused. A reclaim that
+// would no longer fit a segment is not made larger: it is appended with a
+// shorter list, which nothing is charged for (shortReclaim).
+func (s *Service) oweCitation(op fsapi.UUID, id fsapi.ObjectID) (undo func(), err error) {
+	before, owed := s.orphans[id]
+	if !owed {
+		return func() {}, nil
+	}
+	// Only the difference counts, so any valid revisions do.
+	reclaim := record.Reclaim{Object: id, ExpectedObjectRevision: 1, ExpectedLedgerRevision: 1, Retention: s.selection.Through}
+	without, err := s.encodedSize(op, reclaim)
+	if err != nil {
+		return nil, err
+	}
+	reclaim.PinsReleased = []record.FrameRef{s.selection.Through}
+	with, err := s.encodedSize(op, reclaim)
+	if err != nil {
+		return nil, err
+	}
+	if size := before + with - without; size+segment.RotationBytes <= s.writer.Usage().SegmentBytes {
+		s.owe(map[fsapi.ObjectID]int64{id: size})
+	}
+	return func() { s.owe(map[fsapi.ObjectID]int64{id: before}) }, nil
 }
 
 // reclaimSize is the frame size of a reclaim. fits is false when no frame can

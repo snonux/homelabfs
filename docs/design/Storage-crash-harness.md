@@ -143,6 +143,14 @@ each file:
 - Object directory, identity and payload: kept. The redo of the suffix
   finds what the killed run made and checks a payload block it reads
   against its sum. A payload that a kill removed may be gone already.
+  A power cut, unlike a kill, can leave the identity empty or short: the
+  redo of the creation completes it, and refuses any other one
+  (`identity_test.go`, task 4d5, which cuts the file after the kill).
+- Files with the same steps (create exclusively, later compare) that no
+  start reads: `StageCheckpoint`'s and `PublishCurrent`'s temporary files
+  (nothing calls them) and `internal/checkpoint`'s manifest and baseline.
+  A cut can leave one unfinished; a repeated publication under the same ID
+  is then refused, and a new ID works. Not changed by task 4d5.
 - Progress root: `apply.Recover` runs `checkProgress` as the replay does; a
   damaged `APPLIED` refuses the reuse (`TestProgressPlantReachesReuse`).
 
@@ -165,8 +173,7 @@ point leaves the same state as a kill at the point before it.
 | Apply progress (`<progress>/image-<ws>-<n>.json`, `APPLIED.tmp-<ws>-<n>`, `APPLIED`) | `apply.publish`: image create, write, fsync; dir sync; temp create, write, fsync; rename to `APPLIED`; dir sync. Only `SuspendRestart` publishes | `checkProgress`, in `apply.Replay`, `apply.Recover` (Reuse) and the controlled baseline, reads `APPLIED` and, only if it is there, the image it names; the restart's `Reopen` reads both too. Nothing lists the root | leftover image and temp files are ignored. A damaged `APPLIED` is refused; no crash makes one, because it appears only by renaming a synced temp | `progress.image-empty`, `image-written`, `applied-tmp-empty`, `applied-tmp-written` (planted into each reopen's progress root, and still there byte for byte after the open: `checkPlanted`, j65); `apply.image_durable` ... `applied_durable` delegated; negative control `TestProgressPlantReachesOpen` |
 | Reservations (`reservations/allocation-<alloc>.hfr`) | `reserve`: create O_EXCL, write 104 bytes, fsync, dir sync | `scanReservations` at every `New` | since f65 an empty or short file that no journal record cites is removed at start (F3); any other damaged file is refused (`INVALID`). Since vb5 a complete file is removed after its create or at the next start | task f65's: `TestTornReservationSeed`, `TestTornReservationReopens`; task vb5's `storage.reservation-*` cases (live #1 #9, live with Trim #9, leftover #1), and no reopen may leave a file |
 | Journal segments (`source/.../`) | the segment writer and recovery (rotation, SEAL rename, b65 removal) | journal recovery | see F1, F2 | the `segment.*` rows (a65, b65) |
-| Store publication (`<data>/checkpoints/<id>/`, `staging/`, `CURRENT`, `CURRENT.tmp-<id>`) | `StageCheckpoint`, `PublishCheckpoint`, `PublishCurrent`: temp, fsync, rename | `ReadCurrent` | - | none: still nothing outside `internal/storage` calls them (j65), S5's record is a key of `index.db`, and `fsservice.New` never accepts `CURRENT` |
-| Checkpoint package (pointer `.tmp-<id>`, then rename; source segment unlink) | `checkpoint.publishPointer`, trim | checkpoint load | - | none: not on the service path. Its own hooks (`BeforePublish`, `AfterPublish`, `AfterUnlink`) are tested in `internal/checkpoint` |
+| Old store publication (`<data>/checkpoints/<id>/`, `staging/<id>/`, `CURRENT`, `CURRENT.tmp-<id>`) | none since p55 removed the helpers and the v1 checkpoint package | none: `Open` admits the names and ignores the files | ignored, left as they are | none: `storage.TestOpenIgnoresOldCheckpointFiles` |
 | Retention (`reclaim-<lease>` intent; frame and seal unlink) | `trim_files.writeExclusive`, `trim.unlinkInstance` | retention | - | none: not on the service path (`internal/retention` tests) |
 | Origin source (resync temp and rename, quarantine and torn renames) | `segment/origin_source_*` | replication origin | - | none: this is replication, not the service (`origin_source_*_test.go`) |
 | Daemon files (`node.json`, `volume.json`, `fixture.json`; `workspaces/<uuid>/...` roots; replication journal root) | `writeNewJSON`: create O_EXCL, write, fsync, dir sync. `createPrivate`: mkdir, syncs | `inspectVolume` and `checkNode` at every serve | `initVolume` writes `volume.json` last, after the durable `VOLUME_INIT`. A kill before that leaves no volume: serve refuses, and so does a new Initialize on the preserved partial directory. Initialize had not returned, so nothing was acknowledged and no volume exists; g65 counts this refusal as correct, not as a finding. A leftover partial `workspaces/<uuid>` is never read, because the next start makes a new one | none in this harness, which serves through `fsservice.New`, not the daemon. `daemoncli.TestInterruptedVolumeInitIsRefused` (j65) plants the partial directory, with no and with an empty `volume.json`. The daemon's own child-kill test is `daemoncli/crash_test.go` |

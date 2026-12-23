@@ -41,7 +41,11 @@ const (
 type Config struct {
 	Volume csirecord.ID
 	View   string
-	Worker string // must be the worker of Records
+	// ReadOnly says that the view's front end refuses every mutation. The caller takes it
+	// from that front end, not from what the front end was asked to be. A refuse-all server
+	// has no view, so there it is the configuration's.
+	ReadOnly bool
+	Worker   string // must be the worker of Records
 	// Closure names the installed closure authority (csirecord.Authority).
 	Closure string
 	Records *csirecord.Store
@@ -70,6 +74,11 @@ type Config struct {
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
+	// Refusing, if set, is told why just before the Backend refuses for a reason that the
+	// next daemon may not know (task mc5): the claim is another's, which is told before the
+	// mark is written; the record store failed; a call panicked. It can be called more than
+	// once, must return soon, and must not call the Backend.
+	Refusing func(reason string)
 }
 
 // Backend implements csihostapi.Backend for one view.
@@ -121,6 +130,11 @@ func New(c Config) (*Backend, error) {
 			// Serving on would leave that stage without an export.
 			return nil, fmt.Errorf("csihost: the records hold a stage of %s/%s, which this daemon does not serve", s.Volume, s.View)
 		}
+		if s.ReadOnly != c.ReadOnly {
+			// The guest has it mounted as what it was: served as a writer's, a mount that
+			// promised read-only could write; served read-only, a writer would lose its data.
+			return nil, fmt.Errorf("csihost: the view is configured with read-only %t, but its recorded stage %d has read-only %t; unstage it before that changes", c.ReadOnly, s.Generation, s.ReadOnly)
+		}
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -145,12 +159,23 @@ func (b *Backend) contain(err *error) {
 	if p == nil {
 		return
 	}
+	b.refusing("a panic in the CSI part")
 	b.mu.Lock()
 	b.broken = true
 	b.mu.Unlock()
 	b.c.Log.Error("CSI publication panicked and is stopped until a restart", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 	*err = errBroken
 }
+
+// refusing tells Config.Refusing.
+func (b *Backend) refusing(reason string) {
+	if f := b.c.Refusing; f != nil {
+		f(reason)
+	}
+}
+
+// claimLost is the reason for Config.Refusing.
+const claimLost = "the claim is another's"
 
 // step runs f alone.
 func (b *Backend) step(f func() error) (err error) {
@@ -172,6 +197,7 @@ func (b *Backend) step(f func() error) (err error) {
 // noteFailed remembers that the record store failed, if err says so.
 func (b *Backend) noteFailed(err error) {
 	if errors.Is(err, csirecord.ErrFailed) {
+		b.refusing("the CSI record store failed")
 		b.mu.Lock()
 		b.failed = true
 		b.mu.Unlock()
@@ -289,6 +315,9 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 		return
 	}
 	b.c.Log.Error("the claim no longer names this host's stage; the export is withdrawn", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
+	if state == nfsfront.ClaimRefused {
+		b.refusing(claimLost) // withhold comes only after the revocation
+	}
 	if cur.State == csirecord.Staged {
 		b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
 	}
@@ -310,6 +339,7 @@ func (b *Backend) withhold(ctx context.Context, cur csirecord.Stage, state nfsfr
 		state, unmarked = nfsfront.ClaimRefused, nfsfront.ClaimRefused
 	}
 	if mark {
+		b.refusing(claimLost)
 		b.lost.Store(cur.Generation)
 		b.c.Gate.set(unmarked)
 		if err := b.c.Records.Refuse(ctx, cur.Volume, cur.Generation); err != nil {
@@ -371,7 +401,7 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 		return st, err
 	}
 	reason := b.reason()
-	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, Answer: b.answer(), Stop: b.c.Stop}
+	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, ReadOnly: b.c.ReadOnly, Answer: b.answer(), Stop: b.c.Stop}
 	if s, ok := b.current(); ok {
 		// Answer says it already, and a node service that does not know the field would
 		// take the whole report for malformed.
@@ -412,6 +442,15 @@ func (b *Backend) mine(volume csirecord.ID, view string) error {
 	return nil
 }
 
+// kind refuses an access mode that is not of the view's kind. The server of the host API
+// refuses it before; this holds without it.
+func (b *Backend) kind(m csirecord.Mode) error {
+	if m.ReadOnly() != b.c.ReadOnly {
+		return fmt.Errorf("%w: %s for a view with read-only %t", csirecord.ErrModeRefused, m, b.c.ReadOnly)
+	}
+	return nil
+}
+
 // Stage implements csihostapi.Backend.
 func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csihostapi.StageResult, err error) {
 	if b.c.Launches == nil {
@@ -429,7 +468,7 @@ func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csiho
 // observer. Everything that was checked before the proof is checked here again.
 func (b *Backend) stage(ctx context.Context, r csirecord.StageRequest, proved string) (st csihostapi.StageResult, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		if err := b.enterBoot(ctx, r.Boot, proved); err != nil {
@@ -524,7 +563,7 @@ func (b *Backend) ended() {
 // Publish implements csihostapi.Backend.
 func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g uint64, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		before, _ := b.current()

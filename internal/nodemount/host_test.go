@@ -193,6 +193,22 @@ func TestChildResult(t *testing.T) {
 	}
 }
 
+// 6d5, N9 of batch review 8: both texts of umount for EBUSY count, that of a child
+// from before "-i" too, whose exit status the driver that adopted it never learns.
+func TestBusyTexts(t *testing.T) {
+	for _, output := range []string{busyText, "umount.nfs: /x: device is busy"} {
+		if !(&child{output: output}).busy() || !(&child{known: true, code: 32, output: output}).busy() {
+			t.Errorf("%q is not busy", output)
+		}
+		if (&child{known: true, output: output}).busy() {
+			t.Errorf("%q after exit status 0 is busy", output)
+		}
+	}
+	if (&child{known: true, code: 32, output: "umount: /x: not mounted."}).busy() || (&child{}).busy() {
+		t.Error("another failure is busy")
+	}
+}
+
 const (
 	childHelper = "HFS_NODEMOUNT_CHILD_HELPER"
 	helperGate  = "gate"

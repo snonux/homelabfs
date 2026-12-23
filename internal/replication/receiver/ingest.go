@@ -1,9 +1,11 @@
 package receiver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -52,6 +54,8 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	switch n := ref.Sequence; {
 	case c.state == StateConflict:
 		return Conflict, nil
+	case n < base(c.src):
+		return 0, fmt.Errorf("%w: frame %d of journal %s", ErrReleased, n, c.stream.Journal)
 	case n <= c.through:
 		_, err := c.src.Append(ctx, frame)
 		if errors.Is(err, segment.ErrCorrupt) {
@@ -88,6 +92,14 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		c.pending = true
 	}
 	return Appended, nil
+}
+
+// base is the first sequence a copy still holds or would take.
+func base(src *segment.OriginSource) uint64 {
+	if as := src.Anchors(); len(as) > 0 {
+		return as[len(as)-1].First
+	}
+	return 1
 }
 
 // conflict preserves the arriving bytes beside the untouched copy and stops
@@ -145,6 +157,35 @@ func (r *Receiver) Need(ctx context.Context, s record.OriginStream) (Reply, erro
 		c.zeroDue = true
 	}
 	return r.reply(c, Progress), nil
+}
+
+// Checkpoint is one durable checkpoint frame of r's own stream: Stream is the
+// foreign stream it covers, Ref names the frame, Frame is its exact bytes.
+type Checkpoint struct {
+	Stream record.OriginStream
+	Ref    record.NormalRef
+	Frame  []byte
+}
+
+// Checkpoints returns the latest checkpoint of every stream that this launch
+// wrote, in a stable order. One of an earlier launch is left out: it says
+// nothing about what this launch verified.
+func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Checkpoint
+	for s, c := range r.streams {
+		if c.ck == nil || c.ck.launch != r.cfg.Self {
+			continue
+		}
+		ref, err := record.NormalReference(c.ck.data)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Checkpoint{Stream: s, Ref: ref, Frame: bytes.Clone(c.ck.data)})
+	}
+	slices.SortFunc(out, func(a, b Checkpoint) int { return bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)) })
+	return out, nil
 }
 
 // Status reports the receiver side of the lag vector for s; State is zero for

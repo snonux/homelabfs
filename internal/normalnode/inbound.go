@@ -72,7 +72,7 @@ func (r *Replication) Data(ctx context.Context, header record.ControlHeader, fra
 		if err != nil {
 			return err
 		}
-		return cl.data(ctx, header.Sender, ref, frame)
+		return cl.data(ctx, header, ref, frame)
 	}
 	return fmt.Errorf("normalnode: DATA kind %d is not routed: %w", ref.Kind, fsapi.Unsupported)
 }
@@ -97,7 +97,7 @@ func (r *Replication) Control(ctx context.Context, c record.NormalControl) error
 		if err != nil {
 			return err
 		}
-		return cl.durable(ctx, c.Header.Sender, body)
+		return cl.durable(ctx, c.Header, body)
 	case record.Published:
 		o, err := r.admitOrigin(c.Header)
 		if err != nil {
@@ -152,18 +152,25 @@ func (r *Replication) admitRoles(header record.ControlHeader) (record.Hash, *rol
 }
 
 // data retains an origin frame at A; a fragment is prepared at once and its
-// PREPARED_ACCEPT is installed on A's stream and sent back to O.
-func (c *closure) data(ctx context.Context, from record.Launch, ref record.NormalRef, frame []byte) error {
+// PREPARED_ACCEPT is installed on A's stream and sent back to O. A DURABLE that
+// overtook the frame is handled after it.
+func (c *closure) data(ctx context.Context, header record.ControlHeader, ref record.NormalRef, frame []byte) error {
+	from := header.Sender
 	if ref.Stream.Origin != from.Node || ref.Creator != from {
 		return fmt.Errorf("normalnode: origin frame from another sender: %w", fsapi.Permission)
 	}
 	if err := c.frames.Retain(ref, frame); err != nil {
 		return err
 	}
-	if ref.Kind != record.NormalFragmentKind {
-		return nil
+	if ref.Kind == record.NormalFragmentKind {
+		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
+			return err
+		}
 	}
-	return c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil)
+	if d, waited := c.early.take(header, ref); waited {
+		return c.durable(ctx, header, d)
+	}
+	return nil
 }
 
 // accept runs one memory-recipient step and the Machine step that follows it
@@ -194,14 +201,24 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 	return c.carrier.Data(ctx, to, slices.Clone(a.Frame))
 }
 
-// durable is O's DURABLE assertion at A for a frame A already retains: a
-// choice yields COMMIT_ACCEPT and feeds the Machine's Choose, a result
-// RESULT_ACCEPT and Protect, which publishes.
-func (c *closure) durable(ctx context.Context, from record.Launch, d record.Durable) error {
-	raw, ok := c.frames.Frame(d.Last)
-	if !ok || d.Last.Creator != from {
-		return fmt.Errorf("normalnode: DURABLE names a frame A does not hold from its sender: %w", fsapi.Invalid)
+// durable is O's DURABLE assertion at A: a choice yields COMMIT_ACCEPT and
+// feeds the Machine's Choose, a result RESULT_ACCEPT and Protect, which
+// publishes. One whose frame A does not retain yet waits for it (earlyDurable).
+func (c *closure) durable(ctx context.Context, header record.ControlHeader, d record.Durable) error {
+	from := header.Sender
+	if d.Last.Creator != from || d.Last.Stream.Origin != from.Node {
+		return fmt.Errorf("normalnode: DURABLE names a frame that is not from its sender: %w", fsapi.Invalid)
 	}
+	switch d.Last.Kind {
+	case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
+	default:
+		return fmt.Errorf("normalnode: DURABLE for kind %d is not routed: %w", d.Last.Kind, fsapi.Unsupported)
+	}
+	waits, err := c.early.park(header, d, func(ref record.NormalRef) bool { _, ok := c.frames.Frame(ref); return ok })
+	if waits || err != nil {
+		return err
+	}
+	raw, _ := c.frames.Frame(d.Last)
 	r, err := record.DecodeNormal(raw)
 	if err != nil {
 		return err

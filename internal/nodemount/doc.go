@@ -7,7 +7,7 @@
 //
 // Rules it keeps:
 //
-//   - Only "umount TARGET" is ever run: no -f, no -l, no fallback.
+//   - Only "umount -i TARGET" is ever run: no -f, no -l, no fallback.
 //   - A mount or umount child is never killed and never doubled. A call that
 //     gives up waiting leaves the child running; later calls join it, also
 //     after a driver restart: the child inherits an flock on a file in the

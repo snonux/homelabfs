@@ -85,6 +85,16 @@ With it on:
   redo can meet a block that a lost interval changed in part. That block
   fails its checksum, and the reuse is refused. Redo never merges
   unverified bytes, with Trim on or off.
+- **Unfinished identity file (task 4d5).** A power cut between the creation
+  of an object's `identity.json` and its fsync can leave it empty, short or
+  missing. Redo completes the file only when both hold: it applies the
+  frame that creates the object, which the kept checkpoint therefore does
+  not hold, and the file is private, shorter than what redo writes and a
+  beginning of it. Any other file (complete with other contents, a wrong
+  byte, zeros at the end) is damage: it stays as it is and the reuse is
+  refused, which with a floor means that the volume does not start. The
+  identity file of an object in the checkpoint is never written. A reuse
+  does not read it either, so damage there is not reported at a start.
 - **Do not lower `IntervalBytes` after a crash (operator rule, task 0c5).**
   The byte bound is ten times the `storage.Config.IntervalBytes` of the
   **new** start (0 is 16 MiB), not of the run that crashed. A start with a
@@ -242,7 +252,9 @@ key). With it off nothing below applies. With it on
   logs at most half of the old one used: every start with Trim on logs what is
   used. After too few changes the old limit refuses the start
   (`TestVolumeFilledWithoutTrimStaysFull`). These lines never refuse a start
-  (`TestHistoryLinesNeverRefuseAStart`).
+  (`TestHistoryLinesNeverRefuseAStart`). Under a very small old limit
+  (seen at 5 segments and at 10,000 and 20,000 journal bytes) use never falls
+  to half: such a limit stays raised.
 - **Cost.** One extra segment and one checkpoint per step: with the
   defaults one per about 128 small writes.
 - **With Trim off** nothing is counted, waited for or cut

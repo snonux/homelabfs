@@ -2,6 +2,7 @@ package csihostapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -367,14 +368,28 @@ func TestSECHostAPIViewAllowlist(t *testing.T) {
 func TestUnenforcedViewsAndModes(t *testing.T) {
 	h := running(t, nil)
 	c := h.connect()
-	for _, view := range []string{"reader", "part"} {
-		all := h.requests(volRO, view)
-		for _, o := range []Operation{OpStage, OpPublish} {
-			c.want(c.call(o, all[o], nil), CodeRefused, "view-enforcement-missing")
-			h.wantEvent(secevent.HostAPIOperationRefused)
-		}
+	const rw, ro = csirecord.SingleNodeWriter, csirecord.MultiNodeReaderOnly
+	for _, x := range []struct {
+		volume csirecord.ID
+		view   string
+		mode   csirecord.Mode
+		reason string
+	}{
+		{volRO, "part", rw, "view-enforcement-missing"},
+		{volRO, "part", ro, "view-enforcement-missing"},
+		{volRO, "ro-part", ro, "view-enforcement-missing"},
+		{volA, "music-writer", ro, "view-enforcement-missing"}, // nothing enforces RO there
+		{volRO, "reader", rw, "access-mode-refused"},
+		{volRO, "reader", csirecord.SingleNodeMultiWriter, "access-mode-refused"},
+	} {
+		s, p := h.stageA(), h.publishA(1)
+		s.Volume, s.View, s.Mode, p.Volume, p.View, p.Mode = x.volume, x.view, x.mode, x.volume, x.view, x.mode
+		c.want(c.call(OpStage, s, nil), CodeRefused, x.reason)
+		h.wantEvent(secevent.HostAPIOperationRefused)
+		c.want(c.call(OpPublish, p, nil), CodeRefused, x.reason)
+		h.wantEvent(secevent.HostAPIOperationRefused)
 	}
-	for mode, reason := range map[csirecord.Mode]string{csirecord.MultiNodeReaderOnly: "access-mode-refused", csirecord.MultiNodeMultiWriter: "access-mode-refused", "": "invalid-request", "RWO": "invalid-request"} {
+	for mode, reason := range map[csirecord.Mode]string{csirecord.MultiNodeMultiWriter: "access-mode-refused", "": "invalid-request", "RWO": "invalid-request"} {
 		s, p := h.stageA(), h.publishA(1)
 		s.Mode, p.Mode = mode, mode
 		c.want(c.call(OpStage, s, nil), CodeInvalid, reason)
@@ -383,6 +398,43 @@ func TestUnenforcedViewsAndModes(t *testing.T) {
 		h.wantEvent(secevent.HostAPIRequestMalformed)
 	}
 	h.wantNoCall()
+}
+
+// TestReadOnlyViewIsServed: the read-only view of the allowlist passes as such, from Status
+// to Unstage.
+func TestReadOnlyViewIsServed(t *testing.T) {
+	h := running(t, nil)
+	c := h.connect()
+	all := h.requests(volRO, "reader")
+	s := all[OpStage].(csirecord.StageRequest)
+	s.Mode = csirecord.MultiNodeReaderOnly
+	var staged StageResult
+	c.want(c.call(OpStage, s, &staged), "", "")
+	p := all[OpPublish].(csirecord.PublishRequest)
+	p.Mode, p.Stage = s.Mode, staged.Stage
+	var published PublishResult
+	c.want(c.call(OpPublish, p, &published), "", "")
+	var st StatusResult
+	c.want(c.call(OpStatus, all[OpStatus], &st), "", "")
+	if !st.ReadOnly || st.Stage == nil || !st.Stage.ReadOnly || len(st.Stage.Publications) != 1 {
+		t.Fatalf("status %+v", st)
+	}
+	c.want(c.call(OpUnpublish, UnpublishRequest{p, published.Publication}, nil), "", "")
+	c.want(c.call(OpUnstage, UnstageRequest{p.StageRef, p.Authority}, nil), "", "")
+}
+
+// TestStatusBytesOfAWriter: a driver from before read-only views reads the report of every
+// view it could use, because the new fields are written only for a read-only one.
+func TestStatusBytesOfAWriter(t *testing.T) {
+	st := StatusResult{Ready: true, Answer: AnswerServing, Stop: StopClean, Stage: &csirecord.Stage{Publications: []csirecord.Publication{}}}
+	raw, err := json.Marshal(st)
+	if err != nil || strings.Contains(string(raw), "ReadOnly") {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	st.ReadOnly, st.Stage.ReadOnly = true, true
+	if raw, err = json.Marshal(st); err != nil || strings.Count(string(raw), `"ReadOnly":true`) != 2 {
+		t.Fatalf("%v: %s", err, raw)
+	}
 }
 
 func TestBackendErrors(t *testing.T) {
@@ -451,6 +503,9 @@ func TestBackendResultsAreChecked(t *testing.T) {
 		"reason":             func(s *StatusResult) { s.Ready, s.Reason = false, "open /secret: x" },
 		"reason label":       func(s *StatusResult) { s.Ready, s.Reason = false, "secret" },
 		"no reason":          func(s *StatusResult) { s.Ready = false },
+		// The export or its stage is not of the allowlist's kind.
+		"read-only view":  func(s *StatusResult) { s.ReadOnly = true },
+		"read-only stage": func(s *StatusResult) { s.Stage.ReadOnly = true },
 	} {
 		h.backend.status = change
 		if e := c.call(OpStatus, viewA(), nil); e == nil || *e != (Error{CodeInternal, "internal"}) {

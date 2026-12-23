@@ -19,8 +19,10 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -49,10 +51,25 @@ type serveOptions struct {
 	// configuration sets it: the daemon has none until the broker store
 	// exists (C4), so outside tests every gated boot refuses at the guard.
 	guard hostreg.GuardReader
-	// capture builds the snapshot barrier's capturer of one install. No
-	// configuration sets it: the daemon has no checkpoint producer (fb5), so
-	// outside tests every barrier request is refused before any effect.
+	// capture builds the snapshot barrier's capturer of one install in place of
+	// the node's checkpoint producer (fb5). No configuration sets it or starts a
+	// producer, so outside tests every barrier request is refused before any
+	// effect.
 	capture func(r *normalnode.Replication, generation uint64) barrier.Capturer
+	// assemble completes the replication wiring right before the node starts.
+	// No configuration sets it: what it stands in for, the checkpoint producer
+	// with its journals and copies, a REQUEST planner and a trust delegate, is
+	// not wired in this daemon (docs/spec/Checkpoints-W3-producer.md,
+	// "Evidence for a snapshot barrier").
+	assemble func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig)
+	// grants replaces the etcd grant client and journals the size limits of
+	// the journals with all_origin_retention. Only tests set them.
+	grants   promise.GrantReader
+	journals segment.OriginLimits
+	// retention supplies the lease holder that all_origin_retention needs to
+	// trim anything. No configuration sets it: nobody surveys what the frames
+	// are still needed for, so outside tests the daemon keeps them all.
+	retention *normalnode.CatchUpRetention
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -74,6 +91,7 @@ type replicationServe struct {
 	grants   *coord.Client          // all_origin_etcd grant client, or nil
 	admin    *adminService          // all_origin_admin socket, or nil
 	snapshot *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
+	catchUp  *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -132,6 +150,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
+	if err == nil && c.AllOriginRetention {
+		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
+	}
 	if err == nil {
 		s.emergency, err = installEmergencyControl(ctx, c)
 	}
@@ -139,22 +160,36 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, s.closeJournal(err)
 	}
 	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
+	replication := serveReplication(c, s.roles, s.grantSource())
+	if opts.assemble != nil {
+		opts.assemble(c, s.journal, &replication)
+	}
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
-			MaxConnections: 16, Timeout: opts.timeout, Normal: true},
-		Replication: serveReplication(c, s.roles, grantReader(s.grants)), Emergency: s.emergencyGate(c)})
+			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true},
+		Replication: replication, Emergency: s.emergencyGate(c)})
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}
-	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
-	if err != nil {
-		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
-	}
-	if s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot); err != nil {
+	if err := s.startServices(ctx, c); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
 	s.serveRestart(ctx) // --restart only (task 355)
 	return s, nil
+}
+
+// startServices starts what runs beside the node, each only with its key. On an
+// error the caller closes the node, and with it the services that started.
+func (s *replicationServe) startServices(ctx context.Context, c Config) (err error) {
+	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, s.opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
+	if err != nil {
+		return err
+	}
+	if s.catchUp, err = s.startCatchUp(c); err != nil {
+		return err
+	}
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp)
+	return err
 }
 
 // localAddress loads the static registry and returns this admitted node's

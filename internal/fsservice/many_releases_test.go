@@ -355,6 +355,11 @@ func TestShortReclaimNearLimit(t *testing.T) {
 	if n := orphanCount(f); n != 1 || len(s.orphans) != 0 || s.State() != Serving {
 		t.Fatalf("%d orphans, %d owed, state %v: the reclaim used room that is owed", n, len(s.orphans), s.State())
 	}
+	ids := len(s.ids)
+	f.ok(fsapi.Command{Operation: fsapi.Reap})
+	if n := len(s.ids); n != ids || orphanCount(f) != 1 {
+		t.Fatalf("a skipped reclaim kept its operation ID: %d IDs, before %d; %d orphans", n, ids, orphanCount(f))
+	}
 	for _, id := range held {
 		f.ok(fsapi.Command{Operation: fsapi.Forget, Object: id, Count: 1})
 	}

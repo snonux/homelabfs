@@ -99,6 +99,12 @@ type Config struct {
 	// digits, that recovery-set seals must verify against (ab5). Without it
 	// backup-release refuses every REPLACE.
 	AllOriginSnapshotSigner string `json:"all_origin_snapshot_signer,omitempty"`
+	// AllOriginRetention turns on rolling own journals, the receiver and the
+	// delivery between all nodes (gb5, retentionserve.go); needs
+	// AllOriginPromises and AllOriginAdmin. A node without it gets no copies.
+	// It deletes nothing: no daemon has a retention lease holder yet. Absent,
+	// none of it exists.
+	AllOriginRetention bool `json:"all_origin_retention,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -118,6 +124,10 @@ type Config struct {
 	// NFSReadyTimeoutMS bounds the time that nfs-supervise gives nfs-serve to
 	// become ready (task ta5); zero takes the default of 2 min.
 	NFSReadyTimeoutMS int64 `json:"nfs_ready_timeout_ms,omitempty"`
+	// NFSRestartAfterKill lets nfs-supervise judge whether it would start a daemon again that
+	// was killed from outside, and nfs-serve tell it what speaks against that (task mc5,
+	// supervise_verdict.go); off by default, needs NFSCSI. Nothing is restarted yet.
+	NFSRestartAfterKill bool `json:"nfs_restart_after_kill,omitempty"`
 	// Metrics serves the read-only metrics operation on the admin socket
 	// (p15, metrics.go), off by default; with AllOrigin it needs AllOriginAdmin.
 	Metrics bool `json:"metrics,omitempty"`
@@ -315,8 +325,8 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "pass_period_ms",
-			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "pass_period_ms",
+			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill",
 			"metrics"}, nil
 	case *csiFile:
 		return csiFileFields, nil

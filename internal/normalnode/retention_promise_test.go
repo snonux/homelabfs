@@ -11,7 +11,6 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
-	"git.buetow.org/homelabfs/internal/retention"
 )
 
 // acceptPromise closes the fixture's authority at n. The tests call it from
@@ -157,7 +156,7 @@ func TestRetentionDischargeAsksFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &gcTrim{g: &retentionGC{repl: r}, authority: a, generation: r.generation}
-	discharge := g.config(nil, retention.StreamGrant{}, 0, nil, nil).Discharge
+	discharge := g.config(nil, nil, gcDecision{}, nil).Discharge
 	if _, err := discharge.Undischarged(context.Background(), record.NormalRef{}); err != nil {
 		t.Fatal(err)
 	}

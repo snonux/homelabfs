@@ -28,7 +28,10 @@ close; chmod does not revoke descriptor rights. Lookup references and open
 references have separate counts. Forget never closes handles, and final open
 release never drains outstanding kernel lookup references. Both conservatively
 share a protected home HANDLE_PIN. The final combined drain protects a
-HANDLE_RELEASE before any reclamation can rely on it. Allocation tombstones and
+HANDLE_RELEASE before any reclamation can rely on it. One exception: with a
+reclaim policy, an open for reading that finds no room for its pin goes without
+one, and only the count in memory keeps its object
+([task xc5](Durability/04-reads-of-a-full-history.md)). Allocation tombstones and
 name revisions survive payload deletion and prevent identity reuse.
 
 `Reap` requests a serialized sweep. Namespace removal/replacement and lifetime

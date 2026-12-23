@@ -50,6 +50,40 @@ homelabfs_restart_phase_seconds{volume="01010101-0101-0101-0101-010101010101"} 9
 # HELP homelabfs_operator_needed 1 when the closure is held NEEDS_OPERATOR or QUARANTINED.
 # TYPE homelabfs_operator_needed gauge
 homelabfs_operator_needed{volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_history_use Use of a history limit, with the releases and reclaims the volume still owes.
+# TYPE homelabfs_history_use gauge
+homelabfs_history_use{limit="bytes",volume="01010101-0101-0101-0101-010101010101"} 5000
+homelabfs_history_use{limit="frames",volume="01010101-0101-0101-0101-010101010101"} 800
+homelabfs_history_use{limit="operations",volume="01010101-0101-0101-0101-010101010101"} 850
+homelabfs_history_use{limit="reservations",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_history_use{limit="segments",volume="01010101-0101-0101-0101-010101010101"} 3
+# HELP homelabfs_history_growth_limit Use at which the volume refuses commands that grow it.
+# TYPE homelabfs_history_growth_limit gauge
+homelabfs_history_growth_limit{limit="bytes",volume="01010101-0101-0101-0101-010101010101"} 70000
+homelabfs_history_growth_limit{limit="frames",volume="01010101-0101-0101-0101-010101010101"} 1000
+homelabfs_history_growth_limit{limit="operations",volume="01010101-0101-0101-0101-010101010101"} 1000
+homelabfs_history_growth_limit{limit="reservations",volume="01010101-0101-0101-0101-010101010101"} 64
+homelabfs_history_growth_limit{limit="segments",volume="01010101-0101-0101-0101-010101010101"} 13
+# HELP homelabfs_history_limit History limit a restart of the volume enforces.
+# TYPE homelabfs_history_limit gauge
+homelabfs_history_limit{limit="bytes",volume="01010101-0101-0101-0101-010101010101"} 80000
+homelabfs_history_limit{limit="frames",volume="01010101-0101-0101-0101-010101010101"} 1200
+homelabfs_history_limit{limit="operations",volume="01010101-0101-0101-0101-010101010101"} 1200
+homelabfs_history_limit{limit="reservations",volume="01010101-0101-0101-0101-010101010101"} 64
+homelabfs_history_limit{limit="segments",volume="01010101-0101-0101-0101-010101010101"} 16
+# HELP homelabfs_history_first_limit One-hot history limit closest to where growing stops.
+# TYPE homelabfs_history_first_limit gauge
+homelabfs_history_first_limit{limit="bytes",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_history_first_limit{limit="frames",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_history_first_limit{limit="operations",volume="01010101-0101-0101-0101-010101010101"} 1
+homelabfs_history_first_limit{limit="reservations",volume="01010101-0101-0101-0101-010101010101"} 0
+homelabfs_history_first_limit{limit="segments",volume="01010101-0101-0101-0101-010101010101"} 0
+# HELP homelabfs_unreclaimable_orphans Removed files that keep their space because the history has no room for their reclaim.
+# TYPE homelabfs_unreclaimable_orphans gauge
+homelabfs_unreclaimable_orphans{volume="01010101-0101-0101-0101-010101010101"} 2
+# HELP homelabfs_unreclaimable_orphan_bytes Logical bytes of the unreclaimable orphans.
+# TYPE homelabfs_unreclaimable_orphan_bytes gauge
+homelabfs_unreclaimable_orphan_bytes{volume="01010101-0101-0101-0101-010101010101"} 8192
 # HELP homelabfs_frontier_sequence Received or durable origin sequence of the origin's open stream on this node.
 # TYPE homelabfs_frontier_sequence gauge
 homelabfs_frontier_sequence{frontier="durable",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 100

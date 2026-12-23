@@ -2,17 +2,19 @@
 
 > **What:** checkpoints, bootstrap and all-origin reclamation: the ordered
 > closure checkpoint, publication, retention, the RC05 addendum (release,
-> anchors, resync, layout) and the scoped v1 local implementation. **When:**
-> before touching internal/checkpoint, internal/retention, resync or source
-> release; load only the part you need. **Parts:** 3, in the table below;
+> anchors, resync, layout) and what is left of the scoped v1 local
+> implementation. **When:** before touching the packages below
+> internal/checkpoint, internal/retention, resync or source release; load only
+> the part you need. **Parts:** 3, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
-<!-- kept text below, unchanged (task v55) -->
+<!-- kept text below (task v55; the v1 sentence rewritten by p55) -->
 
 Status: all-origin contract `gz3`, 2026-10-31; distributed publication, bootstrap
-and reclamation are **unimplemented**. The existing v1 local implementation is
-separately scoped below. It cannot grant all-origin deletion or normal serving.
+and reclamation are **unimplemented**. The v1 local implementation was removed
+by task p55; the storage core replaced it on one node, see part 3. Neither can
+grant all-origin deletion or normal serving.
 
 <!-- end of kept text -->
 
@@ -23,13 +25,15 @@ and its [bounds and cleanup](Checkpoints-W3-cleanup.md)
 decision "Anchor writes"; the RC21 install-time seal and anchor use the same
 spool, not the stage directory, and every open syncs it. The local publication of closure
 checkpoints with their artifacts is [W3 checkpoint
-producer](Checkpoints-W3-producer.md) (task fb5). Distributed
+producer](Checkpoints-W3-producer.md) (task fb5). Delivery and copies in
+`replication-serve` are [W3 daemon wiring](Checkpoints-W3-daemon-wiring.md)
+(task gb5). Distributed
 publication, bootstrap and resync remain unimplemented.
 
 ## Parts
 
-Split on 2026-12-17 (task v55) from this file at commit `ef4ac25b`. The parts
-hold the rest of the old text unchanged except rebased links; `python3
+Split on 2026-12-17 (task v55) from this file at commit `ef4ac25b`. At the split
+the parts held the rest of the old text unchanged except rebased links; `python3
 tools/docs/split_doc.py verify docs/spec/Checkpoints.md` proves it. Line
 numbers cited elsewhere refer to the old single file: find them in the last
 column.

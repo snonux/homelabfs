@@ -14,7 +14,7 @@ import (
 )
 
 func testViews() []csihostapi.View {
-	return []csihostapi.View{{Volume: volA, Name: viewA.Name}, {Volume: volB, Name: "reader", ReadOnly: true}, {Volume: volB, Name: "part", Subtree: true}}
+	return []csihostapi.View{{Volume: volA, Name: viewA.Name}, {Volume: volB, Name: "reader", ReadOnly: true}, {Volume: volB, Name: "part", Subtree: true}, {Volume: volB, Name: "ro-part", ReadOnly: true, Subtree: true}}
 }
 
 func TestControllerValidates(t *testing.T) {
@@ -35,8 +35,10 @@ func TestControllerValidates(t *testing.T) {
 		"RWX":           {caps: []*csi.VolumeCapability{rwo(), mode(csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER)}, message: "access-mode-refused"},
 		"ROX":           {caps: []*csi.VolumeCapability{mode(csi.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY)}, message: "view-enforcement-missing"},
 		"RWOP":          {caps: []*csi.VolumeCapability{mode(csi.VolumeCapability_AccessMode_SINGLE_NODE_SINGLE_WRITER)}, message: "access-mode-refused"},
-		"RO view":       {handle: volB.String() + "/reader", caps: []*csi.VolumeCapability{rwo()}, message: "view-enforcement-missing"},
+		"RO view":       {handle: volB.String() + "/reader", caps: []*csi.VolumeCapability{rox()}},
+		"RO view RW":    {handle: volB.String() + "/reader", caps: []*csi.VolumeCapability{rox(), rwo()}, message: "access-mode-refused"},
 		"subtree view":  {handle: volB.String() + "/part", caps: []*csi.VolumeCapability{rwo()}, message: "view-enforcement-missing"},
+		"RO subtree":    {handle: volB.String() + "/ro-part", caps: []*csi.VolumeCapability{rox()}, message: "view-enforcement-missing"},
 		"mount options": {caps: []*csi.VolumeCapability{flags}, message: "mount-options-refused"},
 		"attribute":     {caps: []*csi.VolumeCapability{rwo()}, change: func(q *csi.ValidateVolumeCapabilitiesRequest) { q.VolumeContext = map[string]string{"server": "x"} }, message: "volume-attribute-refused"},
 		"parameters":    {caps: []*csi.VolumeCapability{rwo()}, change: func(q *csi.ValidateVolumeCapabilitiesRequest) { q.Parameters = map[string]string{"a": "b"} }, message: "parameters-refused"},
