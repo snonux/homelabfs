@@ -58,6 +58,7 @@ type StreamAllocator struct {
 	mu     sync.Mutex
 	stream record.OriginStream
 	next   uint64
+	last   func() uint64 // the source's own next position, or nil
 	source Source
 	gated  error
 }
@@ -68,6 +69,23 @@ func NewStreamAllocator(stream record.OriginStream, next uint64, source Source) 
 		return nil, reject(fsapi.Invalid, "incomplete shared stream")
 	}
 	return &StreamAllocator{stream: stream, next: next, source: source}, nil
+}
+
+// NewSharedStreamAllocator is NewStreamAllocator for a source that others
+// append to as well (receiver checkpoints, release frames): next reads the
+// source's own next position, so their frames never make this one stale. The
+// caller holds the stream's lock from Next, or the encoding of a frame, until
+// the frame is placed.
+func NewSharedStreamAllocator(stream record.OriginStream, next func() uint64, source Source) (*StreamAllocator, error) {
+	if next == nil {
+		return nil, reject(fsapi.Invalid, "incomplete shared stream")
+	}
+	s, err := NewStreamAllocator(stream, 1, source)
+	if err != nil {
+		return nil, err
+	}
+	s.last = next
+	return s, nil
 }
 
 // Stream returns the one stream this allocator places frames in.
@@ -87,6 +105,14 @@ func (s *StreamAllocator) Admits(frame []byte) error {
 func (s *StreamAllocator) Next() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.position()
+}
+
+// position is Next with s.mu held.
+func (s *StreamAllocator) position() uint64 {
+	if s.last != nil {
+		s.next = s.last()
+	}
 	return s.next
 }
 
@@ -120,7 +146,7 @@ func (s *StreamAllocator) Place(ctx context.Context, encode func(position uint64
 	if s.gated != nil {
 		return record.NormalRef{}, s.gated
 	}
-	frame, err := encode(s.next)
+	frame, err := encode(s.position())
 	if err != nil {
 		return record.NormalRef{}, err
 	}
@@ -133,6 +159,7 @@ func (s *StreamAllocator) place(ctx context.Context, want *record.NormalRef, fra
 		return record.NormalRef{}, s.gated
 	}
 	ref, err := record.NormalReference(frame)
+	s.position()
 	switch {
 	case err != nil:
 		return record.NormalRef{}, reject(fsapi.Invalid, "frame does not decode")
