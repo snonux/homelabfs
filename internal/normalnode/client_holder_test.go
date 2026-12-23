@@ -221,7 +221,12 @@ func TestSlowHolderKeepsItsWrite(t *testing.T) {
 func TestManyShortSlotsAreNoSlowHolder(t *testing.T) {
 	c := newClientWorldWith(t, 1220, ClientOptions{HolderWait: time.Hour}) // its own look comes too late to matter
 	held, resume := c.pausedWrite(roleC)
-	defer func() { resume(); c.code(held) }()
+	defer func() {
+		resume()
+		if code := c.code(held); code != fsapi.OK {
+			t.Errorf("the slow write: %v", code)
+		}
+	}()
 	a := c.nodes[roleA].r
 	cl, err := a.roles.closureFor(a.hash)
 	if err != nil {
