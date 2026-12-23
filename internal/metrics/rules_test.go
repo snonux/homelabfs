@@ -33,6 +33,7 @@ var requiredAlerts = []string{
 	"HomelabFSRamOnlyFrames", "HomelabFSApplyBehind", "HomelabFSFrontierUnknown",
 	"HomelabFSPlacementIncomplete", "HomelabFSMetricsDropped",
 	"HomelabFSSnapshotStale", "HomelabFSVolumeBlocked", "HomelabFSCSICredentialsExpire",
+	"HomelabFSCSIGuestRefused",
 }
 
 func readRules(t *testing.T) string {

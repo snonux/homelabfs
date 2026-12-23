@@ -318,9 +318,26 @@ before `guest_vm` is set and after every change of the network or a VM:**
 - An interface whose name has a space refuses every guest of the host.
 - **A daemon in a jail**, as in the [NFS7 window](../lab/NFS7-r8-jail.md), cannot use
   `guest_vm`: it sees neither the VM's process nor the bridge, and f3 itself has no ARP
-  entry for that private segment. It is refused at every `Stage`. The daemon must run on
-  the host itself, with `nfs_listen` on the bridge's segment. Where on f3 is open.
+  entry for that private segment. It is refused at every `Stage`. The next section says
+  where the daemon runs instead.
 - IPv6 clients are refused at the start. An address behind a router has no ARP entry.
+
+### Where the daemon with `guest_vm` runs (qc5)
+
+Decided for the lab, as the safest default. Production decides again.
+
+- **On the host itself, in no jail**, as an unprivileged user of its own that no other
+  process has. It needs no right of root's: the look at the VM worked as an ordinary user.
+- **`nfs_listen` is the host's own address on the bridge that the guest is on.** For Rocky
+  on f3 that is `vm-public`, 10.20.0.133. Only there does the host have an ARP entry for
+  the guest, and only there does f3's pf let the guest in: it passes `<trusted_lan>` on
+  `vm-public`. On `vm-hfslab` and any other private bridge pf drops every TCP connection to
+  f3 itself. So the lab's FreeBSD guests cannot be this daemon's client, and
+  `/etc/pf.conf` is not changed for them.
+- **The price: the port is on the LAN.** The other stations of `<trusted_lan>` reach it
+  too. The export serves `nfs_client` alone, from a reserved port; the host API wants the
+  worker's certificate. NFSv3 is not encrypted there. So the lab does it only with a
+  disposable volume, for the length of one window.
 
 ### What is measured
 
@@ -339,14 +356,13 @@ On f3 (15.1-RELEASE-p2, 2026-12-23), as an ordinary user in group `wheel`, only 
 | `rocky` with the router's address | Refused: no process opened `re0` |
 | `rocky` with its address on `vm-hfsnfs` | Refused: no ARP entry |
 | A VM that does not run | Refused: no process runs it |
+| `rocky` with its address, with the merged code (`981db158`) | Proved, so the comparison with the kernel's list of interfaces and the time limits hold there too. Reported by the operator; the output is not in the repository |
 
 **Not measured:**
 
 - A second VM that runs while `guest_vm` names it. This is the mistake that the proof is
   for, and only the tests' fake has it. Not beside Rocky (memory), but the lab's three
   FreeBSD guests can show it while Rocky is off (condition 2 below).
-- The comparison with the kernel's list of interfaces, and the time limits: they are newer
-  than the run above, so `TestRealClient` must run again.
 - A daemon outside a jail, so the whole way from a real `Stage` to the proof, under the
   daemon's own user.
 - The end of a real VM and a real guest reboot.
@@ -385,21 +401,38 @@ env HOMELABFS_GUEST_WRONG=1 HOMELABFS_GUEST_VM=VM HOMELABFS_GUEST_CLIENT=ROUTER 
 
 The first must prove the guest. The second passes because the router is refused.
 
+### Runbook
+
+For a host whose daemon has `guest_vm`:
+
+- **After every upgrade of FreeBSD, and before the daemon starts with the key:** run
+  `TestRealTable` and `TestRealClient` as above, as the daemon's user. If one fails,
+  remove `guest_vm` and start without it: an old stage then blocks after a guest reboot, as
+  before, but nothing is freed wrongly.
+- **`HomelabFSCSIGuestRefused` fires:** no new pod gets the volume; what is mounted goes on.
+  The daemon's log has the reason (`guest-not-client` or `guest-launch-unknown`). Compare
+  it with the [operator's list](#when-the-named-vm-is-proved-wrongly). Never answer it with
+  another VM's name. The metric stays 1 until a `Stage` is proved, so it also fires after a
+  refusal that nobody repeated.
+- **Count the unproven stages** with `ClaimStatus` before planned guest reboots: each reboot
+  with a stage adds one, no tool removes one, and at
+  [128](#the-guests-vm-process-xb5) the volume cannot be staged any more.
+
 ### Before `guestVMReleased` may become true
 
 The conditions of the review of `cc5`. Each needs its evidence in the lab results.
 
 | # | Condition | State |
 |---|---|---|
-| 1 | Refusals are logged; a proof is bounded and nobody waits for it; the text on wrong proofs is right | **Met**, by tests. `TestRealClient` must pass on f3 again with this code |
+| 1 | Refusals are logged; a proof is bounded and nobody waits for it; the text on wrong proofs is right | **Met**: by tests, and `TestRealClient` passed on f3 with the merged code |
 | 2 | A wrong, running VM is refused on f3, in both directions, right after a frame of each guest, and the right name is proved in the same setting. With the lab's FreeBSD guests while Rocky is off: `HOMELABFS_GUEST_WRONG=1`, the name of one and the address of another | Open |
 | 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open |
 | 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open |
 | 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open |
 | 6 | The whole way in a real daemon outside a jail, as its own user: `Stage`, guest reboot, IO or JUKEBOX for the old boot, `Stage` of the new boot, a claim with one unproven stage. Then a kill of the daemon in the middle of that end | Open |
-| 7 | It is decided where that daemon runs. The jail of the NFS7 window cannot use the key | Open |
+| 7 | It is decided where that daemon runs. The jail of the NFS7 window cannot use the key | **Met** for the lab: [on f3 itself, on `vm-public`](#where-the-daemon-with-guest_vm-runs-qc5) |
 | 8 | A disposable canary volume only, and the operator's list above checked by hand | Open |
 | 9 | `TestRealTable` with `HOMELABFS_VMPROC_LAB=1`, as the daemon's user and as root, and the hosts' UUIDs compared | Open: the package's tests passed on f3 as an ordinary user; no record of the variable, of root or of the UUIDs |
-| 10 | An alarm for a guest that stays refused, and a runbook line: after each upgrade of FreeBSD, `TestRealClient` before the daemon starts with the key | Partly: the metric exists; no alert rule and no runbook line |
+| 10 | An alarm for a guest that stays refused, and a runbook line: after each upgrade of FreeBSD, `TestRealClient` before the daemon starts with the key | **Met**: the rule `HomelabFSCSIGuestRefused` with its test, and the [runbook](#runbook). Installing the rule is the operator's |
 | 11 | The operator knows the [limit of 128](#the-guests-vm-process-xb5) unproven stages, one for each guest reboot, and that no tool removes one | Partly: documented, and logged from 96 on; not confirmed |
 | 12 | A review of the change that sets the constant | Open |
