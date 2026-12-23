@@ -8,6 +8,7 @@
 #   fence-window.sh window    --run RUN [--apply]
 #   fence-window.sh finish    --run RUN [--apply]         (repeatable)
 #   fence-window.sh uninstall --run RUN [--reviewed] [--apply]
+#   fence-window.sh owed                                  (which run may have left Rocky down; read-only)
 #
 # RUN is fence-YYYYMMDD-rN. --evidence DIR and --private DIR replace
 # docs/lab/results/YYYYMMDD-fence-rN and $HOME/hfs-RUN (key and binary).
@@ -20,7 +21,8 @@
 # One driver at a time ($HOME/.hfs-fence.lock). Output goes to driver.log in
 # the evidence. `window` always ends in `finish`. Exit: 0 passed, 1 STOP, 2
 # refused, 3 a dry run (install, window, finish or uninstall without --apply):
-# its checks passed and nothing was done, so it is never 0.
+# its checks passed and nothing was done, so it is never 0. `owed`: 0 if no run
+# owes a finish, else 1.
 # shellcheck disable=SC2034 # E, STEP and AF are nfs7-window.sh's.
 # shellcheck source=tools/lab/nfs7-window.sh
 source "$(dirname "${BASH_SOURCE[0]}")/nfs7-window.sh"
@@ -58,11 +60,18 @@ SETTLE=${HFS_FENCE_SETTLE:-240} # after a stop request, "running" means nothing 
 RUN_MAX=300                     # one exercise; its own bound is about 150 s
 LOCK=$HOME/.hfs-fence.lock      # one driver per workstation user, whatever the run or checkout
 FRUN='' PRIV='' REVIEWED=0 FENCE_PID='' FAILS=0 NEWBOOT=0 TAIL='' OWED=0 WHY=''
+SELF='' UNASKED=0 # this run's folder; 1 once Rocky's stop was cancelled before the request
 exec 8>&1
 
 # say: to the log; to the terminal if the log cannot be written. A reader that
 # is gone never fails a step.
 say() { printf '%s\n' "$*" 2>/dev/null || printf '%s\n' "$*" 2>/dev/null >&8 || true; }
+# die replaces nfs7-window.sh's: a refusal also names the runs that owe a finish.
+die() {
+	printf 'REFUSED %s\n' "$*" >&2
+	owing >&2
+	exit 2
+}
 # again SECONDS CMD...: repeat it until it works or the time is up.
 again() {
 	local t0 max=$1
@@ -74,13 +83,110 @@ again() {
 	done
 }
 
+# --- which runs owe a finish --------------------------------------------------------
+# Read from the state file of every run, never from the lock alone: the lock
+# names only the last driver.
+
+results() { dirname "${E:-$REPO/docs/lab/results/run}"; }
+# lock_dirs: the evidence folders that the lock file names; one may lie in
+# another checkout.
+lock_dirs() { [ ! -f "$LOCK" ] || sed -n 's/^.*, log \(\/.*\)\/driver\.log$/\1/p' "$LOCK"; }
+# known_runs: the folder of every fence run, there and beside this run's.
+known_runs() {
+	local at d
+	{ results; lock_dirs | while IFS= read -r d; do dirname "$d"; done; } | sort -u | while IFS= read -r at; do
+		for d in "$at"/*/; do
+			d=${d%/}
+			[ -z "$(run_of "$d")" ] || printf '%s\n' "$d"
+		done
+	done
+}
+# run_of DIR: its run, from the file `run`, else from the folder's name.
+run_of() {
+	local run='' name=${1##*/}
+	[ ! -f "$1/run" ] || IFS= read -r run <"$1/run"
+	if [[ $run =~ ^fence-[0-9]{8}-r[0-9]{1,2}$ ]]; then
+		echo "$run"
+	elif [[ $name =~ ^([0-9]{8})-fence-(r[0-9]{1,2})$ ]]; then
+		echo "fence-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+	fi
+}
+# debt_of DIR: none (no window), done (finish passed after it), owes, or unread:
+# a state that is not a file of complete, plain lines. unread counts as owing.
+debt_of() {
+	if [ ! -r "$1" ] || [ ! -x "$1" ]; then
+		echo unread
+	elif [ -f "$1/state" ]; then
+		{ tr '\0' '?' 2>/dev/null <"$1/state" || echo '?'; } 2>/dev/null | awk '
+			/^[0-9]+ finish passed$/ {s = "done"; next}
+			!/^[0-9]+ [a-z-]+ (started|passed|failed)$/ {s = "unread"; next}
+			$2 == "window" || $2 == "finish" {s = "owes"}
+			END {print s ? s : NR ? "none" : "unread"}'
+	elif [ -e "$1/state" ] || [ -L "$1/state" ] || [ -e "$1/journal" ]; then # only a window writes a journal
+		echo unread
+	else
+		echo none
+	fi
+}
+# finish_command DIR RUN: works from any directory.
+finish_command() {
+	local top=${1%/docs/lab/results/*} priv
+	if [ "$1" = "$top/docs/lab/results/${2:6:8}-fence-${2:15}" ]; then
+		printf 'cd %q && tools/lab/fence-window.sh finish --run %s' "$top" "$2"
+	else
+		printf 'cd %q && tools/lab/fence-window.sh finish --run %s --evidence %q' "$REPO" "$2" "$1"
+	fi
+	priv=$(sed -n '$s/^[0-9a-f]*  \(\/.*\)\/hfs-fence$/\1/p' "$1/plan.sha256sums" 2>/dev/null)
+	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
+	echo ' --apply'
+}
+# owing: one line for every run but this one that owes a finish.
+owing() {
+	local d run why
+	known_runs | while IFS= read -r d; do
+		if [ -n "$SELF" ] && [ "$d" -ef "$SELF" ]; then continue; fi
+		case $(debt_of "$d") in
+		owes) why="its window began, no 'finish passed'" ;;
+		unread) why='its state cannot be read' ;;
+		*) continue ;;
+		esac
+		run=$(run_of "$d")
+		say "OWES FINISH $run ($why): $(finish_command "$d" "$run")"
+	done
+}
+# fence_owed: first every run's state, then the lock. It takes no lock, writes
+# nothing and needs no unchanged checkout.
+fence_owed() {
+	local runs list log
+	runs=$(known_runs)
+	list=$(owing)
+	[ -z "$list" ] || say "$list"
+	if [ -f "$LOCK" ] && ! flock -s -n "$LOCK" true; then
+		log=$(lock_dirs | head -n 1)
+		say "A DRIVER LIVES ($(head -n 1 "$LOCK")). Start nothing. Follow it to its RESULT line${log:+: tail -F $log/driver.log}"
+	fi
+	[ -z "$list" ] || return 1
+	[ -n "$runs" ] || { say "NO RUN in $(results): is this the checkout of the exercise?"; return 1; }
+	say "none of the $(wc -l <<<"$runs") runs in $(sed 's/\/[^/]*$//' <<<"$runs" | sort -u | paste -sd ' ' -) owes a finish"
+}
+
 # take_lock: the kernel drops the lock with the last process that holds it, so
 # a dead driver leaves none; a remote call of a killed driver holds it until
 # that call ends.
 take_lock() {
 	exec 9<>"$LOCK" || die "cannot open $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
+	flock -n 9 || die "another driver holds $LOCK: $(cat "$LOCK"). Start nothing. Look at it first (ps -p PID; tail -F its driver.log). If that pid is gone, its last call or its finish still goes on: follow the log to its end, then look again"
+}
+# note_lock: only a driver that was not refused writes its name into the lock.
+# A run in another checkout that owes a finish stays named there.
+note_lock() {
+	local keep
+	keep=$(lock_dirs | while IFS= read -r d; do
+		if [ ! -d "$d" ] || [ "$(dirname "$d")" -ef "$(results)" ]; then continue; fi
+		case $(debt_of "$d") in owes | unread) echo "owes a finish, log $d/driver.log" ;; esac
+	done)
 	echo "pid $$, $FRUN $ACTION since $(stamp), log $E/driver.log" >"$LOCK"
+	[ -z "$keep" ] || echo "$keep" >>"$LOCK"
 }
 # start_log: the driver writes only to its log. A tail shows it on the
 # terminal; if the terminal, a pipe or the tail dies, the driver goes on.
@@ -92,6 +198,7 @@ start_log() {
 	local at
 	trap '' PIPE QUIT TSTP TTIN TTOU USR1 USR2
 	echo "== $(stamp) $ACTION apply=$APPLY pid $$" >>"$E/driver.log" || die "cannot write $E/driver.log"
+	note_lock # after the last refusal
 	at=$(($(wc -c <"$E/driver.log") + 1))
 	(
 		trap '' INT TERM HUP
@@ -126,12 +233,13 @@ end_well() {
 	trap '' INT TERM HUP
 	end_runner
 	(fence_finish) || rc=$?
-	if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then say "Rocky on f3 now: $(rocky_now). finish has not passed"; fi
+	if [ "$rc" != 0 ]; then say "Rocky on f3 now: $(rocky_now). finish has not passed"; fi
 	return "$rc"
 }
 
 fence_usage() {
-	sed -n '5,10p' "${BASH_SOURCE[0]}" >&2
+	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
+	owing >&2
 	exit 2
 }
 fence_parse() {
@@ -150,20 +258,29 @@ fence_parse() {
 		esac
 		shift
 	done
+	[ "$ACTION" != owed ] || return 0
 	[[ $FRUN =~ ^fence-([0-9]{8})-r([0-9]{1,2})$ ]] || fence_usage
 	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-fence-r${BASH_REMATCH[2]}}
 	PRIV=${PRIV:-$HOME/hfs-$FRUN}
 	# The reused nfs7 tools want their own form of run name; they only read.
 	RUN=nfs7-${BASH_REMATCH[1]}-r$((900 + 10#${BASH_REMATCH[2]}))
 	[[ $E == /* && $PRIV =~ ^/[A-Za-z0-9._/-]+$ ]] || die '--evidence and --private must be plain absolute paths'
+	SELF=$E
 }
 
-# $E/state: "TIME STEP OUTCOME" lines; the last one of a step counts.
-mark() { [ "$APPLY" = 0 ] && [ "$1" != facts ] || echo "$(now) $1 $2" >>"$E/state"; }
+# $E/state: "TIME STEP OUTCOME" lines; the last one of a step counts. A torn
+# last line (a full disk, a power cut) must not swallow the next one.
+mark() {
+	[ "$APPLY" = 0 ] && [ "$1" != facts ] && return 0
+	if [ -f "$E/state" ] && [ -n "$(tail -c 1 "$E/state" 2>/dev/null | tr '\0' '?')" ]; then echo >>"$E/state" || return 1; fi
+	echo "$(now) $1 $2" >>"$E/state"
+}
 state_lines() { [ ! -f "$E/state" ] || cat "$E/state"; }
 marked() { state_lines | awk -v s="$1" '$2 == s {o = $3} END {print (o ? o : "none")}'; }
 marked_at() { state_lines | awk -v s="$1" '$2 == s {t = $1} END {print t + 0}'; }
 
+# look_age: seconds since the last look at f3's processes before Rocky's stop.
+look_age() { echo $(($(now) - $(cat "$E/before-stop/checked-at" 2>/dev/null || echo 0))); }
 # journal replaces nfs7-window.sh's: each line is on the disk before the step
 # goes on, so that a power cut of the workstation cannot take back what finish
 # needs. rocky_stop writes "intent rocky-stopped" directly before it asks for
@@ -173,18 +290,28 @@ journal() {
 	local age
 	[ "$APPLY" = 1 ] || return 0
 	if [ "$*" = 'intent rocky-stopped' ]; then
-		age=$(($(now) - $(cat "$E/before-stop/checked-at" 2>/dev/null || echo 0)))
+		age=$(look_age)
 		[ "$age" -le "$CHECK_AGE" ] || cancel "the look at f3's processes is $age s old, limit $CHECK_AGE"
 	fi
 	if printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal" && sync "$E/journal" "$E"; then return 0; fi
 	[ "$*" != 'intent rocky-stopped' ] || cancel 'the stop could not be noted in the journal'
 	return 1
 }
-# cancel WHY: ends the window before Rocky's stop; on_exit runs finish.
+# cancel WHY: ends the window before Rocky's stop; on_exit runs finish. The
+# journal may hold the request all the same: UNASKED says that it was not sent.
 cancel() {
-	WHY=$1
+	WHY=$1 UNASKED=1
 	say "CANCELLED: Rocky was not asked to stop ($WHY); no guest is started"
 	exit 1
+}
+stop_asked() { [ "$UNASKED" = 0 ] && journaled rocky-stopped; }
+# dry_age: what journal would do at this point, for the dry run.
+dry_age() {
+	local age
+	[ "$APPLY" = 0 ] || return 0
+	age=$(look_age)
+	need "the look at f3's processes is $age s old where Rocky's stop would be asked for, limit $CHECK_AGE" test "$age" -le "$CHECK_AGE"
+	[ "$age" -le "$CHECK_AGE" ]
 }
 
 host() { f3_tool fence-host.sh "$@"; }
@@ -209,14 +336,57 @@ fence_plan() {
 	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}" "$PRIV/hfs-fence") >"$E/plan.sha256sums"
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 }
+# fence_plan_ok: names the changed files and, if a finish is owed, the command
+# that brings back these alone: the commit's other files stay, evidence too.
 fence_plan_ok() {
-	local more=''
+	local more='' bad f files=() commit
 	[ "$(cat "$E/run" 2>/dev/null)" = "$FRUN" ] || die "$E holds no plan of $FRUN"
-	if (cd "$REPO" && sha256sum --quiet -c "$E/plan.sha256sums"); then return 0; fi
-	if [ "$(marked window)" != none ] && [ "$(marked finish)" != passed ]; then
-		more=". The window began and finish has not passed: ROCKY MAY BE DOWN. Bring back the files named above (the plan was made at commit $(cat "$E/commit" 2>/dev/null || echo unknown)), then finish --apply"
-	fi
+	if bad=$(cd "$REPO" && sha256sum --quiet -c "$E/plan.sha256sums" 2>&1); then return 0; fi
+	printf '%s\n' "$bad" >&2
+	case $(debt_of "$E") in
+	owes | unread)
+		commit=$(cat "$E/commit" 2>/dev/null || echo unknown)
+		more='. The window began and finish has not passed: ROCKY MAY BE DOWN. Bring back what changed, then finish --apply.'
+		while IFS= read -r f; do
+			case $f in
+			/*) more="$more $f is not in git: build it again at commit $commit." ;;
+			*) files+=("$f") ;;
+			esac
+		done < <(sed -n 's/: FAILED.*$//p' <<<"$bad")
+		[ ${#files[@]} = 0 ] || more="$more In $REPO: git checkout $commit -- ${files[*]}"
+		;;
+	esac
 	die "a tool or hfs-fence differs from the reviewed fill$more"
+}
+
+# check_step: every refusal of a step, before the log or the lock is written.
+check_step() {
+	local debt
+	debt=$(debt_of "$E")
+	case $ACTION in
+	facts) [ "$debt" = none ] || die 'the window began: finish needs the baseline that facts would overwrite' ;;
+	install)
+		facts_fresh || die "install needs facts passed within $FACTS_AGE s"
+		[ "$(marked install)" = none ] || die 'install ran already'
+		;;
+	window)
+		[ -z "$(owing)" ] || die 'no new window while another run owes a finish: Rocky may be down. First:'
+		[ "$APPLY" = 1 ] || return 0
+		[ "$(marked install)" = passed ] || die 'window needs install passed'
+		[ "$debt" = none ] || die 'window ran already. If finish has not passed, Rocky may be down: run finish --apply'
+		facts_fresh || die "facts are older than $FACTS_AGE s: run facts again"
+		[ "$(df -Pk "$E" | awk 'NR == 2 {print $4}')" -ge 102400 ] || die "less than 100 MiB free for $E"
+		;;
+	finish)
+		[ "$APPLY" = 1 ] || return 0
+		[ "$debt" != none ] || die 'this run had no window, so finish has nothing to do; uninstall undoes the install'
+		[ "$debt" != 'done' ] || die 'finish passed already: a guest that runs or a Rocky that is down now is not from this run'
+		;;
+	uninstall)
+		[ "$APPLY" = 1 ] && [ "$REVIEWED" = 0 ] || return 0
+		[[ $debt =~ ^(none|done)$ ]] || die 'finish has not passed: Rocky may be down. Run finish --apply first'
+		;;
+	esac
 }
 
 # --- facts: read-only, Rocky running ----------------------------------------------
@@ -286,7 +456,6 @@ upload_right() { "${F3[@]}" 'doas -n tee /dev/null' </dev/null; }
 
 fence_facts() {
 	local was=$APPLY
-	[ "$(marked window)" = none ] || die 'the window began: finish needs the baseline that facts would overwrite'
 	D=$E/facts FAILS=0 APPLY=0 AF=() STEP=facts/dry
 	mkdir -p "$D"
 	need 'every fact on f3 (facts/f3-facts.txt)' f3_says facts "$D/f3-facts.txt"
@@ -364,8 +533,6 @@ refused() {
 facts_fresh() { [ "$(marked facts)" = passed ] && [ $(($(now) - $(marked_at facts))) -le "$FACTS_AGE" ]; }
 
 fence_install() {
-	facts_fresh || die "install needs facts passed within $FACTS_AGE s"
-	[ "$(marked install)" = none ] || die 'install ran already'
 	if [ "$APPLY" = 0 ]; then
 		say "+ ssh-keygen -t ed25519 -f $PRIV/key (this run only)"
 		host install-dirs "$FRUN" || return 1
@@ -395,8 +562,7 @@ key_stays() {
 }
 
 fence_uninstall() {
-	if [ "$(marked window)" != none ] && [ "$(marked finish)" != passed ] && [ "$REVIEWED" = 0 ]; then
-		[ "$APPLY" = 0 ] || die 'finish has not passed: Rocky may be down. Run finish --apply first'
+	if [ "$REVIEWED" = 0 ] && ! [[ $(debt_of "$E") =~ ^(none|done)$ ]]; then
 		say 'FAIL finish has not passed: Rocky may be down, and uninstall --apply is refused. First: finish --apply'
 		return 1
 	fi
@@ -426,8 +592,8 @@ gone() {
 		sleep "$TICK"
 	done
 }
-# start_guest: hfs-test0 only, after Rocky and every guest are proven down.
-# Sets GPID and GSTART.
+# start_guest: hfs-test0 only, after Rocky and every guest are proven down, and
+# with the record that lets finish stop it. Sets GPID and GSTART.
 start_guest() {
 	local t0
 	if [ "$APPLY" = 0 ]; then
@@ -438,7 +604,7 @@ start_guest() {
 	gone rocky 30 || { say 'STOP: Rocky is not proven down'; return 1; }
 	cp "$E/rocky-down.txt" "$D/"
 	guests_gone 30 || { say 'STOP: a guest is not down'; return 1; }
-	journal 'intent guest-started'
+	journal 'intent guest-started' || { say 'STOP: the start of hfs-test0 could not be noted: not started'; return 1; }
 	"$LAB/vms.sh" --approved-action start-guest0 >"$D/start.txt" 2>&1 || { tail -n 3 "$D/start.txt"; return 1; }
 	t0=$(now)
 	until guest_ssh true 2>/dev/null; do
@@ -678,26 +844,22 @@ run_case() {
 # --- the window and its end --------------------------------------------------------------------
 
 fence_window() {
-	local c rc=0
+	local c rc=0 noted=1
 	if [ "$APPLY" = 1 ]; then
-		[ "$(marked install)" = passed ] || die 'window needs install passed'
-		[ "$(marked window)" = none ] || die 'window ran already. If finish has not passed, Rocky may be down: run finish --apply'
-		facts_fresh || die "facts are older than $FACTS_AGE s: run facts again"
-		[ "$(df -Pk "$E" | awk 'NR == 2 {print $4}')" -ge 102400 ] || die "less than 100 MiB free for $E"
-		mark window started
+		mark window started || noted=0
 		OWED=1
 		trap '' HUP
 		trap 'WHY=interrupted; exit 1' INT TERM
-		sync "$E/state" "$E" || cancel 'the start of the window could not be written to the disk'
+		[ "$noted" = 1 ] && sync "$E/state" "$E" || cancel 'the start of the window could not be written to the disk'
 	fi
 	STEP=rocky-stop
 	say '== Rocky stops cleanly'
 	# A transfer that begins after the checks cancels: they would get old.
-	if (could_return) && REPL_WAIT=0 rocky_stop; then
+	if (could_return) && REPL_WAIT=0 rocky_stop && dry_age; then
 		STOPPED_AT=$(now)
 		for c in "${CASES[@]}"; do run_case "$c" || { rc=1; break; }; done
 	else
-		if journaled rocky-stopped; then
+		if stop_asked; then
 			say 'CANCELLED: Rocky was asked to stop once, and no stop was seen in time; no guest is started'
 		else
 			say 'CANCELLED: Rocky was not asked to stop; no guest is started'
@@ -811,11 +973,11 @@ start_rocky() {
 finish_rocky() {
 	local state
 	state=$(rocky_state)
-	if [ "$state" != stopped ] && journaled rocky-stopped && ! grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal"; then
+	if [ "$state" != stopped ] && stop_asked && ! grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal"; then
 		say 'Rocky was asked to stop: waiting for that, or for its answer that it runs on'
 		state=$(late_stop "$state")
 	fi
-	if [[ $state =~ ^(stopped|locked)$ ]] && ! journaled rocky-stopped; then
+	if [[ $state =~ ^(stopped|locked)$ ]] && ! stop_asked; then
 		say 'STOP: Rocky is down, but this run did not stop it: not started. Ask who did'
 		return 1
 	fi
@@ -831,10 +993,6 @@ repl_read() { f3_preflight >"$E/finish/f3-after.txt" 2>&1 && repl_done "$E/finis
 fence_finish() {
 	local rc=0 keyed=1 state
 	STEP=finish/rocky NEWBOOT=0
-	if [ "$APPLY" = 1 ]; then
-		[ "$(marked window)" != none ] || die 'this run had no window, so finish has nothing to do; uninstall undoes the install'
-		[ "$(marked finish)" != passed ] || die 'finish passed already: a guest that runs or a Rocky that is down now is not from this run'
-	fi
 	say '== finish'
 	mkdir -p "$E/finish"
 	key_off || keyed=0 # Rocky first; tried again below
@@ -860,15 +1018,15 @@ fence_finish() {
 		say 'STOP: Rocky is healthy, but replication is not done or has an error; read finish/f3-after.txt, repeat finish --apply later'
 		return 1
 	}
-	mark finish passed
+	mark finish passed || { say "STOP: Rocky is healthy, but $E/state does not take the line 'finish passed'; clear that, then repeat finish --apply"; return 1; }
 }
 
 fence_main() {
 	local rc=0
 	fence_parse "$@"
 	case $ACTION in
-	plan)
-		fence_plan
+	plan | owed)
+		"fence_$ACTION"
 		return
 		;;
 	facts | install | window | finish | uninstall) ;;
@@ -877,14 +1035,10 @@ fence_main() {
 	[ "$(bash -c 'type -t ssh')" = function ] || die 'vms.sh would not get the bounded ssh'
 	take_lock
 	fence_plan_ok
+	check_step
 	start_log
-	if [ "$ACTION" = finish ]; then
-		end_well || rc=$?
-		[ "$rc" != 2 ] || exit 2
-	else
-		"fence_$ACTION" || rc=1
-	fi
-	[ "$rc" = 0 ] || rc=1
+	if [ "$ACTION" = finish ]; then end_well || rc=1; else "fence_$ACTION" || rc=1; fi
+	owing
 	# facts only reads, so it has no dry run.
 	if [ "$APPLY" = 0 ] && [ "$ACTION" != facts ]; then
 		if [ "$rc" = 0 ]; then

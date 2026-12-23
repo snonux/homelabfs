@@ -99,25 +99,24 @@ class Text(Round3):  # S1, T4
         self.assertNotIn('repeat $ACTION', driver)
 
     def test_the_sheet_judges_by_the_state_file(self):
+        """Not by a RESULT line: 5.1 asks `owed`, which reads every state (round 4)."""
         part = SHEET.read_text().split('### 5.1 ')[1].split('### 5.2 ')[0]
-        self.assertIn('finish passed', part)
-        self.assertRegex(part, r'grep [^\n]*finish[^\n]*/state')
+        self.assertIn('fence-window.sh owed', part)
+        self.assertRegex(SHEET.read_text().split('## 2. ')[0], r'`state` has\s+a `window` line and no `finish passed`')
         self.assertNotRegex(part, r'no\s+`RESULT PASS`')
 
     def test_the_block_of_5_1_works_from_anywhere(self):
-        """After a reboot: no $RUN, another directory, and the run is r1."""
+        """After a reboot: no $RUN, and the driver called from another directory."""
         self.owed()
         self.dry('finish')
-        subprocess.run(['git', 'init', '-q', str(self.t)], check=True)
         def look():
-            return subprocess.run(['bash', '-c', look_first()], cwd='/', env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30).stdout
+            text = look_first().replace('tools/lab', str(fw.HERE)).strip() + ' --evidence %s' % (self.t / 'e')
+            return subprocess.run(['bash', '-c', text], cwd='/', env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30).stdout
         out = look()
-        self.assertIn('%s in %s, checkout %s\n' % (fw.RUN, self.t / 'e', self.t), out)
-        self.assertIn('no driver lives', out)
-        self.assertIn(DRY % 'finish', out)
-        self.assertRegex(out.splitlines()[-1], r'^\d+ window started$')
+        self.assertRegex(out, r'^OWES FINISH %s .* finish --run %s .*--apply\n$' % (fw.RUN, fw.RUN))
+        self.assertNotIn('A DRIVER LIVES', out)
         self.ok(self.drive('finish', '--apply'))
-        self.assertRegex(look().splitlines()[-1], r'^\d+ finish passed$')
+        self.assertEqual(look(), 'none of the 1 runs in %s owes a finish\n' % self.t)
 
 
 class CheckIsFresh(Round3):  # T1

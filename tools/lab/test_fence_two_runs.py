@@ -1,0 +1,218 @@
+"""Two runs in the results folder (task 7b5, review round 4, U1 and V1 to V5).
+
+A run that left Rocky down must stay visible, whatever run the operator names
+next. Same fakes as test_fence_window.py; the runs' folders are siblings in $T.
+"""
+import re
+import shutil
+import subprocess
+import unittest
+
+import test_fence_dry_run as dr
+import test_fence_endings as fe
+import test_fence_window as fw
+
+OLD, NEW = 'fence-20261224-r7', 'fence-20261224-r8'
+OWES = re.compile(r'(?m)^OWES FINISH (\S+) \(.*?\): (cd .*)$')
+
+
+class TwoRuns(dr.Round3):
+    def other(self, run, name, *args):
+        return subprocess.run([str(fw.WINDOW), *args, '--run', run, '--evidence', str(self.t / name)], env=self.env,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+
+    def plan(self, run, name, state=''):
+        self.ok(self.other(run, name, 'plan', '--bin', str(self.t / 'hfs-fence')))
+        if state:
+            fw.write(self.t / name / 'state', state)
+
+    def bash(self, text, cwd='/'):
+        return subprocess.run(['bash', '-c', text], cwd=cwd, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+
+    def look(self, rc=1):
+        """5.1's first block, on this test's folder: {run: command}."""
+        block = dr.look_first().strip()
+        self.assertEqual(block, 'tools/lab/fence-window.sh owed')
+        return dict(OWES.findall(self.ok(self.bash('%s --evidence %s' % (block, self.t / 'e'), fw.REPO), rc)))
+
+    def two(self):
+        """The reviewer's state: r1 died with Rocky down, r7 was cancelled and finished."""
+        self.owed()
+        self.plan(OLD, 'old', '1 window started\n2 window failed\n3 finish passed\n')
+
+
+class Slip(TwoRuns):  # U1
+    def slip(self, r, rc=2):
+        out = self.ok(r, rc)
+        named = dict(OWES.findall(out))
+        self.assertEqual(list(named), [fw.RUN], out)
+        self.assertEqual(self.look(), named)
+        self.assertNotIn('start rocky', self.calls())
+        return named[fw.RUN]
+
+    def test_a_finished_run(self):
+        self.two()
+        lock = self.read('.hfs-fence.lock')
+        self.assertIn(fw.RUN, lock)
+        command = self.slip(self.other(OLD, 'old', 'finish', '--apply'))
+        self.assertEqual(self.read('.hfs-fence.lock'), lock)
+        self.assertFalse((self.t / 'old/driver.log').exists())
+        self.assertIn(' finish --run %s ' % fw.RUN, command)
+        self.assertIn('--apply', command)
+        self.assertIn(fe.HEALTHY, self.ok(self.bash(command)))  # copied as it is, from /
+        self.assertEqual(self.look(0), {})
+
+    def test_a_run_that_does_not_exist(self):
+        self.two()
+        self.slip(self.other('fence-20261225-r1', 'none', 'finish', '--apply'))
+
+    def test_a_folder_name_instead_of_a_run(self):
+        self.two()
+        self.slip(self.other('20261224-fence-r1', 'e', 'finish', '--apply'))
+
+    def test_facts_of_a_new_run(self):
+        self.two()
+        self.plan(NEW, 'new')
+        self.slip(self.other(NEW, 'new', 'facts'), 1)
+
+    def test_a_dry_finish_of_the_other_run(self):
+        self.two()
+        self.slip(self.other(OLD, 'old', 'finish'), 3)
+
+    def test_finish_of_another_run_that_owes(self):
+        self.two()
+        fw.write(self.t / 'old/state', '1 window started\n')
+        out = self.ok(self.other(OLD, 'old', 'finish', '--apply'), 1)
+        self.assertIn('did not stop it', out)
+        self.assertEqual([r for r, _ in OWES.findall(out)], [fw.RUN])
+        self.assertEqual(sorted(self.look()), [fw.RUN, OLD])
+
+    def test_no_new_window_while_a_run_owes(self):
+        self.two()
+        self.vm('start', 'rocky')
+        before = self.calls()
+        self.plan(NEW, 'new')
+        self.slip_window(self.other(NEW, 'new', 'window'))
+        now = int(self.ok(self.bash('date +%s')))
+        fw.write(self.t / 'new/state', '%d facts passed\n%d install passed\n' % (now, now))
+        self.slip_window(self.other(NEW, 'new', 'window', '--apply'))
+        self.assertEqual(self.calls(), before)
+        self.assertNotIn('window', self.read('new/state'))
+
+    def slip_window(self, r):
+        out = self.ok(r, 2)
+        self.assertIn('no new window', out)
+        self.assertEqual([r for r, _ in OWES.findall(out)], [fw.RUN])
+
+    def test_another_checkout_named_by_the_lock(self):
+        self.owed()
+        away = self.t / 'away/docs/lab/results/20261224-fence-r1'
+        away.parent.mkdir(parents=True)
+        shutil.copytree(self.t / 'e', away)
+        fw.write(self.t / 'e/state', '1 window started\n2 finish passed\n')
+        fw.write(self.t / '.hfs-fence.lock', 'pid 1, %s window since x, log %s/driver.log\n' % (fw.RUN, away))
+        want = {fw.RUN: 'cd %s && tools/lab/fence-window.sh finish --run %s --apply' % (self.t / 'away', fw.RUN)}
+        self.assertEqual(self.look(), want)
+        # Another run's step in this checkout takes the first line, not the debt.
+        self.plan(NEW, 'new')
+        self.ok(self.other(NEW, 'new', 'facts'), 1)
+        self.assertIn(NEW, self.read('.hfs-fence.lock').splitlines()[0])
+        self.assertEqual(self.look(), want)
+
+    def test_a_living_driver_is_said(self):
+        self.owed()
+        self.assertNotIn('A DRIVER LIVES', self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'e'), fw.REPO).stdout)
+        self.fault('start-rocky', 'hang')
+        self.env['HFS_FENCE_VMS_CALL'] = '15'
+        p = self.bg('finish', '--apply')
+        self.until(lambda: "'start-rocky'" in self.read('ssh'), p)
+        out = self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'e'), fw.REPO), 1)
+        self.assertIn('A DRIVER LIVES', out)
+        self.assertIn('tail -F %s' % (self.t / 'e/driver.log'), out)
+
+    def test_no_run_is_not_all_well(self):
+        self.assertIn('NO RUN', self.ok(self.bash('tools/lab/fence-window.sh owed --evidence %s' % (self.t / 'root/x'), fw.REPO), 1))
+
+
+class Unread(TwoRuns):  # U1: a state that cannot be read counts as owing
+    def one(self, spoil, owes=True):
+        self.two()
+        old = self.t / 'old'
+        (old / 'state').unlink()
+        spoil(old)
+        self.assertEqual(OLD in self.look(), owes)
+
+    def test_a_directory(self): self.one(lambda d: (d / 'state').mkdir())
+    def test_a_dangling_link(self): self.one(lambda d: (d / 'state').symlink_to('nothing'))
+    def test_empty(self): self.one(lambda d: (d / 'state').write_text(''))
+    def test_garbage(self): self.one(lambda d: (d / 'state').write_bytes(b'1 facts passed\n\0\0\0\0'))
+    def test_gone_beside_a_journal(self): self.one(lambda d: (d / 'journal').write_text('x intent rocky-stopped\n'))
+    def test_only_planned_owes_nothing(self): self.one(lambda d: None, owes=False)
+
+    def test_finish_works_without_the_state(self):
+        self.owed()
+        (self.t / 'e/state').unlink()
+        self.assertEqual(list(self.look()), [fw.RUN])
+        for action in ('facts', 'install', 'uninstall', 'window'):
+            self.ok(self.drive(action, '--apply'), 2)
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+        self.assertEqual(self.look(0), {})
+
+    def test_finish_ends_the_debt_of_a_torn_state(self):
+        self.owed()
+        (self.t / 'e/state').write_bytes(b'1 facts passed\n\0\0\0\0')
+        self.assertEqual(list(self.look()), [fw.RUN])
+        self.assertIn(fe.HEALTHY, self.ok(self.drive('finish', '--apply')))
+        self.assertEqual(self.look(0), {})
+
+
+class Small(TwoRuns):
+    def test_the_dry_run_prints_the_age(self):  # V1
+        self.to_window()
+        self.assertRegex(self.dry('window'), r"(?m)^PASS the look at f3's processes is \d+ s old .*limit 60")
+        self.env['HFS_FENCE_CHECK_AGE'] = '2'
+        self.head('case "$*" in *" who") sleep 4 ;; esac\n')
+        self.assertRegex(self.dry('window', failed=True), r"(?m)^FAIL the look at f3's processes is [4-9] s old .*limit 2")
+
+    def test_no_guest_without_its_record(self):  # V2
+        self.to_window()
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\n! tail -n 1 "$1" | grep -q "intent guest-started" || exit 1\nexec /usr/bin/sync "$@"\n')
+        out = self.ok(self.drive('window', '--apply'), 1)
+        self.assertEqual(self.calls(), ['stop rocky', 'start rocky'], out)
+        self.assertIn(fe.HEALTHY, out)
+
+    def test_no_stop_without_the_mark_of_the_window(self):  # V2: the write fails, not its sync
+        self.to_window()
+        # df is the last thing before the mark: from then on the file takes nothing.
+        fw.write(self.t / 'bin/df', '#!/bin/sh\nmv "$T/e/state" "$T/e/kept"\nln -s /dev/full "$T/e/state"\nexec /usr/bin/df "$@"\n')
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\nexit 0\n')
+        out = self.ok(self.drive('window', '--apply'), 1)
+        self.assertEqual(self.calls(), [], out)
+        self.assertIn('the start of the window could not be written', out)
+        self.assertNotIn('restrict', self.keys.read_text())
+
+    def test_a_changed_checkout_gets_the_exact_command(self):  # V4
+        self.owed()
+        plan = self.read('e/plan.sha256sums').splitlines()
+        for i in (0, 4):
+            plan[i] = '0' * 64 + plan[i][64:]
+        fw.write(self.t / 'e/plan.sha256sums', '\n'.join(plan) + '\n')
+        out = self.ok(self.drive('finish', '--apply'), 2)
+        self.assertIn('git checkout %s -- tools/lab/fence-window.sh tools/lab/vms.sh\n' % self.read('e/commit').strip(), out)
+        self.assertNotRegex(dr.SHEET.read_text(), r'git checkout COMMIT(?! --)')
+
+    def test_a_stop_that_was_not_asked_for_is_not_waited_for(self):  # V5
+        self.short()
+        self.fault_sync()
+        self.env['HFS_FENCE_SETTLE'] = '20'
+        out = self.ok(self.drive('window', '--apply'), 1)
+        self.assertIn('Rocky was not asked to stop', out)
+        self.assertNotIn('Rocky was asked to stop', out)
+        self.assertIn(fe.HEALTHY, out)
+
+    def fault_sync(self):
+        fw.write(self.t / 'bin/sync', '#!/bin/sh\ncase "$1" in *e/journal) exit 1 ;; esac\nexec /usr/bin/sync "$@"\n')
+
+
+if __name__ == '__main__':
+    unittest.main()
