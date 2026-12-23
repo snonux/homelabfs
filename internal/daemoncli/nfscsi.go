@@ -623,21 +623,29 @@ func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsser
 
 // serveHostAPI keeps the API listening. Its failure must not end the export,
 // which running pods need. serve is the server's ListenAndServe: it returns at
-// once when the address cannot be opened. A failure ends when a later run lasts
-// for csiSteady: an API that listens and then fails at once has not recovered.
+// once when the address cannot be opened. A failure ends when a later run has
+// lasted for csiSteady: an API that listens and then fails at once has not recovered.
 func serveHostAPI(ctx context.Context, serve func(context.Context) error, logger *slog.Logger) {
 	const op = "host API"
 	faults := newFaultLog(time.Now, func(_ string, _ fsapi.UUID, err error, suppressed int) {
+		if err == nil {
+			logger.Info("CSI host API listens again", "suppressed_before", suppressed)
+			return
+		}
 		logger.Error("CSI host API does not listen; trying again", suppressedAttr([]any{"error", err.Error()}, suppressed)...)
 	})
 	for ctx.Err() == nil {
-		start := time.Now()
+		reported := make(chan struct{})
+		steady := time.AfterFunc(csiSteady, func() {
+			faults.report(op, fsapi.UUID{}, nil)
+			close(reported)
+		})
 		err := serve(ctx)
+		if !steady.Stop() {
+			<-reported // before the failure of the same run
+		}
 		if ctx.Err() != nil {
 			return
-		}
-		if time.Since(start) >= csiSteady {
-			faults.report(op, fsapi.UUID{}, nil)
 		}
 		faults.report(op, fsapi.UUID{}, err)
 		select {
