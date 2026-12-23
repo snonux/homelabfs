@@ -3,6 +3,7 @@ package receiver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -111,5 +112,30 @@ func cutQuarantine(t *testing.T, l *lab, dir, name, state string) {
 	}
 	if err := l.sim.SyncDir(ctx, dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPublishVerifiedKeepsTheFinalFile (7d5): a differing final file is refused
+// and stays; an equal one is accepted without another write.
+func TestPublishVerifiedKeepsTheFinalFile(t *testing.T) {
+	ctx := context.Background()
+	l := newLab(t, segment.OriginLimits{})
+	if err := l.sim.Mkdir(ctx, "d", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishVerified(ctx, l.sim, "d", "f", []byte("first"), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"other", "fir", "first and more"} {
+		if err := publishVerified(ctx, l.sim, "d", "f", []byte(other), nil); !errors.Is(err, ErrStagingBlocked) {
+			t.Fatalf("a differing final file %q: %v", other, err)
+		}
+		if got, err := readWhole(ctx, l.sim, "d/f"); err != nil || string(got) != "first" {
+			t.Fatalf("the final file holds %q, %v", got, err)
+		}
+	}
+	write := func(string) error { return errors.New("written again") }
+	if err := publishVerified(ctx, l.sim, "d", "f", []byte("first"), write); err != nil {
+		t.Fatalf("the equal final file: %v", err)
 	}
 }

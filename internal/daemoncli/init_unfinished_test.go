@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // TestUnfinishedInitFilesAreNamed (7d5): a start and a new init that find an
@@ -90,4 +92,65 @@ func TestNewJSONKeepsAnExistingFile(t *testing.T) {
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "\"first\"\n" {
 		t.Fatalf("the file holds %q, %v", raw, err)
 	}
+}
+
+func wantNoRemoval(t *testing.T, err error, path string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the directory was accepted")
+	}
+	s := err.Error()
+	if !strings.Contains(s, path) || !strings.Contains(s, "data may be there") || !strings.Contains(s, "do not remove or change anything") || strings.Contains(s, "remove the directory") {
+		t.Fatalf("the refusal should name %s and advise to change nothing: %v", path, err)
+	}
+}
+
+// TestNoRemovalOfAForeignVolumeDir (7d5, review B1): volume_dir names a directory
+// that is not of HomelabFS.
+func TestNoRemovalOfAForeignVolumeDir(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	if err := os.Mkdir(c.VolumeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.VolumeDir, "thesis.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := initVolume(t.Context(), c)
+	wantNoRemoval(t, err, filepath.Join(c.VolumeDir, "volume.json"))
+}
+
+// TestNoRemovalOfAVolumeWithData (7d5, review B1): without the contents of
+// workspaces the data is still in source.
+func TestNoRemovalOfAVolumeWithData(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	if _, err := initVolume(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	l, err := openLocal(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, l, fsapi.Command{Operation: fsapi.Create, Parent: l.service.FrontendInfo().Root, Name: "kept", Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+	if err := l.close(); err != nil {
+		t.Fatal(err)
+	}
+	ws, path := filepath.Join(c.VolumeDir, "workspaces"), filepath.Join(c.VolumeDir, "volume.json")
+	if err := errors.Join(os.RemoveAll(ws), os.Mkdir(ws, 0o700), os.Remove(path)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = inspectVolume(c)
+	wantNoRemoval(t, err, path)
+	_, err = initVolume(t.Context(), c)
+	wantNoRemoval(t, err, path)
+}
+
+// TestNoRemovalOfAForeignControlDir (7d5): the same for a control_dir that holds
+// more than node-init makes.
+func TestNoRemovalOfAForeignControlDir(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	path := filepath.Join(c.ControlDir, "node.json")
+	if err := errors.Join(os.Remove(path), os.WriteFile(filepath.Join(c.ControlDir, "thesis.txt"), []byte("mine"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	wantNoRemoval(t, checkNode(c), path)
 }

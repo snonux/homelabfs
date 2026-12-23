@@ -92,3 +92,70 @@ func TestInitOverAWholeVolume(t *testing.T) {
 		t.Fatalf("Init over a whole volume: %v", err)
 	}
 }
+
+// wantNoRemoval wants a refusal that names path, says that data may be there and
+// gives no advice to remove anything.
+func wantNoRemoval(t *testing.T, err error, path string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the directory was accepted")
+	}
+	s := err.Error()
+	if !strings.Contains(s, path) || !strings.Contains(s, "data may be there") || !strings.Contains(s, "do not remove or change anything") || strings.Contains(s, "remove the directory") {
+		t.Fatalf("the refusal should name %s and advise to change nothing: %v", path, err)
+	}
+}
+
+// TestNoRemovalOfAForeignDirectory (7d5, review B1): a wrong path is a directory
+// that was never opened as a volume, and it holds somebody's data.
+func TestNoRemovalOfAForeignDirectory(t *testing.T) {
+	for _, alone := range []bool{true, false} {
+		dir := filepath.Join(t.TempDir(), "volume")
+		if alone {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := Init(t.Context(), dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cutManifest(t, filepath.Join(dir, "volume.json"), "missing")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "thesis.txt"), []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Open(t.Context(), dir)
+		wantNoRemoval(t, err, filepath.Join(dir, "volume.json"))
+		wantNoRemoval(t, Init(t.Context(), dir, 0o755), filepath.Join(dir, "volume.json"))
+	}
+}
+
+// TestNoRemovalOfACopyWithData (7d5, review B1): a copy of a used volume without
+// the contents of workspaces holds all its data in source.
+func TestNoRemovalOfACopyWithData(t *testing.T) {
+	for _, state := range []string{"empty", "short", "missing"} {
+		t.Run(state, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "volume")
+			if err := Init(t.Context(), dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			v, err := Open(t.Context(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			create(t, v, "kept")
+			if err := v.Close(); err != nil {
+				t.Fatal(err)
+			}
+			ws := filepath.Join(dir, "workspaces")
+			if err := errors.Join(os.RemoveAll(ws), os.Mkdir(ws, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "volume.json")
+			cutManifest(t, path, state)
+			_, err = Open(t.Context(), dir)
+			wantNoRemoval(t, err, path)
+			wantNoRemoval(t, Init(t.Context(), dir, 0o755), path)
+		})
+	}
+}

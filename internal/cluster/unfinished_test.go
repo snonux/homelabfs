@@ -191,3 +191,15 @@ func tree(t *testing.T, dir string) string {
 	}
 	return b.String()
 }
+
+// TestEmptyIncarnationsCountAsUse (7d5): incarnations is made only after
+// cluster.json is durable, so even an empty one shows that a start got past it.
+func TestEmptyIncarnationsCountAsUse(t *testing.T) {
+	for _, raw := range []string{"", "missing"} {
+		dir := controlWith(t, raw, false)
+		if err := os.Mkdir(filepath.Join(dir, "incarnations"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		wantRefused(t, dir, testID(1), "incarnations", "do not delete")
+	}
+}

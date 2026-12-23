@@ -143,7 +143,14 @@ func TestDamagedRecordIsNotCalledUnfinished(t *testing.T) {
 		name    string
 		ordinal uint64
 		short   bool
-	}{{"short, but not the last", 1, true}, {"last, but whole with another byte", 2, false}} {
+		at      int64
+	}{
+		{"short, but not the last", 1, true, 0},
+		{"last, but whole with another byte", 2, false, 60},
+		// Review N2: the length then promises more than the file holds.
+		{"last, but whole with another total length", 2, false, 17},
+		{"last, but whole with another body length", 2, false, 21},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			l, err := w.store.Create(ctx, testAttempt, testClosure, ctl1, testHeader())
@@ -154,7 +161,7 @@ func TestDamagedRecordIsNotCalledUnfinished(t *testing.T) {
 			if err == nil && tc.short {
 				err = cutRecord(w, name, "short")
 			} else if err == nil {
-				err = flipByte(w, name)
+				err = flipByte(w, name, tc.at)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -167,17 +174,17 @@ func TestDamagedRecordIsNotCalledUnfinished(t *testing.T) {
 	}
 }
 
-func flipByte(w *world, name string) error {
+func flipByte(w *world, name string, at int64) error {
 	ctx := context.Background()
 	f, err := w.disk.Open(ctx, name, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
 	var b [1]byte
-	if _, err := f.ReadAt(ctx, b[:], 60); err != nil {
+	if _, err := f.ReadAt(ctx, b[:], at); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	b[0] ^= 1
-	_, err = f.WriteAt(ctx, b[:], 60)
+	_, err = f.WriteAt(ctx, b[:], at)
 	return errors.Join(err, f.Close())
 }

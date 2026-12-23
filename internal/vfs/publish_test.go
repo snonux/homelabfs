@@ -3,6 +3,7 @@ package vfs_test
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -98,5 +99,34 @@ func TestUnfinishedJSON(t *testing.T) {
 		if vfs.UnfinishedJSON([]byte(raw)) {
 			t.Errorf("%q counts as unfinished", raw)
 		}
+	}
+}
+
+// shortFS writes all bytes but the last and reports so without an error.
+type shortFS struct{ vfs.FS }
+
+type shortFile struct{ vfs.File }
+
+func (s shortFS) Open(ctx context.Context, name string, flag int, mode fs.FileMode) (vfs.File, error) {
+	f, err := s.FS.Open(ctx, name, flag, mode)
+	return shortFile{f}, err
+}
+
+func (f shortFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
+	return f.File.WriteAt(ctx, p[:len(p)-1], off)
+}
+
+// TestPublishFileRefusesAShortWrite: the name stays as it was.
+func TestPublishFileRefusesAShortWrite(t *testing.T) {
+	ctx := context.Background()
+	sim, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vfs.PublishFile(ctx, shortFS{sim}, "f.tmp", "f", []byte("data"), nil); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short write: %v", err)
+	}
+	if _, err := sim.Stat(ctx, "f"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the short file has its final name: %v", err)
 	}
 }
