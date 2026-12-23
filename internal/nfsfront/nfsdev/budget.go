@@ -17,6 +17,19 @@ func OpenWithBudget(ctx context.Context, dir string, b nfsbudget.Budget) (*Volum
 	})
 }
 
+// OpenWithOperations is OpenWithBudget with another limit of operation
+// receipts, for tests that fill the journal history (task 2c5).
+func OpenWithOperations(ctx context.Context, dir string, b nfsbudget.Budget, operations int) (*Volume, error) {
+	return open(ctx, dir, func(c *fsservice.Config) error {
+		c.Limits = fsservice.Limits{}
+		if err := b.Apply(c); err != nil {
+			return err
+		}
+		c.Storage.Limits.Operations = operations
+		return nfsbudget.Check(*c)
+	})
+}
+
 // OpenReusing is OpenWithBudget with storage step S5's Reuse switch on
 // (tests and the o55 gate only; plan 8): the workspace of the previous
 // start is reused when its checkpoint verifies, else rebuilt from
