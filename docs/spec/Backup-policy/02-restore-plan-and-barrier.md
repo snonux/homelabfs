@@ -232,8 +232,9 @@ and validates them. It refuses before any effect when the authority hash
 differs (`authority-changed`); when another barrier of the closure is not
 terminal (`barrier-busy`); when a transition, loss, emergency, membership
 change or trim lease holds the closure (`barrier-conflict`); when two
-completed sets are already pinned (`retention-limit`); or when a deadline is
-above its cap (`deadline-cap`).
+completed sets are already pinned (`retention-limit`, which names them and
+[what each needs](#pins-block-new-barriers)); or when a deadline is above its
+cap (`deadline-cap`).
 
 **Lost replies.** A repeat with the same `set` and the same request digest
 returns the current state of that barrier and starts nothing. The same `set`
@@ -308,7 +309,9 @@ never drops the `BACKUP` pins of an advertised set, and never brings back
 **Status.** `snapshot-barrier-status` returns `set`, `phase`, `step`,
 `outcome` (`null`, `CAPTURED` or `INCOMPLETE`), `abort_reason`,
 `checkpoint_sha256`, `waiting` (allowlist entries without an ack),
-`deadline_remaining_ms` (`null` outside a bounded phase) and `pinned` (bool).
+`deadline_remaining_ms` (`null` outside a bounded phase), `pinned` (bool) and
+`release_pending` (bool: a release was asked for or is decided, and is not
+through; `false` does not exclude one that only an absent node knows).
 These are observations: status opens no gate and releases no pin. An ended
 set does not mean that admission is open again: its terminal record is
 published first, and A then opens the gate, with retries.
@@ -417,6 +420,12 @@ keeps its own floor.
   names the set. After retirement, the set is no longer recoverable through
   HomelabFS.
 
+<a id="pins-block-new-barriers"></a>**Two pinned sets block every new
+barrier.** A REPLACE keeps its set pinned, so only a DISCARD or a RETIRE makes
+room. Today's daemon refuses every RETIRE. So after two REPLACEs no barrier of
+the closure can start until a survey is wired, and nothing undoes a REPLACE.
+Until then, do not REPLACE a second set unless no further barrier is needed.
+
 The approval token is canonical JSON `homelabfs.backup-release-approval/1`:
 `action` (exactly `backup-release`), `mode`, `closure`, `set`,
 `request_sha256`, the kernel-observed approver peer (UID, GID, PID) and a
@@ -453,8 +462,10 @@ standing rule (fail closed, smallest scope); the owner may override.*
   content is compared: mode, set and, by mode, set digest and inventory
   record, or outcome. Other content is `release-conflict`.
 - **RETIRE** needs a survey of the restore, catch-up and transfer pins. Without
-  one it is refused (`set-referenced`), as in today's daemon. The next
-  sequencer surveys a decided RETIRE again before it completes it.
+  one it is refused (`set-referenced`), as in today's daemon. Where there is a
+  survey, a DISCARD needs it too. The next sequencer
+  [surveys both again](04-how-a-set-ends.md#surveyed-again) before it completes
+  a decided one.
 - **Refusals.** `unknown-set`, `not-terminal`, `not-pinned`, `mode-refused`,
   `set-refused`, `approval-refused`, `set-referenced`, `release-conflict`,
   `release-pending`, `partner-unavailable`, and `authority-changed`,

@@ -108,8 +108,9 @@ type Config struct {
 	Crash     func(Point) bool
 	// Signer is the pinned signer of the recovery-set seals; without one every
 	// REPLACE is refused. Referenced returns nil only when no restore, catch-up
-	// or transfer pin names the set; without it no RETIRE takes effect. It is
-	// asked for a new RETIRE and again before Open completes a decided one.
+	// or transfer pin names the set. It is asked for a new RETIRE or DISCARD and
+	// again before Open completes a decided one. Without it no RETIRE takes
+	// effect, but a DISCARD does: whoever lets a node use a set must set it.
 	Signer     ed25519.PublicKey
 	Referenced func(set record.UUID) error
 }
@@ -296,15 +297,22 @@ func (m *Machine) installPins(set record.UUID) error {
 
 func (m *Machine) crash(p Point) bool { return m.cfg.Crash != nil && m.cfg.Crash(p) }
 
-// pinnedSets counts the terminal sets that still hold pins.
-func (m *Machine) pinnedSets() int {
-	n := 0
-	for _, st := range m.sets {
-		if st.terminal != nil && len(snapshot.Pins(st.cut, st.release)) > 0 {
-			n++
+// pinnedSets says for each terminal set that still holds pins what ends them.
+func (m *Machine) pinnedSets() (out []string) {
+	for _, set := range m.sortedSets() {
+		st := m.sets[set]
+		if st.terminal == nil || len(snapshot.Pins(st.cut, st.release)) == 0 {
+			continue
 		}
+		needs := "DISCARD"
+		if st.release != nil {
+			if needs = "RETIRE"; m.cfg.Referenced == nil {
+				needs += ", which this node refuses because it does not survey who uses the backup"
+			}
+		}
+		out = append(out, fmt.Sprintf("set %s needs a %s", set, needs))
 	}
-	return n
+	return out
 }
 
 func (m *Machine) append(ctx context.Context, b snapshot.Barrier) (record.NormalRef, error) {

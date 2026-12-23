@@ -16,8 +16,13 @@ import (
 )
 
 // snapshotCommand runs "homelabfs snapshot ARGS --config FILE" against
-// daemon m.
+// daemon m, again for as long as the daemon says to retry.
 func (s *snapshotCluster) snapshotCommand(m int, args ...string) (admin.SnapshotBarrierStatus, error) {
+	s.t.Helper()
+	return retried(s.t, func() (admin.SnapshotBarrierStatus, error) { return s.snapshotCommandOnce(m, args...) })
+}
+
+func (s *snapshotCluster) snapshotCommandOnce(m int, args ...string) (admin.SnapshotBarrierStatus, error) {
 	s.t.Helper()
 	var out, stderr bytes.Buffer
 	err := Run(s.t.Context(), append(append([]string{"snapshot"}, args...), "--config", configName(s.configs[m])), &out, &stderr)

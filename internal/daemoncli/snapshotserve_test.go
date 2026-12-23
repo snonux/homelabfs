@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -123,9 +124,37 @@ func (s *snapshotCluster) hold(set record.UUID, auth record.NormalAuthority) {
 	s.awaitPhase(set, "HELD")
 }
 
+// retried repeats do for as long as the daemon answers that the caller should:
+// with step-running, or with one of also. The daemon says so by the clock, more
+// often the slower the machine is, so only the time of the whole test run
+// limits it.
+func retried[T any](t *testing.T, do func() (T, error), also ...string) (T, error) {
+	t.Helper()
+	for {
+		out, err := do()
+		if err == nil || !slices.ContainsFunc(append(also, barrier.RefuseStepRunning), func(reason string) bool { return strings.Contains(err.Error(), reason) }) {
+			return out, err
+		}
+		if t.Context().Err() != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (s *snapshotCluster) ack(set record.UUID, e admin.SnapshotAllowlistEntry) (admin.SnapshotReply, error) {
 	s.t.Helper()
-	return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: s.ackBytes(set, e)})
+	return retried(s.t, func() (admin.SnapshotReply, error) {
+		return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: s.ackBytes(set, e)})
+	})
+}
+
+// release runs a backup-release at daemon m until it is through.
+func (s *snapshotCluster) release(m int, in admin.BackupReleaseInput) (admin.BackupReleaseResult, error) {
+	s.t.Helper()
+	return retried(s.t, func() (admin.BackupReleaseResult, error) {
+		return s.serves[m].snapshot.BackupRelease(s.t.Context(), in)
+	}, barrier.RefusePartner, barrier.RefuseReleasePending)
 }
 
 func (s *snapshotCluster) ackBytes(set record.UUID, e admin.SnapshotAllowlistEntry) []byte {
@@ -213,8 +242,8 @@ func TestSnapshotRefusedWithoutAProducer(t *testing.T) {
 	if r, err := s.request(1, uuidN(0x51), s.auth); err == nil || r.Refusal != barrier.RefuseNotSequencer {
 		t.Fatalf("B: %+v %v", r, err)
 	}
-	if st, err := os.Stat(filepath.Join(s.configs[0].ControlDir, snapshotBookName)); err != nil || st.Size() != 0 {
-		t.Fatalf("a refused request reached the log: %v %v", st, err)
+	if e, err := s.serves[0].snapshot.book.Entries(t.Context()); err != nil || len(e) != 0 {
+		t.Fatalf("a refused request reached the log: %v %v", e, err)
 	}
 	s.wantPins(0, 0)
 }
@@ -308,6 +337,14 @@ func TestSnapshotUnawareSequencerNeverReleases(t *testing.T) {
 // names the new launches, A and B being daemons a and b.
 func (s *snapshotCluster) restarted(a, b int, capture func(*normalnode.Replication, uint64) barrier.Capturer) {
 	s.t.Helper()
+	s.pairs++
+	s.relaunched(a, b, capture)
+	s.await("the next service", func() bool { v, _ := s.serves[a].snapshot.current(); return v != nil })
+}
+
+// relaunched is restarted without a new epoch, and waits for no service.
+func (s *snapshotCluster) relaunched(a, b int, capture func(*normalnode.Replication, uint64) barrier.Capturer) {
+	s.t.Helper()
 	s.stop()
 	opts := defaultServeOptions
 	opts.tick, opts.capture = opts.tick/20, capture
@@ -317,9 +354,29 @@ func (s *snapshotCluster) restarted(a, b int, capture func(*normalnode.Replicati
 		}
 	}
 	s.start(opts)
-	s.pairs++
 	s.auth = s.install(a, b)
-	s.await("the next service", func() bool { v, _ := s.serves[a].snapshot.current(); return v != nil })
+}
+
+// N1 of the second ab5 review: an operator who installs a new pair with the old
+// epoch gets no service and no admission, and the shared node's log says why.
+// A higher epoch is the way out.
+func TestSnapshotReusedEpochIsReported(t *testing.T) {
+	for _, next := range [][2]int{{0, 1}, {0, 2}, {2, 1}} {
+		t.Run(fmt.Sprint(next), func(t *testing.T) {
+			s := newSnapshotCluster(t, withFixedCapture)
+			s.relaunched(next[0], next[1], withFixedCapture)
+			s.await("the report", func() bool {
+				return slices.ContainsFunc(s.logs[:], func(l *syncBuffer) bool {
+					return strings.Contains(l.String(), "needs an authority with a higher epoch")
+				})
+			})
+			a := s.serves[next[0]]
+			if v, _ := a.snapshot.current(); v != nil || len(a.node.Replication().SnapshotHolds()) == 0 {
+				t.Fatalf("a second pair serves in one epoch: holds %v", a.node.Replication().SnapshotHolds())
+			}
+			s.restarted(next[0], next[1], withFixedCapture)
+		})
+	}
 }
 
 // A stop under a held barrier: the next sequencer, the same node or B, ends
@@ -655,12 +712,8 @@ func (s *snapshotCluster) discard(set record.UUID, outcome string) admin.BackupR
 func TestSnapshotBackupRelease(t *testing.T) {
 	s := newSnapshotCluster(t, withFixedCapture)
 	set, kept := uuidN(0x51), uuidN(0x52)
-	for _, u := range []record.UUID{set, kept} {
-		s.hold(u, s.auth)
-		if r, err := s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierRelease, Set: u.String(), Abort: true}); err != nil {
-			t.Fatalf("abort: %+v %v", r, err)
-		}
-	}
+	s.aborted(set)
+	s.aborted(kept)
 	in := s.discard(set, "INCOMPLETE")
 	call := admin.BackupReleaseCall{Request: in.Request, Confirm: admin.BackupReleaseConfirmText(admin.BackupDiscard, set.String(), in.Request)}
 	if r, err := admin.CallBackupRelease(t.Context(), filepath.Join(s.configs[0].ControlDir, serveAdminSocket), call); err == nil || err.Error() != "control denied or unsupported" {
@@ -670,7 +723,7 @@ func TestSnapshotBackupRelease(t *testing.T) {
 	if _, err := s.serves[1].snapshot.BackupRelease(t.Context(), in); err == nil || !strings.Contains(err.Error(), barrier.RefuseNotSequencer) {
 		t.Fatalf("B released a set: %v", err)
 	}
-	out, err := s.serves[0].snapshot.BackupRelease(t.Context(), in)
+	out, err := s.release(0, in)
 	if err != nil || out.Status.Pinned {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -681,7 +734,7 @@ func TestSnapshotBackupRelease(t *testing.T) {
 	}
 	s.restarted(1, 2, withFixedCapture)
 	s.wantPins(1, 1)
-	again, err := s.serves[1].snapshot.BackupRelease(t.Context(), in)
+	again, err := s.release(1, in)
 	if err != nil || again.RecordSHA256 != out.RecordSHA256 {
 		t.Fatalf("repeated at the next sequencer: %+v %v", again, err)
 	}
@@ -694,7 +747,9 @@ func TestSnapshotBackupRelease(t *testing.T) {
 func (s *snapshotCluster) aborted(set record.UUID) {
 	s.t.Helper()
 	s.hold(set, s.auth)
-	if r, err := s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierRelease, Set: set.String(), Abort: true}); err != nil {
+	if r, err := retried(s.t, func() (admin.SnapshotReply, error) {
+		return s.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotBarrierRelease, Set: set.String(), Abort: true})
+	}); err != nil {
 		s.t.Fatalf("abort: %+v %v", r, err)
 	}
 }
@@ -727,10 +782,13 @@ func TestSnapshotReleaseSurvivesLostAnswers(t *testing.T) {
 	s.aborted(set)
 	pending := func(in admin.BackupReleaseInput) {
 		t.Helper()
-		if out, err := s.serves[0].snapshot.BackupRelease(t.Context(), in); err == nil || !strings.Contains(err.Error(), "release-pending") {
+		out, err := retried(t, func() (admin.BackupReleaseResult, error) {
+			return s.serves[0].snapshot.BackupRelease(t.Context(), in)
+		}, barrier.RefusePartner)
+		if err == nil || !strings.Contains(err.Error(), barrier.RefuseReleasePending) {
 			t.Fatalf("%+v %v", out, err)
 		}
-		if r, err := s.status(0, set); err != nil || !r.Status.Pinned {
+		if r, err := s.status(0, set); err != nil || !r.Status.Pinned || !r.Status.ReleasePending {
 			t.Fatalf("status: %+v %v", r.Status, err)
 		}
 		s.wantPins(0, 1)
@@ -747,19 +805,21 @@ func TestSnapshotReleaseSurvivesLostAnswers(t *testing.T) {
 		return gone, false
 	})
 	in := s.discard(set, "INCOMPLETE")
-	pending(in)
+	for !decided.Load() { // a slow ask counts as pending before B saw it
+		pending(in)
+	}
 	s.restarted(2, 1, withFixedCapture)
-	if r, err := s.status(2, set); err != nil || r.Status.Pinned {
+	if r, err := s.status(2, set); err != nil || r.Status.Pinned || r.Status.ReleasePending {
 		t.Fatalf("the next pair: %+v %v", r.Status, err)
 	}
 	s.wantPins(2, 0)
 	want := sha256.Sum256(in.Approval)
-	out, err := s.serves[2].snapshot.BackupRelease(t.Context(), in)
+	out, err := s.release(2, in)
 	if err != nil || out.ApprovalSHA256 == nil || *out.ApprovalSHA256 != hex.EncodeToString(want[:]) {
 		t.Fatalf("the later decision did not count: %+v %v", out, err)
 	}
 	s.restarted(0, 1, withFixedCapture) // the first pair again
-	again, err := s.serves[0].snapshot.BackupRelease(t.Context(), in)
+	again, err := s.release(0, in)
 	if err != nil || again.RecordSHA256 != out.RecordSHA256 {
 		t.Fatalf("the first pair: %+v %v", again, err)
 	}
@@ -771,8 +831,10 @@ type uncertainLink struct{ normalnode.SnapshotLink }
 
 func (l uncertainLink) Place(ctx context.Context, set record.UUID, payload any) ([]byte, error) {
 	frame, err := l.SnapshotLink.Place(ctx, set, payload)
-	return frame, errors.Join(err, errors.New("sync failed after the frame was durable"))
+	return frame, errors.Join(err, errUncertainSync)
 }
+
+var errUncertainSync = errors.New("sync failed after the frame was durable")
 
 // B2 of the first ab5 review: a kind 26 whose write failed although it is
 // durable is found by the next service of the same process, not written again,
@@ -791,8 +853,12 @@ func TestSnapshotUncertainReleaseIsWrittenOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := service.BackupRelease(t.Context(), s.discard(set, "INCOMPLETE")); err == nil {
-		t.Fatalf("an uncertain write was reported as a release: %+v", out)
+	for wrote := false; !wrote; { // a slow B delays the write
+		out, err := service.BackupRelease(t.Context(), s.discard(set, "INCOMPLETE"))
+		if err == nil {
+			t.Fatalf("an uncertain write was reported as a release: %+v", out)
+		}
+		wrote = strings.Contains(err.Error(), errUncertainSync.Error())
 	}
 	service.Close()
 	old, _ := a.current()

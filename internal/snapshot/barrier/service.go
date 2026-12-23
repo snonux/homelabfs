@@ -199,15 +199,19 @@ func (s *Service) BackupRelease(ctx context.Context, in admin.BackupReleaseInput
 		s.report(err) // the release is durable; the driver retries the pins
 		err = nil
 	}
-	if err == nil {
-		s.republish(out.Status)
+	if req, err := admin.DecodeBackupReleaseRequest(in.Request); err == nil {
+		s.republish(req.Set) // after an error too: the release may be pending
 	}
 	return out, err
 }
 
 // republish replaces the published state of an ended set, which publish keeps.
-func (s *Service) republish(status admin.SnapshotBarrierStatus) {
-	set, _ := fsapi.ParseUUID(status.Set) // the machine spelled it
+func (s *Service) republish(name string) {
+	set, _ := fsapi.ParseUUID(name) // the codec checked the spelling
+	status, err := s.m.Status(set)
+	if err != nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.views[set]

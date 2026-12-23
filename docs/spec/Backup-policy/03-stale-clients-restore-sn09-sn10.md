@@ -210,7 +210,7 @@ approve the loss. These parts are missing in the daemon:
 | --- | --- | --- |
 | Evidence report of a recovery inspection | the `RESTORE_BASELINE` offer: no serving launch, every former launch excluded, `excluded_slots` | nothing hands the daemon a current report |
 | Restore validation of the set | that the set restores; its checkpoint and cuts | the validator (SN10) runs in tests only |
-| Survey (task fb5) | present cuts, the suffixes above the set's floors, registry and configuration revisions, the new A and B | not on the main branch |
+| Survey for a rollback | present cuts, the suffixes above the set's floors, registry and configuration revisions, the new A and B | not built; the survey of fb5 serves the checkpoints and retention |
 
 Until then `homelabfs snapshot rollback-preview --config FILE` and the admin
 operation (Read, no fields, not audited) answer every request with the refusal
@@ -396,7 +396,8 @@ closed, smallest scope); the owner may override.*
   decides nothing in that lifetime.
 - **Book.** `control_dir/snapshot-records.log` (`internal/snapshot/book`) is
   each node's durable copy: exact frames it wrote, was sent as B or fetched
-  from B, and the [decisions](04-how-a-set-ends.md#how-a-set-ends). At start the node adds what its
+  from B, the [decisions](04-how-a-set-ends.md#how-a-set-ends), and the
+  epoch and pair it last served. At start the node adds what its
   own earlier streams hold. A damaged book or stream, or a non-empty
   `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
   its write never ended, so it was never confirmed, and it is dropped.

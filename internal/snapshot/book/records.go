@@ -74,6 +74,10 @@ func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAutho
 		}
 		r.sent[i.key()] = true
 	}
+	// B is there, so this pair may decide from here on.
+	if err := b.put(ctx, pair{r.epoch, authority.Sequencer, authority.OwnerPartner}.item(), 0); err != nil {
+		return nil, fmt.Errorf("snapshot book: %w", err)
+	}
 	if r.entries, err = b.Entries(ctx); err != nil {
 		return nil, err
 	}

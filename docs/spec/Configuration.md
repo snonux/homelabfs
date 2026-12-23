@@ -167,7 +167,9 @@ are further keys allowed only with `all_origin:true` and read only by
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
   - *No way back.* Once a node has written a record of kind 24 to 26 into its
     stream, a version without these kinds cannot read that stream. That node
-    cannot go back to one, with or without the key.
+    cannot go back to one, with or without the key. A version before ab5 also
+    refuses, with the key, a `snapshot-records.log` that ab5 wrote to, and ab5
+    writes to it as soon as a pair serves.
 - `all_origin_snapshot_signer` (64 lowercase hex digits, needs
   `all_origin_snapshot_holder`): the Ed25519 public key of the recovery-set
   seals. Without it `backup-release` refuses every REPLACE
@@ -246,7 +248,13 @@ symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
 configuration names no cluster, and a node start refuses an authority of
 another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
-authority is the R17/R19 transition, not implemented). The file is written
+authority is the R17/R19 transition, not implemented). **Every new pair of
+sequencer and owner partner needs a higher volume epoch than any authority
+before it**, also when only a daemon of the pair restarted. The installer sees
+one file and cannot check this. With `all_origin_snapshot_holder` a node of the
+earlier pair refuses the reused epoch: A admits nothing, and that node logs
+`needs an authority with a higher epoch`
+([why](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)). The file is written
 private (0600, synced) under a temporary name, linked into place without
 replacing anything, and read back through the startup loader; it prints the
 installed path and the authority hash as JSON. A crash between linking and

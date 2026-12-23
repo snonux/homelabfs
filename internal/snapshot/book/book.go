@@ -26,8 +26,39 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// itemCount is an entry without an item: it only raises the expected count.
-const itemCount = 0
+// Entries of this file that are no items: B is never sent one.
+const (
+	itemCount = 0                                      // empty: it only raises the expected count
+	itemPair  = record.SnapshotItemReleaseDecision + 1 // a pair
+)
+
+// pair is who used an epoch: A and B of one authority. It is durable on both
+// before either can decide anything in that epoch. Two pairs of three nodes
+// share a node, so that one refuses a second pair of the same epoch. Together
+// they could decide a set differently, and no later pair could tell which counts.
+type pair struct {
+	epoch uint64
+	a, b  record.Launch
+}
+
+func (p pair) item() item {
+	body := binary.BigEndian.AppendUint64(nil, p.epoch)
+	for _, u := range []record.UUID{p.a.Node, p.a.Incarnation, p.b.Node, p.b.Incarnation} {
+		body = append(body, u[:]...)
+	}
+	return item{itemPair, body}
+}
+
+func decodePair(body []byte) (p pair, err error) {
+	if len(body) != 8+4*len(record.UUID{}) {
+		return p, errors.New("damaged pair entry")
+	}
+	p.epoch, body = binary.BigEndian.Uint64(body), body[8:]
+	for _, u := range []*record.UUID{&p.a.Node, &p.a.Incarnation, &p.b.Node, &p.b.Incarnation} {
+		body = body[copy(u[:], body):]
+	}
+	return p, nil
+}
 
 // ErrMissing reports that the pair holds fewer records than one of them was
 // told exist. No service opens: a missing set could lose its pins.
@@ -125,6 +156,7 @@ type Book struct {
 	decided map[placeEpoch][]byte    // every decision
 	last    map[place]latest
 	epoch   uint64 // the highest epoch whose sequencer read this book in this lifetime
+	pair    pair   // the last pair this node was part of, in any lifetime
 	want    uint64
 	unsaved []item          // in this node's stream, not in the file yet
 	doubt   [][]byte        // frames whose write failed: in this node's stream or not
@@ -150,7 +182,7 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 }
 
 func (b *Book) replay(e barrier.Entry) error {
-	if len(e.Body) < 8 || e.Kind > uint16(record.SnapshotItemReleaseDecision) {
+	if len(e.Body) < 8 || e.Kind > uint16(itemPair) {
 		return errors.New("unknown entry")
 	}
 	i := item{uint8(e.Kind), e.Body[8:]}
@@ -240,6 +272,18 @@ func (b *Book) check(i item) (apply func(), err error) {
 			return nil, errors.New("count entry with a body")
 		}
 		return nil, nil
+	case itemPair:
+		p, err := decodePair(i.body)
+		switch {
+		case err != nil:
+			return nil, err
+		case p == b.pair:
+			return nil, nil
+		case p.epoch <= b.pair.epoch:
+			return nil, fmt.Errorf("epoch %d is not new: this node served epoch %d with sequencer %s and partner %s; every new pair, a restarted daemon included, needs an authority with a higher epoch",
+				p.epoch, b.pair.epoch, b.pair.a.Node, b.pair.b.Node)
+		}
+		return func() { b.pair = p }, nil
 	case record.SnapshotItemDecision, record.SnapshotItemReleaseDecision:
 		return b.checkDecision(i)
 	}
@@ -444,7 +488,7 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	switch {
 	case err != nil:
 	case ask.Op == record.SnapshotFetch:
-		if err = b.fetched(authority); err != nil {
+		if err = b.fetched(ctx, authority); err != nil {
 			break
 		}
 		if ask.Index < uint64(len(b.items)) {
@@ -469,7 +513,8 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	return a, err
 }
 
-func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
+// fetched admits a FETCH of the installed sequencer and marks the epoch as its.
+func (b *Book) fetched(ctx context.Context, authority func() (record.NormalAuthority, error)) error {
 	asker, err := authority()
 	if err != nil {
 		return err
@@ -478,7 +523,10 @@ func (b *Book) fetched(authority func() (record.NormalAuthority, error)) error {
 	if err != nil {
 		return err
 	}
-	return b.readLocked(epoch)
+	if err := b.readLocked(epoch); err != nil {
+		return err
+	}
+	return b.putLocked(ctx, pair{epoch, asker.Sequencer, asker.OwnerPartner}.item(), 0)
 }
 
 // decideLocked records the decision i, on B when A asks and then on A. A

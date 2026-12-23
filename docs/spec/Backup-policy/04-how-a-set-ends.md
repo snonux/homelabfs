@@ -56,6 +56,18 @@ decision above *e* is *v* too:
   memory: a restarted node is a new launch, so every authority that names the
   old one is void there, and the pair needs a new epoch.
 
+**One epoch, one pair (ab5).** The last point needs every new pair, a restarted
+A or B included, to get a higher epoch. The offline installer cannot check that.
+Two pairs of one epoch could decide differently, and a pair that then holds both
+decisions would refuse to serve for good. So B on A's first read, and A before
+it serves, write the epoch and both launches durably into their books. A node
+refuses another pair with an epoch that is not higher than the one it holds.
+Any two pairs share a node, and nobody decides without both, so at most one pair
+of an epoch can decide. The same two launches may get another authority in
+their epoch. A refusal closes nothing for good: A admits nothing, the log of the
+node that refused says `needs an authority with a higher epoch`, and such an
+authority ends it. A node that lost its book lost this memory too.
+
 An adopted decision is decided again in the current epoch, not just carried
 out. Otherwise it would keep its old epoch, and a node outside the pair could
 return with a different one of an epoch in between that nobody ever completed.
@@ -195,23 +207,32 @@ finds the record itself, and a decision of a place that has a record is over.
 reported, but the record may lie on the node that is away. So a later
 sequencer never decides otherwise; it writes the same payload again.
 
-**A `RETIRE` is surveyed again.** Before a later sequencer completes a known
-`RETIRE` decision it asks again whether a restore, a catch-up or a transfer
-names the set. If one does, or this node cannot tell, the decision stays open
-and the pins stay; the service still opens. So a decision that only an absent
-node knew cannot end a set that a restore began to use meanwhile. The survey
-that is still to be built has the other half of this duty: no restore may start
-from a set with an open `RETIRE` decision. A `RETIRE` **record** is not surveyed
-again. It is final, because it was written only after the decision was on both
-nodes of its pair, so every pair of three nodes knew of the decision since.
+<a id="surveyed-again"></a>**A `RETIRE` or `DISCARD` is surveyed again.** Before a
+later sequencer completes a known decision of these modes it asks again whether
+a restore, a catch-up or a transfer names the set. If one does, the decision
+stays open and the pins stay; the service still opens. So a decision that only
+an absent node knew cannot end a set that a restore began to use meanwhile. The
+request can be repeated then, and is surveyed too. A `REPLACE` needs no survey:
+its `BACKUP` pins are at the same floors. A `RETIRE` or `DISCARD` **record** is
+not surveyed again. It is final, because it was written only after the decision
+was on both nodes of its pair, so every pair of three nodes knew of the decision
+since.
+
+**Not done, required before wiring a restore, catch-up or transfer.** Today's
+daemon has no survey (`barrier.Config.Referenced` is nil) and nothing in it uses
+a set. Then a `RETIRE` stays open or refused, and a `DISCARD` takes effect
+without a survey, a late one too. Whoever lets a node use a set must first
+supply the survey on every node, and must start no use of a set with an open
+`RETIRE` or `DISCARD` decision (`release_pending`).
 
 **What an operator can see.** A `DISCARD` whose decision reached only B, which
 then went away, takes effect late: when a pair with that B opens. Until then
-another pair shows the set as pinned and names no open release, because it knows
-of none. A completion by a later sequencer writes no `applied` audit event; the
-audit ends with the `rejected` event of the request (`release-pending`). So
-`release-pending` never means "refused", and the kind 26 record, not the audit,
-says whether the set was released.
+another pair shows the set as pinned and `release_pending` as `false`, because it
+knows of none. A pair that knows an open release shows `true`. A completion by a
+later sequencer writes no `applied` audit event; the audit ends with the
+`rejected` event of the request (`release-pending`). So `release-pending`
+never means "refused", and the kind 26 record, not the audit, says whether the
+set was released.
 
 **What B's refusal blocks.** Once A asked B, it takes no other release for that
 place until the next install, even if B clearly refused: A treats every answer

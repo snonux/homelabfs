@@ -654,7 +654,7 @@ func TestReleaseIsReportedOnceBHoldsIt(t *testing.T) {
 				t.Fatalf("reported although B lacks the record: %v", err)
 			}
 			w.wantPins(2, 0)
-			if st, err := w.m.Status(set); err != nil || !st.Pinned || w.m.pinnedSets() != 1 {
+			if st, err := w.m.Status(set); err != nil || !st.Pinned || len(w.m.pinnedSets()) != 1 {
 				t.Fatalf("status %+v %v", st, err)
 			}
 		}
@@ -748,6 +748,48 @@ func TestDecidedRetireIsSurveyedAgain(t *testing.T) {
 		t.Fatalf("the same request resumes the decided one: %+v %v", out, err)
 	}
 	w.wantPins(0, 0)
+}
+
+// N5 of review 2: a DISCARD that only an absent B knew is surveyed when that B
+// returns, where there is a survey. It then stays open, status says so, and
+// repeating it asks again. N6: so does a release that is waiting for B.
+func TestLateDiscardIsSurveyed(t *testing.T) {
+	w := newWorld(t, 1)
+	set := id(0x51)
+	w.captured(set)
+	w.releasable()
+	p := pair(w)
+	open := func(m *Machine, want bool) {
+		t.Helper()
+		if st, err := m.Status(set); err != nil || st.ReleasePending != want {
+			t.Fatalf("release pending %v, want %v (%v)", st.ReleasePending, want, err)
+		}
+	}
+	open(w.m, false)
+	in := discardInput(t, set, "CAPTURED")
+	p.decideRelease, p.keepAnyway = errors.New("lost"), true
+	if _, err := w.m.BackupRelease(w.ctx, in); refusal(err) != RefuseReleasePending {
+		t.Fatal(err)
+	}
+	open(w.m, true)
+	p.decideRelease = nil
+	cfg, asks := w.m.cfg, p.asks
+	cfg.Referenced = func(record.UUID) error { return errors.New("a restore names it") }
+	m, err := Open(w.ctx, p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open(m, true)
+	if _, err := m.BackupRelease(w.ctx, in); refusal(err) != RefuseReferenced || releases(p.Entries()) != 0 || p.asks != asks {
+		t.Fatalf("a DISCARD of a set in use: %v", err)
+	}
+	w.m = m
+	w.wantPins(2, 0)
+	m.cfg.Referenced = nil // today's daemon: nothing there can use a set
+	if out, err := m.BackupRelease(w.ctx, in); err != nil || out.Status.Pinned || out.Status.ReleasePending {
+		t.Fatalf("%+v %v", out, err)
+	}
+	open(m, false)
 }
 
 // N7 of review 1: A cannot tell a refusal by B from a lost answer. So the

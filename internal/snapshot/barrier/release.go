@@ -157,6 +157,9 @@ func (m *Machine) newRelease(st *setState, req admin.BackupReleaseRequest, in ad
 		if *req.Outcome != outcomeOf(st) {
 			return r, refuse(RefuseMode, "set %s is %s, not %s", req.Set, outcomeOf(st), *req.Outcome)
 		}
+		if err := m.referenced(r); err != nil {
+			return r, refuse(RefuseReferenced, "%v", err)
+		}
 	} else {
 		done := st.releases[snapshot.ModeReplace]
 		if done == nil {
@@ -165,7 +168,7 @@ func (m *Machine) newRelease(st *setState, req admin.BackupReleaseRequest, in ad
 		if !m.answers(st, r, req) {
 			return r, refuse(RefuseSet, "the set digest is not that of the set's REPLACE")
 		}
-		if err := m.referenced(r.Set); err != nil {
+		if err := m.referenced(r); err != nil {
 			return r, refuse(RefuseReferenced, "%v", err)
 		}
 		r.Previous, r.Released = ptrTo(done.refs[0]), done.rec.Installed
@@ -344,7 +347,7 @@ func (m *Machine) finishRelease(ctx context.Context, set record.UUID, st *setSta
 // complete finishes every release of a set that a sequencer decided and whose
 // record this pair does not know. The record may be on the absent node, so no
 // other release can take its place. As with an end, the payload is decided
-// again in this epoch. A RETIRE waits while something may use the backup: a
+// again in this epoch. A RETIRE or DISCARD waits while something uses the set: a
 // restore can have started where the decision was not known. It then stays
 // open, with its pins, for a repeat of its request or the next Open.
 func (m *Machine) complete(ctx context.Context, st *setState) error {
@@ -361,7 +364,8 @@ func (m *Machine) complete(ctx context.Context, st *setState) error {
 		if err != nil {
 			return fmt.Errorf("barrier: the decided release of set %s: %w", set, err)
 		}
-		if retire && m.referenced(set) != nil {
+		if m.referenced(r) != nil {
+			st.asked = body
 			continue
 		}
 		if err := m.decideRelease(ctx, set, st, r); err != nil {
@@ -379,12 +383,31 @@ func recorded(st *setState, retire bool) bool {
 	return st.releases[snapshot.ModeReplace] != nil || st.releases[snapshot.ModeDiscard] != nil
 }
 
-// referenced returns why a RETIRE of set may not take effect now.
-func (m *Machine) referenced(set record.UUID) error {
-	if m.cfg.Referenced == nil {
-		return errors.New("this node does not survey restore, catch-up and transfer pins")
+// referenced returns why r may not take effect now. A REPLACE keeps pins at the
+// same floors, so it takes nothing from a user of the set. Without a survey
+// nothing on this node uses a set (Config.Referenced), and a DISCARD goes by its
+// approval.
+func (m *Machine) referenced(r snapshot.BackupRelease) error {
+	switch {
+	case r.Mode == snapshot.ModeReplace:
+		return nil
+	case m.cfg.Referenced != nil:
+		return m.cfg.Referenced(r.Set)
+	case r.Mode == snapshot.ModeDiscard:
+		return nil
 	}
-	return m.cfg.Referenced(set)
+	return errors.New("this node does not survey restore, catch-up and transfer pins")
+}
+
+// releasePending reports whether a release of st was asked for, or is known to
+// be decided, and is not finished.
+func (st *setState) releasePending() bool {
+	for _, done := range st.releases {
+		if !done.held {
+			return true
+		}
+	}
+	return st.asked != nil
 }
 
 func (m *Machine) releaseResult(set record.UUID, done *releaseState) (admin.BackupReleaseResult, error) {

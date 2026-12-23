@@ -92,7 +92,7 @@ type previewUnavailable struct{}
 
 func (previewUnavailable) Error() string {
 	return "admin: rollback-preview: not available: it needs the evidence report of a recovery inspection, the result of a restore validation of the set, " +
-		"and a survey of the present cuts, the suffixes that a rollback excludes, and A and B (task fb5); this daemon has none of them, and nothing was inspected or changed"
+		"and a survey for a rollback (the present cuts, the suffixes that it excludes, and A and B); this daemon has none of them, and nothing was inspected or changed"
 }
 
 func (previewUnavailable) SnapshotRefusal() string { return "preview-unavailable" }

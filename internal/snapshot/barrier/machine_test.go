@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,6 +176,38 @@ func TestBusyAndRetentionLimit(t *testing.T) {
 	if _, err := w.m.Request(w.ctx, encodeRequest(t, request(t, id(0x53), allow)), allow); refusal(err) != RefuseRetentionLimit {
 		t.Fatalf("third pinned set: %v", err)
 	}
+}
+
+// N4 of the second ab5 review: the refusal names the sets and the way out, or
+// that there is none: a replaced set waits for a RETIRE, which this node
+// refuses without a survey.
+func TestRetentionLimitNamesTheWayOut(t *testing.T) {
+	w := newWorld(t, 1)
+	sets := []record.UUID{id(0x51), id(0x52)}
+	for _, set := range sets {
+		w.captured(set)
+	}
+	w.releasable()
+	third := func(want ...string) {
+		t.Helper()
+		allow := encodeAllowlist(t, allowlist())
+		_, err := w.m.Request(w.ctx, encodeRequest(t, request(t, id(0x53), allow)), allow)
+		if refusal(err) != RefuseRetentionLimit {
+			t.Fatal(err)
+		}
+		for _, part := range want {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("the refusal does not say %q: %v", part, err)
+			}
+		}
+	}
+	third(sets[0].String()+" needs a DISCARD", sets[1].String()+" needs a DISCARD", "a REPLACE keeps a set pinned")
+	if _, err := w.m.BackupRelease(w.ctx, replaceInput(t, sets[0], w.manifest(sets[0]), nil)); err != nil {
+		t.Fatal(err)
+	}
+	third(sets[0].String()+" needs a RETIRE", sets[1].String()+" needs a DISCARD")
+	w.m.cfg.Referenced = nil
+	third(sets[0].String() + " needs a RETIRE, which this node refuses")
 }
 
 func TestHoldTimeoutNeverReleases(t *testing.T) {
@@ -454,7 +487,7 @@ func TestPinRuleAppliesAcrossRestart(t *testing.T) {
 		}
 		// A released set no longer counts toward the retention limit when
 		// DISCARD dropped its pins.
-		if mode == snapshot.ModeDiscard && w.m.pinnedSets() != 0 {
+		if mode == snapshot.ModeDiscard && len(w.m.pinnedSets()) != 0 {
 			t.Fatal("a discarded set still counts as pinned")
 		}
 	}

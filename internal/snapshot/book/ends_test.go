@@ -48,7 +48,8 @@ type endsWorld struct {
 	fault     func(*sequencer, record.SnapshotAsk) fault
 	place     func() (write, report bool)
 	crash     func(barrier.Point) bool
-	between   func() // runs after B answered and before A hears it
+	between   func()      // runs after B answered and before A hears it
+	refused   func(error) // gets why B refused
 	late      []func()
 	sets      []record.UUID
 	ends      map[record.UUID]string
@@ -138,6 +139,9 @@ func (s *sequencer) Ask(ctx context.Context, ask record.SnapshotAsk) (record.Sna
 			return record.SnapshotAnswer{}, errLost
 		}
 		a, err := s.answer(ctx, ask)
+		if err != nil && w.refused != nil {
+			w.refused(err)
+		}
 		if ask.Op >= record.SnapshotDecide || err != nil {
 			w.log("  B=%d answers op %d of install %d: state %d %v", s.b, ask.Op, s.in.generation, a.State, err)
 		}
