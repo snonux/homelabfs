@@ -3,7 +3,7 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
+> would it restart after a kill, the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
 > sees, the alarms, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
@@ -85,6 +85,27 @@ that something is wrong, and a loop of crashes would let writes through between
 them. Default taken: refuse, tell, and let an operator decide. **The refusal is not
 durable:** a new supervisor process starts the daemon. So a service manager must not
 restart the supervisor by itself (`Restart=no`); that would be this loop again.
+
+## Would it restart after a kill
+
+**Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`, slice 1,
+`supervise_verdict.go`). With it, the log gets one line for each daemon that ended, except when it stopped
+cleanly for a SIGHUP or an accepted stop. **It only says so:** nothing is restarted, and the export answers IO first.
+
+| Log line | Meaning |
+|---|---|
+| "would restart the daemon by itself" | It was killed by a SIGKILL from outside, and nothing speaks against a restart |
+| "would not restart the daemon by itself", with `because` | The first reason against it |
+
+The conditions and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). Two
+things to know: the daemon also writes a second line on its standard output,
+`{"no_restart":"<reason>"}`, before it refuses for a reason that only its memory holds; and the
+answer is always "would not" unless the whole volume is on ZFS pools with `failmode=wait`, on FreeBSD.
+The looks take milliseconds. If a disk or the claim store hangs, the host API below begins to answer up
+to 31 s later; the IO does not wait.
+
+The supervisor reads the key at each start of the daemon. Like the daemon's other output, the second line
+needs a reader: `nfs-serve` run by hand into a pipe that nobody reads could wait on it.
 
 ## The host API while it refuses
 
