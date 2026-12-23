@@ -213,10 +213,10 @@ this run's name; `f3` must still answer (daemon or refuse-all), or a umount wait
 RUN=nfs7-YYYYMMDD-rN
 V=EVIDENCE/reviewed            # this run's evidence directory: the reviewed copies, never the checkout's files
 R="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$V/docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan"
-(head -n -1 $V/tools/lab/nfs7-rocky.sh; cat $V/tools/lab/guestgate-pins.sh) | $R "bash -s -- pin-check --run $RUN"     # what is mounted, and in which process
+$R "bash -s -- pin-check --run $RUN" <$V/tools/lab/nfs7-rocky.sh     # what is mounted, and in which process
 ```
 
-The second file adds the mounts that only one thread of a live process holds; the driver
+It also reads the mounts that only one thread of a live process holds; the driver
 sends the same. Each `PIN` line names a mount point. Which command it needs depends on that:
 
 | Mount point below `/var/tmp/hfs-nfs7-RUN` | Command |
@@ -300,8 +300,8 @@ get them in the tools:
 
 1. `nfs7-window.sh`: a time limit and `ServerAliveInterval` for `F3`, `ROCKY`, `F2`; the
    same in `vms.sh`.
-2. `nfs7-rocky.sh`: `pin-check` reads the threads of live processes (`guestgate-pins.sh`).
-   Until then a window of `nfs7-window.sh` misses such a mount.
+2. `nfs7-rocky.sh`: `pin-check` reads the threads of live processes. Done in vc5-zc5:
+   the check of 5d5's `guestgate-pins.sh` is in `nfs7-rocky.sh`, and that file is gone.
 3. `nfs7-window.sh`: one lock for all changing actions. Done in vc5: `fence-owed.sh`'s lock, which the gate takes too.
 4. `nfs7-window.sh`: repeat the start admission directly before `stop-rocky`.
 5. `nfs7-window.sh`: own session and log in place of `tee`; ignore SIGPIPE.

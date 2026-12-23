@@ -173,30 +173,48 @@ mounts_in() {
 # main thread ended while another thread lives shows Z too, so for a process
 # the tables of its live threads count (label PID/TID). Read the state again
 # after a failed read: it may have become a zombie or ended in between. Any
-# other failure is "UNREADABLE LABEL: reason (state S)": fail closed.
+# other failure is "UNREADABLE LABEL: reason (state S)": fail closed. A live
+# process's threads count too where their namespace is not the process's.
 pin_one() {
 	local dir=$1 label=$2 kind=$3 st
 	st=$(proc_state "$dir")
 	case $st in Z | X) [ "$kind" = thread ] || pin_threads "$dir" "$label"; return 0 ;; esac
 	[ -e "$dir/mountinfo" ] || return 0 # it ended
-	mounts_in "$dir" "$label" && return 0
-	[ -e "$dir/mountinfo" ] || return 0
-	st=$(proc_state "$dir")
-	case $st in Z | X) [ "$kind" = thread ] || pin_threads "$dir" "$label"; return 0 ;; esac
-	[ -e "$dir/mountinfo" ] || return 0
-	echo "UNREADABLE $label: $REASON (state ${st:-unknown})"
+	if ! mounts_in "$dir" "$label"; then
+		[ -e "$dir/mountinfo" ] || return 0
+		st=$(proc_state "$dir")
+		case $st in Z | X) [ "$kind" = thread ] || pin_threads "$dir" "$label"; return 0 ;; esac
+		[ -e "$dir/mountinfo" ] || return 0
+		echo "UNREADABLE $label: $REASON (state ${st:-unknown})"
+	fi
+	[ "$kind" = thread ] || pin_threads "$dir" "$label" live
 }
 
-# pin_threads DIR PID: the threads of a process whose main thread ended.
+# pin_threads DIR PID [live]: the threads of a process whose main thread ended.
+# live (batch review 8, N5; was guestgate-pins.sh of 5d5): those of a live
+# process whose mount namespace is not the process's, since one thread can hold
+# a mount in a namespace of its own. The comparison is the shell's own, without
+# a process for each thread; a namespace that cannot be compared is read. A
+# task that is there but cannot be listed is unreadable; none at all means no
+# other thread (Linux always has one: the fakes of the tests may not).
 pin_threads() {
 	local t
-	if [ ! -d "$1/task" ]; then
-		[ -e "$1" ] || return 0
-		echo "UNREADABLE $2: its main thread ended and $1/task cannot be read (state Z)"
+	if [ -n "${3-}" ] && [ ! -e "$1/task" ] && [ ! -L "$1/task" ]; then return 0; fi
+	if [ ! -d "$1/task" ] || [ ! -r "$1/task" ] || [ ! -x "$1/task" ]; then
+		[ -e "$1" ] || return 0 # it ended
+		if [ -n "${3-}" ]; then
+			echo "UNREADABLE $2: $1/task cannot be read (state $(proc_state "$1"))"
+		else
+			echo "UNREADABLE $2: its main thread ended and $1/task cannot be read (state Z)"
+		fi
 		return 0
 	fi
 	for t in "$1"/task/[0-9]*; do
 		[ -e "$t" ] || continue
+		if [ -n "${3-}" ]; then
+			[ "${t##*/}" != "${1##*/}" ] || continue
+			[ ! "$t/ns/mnt" -ef "$1/ns/mnt" ] || continue
+		fi
 		pin_one "$t" "$2/${t##*/}" thread
 	done
 }

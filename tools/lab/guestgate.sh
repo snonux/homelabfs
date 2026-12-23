@@ -85,7 +85,7 @@ MIN_DISK_KB=8388608              # in f3's /var/tmp; failed volumes stay there
 # would take the pods' `sh -c` as its arguments.
 IMAGE_FACTS='user=[] entrypoint=null cmd=["/bin/bash"] arch=amd64 os=linux volumes=null'
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
-	guestgate.sh guestgate_eval.py guestgate-client.py guestgate-f3.sh guestgate-rocky.sh guestgate-pins.sh)
+	guestgate.sh guestgate_eval.py guestgate-client.py guestgate-f3.sh guestgate-rocky.sh)
 GATE='' MOUNT_BIN='' STOP_ASKED=0
 G='' CASE='' NN='' D='' VOL='' WHY='' T0=0 NM_STAGED=0 PLANNED=''
 DRILL='' DRILL_FROM=- DRILL_TO=- DRILL_RC=0
@@ -187,11 +187,12 @@ gate_rocky() {
 	"${ROCKY[@]}" "bash -s -- $args" < <(printf '%s' "$TEXT")
 }
 
-# pins pin-check|rollback ARGS: nfs7-rocky.sh's, with the threads of live processes.
+# pins pin-check|rollback ARGS: nfs7-rocky.sh's, which reads the threads of live
+# processes itself (it was guestgate-pins.sh of 5d5 until vc5-zc5).
 pins() {
 	local args TEXT
 	args=$(safe_args "$1" --run "$RUN" "${@:2}") || exit 2
-	joined nfs7-rocky.sh guestgate-pins.sh || return
+	reviewed nfs7-rocky.sh || return
 	"${ROCKY[@]}" "bash -s -- $args" < <(printf '%s' "$TEXT")
 }
 

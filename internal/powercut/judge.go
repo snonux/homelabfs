@@ -322,12 +322,19 @@ func (j *judge) logged(e RoundEvidence, job Job, key string, given int) int {
 	return e.Acks.Count[key]
 }
 
+// keeps: the volume is whole, or its start refused a torn tail and the copy
+// without it is whole, and it stands after every one of the want acknowledged
+// operations, at most Window later. The rehearsal's kill test asks the same.
+func keeps(r Result, want int) bool {
+	whole := r.Outcome == OutcomeOK || r.Outcome == OutcomeTorn && r.Tail != nil
+	return whole && r.At >= want && r.At <= want+Window
+}
+
 func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	t := j.of(job.Case)
 	want := j.logged(e, job, job.Name, r.Logged)
 	at := fmt.Sprintf("round %d %s", e.Round.Number, job.Name)
-	whole := r.Outcome == OutcomeOK || r.Outcome == OutcomeTorn && r.Tail != nil
-	if !whole || r.At < want || r.At > want+Window {
+	if !keeps(r, want) {
 		text := fmt.Sprintf("%s: outcome %q, state after %d operations, %d acknowledged", at, r.Outcome, r.At, want)
 		if r.Logged != want {
 			text += fmt.Sprintf(" (the verifier was given %d)", r.Logged)

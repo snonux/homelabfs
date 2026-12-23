@@ -363,8 +363,9 @@ start_deadman() {
 
 start() {
 	if [ "$APPLY" = 0 ] && [ ! -f "$CONFIG" ]; then
-		dry_check "$CONFIG exists (volume-init --apply makes it); $BIN matches bin.sha256"
-		[ ! -e "$BIN" ] || bin_ok
+		dry_check "$CONFIG exists (volume-init --apply makes it); $BIN matches bin.sha256 (the first volume-init --apply writes it)"
+		# A staged binary is checked once there is something to compare it with.
+		[ ! -e "$BIN" ] || [ ! -e "$RUNDIR/bin.sha256" ] || bin_ok
 	else
 		[ -f "$CONFIG" ] || fail "no volume $VOL (volume-init first)"
 		bin_ok

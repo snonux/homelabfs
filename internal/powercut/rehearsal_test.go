@@ -233,13 +233,58 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback) {
-				t.Errorf("round %d: %+v", n, r)
+			if torn, wrong := killResult(r); wrong != "" {
+				t.Errorf("round %d: %s: %+v", n, wrong, r)
+			} else if torn {
+				t.Logf("round %d: %s: a torn tail at %d of %d, every acknowledgement in front of it", n, r.Job, r.Tail.At, r.Tail.Size)
 			}
 		}
 		all = append(all, e)
 	}
 	return all
+}
+
+// killResult judges one volume of a killed round as JudgeCuts does: whole, or
+// a torn tail that the start refused and the copy without it proves (counted,
+// with torn true), and every acknowledged operation there. wrong says what is
+// not so.
+func killResult(r Result) (torn bool, wrong string) {
+	switch {
+	case r.Streams != nil && r.Outcome != OutcomeOK: // frames: a stream lost an acknowledged one
+		return false, fmt.Sprintf("outcome %q", r.Outcome)
+	case r.Streams == nil && !keeps(r, r.Logged):
+		return false, fmt.Sprintf("outcome %q, state after %d operations, %d acknowledged", r.Outcome, r.At, r.Logged)
+	case r.Fallback != "" && !harmless(Job{}, r.Fallback):
+		return false, "rebuilt: " + r.Fallback
+	}
+	return r.Outcome == OutcomeTorn, ""
+}
+
+// TestKillResult: a torn tail is no loss for a kill either, but a lost
+// acknowledgement still is, torn or not.
+func TestKillResult(t *testing.T) {
+	tail := &Tail{File: "s", At: 738, Size: 985}
+	for _, tc := range []struct {
+		name  string
+		r     Result
+		torn  bool
+		wrong bool
+	}{
+		{"whole", Result{Outcome: OutcomeOK, Logged: 300, At: 301}, false, false},
+		{"a torn tail, all acknowledged", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 300}, true, false},
+		{"a torn tail and a lost acknowledgement", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 280}, false, true},
+		{"torn without its tail", Result{Outcome: OutcomeTorn, Logged: 300, At: 300}, false, true},
+		{"lost", Result{Outcome: OutcomeLost, Logged: 300, At: 280}, false, true},
+		{"refused", Result{Outcome: OutcomeRefused, Logged: 300, At: -1}, false, true},
+		{"too new", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 300 + Window + 1}, false, true},
+		{"frames, whole", Result{Outcome: OutcomeOK, Streams: []Stream{{Whole: 5, Logged: 5}}}, false, false},
+		{"frames, a lost acknowledgement", Result{Outcome: OutcomeLost, Streams: []Stream{{Whole: 4, Logged: 5}}}, false, true},
+	} {
+		torn, wrong := killResult(tc.r)
+		if torn != tc.torn || (wrong != "") != tc.wrong {
+			t.Errorf("%s: torn %v, wrong %q", tc.name, torn, wrong)
+		}
+	}
 }
 
 // TestKillInUndo kills the writer at each point of the undo of a failed journal

@@ -1188,101 +1188,18 @@ for _name in [n for n in dir(nfs7.Serve) if n.startswith('test_')]:
         setattr(Kill, _name, None)  # only the rig is reused, not its tests
 
 
-# The second thread of a live process, in a mount namespace of its own, with a tmpfs
-# whose source is f3's export. Prints "PID TID DIR".
-THREAD_HOLDS = r'''
-import ctypes, os, sys, tempfile, threading, time
-libc = ctypes.CDLL(None, use_errno=True)
-d = tempfile.mkdtemp(dir=sys.argv[1])
-def hold():
-    os.unshare(os.CLONE_NEWNS)
-    bad = libc.mount(None, b'/', None, 16384 | 1 << 18, None) or libc.mount(b'172.31.254.1:/', d.encode(), b'tmpfs', 0, b'size=1m')
-    print(*(['no'] if bad else [os.getpid(), threading.get_native_id(), d]), flush=True)
-    time.sleep(60)
-threading.Thread(target=hold).start()
-'''
-
-
-class Pins(nfs7.RockyRealProc):
-    """Batch review 8, N5: guestgate-pins.sh on this machine's /proc. The tests of the
-    plain pin-check that this class inherits must hold with it too."""
-
-    def setUp(self):
-        super().setUp()
-        base = self.r.text
-        self.assertTrue(base.endswith('\nmain "$@"\n'))
-        self.r.text = base[:-len('main "$@"\n')] + (HERE / 'guestgate-pins.sh').read_text()
-
-    def test_a_mount_that_only_one_thread_of_a_live_process_holds(self):
-        helper = self.r.tmp / 'thread_holds.py'
-        helper.write_text(THREAD_HOLDS)
-        h = subprocess.Popen([sys.executable, '-I', str(helper), str(self.r.tmp)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(h.communicate)
-        self.addCleanup(h.kill)
-        line = h.stdout.readline().split()
-        if len(line) != 3:
-            h.kill()
-            self.skipTest('no mount namespace here: %s' % h.stderr.read()[-300:])
-        pid, tid, d = line
-        self.assertNotIn(d, Path('/proc/%s/mountinfo' % pid).read_text())
-        self.assertIn(d, Path('/proc/%s/task/%s/mountinfo' % (pid, tid)).read_text())
-        self.r.text = self.r.text.replace('/^nfs4?$/', '/^(nfs4?|tmpfs)$/', 1)
-        p = self.r.run('pin-check', '--run', RUN)
-        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
-        self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %s/%s %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
-        self.assertIn('RESULT PINNED', p.stdout)
-
-
-class PinsFake(unittest.TestCase):
-    """Its guards, on a made-up /proc."""
-
-    def setUp(self):
-        self.r = nfs7.Rig(self, 'nfs7-rocky.sh', nfs7.ROCKY_FAKES)
-        nfs7.rocky_host(self.r)
-        self.r.text = self.r.text[:-len('main "$@"\n')] + (HERE / 'guestgate-pins.sh').read_text()
-        for p in (self.r.root / 'proc').glob('[0-9]*'):  # the rig's own have no threads
-            (p / 'task').mkdir(exist_ok=True)
-
-    def thread(self, tid, ns, mountinfo):
-        t = self.r.root / 'proc/70' if tid == 70 else self.r.root / ('proc/70/task/%d' % tid)
-        (t / 'ns').mkdir(parents=True)
-        target = self.r.root / ('ns-%d' % ns)
-        target.touch()
-        (t / 'ns/mnt').symlink_to(target)
-        (t / 'status').write_text('State:\tS (sleeping)\n')
-        if mountinfo is None:
-            (t / 'mountinfo').mkdir()
-        else:
-            (t / 'mountinfo').write_text(mountinfo)
-        return t
-
-    def test_only_a_thread_with_another_namespace_is_read(self):
-        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
-        self.thread(71, 1, None)  # as the process: its table is not needed
-        p = self.r.run('pin-check', '--run', RUN)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.thread(72, 2, None)
-        p = self.r.run('pin-check', '--run', RUN)
-        self.assertEqual(p.returncode, 2, p.stdout)
-        self.assertIn('cannot read the mount table of 70/72', p.stdout)
-
-    def test_a_namespace_that_cannot_be_compared_is_read(self):
-        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
-        t = self.thread(71, 1, nfs7.MOUNTINFO_ROOT + nfs7.MOUNTINFO_PIN)
-        (t / 'ns/mnt').unlink()
-        self.assertEqual(self.r.run('pin-check', '--run', RUN).returncode, 3)
-
-    def test_the_threads_of_a_live_process_cannot_be_read(self):
-        self.thread(70, 1, nfs7.MOUNTINFO_ROOT)
-        p = self.r.run('pin-check', '--run', RUN)
-        self.assertEqual(p.returncode, 2, p.stdout)
-        self.assertIn('cannot read the mount table of 70:', p.stdout)
+class Pins(unittest.TestCase):
+    """Batch review 8, N5: a mount that only one thread of a live process holds. The
+    check is now in nfs7-rocky.sh itself (test_nfs7_tools RockyThreads); the gate
+    sends that file unchanged, and guestgate-pins.sh is gone."""
 
     def test_the_driver_uses_it(self):
         """For every pin-check and for the rollback, which looks at the mounts first."""
         text = SCRIPT.read_text()
         self.assertEqual(re.findall('rocky_tool nfs7-rocky.sh (?:pin-check|rollback)', text), [])
         self.assertEqual(sorted(set(re.findall(r'\bpins (pin-check|rollback)', text))), ['pin-check', 'rollback'])
+        self.assertNotIn('guestgate-pins.sh', text)
+        self.assertFalse((HERE / 'guestgate-pins.sh').exists())
 
 
 class RockyPart(unittest.TestCase):
