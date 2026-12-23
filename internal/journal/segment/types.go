@@ -112,6 +112,9 @@ type Recovery struct {
 	Stream   Stream
 	Segments []Summary
 	Next     uint64
+	// leftovers are the files below the anchor of a trimmed journal, by first
+	// sequence (retained skips them), with their sizes.
+	leftovers map[uint64]int64
 }
 
 // Writer serializes local appends and barriers. Any I/O/failpoint error poisons
@@ -127,6 +130,9 @@ type Writer struct {
 	previous *record.FrameRef
 	segments map[record.UUID]struct{}
 	bytes    int64
+	// leftovers are the files that a trim below the anchor has still to
+	// unlink. Every discovery counts them, so segments and bytes do too.
+	leftovers map[uint64]int64
 	// base is the sequence before the first retained frame: the anchor of
 	// a trimmed stream, 0 from genesis (S6).
 	base    uint64

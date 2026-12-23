@@ -184,15 +184,32 @@ func (m memoryStream) Next(history record.OriginStream, creator record.Launch) (
 
 // pump lets the Machine dispatch until it is idle or holds an outstanding
 // slot; it runs inside serial.Sequence.
-func (c *closure) pump(ctx context.Context) (sequencer.Event, error) {
+//
+// A grant or a denial that could not be sent is an error only for own, the
+// request whose step this is (zero: none). Any other step is that of another
+// node, whose published write must be answered whatever became of this one. The
+// carrier ends the session that lost the message; a grant's slot stays open, as
+// for any grant that is lost.
+func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, error) {
 	var e sequencer.Event
 	for range 64 {
 		var err error
-		if e, err = c.machine.Step(ctx); err != nil || e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
+		e, err = c.machine.Step(ctx)
+		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
 			return e, err
+		}
+		if e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
+			return e, nil
 		}
 	}
 	return e, nil
+}
+
+// withdraw takes back what a closed session left in the Machine's queue. It
+// does not dispatch: every session may be closing (an install), and a grant
+// would then go to a node that is gone as well.
+func (c *closure) withdraw(session fsapi.UUID) error {
+	return c.serial.Sequence(context.Background(), func(context.Context) error { return c.machine.Withdraw(session) })
 }
 
 // buildOrigin builds this node's origin on its first READY session with M.

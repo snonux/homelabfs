@@ -42,7 +42,7 @@ func adminFixture(t *testing.T, hooks bool) (Config, string, *localService, *adm
 		t.Fatal(err)
 	}
 	name := filepath.Join(base, "config.json")
-	if err := writeNewJSON(name, c); err != nil {
+	if err := writeNewJSON(t.Context(), name, c); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := initVolume(t.Context(), c); err != nil {
@@ -247,7 +247,7 @@ func TestAdminStatusRefusesAnotherNode(t *testing.T) {
 	if err := os.Remove(node); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeNewJSON(node, nodeIdentity{FormatVersion: formatVersion, NodeID: other.String()}); err != nil {
+	if err := writeNewJSON(t.Context(), node, nodeIdentity{FormatVersion: formatVersion, NodeID: other.String()}); err != nil {
 		t.Fatal(err)
 	}
 	c.NodeID = other.String()

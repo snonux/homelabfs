@@ -19,7 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-// pki is one case's own CA. Its keys live as long as the run directory.
+// pki is one case's own CA. Its keys live as long as the case (makeKeys).
 type pki struct {
 	t                 *testing.T
 	dir, ca           string

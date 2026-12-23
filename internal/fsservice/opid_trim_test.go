@@ -20,9 +20,8 @@ import (
 // what a restart would build, no more and no less.
 
 // trimmingConfig turns Reuse and Trim on with small intervals and segments
-// and leaves every limit at its default. With the default interval and
-// segment size small writes reach a limit before the first trim (Durability
-// part 3, "small writes can reach a limit before the first trim").
+// and leaves every limit at its default, so trims are frequent. Runs with the
+// default sizes are in history_pace_test.go.
 func trimmingConfig(c *Config) {
 	c.Storage.Reuse, c.Storage.Trim = true, true
 	c.Storage.IntervalBytes = 1 << 10

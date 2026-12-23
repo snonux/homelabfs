@@ -127,6 +127,8 @@ default": fail closed, smallest scope, feature deferred):
 - **Node READY (smallest scope).** A node is READY only with an installed
   authority that admits its launch and a READY session with its dependency: A
   for every node other than A, and B (the owner-origin memory partner) for A.
+  With a readiness gate, or with the client path (task 9d5), A has none: remote
+  O+A completions need no B, and `OwnerOriginReady` gates A's own.
   Reads are served only when the node is READY and the request arrives on a
   READY session from that session's bound peer, under the same authority and
   closure. Closing a session calls every registered close hook

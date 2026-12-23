@@ -143,7 +143,7 @@ func allowedFile(p, role string) bool {
 		return p == "format.json" || role == "data" && (p == indexFile || p == "CURRENT" || strings.HasPrefix(p, "CURRENT.tmp-") && uuidName(strings.TrimPrefix(p, "CURRENT.tmp-")))
 	}
 	if parts[0] == "staging" && len(parts) == 3 {
-		return uuidName(parts[1]) && (parts[2] == "allocation.json" || parts[2] == "catalog.json" || parts[2] == "manifest.json")
+		return uuidName(parts[1]) && (parts[2] == "allocation.json" || parts[2] == allocationTemp || parts[2] == "catalog.json" || parts[2] == "manifest.json")
 	}
 	if parts[0] == "checkpoints" {
 		if role == "data" {

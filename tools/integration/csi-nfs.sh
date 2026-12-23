@@ -18,8 +18,8 @@
 #
 # SIGTERM, SIGHUP or Ctrl-C ends the running cases too; there is no result.txt then.
 # SIGKILL to this script does not end them. A case that failed or was interrupted leaves
-# its directory /var/tmp/hfs-csi-* (root's, about 120 MB, with the keys of that run
-# only). Nothing removes it later: look at it, then delete it.
+# its directory /var/tmp/hfs-csi-* (root's, about 120 MB). It has no keys: they are in
+# memory and end with the case. Nothing removes it later: look at it, then delete it.
 #
 # "run" replaces DIR/logs and DIR/result.txt only if an earlier run made them.
 #
@@ -88,7 +88,7 @@ stop() {
 		done
 		kill -KILL -- "-$group" 2>/dev/null || true
 	fi
-	echo "csi-nfs: ended by SIG$1, no result; the cases leave their /var/tmp/hfs-csi-* there" >&2
+	echo "csi-nfs: ended by SIG$1, no result; the cases leave their /var/tmp/hfs-csi-* there, without keys" >&2
 	exit $((128 + $2))
 }
 

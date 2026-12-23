@@ -137,10 +137,10 @@ func (s *supervisor) restartable(ctx context.Context) error {
 	}
 	c, err := within(&s.volume, "the check of the configuration and the volume", func() (Config, error) {
 		c, err := s.check(ctx)
-		if err == nil && volumeHeld(c) {
+		if err == nil && volumeHeld(c.Config) {
 			err = errVolumeHeld
 		}
-		return c, err
+		return c.Config, err
 	}, nil)
 	if err != nil {
 		return err

@@ -91,6 +91,10 @@ serve() {
 		case " $* " in *' --restart '* | *' --g8 '*) ;; *) [ -e "$RDIR/vols/$name" ] || return 0 ;; esac
 		plain_serve stop "$@"
 		;;
+	logs) # as guestgate-f3.sh: a volume goes only after its daemon's logs were kept
+		tail -n +1 -- "$RDIR/vols/$name"/life-*/server.* /dev/null
+		echo 'LOGS END'
+		;;
 	cleanup) [ "$(cat "$RDIR/vols/$name/verdict" 2>/dev/null)" = passed ] && rm -rf --one-file-system -- "$RDIR/vols/${name:?}" ;;
 	pin) return 0 ;;
 	*) plain_serve "$action" "$@" ;;
@@ -114,6 +118,11 @@ r_kill9() {
 client() {
 	local action=$1 mnt='' out rc=0
 	case $action in
+	mount) # the lines of nfs7-client.sh, which the evaluator reads
+		out=$(plain_client "$@") || rc=$?
+		case $out in mounted*) printf 'PASS mount%s\n' "${out#mounted}" ;; *) printf 'FAIL mount %s\n' "$out" ;; esac
+		return "$rc"
+		;;
 	umount)
 		out=$(plain_client "$@") || rc=$?
 		case $out in unmounted*) printf 'PASS umount%s\n' "${out#unmounted}" ;; '') ;; *) printf 'FAIL umount %s\n' "$out" ;; esac
@@ -143,9 +152,12 @@ f3_tool() {
 	mkdir -p "$RDIR/f3/var/tmp"
 	sed "s|^ROOT=\$|ROOT=$RDIR/f3|" "$LAB/nfs7-serve.sh" | sh -s -- "${@:2}"
 }
-# r_pin_check: the real pin-check of nfs7-rocky.sh, read-only: 0 no mount, 3 pinned.
+# r_pin_check: the real pin-check, as `pins` sends it, read-only: 0 no mount, 3 pinned.
 R_PROC=/proc
-r_pin_check() { sed "s|^PROC=.*|PROC=$R_PROC|" "$LAB/nfs7-rocky.sh" | bash -s -- pin-check --run "$RUN"; }
+r_pin_check() { { head -n -1 "$LAB/nfs7-rocky.sh"; cat "$LAB/guestgate-pins.sh"; } | sed "s|^PROC=.*|PROC=$R_PROC|" | bash -s -- pin-check --run "$RUN"; }
+
+# The tools and the evaluator are this checkout's: only plan makes a copy.
+evaluator() { python3 -B "$EVAL" "$@"; }
 
 # No jail, connection, table or holder is ever made here.
 left_over() { :; }
@@ -194,7 +206,7 @@ g7_pods() {
 # verdict: the real evaluator's; what only Rocky can satisfy does not count.
 verdict() {
 	local out
-	out=$(python3 -B "$EVAL" attempt "$E" "$G" "$CASE-$NN") || true
+	out=$(evaluator attempt "$E" "$G" "$CASE-$NN") || true
 	R_VERDICT=$(python3 -c '
 import json, re, sys
 j = json.loads(sys.argv[1])
@@ -251,7 +263,7 @@ r_case() {
 	! grep -q '^FOUND' <<<"$R_VERDICT"
 }
 
-r_cases() { python3 -B "$EVAL" table | awk '{print $1, $2}'; }
+r_cases() { evaluator table | awk '{print $1, $2}'; }
 r_step_names() { r_cases | awk '{s = ($1 == "G8" && $2 != "open") ? "(SKIP)" : ""; print $1 "-" $2 s; if ($1 == "G7") print "G7-podman-selinux(SKIP)"} END {print "cleanup-pinned"; print "audit-control"}'; }
 
 r_steps() {

@@ -65,7 +65,7 @@ func fullInput() VolumeInput {
 		Volume:      volume,
 		Origins:     []record.UUID{nodeA, nodeB, nodeC},
 		Build:       BuildInfo{Version: "v0.0.0-test", GoVersion: "go1.26.0"},
-		Admin:       &admin.Status{Volumes: []admin.VolumeStatus{{VolumeID: volume.String(), NormalPublication: false}}},
+		Admin:       &admin.Status{Volumes: []admin.VolumeStatus{{VolumeID: volume.String(), NormalPublication: false, History: historyInput()}}},
 		SnapshotAge: &snap, OperationAge: &operation, FrontendServing: &frontend, ServingAdmitted: true,
 		Recovery:  &recovery.Status{Closure: uid(0x07), Phase: recovery.Serving, Hold: recovery.Running, RecoveryReady: true},
 		PhaseAge:  &phase,

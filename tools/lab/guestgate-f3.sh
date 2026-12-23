@@ -1,6 +1,7 @@
 # shellcheck shell=sh disable=SC2154
 # guestgate-f3.sh (task tb5): `kill -9` of the run's daemon on f3, for the
-# guest gate's G3, G8 killed and G9 killed (docs/lab/Guest-gate.md).
+# guest gate's G3, G8 killed and G9 killed (docs/lab/Guest-gate.md), and what the
+# gate must know of a daemon that ended by itself.
 #
 # Not a script of its own: guestgate.sh sends the unchanged nfs7-serve.sh
 # without its last line (main "$@"), then this file, to `sh -s` on f3 (as root
@@ -15,6 +16,15 @@
 #
 #   stop ...           of a volume whose directory is gone (a passed attempt's), with
 #                      nothing that must answer after it: done, not a failure.
+#
+#                      Before every stop, and when kill9 finds no daemon: one line for each
+#                      run lifetime since the last `start` that is dead although no tool
+#                      ended it (review of the fill, F1). nfs7-serve.sh's stop says only
+#                      "no live lifetime" then, and 0. The evaluator judges the line, so
+#                      the exit status stays stop's own.
+#
+#   logs ...           read-only: what the volume's daemons, their wrapper and the dead-man
+#                      wrote, the last 1 MiB of each file; "LOGS END" is the last line.
 #
 #   init-small ...     nfs7-serve.sh's own volume-init with JOURNAL_LOGICAL in place
 #                      of its LOGICAL: G4 journal only. The daemon keeps the whole
@@ -32,6 +42,8 @@
 # after the last heartbeat.
 #
 # Output: "KILLED pid=P life=N status=S"; 137 is death by SIGKILL.
+# "ENDED BY ITSELF life=N status=S ready=yes|no": S is server.exit, or unknown; ready
+# is whether that lifetime ever wrote its ready line.
 # Exit status: 0 done, 1 failed, 2 refused.
 
 JOURNAL_LOGICAL=16777216
@@ -40,10 +52,52 @@ JOURNAL_LOGICAL=16777216
 # shellcheck disable=SC2009 # pgrep has no fixed-string match
 others() { ps -ax -ww -o command= | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep; }
 
+# meant N: a tool ended lifetime N, or was about to: nfs7-serve.sh and kill9 write
+# that into the journal before they send a signal.
+meant() { grep -Eq "^[^ ]+ $NAME intent (stop|hung|kill9) life-$1( |\$)" "$JOURNAL" 2>/dev/null; }
+
+# ended_by_itself: under the volume lock, before this action's own intent. A lifetime
+# that was found once is named again at every later stop, because the first answer may
+# have been lost. The volume lives on in G8: `start` begins a new account (gate-since).
+ended_by_itself() {
+	[ "$APPLY" = 1 ] && [ -d "$VOL" ] || return 0
+	k=$(cat "$VOL/gate-since" 2>/dev/null || echo 1)
+	last=$(current)
+	while [ "$k" -le "${last:-0}" ]; do
+		D=$VOL/life-$k
+		if [ "$(mode_of "$D")" = run ] && ! alive "$D"; then
+			found=$(sed -n "s/^[^ ]* $NAME found life-$k ended by itself status=\([^ ]*\)\$/\1/p" "$JOURNAL" 2>/dev/null | tail -n 1)
+			if [ -z "$found" ] && ! meant "$k"; then
+				i=0
+				while [ ! -s "$D/server.exit" ] && [ "$i" -lt $((EXIT_S * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+				found=$(cat "$D/server.exit" 2>/dev/null) && [ -n "$found" ] || found=unknown
+				journal "found life-$k ended by itself status=$found"
+			fi
+			[ -z "$found" ] || say "ENDED BY ITSELF life=$k status=$found ready=$([ -n "$(ready_line "$D")" ] && echo yes || echo no)"
+		fi
+		k=$((k + 1))
+	done
+}
+
+logs() {
+	for f in "$VOL"/life-*/server.err "$VOL"/life-*/server.exit "$VOL"/life-*/server.out "$VOL"/life-*/server.log "$VOL/init.log"; do
+		[ -f "$f" ] || continue
+		say "== ${f#"$VOL"/} $(wc -c <"$f" | tr -d ' ') bytes"
+		tail -c 1048576 "$f"
+		say ''
+	done
+	for f in serve.journal watchdog.log; do
+		say "== $f, lines of $NAME"
+		[ ! -f "$RUNDIR/$f" ] || grep -F " $NAME " "$RUNDIR/$f" || true
+	done
+	say 'LOGS END'
+}
+
 kill9() {
 	[ -n "$NAME" ] || usage
 	L=$(life)
 	if ! live; then
+		ended_by_itself
 		[ "$APPLY" = 0 ] || refuse "no live nfs-serve of $VOL to kill"
 		dry_check "the daemon of $VOL runs"
 		say "+ kill -KILL its PID; remove $VOL/control/admin-VOLUME.sock"
@@ -75,8 +129,9 @@ gate_main() {
 	parse "$@"
 	# shellcheck disable=SC2034 # nfs7-serve.sh reads it
 	READY_S=100
-	[ "$APPLY" = 1 ] || say "DRY RUN: nothing is changed (add --apply)"
+	[ "$APPLY" = 1 ] || [ "$ACTION" = logs ] || say "DRY RUN: nothing is changed (add --apply)"
 	case $ACTION in
+	logs) logs ;;
 	init-small)
 		# shellcheck disable=SC2034 # nfs7-serve.sh's volume_init reads it
 		LOGICAL=$JOURNAL_LOGICAL
@@ -88,6 +143,10 @@ gate_main() {
 		;;
 	start)
 		lock
+		[ "$APPLY" = 0 ] || [ ! -d "$VOL" ] || {
+			n=$(current)
+			echo $((${n:-0} + 1)) >"$VOL/gate-since"
+		}
 		start
 		;;
 	stop)
@@ -95,6 +154,7 @@ gate_main() {
 		# lifetime ended.
 		[ -e "$VOL" ] || [ -n "$AFTER" ] || { say "no $VOL: nothing to stop"; return 0; }
 		lock
+		ended_by_itself
 		stop
 		;;
 	*) usage ;;

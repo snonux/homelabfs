@@ -240,8 +240,11 @@ class CleanStop(Case):
             for code in ('1', '2', '137'):
                 self.assertVerdict(status('exit status %s\n' % code), ev.FAIL, 'exit status ' + code)
             self.assertVerdict(status('FAIL lifetime 1 did not exit within 15 s after SIGTERM (not killed)\n'), ev.FAIL, 'did not')
+            # `no live lifetime` alone: its end was meant (a kill, a stop), or it never
+            # began. One that ended by itself has its own line: ServerErrors.
             for gap in ('', 'exit status unknown\n', 'no live lifetime\n'):
                 self.assertVerdict(status(gap), ev.INCONCLUSIVE, 'no clean stop')
+            self.assertVerdict(status(ended()), ev.FAIL, 'ended by itself')
             # Good and bad in one file is bad.
             self.assertVerdict(status('exit status 0\nexit status 2\n'), ev.FAIL, 'exit status 2')
 
@@ -315,6 +318,206 @@ class CleanStop(Case):
         out = io.StringIO()
         self.assertEqual(ev.main(['evaluate', str(self.root), '--gate', 'G8'], out), 1, out.getvalue())
         self.assertIn('open FAIL: 3 of 3 passed, 2 failed', out.getvalue())
+
+
+NOT_READY = 'FAIL lifetime /var/tmp/hfs-nfs7-x/v/life-2 not ready within 100 s (see its server.err)\n'
+NO_ANSWER = '\nNO ANSWER rc=%d\n'
+CHECKS = ('check.out', 'check.mountstats')
+STAGE_REFUSED = '{"op":"stage","ok":false,"error":"mount.nfs: Stale file handle","record":{}}\n'
+
+
+def ended(life=1, status='2', ready='yes'):
+    """What guestgate-f3.sh's stop prints of a lifetime that nobody ended."""
+    return 'ENDED BY ITSELF life=%s status=%s ready=%s\nno live lifetime\n' % (life, status, ready)
+
+
+class TwoVerdicts(Case):
+    """The verdict of one bad attempt, and of its gate after good repeats."""
+
+    def both(self, gate, case, files, gone=(), rc=1, why='', acted=None):
+        """(attempt, verdict of the gate): one bad attempt, then as many good
+        ones as the gate needs."""
+        shutil.rmtree(self.root / gate, True)
+        (self.root / 'journal').unlink(missing_ok=True)
+        d = fx.attempt(self.root, gate, case, 1)
+        for name, text in files.items():
+            (d / name).write_text(text)
+        for name in gone:
+            (d / name).unlink()
+        j = json.loads((d / 'attempt.json').read_text())
+        j.update(rc=rc, why=why, acted=acted or j['acted'])
+        (d / 'attempt.json').write_text(json.dumps(j))
+        fx.seal(d)
+        for c, runs, _ in ev.TABLE[gate]:
+            for n in range(1, runs + 1):
+                fx.attempt(self.root, gate, c, n + (c == case))
+        return self.judge(d), ev.judge_gate(self.root, gate, fx.RUN, fx.VALUES)['verdict']
+
+    def fails(self, text, *args, **kw):
+        a, gate = self.both(*args, **kw)
+        self.assertVerdict(a, ev.FAIL, text)
+        self.assertEqual(gate, ev.FAIL)
+
+    def gap(self, text, *args, **kw):
+        a, _ = self.both(*args, **kw)
+        self.assertVerdict(a, ev.INCONCLUSIVE, text)
+
+
+class ServerErrors(TwoVerdicts):
+    """Review of the fill, F1 and F2: an error of the server that no workload could
+    report is a FAIL, and good repeats do not hide it."""
+
+    def test_the_table_of_the_review(self):
+        never = 'the daemon did not start'
+        for label, text, args in (
+                ('1 dead before the last stop', 'ended by itself.*status 2', ('G1', 'mount', {'stop.txt': ended()}, (), 0)),
+                ('2 after a kill and a restart', 'ended by itself', ('G3', 'kill', {'stop.txt': ended(2)}, (), 0)),
+                ('3 after a clean restart', 'ended by itself', ('G9', 'between', {'stop.txt': ended(2)}, (), 0)),
+                ('4 does not start', 'server.txt: FAIL lifetime', ('G1', 'mount', {'server.txt': NOT_READY, 'umount.txt': 'not mounted\n', 'stop.txt': ended(ready='no')}, ['basic.out'], 1, never)),
+                ('5 refuses the first mount', 'mount.txt: FAIL mount', ('G1', 'mount', {'mount.txt': 'mount.nfs: access denied by server\nFAIL mount /x\n', 'umount.txt': 'not mounted\n'}, ['basic.out'], 1, 'mount a failed')),
+                ('6 ESTALE after kill -9', 'mount.txt: FAIL mount', ('G3', 'kill', {'mount.txt': fx.MOUNTED + 'mount.nfs: Stale file handle\nFAIL mount /x\n'}, CHECKS, 1, 'mount a failed')),
+                ('7 the full volume', 'mount.txt: FAIL mount', ('G4', 'payload', {'mount.txt': fx.MOUNTED + 'mount.nfs: Input/output error\nFAIL mount /x\n'}, CHECKS, 1, 'mount a failed')),
+                ('8 after the loss of authority', 'server.txt: FAIL lifetime', ('G10', 'revoked', {'server.txt': fx.READY + NOT_READY}, CHECKS, 1, never)),
+                ('9 podman gets EIO', 'pods: .*input/output error', ('G7', 'pods', {'pods.out': 'Error: statfs /var/tmp/x/mnt-a: input/output error\n' * 2}, ['avc.txt'], 1, 'pods gave no result (rc 1)')),
+                ('10 nodemount is refused', 'nodemount.*Stale file handle', ('G8', 'clean', {'nm.txt': STAGE_REFUSED}, ['acks.out', 'restart.txt', 'record.json', *CHECKS], 1, 'nodemount did not mount')),
+                ('11 fileid changed', 'fileid changed', ('G4', 'names', {'kernel.log': 'KERNLOG BEGIN\nkernel: NFS: server 172.31.254.1 error: fileid changed\nKERNLOG END rc=0\n'}, (), 0)),
+                ('12 a readdir loop', 'readdir loop', ('G4', 'names', {'kernel.log': 'KERNLOG BEGIN\nkernel: NFS: directory /d contains a readdir loop.Please contact your server vendor.\nKERNLOG END rc=0\n'}, (), 0)),
+                ('13 control', 'exit status 2', ('G1', 'mount', {'stop.txt': 'exit status 2\n'}, (), 0))):
+            with self.subTest(label):
+                self.fails(text, *args)
+
+    def test_no_answer_stays_a_gap(self):
+        """124 and 137 are the time limit, 255 is ssh."""
+        for rc in (124, 137, 255):
+            no = NO_ANSWER % rc
+            for gate, case, files, gone in (
+                    ('G1', 'mount', {'server.txt': no, 'umount.txt': 'not mounted\n', 'stop.txt': 'no live lifetime\n'}, ['basic.out', 'mount.txt']),
+                    ('G1', 'mount', {'mount.txt': no, 'umount.txt': 'not mounted\n'}, ['basic.out']),
+                    ('G10', 'revoked', {'server.txt': fx.READY + no, 'stop.txt': 'no live lifetime\n'}, CHECKS),
+                    ('G8', 'clean', {'nm.txt': no}, ['acks.out', 'restart.txt', 'record.json', *CHECKS])):
+                with self.subTest(gate=gate, rc=rc, files=sorted(files)):
+                    self.gap('.', gate, case, files, gone)
+
+    def test_a_lifetime_that_ended_by_itself(self):
+        for gate, case in ALL_CASES:
+            for status in ('0', '2', '137', 'unknown'):
+                with self.subTest(gate=gate, case=case, status=status):
+                    self.fails('ended by itself.*' + status, gate, case, {'stop.txt': ended(status=status)})
+        # Also if refuse-all answers since then, and wherever it was found.
+        self.fails('ended by itself', 'G2', 'ids', {'stop.txt': ended().splitlines(True)[0] + '+ kill -TERM 5\n'})
+        self.fails('ended by itself', 'G8', 'open', {'restart.txt': ended() + fx.READY})
+        self.fails('ended by itself', 'G3', 'kill', {'kill.txt': ended().splitlines(True)[0] + 'REFUSED no live nfs-serve\n'})
+        self.fails('ended by itself', 'G10', 'revoked', {'dead.txt': ended()})
+
+    def test_the_three_exceptions(self):
+        """The start was never seen to work, an answer was lost, or a stop for memory."""
+        for what, args, kw in (
+                ('never ready', ('G1', 'mount', {'stop.txt': ended(ready='no')}), {}),
+                ('the answer to the start was lost', ('G1', 'mount', {'server.txt': NO_ANSWER % 255, 'stop.txt': ended()}), {}),
+                ('to the restart', ('G9', 'between', {'restart.txt': NO_ANSWER % 124, 'stop.txt': ended(2)}), {}),
+                ('to the planned action', ('G3', 'kill', {'stop.txt': ended(2)}), {'acted': {'acks': 'lost'}}),
+                ('memory', ('G4', 'journal', {'stop.txt': ended()}), {'acted': {'fill': 'phase-c'}})):
+            with self.subTest(what):
+                self.gap('ended by itself', *args, **kw)
+        # Another call without an answer is no excuse.
+        self.fails('ended by itself', 'G1', 'mount', {'umount.txt': NO_ANSWER % 124, 'stop.txt': ended()})
+
+    def test_the_driver_saw_every_start_and_every_mount(self):
+        for gate, case in ALL_CASES:
+            for name, text in (('server.txt', 'ready lifetimes'), ('mount.txt', 'finished mount')):
+                with self.subTest(gate=gate, case=case, file=name):
+                    self.gap(text, gate, case, {name: '+ something\n'})
+        self.gap('nodemount', 'G8', 'killed', {'nm.txt': '+ something\n'})
+
+    def test_g7_the_server_was_asked(self):
+        self.gap('WRITE', 'G7', 'pods', {'pods.mountstats': fx.mountstats()})
+
+    def test_the_report_names_the_attempts_that_were_stopped_for_memory(self):
+        """The gate can still pass with such an attempt; whoever reads it must see it."""
+        self.both('G4', 'journal', {}, acted={'fill': 'phase-c'})
+        out = io.StringIO()
+        ev.main(['evaluate', str(self.root), '--gate', 'G4'], out)
+        self.assertIn('stopped for memory: journal-01', out.getvalue())
+        out = io.StringIO()
+        ev.main(['evaluate', str(self.root), '--gate', 'G4', '--json'], out)
+        cases = {c['case']: c for c in json.loads(out.getvalue())['gates'][0]['cases']}
+        self.assertEqual((cases['journal']['stopped_for_memory'], cases['names']['stopped_for_memory']), (['journal-01'], []))
+
+
+class WhoseFault(TwoVerdicts):
+    """Batch review 8, B1, N1 to N4: an error of the server is never repeated away, and
+    one of the guest or of podman is not the server's."""
+
+    def test_a_mapped_file_of_g9_gives_sigbus(self):
+        """SQLite maps wal.db-shm from the mount."""
+        for case in ('between', 'during', 'killed'):
+            for name, kind in (('sqlite', 'sqlite'), ('check', 'sqlite-check'), ('fresh', 'sqlite-check')):
+                with self.subTest(case=case, workload=name):
+                    files, why = {name + '.out': 'PROGRESS %s 1 op ok 1.5\n' % kind}, name + ' gave no result (rc 135)'
+                    self.fails('%s ended by SIGBUS' % name, 'G9', case, files, why=why)
+                    self.gap('.', 'G9', case, files, why=why, acted={name: 'phase-c'})
+                    # 124 is the time limit, and another workload has no file mapped.
+                    self.gap('.', 'G9', case, files, why=why.replace('135', '124'))
+
+    def test_a_stop_for_memory_explains_a_sigbus_of_g5(self):
+        files, why = {'mmap.out': 'PROGRESS mmap 1 op ok 1.5\n'}, 'mmap gave no result (rc 135)'
+        self.fails('SIGBUS', 'G5', 'mmap', files, why=why)
+        self.gap('SIGBUS', 'G5', 'mmap', files, why=why, acted={'mmap': 'phase-c'})
+
+    def test_a_pod_that_podman_did_not_start(self):
+        error = 'Error: crun: executable file `sh` not found in $PATH\n'
+        waits = 'POD a START\nPOD a FAIL round 1: nothing from b after 60 s\n'
+        self.gap('pod b was not started', 'G7', 'pods', {'pods.out': error + waits})
+        # b was there and wrote nothing, or what it wrote did not come to a.
+        for line in ('POD b START\n', 'PROGRESS pods-b 1 round ok 3.1\n', 'POD b FAIL round 1: write: Input/output error\n'):
+            self.fails('nothing from b', 'G7', 'pods', {'pods.out': line + waits})
+        # The mount's error in podman's own words stays the server's; the image store's is not.
+        self.fails('mnt-a: input', 'G7', 'pods', {'pods.out': 'Error: statfs /var/tmp/x/mnt-a: input/output error\n' + waits})
+        self.gap('.', 'G7', 'pods', {'pods.out': 'Error: open /var/lib/containers/storage/x: input/output error\n' + waits})
+
+    def test_the_guests_own_full_disk(self):
+        good = {'integrity': 'ok', 'rows': 500}
+        out = lambda **f: {'check.out': fx.log('sqlite-check', 5, ok=False, **dict(good, **f))}
+        self.gap("the guest's own /var/tmp: ENOSPC", 'G9', 'between', out(local='ENOSPC', direct_integrity=None, direct_rows=None))
+        self.gap("the guest's own /var/tmp", 'G9', 'between', out(direct_integrity='database or disk is full', direct_rows=-1))
+        # What the server says of its own files counts all the same.
+        self.fails('integrity_check says database', 'G9', 'between', out(local='ENOSPC', integrity='database disk image is malformed', rows=-1))
+        self.fails('says database or disk is full', 'G9', 'between', out(integrity='database or disk is full', rows=-1, direct_integrity='ok', direct_rows=500))
+        self.fails('ENOSPC', 'G9', 'between', {'check.out': fx.log('sqlite-check', 1, ok=False, error='ENOSPC')})
+        self.gap('no space', 'G8', 'clean', {'nm.txt': STAGE_REFUSED.replace('mount.nfs: Stale file handle', 'write /var/tmp/x/nm/state/r.new: no space left on device')})
+
+    def test_an_error_after_the_dead_man_acted_names_it(self):
+        line = '2027-01-01T%s:30Z g3-kill-01 dead-man: no heartbeat for 121 s\n'
+        eio = {'acks.out': fx.acks(20, 60, ok=False, errors=['EIO'])}
+        for when, named in (('10:00', True), ('09:00', False)):
+            a, _ = self.both('G3', 'kill', dict(eio, **{'daemon.log': '== watchdog.log\n' + line % when + 'LOGS END\n'}))
+            self.assertVerdict(a, ev.FAIL, 'did not go on')
+            self.assertEqual(any('EIO' in f and 'dead-man' in f and 'no heartbeat for 121 s' in f for f in a.fails), named, a.fails)
+            self.assertEqual('dead_man' in a.facts, named)
+
+    # Four rules of tb5 that no test held.
+    def test_a_remove_that_was_refused_is_not_back(self):
+        f = json.loads(fx.files_of('G4', 'objects')['fill.out'].splitlines()[-1][7:])
+        self.assertTrue(f['remove_ok'])
+        files = {'fill.out': fx.log('fill', 2868, ok=False, kind='objects', made=2867, error='ENOSPC', remove_ok=False),
+                 'check.out': fx.log('fill-check', 3, ok=False, kind='objects', found=2866, data_ok=True, gone_ok=False, remove_ok=True)}
+        a, _ = self.both('G4', 'objects', files)
+        self.assertVerdict(a, ev.FAIL, 'refused a remove before the restart')
+        self.assertNotIn('is back', ' '.join(a.fails))
+
+    def test_the_first_error_of_g10_may_come_during_the_action(self):
+        """From its begin on: the answer to the driver may come later than the EIO."""
+        span = fx.planned('G10', 'revoked')
+        out = fx.files_of('G10', 'revoked')['acks.out']
+        at = lambda t: {'acks.out': re.sub('"error_at": [0-9.]+', '"error_at": %.3f' % t, out)}
+        a, gate = self.both('G10', 'revoked', at(span['from'] + 0.1), (), 0)
+        self.assertEqual((a.verdict(), gate), (ev.PASS, ev.PASS), a.fails + a.gaps)
+        self.fails('before the authority was gone', 'G10', 'revoked', at(span['from'] - 0.05), (), 0)
+
+    def test_eacces_is_no_refusal_of_g10(self):
+        out = fx.files_of('G10', 'revoked')['acks.out']
+        self.fails('the writer ended with EACCES', 'G10', 'revoked', {'acks.out': out.replace('"errors": ["EIO"]', '"errors": ["EACCES"]')}, (), 0)
+        self.fails('list ended with', 'G10', 'revoked', {'acks.out': out.replace('"list": ["EIO", "EIO", "EIO"]', '"list": ["EIO", "EACCES", "EIO"]')}, (), 0)
 
 
 class Logs(Case):

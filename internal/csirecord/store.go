@@ -313,7 +313,7 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 		switch {
 		case cur.State == Closing || cur.State == Releasing:
 			return 0, ErrEnding
-		case cur.View != r.View || cur.Boot != r.Boot:
+		case cur.View != r.View || cur.Boot != r.Boot || cur.ReadOnly != r.Mode.ReadOnly():
 			return 0, fmt.Errorf("%w: generation %d", ErrStaged, cur.Generation)
 		}
 		if err := s.adopted(*cur, r.Authority); err != nil {
@@ -360,7 +360,7 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 			if err != nil {
 				return 0, err
 			}
-			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, Authority: r.Authority, Publications: []Publication{}}
+			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, ReadOnly: r.Mode.ReadOnly(), Authority: r.Authority, Publications: []Publication{}}
 			if err := s.put(ctx, *cur); err != nil {
 				return 0, err
 			}
@@ -538,7 +538,8 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 // Publish records a pod target under the named stage and returns its
 // publication generation; only then may the bind mount appear. An identical
 // request returns the same generation. A stage of another guest boot than
-// r.Boot is ErrOtherBoot: its mount is gone.
+// r.Boot is ErrOtherBoot: its mount is gone. A mode of the other kind than the
+// stage's is ErrModeRefused.
 func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 	if err := r.Check(); err != nil {
 		return 0, err
@@ -556,6 +557,9 @@ func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 	}
 	if cur.State != Staged {
 		return 0, fmt.Errorf("%w: %s", ErrNotStaged, cur.State)
+	}
+	if cur.ReadOnly != r.Mode.ReadOnly() {
+		return 0, fmt.Errorf("%w: %s under stage %d", ErrModeRefused, r.Mode, cur.Generation)
 	}
 	if err := cur.servable(); err != nil {
 		return 0, err

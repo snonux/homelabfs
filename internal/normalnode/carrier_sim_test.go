@@ -41,6 +41,8 @@ type memNet struct {
 	// sending, when set, runs after an envelope was delivered and before its
 	// Send returns, with the sender's context.
 	sending func(context.Context, transport.Frame)
+	// refuse, when set, sees every envelope first; its error is the Send's.
+	refuse func(transport.Frame) error
 }
 
 type sentWire struct {
@@ -72,6 +74,11 @@ func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) 
 	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
 	if err != nil {
 		return err
+	}
+	if l.net.refuse != nil {
+		if err := l.net.refuse(f); err != nil {
+			return err
+		}
 	}
 	if l.net.sending != nil {
 		defer l.net.sending(ctx, f)

@@ -101,7 +101,7 @@ func (s Stage) validate() error {
 		return bad("publications outside a staged state")
 	}
 	for i, p := range s.Publications {
-		if p.Generation == 0 || i > 0 && s.Publications[i-1].Generation >= p.Generation || !validPod(p.Pod) || !validTarget(p.Target) || p.Mode.check() != nil {
+		if p.Generation == 0 || i > 0 && s.Publications[i-1].Generation >= p.Generation || !validPod(p.Pod) || !validTarget(p.Target) || p.Mode.check() != nil || p.Mode.ReadOnly() != s.ReadOnly {
 			return bad("publication")
 		}
 	}

@@ -368,15 +368,10 @@ it: the repair is part of task 9c5.**
 
 **Open:**
 
-- **A torn identity file, found by the rule on reasons (section 4).** A cut between the
-  creation of an object's `identity.json` and its fsync can leave the file empty. The
-  redo then refuses the kept store (`redo source sequence N: INVALID: private file
-  …/identity.json`). Without Trim the start rebuilds and loses nothing. **With Trim
-  there is nothing to rebuild from, and the volume does not open** (tried with an
-  emptied file). The [design](../design/Storage-core.md) lets the redo remove and
-  rewrite the file; `Store.immutable` refuses it. The repair changes the start and is a
-  task of its own, best done before a `--trim` run: until then a plain run may end
-  INCONCLUSIVE with this FINDING, and a `--trim` run with a FAIL.
+- **Solved by `4d5`: a torn identity file.** A cut between the creation of an object's
+  `identity.json` and its fsync can leave the file empty. The redo now completes a file
+  that it can prove unfinished; before, a `--trim` volume did not open. A build for the
+  window contains `4d5`. A FINDING that names this file is therefore a fault again.
 - If `fence-window.sh` or `fence-owed.sh` changes, run `test_power_cut.py` again: this
   driver wraps some of their functions.
 - A start that rebuilds could get a point of its own, so that a cut hits it too

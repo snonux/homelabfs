@@ -106,6 +106,9 @@ func (n *Node) startClient() {
 		return
 	}
 	k.carrier = n.carrier
+	n.repl.mu.Lock()
+	n.repl.clients = true // A serves the other origins without B
+	n.repl.mu.Unlock()
 	n.repl.OnSessionClose(k.replies.ended)
 	n.services = append(n.services, k)
 	k.done.Go(k.run)

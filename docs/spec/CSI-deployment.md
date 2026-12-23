@@ -152,7 +152,7 @@ round, fails.
   that is missing while the other has files: its records may have named a mount or a claim.
 - **`nodes.json`** is `{"cluster", "nodes": [{"node", "worker", "host_api"}]}`, and
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
-  these fields, in this order. A node, worker, host address or view that is there twice is
+  these fields, in this order; `read_only` as in the daemon's file. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
 - **Arguments** are `--name=value`, each once, and all required but two, which `node-launch`
   hands on to `node`. With `--metrics-dir=DIR` the driver writes its

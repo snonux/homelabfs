@@ -48,7 +48,8 @@ func (c *Client) session(a record.NormalAuthority) (record.ControlHeader, *origi
 
 // current reports whether the session of header is still bound. A call asks
 // after it registered: from then on the end of the session wakes it. Without
-// that, a session that ended in between would leave the call waiting for ever.
+// that, a session that ended in between would wake nobody, and a mutation that
+// need not have been sent would end in doubt.
 func (c *Client) current(header record.ControlHeader) error {
 	if now, err := c.repl.sessionHeader(header.Session); err != nil || now != header {
 		return fmt.Errorf("%w: the session with A ended", ErrNotReady)

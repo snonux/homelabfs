@@ -54,8 +54,8 @@ func TestK05EachAPIIsChecked(t *testing.T) {
 	l.step("a volume without an API is NOT_FOUND, though its API is there and would serve it")
 
 	w.stopDriver(syscall.SIGTERM)
-	ca := w.path("credentials", b.volume.String(), "host-ca.crt")
-	other, err := os.ReadFile(newPKI(t, l.path("other-pki")).ca)
+	ca := w.credentials(b.volume.String(), "host-ca.crt")
+	other, err := os.ReadFile(newPKI(t, l.path("keys", "other-pki")).ca)
 	must(t, err)
 	must(t, os.WriteFile(ca, other, 0o600))
 	w.startNode("--host-apis=" + a.volume.String() + "=" + a.address() + "," + b.volume.String() + "=" + b.address())

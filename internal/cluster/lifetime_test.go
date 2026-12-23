@@ -90,7 +90,7 @@ func TestLifetimeRefusesWrongIdentityAndPrivatePaths(t *testing.T) {
 			writeTestFile(t, filepath.Join(d, "node.json"), `{"format_version":1,"node_id":"`+testID(2).String()+`","node_id":"`+testID(2).String()+`"}`)
 		}, testID(1), testID(2)},
 		{"corrupt identity", func(t *testing.T, d string) { writeTestFile(t, filepath.Join(d, "node.json"), `{`) }, testID(1), testID(2)},
-		{"corrupt cluster", func(t *testing.T, d string) { writeTestFile(t, filepath.Join(d, "cluster.json"), `{`) }, testID(1), testID(2)},
+		{"corrupt cluster", func(t *testing.T, d string) { writeTestFile(t, filepath.Join(d, "cluster.json"), `}`) }, testID(1), testID(2)},
 		{"public incarnations", func(t *testing.T, d string) {
 			if err := os.Mkdir(filepath.Join(d, "incarnations"), 0o755); err != nil {
 				t.Fatal(err)
