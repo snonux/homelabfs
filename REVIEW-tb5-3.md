@@ -128,3 +128,67 @@ classes, the client and the Go tests were not repeated. No lab host.
    there is no `check.out`. `a.part(restarted, a)`, as in G8 and G9, would close it.
 
 ## Verdict: PASS
+
+# Follow-up 2: commit `ac5f098c` only
+
+## Checks run:
+
+- The commit read in full, against `2c5-merge` at `85abf1f`: `nfsbudget/budget.go`,
+  `fsservice/journal_budget.go`, `journal/segment/writer.go`, `nfsfront/durability.go`.
+- My own Go test on that tree with the daemon's limits, server in one process
+  (`tools/lab/zz_tb5_full_test.go.txt`; it needs 2c5, so it is no `.go` file here).
+- `zz_tb5_probe4.py`: the evaluator on made-up evidence, and the real `fill` and `fill-check` on a
+  local directory.
+- The author's tests: evaluator 99, client 25, rehearsal 15, all OK. Driver tests not
+  repeated (`guestgate.sh` is unchanged). No lab host, no real NFS client.
+
+**(a) The arithmetic is right.** Five operations: Create, Setattr of the verifier, the
+client's SETATTR, HandlePin, HandleRelease; the release counts from the create on, as owed.
+Sync adds none. 64 segments less max(3, 8) = 56, 15 WRITEs each = 840 = 52.5 rounds.
+
+| Calls | Stopped after | Window |
+|---|---|---|
+| empty files, O_EXCL | 2,867 | 2,839 to 2,895 |
+| 1 MiB files | 64 | 63 to 64 |
+| journal, 64 KiB | 52 rounds, WRITE 841 refused | 51 to 53 |
+| journal, first 16 WRITEs split (32+32 or 4+60 KiB) | 52 | 51 to 53 |
+| journal, 32 KiB / 16 KiB | 54 / 52 | not judged: too many calls |
+
+Each full volume then answered a REMOVE with OK. After a restart (payload and journal; not
+tried for objects) the name was still gone and one more REMOVE passed.
+
+**(b) Loss and a refused remove: always FAIL** when the evidence was written; also a file that is
+back, and ENOSPC too early, too late or never. **A stop with another error: not always**, see E1.
+
+**(c) No healthy client found that ends as FAIL.** No SETATTR, one less, two per file, wsize
+32 KiB or 4 KiB: all INCONCLUSIVE. The server's wtmax is 64 KiB, so no larger WRITE. Up to 16
+extra WRITEs are still judged, and splits of that size did not move the end. A client that always
+differs never passes the case; the window must then be computed anew.
+
+## BLOCKING:
+
+- **E1, tb5, `guestgate_eval.py` `g4`: a `fill` that ends with EIO is no violation.** The error is
+  only a gap, "the budget was not exhausted: nothing was tested", and `ok: false` of
+  `fill` is not judged. In the normal course it is a FAIL, but only by accident: `fill` then removes
+  nothing, so `fill-check` sees the file that should be gone. If the attempt ends before
+  that check (the volume cannot be mounted again, the export is not dropped, ssh is lost), a
+  volume that broke with EIO after 1,500 files is INCONCLUSIVE, is repeated, and the gate can PASS.
+  This is older than the commit, but it is your question (b).
+  To see it: `zz_tb5_probe4.py G4.test_driver_ended_after_fill`; with a good repeat, exit 0:
+  `G4.test_other_error_then_good` (evidence made by hand).
+  Fix: `a.ran('fill', r.get('error') in (None, 'ENOSPC'), ...)`; a stop for memory stays excused.
+- **E2, tb5, `docs/lab/Guest-gate.md:87`: "the budget was not exhausted (no ENOSPC). Then nothing was
+  tested" is listed as INCONCLUSIVE.** Since this commit it is a FAIL with the usual calls, as the
+  section "where a full volume stops" says. To see it: `zz_tb5_probe4.py G4.test_never_refuses`.
+  Fix: remove the line, or limit it to unusual calls.
+
+## NON-BLOCKING:
+
+1. ENOSPC too early is judged only if `restart.txt` shows the volume's size. If the attempt ends
+   before the restart, 1,500 files are INCONCLUSIVE. The size is known before `fill`, from the
+   first ready line, if the driver saved that.
+2. The point of the last follow-up (`restarted` without `a.part`) is done.
+
+## Verdict: BLOCKED
+
+By E1 and E2, both small. The windows, the arithmetic and the new remove are right.

@@ -1,0 +1,120 @@
+package nfsfront
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/nfsbudget"
+)
+
+// Probe of review tb5 (commit ac5f098c): where a volume with the daemon's
+// limits stops for the calls of guestgate-client.py's fill.
+
+func probeVolume(t *testing.T, mib int64) (*rig, *client, []byte) {
+	b, err := nfsbudget.New(mib << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRigBudget(t, b)
+	c := r.dial()
+	return r, c, c.mnt("/")
+}
+
+// round writes 1 MiB in WRITEs of the given sizes, repeated, then COMMITs.
+func (c *client) round(fh []byte, n int, sizes []int) (uint32, int) {
+	off, calls := 0, 0
+	for i := 0; off < 1<<20; i++ {
+		size := min(sizes[i%len(sizes)], 1<<20-off)
+		calls++
+		if st, _, _, _ := c.write(fh, uint64(off), bytes.Repeat([]byte{byte(n + 1)}, size), 0); st != nfs3OK {
+			return st, calls
+		}
+		off += size
+	}
+	st, _ := c.commit(fh)
+	return st, calls
+}
+
+func TestTB5Journal(t *testing.T) {
+	const k = 1024
+	for _, v := range []struct {
+		name  string
+		sizes []int
+		upTo  int // rounds that use sizes; later ones 64 KiB
+	}{
+		{"64K", []int{64 * k}, 99},
+		{"16-split-4K-60K-first", []int{4 * k, 60 * k}, 1},
+		{"16-split-32K-first", []int{32 * k}, 1},
+		{"32K", []int{32 * k}, 99},
+		{"16K", []int{16 * k}, 99},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r, c, root := probeVolume(t, 16)
+			if st := c.touchLinux(root, "fill-gone"); st != nfs3OK {
+				t.Fatal(st)
+			}
+			st, fh := c.create(root, "fill-journal.bin", 0, 0o600)
+			if st != nfs3OK {
+				t.Fatal(st)
+			}
+			n, calls := 0, 0
+			for ; n < 80; n++ {
+				sizes := []int{64 * k}
+				if n < v.upTo {
+					sizes = v.sizes
+				}
+				var w int
+				st, w = c.round(fh, n, sizes)
+				calls += w
+				if st != nfs3OK {
+					break
+				}
+			}
+			gone := c.dirop(procRemove, root, "fill-gone")
+			t.Logf("%s: %d rounds, status %d, %d WRITE, REMOVE %d", v.name, n, st, calls, gone)
+			r.restart()
+			c = r.dial()
+			root = c.mnt("/")
+			back, _ := c.lookup(root, "fill-gone")
+			t.Logf("%s: after the restart LOOKUP of the removed file %d, REMOVE %d", v.name, back, c.dirop(procRemove, root, "fill-journal.bin"))
+		})
+	}
+}
+
+func TestTB5Payload(t *testing.T) {
+	t.Parallel()
+	r, c, root := probeVolume(t, 64)
+	n, st := 0, uint32(0)
+	for ; n < 80; n++ {
+		name := fmt.Sprintf("fill-%05d", n)
+		if st = c.touchLinux(root, name); st != nfs3OK {
+			break
+		}
+		_, fh := c.lookup(root, name)
+		if st, _ = c.round(fh, n, []int{64 << 10}); st != nfs3OK {
+			break
+		}
+	}
+	t.Logf("payload: %d files, status %d, REMOVE %d", n, st, c.dirop(procRemove, root, "fill-00001"))
+	r.restart()
+	c = r.dial()
+	root = c.mnt("/")
+	back, _ := c.lookup(root, "fill-00001")
+	t.Logf("payload: after the restart LOOKUP of the removed file %d, REMOVE %d", back, c.dirop(procRemove, root, "fill-00000"))
+}
+
+// Receipts per empty file, read from the store after a clean stop: the
+// operations of n files and of none.
+func TestTB5Objects(t *testing.T) {
+	t.Parallel()
+	_, c, root := probeVolume(t, 64)
+	n, st := 0, uint32(0)
+	for ; n < 4200; n++ {
+		if st = c.touchLinux(root, fmt.Sprintf("fill-%05d", n)); st != nfs3OK {
+			break
+		}
+	}
+	t.Logf("objects: %d files, status %d, REMOVE %d", n, st, c.dirop(procRemove, root, "fill-00001"))
+}
