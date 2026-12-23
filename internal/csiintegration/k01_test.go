@@ -225,5 +225,5 @@ func TestK01BothKilled(t *testing.T) {
 
 // A reboot of the guest needs a guest: namespaces have the machine's boot ID.
 func TestK01GuestReboot(t *testing.T) {
-	t.Skip("needs a VM as the guest, and a host that sees its process end: guest_vm, FreeBSD only and refused until task cc5. TestGuestReboot and TestUnseenBootBlocks in internal/csihost have the backend's part")
+	t.Skip("needs a VM as the guest, and a host that sees its process end: guest_vm, FreeBSD only and refused until the proof of cc5 is released. TestGuestReboot and TestUnseenBootBlocks in internal/csihost have the backend's part")
 }
