@@ -1,7 +1,7 @@
-BLOCKED
+PASS
 
-(Round 2 at 4f75ba66, at the end: BLOCKED on one doc finding, R2-B1.
-Round 1's B1 and B2 are fixed.)
+(Round 3 at 0c0ca26d, at the end: PASS; R2-B1 is fixed. Round 2 at 4f75ba66
+was BLOCKED on R2-B1; round 1 at 4727e20b was BLOCKED on B1 and B2.)
 
 # Durability review: gc5 on a full ZFS dataset (gc5-zfs-full, 4727e20b)
 
@@ -578,3 +578,141 @@ Conditions it must add before it is decided:
   (96 s).
 - Probes in a throwaway tree: the round-1 N1 probe now keeps both frames;
   the stuck-truncate probe became `TestReviewNoGuardAfterGivingUp`.
+
+## Round 3 (4f75ba66..0c0ca26d)
+
+**Verdict: PASS.** R2-B1 is fixed, and nothing new blocks.
+
+Scope: only the gc5 part of this range:
+
+- `segment` (`undo.go`, `undo_lock.go`, `writer.go`, `types.go`);
+- `fsservice` (`service.go`, `status.go`);
+- `nfsdev/volume.go` and `daemoncli/lifecycle.go`, with their
+  `undo_lock_test.go`;
+- `undo_look_test.go`;
+- the gc5 parts of Durability part 3 and `Torn-tail-repair.md`.
+
+The range also brings unrelated work from main (`normalnode`, earlier-data
+and others), which I did not review.
+
+### R2-B1: fixed
+
+`Writer.Close` now returns `UndoRunning{Done}`, an error that is
+`ErrUndoRunning` and carries a channel. That channel is closed only after
+the hanging call has returned and the descriptor is closed.
+
+`segment.CloseLock(lock, cause)` keeps the volume's flock until `Done`
+closes, whenever `cause` contains an `UndoRunning`. This does not depend on
+the store: it works also when `Store.Close` does no I/O, the gap of
+round 2.
+
+Every path that ends a writer passes that error on:
+
+- `Service.Close`, through `errors.Join`;
+- `New`'s error paths, through `closeWriter`;
+- `workspaceReady`, through `reuse.go:163`;
+- `NewWriter`'s failed OPEN.
+
+Both owners of the lock use it:
+
+- `nfsdev.Volume.Close` and a failed `open`;
+- the daemon's `localService.close` and a failed `openLocalWith`.
+
+I found no other `Writer.Close` whose error is dropped on a path that holds
+the lock. The `w.Close()` calls left are in `nfsdev.Init` and `daemoncli`
+init, on new streams.
+
+Tests, which pass with `-race`:
+
+- `TestStuckUndoKeepsTheLock` (nfsdev) and `TestStuckUndoKeepsTheLifecycleLock`
+  (daemoncli): a stuck disk with a store that does not wait. Close returns,
+  the volume stays locked, and it opens once the truncate returns.
+- `TestFailedOpenKeepsTheLock` and `TestFailedStartKeepsTheLifecycleLock`:
+  the same after a failed open, and the lock is freed at once for any other
+  error.
+
+### The questions of this round
+
+- **Held for ever although nothing hangs?** No. `Done` closes as soon as
+  `run` has returned. After `stop` it returns right after its one last try,
+  so the lock outlives Close only for as long as a call into the file system
+  really lasts. A slow call that returns at, say, 6 s frees the lock at 6 s.
+  `kept` loses its entry at the same moment.
+- **Released twice?** No. `CloseLock` closes the descriptor either at once
+  or once in its goroutine, never both. Both owners set their field to nil
+  afterwards, so a second `Close` finds no lock. A second `Writer.Close`
+  returns the same `UndoRunning` or nil; `once` and `leave` guard the
+  channels.
+- **A normal stop?** It is not delayed. `CloseLock` never waits, and Close
+  waits at most 5 s for the repetition, as in round 2. With nothing hanging,
+  nothing changes.
+- **The process's exit?** The goroutine that holds the lock keeps nothing
+  alive: Go exits without it. What can hold the exit is the hanging call
+  itself, as before this round. If the kernel lets the process die without
+  the call, the truncate is not done and the lock goes with the process; if
+  not, both end together. Either way it is safe.
+- **A service manager's restart.** The new process is refused by the flock
+  until the old one has gone. It then sees only the plain text ("volume in
+  use: resource temporarily unavailable" / "exclusive volume lifecycle: …").
+  The clear reason is in the old process's log ("the file system has not
+  answered for 5s"). A supervisor that waits for its child (`cmd.Wait`)
+  waits as long as the child cannot exit, as with any hang in the kernel.
+  See R3-N1.
+- **A second start in the same process?** Refused, with a clear text.
+  `LockRefused` matches the new descriptor against the locks that are kept,
+  by `os.SameFile`, and says "this process still holds the volume: a
+  truncate of its journal has not returned from the file system (is the pool
+  suspended?) …". nfsdev and the daemon lock the same file (`volume.json`).
+  `requireKept` checks both parts of the text.
+
+### The size check when the first look fails (round 2, question 2, gap 2): fixed
+
+If the first look at the size failed, `try` now truncates only a file that
+already has the target size. That cuts nothing; it only logs the size. A
+longer file ends the repetition with `errUnseen`. That truncate is still
+done after a look (`TestBlindUndoCutsNothing`). Gap 1, an append between
+the look and the truncate, remains, under `NewWriter`'s precondition and now
+under the kept lock as well.
+
+### R2-N2: addressed
+
+The refusal now names its reason (`dataset-full`, `size-mismatch`,
+`truncate-failed`) in `Status.WritesRefused` and in the admin status. It is
+logged once per new reason. Clients still get NoSpace for all three, a
+choice the spec now states: reads go on, and only the first reason ends by
+itself. Covered by `TestRefusalNamesItsReason`.
+
+### Measurements and the 9c5 text
+
+The table in Durability part 3 agrees with what you reported:
+
+- 8 of 8 runs passed, with 131072 bytes, which is one record of the aligned
+  frame, and the cut after 1.0 s;
+- power off right after the undo: the volume starts (4 of 4);
+- power off right after the failed write: refused (2 of 2), the gap that is
+  documented;
+- power off a few seconds later: the volume starts.
+
+`Torn-tail-repair.md` has its stale statements corrected: the branches are
+merged, gc5's sync can come after the report, and "Not verified" now quotes
+the measurement and names what is still unmeasured. The marker's
+conditions from round 2 are added. It still reads as a design only, and
+nothing in it claims code.
+
+### R3-N1: across processes the refusal is plain (non-blocking)
+
+The clear text exists only inside the process that keeps the lock. A
+restarted daemon sees "resource temporarily unavailable", and the reason is
+in the old process's log.
+
+**Suggestion:** one sentence in the runbook or in Durability: "volume in use
+after a stop that logged 'the file system has not answered': wait for the
+pool (`zpool status`), do not remove the lock file".
+
+### What I ran (round 3)
+
+- `go test -race ./internal/journal/segment/ -run 'Undo|Full|Owed|Look|Lock|Review|Ready'`
+  at 0c0ca26d: ok, including `TestReviewNoGuardAfterGivingUp` and my round-1
+  B1 test.
+- `go test -race ./internal/nfsfront/nfsdev/ ./internal/daemoncli/ -run 'Undo|Lock'`:
+  ok.
