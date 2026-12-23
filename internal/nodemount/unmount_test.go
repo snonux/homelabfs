@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// The umount command is "umount TARGET" on every path: first try, retries, a
+// The umount command is "umount -i TARGET" on every path: first try, retries, a
 // refused mount and a pod target. No -f, no -l, no other flag.
 func TestUmountArgvIsPinned(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
@@ -38,8 +38,8 @@ func TestUmountArgvIsPinned(t *testing.T) {
 				got = append(got, a)
 			}
 		}
-		u := []string{"/usr/bin/umount", stagePath}
-		if want := [][]string{{"/usr/bin/umount", podPath}, u, u, u, u}; !reflect.DeepEqual(got, want) {
+		u := []string{"/usr/bin/umount", "-i", stagePath}
+		if want := [][]string{{"/usr/bin/umount", "-i", podPath}, u, u, u, u}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("umount commands %q, want %q", got, want)
 		}
 	})
@@ -131,7 +131,7 @@ func TestWindowIsDurableBeforeTheFirstAttempt(t *testing.T) {
 		r.stage(1)
 		r.serve(AnswerServing, "inc2/1", StopKilled)
 		hold := make(chan struct{})
-		r.umounts = append([]step{{code: 16, out: busyText, hold: hold}}, busySteps(1000)...)
+		r.umounts = append([]step{{code: 32, out: busyText, hold: hold}}, busySteps(1000)...)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := r.m.Unmount(ctx, stagePath, stageID(1))
@@ -153,7 +153,7 @@ func TestShortDeadlineKeepsTheWindow(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
 		r.stage(1)
 		r.serve(AnswerServing, "inc2/1", StopKilled)
-		r.umounts = append([]step{{code: 16, out: busyText, took: 2 * time.Second}}, busySteps(2)...)
+		r.umounts = append([]step{{code: 32, out: busyText, took: 2 * time.Second}}, busySteps(2)...)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		_, err := r.m.Unmount(ctx, stagePath, stageID(1))

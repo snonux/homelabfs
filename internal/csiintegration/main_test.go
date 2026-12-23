@@ -83,11 +83,15 @@ func missing() string {
 	return ""
 }
 
+const ownTable = "mkdir -p /run/mount && mount -n -t tmpfs -o mode=755,size=1m none /run/mount"
+
 // isolated is a command in namespaces of its own. The network there has no link: the
 // workers' links are elsewhere (netns), and umount.nfs asks the server that it unmounts.
 // A call outside them, such as umount, must not carry that to the machine's network.
+// mount and umount note their mounts in /run/mount/utab, so a case has that directory
+// for itself too; without it nothing runs. -n: this mount is not noted either.
 func isolated(argv ...string) *exec.Cmd {
-	return exec.Command("unshare", append([]string{"--mount", "--pid", "--net", "--fork", "--kill-child", "--mount-proc", "--propagation", "private", "sh", "-c", `"$@"; exit $?`, "sh"}, argv...)...)
+	return exec.Command("unshare", append([]string{"--mount", "--pid", "--net", "--fork", "--kill-child", "--mount-proc", "--propagation", "private", "sh", "-c", ownTable + ` && "$@"; exit $?`, "sh"}, argv...)...)
 }
 
 // isolate runs this test binary again in private mount, PID and network namespaces. The

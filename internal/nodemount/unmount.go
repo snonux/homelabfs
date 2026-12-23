@@ -9,8 +9,10 @@ import (
 )
 
 // umountArgv is the only umount command there is. Never add -f, -l or a helper
-// that falls back to them (docs/spec/CSI.md "Unmounting", rule 1).
-func (m *Manager) umountArgv(target string) []string { return []string{m.c.Umount, target} }
+// that falls back to them (docs/spec/CSI.md "Unmounting", rule 1). -i leaves the
+// helper umount.nfs out, which first asks the server's TCP port 111: the guest's
+// filter rules drop that, and it waits 10 s before the same umount(2).
+func (m *Manager) umountArgv(target string) []string { return []string{m.c.Umount, "-i", target} }
 
 // Unmount unmounts what the record of target and id describes, by the bounded
 // umount rule. It succeeds without effect if id is retired or older than the
