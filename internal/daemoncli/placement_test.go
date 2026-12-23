@@ -3,7 +3,6 @@ package daemoncli
 import (
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -29,13 +28,13 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 	var fds [2]int
 	for i, on := range []bool{false, true} {
 		s := newServeCluster(t)
-		before, fd := runtime.NumGoroutine(), len(stableFDs(t))
+		before, fd := goroutines(), len(stableFDs(t))
 		serve := startSolo(t, s, 0, defaultServeOptions, func(c *Config) { c.AllOriginPlacement = on })
-		want := before + 2
+		want := 2
 		if on {
 			want++ // the exchange loop
 		}
-		started := settledGoroutines(want)
+		started := newGoroutines(before, want)
 		fds[i] = len(stableFDs(t)) - fd
 		if got := serveReplication(s.configs[0], nil, nil).Placement; (got != nil) != on || on && !reflect.DeepEqual(*got, normalnode.PlacementOptions{}) {
 			t.Fatalf("key %v: wiring %+v", on, got)
@@ -47,8 +46,8 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 		if v, err := serve.node.AdminPlacement(t.Context()); (err == nil) != on || v.Enabled != on {
 			t.Fatalf("key %v: view %+v, %v", on, v, err)
 		}
-		if serve.admin != nil || serve.grants != nil || started != want {
-			t.Fatalf("key %v: goroutines %d -> %d, admin %v, grants %v", on, before, started, serve.admin, serve.grants)
+		if serve.admin != nil || serve.grants != nil || len(started) != want {
+			t.Fatalf("key %v: %d new goroutines, want %d, admin %v, grants %v:\n%s", on, len(started), want, serve.admin, serve.grants, strings.Join(started, "\n\n"))
 		}
 		id := serve.node.Identity().Incarnation.String()
 		for _, f := range listing(t, s.configs[0].ControlDir) {
@@ -57,8 +56,8 @@ func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
 			}
 		}
 		closeSolo(t, serve)
-		if after := settledGoroutines(before); after != before {
-			t.Fatalf("key %v: %d goroutines left of %d", on, after, before)
+		if left := newGoroutines(before, 0); len(left) != 0 {
+			t.Fatalf("key %v: %d goroutines left:\n%s", on, len(left), strings.Join(left, "\n\n"))
 		}
 	}
 	if !slices.Equal(files[0], files[1]) || fds[0] != fds[1] {
