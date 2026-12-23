@@ -233,3 +233,42 @@ A's own origin, the long barrier and the misleading READY.
 - A second barrier after a lost pointer with a long cut deadline.
 - The planner, trust delegate and copies of the tests stand in for parts that do
   not exist yet. What the real ones will do is open.
+
+# Round 3: N3 at `5f493364`
+
+Reviewed: `git show 5f493364 -- internal/normalnode` only. Report only.
+
+**PASS for the merge of `5f493364`.** N3 is closed.
+
+**Why.**
+
+- `forget`, the hook of a session's end, deletes the live messages that wait for
+  READY; `Close` drops them all. `sessionClosed` deletes the waiting DURABLEs.
+- Each message carries the registration it arrived on, as a pointer and not as an
+  ID. `hold` and `dispatch` compare it with the current one, so a message in the
+  inbox, or already taken by the worker, is not handled on a later session with the
+  same ID.
+- `TestEarlyLiveEndsWithItsSession`, skipped before, runs and covers waiting, taken
+  and new messages. `TestEarly` and `TestCarrier` pass 5 times with `-race`; that
+  run was on the 1d5 head `e61cd383`, which contains this commit.
+
+**The open case: a message in hand while its session closes and opens again.**
+The worker has passed the check in `dispatch`; then the session ends and another one
+with the same ID becomes registered. It does not block. By reading:
+
+| Message in hand | What can happen |
+| --- | --- |
+| REQUEST, DATA, DURABLE, PUBLISHED | Admitted only if the new session is READY with the same launch, authority hash and closure. It is then that peer's own message under the same authority, as if it had arrived just before the close. Grants, slots and hashes are checked as always, so it applies nothing twice and acknowledges nothing false |
+| manifest, vote | must carry exactly the header of the new session, which is equal only for the same two launches, authority and ID |
+| READY | must name the hashes of both current manifests |
+| read | the answer goes to the same authenticated launch, which may read it anyway |
+| any that is refused | `fail` closes by ID, so it can close the new session needlessly. The peers dial again |
+
+A REQUEST handled this late can leave an operation open, as one handled just before
+any close can. That is the known loss of availability, not a wrong result.
+
+**Can an ID come back at all?** Not from an honest node: the side that accepts the
+control connection draws a random UUID for each session. A faulty or hostile peer
+that accepts can repeat one, but only for sessions with itself.
+
+**Not checked.** The open case was read, not run; there is no test for it.
