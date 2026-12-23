@@ -1,0 +1,124 @@
+package daemoncli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+)
+
+// probeB1 is round 1's probe: a lost first DISCARD, a second one whose B goes
+// away after the decision, then the pair of both Bs. reuse keeps epoch 1.
+func probeB1(t *testing.T, reuse bool) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set := uuidN(0x51)
+	s.aborted(set)
+	s.answers(1, func(a record.SnapshotAsk) (bool, bool) { return false, a.Op == record.SnapshotDecideRelease })
+	_, err := s.serves[0].snapshot.BackupRelease(t.Context(), s.discard(set, "INCOMPLETE"))
+	t.Logf("A=0 B=1 first DISCARD: %v", err)
+	if reuse {
+		s.pairs-- // restarted adds one again
+	}
+	s.restarted(0, 2, withFixedCapture)
+	decided := false
+	s.answers(2, func(a record.SnapshotAsk) (bool, bool) {
+		gone := decided
+		decided = decided || a.Op == record.SnapshotDecideRelease
+		return gone, false
+	})
+	in := s.discard(set, "INCOMPLETE")
+	out, err := s.serves[0].snapshot.BackupRelease(t.Context(), in)
+	reported := err == nil
+	t.Logf("A=0 B=2: reported %v, pinned %v, %v", reported, out.Status.Pinned, err)
+	if reuse {
+		s.stop()
+		opts := defaultServeOptions
+		opts.tick, opts.capture = opts.tick/20, withFixedCapture
+		for _, c := range s.configs {
+			if err := os.Remove(c.AllOriginAuthority); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.start(opts)
+		s.auth = s.install(2, 1)
+		time.Sleep(4 * time.Second)
+		v, _ := s.serves[2].snapshot.current()
+		t.Logf("A=2 B=1 in the same epoch: service %v, holds %v", v != nil, s.serves[2].node.Replication().SnapshotHolds())
+		for _, l := range strings.Split(s.logs[2].String(), "\n") {
+			if strings.Contains(l, "decision") {
+				t.Log(l)
+				break
+			}
+		}
+		if v == nil {
+			t.Log("no service in the reused epoch; now new epochs")
+		}
+		s.restarted(0, 2, withFixedCapture)
+		t.Log("A=0 B=2 serves in a new epoch")
+		s.restarted(2, 1, withFixedCapture)
+		t.Log("A=2 B=1 serves in a new epoch")
+		return
+	}
+	s.restarted(2, 1, withFixedCapture)
+	r, err := s.status(2, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("A=2 B=1: pinned %v", r.Status.Pinned)
+	if r.Status.Pinned {
+		t.Error("the release is undone or stuck")
+	}
+	if _, err := s.serves[2].snapshot.BackupRelease(t.Context(), in); err != nil {
+		t.Errorf("the same request: %v", err)
+	}
+}
+
+func TestProbeB1(t *testing.T)          { probeB1(t, false) }
+func TestProbeB1SameEpoch(t *testing.T) { probeB1(t, true) }
+
+type probeLink struct{ normalnode.SnapshotLink }
+
+func (l probeLink) Place(ctx context.Context, set record.UUID, payload any) ([]byte, error) {
+	frame, err := l.SnapshotLink.Place(ctx, set, payload)
+	return frame, errors.Join(err, errors.New("sync reported an error after the frame was durable"))
+}
+
+func TestProbeB2(t *testing.T) {
+	s := newSnapshotCluster(t, withFixedCapture)
+	set := uuidN(0x51)
+	s.aborted(set)
+	a := s.serves[0].snapshot
+	in, _ := a.repl.SnapshotInstalled()
+	records, err := a.book.Join(t.Context(), probeLink{a.repl.SnapshotLink(in)}, in.Authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := barrier.NewService(t.Context(), records, a.config(in, &barrier.MemPins{}), func(err error) { t.Log(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.BackupRelease(t.Context(), s.discard(set, "INCOMPLETE"))
+	t.Logf("uncertain write: %v", err)
+	service.Close()
+	old, _ := a.current()
+	next := s.auth
+	next.ManifestVersion++
+	if err := errors.Join(s.serves[1].node.Replication().Install(next), a.repl.Install(next)); err != nil {
+		t.Fatal(err)
+	}
+	s.await("the next service of this process", func() bool { v, _ := a.current(); return v != nil && v != old })
+	for _, p := range [][2]int{{0, 1}, {1, 2}, {2, 0}} {
+		s.restarted(p[0], p[1], withFixedCapture)
+		r, err := s.status(p[0], set)
+		if err != nil || r.Status.Pinned {
+			t.Fatalf("pair %v: %+v %v", p, r.Status, err)
+		}
+		t.Logf("pair %v serves, pinned %v", p, r.Status.Pinned)
+	}
+}

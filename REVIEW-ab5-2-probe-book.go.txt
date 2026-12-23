@@ -1,0 +1,266 @@
+package book
+
+import (
+	"bytes"
+	"errors"
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/snapshot"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
+)
+
+// The author's random worlds release with DISCARD only. This one mixes
+// REPLACE, DISCARD and RETIRE at random, over three nodes with crashes, lost,
+// late and repeated asks, uncertain writes and replaced sequencers. The oracle
+// reads the records themselves: one payload per place, and what was reported
+// is there at every later pair.
+type modes struct {
+	*endsWorld
+	r        *rand.Rand
+	inUse    bool
+	reported map[place][]byte
+	asked    map[*sequencer]map[place][]byte
+	counts   map[string]int
+}
+
+func (w *modes) open(s *sequencer) error {
+	r, err := s.join()
+	if err != nil {
+		return err
+	}
+	m, err := barrier.Open(w.t.Context(), r, barrier.Config{Authority: s.auth, Creator: s.auth.Sequencer, Holder: "h", Gate: noGate{}, Capture: s, Pins: &barrier.MemPins{},
+		Now: func() time.Duration { return w.now }, Current: s.current, Crash: w.crash, Referenced: func(record.UUID) error {
+			if w.inUse {
+				return errors.New("in use")
+			}
+			return nil
+		}})
+	if err != nil {
+		return err
+	}
+	s.m, s.r = m, r
+	w.check(s)
+	return nil
+}
+
+func (w *modes) known(s *sequencer) (ends map[record.UUID]record.NormalRef, cuts map[record.UUID]record.SnapshotBarrier, phase map[record.UUID]record.SnapshotPhase, done map[place][]byte, refs map[place]record.NormalRef) {
+	w.t.Helper()
+	ends, cuts, phase = map[record.UUID]record.NormalRef{}, map[record.UUID]record.SnapshotBarrier{}, map[record.UUID]record.SnapshotPhase{}
+	done, refs = map[place][]byte{}, map[place]record.NormalRef{}
+	for _, e := range s.r.Entries() {
+		v, err := record.DecodeSnapshotPayload(e.Kind, e.Body)
+		if err != nil {
+			w.fatal("%v", err)
+		}
+		switch p := v.(type) {
+		case record.SnapshotBarrier:
+			if p.Phase.Terminal() {
+				ends[p.Set], phase[p.Set] = e.Ref, p.Phase
+			} else if p.Checkpoint != nil {
+				cuts[p.Set] = p
+			}
+		case record.BackupRelease:
+			at := placeOf(p)
+			if old := done[at]; old != nil && !bytes.Equal(old, e.Body) {
+				w.fatal("two different records for place %v", at)
+			}
+			done[at], refs[at] = e.Body, e.Ref
+		}
+	}
+	return
+}
+
+func (w *modes) check(s *sequencer) {
+	w.t.Helper()
+	_, _, _, done, _ := w.known(s)
+	for at, body := range w.reported {
+		if !bytes.Equal(done[at], body) {
+			w.fatal("install %d: the reported release of %v is gone or another", s.in.generation, at)
+		}
+		st, err := s.m.Status(at.set)
+		v, _ := record.DecodeSnapshotPayload(record.NormalBackupReleaseKind, body)
+		if err != nil || v.(record.BackupRelease).Mode != record.ReleaseReplace && st.Pinned {
+			w.fatal("install %d: %v still pinned: %+v %v", s.in.generation, at, st, err)
+		}
+	}
+	for at := range done {
+		if at.what == placeRetire && done[place{at.set, placeRelease}] == nil {
+			w.fatal("a RETIRE without its REPLACE")
+		}
+	}
+}
+
+func (w *modes) release(s *sequencer, set record.UUID) error {
+	ends, cuts, phase, done, refs := w.known(s)
+	end, ok := ends[set]
+	cut, has := cuts[set]
+	if !ok || !has {
+		return nil
+	}
+	first := place{set, placeRelease}
+	at, v := first, record.BackupRelease{Closure: closure, Set: set, Barrier: end, Released: cut.Floors}
+	w.approvals++
+	n := record.Hash{byte(w.approvals), byte(w.approvals >> 8), 1}
+	switch {
+	case done[first] != nil:
+		old, _ := record.DecodeSnapshotPayload(record.NormalBackupReleaseKind, done[first])
+		if old.(record.BackupRelease).Mode != record.ReleaseReplace || w.inUse {
+			return nil
+		}
+		ref := refs[first]
+		at, v.Mode, v.Previous, v.Approval = place{set, placeRetire}, record.ReleaseRetire, &ref, &n
+	case phase[set] == record.SnapshotReleased && w.r.IntN(3) > 0:
+		v.Mode, v.SetDigest, v.Inventory, v.Installed = record.ReleaseReplace, &n, &record.InventoryRef{Sequence: 1, Digest: n}, cut.Floors
+	default:
+		v.Mode, v.Approval = record.ReleaseDiscard, &n
+	}
+	body, err := record.EncodeSnapshotPayload(v)
+	if err != nil {
+		w.fatal("%v", err)
+	}
+	if w.asked[s] == nil {
+		w.asked[s] = map[place][]byte{}
+	}
+	if old := w.asked[s][at]; old != nil {
+		body = old
+	} else if old := s.r.DecidedRelease(set, at.what == placeRetire); old != nil {
+		body = old
+	}
+	if err := s.r.Settle(w.t.Context()); err != nil {
+		return err
+	}
+	if done[at] == nil {
+		w.asked[s][at] = body
+		if err := s.r.DecideRelease(w.t.Context(), body); err != nil {
+			return err
+		}
+		if _, err := s.r.Append(w.t.Context(), s.auth.Sequencer, record.NormalBackupReleaseKind, body); err != nil {
+			return err
+		}
+		if err := s.r.Settle(w.t.Context()); err != nil {
+			return err
+		}
+	} else {
+		body = done[at]
+	}
+	if old := w.reported[at]; old != nil && !bytes.Equal(old, body) {
+		w.fatal("reported two releases for %v", at)
+	}
+	if w.reported[at] == nil {
+		w.reported[at] = body
+		d, _ := record.DecodeSnapshotPayload(record.NormalBackupReleaseKind, body)
+		w.counts[map[record.SnapshotReleaseMode]string{record.ReleaseReplace: "REPLACE", record.ReleaseDiscard: "DISCARD", record.ReleaseRetire: "RETIRE"}[d.(record.BackupRelease).Mode]]++
+	}
+	return nil
+}
+
+func TestProbeModes(t *testing.T) {
+	counts := map[string]int{}
+	for seed := range 3000 {
+		w := &modes{endsWorld: newEndsWorld(t), r: rand.New(rand.NewPCG(uint64(seed), 0xab5)), reported: map[place][]byte{}, asked: map[*sequencer]map[place][]byte{}, counts: counts}
+		w.run(seed)
+	}
+	t.Logf("%v", counts)
+}
+
+func (w *modes) run(seed int) {
+	t, r := w.t, w.r
+	w.log("seed %d", seed)
+	chance := func(p int) bool { return r.IntN(100) < p }
+	s := w.install(0, 1, false)
+	w.must(w.open(s))
+	sets := []record.UUID{id(0x51), id(0x52)}
+	for i, set := range sets {
+		w.must(s.request(set))
+		_, err := s.m.Advance(t.Context())
+		w.must(err)
+		if i == 0 {
+			for range 9 {
+				w.must(s.ack(set))
+			}
+		} else {
+			_, err = s.m.Abort(t.Context(), set, snapshot.ReasonOperator)
+			w.must(err)
+		}
+	}
+	loss := 5 + r.IntN(35)
+	w.fault = func(_ *sequencer, ask record.SnapshotAsk) fault {
+		if ask.Op >= record.SnapshotDecide && chance(loss) || ask.Op == record.SnapshotStore && chance(loss/2) || chance(2) {
+			return fault(1 + r.IntN(3))
+		}
+		return delivered
+	}
+	w.place = func() (bool, bool) {
+		if chance(92) {
+			return true, true
+		}
+		return chance(50), false
+	}
+	w.crash = func(barrier.Point) bool { return chance(5) }
+	crash := func(n int) {
+		w.log("node %d crashes", n)
+		w.nodes[n].crash()
+		w.installed[n] = installed{}
+	}
+	for range 30 {
+		s := w.seqs[len(w.seqs)-1-min(r.IntN(6)/4, len(w.seqs)-1)]
+		switch n := r.IntN(100); {
+		case n < 25:
+			a := r.IntN(3)
+			s = w.install(a, (a+1+r.IntN(2))%3, false)
+		case n < 32:
+			crash(r.IntN(3))
+			continue
+		case n < 40 && len(w.late) > 0:
+			w.late[0]()
+			w.late = w.late[1:]
+			continue
+		case n < 45:
+			w.inUse = !w.inUse
+			continue
+		}
+		if !s.alive() {
+			continue
+		}
+		var err error
+		if s.m == nil {
+			if s.current() == nil {
+				err = w.open(s)
+				w.log("install %d open: %v", s.in.generation, err)
+			}
+		} else {
+			err = w.release(s, sets[r.IntN(2)])
+			w.log("install %d release: %v", s.in.generation, err)
+		}
+		if errors.Is(err, barrier.ErrCrash) {
+			crash(s.a)
+		}
+	}
+	w.fault, w.place, w.crash, w.late, w.inUse = nil, nil, nil, nil, false
+	for round := range 2 {
+		for _, p := range [][2]int{{0, 1}, {1, 2}, {2, 0}, {1, 0}, {2, 1}, {0, 2}} {
+			s := w.install(p[0], p[1], false)
+			if err := w.open(s); err != nil {
+				if round > 0 || !errors.Is(err, ErrMissing) {
+					w.fatal("healed pair %v does not serve: %v", p, err)
+				}
+				continue
+			}
+			for _, set := range sets {
+				_, _, _, done, _ := w.known(s)
+				for _, retire := range []bool{false, true} {
+					at := place{set, placeRelease}
+					if retire {
+						at.what = placeRetire
+					}
+					if s.r.DecidedRelease(set, retire) != nil && done[at] == nil {
+						w.fatal("pair %v leaves a decided release open", p)
+					}
+				}
+			}
+		}
+	}
+}
