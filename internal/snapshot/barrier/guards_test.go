@@ -370,6 +370,37 @@ func TestServiceReportsTheEndOfAFault(t *testing.T) {
 	ended(ReportPins, 3)
 }
 
+// yc5, N3 of batch review 7: an operator's abort ends a step that fails, also
+// when no step succeeds any more.
+func TestServiceAbortEndsAFailingStep(t *testing.T) {
+	w := newServiceWorld(t)
+	var mu sync.Mutex
+	var last error // of the steps
+	w.report = func(op string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if op == ReportStep {
+			last = err
+		}
+	}
+	failing := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return last != nil
+	}
+	w.open(nil)
+	set := id(0x51)
+	w.pins.mu.Lock()
+	w.pins.fail = 1 << 30 // for good: only the abort can end the fault
+	w.pins.mu.Unlock()
+	w.start(set, long)
+	eventually(t, "a step fails", failing)
+	if _, err := w.s.BarrierRelease(t.Context(), set.String(), true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the fault of the step ends", func() bool { return !failing() })
+}
+
 // N3: an ack after the hold deadline keeps its reason when the pins fail.
 func TestLateAckKeepsItsReasonWithoutPins(t *testing.T) {
 	w := newWorld(t, 1)

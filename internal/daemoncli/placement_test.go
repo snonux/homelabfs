@@ -94,7 +94,10 @@ func TestPlacementExchangeBetweenDaemons(t *testing.T) {
 		}
 		return false
 	})
-	s.await("A's acknowledgements", func() bool { return view(1).Accepted && view(2).Accepted })
+	// A's acknowledgement can overtake the end of the reporter's own send, which
+	// notes the window: wait for both.
+	reported := func(m int) bool { v := view(m); return v.Accepted && v.SentWindow != 0 }
+	s.await("A's acknowledgements", func() bool { return reported(1) && reported(2) })
 	for m, role := range []string{"collector", "reporter", "reporter"} {
 		v := view(m)
 		if v.Role != role || v.Closure != auth.Closure.String() || (v.SentWindow != 0) != (m > 0) || v.Refused || v.Rejected != 0 {

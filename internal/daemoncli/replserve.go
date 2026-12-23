@@ -131,7 +131,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
-	s.faults = newFaultLog(time.Now, s.warn)
+	s.faults = newFaultLog(time.Now, s.logFault)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil {

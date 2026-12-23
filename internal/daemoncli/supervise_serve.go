@@ -29,6 +29,9 @@ type child struct {
 	why                     string      // why the supervisor ends it unasked
 	watch                   watch       // from ready until it is told to end
 	hung                    string      // why it seems to hang
+	sick                    error       // what was bad in the last answer that the daemon itself gave
+	failed                  bool        // SIGUSR1 was passed on
+	output                  *firstLine
 }
 
 // serve runs the daemon until it was reaped, so that nothing of it is left: no
@@ -42,7 +45,7 @@ func (s *supervisor) serve(ctx context.Context) {
 		return
 	}
 	s.started = true
-	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, timer: time.NewTimer(s.ready)}
+	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, timer: time.NewTimer(s.ready), output: first}
 	defer d.timer.Stop()
 	defer d.watch.stop()
 	s.tell("starting", "", d.pid)
@@ -122,6 +125,7 @@ func (d *child) late() {
 func (d *child) answered(a answer) {
 	if a.csi != nil {
 		d.s.seeClaim(a.csi.ClaimIOStage)
+		d.sick = a.err
 	}
 	d.watch.answered(a.err)
 	if a.err == nil && d.hung != "" {
@@ -180,6 +184,7 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		d.restart = true
 		d.end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 	case sig == syscall.SIGUSR1: // fail for good (task 865)
+		d.failed = true
 		_ = d.cmd.Process.Signal(sig)
 	}
 }
@@ -191,6 +196,9 @@ func (d *child) reaped(err error) {
 		s.start = true
 		return
 	}
+	if s.judges {
+		s.last = d.asEnded()
+	}
 	s.reason = "the daemon exited: exit status 0"
 	if err != nil {
 		s.reason = fmt.Sprintf("the daemon exited: %v", err)
@@ -201,6 +209,21 @@ func (d *child) reaped(err error) {
 	if d.why != "" {
 		s.reason = d.why + "; " + s.reason
 	}
+}
+
+// asEnded is what the verdict needs. A question that got no answer may have met the end
+// itself, so only an interval without a good answer counts as a sign of a hang, or a bad answer.
+func (d *child) asEnded() *ended {
+	e := &ended{ready: d.ready, ending: d.ending, failed: d.failed, hung: d.hung, tells: d.s.tells, output: d.output}
+	e.status, _ = d.cmd.ProcessState.Sys().(syscall.WaitStatus)
+	switch {
+	case e.hung != "":
+	case d.sick != nil:
+		e.hung = d.sick.Error()
+	case d.watch.missed > 1:
+		e.hung = "it had not answered for more than one interval"
+	}
+	return e
 }
 
 // launch starts the daemon in a process group of its own, so that a signal to the
@@ -227,6 +250,7 @@ func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
 	first := newFirstLine()
 	go func() {
 		_, _ = io.Copy(first, r) // until the daemon has ended
+		close(first.ended)
 		_ = r.Close()
 	}()
 	return cmd, first, nil

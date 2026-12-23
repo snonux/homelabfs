@@ -209,16 +209,24 @@ func (s *replicationServe) peerAddress(peer fsapi.UUID) (netip.AddrPort, error) 
 }
 
 // report takes the result of every try of op with peer (the zero peer is none),
-// success included, and logs a failure as faultLog says.
+// success included, and logs it as faultLog says.
 func (s *replicationServe) report(op string, peer fsapi.UUID, err error) {
 	s.faults.report(op, peer, err)
 }
 
-// warn logs one failure; only faults calls it.
-func (s *replicationServe) warn(op string, peer fsapi.UUID, err error, suppressed int) {
-	attrs := []any{"error", op + ": " + err.Error()}
+// logFault logs one failure, or the end of a fault when err is nil; only faults
+// calls it.
+func (s *replicationServe) logFault(op string, peer fsapi.UUID, err error, suppressed int) {
+	attrs := []any{"operation", op}
+	if err != nil {
+		attrs = []any{"error", op + ": " + err.Error()}
+	}
 	if peer != (fsapi.UUID{}) {
 		attrs = append(attrs, "peer", peer.String())
+	}
+	if err == nil {
+		s.log.Info("replication-serve fault ended", append(attrs, "suppressed_before", suppressed)...)
+		return
 	}
 	s.log.Warn("replication-serve", suppressedAttr(attrs, suppressed)...)
 }

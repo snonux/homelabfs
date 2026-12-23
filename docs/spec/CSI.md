@@ -438,28 +438,28 @@ The [P2 client](../Canary-volumes.md#views-and-complete-placement-constraints)
 needs six views over four UUIDs, with RO views nested over reserved mountpoints
 under `/media`. Each view is its own static PV and its own NFS mount.
 Kubernetes starts no container until every volume of the pod is published, so:
-
-- A pod starts only when every required view is ServingReady **at its own
-  colocated host**. A member that is not ready leaves the pod in
-  `ContainerCreating`; no container sees an empty underlying mountpoint.
+- A pod starts only when every required view is ServingReady **at its own colocated host**. A member that is
+  not ready leaves the pod in `ContainerCreating`; no container sees an empty underlying mountpoint.
 - Publication never requests ownership, so it cannot deadlock on a transfer.
-- **RWO claims can wait on each other.** Two pods that need the same two RWO
-  volumes on two workers may each hold one. A call never waits while holding
-  a lock or a host resource; it returns `UNAVAILABLE`. The claims are not
-  taken away. The pods stay in `ContainerCreating` until one is deleted, and
-  its normal unstage releases the claim.
+- **RWO claims can wait on each other.** Two pods that need the same two RWO volumes on two workers may each hold
+  one. A call never waits while holding a lock or a host resource; it returns `UNAVAILABLE`. The claims are not taken
+  away. The pods stay in `ContainerCreating` until one is deleted, and its normal unstage releases the claim.
 - Nothing implies a cross-volume transaction or a shared failover epoch.
-- Nested mountpoints are reserved directories inside the parent view, created
-  by the fixture, mode 0555, owned by root, and listed in the parent PV's
-  attributes. A missing one refuses the parent's publication. Not built: the
-  driver refuses every PV attribute.
+- Nested mountpoints are reserved directories inside the parent view, created by the fixture, mode 0555, owned by root,
+  and listed in the parent PV's attributes. A missing one refuses the parent's publication. Not built: the driver
+  refuses every PV attribute.
 
-**No pod can have two volumes yet.** A daemon serves one volume and has its own host API, and
-`homelabfs-csi node` takes one `--host-api`. Staging a second volume answers `NOT_FOUND`
-(`view-not-allowed`). The rules above are tested with a node service that knows several APIs (`xa5`).
-P2 also needs RO and subtree views, which the daemon does not serve yet (D8), and
-its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
+**A driver that knows several host APIs (`lc5`, off by default).** A daemon serves one volume and has its own host API.
+In place of `--host-api`, `homelabfs-csi node` takes a list with one API for each volume ([form](CSI-deployment.md#several-volumes-on-one-worker)):
+- **The volume alone chooses the API.** One not in the list is `NOT_FOUND` (`view-not-allowed`), and no API is asked.
+  A volume or API that is there twice stops the start: nothing is guessed.
+- **Each API is checked by itself**: its own credentials, without a fallback, and exports only at its own address. All
+  are at the host's one address, for which every new mount checks the guest's filter.
+- **Silence belongs to one API.** Its volume's calls fail. A call for another volume can lose up to 5 s to a
+  [later look](CSI-driver.md#interrupted-calls) at slow or silent APIs, all together once a minute (up to 1 s is not counted).
 
+With one `--host-api` nothing changes: a second volume is `NOT_FOUND`, so no pod can have two. P2 also needs RO and subtree
+views, which the daemon does not serve yet (D8), and its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)). Under
 all-origin, colocating their preferred owners is a locality choice, not a publication precondition (D3).
 
@@ -565,7 +565,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.
 - One daemon serves one volume, so each volume has its own API port and records. D7 between two
-  volumes does not arise. Open: one API for a host with several, or a driver that knows several APIs (K05).
+  volumes does not arise. A driver can [know several APIs](#multi-volume-pods-k05-gv3-p2) (`lc5`).
 - The [supervisor's open points](CSI-supervisor.md#open): a daemon that hangs is only
   reported.
 - A privileged process on the guest without a certificate can keep the 4

@@ -24,6 +24,7 @@ package daemoncli
 //     nfsbudget.New (4-128 MiB in whole MiB); there is no implicit budget.
 //   - nfs_max_connections is 1-16, default 4 (nfsfront's default).
 //   - nfs_ready_timeout_ms is 1 s to 24 h, default 2 min; only nfs-supervise uses it.
+//   - nfs_restart_after_kill needs nfs_csi; nfs-supervise and nfs-serve under it use it.
 //   - the NFS keys and all_origin exclude each other: the replicated path
 //     serves no filesystem yet.
 //
@@ -68,7 +69,7 @@ type nfsSettings struct {
 
 // hasNFSKey reports whether any NFS key is set.
 func hasNFSKey(c Config) bool {
-	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0
+	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill
 }
 
 // nfsSettingsOf validates the NFS keys: nil without any of them, an error
