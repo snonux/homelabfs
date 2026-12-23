@@ -91,6 +91,10 @@ durability. Syncing a file does not persist its name. Create, unlink, mkdir,
 rename and rmdir need the relevant parent directory barrier; a cross-directory
 rename needs both parents. A new nested directory also needs its own parent name persisted.
 Syncing a directory does not sync its children’s file data.
+After a failed fsync, a later successful fsync of the same file, also by a new
+process, is assumed to make every byte a read then returns durable; ZFS with
+`failmode=wait` is expected to hold this because it suspends the pool on a write
+error, while a Linux page-cache filesystem can mark a lost page clean and break it.
 
 These are the explicit assumptions for ZFS-backed operation with normal sync
 semantics, not new real-kernel evidence. `sync=disabled` violates the required

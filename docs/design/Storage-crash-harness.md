@@ -258,6 +258,13 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   one in four must reach it (default 60 seeds; `HFS_CRASH_SEEDS`). With the
   growth fix of db5 reverted it was refused in 1 of 600 seeds, so it is a
   soak and the named cases stay the proof.
+- **Blocked stop (task 0c5).** `TestStopSeedsBlocked` (`blocked_stop_test.go`)
+  has no kill. A seeded step of the journal writer (a write, a sync, a step
+  of a rotation) fails, the service blocks and stops normally. The stop
+  must keep the S6b guard, the next start must serve every acknowledged
+  command with the failed one whole or absent, and the next clean stop must
+  drop the guard (default 60 seeds; `HFS_CRASH_SEEDS`; at least half must
+  block on a floored record).
 - **Per-op arm (task db5).** A `redo2` case with a `RedoOp` kills in the
   redo of that op only. The parent decodes the suffix, finds the one frame of
   the op, and the child enables the kill at that frame's `apply.before_apply`.
