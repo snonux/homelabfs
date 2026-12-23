@@ -25,18 +25,22 @@ func TestMain(m *testing.M) {
 	var r Round
 	err := ReadJSON(path, &r)
 	if err == nil {
-		err = Init(context.Background(), r)
-	}
-	if err == nil {
 		err = Write(context.Background(), r, os.Stdin, os.Stdout)
 	}
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
 }
 
-// rehearse runs one round and calls cut where the driver stops the guest.
-func rehearse(t *testing.T, r Round, cut func(*os.Process)) RoundEvidence {
+// rehearse makes the volumes of one round, runs it and calls cut where the
+// driver stops the guest. mounts, if any, runs in between, as in the lab.
+func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) RoundEvidence {
 	t.Helper()
+	if err := Init(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if mounts != nil {
+		mounts()
+	}
 	dir := t.TempDir()
 	plan := filepath.Join(dir, "round.json")
 	if err := WriteJSON(plan, r); err != nil {
@@ -155,7 +159,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 	var all []RoundEvidence
 	root, logged := t.TempDir(), 0
 	for n := first; n <= last; n++ {
-		e := rehearse(t, trimRound(root, n, logged), func(p *os.Process) { _ = p.Kill() })
+		e := rehearse(t, trimRound(root, n, logged), nil, func(p *os.Process) { _ = p.Kill() })
 		logged = e.Acks.Count["left"]
 		if len(e.Acks.Errors) > 0 || !e.Acks.CutAsked || e.Acks.Ended != EndedByCut {
 			t.Fatalf("round %d: %+v", n, e.Acks)
@@ -190,20 +194,22 @@ func TestKillInUndo(t *testing.T) {
 		root := t.TempDir()
 		r := PlanRound("rehearsal", root, n, 0, Options{Undo: true})
 		r.Jobs = slices.DeleteFunc(r.Jobs, func(j Job) bool { return j.Case != CaseUndo && j.Case != CaseControl })
-		dir := filepath.Dir(r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })].Dir)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		vol := r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })].Dir
+		if err := os.MkdirAll(filepath.Dir(vol), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		mount := func(options string) {
+		mount := func(dir, options string) {
 			if out, err := exec.Command("mount", "-t", "tmpfs", "-o", options, "tmpfs", dir).CombinedOutput(); err != nil {
 				t.Errorf("mount: %v: %s", err, out)
 			}
 		}
-		mount("size=48m")
-		t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
-		e := rehearse(t, r, func(p *os.Process) {
+		mount(filepath.Dir(vol), "size=24m")
+		t.Cleanup(func() { _ = exec.Command("umount", filepath.Join(vol, "workspaces"), filepath.Dir(vol)).Run() })
+		// Only the journal runs full.
+		room := func() { mount(filepath.Join(vol, "workspaces"), "size=256m,mode=700") }
+		e := rehearse(t, r, room, func(p *os.Process) {
 			_ = p.Kill()
-			mount("remount,size=256m")
+			mount(filepath.Dir(vol), "remount,size=256m")
 		})
 		x := e.Results[slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == "undo" })]
 		t.Logf("round %d: missed %v, %s after %d of %d, torn %v", n, e.Acks.Missed, x.Outcome, x.At, x.Logged, x.Tail != nil)
@@ -239,7 +245,7 @@ func TestLoopCut(t *testing.T) {
 		var all []RoundEvidence
 		logged := 0
 		for n := first; n <= last; n++ {
-			e := rehearse(t, trimRound(l.root, n, logged), l.cut)
+			e := rehearse(t, trimRound(l.root, n, logged), nil, l.cut)
 			logged = e.Acks.Count["left"]
 			if n == last {
 				openLast(t, &e)
