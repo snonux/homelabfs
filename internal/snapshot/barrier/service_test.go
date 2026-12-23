@@ -111,6 +111,8 @@ type serviceWorld struct {
 	replaced bool
 	// records replaces the service's view of its log.
 	records func(*Log) Records
+	// report is NewService's.
+	report func(string, error)
 }
 
 func newServiceWorld(t *testing.T) *serviceWorld {
@@ -140,7 +142,7 @@ func (w *serviceWorld) open(wrap func(vfs.FS) vfs.FS) {
 		records = w.records(w.log)
 	}
 	w.s, err = NewService(w.t.Context(), records, Config{Authority: authority(), Creator: launch(nodeA), Holder: holder, Gate: gate, Capture: w.capture,
-		Pins: w.pins, Replaced: w.replaced, Now: func() time.Duration { return time.Since(start) }}, nil)
+		Pins: w.pins, Replaced: w.replaced, Now: func() time.Duration { return time.Since(start) }}, w.report)
 	if err != nil {
 		w.t.Fatal(err)
 	}
