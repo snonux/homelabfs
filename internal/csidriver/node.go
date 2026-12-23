@@ -79,7 +79,8 @@ func BootID() (csirecord.ID, error) {
 
 const (
 	lookTimeout  = 5 * time.Second // for the later look at views that were unstaged
-	lookPause    = time.Minute     // before a silent API, one of several, is looked at again
+	lookSlow     = time.Second     // a look at another volume's API that takes longer is followed by a pause
+	lookPause    = time.Minute     // in which no call waits for another volume's API again
 	lateStages   = 3               // stages of one view that one call ends
 	statPatience = 5 * time.Second
 )
@@ -110,6 +111,8 @@ type Node struct {
 	asked map[string]view
 	// silent has the APIs whose last look got no answer, and when that was.
 	silent map[csirecord.ID]time.Time
+	// waited is when a call last lost more than lookSlow to another volume's API.
+	waited time.Time
 }
 
 // NewNode checks the configuration and reads the intents. It asks and changes
@@ -138,7 +141,22 @@ func NewNode(c NodeConfig) (*Node, error) {
 			}
 		}
 	}
+	n.warnUnserved()
 	return n, nil
+}
+
+// warnUnserved names the volumes that the guest still has mounted and that no API is
+// there for: their calls are refused until it is back.
+func (n *Node) warnUnserved() {
+	hosts, several := n.c.Host.(*Hosts)
+	if !several { // the one API is not named with its volume
+		return
+	}
+	for v := range n.intents {
+		if _, err := hosts.of(v.Volume); err != nil && len(n.staged(v)) != 0 {
+			n.c.Log.Warn("CSI: a mounted volume has no host API, so it cannot be unmounted: put its entry back and start the driver again", "view", v.handle())
+		}
+	}
 }
 
 // NodeGetInfo names the worker. It reports no topology: a volume can be
@@ -661,21 +679,35 @@ func (n *Node) isSilent(api csirecord.ID) bool {
 // runs in: what it could not do stays for the next one. held is the volume that
 // the call has, if any. After a look without an answer there is none at that API
 // until it has answered something, so an outage costs one call the time. Several
-// APIs are looked at side by side, so that none waits for another.
+// APIs are looked at side by side, so that none waits for another. If one that is not
+// held's was slow or silent, calls look at none but their own for lookPause: one
+// pause for all, or each API that is slow would cost its own time.
 func (n *Node) lookAgain(ctx context.Context, held csirecord.ID) {
 	views := map[csirecord.ID][]view{} // by API
+	foreign := func(api csirecord.ID) bool { return api != csirecord.ID{} && api != held }
 	n.mu.Lock()
+	pause := time.Since(n.waited) < lookPause
 	for v := range n.look {
-		if api := n.api(v.Volume); !n.isSilent(api) {
-			views[api] = append(views[api], v)
+		api := n.api(v.Volume)
+		if n.isSilent(api) || pause && foreign(api) {
+			continue
 		}
+		views[api] = append(views[api], v)
 	}
 	n.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, lookTimeout)
 	defer cancel()
 	var looks sync.WaitGroup
 	for api, list := range views {
-		looks.Go(func() { n.lookAt(ctx, api, list, held) })
+		looks.Go(func() {
+			start := time.Now()
+			n.lookAt(ctx, api, list, held)
+			if foreign(api) && time.Since(start) > lookSlow {
+				n.mu.Lock()
+				n.waited = time.Now()
+				n.mu.Unlock()
+			}
+		})
 	}
 	looks.Wait()
 }

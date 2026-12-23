@@ -455,8 +455,8 @@ In place of `--host-api`, `homelabfs-csi node` takes a list with one API for eac
   A volume or API that is there twice stops the start: nothing is guessed.
 - **Each API is checked by itself**: its own credentials, without a fallback, and exports only at its own address. All
   are at the host's one address, for which every new mount checks the guest's filter.
-- **Silence belongs to one API.** Its volume's calls fail. A call for another volume can lose the 5 s of one
-  [later look](CSI-driver.md#interrupted-calls) at it, at most once a minute.
+- **Silence belongs to one API.** Its volume's calls fail. A call for another volume can lose up to 5 s to a
+  [later look](CSI-driver.md#interrupted-calls) at slow or silent APIs, all together once a minute (up to 1 s is not counted).
 
 With one `--host-api` nothing changes: a second volume is `NOT_FOUND`, so no pod can have two. P2 also needs RO and subtree
 views, which the daemon does not serve yet (D8), and its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).

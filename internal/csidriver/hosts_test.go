@@ -3,7 +3,10 @@
 package csidriver
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -22,6 +25,21 @@ type slowHost struct {
 	*fakehost.Host
 	silent atomic.Bool
 	asked  atomic.Int32
+	// unstage, if set, is how long an Unstage takes. It then fails, as with a claim
+	// store that the daemon does not reach. Every Status is still answered at once.
+	unstage time.Duration
+}
+
+func (h *slowHost) Unstage(ctx context.Context, r csihostapi.UnstageRequest) error {
+	if h.unstage == 0 {
+		return h.Host.Unstage(ctx, r)
+	}
+	select {
+	case <-ctx.Done():
+		return &csihostapi.Error{Code: csihostapi.CodeDeadline, Reason: "host-deadline"}
+	case <-time.After(h.unstage):
+		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "claim-store-unavailable"}
+	}
 }
 
 func (h *slowHost) Status(ctx context.Context, volume csirecord.ID, name string) (csihostapi.StatusResult, error) {
@@ -39,15 +57,39 @@ func (h *slowHost) Status(ctx context.Context, volume csirecord.ID, name string)
 // twoAPIs gives the rig's node an API for each of its two volumes.
 func twoAPIs(r *rig) (a, b *slowHost) {
 	r.t.Helper()
-	claims := fakehost.Claims(r.t, volA, volB)
-	a = &slowHost{Host: fakehost.New(r.t, claims, "r0", 3, hostAddr)}
-	b = &slowHost{Host: fakehost.New(r.t, claims, "r0", 4, hostAddr)}
-	both, err := NewHosts(map[csirecord.ID]Host{volA: a, volB: b})
+	apis := severalAPIs(r, volA, volB)
+	return apis[0], apis[1]
+}
+
+func severalAPIs(r *rig, volumes ...csirecord.ID) (apis []*slowHost) {
+	r.t.Helper()
+	claims, by := fakehost.Claims(r.t, volumes...), map[csirecord.ID]Host{}
+	for i, v := range volumes {
+		apis = append(apis, &slowHost{Host: fakehost.New(r.t, claims, "r0", byte(3+i), hostAddr)})
+		by[v] = apis[i]
+	}
+	hosts, err := NewHosts(by)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	r.node.c.Host = both
-	return a, b
+	clear(by) // the caller's map is not used later
+	r.node.c.Host = hosts
+	return apis
+}
+
+// leftover leaves a stage at the API that no record of the guest explains.
+func (r *rig) leftover(h *slowHost, v view) {
+	r.t.Helper()
+	h.Fail(csihostapi.OpStage, fakehost.Reply)
+	r.want(r.stage(v), codes.Unavailable, "host-unreachable")
+}
+
+// took is how long a call waits.
+func (r *rig) took(call func() error) time.Duration {
+	r.t.Helper()
+	start := time.Now()
+	r.ok(call())
+	return time.Since(start)
 }
 
 // Every operation goes to the API of its volume and to no other.
@@ -62,8 +104,15 @@ func TestHostsVolumeChooses(t *testing.T) {
 	if a.Current(volB) != nil || b.Current(volA) != nil || b.Current(volB) == nil {
 		t.Fatal("a stage at the wrong API")
 	}
-	r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA), r.unpublish(viewB, "pod-2"), r.unstage(viewB))
-	if a.Current(volA) != nil || b.Current(volB) != nil {
+	a.Calls()
+	b.Calls()
+	asked := b.asked.Load()
+	r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA))
+	if len(a.Calls()) != 2 || len(b.Calls()) != 0 || b.asked.Load() != asked {
+		t.Fatal("the end of the one volume was sent to the other API")
+	}
+	r.ok(r.unpublish(viewB, "pod-2"), r.unstage(viewB))
+	if len(a.Calls()) != 0 || a.Current(volA) != nil || b.Current(volB) != nil {
 		t.Fatal("a stage is left")
 	}
 }
@@ -133,6 +182,112 @@ func TestHostsSilenceIsOneAPIs(t *testing.T) {
 			t.Fatal("the stage at the API that was silent is left for good")
 		}
 	})
+}
+
+// An API that answers every Status and is slow with the rest holds up calls for the
+// other volume once a minute too, also if its own volume's calls go on meanwhile.
+// Those look at it each time.
+func TestHostsSlowAPI(t *testing.T) {
+	for name, x := range map[string]struct {
+		unstage, first time.Duration
+		own            bool
+	}{"answers late": {3 * time.Second, 3 * time.Second, false}, "no answer": {time.Hour, lookTimeout, false}, "with calls of its own": {time.Hour, lookTimeout, true}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				a, _ := twoAPIs(r)
+				r.leftover(a, viewA)
+				a.unstage = x.unstage
+				for i, want := range []time.Duration{x.first, 0, 0, 0, 0, 0} {
+					if x.own {
+						if _, err := r.node.status(t.Context(), viewA); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if d := r.took(func() error { return r.unstage(viewB) }); d != want {
+						t.Fatalf("call %d for the other volume waited %s, want %s", i+1, d, want)
+					}
+				}
+				a.unstage = 0
+				r.ok(r.unstage(viewA))
+				if a.Current(volA) != nil {
+					t.Fatal("the volume's own call did not end its leftover")
+				}
+			})
+		})
+	}
+}
+
+// Several silent APIs cost no more than one, although each stops at another time.
+func TestHostsSilenceIsShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		others := []csirecord.ID{volA, fakehost.ID(12), fakehost.ID(13), fakehost.ID(14)}
+		apis := severalAPIs(r, append([]csirecord.ID{volB}, others...)...)
+		for i, v := range others {
+			r.leftover(apis[i+1], view{v, "music-writer"})
+			apis[i+1].unstage = time.Nanosecond // it fails, so the leftover stays
+			time.AfterFunc(time.Duration(i)*15*time.Second, func() { apis[i+1].silent.Store(true) })
+		}
+		var waited time.Duration
+		for start := time.Now(); time.Since(start) < 5*time.Minute; time.Sleep(time.Second) {
+			waited += r.took(func() error { return r.unstage(viewB) })
+		}
+		if most := 6 * (lookTimeout + time.Second); waited > most {
+			t.Fatalf("%s lost in five minutes, more than %s", waited, most)
+		}
+	})
+}
+
+// No API's look waits for that at another one: in turn, the second would find
+// nothing left of the time that they share.
+func TestHostsLookedAtSideBySide(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		a, b := twoAPIs(r)
+		r.leftover(a, viewA)
+		a.unstage = time.Nanosecond // it fails, so the leftover stays
+		r.leftover(b, viewB)
+		a.unstage, b.unstage = 4*time.Second, 4*time.Second
+		start := time.Now()
+		r.node.lookAgain(t.Context(), csirecord.ID{})
+		if d := time.Since(start); d != 4*time.Second {
+			t.Fatalf("two looks of 4 s took %s", d)
+		}
+	})
+}
+
+// A driver that starts without the API of a volume that is still mounted says so.
+// With the API back the volume is ended as usual.
+func TestHostsWithoutAMountedVolume(t *testing.T) {
+	r := newRig(t)
+	twoAPIs(r)
+	all := r.node.c.Host.(*Hosts)
+	r.ok(r.stage(viewA), r.publish(viewA, "pod-1"), r.stage(viewB), r.unstage(viewB))
+	start := func(by map[csirecord.ID]Host) string {
+		hosts, err := NewHosts(by)
+		r.ok(err)
+		var log bytes.Buffer
+		c := r.node.c
+		c.Host, c.Log = hosts, slog.New(slog.NewTextHandler(&log, nil))
+		r.node, err = NewNode(c)
+		r.ok(err)
+		return log.String()
+	}
+	if log := start(map[csirecord.ID]Host{fakehost.ID(12): all.by[volB]}); !strings.Contains(log, "level=WARN") || !strings.Contains(log, volA.String()) || strings.Contains(log, volB.String()) {
+		t.Fatalf("log %q", log)
+	}
+	r.want(r.unpublish(viewA, "pod-1"), codes.NotFound, "view-not-allowed")
+	if !r.guest.Mounted[r.staging(viewA)] {
+		t.Fatal("the volume was unmounted without its API")
+	}
+	if log := start(all.by); log != "" {
+		t.Fatalf("log %q", log)
+	}
+	r.ok(r.unpublish(viewA, "pod-1"), r.unstage(viewA))
+	if len(r.guest.Mounted) != 0 {
+		t.Fatal(r.guest.Mounted)
+	}
 }
 
 // Its own calls wait for the silent API, and calls for the other volume that run at
