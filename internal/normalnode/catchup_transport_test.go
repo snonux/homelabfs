@@ -318,7 +318,7 @@ func TestProgressTableRefusals(t *testing.T) {
 	if !slices.Equal(table.checkpoint(b, s), ck.Frame) {
 		t.Error("the latest checkpoint was replaced")
 	}
-	table.keep([]record.Launch{n.w.nodes[roleA].launch})
+	table.keep(func(l record.Launch) bool { return l == n.w.nodes[roleA].launch })
 	if table.checkpoint(b, s) != nil {
 		t.Error("a forgotten launch is still known")
 	}

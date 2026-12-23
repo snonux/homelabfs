@@ -1,0 +1,273 @@
+package normalnode
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// catchUpWorld runs the catch-up service of all three roles over real sockets.
+// Its rounds step only in tick; the delivery loops run by themselves.
+type catchUpWorld struct {
+	*socketNet
+	disks [roles]*gcDisk
+	svc   [roles]*CatchUp
+
+	accepted [roles]chan *transport.Conn
+
+	mu      sync.Mutex
+	reports [roles][]string
+}
+
+var catchUpLimits = segment.OriginLimits{Instance: segment.Limits{Segments: 64, Bytes: 1 << 20}, Instances: 32}
+
+func newCatchUpWorld(t *testing.T, seed uint64) *catchUpWorld {
+	t.Helper()
+	c := &catchUpWorld{}
+	w, mem := newCarrierWorldWith(t, seed, true, func(m int, rc *RoleConfig) {
+		sim, err := vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.disks[m] = &gcDisk{faultDisk: &faultDisk{Simulator: sim}}
+		c.disks[m].inTrim.Store(true) // every mutating step runs the hook
+		rc.Journals = NewSharedJournals(c.disks[m], catchUpLimits)
+	})
+	c.socketNet = newSocketNetOver(t, w, mem, true, func(int, *transport.Config) {})
+	for m, n := range w.nodes {
+		svc, err := newCatchUp(n.r, c.carriers[m], CatchUpOptions{Interval: time.Millisecond, Report: c.report(m),
+			Dial: func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) { return c.bulk(ctx, m, peer) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.svc[m] = svc
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		svc.cancel = cancel
+		svc.run(ctx) // one step, then done: Close waits for it
+		t.Cleanup(func() { _ = svc.Close() })
+		c.accepted[m] = make(chan *transport.Conn, 16)
+		go c.acceptAt(m)
+	}
+	c.accept = func(ctx context.Context, y int) (*transport.Conn, error) {
+		select {
+		case conn := <-c.accepted[y]:
+			return conn, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c
+}
+
+func (c *catchUpWorld) report(m int) func(string, error) {
+	return func(what string, err error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.reports[m] = append(c.reports[m], what+": "+err.Error())
+	}
+}
+
+func (c *catchUpWorld) reported(m int, part string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.reports[m], func(r string) bool { return strings.Contains(r, part) })
+}
+
+func (c *catchUpWorld) bulk(ctx context.Context, m int, peer fsapi.UUID) (*transport.Conn, error) {
+	y := slices.IndexFunc(c.w.nodes[:], func(o *simNode) bool { return o.launch.Node == peer })
+	addr, err := c.endpoints[y].Address()
+	if err != nil {
+		return nil, err
+	}
+	return c.endpoints[m].Dial(ctx, peer, addr, transport.Bulk)
+}
+
+// acceptAt gives m's bulk connections to its service and queues the others, as
+// the daemon's accept loop does. It ends with the endpoint.
+func (c *catchUpWorld) acceptAt(m int) {
+	for {
+		conn, err := c.endpoints[m].Accept(context.Background())
+		if err != nil {
+			return
+		}
+		if conn.Info().Class == transport.Bulk {
+			c.svc[m].Serve(conn)
+			continue
+		}
+		c.accepted[m] <- conn
+	}
+}
+
+func (c *catchUpWorld) openAll() {
+	c.open(roleA, roleB)
+	c.open(roleC, roleA)
+	c.open(roleC, roleB)
+}
+
+func (c *catchUpWorld) tick() {
+	for _, s := range c.svc {
+		s.step(c.w.t.Context())
+	}
+	time.Sleep(time.Millisecond)
+}
+
+// until ticks until cond holds.
+func (c *catchUpWorld) until(what string, cond func() bool) {
+	c.w.t.Helper()
+	c.await(what, func() bool { c.tick(); return cond() })
+}
+
+func (c *catchUpWorld) own(m int) *SharedJournal {
+	c.w.t.Helper()
+	n := c.w.nodes[m]
+	j, err := n.r.roles.cfg.Journals.(*SharedJournals).Journal(c.w.t.Context(), originStream(c.w.authority, n.launch.Node, n.r.roles.cfg.Journal))
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	return j
+}
+
+// write appends k owed frames to m's own stream.
+func (c *catchUpWorld) write(m, k int) {
+	c.w.t.Helper()
+	j := c.own(m)
+	for range k {
+		err := j.Exclusive(c.w.t.Context(), func() error {
+			_, err := j.Append(c.w.t.Context(), ownFrameOf(c.w.t, j.Stream(), j.Next(), c.w.nodes[m].launch))
+			return err
+		})
+		if err != nil {
+			c.w.t.Fatal(err)
+		}
+	}
+}
+
+// through is what m knows of the durable coverage of its own stream at to.
+func (c *catchUpWorld) through(m, to int) uint64 {
+	o, _ := c.svc[m].DeliveryObservation()
+	i := slices.IndexFunc(o.Lag, func(l delivery.Lag) bool { return l.Replica == c.w.nodes[to].launch && l.Stream == c.own(m).Stream() })
+	if i < 0 {
+		return 0
+	}
+	return o.Lag[i].Through
+}
+
+// A failed sync in B's copy of C's stream ends that copy only; the next
+// install opens it again and gets the rest.
+func TestCatchUpFailedCopyAlone(t *testing.T) {
+	c := newCatchUpWorld(t, 61)
+	c.openAll()
+	c.write(roleC, 2)
+	c.until("C's first frames at B", func() bool { return c.through(roleC, roleB) >= 2 })
+	failing := fmt.Sprintf("/%s/", c.w.nodes[roleC].launch.Node)
+	fail := func(op string) error {
+		if strings.HasPrefix(op, "syncdir replica-v3/") && strings.Contains(op, failing) {
+			return errInjected
+		}
+		return nil
+	}
+	c.disks[roleB].step.Store(&fail)
+	c.write(roleC, 3)
+	c.until("the failure's report", func() bool { return c.reported(roleB, errInjected.Error()) })
+	c.disks[roleB].step.Store(nil)
+	c.write(roleA, 4)
+	c.write(roleC, 1)
+	c.until("the other streams", func() bool {
+		return c.through(roleA, roleB) >= 4 && c.through(roleA, roleC) >= 4 && c.through(roleC, roleA) >= 6
+	})
+	if n := c.through(roleC, roleB); n >= 6 {
+		t.Fatalf("a failed copy went on to %d", n)
+	}
+	c.w.install()
+	for _, s := range c.svc {
+		s.step(t.Context())
+	}
+	c.openAll()
+	c.until("C's stream after the reinstall", func() bool { return c.through(roleC, roleB) >= 6 })
+}
+
+// Whatever step of B's disk fails, and with a crash after it: a checkpoint
+// that another node got names only frames that B still has, and is itself still
+// in B's own stream.
+func TestCatchUpCheckpointsSurviveCrash(t *testing.T) {
+	const steps = 40
+	var hit atomic.Int64
+	t.Run("steps", func(t *testing.T) {
+		for k := range int64(steps) {
+			t.Run(fmt.Sprint(k), func(t *testing.T) {
+				t.Parallel()
+				if checkpointAfterFault(t, k) {
+					hit.Add(1)
+				}
+			})
+		}
+	})
+	if n := hit.Load(); !t.Failed() && n < 25 {
+		t.Fatalf("only %d of %d steps were reached", n, steps)
+	}
+}
+
+func checkpointAfterFault(t *testing.T, k int64) (hit bool) {
+	c := newCatchUpWorld(t, uint64(100+k))
+	c.openAll()
+	c.write(roleC, 1)
+	c.until("C's first frame at B", func() bool { return c.through(roleC, roleB) >= 1 })
+	var seen atomic.Int64
+	step := func(string) error {
+		if seen.Add(1) == k+1 {
+			return errInjected
+		}
+		return nil
+	}
+	c.disks[roleB].step.Store(&step)
+	c.write(roleC, 4)
+	c.until("the fault or the frames", func() bool { return seen.Load() > k || c.through(roleC, roleB) >= 5 })
+	for range 20 {
+		c.tick()
+	}
+	hit = seen.Load() > k
+	b, stream := c.w.nodes[roleB].launch, c.own(roleC).Stream()
+	frame := c.svc[roleC].transport.table.checkpoint(b, stream)
+	own := originStream(c.w.authority, b.Node, c.w.nodes[roleB].r.roles.cfg.Journal)
+	if err := c.svc[roleB].Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.disks[roleB].step.Store(nil)
+	c.disks[roleB].Crash()
+
+	ref, err := record.NormalReference(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := NewSharedJournals(c.disks[roleB], catchUpLimits).Journal(t.Context(), own)
+	if err != nil {
+		t.Fatalf("B's own stream does not open: %v", err)
+	}
+	if got, err := journal.Read(t.Context(), ref); err != nil || !slices.Equal(got, frame) {
+		t.Fatalf("the crash took back checkpoint %d: %v", ref.Sequence, err)
+	}
+	r, err := receiver.Open(t.Context(), receiver.Config{Backend: c.disks[roleB], Self: record.Launch{Node: b.Node, Incarnation: id(201)}, Authority: c.w.authority,
+		Volume: stream.Volume, Own: journal.OriginSource, OwnStream: own, OwnLimits: catchUpLimits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.Status(stream)
+	if st.State != receiver.StateOK || st.Through < st.CheckpointThrough || st.Through < 1 {
+		t.Fatalf("the crash took back a frame below a checkpoint: %+v", st)
+	}
+	return hit
+}

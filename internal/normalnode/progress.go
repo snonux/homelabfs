@@ -90,12 +90,12 @@ func (t *progressTable) checkpoint(from record.Launch, stream record.OriginStrea
 	return slices.Clone(t.latest[from][stream].frame)
 }
 
-// keep forgets every lifetime that is not in launches.
-func (t *progressTable) keep(launches []record.Launch) {
+// keep forgets every lifetime that wanted refuses.
+func (t *progressTable) keep(wanted func(record.Launch) bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for l := range t.latest {
-		if !slices.Contains(launches, l) {
+		if !wanted(l) {
 			delete(t.latest, l)
 		}
 	}
