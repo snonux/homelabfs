@@ -116,7 +116,15 @@ type Command struct {
 	// it has no name, so only a caller that answers STALE for a missing
 	// object may use it (the NFS front end). fsservice alone implements it,
 	// and refuses it for every other operation and under controlled views.
-	Unreferenced      bool
+	Unreferenced bool
+	// Unpinned on Lookup, and on Open for reading only, gives the caller its
+	// reference without a durable pin (task 3d5): nothing is journaled, and
+	// the object is kept only while the serving generation lasts. After a
+	// crash it may be reclaimed if it has no name, so only a caller whose
+	// references end with the generation may use it (the NFS front end).
+	// fsservice alone implements it, and refuses it for every other operation,
+	// for an open that writes or truncates, and under controlled views.
+	Unpinned          bool
 	Mode, Umask       uint16
 	Data              []byte
 	Offset, Size      int64

@@ -169,6 +169,9 @@ func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comman
 	if c.Unreferenced && (c.Operation != fsapi.Lookup || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
+	if c.Unpinned && (!onlyReads(c) || s.config.RequireControlledViews) {
+		return fsapi.Invalid
+	}
 	if err := r.Validate(); err != nil {
 		return err
 	}

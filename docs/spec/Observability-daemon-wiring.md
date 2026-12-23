@@ -122,7 +122,8 @@ gives nothing back. What to do depends on the limit:
   ([xc5](Durability/04-reads-of-a-full-history.md)). Plan it before the 80 %
   warning all the same. While there is room, the first read of each file after a
   start uses 2 operations of the history that writes need, so a copy, a backup
-  or a `grep` of many small files can itself fill the volume for its writers.
+  or a `grep` of many small files can itself fill the volume for its writers. With
+  `nfs_unpinned_reads` (off by default) reads use none.
 - `reservations`: files the daemon could not remove. Check that disk, restart.
 
 A fast writer fills a volume between two scrapes, and with few segments the last

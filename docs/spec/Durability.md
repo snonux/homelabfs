@@ -62,7 +62,7 @@ column.
 | [1. Decisions, acknowledgement, completion and reads](Durability/01-acknowledgement-and-reads.md) | Confirmed decisions; Local payload integrity (store 3.0, task g55); Positions and acknowledgement boundary; Successful operation completion; mmap and guest buffering; Read freshness and authority | 37-216 |
 | [2. Journal verification, rotation, reservations, S4 limits](Durability/02-journal-verification-and-limits.md) | Journal prefix verification (task f55, 2026-12-17); Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation files (task f65, 2026-12-18); Removal of reservation files (task vb5, 2026-12-22; new, not in the old file); Known limits of storage step S4a (task m55, 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18) | 217-465 |
 | [3. Reuse, journal trim and performance](Durability/03-reuse-trim-performance.md) | Reuse of the store across a restart (storage step S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2, 2026-12-18); Performance consequence and validation | 466-594 |
-| [4. Reads of a full history](Durability/04-reads-of-a-full-history.md) | The fault; Who needs the pin; Three ways; Decision; What is built; Tests; With ub5 and ac5; Not done (task xc5, 2026-12-23) | new |
+| [4. Reads of a full history](Durability/04-reads-of-a-full-history.md) | The fault; Who needs the pin; Three ways; Decision; What is built; Step B: NFS reads without a pin (3d5, off by default); Tests; With ub5 and ac5; Not done (tasks xc5, 3d5) | new |
 
 ## Section map
 

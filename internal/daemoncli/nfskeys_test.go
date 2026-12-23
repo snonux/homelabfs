@@ -18,10 +18,11 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 // nfsKeyNames are the task 855 (NFS5) configuration keys.
-var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill"}
+var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads"}
 
 // shortBase is a private directory with a short path: the admin socket in
 // the control directory must fit a Unix socket address.
@@ -103,6 +104,7 @@ func TestNFSKeysRefused(t *testing.T) {
 		"budget only":            func(c *Config) { c.NFSLogicalBytes = 64 << 20 },
 		"connections only":       func(c *Config) { c.NFSMaxConnections = 2 },
 		"ready limit only":       func(c *Config) { c.NFSReadyTimeoutMS = 5000 },
+		"unpinned reads only":    func(c *Config) { c.NFSUnpinnedReads = true },
 		"restart only":           func(c *Config) { c.NFSRestartAfterKill = true },
 		"restart without CSI":    func(c *Config) { validNFS(c); c.NFSRestartAfterKill = true },
 		"ready limit 999 ms":     func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 999 },
@@ -213,6 +215,32 @@ func TestNFSKeysAccepted(t *testing.T) {
 	}
 	if defaultNFSMaxConnections != 4 {
 		t.Fatalf("default connection limit changed: %d", defaultNFSMaxConnections)
+	}
+}
+
+// nfs_unpinned_reads reaches the front end, and only when it is set.
+func TestNFSUnpinnedReadsKey(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		_, file := nfsFixture(t, func(c *Config) { validNFS(c); c.NFSUnpinnedReads = want })
+		loaded, err := loadConfig(t.Context(), file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := nfsSettingsOf(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local, err := openLocalWith(t.Context(), loaded, func(v volumeIdentity) (fsservice.Config, error) { return nfsServiceConfig(v, n.budget) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := nfsFrontConfig(local, n, nil).UnpinnedReads
+		if err := local.close(); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("the front end reads without pins: %v, want %v", got, want)
+		}
 	}
 }
 
