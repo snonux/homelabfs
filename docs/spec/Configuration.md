@@ -189,11 +189,18 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
-  slices 1 and 2a ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none. A
-  then serves the other nodes without B, and refuses writes behind a node that has
-  held the slot for 5 s (`WAITING(slot-holder)` in its log). For disposable data only: a restart begins
-  with an empty volume, and an authority takes at most 63 mutations.
+  slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
+  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
+  and only when all run this version. A grants the first write only after every node of the
+  authority told it that its disk holds no earlier data; one without the key never does, and
+  A's log names it. From then on A serves the other nodes without B. It refuses writes
+  behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
+  **After a restart of A or of all three nodes the data is kept, but not served until
+  `ad5`.** A new authority over a volume that was written, or whose journals cannot be
+  read, is refused by the daemon and by `authority-install`; for disposable data the only
+  way on is a new, empty `control_dir` on each node
+  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
+  For disposable data only; an authority takes at most 63 mutations.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

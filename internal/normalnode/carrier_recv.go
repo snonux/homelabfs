@@ -196,6 +196,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return nil
 	case record.FormationVote:
 		return s.repl.formationVote(id, c)
+	case record.EarlierDataChecked:
+		return s.repl.peerChecked(id)
 	case record.SnapshotAsk, record.SnapshotAnswer:
 		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.PlacementSummary, record.PlacementAck:
@@ -208,7 +210,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 }
 
 // peerManifest records the peer's manifest and sends READY unless the local
-// manifest still names a missing dependency.
+// manifest still names a missing dependency. A node that looked for earlier data
+// tells A so right after its READY, on the same connection.
 func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []byte) error {
 	id := l.header.Session
 	if err := s.repl.PeerManifest(id, raw); err != nil {
@@ -221,7 +224,13 @@ func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []
 	if err != nil {
 		return err
 	}
-	return s.sendControl(ctx, l.launch, ready, transport.Control)
+	if err := s.sendControl(ctx, l.launch, ready, transport.Control); err != nil {
+		return err
+	}
+	if !s.repl.tellsChecked(l.launch) {
+		return nil
+	}
+	return s.controlTo(ctx, l.launch, record.EarlierDataChecked{Rule: earlierDataRule})
 }
 
 // read serves one READ_REQUEST and sends its reply. A read the server

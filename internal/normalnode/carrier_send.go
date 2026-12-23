@@ -200,7 +200,7 @@ func (s *SessionCarrier) envelope(l carrierLink, kind transport.Kind, class tran
 // R01 addendum): session facts and DURABLE/PUBLISHED on Control, the rest Live.
 func controlClass(payload any) transport.Class {
 	switch payload.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
 		return transport.Control
 	}
 	return transport.Live
