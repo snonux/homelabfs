@@ -962,6 +962,15 @@ func TestSuperviseMissingParts(t *testing.T) {
 		s.want("refusing", "nfs_csi")
 		r.wantNFS("broken", nfs3StatusIO)
 		r.save()
+		// The repaired file, but with a main file of another export: nothing is locked.
+		good := get(t, r.config)
+		put(t, r.config, r.with(func(c *Config) { c.NFSListen = net.JoinHostPort("127.0.0.2", itoa(freePort(t))) }))
+		s.signal(syscall.SIGHUP)
+		s.logged("names another export", 1)
+		if _, err := os.Lstat(filepath.Join(r.file.Dir, superviseLock)); !os.IsNotExist(err) {
+			t.Fatal("took the directory for another export:", err)
+		}
+		put(t, r.config, good)
 		s.signal(syscall.SIGHUP)
 		s.want("serving", "")
 	})
