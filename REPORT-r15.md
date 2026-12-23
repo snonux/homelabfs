@@ -1,9 +1,102 @@
 # Report r15: restart, resume and takeover; session retirement
 
 > **What:** result of the second r15 (W7) branch. **When:** at review and merge;
-> drop this commit afterwards. **Sections:** Update, Result, Proof, Crash points and
+> drop this commit afterwards. **Sections:** Update 2, Update, Result, Proof, Crash points and
 > failures tested, Not tested, Decisions, Remaining slices, Notes for the
 > reviewer.
+
+## Update 2: the fixes of the resume review (`r15-resume-fix`)
+
+Answers `REVIEW-r15-resume.md` (`8c78fe45`), on top of `ccb0fedd`. Where this
+section and the older text differ, this section is right.
+
+| Commit | Content |
+|---|---|
+| `97d0ac5e` | the fixes and their tests |
+| `003ee4b0` | tests for the last checks that mutants could remove |
+| `8628d3c3`, `1ecf84e0` | merges of `origin/main` at `8203bd29` and `e840dd35` |
+
+The fix itself: `git diff 8628d3c3 003ee4b0`, 14 files. New: `origintxn/evidence.go`
+(reading the evidence, moved out of `recover.go` and changed) and two test files.
+Still a library: no daemon path, no key.
+
+**Blocking**
+
+- **A.** `NewSuccessor` starts one successor from a history, and
+  `ResumeTransactionService` refuses a log that holds any frame of the
+  successor's authority, unsynced ones too, or that it cannot read. The second
+  check also covers the same evidence recovered twice. Both answer `STALE`.
+  `TransactionLog` has a new method for it, `Holds`.
+- **B.** `Progress` reports a recovered claim as CLAIMED until it is protected
+  again. The old test compared launches, so it also failed when A stayed the same
+  launch and only its partner changed; it is now an explicit mark.
+
+**Evidence that is missing at the end (1 to 3)**
+
+- `Recover` now asks for the memory holder's copy for every authority and origin,
+  even if the journal is readable. If the holder may still have one, it waits
+  (`UNAVAILABLE`). `RecoverInput.Gone` lists the launches that are positively
+  ended or reported their RAM lost. Unreachable is not gone.
+- A result without its choice is a hole and waits. Journal and copy complete each
+  other, so a copy can fill it.
+- A copy that lacks a fragment waits; one with another authority's frames, or for
+  an unknown authority, is a contradiction.
+- **What remains:** if the holder is really gone and the journal lost its end, an
+  answered COMMIT still becomes an ABORT, and nothing here can show it. The
+  caller then vouches for the journal alone. Spec, W7 addendum, items 6 and 12.
+
+**The rest**
+
+| Item | Done |
+|---|---|
+| 4 older history on one disk | stated as a limit in the spec |
+| 5 CLOSED sessions fill the limit | a note: they count for good, a restart with a higher limit admits new ones (tested). Not counting them would make every restart protect an unbounded number again; that needs the checkpoint of slice 2 |
+| 6 order claimed after the comparison | claimed first now. By reading; no test |
+| 7 images checked by position only | stated in the comment and the spec |
+| 8 short mode | with 10 seeds the test asks for 5 commits, not 10. Full mode is unchanged |
+| 9 rules without a test | direct tests for all six named rules |
+
+**Red first**, with the reviewer's steps:
+
+```
+the same history: a second service started; request 1 is {... State:5 ...}
+the same evidence read again: a second service started
+a log that cannot be read: <nil>
+panic: fsservice: invalid transaction reply: INVALID: pending without claim/stage
+0 frames lost, B not asked: <nil>, want waiting
+frame 115 of 117: no choice: <nil>, want waiting
+the copy under the next authority's name: <nil>, want a contradiction
+```
+
+Not red first, because the rule was there without a test: digest, reversed
+result, `Seal` with results, affinity again, larger floor, session limit.
+
+**Proof**
+
+| Check | Result |
+|---|---|
+| `go vet ./...`, docs links and sizes | clean |
+| `golangci-lint` | the old issue only |
+| `go test ./internal/origintxn`; `go test -short -run Transaction ./internal/fsservice` | ok; ok |
+| `-race`, `origintxn` | ok, 1086 s beside other suites (needs a -timeout above the default 10 minutes, as before) |
+| `-race`, `fsservice`, transaction tests | ok, 906 s |
+| `-race`, other `fsservice` tests | not repeated here: this branch does not change their code. They pass on the published branch with the same main (3117 s) |
+| 28 mutants of the new and the named rules | all caught, 3 of them only after a further test |
+| Together with `claude/homelab-fs-r15-published` | merges cleanly; its tests and these pass on the combined tree |
+
+`normalnode` was not run: not touched. On plain main its
+`TestAnchorsCompactedUnderOwnLock` misses its deadline under `-race` with load and passes on a quiet machine.
+
+**Failure cases tested:** every length of a lost tail with, without and beyond the
+holder's copy; every single hole of one request's journal, with and without a copy
+that fills it; a copy without each of its fragments; a restart with a live A and a
+new partner; a status query at every message between claim and bind.
+**Not tested:** real logs and nodes; a tail lost on a real disk; that `Gone` is
+true, which only the later controller can know (slice 5).
+
+**Cost for slice 5:** the controller must seal every reachable holder and keep each
+copy, or the proof that its launch ended, for as long as the authority is in the
+list. `Retain` is now needed in ordinary restarts as well.
 
 ## Update: the fixes of review 1 are merged in
 
