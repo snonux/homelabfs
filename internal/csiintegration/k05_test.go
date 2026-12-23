@@ -140,7 +140,7 @@ func TestK05UnevenReadiness(t *testing.T) {
 	a.up("pod-1")
 	ready := a.generations()
 	for range 2 {
-		l.wantError(b.stage(), codes.Unavailable, "")
+		l.wantError(b.stage(), codes.Unavailable, "not-ready")
 	}
 	l.wantError(b.publish("pod-1"), codes.Unavailable, "")
 	if n := len(l.mountsAt(b.staging())) + len(l.mountsAt(b.target("pod-1"))); n != 0 {
@@ -156,7 +156,13 @@ func TestK05UnevenReadiness(t *testing.T) {
 	l.wantFile(filepath.Join(a.target("pod-1"), "data"), "a\n")
 	l.wantFile(filepath.Join(b.target("pod-1"), "data"), "b\n")
 	l.step("b became ready: both volumes are published, a is still the same")
+	b.killDaemon()
 	b.down("pod-1")
+	b.wantClaim("", 0)
+	a.wantSame(ready)
+	l.wantFile(filepath.Join(a.target("pod-1"), "data"), "a\n")
+	l.step("b's daemon is killed: b is unpublished and unstaged by its supervisor's API, a goes on")
+	b.hangup()
 	a.down("pod-1")
 	l.end()
 }
