@@ -426,7 +426,9 @@ its mutex over the file. They return the same bytes and errors.
     final record either. The snapshot pins are then unknown, so no trim makes room:
     only the stream of a new epoch helps. The review of slice 4 tested the first part
     (a refused CUT: gate closed, pins unknown, nothing trimmed); the rest is from
-    reading. The barrier needs room that is set aside for its records.
+    reading. Done with the reserve on (hc5): `REQUESTED` counts
+    [room for the whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), or it
+    is refused and nothing is closed. Without the reserve this item stays.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
     these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).

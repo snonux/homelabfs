@@ -199,7 +199,7 @@ func (m *fullModel) trim(n *fullNode) {
 	ctx := context.Background()
 	stream := n.stream
 	frames, _ := ownFramesFrom(m.t, n.src)
-	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src)
+	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, nil)
 	if err != nil {
 		m.t.Fatal(err)
 	}

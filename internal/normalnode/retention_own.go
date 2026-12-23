@@ -29,20 +29,40 @@ import (
 //
 // The archive does not replace them: the receiver reads only its own stream.
 // They are recovery evidence, so their floor is RECOVERY's.
-func ownEvidencePins(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource) ([]retention.Pin, error) {
+//
+// present holds the latest checkpoints of the own stream of this lifetime, when
+// stream is one of an earlier lifetime; see withoutSuperseded.
+func ownEvidencePins(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource, present map[record.OriginStream]ownCheckpoint) ([]retention.Pin, error) {
+	latest, err := ownCheckpoints(ctx, self, stream, frames, src)
+	if err != nil {
+		return nil, err
+	}
+	var out []retention.Pin
+	pin := func(from uint64, id string) {
+		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: from, ID: id})
+	}
+	first := func(id string, is func(kind uint16) bool) { // frames ascend within the stream
+		if i := slices.IndexFunc(frames, func(f delivery.Frame) bool { return f.Ref.Stream == stream && is(f.Ref.Kind) }); i >= 0 {
+			pin(frames[i].Ref.Sequence, id)
+		}
+	}
+	first("replica policy chain", func(kind uint16) bool { return kind == record.NormalReplicaPolicyKind })
+	first("snapshot barrier records", func(kind uint16) bool {
+		return kind >= record.NormalSnapshotBarrierKind && kind <= record.NormalBackupReleaseKind
+	})
+	for s, c := range withoutSuperseded(latest, present) {
+		pin(c.sequence, "receiver checkpoint of origin "+s.Origin.String())
+	}
+	slices.SortFunc(out, func(a, b retention.Pin) int { return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.ID, b.ID)) })
+	return out, nil
+}
+
+// ownCheckpoints returns the latest valid checkpoint of each foreign stream in
+// stream, an own one held in src.
+func ownCheckpoints(ctx context.Context, self record.UUID, stream record.OriginStream, frames []delivery.Frame, src *segment.OriginSource) (map[record.OriginStream]ownCheckpoint, error) {
 	latest := map[record.OriginStream]ownCheckpoint{}
-	var policies, snapshots uint64
 	for _, f := range frames { // ascending within the stream
-		if f.Ref.Stream != stream {
-			continue
-		}
-		if f.Ref.Kind == record.NormalReplicaPolicyKind && policies == 0 {
-			policies = f.Ref.Sequence
-		}
-		if f.Ref.Kind >= record.NormalSnapshotBarrierKind && f.Ref.Kind <= record.NormalBackupReleaseKind && snapshots == 0 {
-			snapshots = f.Ref.Sequence
-		}
-		if f.Ref.Kind != record.NormalFrontierKind {
+		if f.Ref.Stream != stream || f.Ref.Kind != record.NormalFrontierKind {
 			continue
 		}
 		data, err := src.Read(ctx, f.Ref)
@@ -62,21 +82,26 @@ func ownEvidencePins(ctx context.Context, self record.UUID, stream record.Origin
 		}
 		latest[c.Stream] = ownCheckpoint{sequence: f.Ref.Sequence, durable: c.Durable, launch: r.Creator}
 	}
-	var out []retention.Pin
-	if policies != 0 {
-		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: policies, ID: "replica policy chain"})
-	}
-	if snapshots != 0 {
-		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: snapshots, ID: "snapshot barrier records"})
-	}
-	for s, c := range latest {
-		out = append(out, retention.Pin{Category: retention.CategoryRecovery, Stream: stream, From: c.sequence, ID: "receiver checkpoint of origin " + s.Origin.String()})
-	}
-	slices.SortFunc(out, func(a, b retention.Pin) int { return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.ID, b.ID)) })
-	return out, nil
+	return latest, nil
 }
 
 type ownCheckpoint struct {
 	sequence, durable uint64
 	launch            record.Launch
+}
+
+// withoutSuperseded returns those checkpoints of an earlier own stream that the
+// present own stream does not replace. The next lifetime finds both streams
+// among its earlier ones and takes the highest checkpoint of each foreign stream
+// (receiver.scanEarlier), so one as high in the present stream proves as much.
+// That one is durable, since an append syncs it, and pinned by its own stream's
+// pass. A lower one replaces nothing: the copy lost frames since.
+func withoutSuperseded(earlier, present map[record.OriginStream]ownCheckpoint) map[record.OriginStream]ownCheckpoint {
+	out := map[record.OriginStream]ownCheckpoint{}
+	for s, c := range earlier {
+		if now, ok := present[s]; !ok || now.durable < c.durable {
+			out[s] = c
+		}
+	}
+	return out
 }
