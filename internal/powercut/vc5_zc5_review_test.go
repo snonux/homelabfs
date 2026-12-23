@@ -81,8 +81,7 @@ func TestReviewStartOfATornVolume(t *testing.T) {
 		if wrong != "" || !m.Torn {
 			t.Fatalf("not the case this test is about: %+v", e.Results[i])
 		}
-		// The condition of killChain, as it stands.
-		if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why)) {
+		if neverStood(e, j) { // killChain's own condition
 			t.Errorf("killChain fails on %s, although killResult accepts the same torn tail", j.Name)
 		}
 	}

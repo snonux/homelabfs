@@ -1,15 +1,17 @@
 """Attacks of the independent review of vc5-zc5-lock (REVIEW-vc5-zc5.md, round 1).
 
-Together, Killed and Pins are guards: what the review found right, green. Each
-method test_f<N>_* of Findings and FindingPower is one finding of the report and
-red until that finding is settled. On fake hosts only; those that need a full or
+Together, Killed and Pins are guards: what the review found right. Each test_f<N>_*
+is a finding of round 1 (settled in d63bcdb4, so a guard now), each test_g<N>_* one
+of round 2 and red until it is settled. On fake hosts only; those that need a full or
 read-only disk mount a tmpfs and are skipped without root.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_vc5_zc5_review.py' -v
 """
 from pathlib import Path
+import fcntl
 import itertools
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +23,7 @@ import test_fence_endings as fe
 import test_fence_owed as fo
 import test_fence_two_runs as tr
 import test_fence_window as fw
+import test_guestgate_runner as gg
 import test_nfs7_tools as nt
 import test_nfs7_window as nw
 import test_power_cut as pc
@@ -47,6 +50,13 @@ BEFORE = {
     'as main writes it': 'pid 1, fence-20261224-r1 facts since 2026-12-24T10:00:00Z, log %s/e/driver.log\n',
     'of a killed window': 'pid 1, nfs7-20261224-r9 W6 since 2026-12-24T10:00:00Z, log %s/n/W6.log\n',
 }
+# What these name as owed (F1, F4): it may refuse both, and has its way out.
+OWED = {'empty': 'OWES FINISH ? (', 'of a killed window': 'OWES ROLLBACK nfs7-20261224-r9 ('}
+SETTLED = 'pid 1, nfs7-20261224-r9 rollback since 2026-12-24T11:00:00Z, owes nothing, log %s/n/journal\n'
+UNDO = {
+    'rollback': TAKE['rollback'],
+    'finish': 'source "$LAB0/fence-window.sh"; FRUN=fence-20261224-r1 E=$T/e SELF=$T/e ACTION=finish APPLY=1; go; take_lock; note_lock || :; ' + INSIDE,
+}
 
 
 class Together(unittest.TestCase):
@@ -62,13 +72,16 @@ class Together(unittest.TestCase):
             for f in HERE.glob('*.sh'):
                 shutil.copy(f, lab)
             self.labs.append(lab)
-        for d in 'ngep':
+        for d, run in zip('ngep', ('', '', 'fence-20261224-r1\n', 'power-cut-20261224-r2\n')):
             (self.t / d).mkdir()
             (self.t / d / 'state').write_text('1 plan passed\n')
+            if run:
+                (self.t / d / 'run').write_text(run)
+        self.home = self.t
 
     def start(self, kind, lab):
-        env = dict(os.environ, T=str(self.t), HOME=str(self.t), LAB0=str(lab), GUESTGATE_LOCK=str(self.t / 'gate.lock'))
-        return subprocess.Popen(['bash', '-c', GO + TAKE[kind], 'driver'], env=env, text=True, stdin=subprocess.DEVNULL,
+        env = dict(os.environ, T=str(self.t), HOME=str(self.home), LAB0=str(lab), GUESTGATE_LOCK=str(self.t / 'gate.lock'))
+        return subprocess.Popen(['bash', '-c', GO + dict(TAKE, **UNDO)[kind], 'driver'], env=env, text=True, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def together(self, a, b):
@@ -81,20 +94,55 @@ class Together(unittest.TestCase):
         (self.t / 'go').touch()
         return [p.communicate(timeout=30)[0] for p in ps]
 
+    def never_two(self, out):
+        """At most one is in, and each of the others says why not. How many are in."""
+        self.assertNotIn('BOTH', ''.join(out))
+        for o in out:
+            if 'IN\n' not in o:
+                self.assertRegex(o, r'(?s)REFUSED another driver holds|OWES .*REFUSED another run owes its end')
+        n = sum('IN\n' in o for o in out)
+        self.assertLessEqual(n, 1, out)
+        return n
+
     def test_every_pair_and_every_lock_file(self):
+        """Never two in together. None at all only beside a debt; that is named, a
+        step that undoes still gets in, and once it is settled exactly one does."""
+        lock = self.t / LOCK
         for before, text in BEFORE.items():
             for a, b in itertools.combinations_with_replacement(TAKE, 2):
                 with self.subTest(before=before, a=a, b=b):
-                    lock = self.t / LOCK
                     lock.unlink(missing_ok=True)
                     if text is not None:
                         lock.write_text(text % self.t if '%s' in text else text)
                     out = self.together(a, b)
-                    self.assertNotIn('BOTH', ''.join(out))
-                    self.assertEqual(sum('IN\n' in o for o in out), 1, out)
-                    self.assertEqual(sum('another driver holds' in o for o in out), 1, out)
-                    # And nothing of it bars the next one.
-                    self.assertEqual(sum('IN\n' in o for o in self.together(b, a)), 1)
+                    if not self.never_two(out):
+                        self.assertIn(OWED.get(before, 'nothing is owed, so one must get in'), ''.join(out))
+                        (self.t / 'go').touch()
+                        self.assertIn('IN\n', self.start('rollback', self.labs[0]).communicate(timeout=30)[0])
+                    lock.write_text(SETTLED % self.t)
+                    self.assertEqual(self.never_two(self.together(b, a)), 1)
+
+    def test_a_read_only_home(self):
+        """take_lock opens the file only for reading there: still one at a time,
+        and nothing that opens a window gets in."""
+        self.home = self.t / 'home'
+        self.home.mkdir()
+        (self.home / LOCK).write_text(SETTLED % self.t)
+        on_tmpfs(self, self.home)
+        subprocess.run(['mount', '-o', 'remount,ro', str(self.home)], check=True)
+        for _ in range(3):
+            for a, b in itertools.combinations_with_replacement(UNDO, 2):
+                with self.subTest(a=a, b=b):
+                    self.assertEqual(self.never_two(self.together(a, b)), 1)
+        for kind in TAKE:
+            if kind != 'rollback':
+                with self.subTest(kind):
+                    self.assertNotIn('IN\n', self.start(kind, self.labs[0]).communicate(timeout=30)[0])
+        # One that came while it was read-only keeps out one that comes after.
+        with open(self.home / LOCK) as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            subprocess.run(['mount', '-o', 'remount,rw', str(self.home)], check=True)
+            self.assertIn('another driver holds', self.start('rollback', self.labs[0]).communicate(timeout=30)[0])
 
 
 # SIGKILL of the driver directly before the command whose text begins with KILLAT.
@@ -316,7 +364,139 @@ args = cmd.split(' -- ', 1)""", 1))
                          'Rocky was stopped without a note, and the rollback passes with Rocky down')
 
 
+    # --- round 2 ---
+
+    def step(self, h, step, passes=True):
+        p = h.main('run', '--step', step, '--apply')
+        if passes:
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def killed_in(self, h, step, function):
+        """STEP --apply, the driver killed where it calls FUNCTION."""
+        p = h.bash(function + '() { kill -KILL $$; }\nmain "$@"', 'run', '--step', step, '--apply', '--run', nw.RUN, '--evidence', str(h.e))
+        self.assertEqual(p.returncode, -9, p.stdout + p.stderr)
+        self.assertEqual(self.owed(h).returncode, 1)
+
+    def test_a_killed_window_bars_another_run_and_its_way_out_works(self):
+        """Two runs, one HOME: the debt of one is the other's refusal (guard)."""
+        h = self.hosts()
+        self.killed_in(h, 'W1b', 'rocky_start')
+        run, e = 'nfs7-20261224-r4', h.t / 'e4'
+        self.assertEqual(h.bash('main "$@"', 'plan', '--run', run, '--evidence', str(e), '--bin', str(h.t / 'hbin'),
+                                '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1').returncode, 0)
+        fw.write(e / 'state.json', '{"W0": {"outcome": "passed"}}')
+
+        def other():
+            return h.bash('main "$@"', 'run', '--step', 'W1', '--apply', '--run', run, '--evidence', str(e)).stdout
+        out = other()
+        self.assertIn('RESULT REFUSED W1: another run owes its end', out)
+        self.assertIn('nfs7-window.sh rollback --run %s --evidence %s --apply' % (nw.RUN, h.e), out)
+        self.assertIn('RESULT PASS rollback', h.main('rollback', '--apply').stdout)
+        self.assertNotEqual(self.rocky(h), 'Stopped')
+        self.assertEqual(self.owed(h).returncode, 0)
+        self.assertIn('RESULT PASS W1', other())
+
+    def test_g1_no_end_of_the_line_while_rocky_is_down(self):
+        """W2 stops Rocky and W5b starts it: W4 and W5 pass in between."""
+        h = self.hosts()
+        for step in ('W1b', 'W2', 'W3', 'W4', 'W5'):
+            self.step(h, step)
+            if step != 'W1b':
+                with self.subTest(step):
+                    self.assertEqual(self.rocky(h), 'Stopped')
+                    self.assertEqual(self.owed(h).returncode, 1, 'Rocky is down after %s and nothing is owed' % step)
+
+    def test_g1_an_earlier_step_again_does_not_settle_a_kill(self):
+        h = self.hosts()
+        self.killed_in(h, 'W1b', 'rocky_start')
+        self.step(h, 'W1a', passes=False)
+        self.assertEqual(self.rocky(h), 'Stopped')
+        self.assertEqual(self.owed(h).returncode, 1, 'Rocky is down and nothing is owed')
+
+    def test_g2_the_way_out_of_a_window_killed_after_w5b_settles_it(self):
+        """Rocky runs with its NIC, so rollback ends 1 (section 9). Only a passed
+        cleanup ends the line, and nothing names it."""
+        h = self.hosts()
+        for step in ('W1b', 'W2', 'W3', 'W4', 'W5', 'W5b', 'W5c'):
+            self.step(h, step)
+        self.killed_in(h, 'W6', 'w6')
+        named = self.owed(h).stdout
+        for action in ('rollback', 'cleanup'):
+            if 'nfs7-window.sh %s --run' % action in named:
+                h.main(action, '--apply')
+        self.assertEqual(self.owed(h).returncode, 0, 'the named way out ran, and still: ' + self.owed(h).stdout)
+
+    def test_g3_the_way_out_of_a_killed_undo_w3_brings_rocky_up(self):
+        """undo-w3 again does; the rollback that is named refuses its folder (B7)."""
+        h = self.hosts()
+        for step in ('W1b', 'W2', 'W3', 'W4', 'W5', 'W5b'):
+            self.step(h, step)
+        repo = h.t / 'repo'
+        (repo / 'docs/lab').mkdir(parents=True)
+        shutil.copy(HERE.parent.parent / 'docs/lab/rocky-known_hosts', repo / 'docs/lab')
+        day, n = nw.RUN.split('-')[1:]
+        shutil.copytree(h.e, repo / 'docs/lab/results' / ('%s-nfs7-%s' % (day, n)))
+        h.env['REPODIR'] = str(repo)
+        own = ['--run', 'nfs7-20261224-r3', '--evidence', str(h.t / 'undo')]
+        p = h.bash('main "$@"', 'plan', *own, '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        again = ['undo-w3', '--from', nw.RUN, *own, '--apply']
+        p = h.bash('rocky_start() { kill -KILL $$; }\nmain "$@"', *again)
+        self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
+        named = self.owed(h).stdout
+        self.assertRegex(named, r'nfs7-window\.sh (rollback|undo-w3) .*nfs7-20261224-r3')
+        p = h.bash('main "$@"', *(again if 'nfs7-window.sh undo-w3' in named else ['rollback', *own, '--apply']))
+        self.assertNotEqual(self.rocky(h), 'Stopped', 'the named way out: ' + p.stdout + p.stderr)
+        self.assertEqual(self.owed(h).returncode, 0)
+
+    def test_g4_a_refused_step_leaves_no_debt(self):
+        """The gate is read under the lock now, but after the line is written."""
+        h = self.hosts()
+        self.assertEqual(self.owed(h).returncode, 0)
+        self.assertIn('RESULT REFUSED W3: W3 needs W2 passed', self.step(h, 'W3', passes=False).stdout)
+        self.assertNotIn('OWES', self.owed(h).stdout)
+
+    def test_g5_a_rollback_does_not_start_a_rocky_that_its_run_brought_back(self):
+        """W1b stopped and started Rocky; then somebody else stopped it."""
+        h = self.hosts()
+        self.step(h, 'W1b')
+        h.world('stopped')
+        h.log()
+        h.main('rollback', '--apply')
+        self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
+
+
+class FindingGate(gg.Driver):
+    def owed(self):
+        return subprocess.run(['bash', str(fw.WINDOW), 'owed'], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    def test_g4_a_refused_gate_leaves_no_debt(self):
+        self.plan()
+        p = self.do('run', '--gate', 'G1', '--apply')
+        self.assertIn('prepare has not passed', p.stdout + p.stderr)
+        self.assertNotIn('OWES', self.owed())
+
+    def test_g6_the_gate_names_a_way_out_that_can_start_rocky(self):
+        """It runs from its own copy, which has no vms.sh; the checkout has."""
+        self.plan()
+        fw.write(Path(self.env['HOME']) / LOCK, 'pid 1, nfs7-20261224-r9 W3 since 2026-12-24T10:00:00Z, log /nowhere/n/W3.log\n')
+        p = self.do('prepare', '--apply')
+        self.assertIn('REFUSED another run owes its end', p.stdout + p.stderr)
+        at = re.search(r'cd (\S+) && tools/lab/nfs7-window.sh rollback', p.stdout).group(1)
+        self.assertTrue((Path(at) / 'tools/lab/vms.sh').exists(), 'cd ' + at)
+
+
 class FindingFence(fo.Owed):
+    def test_a_finished_run_in_the_form_of_main_owes_nothing(self):
+        """Lines of main have no end; the run's own state says that it is done (guard)."""
+        self.owed()
+        self.ok(self.drive('finish', '--apply'))
+        for action in ('window', 'facts', 'finish'):
+            fw.write(self.t / LOCK, 'pid 1, %s %s since 2026-12-20T10:00:00Z, log %s/e/driver.log\n' % (fw.RUN, action, self.t))
+            with self.subTest(action):
+                self.owed_says(0)
+
     def test_f6_finish_with_a_read_only_home(self):
         home = self.t / 'home'
         home.mkdir()
@@ -369,7 +549,7 @@ class FindingPower(pc.Lab):
 def load_tests(loader, _tests, _pattern):
     # Only the tests of this file, not those that the harness classes bring along.
     s = unittest.TestSuite()
-    for c in (Together, Killed, Pins, Findings, FindingFence, FindingPower):
+    for c in (Together, Killed, Pins, Findings, FindingGate, FindingFence, FindingPower):
         s.addTests(c(n) for n in loader.getTestCaseNames(c) if n in vars(c))
     return s
 
