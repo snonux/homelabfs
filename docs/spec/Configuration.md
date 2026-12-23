@@ -201,10 +201,13 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields but `guest_vm` are required:
+All fields but `read_only` and `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
-  view is the read-write whole volume, the only kind served (D8).
+  view is the whole volume; there is no key for a subtree (D8).
+- `read_only` (optional, default false): the view is read-only, and the front end refuses
+  every mutation. It never changes while a stage is recorded: the start is refused
+  ([how to switch](CSI-views.md#read-only-views)).
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,

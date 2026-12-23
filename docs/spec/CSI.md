@@ -91,11 +91,11 @@ one guest, have no shared lock.
 | CSI mode | Meaning here | Status |
 |---|---|---|
 | `SINGLE_NODE_WRITER` / `SINGLE_NODE_MULTI_WRITER` (RWO) | Writers on one worker at a time; pods there share one staged mount and its locks | Default (D1) |
-| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1), refused until the daemon serves RO views ([exports](#one-export-per-view)) |
+| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1). Built for **one worker at a time**, off by default ([read-only views](CSI-views.md#read-only-views)) |
 | `MULTI_NODE_MULTI_WRITER` (RWX) | Writers on several workers at once, each through its own colocated host as origin O | Refused (D1) |
 
-ROX and RWX are refused with `FAILED_PRECONDITION`, any other mode with
-`INVALID_ARGUMENT` ([all codes](CSI-driver.md#error-codes)).
+RWX, ROX for a view that can write and RWO for a read-only one are refused with
+`FAILED_PRECONDITION`, any other mode with `INVALID_ARGUMENT` ([all codes](CSI-driver.md#error-codes)).
 
 **RWX and all-origin.** Several hosts may write one volume at once; that is the
 HomelabFS core's contract and nothing here takes it back. RWX is refused
@@ -112,7 +112,8 @@ guest writes. `955` measured about 1 s between two mounts on one host, but
 nothing between two guests, so the default (D7) refuses it:
 while any staged mount holds a UUID RW, no other staged mount holds any view of
 that UUID, in another guest or in the same one. Several RO mounts may
-coexist while nothing holds the UUID RW.
+coexist while nothing holds the UUID RW: the rule, but not built. Today a read-only stage
+takes the same exclusive claim as a writer's, so it is the only stage of its volume.
 
 ## Guest cache domains and generations
 
@@ -243,23 +244,21 @@ What the front end enforces, in detail, what the daemon serves of it and the des
 subtrees: [CSI views](CSI-views.md).
 
 **Status of `zb5`** (read-only and subtree views, several volumes and their
-certificates), before its first change. Delivered by `lc5`:
+certificates).
 
-- One driver knows several host APIs, one for each volume, and the volume alone
-  chooses ([several volumes](#multi-volume-pods-k05-gv3-p2)). Each has its own
-  credentials in the driver's configuration, and one that is silent does not stop the others.
-- One daemon for each volume, with its own API port, records and server certificate.
-  So several volumes in one guest work without a change to the daemon.
+- **Delivered by `lc5`: several volumes.** One driver knows several host APIs; the volume
+  alone chooses, each has its own credentials, and a silent one does not stop the others
+  ([several volumes](#multi-volume-pods-k05-gv3-p2)). Each volume has its own daemon, API
+  port, records and server certificate, so the daemon needed no change.
+- **Built by `zb5`, off by default: the [read-only view](CSI-views.md#read-only-views)** of
+  a whole volume, in place of its read-write view. Case `TestK05ReadOnlyView`.
 
 Left:
 
-- **Read-only views.** The front end enforces them (`oa5`), the daemon has no key for
-  one, and records, host API and driver refuse the mode (D8).
-- **Subtree views.** The front end confines them. Nothing resolves the path at `Stage`
-  or records which directory it was.
-- **Several views of one volume** in one daemon: one `ViewSet`, a stage for each view,
-  and a claim that shows read-only stages. The same claim is needed before several
-  workers may read one volume.
+- **Subtree views:** a [design only](CSI-views.md#subtree-views-design-only). The front end
+  confines them, but nothing resolves the path at `Stage` or records which directory it was.
+- **Several views of one volume** in one daemon: a stage for each view, and a claim that
+  shows readers. The same claim is needed before several workers may read one volume.
 - **Certificates.** All APIs of a host have one address, so a server certificate
   tells two volumes apart only if each daemon has a CA of its own. Nothing checks
   that, and issuing and renewing them is open.
@@ -449,8 +448,8 @@ In place of `--host-api`, `homelabfs-csi node` takes a list with one API for eac
 - **Silence belongs to one API.** Its volume's calls fail. A call for another volume can lose up to 5 s to a
   [later look](CSI-driver.md#interrupted-calls) at slow or silent APIs, all together once a minute (up to 1 s is not counted).
 
-With one `--host-api` nothing changes: a second volume is `NOT_FOUND`, so no pod can have two. P2 also needs RO and subtree
-views, which the daemon does not serve yet (D8), and its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
+With one `--host-api` nothing changes: a second volume is `NOT_FOUND`, so no pod can have two. P2 also needs subtree
+views, which the daemon does not serve (D8), and its `player-music` and `player-sync` read UUIDs that P1 and P3 write (D7).
 Dependent sets need no common owner ([Volumes](Volumes.md#proposed-initial-sharing-policy-and-the-five-patterns)). Under
 all-origin, colocating their preferred owners is a locality choice, not a publication precondition (D3).
 
@@ -537,14 +536,13 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 | D4 | Is CSI required for the canary? | No for the Stage 2 baseline (bounded I/O through the real Rocky NFS mount); yes for any K01–K05 profile | Always: the baseline would wait for CSI, the host API and credentials |
 | D5 | Moving RWO off a worker that does not cooperate | (a) Not possible on shared hosts; stays blocked | (b) Design a guest-plus-host fence: the only way to complete K02, but needs a mechanism, inventory, approval and evidence, and may stop Rocky. (c) Accept host-side revocation as the fence: it proves that X's guest gets no later successful write, but its processes and cached reads go on, and the plan requires a clean unmount or a fence |
 | D6 | Who submits a fence for a CSI move | Only the HomelabFS recovery controller; CSI asks through the host API | A broker principal for the CSI controller: gives a Deployment fencing authority, and it cannot bind the request's fields |
-| D7 | RO mounts while another mount holds the UUID RW | Refused | Allow with a stated staleness bound: matches the plan; reconsider when D8 is built and the bound is measured between two guests (`955`: about 1 s, on one host) |
-| D8 | RO and subtree views | Refused until the daemon serves them with the front end's enforcement (built in `oa5`), one listener per view | Guest `ro` flag and guest bind of a subtree: enforced only by the guest. One export for all views: NFS calls name no view, so the host could not tell an RO view's mutation from an RW view's |
+| D7 | RO mounts while another mount holds the UUID RW | Refused | Allow with a stated staleness bound: matches the plan; reconsider when readers can share a claim and the bound is measured between two guests (`955`: about 1 s, on one host) |
+| D8 | RO and subtree views | Served only with the front end's enforcement (`oa5`), one listener per view. RO: built by `zb5`, off by default. Subtrees: refused | Guest `ro` flag and guest bind of a subtree: enforced only by the guest. One export for all views: NFS calls name no view, so the host could not tell an RO view's mutation from an RW view's |
 
 ## Open
 
-- RO and subtree views in the daemon (D8): several views per volume in one
-  `ViewSet`, the subtree's path resolved at `Stage`, and a claim and record
-  format that holds them ([views](CSI-views.md#subtree-views-design-only)).
+- Subtree views (D8), several views of one volume in one daemon, and a claim that several
+  readers share ([views](CSI-views.md#open)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.
@@ -577,6 +575,6 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - For the driver: the [image](CSI-deployment.md#what-the-command-must-provide) that the
   manifests name.
 - NFS6 (`955`) measured about 1 s of staleness on one host, not between two
-  guests; D7 can be reconsidered once that is measured and D8 is built. NFS8 (`b55`): G7
+  guests; D7 can be reconsidered once that is measured and readers share a claim. NFS8 (`b55`): G7
   (SELinux), G8 and G10 on Rocky's kernel.
 - A positive proof that an old Rocky launch ended, for K01 and D5.

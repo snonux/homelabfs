@@ -180,8 +180,8 @@ reason), and a daemon that answers this host but not the guest.
 - While it holds the lock nobody can record a stage, so its look at the records is
   final. The look before a daemon is stopped is not, hence the second one.
 - `nfs-serve --refuse-all` started by hand takes no lock. The port alone keeps it apart.
-- On SIGHUP the address, client, node, volume, directories, cluster, worker and view must
-  be the supervised ones. Other settings, such as certificate paths, may be corrected.
+- On SIGHUP the address, client, node, volume, directories, cluster, worker, view and its
+  `read_only` must be the supervised ones. Other settings, such as certificate paths, may be corrected.
 - The ready line carries device and inode of the daemon's records directory. The
   supervisor accepts only the directory that it has open itself: the file could change
   between the last check and the daemon's own look at it.
