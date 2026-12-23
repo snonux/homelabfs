@@ -6,9 +6,9 @@
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
 > [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
-> `internal/normalnode/checkpoint.go` or a format below.
+> `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, capture at A, decisions, default path, tests, not done.
+> artifact, capture at A, decisions, the survey, default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
 daemon command starts it.
@@ -216,12 +216,12 @@ missing node, copy or frame, or a stream that the current checkpoint covers and
 the inventory no longer lists, refuses the capture.
 
 - **When.** The loop (one minute) publishes the first checkpoint, then one when a
-  sealed instance is not archived yet or 2048 slots are new (a manifest lists at
-  most 4096). Otherwise it writes nothing.
+  sealed instance is not archived yet, 2048 slots are new (a manifest lists at
+  most 4096), or the inventory has a stream that the current one does not list: no
+  trim accepts that one any more. Otherwise it writes nothing.
 - **For the barrier.** `Node.CheckpointCapturer` is a `barrier.Capturer` that
-  captures the same way at the barrier's closed gate. It always publishes. **It
-  must not be wired into the daemon's `serveOptions.capture` before bb5 is
-  merged** (review of 9b5).
+  captures the same way at the barrier's closed gate. It always publishes. bb5 is
+  merged, but nothing sets the daemon's `serveOptions.capture` to it yet.
 - **After a trim** the manifest keeps the chain's `Anchor`, provided the chain
   archives everything up to the first frame still present; else it refuses.
 - **Another authority.** A checkpoint of another authority is not succeeded:
@@ -250,10 +250,55 @@ Safest defaults, taken without a question (AGENTS.md):
 - **Nothing is deleted**: superseded manifests, artifacts of failed attempts and
   temporary files stay. The store grows with every checkpoint.
 
+## The survey
+
+`CheckpointLeaser` (`normalnode/checkpoint_lease.go`) is the `RetentionLeaser` of
+A's current own stream. One value is given to `RetentionOptions.Leases` and to
+`CheckpointOptions.Leaser`; until the producer has started it refuses. It works
+only inside the authority lease that the retention pass holds, so no capture and
+no change of the authority runs meanwhile. It writes no file of its own (the
+producer's store may be opened, and so created, by it).
+
+**Categories.** One without a source is left out of `Surveyed`, so its floor is
+UNKNOWN and nothing is trimmed. A source that fails, or that returns a pin of
+another category, refuses the lease.
+
+| Category | Source |
+| --- | --- |
+| CHECKPOINT | the authority lease: no capture runs |
+| HOME, TRANSACTION, RESULT | every retained frame of the stream is read. Surveyed only if each is of a kind on a fixed list (`plainFrame`) and none belongs to a transaction's grant. The leased baseline then holds them; it is read and decoded before anything is trimmed |
+| SNAPSHOT, BACKUP | `Snapshots`, meant to be `snapshotServe.Pins` |
+| REPLICA (removed ones), CATCHUP, transfer, PITR, MEMBERSHIP | **none in this node**: `Surveys`, from the caller |
+| RECOVERY holds | **none in this node**: `Holds`, from the caller |
+
+So with the real sources of today alone, **nothing is ever trimmed**. Removed
+replicas stay without a source on purpose: the operator's authority files do not
+prove that a node left the configuration.
+
+**One checkpoint for two passes.** A release is appended in one pass and used in a
+later one, under the same checkpoint. The lease reads the newest release frame of
+the stream. While a frame that it released is still there, the lease gives the
+checkpoint that this frame names, found by walking the published chain back from
+the current one. It must still verify against today's inventory and promise; if
+not, or once the release is finished, the current checkpoint is given. The state is
+the frame itself, so a restart or a crash between the passes changes nothing. This
+also frees a stream that is full at an install.
+
+**Snapshot pins (review N5).** Under the authority lease the survey first refuses
+while the barrier or an install holds the gate, and only then reads the pins. A
+barrier closes the gate before its capture, the capture needs the authority lease,
+and CUT and `SetPins` follow with the gate still closed. So a barrier that starts
+after the check cannot reach its CUT before the pass ends, and one that started
+before is seen. **Condition:** every capture of the barrier goes through
+`Node.CheckpointCapturer`; another capturer takes no lease.
+
+`VerifyArchive` refuses another stream, a frame beyond the leased cut, and any use
+after `Release`. The producer's `Close` ends a survey and waits for it.
+
 ## Default path
 
 `Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
-no `daemoncli` code sets it. New code in shared packages is
+no `daemoncli` code sets it, nor builds a `CheckpointLeaser`. New code in shared packages is
 `OriginSource.SealedInstance`, `segment.VerifySealedInstance`,
 `logicalview.Store.CheckpointState` and `vfs.Locker`, which nothing else calls. The
 gate's owner is a parameter now; the barrier's is unchanged. One change is not
@@ -287,25 +332,21 @@ its mutex over the file. They return the same bytes and errors.
 - `checkpoint_room_test.go`: the producer on a full stream with the reserve on: a
   capture, open slots and an authority change at once. `checkpoint_waiting_test.go`:
   requests that wait for room, the capture and the trim that makes it.
+- `checkpoint_lease_test.go`: the real retention pass at A with this leaser, real
+  receivers at B and C, and empty surveys where no source exists. A failed step at
+  every step on both disks in both passes, live and with a crash and a new role
+  state; two passes with checkpoints published in between; each source missing or
+  failing; the barrier held back from its CUT; damage; an install; a new stream.
 
 ## Not done
 
-1. **The survey and the `RetentionLeaser`.** Each category needs a real source; one
-   without stays out of `Surveyed`, and nothing is trimmed. For the snapshot
-   barrier's pins the review of 9b5 sets two limits:
-   - *N5*: `Pins` succeeds between the durable `CUT` and `SetPins` and then misses
-     the new set. The authority lease alone does not close this: the capturer
-     returns it before the barrier writes `CUT`. The barrier must hold the lease
-     from the capture through `SetPins`, or the survey must take the pin table
-     together with the log.
-   The leaser must also keep one checkpoint for two retention passes, although
-   the loop may publish in between: a release is discharged in the first and
-   used in the second (`RetentionLease`, W3 cleanup, "Limits").
-   - *N4*: `Pins` can say "known" after a failed pin install. bb5 fixes it; do not
-     rely on `Pins` before that.
+1. **Sources of the survey** for REPLICA (removed replicas), CATCHUP, transfer,
+   PITR, MEMBERSHIP and the RECOVERY holds. The leaser exists ("The survey"), but
+   without them it releases nothing. It covers A's current own stream only: a trim
+   of a copy or of an earlier own stream (gb5) needs a lease of another kind.
 2. Wiring in `replication-serve`: a key (off by default), rolling journals (a
    journal of one instance never seals, so it has no archive), the inventory and
-   the promise. Not before bb5.
+   the promise.
 3. The way of a checkpoint to the other creators, which trim against it.
 4. The first checkpoint after a transition. `closure.Capture` also starts at the
    predecessor's K + 1 there, where the verifier wants 1: it refuses today.
@@ -352,11 +393,10 @@ its mutex over the file. They return the same bytes and errors.
    mutex over each `open`, `rename` and directory sync. A disk that hangs in one of
    those holds back the next append's `open`. Changing that touches every user of
    `vfs.OS` and is no small change.
-10. **A stream that is full at an install (required before wiring).** An install
-    starts with no published cut, and a full stream grants nothing that could be
-    published. So the loop has no K and captures nothing; only a trim against a
-    checkpoint from before the install makes room. Restart recovery must give the
-    new install its K, or the leaser must be able to use that checkpoint.
+10. **A stream that is full at an install.** An install starts with no published
+    cut, and a full stream grants nothing that could be published, so the loop
+    captures nothing. The leaser frees it with the checkpoint from before, if there
+    is one of the same authority and it lists the whole inventory.
 11. Limits left from review 3:
     - **A duplicate append still reads under the mutex** of `OriginSource`: it
       compares the frame on the disk with the one given. A read that hangs there
@@ -373,3 +413,13 @@ its mutex over the file. They return the same bytes and errors.
       because the view holds its candidate. It needs another frame to take the room
       between `Admits` and `Install`. **Condition for wiring the receiver and the
       trim:** every append to A's stream runs under the stream lock.
+12. **A barrier record refused by a full stream (required before wiring).** When A's
+    stream has no room for a CUT or a later record (`barrier.ErrRefused`), the hold
+    of the barrier stays, and after the next install the service cannot write its
+    final record either. The snapshot pins are then unknown, so no trim makes room:
+    only the stream of a new epoch helps. From reading, not from a test. The barrier
+    needs room that is set aside for its records.
+13. **Snapshot records in A's own stream.** The book looks up a record of a failed
+    write in the stream, and a missing file leaves it in doubt. So a trim must keep
+    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged):
+    a condition for turning on the trim.
