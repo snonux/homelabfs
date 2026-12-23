@@ -4,7 +4,8 @@
 > and it can be trimmed, and what is removed after a trim. **When:** before you
 > change what an own stream accepts, or what a trim leaves behind.
 > **Sections:** Room (classes, what a slot owes, proof, limits, what callers
-> get), Room for receiver checkpoints, Resync install at the bounds, Receiver on a trimmed own stream, What is
+> get), Room for receiver checkpoints, How many journals an epoch has room for,
+> Room for a snapshot set, Resync install at the bounds, Receiver on a trimmed own stream, What is
 > removed, Anchor compaction, Superseded resync stages, Default path, Not done. Not normative; the text below decides.
 
 Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md), first slice,
@@ -239,73 +240,9 @@ for good (review round 4, B2).
   per peer; it grows with every restart of a peer. When the limits have no room
   for the streams that are counted, `NoCheckpoints` and `TooManyJournals` are set
   and new work stops (`Full`). `TooManyJournals` means that one stream per peer
-  would fit. **These two flags are often missing**, see the next paragraph.
+  would fit. How many more fit: [below](#how-many-journals-an-epoch-has-room-for).
 - *Way out:* a higher instance bound (`OriginLimits.Instances`) and a restart, or
   a new epoch and a restart. A trim alone does not help.
-
-**Too many earlier journals: often not named (review round 5, N9).** One peer
-restarts again and again, each time with a new journal; all nodes are there, four
-rounds follow each restart, and there is no burst. At some number of restarts new
-work at another node stops for good. Measured with three nodes, limits as frames
-per instance x instances:
-
-| Limits | Room for, by the code | Stops after | Named |
-|---|---|---|---|
-| 33x2 (minimum) | 0 | 4 to 15 | no |
-| 17x3 (minimum) | 0 | 2 to 8 | not always |
-| 16x5 | 7 | 8 | yes |
-| 48x5 | 39 | 40 to 45 | not always |
-| 64x4 | 39 | 40, 41 | yes |
-| 128x3 | 55 | 59, 76 | no |
-| 16x16 | 51 | 28, 36 | no |
-| 8x16, 16x32, 32x16 | not measured | 12, 31, 61 | no |
-| 128x8 | not measured | not within 129 | |
-
-Where it is not named, `Full` with `UsedUp` above 0 is all there is to see. That
-is also the sign of unseen journals (below); a high `Earlier` points to this one.
-There are two causes:
-
-1. *At the capacity* (33x2, 17x3, 48x5, 128x3). A new stream that finds no room of
-   its own takes the spare room of its peer. The code does not count such a
-   stream, so `NoCheckpoints` and `Earlier` stay as they were and new work goes
-   on. After four of them the spare room is used up, their pins cannot move and no
-   trim comes. After a restart with the same journal the flags are right.
-2. *Below the capacity* (8x16, 16x16, 16x32, 32x16). Two nodes stay full though no
-   pin lies in their oldest instances. It begins when the covered streams reach
-   about twice the frames of one instance. The likely reason, not proven: each
-   uses up its 4 checkpoints for the other's release, because the released prefix
-   moves on in many small steps. This breaks assumption 3 below.
-
-*Restarts of peers that are possible in one epoch:*
-
-| Limits | Restarts | Basis |
-|---|---|---|
-| minimum for two peers (33x2, 17x3) | **none is safe**: the first is already more than there is room for; new work stopped after 2 to 15 | measured |
-| default (4096 x 1024), by the code | more than 300,000 | calculated |
-| default, if cause 2 grows as measured | about 8,000 of one peer | **estimate**, not measured |
-
-By that estimate a crash loop with a restart every 10 seconds needs about a day.
-Another bound may come first: a closure checkpoint lists at most 4096 streams
-(`ClosureCheckpoint.Sources`), those of all nodes together. With more no
-checkpoint can be written, so nothing is trimmed any more. This is from reading
-the format, not from a test.
-
-**A node with too many copies cannot begin a new journal (N10).** The first frame
-of a stream passes the check for peers and limits, but the check for room still
-refuses it; the comment at `closed` in `origin_source_ckroom.go` says otherwise
-and is wrong. So checkpoints do **not** always go on. The daemon begins a new
-journal at every start, so this is its normal restart: `Flush` returns
-`ErrNoRoom`, the stream stays empty, and the node writes no checkpoint. Then the
-other nodes are never trimmed either. With 16x5 and 14 earlier journals a busy
-third node was full after 40 rounds with 0 trims, and none of its own flags said
-why. *Way out:* a higher instance bound and a restart of the node with the empty
-stream; with 12 instances all were free again.
-
-**No warning yet (N12).** Nothing says how many more streams fit before new work
-stops. No metric and no alert reads `Reserve`; only `RetentionObservation` has it.
-Until then watch `Earlier` against the tables above.
-
-**Task hc5 fixes N9, N10 and N12. Retention must not be turned on before it.**
 
 **Writing again.** On a stream with the reserve, `Receiver.Flush` writes a
 checkpoint again, with the same claim, when it lies 2 instances behind the open
@@ -352,8 +289,9 @@ before it, which cannot be. This assumes
    holder's checkpoint, not both;
 5. between two trims of a full node, at most 3 new journals of one peer.
 
-Without the 3rd, the 4th or the 5th it is **false**: see N9 above for the 3rd,
-where no flag shows it, and the next two paragraphs for the others.
+Without the 4th or the 5th it is **false**: see the next two paragraphs. Without
+the 3rd the argument does not hold; there only tests show that trims go on ([many
+journals](#how-many-journals-an-epoch-has-room-for)).
 `TestFullStreamsBeforeFirstCheckpoint` fills one, two and three streams before
 the first round, and cuts two nodes off from each other, with 2 to 16 instances.
 `TestFullStreamsWithEarlierJournals` does it with 0 to 8 earlier journals of one
@@ -417,6 +355,95 @@ of their streams is asserted again too.
 - `ReplicaPolicy` frames stay pinned from the first one on. No node writes them
   yet; a checkpoint that names the latest ones is still missing.
 - The recipient role (M = B) is not covered (above).
+
+## How many journals an epoch has room for
+
+Task hc5. Every restart of a node begins a journal, and none stops to count within
+an epoch. Two bounds end that. `homelabfs_journals_left` says how many more fit,
+and `HomelabFSJournalsLeftLow` warns below 16 and pages at 0.
+
+| `limit` | At 0 | Way out |
+|---|---|---|
+| `checkpoint_room` (`Reserve.StreamsLeft`; only with the reserve) | this node takes no new work (`Full`, `NoCheckpoints`, `TooManyJournals`) | higher `OriginLimits.Instances` and a restart, or a new epoch |
+| `streams`: 4096 in one closure checkpoint, those of all nodes together | no checkpoint can be written, so nothing is trimmed any more | a new epoch |
+
+With the default limits `streams` comes first: 4096 streams need a small part of
+the 4 million places. A crash loop with a restart every 10 seconds needs about 11
+hours (calculated).
+
+**What counts for the room** (review round 5, N9). A stream that found only the
+spare room of its peer counts like the others. If the latest checkpoints of all
+streams do not fit in one instance, a trim cannot free them. Then those frames and
+one more instance count too. So new work stops earlier than before, but by name.
+
+**A trim uses the release it has.** With many streams a release was discharged only
+after the prefix that could go had moved on. The next pass wrote a new release, and
+so on until each peer had used its 4 checkpoints. Now the newest discharged release
+that is still allowed is used first, also when it is shorter
+([rule](Checkpoints/01-closure-checkpoint-and-release.md)).
+
+**A new journal in a node with too many copies** (N10). The first frame of a stream
+leaves no checkpoint room, so the node can begin its journal, write checkpoints and
+let the others trim. It still takes no new work.
+
+Measured with three nodes, one of which restarts again and again with four rounds
+between (`TestManyJournalsStopByName`). In every case the node named the end:
+
+| Limits | Stops after | Limits | Stops after | Limits | Stops after |
+|---|---|---|---|---|---|
+| 33x2, 17x3 (minimum) | **1** | 64x4 | 40 | 12x16 | 28 |
+| 16x5 | 8 | 128x3 | 56 | 16x12 | 26 |
+| 48x5 | 40 | 8x16 | 18 | 24x8 | 23 |
+| | | 16x16 | 38 | | |
+
+A node that holds more streams than fit in its instances keeps writing their
+checkpoints again and trimming, also when nobody writes. That costs disk writes, no
+room.
+
+**No bound on the earlier journals of a node.** There was one of 64. The 65th
+restart then left a journal unknown, which stops every trim for good. Now all are
+opened. Each costs memory and a scan per delivery pass.
+
+**Evidence moves to the present stream.** This node's latest checkpoint of a
+foreign stream is pinned also in the stream of an earlier lifetime, to which nobody
+appends. It would hold that stream for good. A pass over an earlier stream now lets
+it go when the present own stream holds one for the same foreign stream that is
+**at least as high** (`withoutSuperseded`). The next lifetime takes the highest of
+all, so it still sees a loss (`TestEarlierEvidenceMovesToTheOwnStream`). A lower one
+replaces nothing: the copy lost frames since.
+
+What stays in an earlier stream: policy frames, snapshot records, the checkpoint of
+a stream whose origin left S, and the last instance, which is never sealed. So the
+directory itself stays and counts in `streams`.
+
+## Room for a snapshot set
+
+Task hc5, kinds 24 to 26. Admission closes behind `REQUESTED`, only the end of the
+set opens it, and only a release (kind 26) ends its pins. If a full stream refused
+one of these, no trim could make room for it. So with the reserve on, `REQUESTED`
+counts all of them, or it is refused before anything is closed.
+
+| Counted | Number | Largest size |
+|---|---|---|
+| `CUT` | 1 | 480 KiB |
+| hold-acks | 256 | 20 KiB each |
+| end (`RELEASED` or `ABORTED`) | 1 | 48 KiB |
+| release: `REPLACE` and `RETIRE`, or `DISCARD` | 2 | 900 KiB each |
+
+- Together that is 260 frames and about 7.3 MB. The frame has only the digest of
+  the allowlist, so the largest number of hold-acks counts.
+- Each record gives back its part. After `RELEASED` two releases stay counted, after
+  `REPLACE` one, after `ABORTED` one if there was a `CUT`, else none. `DISCARD` and
+  `RETIRE` end the set. An open set survives a trim and a restart of the reserve
+  (`Reserve.Sets`).
+- **Limits below that refuse every set**: fewer places than the set needs, or
+  instances under 900 KiB.
+- A refused `REQUESTED` changes nothing. The request ends with `no-room`, the record
+  book of the install goes on, and an earlier set can still be discarded. A later
+  record that is refused all the same still ends the book, as before.
+- **A set of an earlier lifetime has no counted room here.** Its end or release goes
+  to the present stream as a frame that finishes something: it needs what is owed,
+  the checkpoint room and one release frame to stay free.
 
 ## Resync install at the bounds
 
@@ -558,11 +585,9 @@ the names of the copies it found.
    `Machine` when a trim made room. Until then an operation refused after its
    grant stays open, and `Origin.Wait` ends only with its context. Due when
    roles and retention are wired together.
-7. **Required before retention is turned on: task hc5** (review round 5). Streams
-   that only have spare room must count in `closed`, `NoCheckpoints` and `Earlier`;
-   the state below the capacity needs a name or a cure (N9); the first frame of a
-   new journal needs room (N10); and `Reserve` needs the number of streams that
-   still fit, with an alert on it (N12).
+7. Removing the directory of an earlier journal that holds nothing any more. Its
+   last instance is never sealed, so it is never trimmed. Until then an epoch ends
+   at 4096 streams.
 8. **Denials do not reach the origin** (review round 2, N5). Each denied request
    keeps its announced room until the `Origin` is replaced. On an empty stream
    with 64 MiB instances 4 of them fill 2 instances, 9 fill 4 and 37 fill 16;
@@ -571,17 +596,5 @@ the names of the copies it found.
    needs a final state for a denied operation, the reply routed from the carrier
    (`Observe` drops it today) and bound to its session, and a rule for `BUSY`,
    after which A may still grant a repeated request.
-9. **The snapshot barrier's records hold no room for the end of their set**
-   (bb5, kinds 24 to 26). They are new work, so a stream can take `REQUESTED` and
-   then refuse `CUT`, a hold-ack or the end
-   (`TestSnapshotRecordsInAFullStream`). Nothing is written then, but admission
-   is usually closed by that time and stays closed. No trim helps if the lease
-   holder takes the pins from `snapshotServe.Pins`, as bb5 asks: on A that fails
-   after a refused `CUT`, and after every install until the service has written
-   the missing end. So the end waits for a trim and the trim for the end, until a
-   new epoch begins a new stream. This follows from reading the daemon's code; no
-   lease holder exists there yet. **Required before retention runs beside the
-   barrier**, one of: `REQUESTED` counts the room of all later records of its
-   set, as a grant does; or the lease holder can learn the pins from the book
-   while the service is not open. A trim itself loses no record that had an
-   effect: the book has each of them before B gets it.
+9. Counted room for a snapshot set that an earlier lifetime began (Room for a
+   snapshot set).

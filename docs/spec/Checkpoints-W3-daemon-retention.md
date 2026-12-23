@@ -167,7 +167,8 @@ replace them. The loop pins them there itself, as RECOVERY
 A quiet foreign stream, or one whose origin left S, would hold the journal from
 its last checkpoint on, until appends stop. So the receiver writes such a
 checkpoint again near the tail
-([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Policy
+([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). In the stream of
+an earlier lifetime it goes once the present one has a checkpoint as high. Policy
 frames still hold it; see "Not done" 10.
 
 ## Files a trim writes
@@ -358,6 +359,5 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
 10. A checkpoint that names the latest `ReplicaPolicy` frames. Until then
     "Own-stream evidence" keeps them all. Quiet streams' checkpoints are done
     (W3 cleanup).
-11. **Required before retention is turned on (task hc5):** N9, N10 and N12 of
-    [W3 cleanup](Checkpoints-W3-cleanup.md). Beside the snapshot barrier also
-    room for the end of a set ("Not done" 9 there).
+11. Done (task hc5): N9, N10 and N12 of [W3 cleanup](Checkpoints-W3-cleanup.md), and
+    room for a snapshot set.

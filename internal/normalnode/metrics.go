@@ -13,11 +13,13 @@ import (
 // installed authority names and a closure without a status reported under the
 // installed authority's hash read as the zero status, which is never ready.
 // ServingAdmitted is Replication.Ready for that volume: ServingReady and the
-// READY session serving needs, the admin row's serving_admitted.
+// READY session serving needs, the admin row's serving_admitted. JournalsLeft is
+// nil unless the catch-up service runs for the volume.
 type MetricsObservation struct {
 	Origins         []record.UUID
 	Recovery        *recovery.Status
 	ServingAdmitted bool
+	JournalsLeft    *JournalsLeft
 }
 
 // MetricsObservation reads one consistent state under the replication lock
@@ -30,6 +32,7 @@ func (n *Node) MetricsObservation(volume record.UUID) MetricsObservation {
 	if r == nil {
 		return o
 	}
+	o.JournalsLeft = n.catchUp.Load().JournalsLeft(volume)
 	var status recovery.Status
 	r.mu.Lock()
 	defer r.mu.Unlock()

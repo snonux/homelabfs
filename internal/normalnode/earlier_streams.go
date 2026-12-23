@@ -20,13 +20,6 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
-// maxEarlierJournals bounds how many nonempty earlier journals are held open.
-// Each keeps its verified view in memory, and every delivery pass scans it.
-const maxEarlierJournals = 64
-
-// errTooManyJournals reports earlier journals beyond maxEarlierJournals.
-var errTooManyJournals = errors.New("normalnode: more earlier journals than are held open")
-
 // EarlierStreams lists node's origin streams of a's volumes on journal,
 // except the current lifetime's journal, in a stable order. A name that is
 // not a journal UUID refuses (fail closed); a volume without a directory
@@ -99,6 +92,10 @@ func journalNames(ctx context.Context, journal segment.Backend, dir string) (_ [
 // error next to the ones that did; the caller may deliver those, but must
 // release nothing, since it does not know all of the node's streams. A journal
 // torn by a crash stays refused until the restart driver releases its tail.
+// Their number has no bound here, since one that is left out would stop every
+// trim for good: the closure checkpoint sets it (maxStreams). Each costs its
+// verified view in memory, a scan in every delivery pass, and at the start a read
+// of what it retains, at most one instance once it was trimmed.
 func (s *SharedJournals) Earlier(ctx context.Context, a record.NormalAuthority, node, current record.UUID) ([]*SharedJournal, error) {
 	streams, err := EarlierStreams(ctx, s.backend, a, node, current)
 	if err != nil {
@@ -113,9 +110,6 @@ func (s *SharedJournals) Earlier(ctx context.Context, a record.NormalAuthority, 
 			bad = append(bad, fmt.Errorf("earlier journal %s: %w", stream.Journal, err))
 		case j.Next() == 1:
 			s.forget(stream) // a lifetime that wrote nothing
-		case len(out) == maxEarlierJournals:
-			s.forget(stream)
-			return out, errors.Join(append(bad, fmt.Errorf("%w: %d", errTooManyJournals, maxEarlierJournals))...)
 		default:
 			out = append(out, j)
 		}

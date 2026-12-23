@@ -336,6 +336,35 @@ tests:
               summary: "Reclaimable journal bytes on volume v1 are not decreasing while admission is throttled or paused"
               description: "Space that could be reclaimed is not; check the reclaimer and `homelabfs status`."
 
+  # hc5: the room for more journals: 16 is enough, 15 warns, 0 also pages.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_journals_left{limit="streams",volume="v3",node="n1"}'
+        values: '16x20'
+      - series: 'homelabfs_journals_left{limit="streams",volume="v1",node="n1"}'
+        values: '15x20'
+      - series: 'homelabfs_journals_left{limit="checkpoint_room",volume="v2",node="n1"}'
+        values: '16x5 0x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HomelabFSJournalsLeftLow
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: HomelabFSJournalsLeftLow
+        exp_alerts:
+          - exp_labels: {severity: warn, limit: streams, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Node n1 has room for 15 more journals of volume v1 (streams)"
+              description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+          - exp_labels: {severity: warn, limit: checkpoint_room, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Node n1 has room for 0 more journals of volume v2 (checkpoint_room)"
+              description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+          - exp_labels: {severity: page, limit: checkpoint_room, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Node n1 has no room for another journal of volume v2 (checkpoint_room)"
+              description: "The next restart, or for checkpoint_room of a peer, stops new work or every trim, if it did not already. For checkpoint_room raise the instance bound and restart; else a new epoch is needed."
+
   # p15: a stale snapshot (v1), a hung worker under a fresh snapshot (v4), an
   # idle or busy one (v2, v3), and a BLOCKED volume with and without a held closure.
   - interval: 1m

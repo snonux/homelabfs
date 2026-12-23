@@ -69,6 +69,12 @@ var ErrUncertain = errors.New("barrier: a record may or may not be durable in A'
 // refusal found it: open before the gate closed, else closed.
 var ErrRefused = errors.New("barrier: A's stream has no room for a record, nothing was written (no barrier works, and admission stays closed if it was, until the next install; that needs room, from a trim or in the new stream of a new epoch)")
 
+// ErrNoSetRoom marks an error of a Records whose REQUESTED A's own stream refused
+// for want of room for the whole set. Nothing was written or changed, admission
+// stays open, and this Records goes on: a DISCARD or RETIRE of an earlier set
+// may be what makes room.
+var ErrNoSetRoom = errors.New("barrier: A's stream has no room for the records of a whole set, nothing was written")
+
 // errPartner marks a step that waits for B: the records are durable on A.
 var errPartner = errors.New("barrier: B has not confirmed")
 

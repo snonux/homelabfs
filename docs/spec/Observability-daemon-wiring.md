@@ -80,6 +80,7 @@ operation, which nothing then reads.
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | history use, unreclaimable orphans (`ec5`) | `fsservice.Status.History`, also `history` in the admin status | yes | absent (no volume worker) |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
+| `homelabfs_journals_left` | `Node.MetricsObservation` | absent | with `all_origin_retention`, while a round runs |
 | frontier, retention and lag, placement | none wired | absent | absent |
 
 With `all_origin_readiness`, a node without an installed authority that names
@@ -89,7 +90,7 @@ unknown status claims none. Without that key readiness is absent, not 0.
 `homelabfs_restart_phase_seconds` stays absent: the status has no entry time.
 
 **Alerts on absent families cannot fire.** Until the remaining slices land, the
-retention, lag, admission, journal dataset, frontier and placement rules are
+retention (except `HomelabFSJournalsLeftLow`), lag, admission, journal dataset, frontier and placement rules are
 silent, which does not mean healthy. No rule notices a node whose textfile was
 never written: the stale-file rule needs a first run.
 

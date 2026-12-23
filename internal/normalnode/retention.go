@@ -417,7 +417,14 @@ func (t *gcTrim) stream() record.OriginStream {
 // reports whether src was reopened.
 func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
 	t.cleanup(ctx, src)
-	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src)
+	var present map[record.OriginStream]ownCheckpoint
+	var err error
+	if own := t.g.o.Stream; t.stream() != own {
+		if present, err = ownCheckpoints(ctx, t.g.self.Node, own, in.Frames, t.g.src); err != nil {
+			return false, err
+		}
+	}
+	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src, present)
 	if err != nil {
 		return false, err
 	}

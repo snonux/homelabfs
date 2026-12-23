@@ -326,6 +326,7 @@ Sources: `retention.Report`, `StreamReport`, `ReplicaBacklog`, `Position`,
 | `homelabfs_admission_reasons` | gauge | `volume`, `reason` | Count of backpressure causes by the branch that raised them in `internal/retention/backpressure.go:17-59`: `capacity_unknown`, `reserve_exhausted`, `reserve_near`, `queue_missing`, `queue_duplicate`, `queue_invalid`, `queue_over_limit`, `queue_full`, `queue_high_water`. `Backpressure.Reasons` is free text today; SN13 must not parse it. A typed reason code beside the text is a prerequisite (a small retention change outside SN12); until then this family is absent. |
 | `homelabfs_sender_queue_bytes` | gauge | `volume`, `replica` | `Queue.Bytes`; `homelabfs_sender_queue_limit_bytes` carries `Limit`. |
 | `homelabfs_journal_dataset_bytes` | gauge | `volume`, `field` ∈ {`total`,`used`,`reserve`,`max_record`,`throttle_margin`} | `retention.Input.Capacity`, from the daemon's own statfs of the journal dataset and its configuration. |
+| `homelabfs_journals_left` | gauge | `volume`, `limit` ∈ {`streams`,`checkpoint_room`} | `normalnode.JournalsLeft`: how many more journals fit before trims (`streams`) or new work (`checkpoint_room`, only with retention) stop ([bounds](Checkpoints-W3-cleanup.md#how-many-journals-an-epoch-has-room-for)). |
 
 **Pool free space and snapshot-held space (no HomelabFS source).** ZFS
 snapshots and pool accounting are external (`docs/Journal-storage.md:133`).
@@ -392,6 +393,7 @@ and canary runs.
 | blocked cleanup reason | `HomelabFSRetentionBlocked` | `homelabfs_retention_blocked_streams > 0` or `homelabfs_retention_reasons{unknown="true"} > 0` | 30m |
 | active transfer pins | `HomelabFSTransferPinStuck` | `homelabfs_retention_pins{category="transfer"} > 0` | 6h |
 | dataset free space | `HomelabFSJournalDatasetLow` | Same formula as `internal/retention/backpressure.go:20-23`, from `homelabfs_journal_dataset_bytes` by `field`: page when `total − used − reserve < max_record` (admission pauses), warn when `total − used − reserve − max_record < throttle_margin` (admission throttles), and early-warn below 2 × `throttle_margin`. It does not depend on `homelabfs_admission_reasons`, which is absent until the typed reason code exists. | 5m |
+| room for more journals (hc5) | `HomelabFSJournalsLeftLow` | `homelabfs_journals_left < 16`; page at 0 | 5m |
 | pool free space | `HomelabFSPoolLow` | external ZFS exporter series (see above) | 5m / 15% |
 | snapshot-held space | `HomelabFSSnapshotHeld` | external ZFS exporter series | 1h / profile |
 | pause admission before exhaustion | `HomelabFSAdmissionPaused` | `homelabfs_admission_level{level="pause"} == 1` | 0m (page); `throttle` at 10m (warn) |

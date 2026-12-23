@@ -73,6 +73,7 @@ type VolumeInput struct {
 	PhaseAge        *time.Duration // absent until the snapshot carries the phase entry time
 	Frontier        *FrontierSource
 	Retention       *RetentionSource
+	JournalsLeft    *JournalsLeft // nil without delivery between the nodes
 	Placement       *PlacementSource
 }
 
@@ -85,6 +86,13 @@ type FrontierSource struct {
 	AuthorityChanges uint64
 	Open             []record.OriginStream
 	Records          []record.NormalFrontier
+}
+
+// JournalsLeft is how many more journals fit within each bound of the node
+// (normalnode.JournalsLeft). CheckpointRoom is nil without retention.
+type JournalsLeft struct {
+	Streams        int
+	CheckpointRoom *int
 }
 
 // RetentionSource is one retention calculation: its input (for pins,
