@@ -1,8 +1,9 @@
 """Attacks of the independent review of vc5-zc5-lock (REVIEW-vc5-zc5.md, round 1).
 
 Together, Killed and Pins are guards: what the review found right. Each test_f<N>_*
-is a finding of round 1 (settled in d63bcdb4, so a guard now), each test_g<N>_* one
-of round 2 and red until it is settled. On fake hosts only; those that need a full or
+is a finding of round 1 and each test_g<N>_* one of round 2 (settled in d63bcdb4 and
+c715ae20, so guards now), each test_h<N>_* one of round 3 and red until it is
+settled. On fake hosts only; those that need a full or
 read-only disk mount a tmpfs and are skipped without root.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_vc5_zc5_review.py' -v
@@ -12,6 +13,7 @@ import fcntl
 import itertools
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,7 @@ BEFORE = {
 }
 # What these name as owed (F1, F4): it may refuse both, and has its way out.
 OWED = {'empty': 'OWES FINISH ? (', 'of a killed window': 'OWES ROLLBACK nfs7-20261224-r9 ('}
+UNDO_RUN = 'nfs7-20261224-r3'
 SETTLED = 'pid 1, nfs7-20261224-r9 rollback since 2026-12-24T11:00:00Z, owes nothing, log %s/n/journal\n'
 UNDO = {
     'rollback': TAKE['rollback'],
@@ -427,9 +430,8 @@ args = cmd.split(' -- ', 1)""", 1))
                 h.main(action, '--apply')
         self.assertEqual(self.owed(h).returncode, 0, 'the named way out ran, and still: ' + self.owed(h).stdout)
 
-    def test_g3_the_way_out_of_a_killed_undo_w3_brings_rocky_up(self):
-        """undo-w3 again does; the rollback that is named refuses its folder (B7)."""
-        h = self.hosts()
+    def undo_run(self, h):
+        """A window up to W5b, and a planned undo-w3 of it: its arguments."""
         for step in ('W1b', 'W2', 'W3', 'W4', 'W5', 'W5b'):
             self.step(h, step)
         repo = h.t / 'repo'
@@ -438,24 +440,56 @@ args = cmd.split(' -- ', 1)""", 1))
         day, n = nw.RUN.split('-')[1:]
         shutil.copytree(h.e, repo / 'docs/lab/results' / ('%s-nfs7-%s' % (day, n)))
         h.env['REPODIR'] = str(repo)
-        own = ['--run', 'nfs7-20261224-r3', '--evidence', str(h.t / 'undo')]
+        own = ['--run', UNDO_RUN, '--evidence', str(h.t / 'undo')]
         p = h.bash('main "$@"', 'plan', *own, '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1')
         self.assertEqual(p.returncode, 0, p.stderr)
-        again = ['undo-w3', '--from', nw.RUN, *own, '--apply']
-        p = h.bash('rocky_start() { kill -KILL $$; }\nmain "$@"', *again)
+        return ['undo-w3', '--from', nw.RUN, *own, '--apply']
+
+    def named(self, h, run):
+        """The arguments of the one command that owed prints for RUN, or None."""
+        lines = [l for l in self.owed(h).stdout.splitlines() if re.match(r'OWES \S+ %s ' % run, l)]
+        self.assertLessEqual(len(lines), 1, lines)
+        if not lines:
+            return None
+        words = shlex.split(re.search(r'&& tools/lab/nfs7-window\.sh (.*)$', lines[0]).group(1))
+        return [re.sub('^~/', h.env['HOME'] + '/', w) for w in words]
+
+    def settle(self, h, run, tries=2):
+        """What owed prints for RUN, as printed; W9 may say that the rollback comes first."""
+        said = ''
+        for _ in range(tries):
+            args = self.named(h, run)
+            if not args:
+                break
+            said += h.bash('main "$@"', *args).stdout[-600:]
+        self.assertIsNone(self.named(h, run), 'the printed way out ran, and still: %s\nit said: %s' % (self.owed(h).stdout, said))
+        return said
+
+    def test_g3_the_way_out_of_a_killed_undo_w3_brings_rocky_up(self):
+        """As printed. The window whose W3 it undoes has a debt of its own (its
+        jail and volume): that one is named too, and its way out ends it."""
+        h = self.hosts()
+        p = h.bash('rocky_start() { kill -KILL $$; }\nmain "$@"', *self.undo_run(h))
         self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
-        named = self.owed(h).stdout
-        self.assertRegex(named, r'nfs7-window\.sh (rollback|undo-w3) .*nfs7-20261224-r3')
-        p = h.bash('main "$@"', *(again if 'nfs7-window.sh undo-w3' in named else ['rollback', *own, '--apply']))
-        self.assertNotEqual(self.rocky(h), 'Stopped', 'the named way out: ' + p.stdout + p.stderr)
+        self.assertIsNotNone(self.named(h, UNDO_RUN), 'Rocky is down')
+        self.settle(h, UNDO_RUN, 1)
+        self.assertNotEqual(self.rocky(h), 'Stopped')
+        self.settle(h, nw.RUN, 1)
+        self.assertNotEqual(self.rocky(h), 'Stopped')
         self.assertEqual(self.owed(h).returncode, 0)
 
     def test_g4_a_refused_step_leaves_no_debt(self):
-        """The gate is read under the lock now, but after the line is written."""
+        """The lock stays as it was: after W1a, whose switch is a debt, and after
+        the rollback of it, when nothing is owed."""
         h = self.hosts()
-        self.assertEqual(self.owed(h).returncode, 0)
-        self.assertIn('RESULT REFUSED W3: W3 needs W2 passed', self.step(h, 'W3', passes=False).stdout)
-        self.assertNotIn('OWES', self.owed(h).stdout)
+        for owes in (True, False):
+            with self.subTest(owes=owes):
+                self.assertEqual(self.owed(h).returncode, int(owes))
+                before = (h.t / LOCK).read_text()
+                self.assertIn('RESULT REFUSED W3: W3 needs W2 passed', self.step(h, 'W3', passes=False).stdout)
+                self.assertEqual((h.t / LOCK).read_text(), before)
+                self.assertEqual(self.owed(h).returncode, int(owes))
+            self.assertEqual(h.main('rollback', '--apply').returncode, 0)
 
     def test_g5_a_rollback_does_not_start_a_rocky_that_its_run_brought_back(self):
         """W1b stopped and started Rocky; then somebody else stopped it."""
@@ -465,6 +499,76 @@ args = cmd.split(' -- ', 1)""", 1))
         h.log()
         h.main('rollback', '--apply')
         self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
+
+    # --- round 3 ---
+
+    def test_h1_a_line_that_was_cut_is_a_debt_that_its_way_out_ends(self):
+        """A full disk took the first bytes of a line; then there was space again."""
+        h = self.hosts()
+        with open(h.e / 'journal', 'a') as f:
+            f.write('2026-12-2')
+        self.assertEqual(self.owed(h).returncode, 1)
+        self.settle(h, nw.RUN)
+
+    def test_h1_a_cut_line_does_not_hide_the_stop_of_rocky(self):
+        """The next line is written behind the cut one: 'intent rocky-stopped'."""
+        h = self.hosts()
+        p = h.bash('eval "real_$(declare -f rocky_stop)"\nrocky_stop() { printf "2026-12-2" >>"$E/journal"; real_rocky_stop; }\n'
+                   'rocky_start() { kill -KILL $$; }\nmain "$@"', 'run', '--step', 'W1b', '--apply', '--run', nw.RUN, '--evidence', str(h.e))
+        self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
+        text = (h.e / 'journal').read_text()
+        (h.e / 'journal').write_text(text[:text.index(' intent rocky-started') - 20])  # killed before that line
+        self.assertEqual(self.owed(h).returncode, 1)
+        said = ''.join(h.bash('main "$@"', *(self.named(h, nw.RUN) or ['rollback'])).stdout[-500:] for _ in range(2))
+        self.assertNotEqual(self.rocky(h), 'Stopped', 'the printed way out: ' + said)
+
+    def test_h2_rocky_brought_back_by_somebody_else_after_w3(self):
+        """By hand, or by f3's own start: it runs, with the NIC."""
+        h = self.hosts()
+        for step in ('W1b', 'W2', 'W3'):
+            self.step(h, step)
+        h.world('C')
+        self.settle(h, nw.RUN)
+
+    def test_h3_undo_w3_killed_before_the_result_of_its_rollback(self):
+        """nfs7-net.sh undo-check refuses an f3 on which that rollback ran (its own
+        journal, rocky.conf, the switch); the fake f3 answers so here."""
+        h = self.hosts()
+        again = self.undo_run(h)
+        p = h.bash('eval "real_$(declare -f journal)"\njournal() { [ "$*" != "result undo-net rc=0" ] || kill -KILL $$; real_journal "$@"; }\nmain "$@"', *again)
+        self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
+        args = self.named(h, UNDO_RUN)
+        p = h.bash('eval "real_$(declare -f f3_tool)"\nf3_tool() { case $2 in undo-check) echo "FAIL undo-check: the journal holds a rollback already"; return 1 ;; esac; real_f3_tool "$@"; }\nmain "$@"', *args)
+        self.assertNotEqual(self.rocky(h), 'Stopped', 'the printed way out: ' + p.stdout)
+
+    def test_h4_undo_w3_does_not_start_a_rocky_that_somebody_else_stopped(self):
+        """Killed before it stopped anything; then somebody else stopped Rocky."""
+        h = self.hosts()
+        p = h.bash('undo_w3() { kill -KILL $$; }\nmain "$@"', *self.undo_run(h))
+        self.assertEqual(p.returncode, -9)
+        h.world('stopped')
+        h.log()
+        h.bash('main "$@"', *self.named(h, UNDO_RUN))
+        self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
+
+    def test_h5_the_same_run_name_in_another_folder_does_not_hide_rocky(self):
+        h = self.hosts()
+        self.killed_in(h, 'W1b', 'rocky_start')
+        e = h.t / 'other'
+        a = ['--run', nw.RUN, '--evidence', str(e)]
+        self.assertEqual(h.bash('main "$@"', 'plan', *a, '--bin', str(h.t / 'hbin'), '--nfsfront-test', str(h.t / 'nft'), '--expect-slot', '5:1').returncode, 0)
+        h.bash('main "$@"', 'rollback', *a, '--apply')
+        self.assertEqual(self.rocky(h), 'Stopped')
+        self.assertEqual(self.owed(h).returncode, 1, 'Rocky is down and nothing is owed')
+
+    def test_h6_a_run_that_ended_well_may_go_away(self):
+        """Its evidence is on a branch, and main is checked out again."""
+        h = self.hosts()
+        self.assertEqual(h.main('rollback', '--apply').returncode, 0)
+        self.assertIn(', owes nothing, log', (h.t / LOCK).read_text())
+        self.assertEqual(self.owed(h).returncode, 0)
+        h.e.rename(h.t / 'gone')
+        self.assertNotIn('OWES', self.owed(h).stdout)
 
 
 class FindingGate(gg.Driver):
@@ -488,6 +592,19 @@ class FindingGate(gg.Driver):
 
 
 class FindingFence(fo.Owed):
+    def test_h7_finish_does_not_start_a_rocky_that_it_had_brought_back(self):
+        """Finish started Rocky and failed on replication; then somebody else stopped it."""
+        self.owed()
+        fw.write(self.t / 'zrepl', 'Job: f3_to_f2_freebsd\n  Status: Error\n')
+        r = self.drive('finish', '--apply')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertTrue(self.pid('rocky'), r.stdout)
+        before = len(self.calls())
+        self.ok(self.bash('PATH=%s/f3:$PATH vm stop rocky' % self.t))
+        self.assertFalse(self.pid('rocky'))
+        self.drive('finish', '--apply')
+        self.assertNotIn('start rocky', self.calls()[before:])
+
     def test_a_finished_run_in_the_form_of_main_owes_nothing(self):
         """Lines of main have no end; the run's own state says that it is done (guard)."""
         self.owed()
