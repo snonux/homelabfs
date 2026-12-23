@@ -230,3 +230,114 @@ window for them would measure the padding. What is missing:
 
 Only small tests: my own on `82008a07`; the authors' `Clean` class on a merge of `41e8ac55`, `a07908cb` and
 `4727e20b` (20 passed); and on scratch merges of all four branches the tests named in T8.
+
+## Round 2
+
+**Not yet ready for the lab run: two rules of the judge have to change first (R1, R2).** Everything
+else that round 1 asked for in T1 to T7, T9 and T10 is done. The merge itself is fine.
+
+Reviewed on 2026-12-23: `82008a07..35b0bd4b` in `internal/powercut` and `tools/lab`. `main` at
+`a361c055` has the same files there. No full suite, no lab host, nothing fixed. My tests of this round
+were temporary and are not pushed; each finding says how to repeat it.
+
+| # | Finding | Before the lab run |
+|---|---|---|
+| R1 | A lost sync in a `start` volume passes as harmless, without a word (the T2 exception) | **yes** |
+| R2 | A start that is refused on the full dataset passes `full` and `all`, without a word | **yes** |
+| R3 | A start's truncate that fails is recorded nowhere, whatever the error | no, but name it |
+| R4 | `power-cut-vm.sh zfsfull` accepts a loss at `failed` | no; before its result is used as proof (5.2) |
+| R5 | A `state` that is missing, empty or without an end is not named | no; judge after `finish` |
+
+### 1. The exception of T2: too wide, and a real loss hides in it (R1)
+
+The reason given is that an earlier redo may have written the block again. How much the first start had
+redone when the power went depends on its point, and the plan and `acks.json` say which it was:
+
+| First start was cut at | What its redo had written | A version since the checkpoint under a later sync |
+|---|---|---|
+| `recover.index-opened` | nothing | a loss: **FAIL** |
+| `recover.redo-write` (`Nth: 1`) | exactly the first frame after the checkpoint | a loss, unless the version found is that frame's: then **not decided** |
+| `recover.redo-committed`, `recover.serving` | everything, and committed | cannot occur: the first start meets the block itself and is judged without the exception |
+
+**Measured.** I put 8 versions back that C1 had synced over, as the cut of round n would lose them, then
+held the start of round n+1 at each point, copied the volume as a kill leaves it, and verified it:
+
+| Point | Held | Block as the loss left it | `harmless` | `all` |
+|---|---|---|---|---|
+| `index-opened` | 8 of 8 | 8 | 8 | **8 PASS** |
+| `redo-write` | 7 of 8 | 7 | 7 | **7 PASS** |
+| `redo-committed`, `serving` | 0 of 16 | | | the first start names the block |
+
+`all` is `JudgeCuts` on made-up good rounds with the measured block and sync in one `start` job. Of
+the 7 at `redo-write`, 6 hold a version that the first frame did not write, so they are losses too.
+One (version 141, checkpoint after 140) is truly undecidable. I used eight times the lab's interval, as
+in round 1. With the lab's own interval two versions between two commits are rare, so this is a hole in
+the rule, not a sign that r3 or r4 lost something.
+
+`pointer` volumes: nothing hides there. They stop cleanly before the start, and the checkpoint is then
+at the end of the journal (450 of 450 commands, with and without a kept index), so no version since the
+checkpoint exists. The exception is not needed for them. A first start that rebuilds is safe too: its
+new store has its checkpoint at the end (3 of 3), so the old store's syncs are never held against it.
+
+**Asked for:** set `Redone` only for a `start` job that stood at `recover.redo-write`, and only if the
+version found, or a part of a mix, is that of the first command after the checkpoint. In that case, with
+a later version synced, the verdict is a named "not decided" and INCONCLUSIVE, never harmless. In all
+others the rule for a first start holds: FAIL. If that is too much now, the smallest safe change is that
+`Redone` with `0 < Rewritten <= synced` is never harmless but a FINDING that says "not decided".
+`TestAVersionSinceTheCheckpoint` ("written again by a redo", PASS) and `startedBefore` hold today's rule
+and change with it, as does the paragraph "One exception" in `Power-cut-verdict.md`.
+
+### 2. T1, T3, T4: what passes and what does not
+
+- **A correct run on ZFS can pass.** With no write inside a frame `full` is PASS, `full inside a frame`
+  COUNTED, `all` PASS. While the window runs, `state` has no end yet and `sofar` does not stumble over it.
+- **A loss cannot pass**, also beside a broken file, in a copied round, or in a result file that is cut
+  off, except for R1. A refused start cannot pass either, except for R2.
+- **A hole cannot pass.** Empty, `null`, `{}` and `[]` in place of `verify`, `acks`, `cut`, `left`, `flush`
+  and an attempt: all INCONCLUSIVE and the rest is judged. Copied attempts and cuts are INCONCLUSIVE.
+- **A failed window can still pass, by design**, and `runs` and `all` both say `window failed`. I accept
+  the reason in the document: what was cut has to be judged and what is missing is a hole. But the exit
+  status is 0, so whoever reads the result reads the lines, not only `PASS`.
+- **R5:** no `state`, an empty one, or only `window started` gives PASS and no word. The last is right
+  during the window and wrong afterwards (a driver that was killed). So the verdict that counts is made
+  after `finish`; better, a missing or empty `state` is named.
+
+### 3. The start's own truncate
+
+**The new recording hides no refusal.** `watch.failed` only leaves the error out of `write_error` and
+`undo_error`; the file still returns it to the start, and a refused start in a cut round is still `N`,
+so FAIL. Leaving it out there is right: it is neither the failed write nor its undo.
+
+But the question leads to two real gaps in `full`:
+
+- **R2.** `fillUntilInside` starts the volume again on the full dataset after a write that failed between
+  two frames, the normal case on ZFS. If that start is refused, the error goes into `stop`, and nothing
+  in the judge reads `stop`. `VerifyFull` then opens the volume with more room, and that decides alone.
+  **Measured:** a second start whose journal cannot be opened (EIO), four such attempts: `full` PASS,
+  `all` PASS, the refusal in no line. That a full pool does not refuse a start is just what gc5 now
+  promises, and "a volume does not open" is a FAIL in the rules. **Asked for:** a field of its own for a
+  refused start (the `stop` of a `Close` after a failed write is another thing), and FAIL. It was there
+  before this change; I missed it in round 1.
+- **R3.** The comment says that a full disk refuses this truncate, but every error is left out, also EIO.
+  The start goes through, all writes are refused, and the attempt ends with `NO_SPACE`, no `write_error`,
+  and "nobody measured where the write failed". Measured with EIO and EDQUOT: `all` PASS both times.
+  Nothing acknowledged is lost, so PASS can stay. **Asked for:** the error in a field of its own and in
+  the line of the attempt.
+
+### 4. What must change before the lab run begins
+
+1. **R1** and **R2**: both are rules, so they cannot change after the first run.
+2. **One build.** `vc5-zc5-lock` (`d63bcdb4`) is on neither `35b0bd4b` nor `main`. If it belongs to the
+   lab build (condition 2 of round 1), it is merged first: `docs/lab/Power-cut.md` conflicts, and
+   `judge.go` and `rehearsal_test.go` merge as text only, so the judge's tests run again on the result.
+   Merged after the plain run, it would make that run void.
+3. Unchanged from round 1: `--clean` does not name r3 or r4 before their 20 rebuilds are read out or given
+   up. `--clean` now shows this, but refuses nothing.
+
+R3 and R5 change no verdict and may go along. **R4** concerns the VM, not the window: at `failed` every
+exit 1 is accepted. With a fake second run that says `3 records, want the 41 acknowledged ones` the script
+ends with 0 and `window passed`, though 5.2 calls that a loss at either point. Until it tells the two
+apart, somebody has to read each `failed-K.after`.
+
+**Run in this round:** the judge, load, full and review tests of `internal/powercut` that this change
+touches (28 passed), and my own attacks above.
