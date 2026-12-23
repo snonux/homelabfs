@@ -260,10 +260,15 @@ func (s *catchUpCluster) retention(m int) admin.Retention {
 // sealedFrames fill one instance of retentionServeOptions and begin a second.
 const sealedFrames = 600
 
+// slowTick keeps the replicas, which write nothing else, far below the 64
+// checkpoints that one of their instances takes, however slow the machine is.
+const slowTick = 200 * time.Millisecond
+
 // The key alone unlinks nothing, says why, and prepares no trim: the daemon has
 // no lease holder. A restart keeps the files too.
 func TestRetentionServeKeyAloneKeepsEverything(t *testing.T) {
 	opts := retentionServeOptions
+	opts.tick = slowTick
 	s := newCatchUpCluster(t)
 	earlier := s.writeEarlier(0, uuidN(200), sealedFrames)
 	s.run(opts)
@@ -300,6 +305,7 @@ func (l *refusingLeases) Acquire(context.Context, record.UUID) (normalnode.Reten
 func TestRetentionServeRefusedLease(t *testing.T) {
 	leases := &refusingLeases{}
 	opts := retentionServeOptions
+	opts.tick = slowTick
 	opts.retention = &normalnode.CatchUpRetention{Leases: leases, Interval: 20 * time.Millisecond}
 	s := newCatchUpCluster(t)
 	earlier := s.writeEarlier(0, uuidN(200), sealedFrames)
