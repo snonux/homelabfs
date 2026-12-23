@@ -51,7 +51,7 @@ type paceChild struct {
 	Run       uint64
 	Hook      failpoint.Name
 	Nth       uint64
-	Large     bool // largeVolume and 16 KiB writes, not paceVolume and churn
+	Large     bool // largeVolume and largeWrite, not paceVolume and churn
 }
 
 var paceHooks = []failpoint.Name{
@@ -71,14 +71,16 @@ func paceVolume(c *Config) {
 }
 
 // largeVolume has the default limits and a small checkpoint interval. The
-// redo bound (R5) is ten intervals, 80 KiB, while 1/16 of the replay bytes is
-// 4 MiB: only redoDue keeps the suffix of a kill within the bound.
+// redo bound (R5) is ten intervals, 160 KiB, while 1/16 of the replay bytes
+// is 4 MiB. The store's own cut counts catalog keys and comes only after
+// several of these writes, beyond the bound: only redoDue keeps the suffix of
+// a kill within it. A write stays below half the bound, as redoDue requires.
 func largeVolume(c *Config) {
 	trimOn(c)
-	c.Storage.IntervalBytes = 8 << 10
+	c.Storage.IntervalBytes = 16 << 10
 }
 
-const largeWrite = 16 << 10
+const largeWrite = 64 << 10
 
 // TestKilledLargeWritesReopen (review N1): a run of large writes is killed
 // before a commit's record is written, so its whole layer is suffix. The
