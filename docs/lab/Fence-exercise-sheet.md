@@ -55,7 +55,7 @@ Defaults chosen, for the reviewer:
 | Last new case | 45 min after Rocky's stop | bounds Rocky's downtime |
 | Lost connection | the runner's own `ssh` children are killed for 40 s | no firewall change on any host |
 | Rocky's kernel | must be the default kernel already | this run is not also a kernel change |
-| Memory after Rocky's stop | free pages + ARC above its floor + RSS of Rocky's bhyve, at least 13 GiB | what Rocky really holds, not its configured 12 GiB; inactive pages may be Rocky's and are left out, so none counts twice; an unread value refuses |
+| Memory after Rocky's stop | free pages + ARC above its floor + what Rocky's bhyve holds (its RSS, or its largest memory object if that is more), at least 13 GiB | what Rocky really holds, not its configured 12 GiB; inactive pages may be Rocky's and are left out, so none counts twice; an unread value refuses |
 | One remote call | dead line: about 15 s; else cut after 150 s, `vms.sh` after 300 s | set from outside: `vms.sh` and `nfs7-window.sh` belong to the a55 fill and are unchanged |
 | A failing call in `finish` | repeated for up to 10 min (small checks 1 to 2 min) | f3 has a record of single timeouts; a second start of Rocky reads its state first |
 | Key line without `from=` | as in the runbook | which address f3 sees is not known here, and a wrong one only locks the run out; `restrict` and the forced command are the limit |
@@ -121,7 +121,7 @@ one line per fact of section 6, the five `vm list` times and the memory:
 ```text
 vm list run 1: N.NN s
 OK slowest vm list N.NN s (limit 1.5; arm fails at about 2)
-memory: RSS of Rocky's bhyve N KiB, N free pages of 4096, ARC N, its floor N
+memory: RSS of Rocky's bhyve N KiB, its largest object N pages, N free pages of 4096, ARC N, its floor N
 AFTER-STOP BYTES
 ```
 
@@ -486,9 +486,9 @@ processes; `/COPYRIGHT` is locked for a moment, never written.)
 | bhyve's title, start and binary | `ps -ww -o args,lstart -p PID`, `doas -n procstat -b PID` |
 | guest config, UUID, 2 GiB, disks | `sysrc -f /zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf -a` |
 | nothing else names a VM, no `vms.sh` call runs | `ps -ax -ww -o pid,args` |
-| what Rocky's bhyve really holds (its RSS, in KiB) | `ps -o rss -p PID`; r8 did not record it. About 2 GiB became free at r8's stop. If the RSS leaves out guest memory, the projection is too low: it can then only refuse |
+| what Rocky's bhyve really holds (its RSS, in KiB) | `ps -o rss -p PID`, `procstat -v PID` (PRES of the largest `sw` line, in pages); r8 did not record it. About 2 GiB became free at r8's stop. On 2026-12-23 the RSS was 1.1 GiB and the object 2.4 GiB. If both leave out guest memory, the projection is too low: it can then only refuse |
 | no earlier install or broker store | `doas -n ls -la /var/db/homelabfs-fence` |
-| sshd reads paul's `authorized_keys` | `grep -i AuthorizedKeysFile /etc/ssh/sshd_config` |
+| sshd reads paul's `authorized_keys` | `grep -i AuthorizedKeysFile /etc/ssh/sshd_config`; one in a `Match User` block of one other user does not count |
 | `doas` allows the upload | `doas -n tee /dev/null < /dev/null` |
 | VMs, memory, swap, contexts | `vm list`, `swapinfo -k`, `ls /dev/vmm` |
 | replication done | `doas -n zrepl status --mode dump` |
