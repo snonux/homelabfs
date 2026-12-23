@@ -23,7 +23,7 @@ func (m *Machine) Status(set record.UUID) (admin.SnapshotBarrierStatus, error) {
 		return admin.SnapshotBarrierStatus{}, refuse(RefuseUnknownSet, "set %s", set)
 	}
 	s := admin.SnapshotBarrierStatus{Set: set.String(), Phase: stepPhases[st.step], Step: admin.SnapshotSteps[st.step],
-		Pinned: len(snapshot.Pins(st.cut, st.release)) > 0, Waiting: []admin.SnapshotWaiting{}}
+		Pinned: len(snapshot.Pins(st.cut, st.release)) > 0, ReleasePending: st.releasePending(), Waiting: []admin.SnapshotWaiting{}}
 	if st.cut != nil {
 		s.CheckpointSHA256 = ptrTo(hex.EncodeToString(st.cut.Checkpoint[:]))
 	}
