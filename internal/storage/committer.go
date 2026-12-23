@@ -474,9 +474,16 @@ func (s *Store) beforeCommit(job *commitJob) error {
 // K-1's next_floor if every holder lets it go (ChooseFloor), so a floor
 // is always a SEAL with one more committed record above it than the
 // record that first named it (D4); the redo commit of a recovery raises
-// nothing and keeps the previous next_floor (I7). With Trim off the floor
-// is carried unchanged (a trimmed volume stays anchored) and next_floor
-// is none, so no record written with Trim off authorizes a trim.
+// nothing and keeps the previous next_floor (I7).
+//
+// With Trim off both are carried unchanged. The journal may start after
+// next_floor already: the commit that raised the floor to it, and allowed
+// that trim, can be lost (D4). Then this record's next_floor is the only
+// thing that lets the next start open the volume (review of rc5, B1). It
+// stays true however long it is carried: it is at or below the mark of the
+// record that first named it, and marks never go back (C2), so the store
+// holds every frame up to it. A record written with Trim off names no new
+// one, and no trim runs. A store that never had Trim on has none to carry.
 func (s *Store) chooseFloor(ctx context.Context, job *commitJob) {
 	var prev index.Checkpoint
 	if p := s.committed.Load(); p != nil {
@@ -484,9 +491,7 @@ func (s *Store) chooseFloor(ctx context.Context, job *commitJob) {
 	}
 	rec := &job.record
 	switch {
-	case !s.config.Trim:
-		rec.Floor, rec.NextFloor = prev.Floor, index.Mark{}
-	case job.redo:
+	case !s.config.Trim, job.redo:
 		rec.Floor, rec.NextFloor = prev.Floor, prev.NextFloor
 	default:
 		rec.Floor, job.blocked = ChooseFloor(ctx, prev.Floor, prev.NextFloor, s.config.Holders)

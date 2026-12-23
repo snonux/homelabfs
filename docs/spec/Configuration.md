@@ -283,8 +283,12 @@ before the first trim. Off again after a trim it still starts from that workspac
 drops nothing more; off again before any trim it removes the name and is as before.
 `trim` is refused together with `all_origin`, with `normal-journal` or `incarnations`
 in `control_dir` (an earlier replication of any volume of this node), and by the
-controlled runtime; `all_origin` is refused for a volume that has `REUSE`. The check of
-the configuration refuses, and the start does once more under the volume's lock.
+controlled runtime; `all_origin` is refused for a volume that has `REUSE`, or whose
+journal does not go back to its beginning or cannot be read. The check of the
+configuration refuses. A start with `trim` looks again under the volume's lock and once
+more after it wrote `REUSE`, before the first trim; `replication-serve` looks again
+after it made `normal-journal`. So of two that start together at least one stops.
+A `REUSE` that is damaged or a link to nothing is refused, with the key on or off.
 `status` works with a refused pair of data and key, so that one can still look.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is

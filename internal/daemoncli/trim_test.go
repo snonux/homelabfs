@@ -17,7 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
-	"git.buetow.org/homelabfs/internal/reuseptr"
+	"git.buetow.org/homelabfs/internal/keptstore"
 	"golang.org/x/sys/unix"
 )
 
@@ -107,7 +107,7 @@ func writeUntilTrim(t *testing.T, l *localService, h fsapi.OpenHandle, last uint
 
 func pointerOf(t *testing.T, c Config) string {
 	t.Helper()
-	name, err := reuseptr.Read(workspacesDir(c))
+	name, err := keptstore.Read(workspacesDir(c))
 	if err != nil {
 		t.Fatal(err)
 	}

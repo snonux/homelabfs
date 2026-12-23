@@ -1,45 +1,22 @@
-// Package reuseptr keeps workspaces/REUSE, the pointer to the workspace that the
-// next start of a volume goes on from (storage step S5, K10). After a trim the
-// journal has no genesis, so only that workspace can open the volume: the
-// pointer must be durable before the first trim (task dc5). The daemon and
-// nfsdev share this code, so that there is one order of its writes and syncs.
+// Package reuseptr writes and removes workspaces/REUSE, the pointer to the
+// workspace that the next start of a volume goes on from (storage step S5, K10).
+// keptstore alone reads it. After a trim the journal has no genesis, so only that
+// workspace can open the volume: the pointer must be durable before the first
+// trim (task dc5). The daemon and nfsdev share this code, so that there is one
+// order of its writes and syncs.
 package reuseptr
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/keptstore"
 )
 
 // Name is the pointer's file in the directory of the workspaces.
-const Name = "REUSE"
-
-// Read returns the workspace the pointer in workspaces names, "" without one. A
-// pointer that is damaged or names no workspace is an error: a start that passed
-// it over would look for a genesis that may be gone.
-func Read(workspaces string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(workspaces, Name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(string(raw), "\n")
-	id, err := fsapi.ParseUUID(name)
-	if err != nil || id.String() != name {
-		return "", fmt.Errorf("%w: reuse pointer %q", fsapi.Invalid, raw)
-	}
-	if _, err = os.Stat(filepath.Join(workspaces, name, "data")); err != nil {
-		return "", fmt.Errorf("reuse pointer names a missing workspace: %w", err)
-	}
-	return name, nil
-}
+const Name = keptstore.Pointer
 
 // Write replaces the pointer durably. First the workspace's own directories are
 // synced, so a durable pointer never names a workspace whose roots or index a

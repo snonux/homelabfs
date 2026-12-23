@@ -138,7 +138,11 @@ volume that was trimmed before (the pace, below). With it on
   `next_floor` of record K+1 is the last SEAL at or below record K's mark;
   record K+1's floor is record K's `next_floor` if every holder allows it,
   so the floor trails the committed records by one (D4). The redo commit
-  raises nothing.
+  raises nothing. A record written with Trim off carries both unchanged and
+  names no new SEAL: the journal may start after `next_floor` already, and
+  then nothing else opens the volume. It cannot become wrong with time: it is
+  at or below a committed mark, and marks never go back
+  (`TestKeptNextFloorStaysTrue`).
 - **When a segment is unlinked (T2).** Only after a commit whose record was
   reread (C5) and whose layer was dropped, never for the redo commit, and
   only closed segments ending at or below that record's floor, oldest
@@ -161,8 +165,11 @@ volume that was trimmed before (the pace, below). With it on
   (`TestKillBeforeReusePointer`).
 - **What a trimmed start trusts.** The journal starts after the kept
   record's floor, or after its `next_floor` when the commit that raised
-  the floor was lost (R2). Leftovers of a cut-short trim at or below that
-  anchor are skipped. A journal that starts anywhere else is a stale index:
+  the floor was lost (R2), also when that was the very first trim and the
+  record has no floor yet (`TestRC5ReviewLostCommitOfFirstTrim`; the redo
+  is then unguarded, so a torn block refuses the start). Leftovers of a
+  cut-short trim at or below that anchor are skipped, in both cases
+  (`TestLostCommitInterruptedTrim`). A journal that starts anywhere else is a stale index:
   the start fails closed, with no rebuild (genesis is gone), and journal
   and workspace stay as they are. The history, selection, operation IDs
   and receipts (D3) are kept only for the retained window; a reference
@@ -428,7 +435,10 @@ are cited by number). With no floor, everything above is unchanged.
   3. The volume is a disposable lab or canary volume in the local profile, on a
      node that never replicated.
   4. The operator has read the [runbook](../../Trim-runbook.md) and has a snapshot
-     from before the first trim.
+     from before the first trim, and knows that going back to it discards every write
+     acknowledged since.
+  5. A lost commit of the first trim, or one before a start with the key off, leaves a
+     volume that starts. **Closed** (N1 and B1 of the rc5 review).
 
 ## The undo on a full ZFS dataset
 

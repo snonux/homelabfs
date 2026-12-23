@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -33,6 +34,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
 	"git.buetow.org/homelabfs/internal/reuseptr"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -49,19 +51,22 @@ func workspacesDir(c Config) string { return filepath.Join(c.VolumeDir, "workspa
 // checkTrimKey refuses trim together with replication. onDisk is loadConfigMode's:
 // only a caller that may look at every directory looks for what an earlier
 // replication, or an earlier trim, left.
-func checkTrimKey(c Config, onDisk int) error {
+func checkTrimKey(ctx context.Context, c Config, onDisk int) error {
 	if c.Trim && c.AllOrigin {
 		return fmt.Errorf("trim and all_origin exclude each other: a partner that catches up needs the journal that a trim drops")
 	}
 	if onDisk < 3 {
 		return nil
 	}
-	return checkTrimData(c)
+	return checkTrimData(ctx, c)
 }
 
-// checkTrimData is checkTrimKey's look at the disk. The start repeats it under
-// the volume's lock, because the data may have come since.
-func checkTrimData(c Config) error {
+// checkTrimData is checkTrimKey's look at the disk. A start with trim repeats it
+// under the volume's lock, and once more after it wrote REUSE; replication-serve,
+// which takes no lock of the volume, repeats it after it made normal-journal. Each
+// so makes its own mark before it looks for the other's, and of two that start at
+// the same time at least one sees the other and stops.
+func checkTrimData(ctx context.Context, c Config) error {
 	switch {
 	case c.Trim:
 		// replication-serve makes both, and nothing else does. They belong to the
@@ -72,11 +77,50 @@ func checkTrimData(c Config) error {
 			}
 		}
 	case c.AllOrigin:
-		if path := filepath.Join(workspacesDir(c), reuseptr.Name); present(path) {
+		if path := filepath.Join(workspacesDir(c), keptstore.Pointer); present(path) {
 			return fmt.Errorf("all_origin is set, and %s says that this volume ran with trim: its journal may lack the frames a partner needs. Leave all_origin out; do not remove the file", path)
 		}
+		return checkWholeJournal(ctx, c)
 	}
 	return nil
+}
+
+// checkWholeJournal refuses replication for a volume whose journal does not go
+// back to its beginning, whatever became of REUSE. A node without the volume, or
+// before volume-init, has no journal to look at. What cannot be read is refused.
+func checkWholeJournal(ctx context.Context, c Config) error {
+	if !present(sourcePath(c)) {
+		return nil
+	}
+	refuse := func(err error) error {
+		return fmt.Errorf("all_origin is set, and the journal of %s cannot be shown to go back to its beginning, which a partner needs: %w", c.VolumeDir, err)
+	}
+	var v volumeIdentity
+	if err := readJSON(filepath.Join(c.VolumeDir, "volume.json"), &v); err != nil {
+		return refuse(unfinishedVolume(c, err))
+	}
+	fc, err := serviceConfig(v)
+	if err != nil {
+		return refuse(err)
+	}
+	// Only the first name counts, so the volume's own limits do not matter.
+	first, err := firstRetained(ctx, sourcePath(c), fc.Stream, segment.Limits{Segments: math.MaxInt32, Bytes: math.MaxInt64})
+	if err != nil {
+		return refuse(err)
+	}
+	if first != 1 {
+		return fmt.Errorf("all_origin is set, and the journal of %s starts at frame %d, not at its beginning: a trim dropped frames that a partner needs. Leave all_origin out, and remove nothing in the volume", c.VolumeDir, first)
+	}
+	return nil
+}
+
+func firstRetained(ctx context.Context, source string, stream segment.Stream, limits segment.Limits) (uint64, error) {
+	root, err := vfs.NewOS(ctx, source)
+	if err != nil {
+		return 0, err
+	}
+	first, err := segment.FirstRetained(ctx, root, stream, limits)
+	return first, errors.Join(err, root.Close())
 }
 
 // present reports whether path is there, or cannot be shown to be missing.
@@ -98,22 +142,18 @@ func chooseStart(ctx context.Context, c Config, source string, fc fsservice.Conf
 	if c.layout != nil {
 		return keptStart{}, nil // the fixture's configuration never has the key
 	}
-	if err := checkTrimData(c); err != nil {
+	if err := checkTrimData(ctx, c); err != nil {
 		return keptStart{}, err
 	}
-	kept, err := reuseptr.Read(workspacesDir(c))
+	kept, err := keptstore.Read(workspacesDir(c))
 	if err != nil {
-		return keptStart{}, fmt.Errorf("%s: %w; keep the volume and do not remove or edit the file: without the workspace it names a trimmed volume cannot start", workspacesDir(c), err)
+		return keptStart{}, fmt.Errorf("%s: %w; keep the volume and do not remove or edit the file: without the workspace it names a trimmed volume cannot start (docs/Trim-runbook.md)", filepath.Join(workspacesDir(c), keptstore.Pointer), err)
 	}
 	if c.Trim || kept == "" {
 		return keptStart{reuse: c.Trim, trim: c.Trim, kept: kept}, nil
 	}
-	root, err := vfs.NewOS(ctx, source)
+	first, err := firstRetained(ctx, source, fc.Stream, fc.Segment.Recovery.Limits)
 	if err != nil {
-		return keptStart{}, err
-	}
-	first, err := segment.FirstRetained(ctx, root, fc.Stream, fc.Segment.Recovery.Limits)
-	if err = errors.Join(err, root.Close()); err != nil {
 		return keptStart{}, err
 	}
 	if first == 1 {
@@ -155,7 +195,10 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 				return err
 			}
 		}
-		return reuseptr.Write(workspacesDir(c), id, syncDir)
+		if err := reuseptr.Write(workspacesDir(c), id, syncDir); err != nil {
+			return err
+		}
+		return checkTrimData(ctx, c) // a replication may have started meanwhile
 	}
 }
 

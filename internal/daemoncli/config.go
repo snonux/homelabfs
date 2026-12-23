@@ -223,7 +223,7 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 	if err := checkMetricsKey(c); err != nil {
 		return c, err
 	}
-	if err := checkTrimKey(c, onDisk); err != nil {
+	if err := checkTrimKey(ctx, c, onDisk); err != nil {
 		return c, err
 	}
 	_, err := nfsSettingsOf(c)

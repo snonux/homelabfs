@@ -125,7 +125,7 @@ func recordLine(r *fsservice.TailRecord) string {
 
 // onlyCopy warns of the one mistake after which nothing brings the volume back.
 func onlyCopy(c Config, r *fsservice.TailRecord) string {
-	if r == nil || r.Floor == 0 {
+	if r == nil || r.Anchor == 0 { // not the floor: the first trim can be ahead of it
 		return ""
 	}
 	return fmt.Sprintf(`
@@ -134,7 +134,7 @@ more, only in the kept store
   %s
 Never remove, move or empty that directory, also if the next start refuses it.
 This command only reads it.
-`, r.Floor, filepath.Join(c.VolumeDir, "workspaces", r.Store))
+`, r.Anchor, filepath.Join(c.VolumeDir, "workspaces", r.Store))
 }
 
 // lockForRepair is C1. The lock comes before anything of the volume is read, and

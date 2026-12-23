@@ -227,18 +227,18 @@ func TestRunbookOtherMessages(t *testing.T) {
 	c := trimVolume(t)
 	on, both := c, c
 	on.Trim, both.Trim, both.AllOrigin = true, true, true
-	inTrimRunbook(t, checkTrimKey(both, 0).Error())
+	inTrimRunbook(t, checkTrimKey(t.Context(), both, 0).Error())
 	journal := filepath.Join(c.ControlDir, "normal-journal")
 	if err := os.Mkdir(journal, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(on, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
+	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(t.Context(), on, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
 	if err := os.Remove(journal); err != nil {
 		t.Fatal(err)
 	}
 	closeTrimVolume(t, openTrimVolume(t, on))
 	both.Trim = false
-	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(both, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
+	inTrimRunbook(t, strings.ReplaceAll(checkTrimKey(t.Context(), both, 3).Error(), filepath.Dir(c.ControlDir), "DIR"))
 	inTrimRunbook(t, errTrimControlled.Error())
 	inTrimRunbook(t, trimOffAgain)
 	inTrimRunbook(t, apply.OverBoundAdvice)

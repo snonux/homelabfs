@@ -294,8 +294,11 @@ This command only reads it.
   that store the volume is lost, whatever the journal holds.
 - Start it as before, with `trim` or without: both go on from that store. An older
   version without the key refuses the volume and harms nothing.
-- Restore from a snapshot only the whole volume directory, from one snapshot, to a new
-  place. A journal and a store of different times do not fit. Keep the old directory.
+- **Restoring from a snapshot discards every write acknowledged since it was taken**, so
+  it is the last resort, never the answer to half a frame. Restore only the whole volume
+  directory, from one snapshot, to a new place: clone it, do not roll back
+  (`zfs rollback -r` also destroys newer snapshots). A journal and a store of different
+  times do not fit. Keep the old directory.
 
 ### Every other answer
 

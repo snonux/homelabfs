@@ -63,8 +63,21 @@ This changes no file's contents and drops nothing.
    with `trim` builds a new workspace: a copy of all files and an index. The dataset
    needs that much room. The pool must have no errors.
 5. Stop the service cleanly and take a snapshot of the dataset while it is stopped.
-   It is the only way back to the time before the trim. In the lab read
-   [Lab replication](Lab-replication.md) first: other jobs own snapshots there.
+   In the lab read [Lab replication](Lab-replication.md) first: other jobs own
+   snapshots there. Know what it is worth before you need it:
+
+**Going back to that snapshot discards every write acknowledged since it was taken,
+perhaps weeks of them. `zfs rollback -r` also destroys every newer snapshot, those of
+other jobs too.** The way that keeps the writes:
+
+- Keep the volume directory as it is. A trimmed volume that does not start has most
+  often lost nothing: look its message up under [Refusals](#refusals).
+- Half a frame at the end is cut with
+  [`volume-repair-tail`](NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal),
+  which loses nothing acknowledged.
+- To look at the old state, clone the snapshot (`zfs clone SNAPSHOT NEW-DATASET`) and
+  never roll back. The clone is the same volume at an older time: use the whole volume
+  directory of it, mix nothing with the current one, and never serve both.
 
 ## Switch it on
 
@@ -77,8 +90,9 @@ fsservice: start: history used: Apply.MaxFrames N, journal bytes N, Storage.Limi
 
 3. If the log also has a line with `a trim may never come`, go to
    [If it stays full](#if-it-stays-full).
-4. Creates are still refused. Make up to 100 changes that need no new room: set the
-   mode of the mount's top directory to the mode it already has, again and again.
+4. Try to create a file. Over NFS it often works at once, because the start itself
+   gave room back. If it is refused, make up to 100 changes that need no new room: set
+   the mode of the mount's top directory to the mode it already has, again and again.
    Each one counts, and the checkpoints they cause make the room.
 5. Try to create a file. If it works, the volume is free again and stays so while
    `trim` is on. `use` in the status falls.
@@ -86,7 +100,9 @@ fsservice: start: history used: Apply.MaxFrames N, journal bytes N, Storage.Limi
 
 ## If it stays full
 
-The start says:
+This is a case of `serve` and `mount`, whose limits are smaller. A volume with the
+limits of `nfs-serve` that removes had filled did not log the line below, and was free
+again within 100 changes (step 4 above). The start says:
 
 ```text
 fsservice: start: Storage.Trim: Apply.MaxFrames is N; N are used: the history is full or nearly so, and a trim may never come. To free it, start with N or more and keep that until a start logs at most N of them used; with the old value before that the volume may not start
@@ -144,10 +160,18 @@ From then on the history fills up again.
 
 ## Refusals
 
+No refusal changes the journal. The first three rows are a trimmed volume that does
+not start: **its journal is whole. Do not repair, cut or complete it.**
+
 | It says | What to do |
 |---|---|
+| `journal stream corruption: segment gap/overlap at SEGMENT`, and SEGMENT is the first file of the journal | The start did not find the kept workspace and looked for the journal's beginning, which a trim dropped. `workspaces/REUSE` is missing, or the `data/index.db` of the workspace it names is damaged. Remove nothing in `workspaces/`. If somebody moved one of them, put that same file back; do not write a new one. Else keep the volume and ask. If SEGMENT is a later file, the journal itself has a gap: keep the volume and ask |
+| `the journal starts at N, after neither the floor N nor the next floor N of the kept checkpoint: stale index` | The kept index is older than the journal: an old copy was put back, or the storage lost more than one checkpoint. Check `zpool status`. If somebody put an old `index.db` or workspace there, put the newer one back. Else keep the volume and ask |
+| `DIR/volume/workspaces/REUSE: reuse pointer is a link to nothing; keep the volume and do not remove or edit the file: without the workspace it names a trimmed volume cannot start (docs/Trim-runbook.md)` | `REUSE` is a link, and what it points to is not there, perhaps a dataset that is not mounted. Bring that back. Other texts before `; keep the volume`: the file is damaged or its workspace is missing. Keep the volume and ask |
+| `all_origin is set, and the journal of DIR/volume starts at frame N, not at its beginning: a trim dropped frames that a partner needs. Leave all_origin out, and remove nothing in the volume` | As it says. `REUSE` is missing too, so the volume does not start either: see the first row |
+| `all_origin is set, and the journal of DIR/volume cannot be shown to go back to its beginning, which a partner needs`, and a reason | Put right what the reason names. If the volume is being served just now, stop that first |
 | `trim and all_origin exclude each other: a partner that catches up needs the journal that a trim drops` | Leave one of them out |
-| `trim is set, and DIR/control/normal-journal holds the data of a replication (all_origin is off now): a partner that catches up needs the journal that a trim drops. Leave trim out, or use a node that never replicated; do not remove the data` | As it says. Also with `incarnations` |
+| `trim is set, and DIR/control/normal-journal holds the data of a replication (all_origin is off now): a partner that catches up needs the journal that a trim drops. Leave trim out, or use a node that never replicated; do not remove the data` | As it says. Also with `incarnations`. It can come from the first start with `trim`, if a replication started meanwhile: then nothing was dropped, and one start with neither key removes `REUSE` again |
 | `all_origin is set, and DIR/volume/workspaces/REUSE says that this volume ran with trim: its journal may lack the frames a partner needs. Leave all_origin out; do not remove the file` | As it says |
 | `trim is set: the controlled runtime needs the complete journal, which a trim shortens; refusing to serve` | Use `serve`, `mount` or `nfs-serve` |
 | `the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings (docs/Trim-runbook.md)` | More was written after the last checkpoint than a start may repeat. This version makes its writes wait before it gets that far. If the version changed since the last stop, start the old one and stop it cleanly. Else keep the volume and ask: the end of the message names the value that starts it, and only a changed build can set it |

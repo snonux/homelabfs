@@ -147,6 +147,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
+	if err == nil { // again, now that a start with trim can see this node's journal
+		err = checkTrimData(ctx, c)
+	}
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}

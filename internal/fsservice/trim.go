@@ -201,9 +201,12 @@ func (s *Service) closeTrim() {
 
 // startAnchor (S6, B3) chooses where a start reads the journal from: after
 // the kept record's floor when it names one, or after its next_floor when
-// the files up to the floor are gone and the first one left starts right
-// after the next_floor (a lost commit, D4). Genesis otherwise. Any other
+// files above the floor are gone and none above the next_floor is (a lost
+// commit, D4), also when there is no floor yet. Genesis otherwise. Any other
 // start of the journal fails closed: the kept index is stale.
+//
+// After a lost first trim the redo has no floor and so no guard (S6b): a torn
+// block refuses the start, as it does on a volume that was never trimmed.
 //
 // Every start also runs J0 here (syncSuffix), before the first frame is
 // read: with Reuse off, with no store or record, and over a kept record with
@@ -215,7 +218,7 @@ func (s *Service) startAnchor(ctx context.Context) error {
 		data = s.config.Workspace.Data
 	}
 	a, err := chooseAnchor(ctx, &s.config, data, keptRecord)
-	s.trimmedStart = storage.MarkSequence(a.record.Floor) != 0
+	s.trimmedStart = storage.MarkSequence(a.record.Floor) != 0 || storage.MarkSequence(a.mark) != 0
 	if err != nil {
 		return err
 	}
@@ -262,8 +265,8 @@ func chooseAnchor(ctx context.Context, c *Config, data storage.Filesystem, read 
 		return a, err
 	}
 	a.record = rec
-	floor, next := rec.Floor, rec.NextFloor
-	if storage.MarkSequence(floor) == 0 {
+	floor, next := storage.MarkSequence(rec.Floor), storage.MarkSequence(rec.NextFloor)
+	if floor == 0 && next == 0 {
 		return a, nil
 	}
 	first, err := segment.FirstRetained(ctx, c.Source, c.Stream, c.Segment.Recovery.Limits)
@@ -271,12 +274,19 @@ func chooseAnchor(ctx context.Context, c *Config, data storage.Filesystem, read 
 		return a, err
 	}
 	switch {
-	case first != 0 && first <= storage.MarkSequence(floor)+1:
-		a.mark = floor
-	case storage.MarkSequence(next) != 0 && first == storage.MarkSequence(next)+1:
-		a.mark = next
+	case first != 0 && first <= floor+1:
+		a.mark = rec.Floor // none before the first trim: genesis
+	case first != 0 && next != 0 && first <= next+1:
+		// The commit that raised the floor to next was lost, and its trim was not:
+		// it dropped everything up to next, or was interrupted before that. The
+		// very first trim is no exception, although its record has no floor yet
+		// (review of rc5, N1). next is at or below the record's mark, so the store
+		// holds what is missing, and the OPEN after it has to name that SEAL.
+		a.mark = rec.NextFloor
+	case floor == 0:
+		// Read from genesis, where the missing first frame refuses the start.
 	default:
-		return a, fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, storage.MarkSequence(floor), storage.MarkSequence(next))
+		return a, fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, floor, next)
 	}
 	return a, nil
 }
