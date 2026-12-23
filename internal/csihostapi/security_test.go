@@ -18,6 +18,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/secevent"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // TestSECHostAPICertificates is SEC06: only the colocated worker's node service
@@ -423,15 +424,15 @@ func TestStopWaitsForTheRunningCall(t *testing.T) {
 
 func TestListenAndServe(t *testing.T) {
 	h := start(t, nil)
-	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	h.server.c.Listen = netip.AddrPortFrom(loopback, uint16(testport.Reserve(t)))
+	used, err := net.Listen("tcp4", h.server.c.Listen.String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.server.c.Listen = netip.MustParseAddrPort(free.Addr().String())
 	if err := h.server.ListenAndServe(t.Context()); err == nil {
 		t.Fatal("served on a used port")
 	}
-	_ = free.Close()
+	_ = used.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { h.done <- h.server.ListenAndServe(ctx) }()

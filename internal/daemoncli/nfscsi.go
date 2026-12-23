@@ -101,6 +101,22 @@ var guestVMAllowed = false
 
 var errGuestVM = errors.New("nfs_csi: guest_vm is refused until task cc5 is done: nothing proves yet that the named VM is the NFS client, and the end of another VM would take the stage from a guest that runs; remove the key")
 
+// observer is the observer of the guest's VM process, or nil without guest_vm. It looks
+// at nothing yet. The supervisor asks too, before it stops a daemon for a restart.
+func (f csiFile) observer() (csihost.Launches, error) {
+	if f.GuestVM == "" {
+		return nil, nil
+	}
+	if !guestVMAllowed {
+		return nil, errGuestVM
+	}
+	l, err := openLaunches(f.GuestVM)
+	if err != nil {
+		return nil, fmt.Errorf("nfs_csi: guest_vm: %w", err)
+	}
+	return l, nil
+}
+
 // openLaunches makes the read-only observer of the VM's process. Tests replace it.
 var openLaunches = func(vm string) (csihost.Launches, error) { return vmproc.New(vm) }
 
@@ -256,8 +272,8 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	if h.file, h.cluster, err = loadCSI(c); err != nil {
 		return nil, err
 	}
-	if h.file.GuestVM != "" && !guestVMAllowed {
-		return nil, errGuestVM
+	if h.launches, err = h.file.observer(); err != nil {
+		return nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -279,11 +295,6 @@ func openCSI(ctx context.Context, c Config) (_ *csiHost, err error) {
 	}
 	if err := h.file.checkFiles(); err != nil {
 		return nil, err
-	}
-	if h.file.GuestVM != "" {
-		if h.launches, err = openLaunches(h.file.GuestVM); err != nil {
-			return nil, fmt.Errorf("nfs_csi: guest_vm: %w", err)
-		}
 	}
 	h.stop = readStop(h.file.Dir)
 	if h.fs, err = vfs.NewOS(ctx, records); err != nil {
@@ -376,10 +387,24 @@ func serviceHealth(s *fsservice.Service) func() csihost.Health {
 	}
 }
 
-// csiReady is nfs-serve's ready line with the host API's address.
+// csiReady is nfs-serve's ready line with the host API's address and the directory
+// whose lock this daemon holds.
 type csiReady struct {
 	nfsReady
-	CSIListen string `json:"csi_listen"`
+	CSIListen string   `json:"csi_listen"`
+	CSIDir    csiDirID `json:"csi_dir"`
+}
+
+// csiDirID tells one directory from another behind the same name.
+type csiDirID struct {
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+}
+
+func dirID(dir *os.File) (csiDirID, error) {
+	var st unix.Stat_t
+	err := unix.Fstat(int(dir.Fd()), &st)
+	return csiDirID{st.Dev, st.Ino}, err
 }
 
 // runNFSCSIServe is runNFSServe for a volume under CSI publication. The order at
@@ -420,6 +445,10 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	gate := &csihost.Gate{}
 	front := nfsFrontConfig(local, n, auth)
 	front.Claim = gate
+	records, err := dirID(h.dir)
+	if err != nil {
+		return err
+	}
 	views, err := nfsfront.NewViewSet(front)
 	if err != nil {
 		return err
@@ -477,7 +506,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	running.Go(func() { reportEvents(work, sink, 10*time.Second, logger) })
 	logger.Info("disposable NFS front end ready under CSI publication", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "view", h.file.View, "csi_listen", api.Listen.String(), "last_stop", string(h.stop), "guest_vm", h.file.GuestVM)
 	if err := json.NewEncoder(output).Encode(csiReady{nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true}, api.Listen.String()}); err != nil {
+		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true}, api.Listen.String(), records}); err != nil {
 		return err
 	}
 	for {

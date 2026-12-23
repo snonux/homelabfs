@@ -5,13 +5,13 @@ package daemoncli
 import (
 	"crypto/tls"
 	"errors"
-	"net"
 	"net/url"
 	"sync"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/testport"
 	"go.etcd.io/etcd/client/pkg/v3/transport"
 	"go.etcd.io/etcd/server/v3/embed"
 )
@@ -23,15 +23,7 @@ func startEmbeddedEtcd(t *testing.T, p *etcdPKI) string {
 	t.Helper()
 	cert, key := p.identity(t, "server", true)
 	free := func(scheme string) url.URL {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		u := url.URL{Scheme: scheme, Host: l.Addr().String()}
-		if err := l.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return u
+		return url.URL{Scheme: scheme, Host: "127.0.0.1:" + itoa(testport.Reserve(t))}
 	}
 	cfg := embed.NewConfig()
 	cfg.Dir = t.TempDir()
