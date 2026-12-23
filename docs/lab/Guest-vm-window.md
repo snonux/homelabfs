@@ -196,7 +196,7 @@ nothing is lost.
    `bhyve: rocky (bhyve)` and vm-bhyve's `_run rocky`; nothing with `hfs-test0` to
    `hfs-test2`. Open no session that names a VM until `RESULT`: it would keep Rocky down.
 3. **Memory:** `AFTER-STOP` in `facts/f3-facts.txt` is clearly above 13 GiB (13958643712),
-   not just above.
+   not just above. On 2026-12-23 it was 14.99e9 ([fence r2](results/20261223-fence-r2/README.md)).
 4. **`facts/f3-facts.txt`:** read each `NOTE`, the date and the five `vm list` times; they
    lie well below 1.5 s. `NOTE no earlier guest stop` is allowed.
 5. **`facts/rocky.txt`:** Rocky is compared with this later. The kernel is the expected

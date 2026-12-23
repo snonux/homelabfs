@@ -75,6 +75,13 @@ Migration is an explicit whole-recovery-unit operation behind closed gates:
    deterministic ordering are unchanged from Storage-implementation except
    major=2/minor=0; semantic state is the typed kind10/18 graph, never opaque
    dependencies. A v1 store reader rejects major 2 before interpreting payloads.
+   Store layout (task p55): 1.0 stores are refused and the v1 checkpoint code is
+   removed, so "v1" above names only the field schema, which store 3.0 kept.
+   The private tree of an E2 unit is that of store 3.0 in
+   [Backing-store](../Backing-store.md) (identity files, payloads, block-tree
+   payload digests); `data/index.db` is a derived cache there and no part of the
+   unit. Its checkpoint files are those of item 5. The store reader of today
+   takes exactly major 3 and refuses major 2 as well.
 5. New checkpoint `manifest.hfs` is the exact kind10 Object; old manifest.json
    is absent. New CURRENT is `ASCII HFS2PTR then NUL || target:ObjectRef(19) ||
    crc32c:u32`, CRC over the prefix and ref (50 bytes total). The target is the

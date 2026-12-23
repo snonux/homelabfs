@@ -1,0 +1,271 @@
+package normalnode
+
+// The client path of a node (task 9d5, slice 1; docs/design/Core-client-io.md):
+// an fsapi.Filesystem over the distributed core, on a node that is not A.
+//
+// A mutation becomes a REQUEST to A, runs through this node's origin and is
+// answered only once the origin says Replied: O's COMMIT and result are
+// durable, A retained both and A's view shows the write. No timer ends that
+// wait. A read goes to A's committed view.
+//
+// A caller must be able to tell three failures apart:
+//
+//   - Unavailable: nothing was sent, or A never granted it, or it was a read.
+//     It had no effect;
+//   - an errno that A's planner gave: never granted, no effect;
+//   - IO for a mutation: in doubt. It was sent and may still take effect.
+//
+// Nothing is sent a second time: a second CREATE would be another operation.
+//
+// This file admits calls and owns their lifetime; client_calls.go runs them.
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// ClientOptions configures the client path. ReadTimeout bounds a read's wait
+// for A (zero: 5 s). Every node of a cluster has the client path, or none.
+type ClientOptions struct{ ReadTimeout time.Duration }
+
+// Bounds of one node's client path. Mutations run one at a time; the rest
+// waits. Beyond a bound a call is refused with Busy.
+const (
+	clientQueue        = 64
+	clientReads        = 64
+	defaultReadTimeout = 5 * time.Second
+)
+
+// Client is the client path of one lifetime. The node closes it.
+type Client struct {
+	repl    *Replication
+	carrier *SessionCarrier // set before the first call
+	view    fsapi.UUID      // the namespace view that every request names
+	limit   int             // the bytes of one WRITE that A's planner takes
+	timeout time.Duration
+	replies clientReplies
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	queue  chan clientCall
+	reads  chan struct{} // one entry per running read
+	done   sync.WaitGroup
+
+	mu     sync.Mutex // guards the two below
+	closed bool
+	seen   *record.SelectedRef // the newest cut that A named
+}
+
+var _ fsapi.Filesystem = (*Client)(nil)
+
+type clientCall struct {
+	request *fsapi.Request
+	command fsapi.Command
+}
+
+// Client returns the client path, or nil when ReplicationConfig has none.
+func (n *Node) Client() *Client { return n.client }
+
+// prepareClient supplies what the client path adds to the carrier and to A's
+// closure: the REQUEST planner, the replies, and the planner of a WRITE without
+// a handle. Without the option c is returned as it is.
+func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
+	if c.Client == nil {
+		return c, nil
+	}
+	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 {
+		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
+	}
+	l := c.Roles.Limits
+	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: c.Client.ReadTimeout,
+		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads)}
+	if k.timeout == 0 {
+		k.timeout = defaultReadTimeout
+	}
+	k.ctx, k.cancel = context.WithCancel(context.Background())
+	roles := *c.Roles
+	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p} }
+	c.Roles, c.Carrier = &roles, &CarrierOptions{Planner: k.plan, Observe: k.replies.observe}
+	n.client = k
+	return c, nil
+}
+
+// startClient starts the prepared client path. It closes before the carrier.
+func (n *Node) startClient() {
+	k := n.client
+	if k == nil {
+		return
+	}
+	k.carrier = n.carrier
+	n.repl.mu.Lock()
+	n.repl.clients = true // A serves the other origins without B
+	n.repl.mu.Unlock()
+	n.repl.OnSessionClose(k.replies.ended)
+	n.services = append(n.services, k)
+	k.done.Go(k.run)
+}
+
+// Close completes every call: a mutation that was sent and has no outcome with
+// IO, everything else with Unavailable.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.cancel()
+	c.done.Wait()
+	return nil
+}
+
+// Root returns the root directory of the volume under the installed authority.
+func (c *Client) Root() (fsapi.ObjectID, error) {
+	a, hash, err := c.repl.clientAuthority()
+	if err != nil {
+		return fsapi.ObjectID{}, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
+	}
+	return fsapi.ObjectID{Home: a.Volumes[0].Volume, Allocation: authorityID(hash, "ROOT")}, nil
+}
+
+// authorityID is an ID that every node derives from the installed authority.
+func authorityID(hash record.Hash, purpose string) (id fsapi.UUID) {
+	h := sha256.New()
+	_, _ = h.Write([]byte("HOMELABFS-CLIENT-" + purpose + "\x00"))
+	_, _ = h.Write(hash[:])
+	copy(id[:], h.Sum(nil))
+	return id
+}
+
+// clientAuthority returns the installed authority and its hash. The client
+// path serves exactly one volume. Nobody changes an authority's sets.
+func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil || len(r.authority.Volumes) != 1 {
+		return record.NormalAuthority{}, record.Hash{}, fmt.Errorf("%w: no installed authority over one volume", ErrNotReady)
+	}
+	return *r.authority, r.hash, nil
+}
+
+// Dispatch admits CREATE (exclusive, without a handle), WRITE, LOOKUP (without
+// a reference), GETATTR, READ and READLINK by object ID. Everything else is
+// Unsupported, and so is every call on A. Cancelling ctx later changes nothing.
+func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
+	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
+		return err
+	}
+	read, err := c.admits(command)
+	if err != nil {
+		return err
+	}
+	call := clientCall{r, command.Clone()}
+	c.mu.Lock() // orders the call before Close
+	defer c.mu.Unlock()
+	if c.closed {
+		return fsapi.Unavailable
+	}
+	if !read {
+		select {
+		case c.queue <- call:
+			return nil
+		default:
+			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, fsapi.Busy)
+		}
+	}
+	select {
+	case c.reads <- struct{}{}:
+	default:
+		return fmt.Errorf("normalnode: %d reads wait: %w", clientReads, fsapi.Busy)
+	}
+	c.done.Go(func() {
+		defer func() { <-c.reads }()
+		finish(call.request, c.read(call))
+	})
+	return nil
+}
+
+// admits checks what can be known before anything is sent, and reports whether
+// command is a read.
+func (c *Client) admits(command fsapi.Command) (read bool, err error) {
+	switch command.Operation {
+	case fsapi.Lookup:
+		if !command.Unreferenced {
+			return false, fmt.Errorf("normalnode: LOOKUP gives no reference here: %w", fsapi.Unsupported)
+		}
+		read = true
+	case fsapi.Getattr, fsapi.Read, fsapi.Readlink:
+		read = true
+	case fsapi.Create, fsapi.Write:
+		if _, err := intentOf(command, fsapi.ObjectID{}); err != nil {
+			return false, err
+		}
+		if len(command.Data) > c.limit {
+			return false, fmt.Errorf("normalnode: at most %d bytes per WRITE: %w", c.limit, fsapi.Invalid)
+		}
+	default:
+		return false, fmt.Errorf("normalnode: operation %d is not served by the client path: %w", command.Operation, fsapi.Unsupported)
+	}
+	a, _, err := c.repl.clientAuthority()
+	switch {
+	case err != nil:
+		return read, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
+	case a.Sequencer.Node == c.repl.local.Node:
+		return read, fmt.Errorf("normalnode: A takes no client calls yet (O = A): %w", fsapi.Unsupported)
+	case command.Mount != a.Volumes[0].Volume:
+		return read, fmt.Errorf("normalnode: another volume: %w", fsapi.Invalid)
+	}
+	if err := c.repl.Ready(); err != nil {
+		return read, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
+	}
+	return read, nil
+}
+
+// run executes the mutations one by one. After Close it sends no more and
+// refuses those that still wait.
+func (c *Client) run() {
+	for c.ctx.Err() == nil {
+		select {
+		case call := <-c.queue:
+			finish(call.request, c.mutate(call))
+		case <-c.ctx.Done():
+		}
+	}
+	for len(c.queue) > 0 { // closed, so nothing is added any more
+		finish((<-c.queue).request, fsapi.Result{Code: fsapi.Unavailable})
+	}
+}
+
+// finish completes a request. A result that fsapi refuses is reported as IO:
+// the request must complete, and never with a success that was not checked.
+func finish(r *fsapi.Request, result fsapi.Result) {
+	if r.Completion().Complete(result) != nil {
+		_ = r.Completion().Complete(fsapi.Result{Code: fsapi.IO})
+	}
+}
+
+// saw notes a cut that A named. A's later answers may not be older (newest).
+func (c *Client) saw(cut record.SelectedRef) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil || c.seen.Slot.Authority != cut.Slot.Authority || c.seen.Slot.Serial < cut.Slot.Serial {
+		c.seen = &cut
+	}
+}
+
+// newest returns the newest cut seen under authority, or nil.
+func (c *Client) newest(authority record.Hash) *record.SelectedRef {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil || c.seen.Slot.Authority != authority {
+		return nil
+	}
+	cut := *c.seen
+	return &cut
+}

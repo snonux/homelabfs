@@ -10,8 +10,10 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
-// maxProgressStreams bounds the streams one replica lifetime may report.
-const maxProgressStreams = 1024
+// maxStreams is how many streams, of all nodes together, a closure checkpoint
+// lists (record.ClosureCheckpoint.Sources). With more there is none, and nothing
+// is trimmed any more. One replica lifetime may report as many.
+const maxStreams = 4096
 
 // progressTable holds the PROGRESS of other nodes (task gb5): for each replica
 // lifetime and foreign stream the latest checkpoint frame it reported, as the
@@ -62,8 +64,8 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 	}
 	old, known := streams[f.Stream]
 	switch {
-	case !known && len(streams) >= maxProgressStreams:
-		return fmt.Errorf("normalnode: PROGRESS for more than %d streams", maxProgressStreams)
+	case !known && len(streams) >= maxStreams:
+		return fmt.Errorf("normalnode: PROGRESS for more than %d streams", maxStreams)
 	case known && f.Durable < old.durable:
 		return fmt.Errorf("normalnode: PROGRESS goes back from %d to %d", old.durable, f.Durable)
 	case known && r.Stream == old.own && r.Sequence < old.sequence:

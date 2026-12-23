@@ -16,8 +16,9 @@ import (
 //
 // The streams have no order, so of several checkpoints the highest counts: a
 // copy that never got back what it lost is LOST again after every Open. One of
-// an origin that left S is passed over: its copy is not open, and the earlier
-// stream keeps the checkpoint for the Open after the origin's return.
+// an origin that left S is only noted: its copy is not open. The earlier stream
+// keeps it for the Open after the origin's return, or until Flush has written
+// it to a present stream that is trimmed (keep.go).
 func (r *Receiver) scanEarlier(ctx context.Context) error {
 	found := map[record.OriginStream]*checkpointInfo{}
 	for _, src := range r.cfg.Earlier {
@@ -26,7 +27,11 @@ func (r *Receiver) scanEarlier(ctx context.Context) error {
 		}
 	}
 	for s, info := range found {
-		if c := r.state(s); c.ck == nil {
+		state := r.state
+		if r.hasLeft(s) {
+			state = r.departedState
+		}
+		if c := state(s); c.ck == nil {
 			c.ck = info
 		}
 	}
@@ -50,7 +55,7 @@ func (r *Receiver) scanEarlierStream(ctx context.Context, src *segment.OriginSou
 			continue
 		}
 		s, info := r.checkpointIn(data)
-		if info == nil || r.authorize(r.cfg.Self.Node, s) != nil {
+		if info == nil || r.authorize(r.cfg.Self.Node, s) != nil && !r.hasLeft(s) {
 			continue
 		}
 		if old := found[s]; old == nil || info.through > old.through {

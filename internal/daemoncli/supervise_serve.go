@@ -175,7 +175,7 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 	case !d.ready || d.ending:
 		s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
 	case sig == syscall.SIGHUP:
-		if _, err := within(&s.volume, "the check of the configuration", func() (Config, error) { return s.check(ctx) }, nil); err != nil {
+		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) { return s.check(ctx) }, nil); err != nil {
 			s.logger.Error("not restarted: the daemon goes on serving, but could not be started again", "pid", d.pid, "hung", d.hung, "error", err)
 			return
 		}

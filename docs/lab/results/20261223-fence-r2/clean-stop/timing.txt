@@ -1,0 +1,6 @@
+vm list run 1: 0.15 s
+vm list run 2: 0.14 s
+vm list run 3: 0.13 s
+vm list run 4: 0.13 s
+vm list run 5: 0.13 s
+OK slowest vm list 0.15 s (limit 1.5; arm fails at about 2)

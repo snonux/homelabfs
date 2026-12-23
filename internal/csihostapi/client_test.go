@@ -140,6 +140,22 @@ func TestClientReservedSourcePort(t *testing.T) {
 	}
 }
 
+// 6d5: only a test's switch frees a client from the reserved port, and root's never.
+func TestClientAnyPortIsForTests(t *testing.T) {
+	h := start(t, nil)
+	defer func(old bool) { testAnyPort = old }(testAnyPort)
+	for _, on := range []bool{false, true} {
+		testAnyPort = on
+		c, err := NewClient(h.clientConfig("127.0.0.1:7443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := on && os.Geteuid() != 0; c.anyPort != want {
+			t.Errorf("switch %v, uid %d: any port %v", on, os.Geteuid(), c.anyPort)
+		}
+	}
+}
+
 // The kernel's NFS client uses the ports from 665 on.
 func TestClientSourcePortRange(t *testing.T) {
 	if os.Geteuid() != 0 {

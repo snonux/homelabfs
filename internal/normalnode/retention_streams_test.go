@@ -310,6 +310,11 @@ func (w *trimWorld) finish(s record.OriginStream) {
 // relaunch ends B's service as the end of its process does, with or without a
 // power loss, and starts one that writes a new journal.
 func (w *trimWorld) relaunch(crash bool) {
+	w.w.t.Helper()
+	w.relaunchAs(id(211), crash)
+}
+
+func (w *trimWorld) relaunchAs(journal record.UUID, crash bool) {
 	t := w.w.t
 	t.Helper()
 	if err := w.svc[roleB].Close(); err != nil {
@@ -319,7 +324,7 @@ func (w *trimWorld) relaunch(crash bool) {
 		w.disks[roleB].Crash()
 	}
 	n := w.w.nodes[roleB]
-	n.r.roles.cfg.Journal = id(211)
+	n.r.roles.cfg.Journal = journal
 	n.r.roles.cfg.Journals = NewSharedJournals(w.disks[roleB], trimLimits)
 	w.w.install()
 	w.startService(roleB)
@@ -553,13 +558,13 @@ func TestTrimRefusals(t *testing.T) {
 	w := newTrimWorld(t, 340)
 	svc, ctx := w.svc[roleB], t.Context()
 	round := svc.current()
-	round.unknown = errTooManyJournals
+	round.unknown = errUnknownJournal
 	svc.trimAll(ctx)
-	if got := adminRefusals(t, svc); len(got) != 1 || !strings.Contains(got[0], errTooManyJournals.Error()) {
+	if got := adminRefusals(t, svc); len(got) != 1 || !strings.Contains(got[0], errUnknownJournal.Error()) {
 		t.Fatalf("the admin's refusals: %q", got)
 	}
 	o := svc.RetentionObservation()
-	if len(o) != 1 || !errors.Is(o[0].Err, errTooManyJournals) || w.leases.Load() != 0 {
+	if len(o) != 1 || !errors.Is(o[0].Err, errUnknownJournal) || w.leases.Load() != 0 {
 		t.Fatalf("an unknown earlier journal: %+v, %d leases", o, w.leases.Load())
 	}
 	round.unknown = nil
@@ -586,3 +591,5 @@ func TestTrimRefusals(t *testing.T) {
 		t.Fatalf("retention without a lease holder: %v", n)
 	}
 }
+
+var errUnknownJournal = errors.New("an earlier journal does not open")

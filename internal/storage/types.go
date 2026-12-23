@@ -235,7 +235,6 @@ type Store struct {
 	config        Config
 	position      fsapi.Position
 	ready         bool
-	checkpoint    fsapi.UUID
 	// idx is the HFSIDX 2.0 index: the block checksums (bucket sum, written
 	// by the worker) and the committed catalog (written by the committer);
 	// a derived cache at S4, rebuilt at every start. digests caches one
@@ -262,6 +261,8 @@ type Store struct {
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
+	// cutWanted makes the next applied operation cut (RequestCut, ub5).
+	cutWanted bool
 	// closeEnd is the journal end a clean stop names (CloseClean, S6b):
 	// the final commit deletes the guard when its record names it.
 	closeEnd uint64

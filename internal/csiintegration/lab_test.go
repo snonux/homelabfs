@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"git.buetow.org/homelabfs/internal/csidriver"
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
@@ -66,7 +68,7 @@ func newLab(t *testing.T, workers ...string) *lab {
 	l.boot, err = csidriver.BootID()
 	must(t, err)
 	l.cluster = newID(t)
-	l.pki = newPKI(t, filepath.Join(dir, "pki"))
+	l.makeKeys()
 	l.hosts = newNetns(t)
 	must(t, l.hosts.run("", "ip", "link", "set", "lo", "up"))
 	l.startEtcd()
@@ -75,6 +77,16 @@ func newLab(t *testing.T, workers ...string) *lab {
 	}
 	l.step("etcd and %d workers", len(workers))
 	return l
+}
+
+// makeKeys makes the case's CA in the directory for every key of the case. That is
+// a ramfs in the case's own mount namespace: it is never on a disk, and it ends with
+// the case, however that ends. The run directory that a failed case leaves has no key.
+func (l *lab) makeKeys() {
+	l.t.Helper()
+	must(l.t, os.Mkdir(l.path("keys"), 0o700))
+	must(l.t, unix.Mount("hfs-csi-keys", l.path("keys"), "ramfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=700"))
+	l.pki = newPKI(l.t, l.path("keys", "pki"))
 }
 
 func (l *lab) path(parts ...string) string {
@@ -151,8 +163,13 @@ func (l *lab) cleanup() {
 	for _, p := range procs {
 		p.killAll()
 	}
+	if l.pki != nil {
+		if err := unix.Unmount(l.path("keys"), 0); err != nil {
+			l.t.Logf("the keys end with the mount namespace: umount: %v", err)
+		}
+	}
 	if l.t.Failed() || os.Getenv(envKeep) == "1" {
-		l.t.Logf("the run directory %s is kept", l.dir)
+		l.t.Logf("the run directory %s is kept, without its keys", l.dir)
 		return
 	}
 	for _, m := range mounts(l.t) {
@@ -167,11 +184,11 @@ func (l *lab) cleanup() {
 }
 
 // unmountLeft tries a normal umount of what a failed case left, while its servers
-// still run. What stays ends with the mount namespace.
+// still run and have their keys. What stays ends with the mount namespace.
 func (l *lab) unmountLeft() {
 	left := mounts(l.t)
 	for i := len(left) - 1; i >= 0; i-- {
-		if m := left[i]; strings.HasPrefix(m.target, l.dir) {
+		if m := left[i]; strings.HasPrefix(m.target, l.dir) && m.target != l.path("keys") {
 			if out, err := exec.Command("timeout", "20", "umount", m.target).CombinedOutput(); err != nil {
 				l.t.Logf("umount %s: %v: %s", m.target, err, out)
 			}

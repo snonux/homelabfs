@@ -42,8 +42,8 @@ Nobody else may open one of these streams for writing.
 Each lifetime writes a new journal, so after a restart the last one is an
 earlier stream. They are found by directory and then **opened**: the open syncs
 the stream directory and the spool, and only then may anyone act on what they
-show (review 105-3, P2). A stream that does not open, a foreign name or more
-than 64 nonempty earlier journals is reported. Those that open are delivered;
+show (review 105-3, P2). A stream that does not open or a foreign name is
+reported; their number has no bound (hc5). Those that open are delivered;
 **nothing is trimmed** while one is unknown, since it may hold what forbids it.
 
 ## Transport
@@ -100,7 +100,8 @@ then the current own stream. The rules of the
 release frame always goes into the current own stream.
 
 - **An earlier own stream** is trimmed like the current one, own-stream evidence
-  included.
+  included. A checkpoint there stops counting when the current own stream has one as
+  high ([rule](Checkpoints-W3-cleanup.md#how-many-journals-an-epoch-has-room-for)).
 - **A copy** also keeps the frame that this node's own durable checkpoint of it
   names, and all after it: without that frame the next lifetime reads the copy
   as LOST. It needs a checkpoint of this lifetime, and one from every other
@@ -124,8 +125,8 @@ release frame always goes into the current own stream.
   are unlinked under the own stream's lock, those of a copy also inside the
   receiver.
 - **A stream whose origin left S** has its checkpoint written again near the tail
-  like that of a quiet one, but only from the present own stream. One in an
-  earlier stream stays there and holds that stream.
+  like that of a quiet one. One in an earlier stream is written to the present one
+  first, if the copy holds what it claims (qb5).
 
 ## Observation
 
@@ -171,12 +172,13 @@ Code
    the same limits on every node they fill up together.
 7. F2: done, see "Transport".
 8. Done: the merge of ib5 slice 2, see "Trims".
-9. Denials of A that reach the origin, and room for barrier records (ib5, items 8
-   and 9 of the [cleanup](Checkpoints-W3-cleanup.md)).
-10. **hc5**: many journals, the 65th restart, checkpoints used up at the start.
-    **sc5**: the checkpoint budget (limit 1).
-11. **qb5**: [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
-    that never moves.
+9. Denials of A that reach the origin (ib5, item 8 of the
+   [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
+10. **hc5**: done, many journals and the 65th restart. **sc5**: the checkpoint
+    budget (limit 1).
+11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
+    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`;
+    without it limit 4 stays.
 12. A way out for a torn earlier journal, which stops every trim for good.
 
 Proof
@@ -197,16 +199,14 @@ Proof
    until the next lifetime, so the creators never converge and could trim
    nothing. No data is lost; the reply shows `checkpoints_blocked`. With trims a
    checkpoint that a trim waits for is not held to this budget (ib5).
-2. **64 earlier journals.** An earlier journal goes only when it is trimmed, so
-   without a lease holder the 65th restart leaves one unknown. The order is by
-   UUID, not by age. That journal is then not delivered, and trims are refused
-   (hc5).
-3. An earlier stream keeps its own-stream evidence for good, since nothing
-   appends to it any more (qb5). The next lifetime reads this node's checkpoints
-   there.
-4. **Snapshot records stay.** From the first record of kind 24 to 26 on, the own
-   stream keeps everything: the record book may have failed to save what only
-   the stream holds.
+2. **4096 streams of an epoch**, those of all nodes together: with more there is no
+   closure checkpoint and no trim. The directory of an earlier journal never goes.
+   `homelabfs_journals_left` counts down to it
+   ([rule](Checkpoints-W3-cleanup.md#how-many-journals-an-epoch-has-room-for)).
+3. An own stream keeps policy frames for good, and the checkpoint of a stream whose
+   origin left S while the copy does not hold what it claims.
+4. **Snapshot records stay** without `CatchUpRetention.Records`, or from the first
+   one on that the record book could not save.
 5. A trim holds the own stream, and for a copy the receiver, until the reopen
    has read every retained byte. Writes wait meanwhile.
 6. A peer that takes nothing can hold up a delivery pass or a PROGRESS for 10 s.
@@ -216,7 +216,7 @@ Proof
 9. LOST is in the log only, not in `replication-lag`.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
     install, and with the install all session handling of that node (F5).
-11. More than 1024 streams in PROGRESS end the session. One checkpoint can still
+11. More than 4096 streams in PROGRESS end the session. One checkpoint can still
     be written just after a promise, which is asked before the write.
 
 ## Operation

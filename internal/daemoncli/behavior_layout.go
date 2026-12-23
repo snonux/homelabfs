@@ -86,7 +86,7 @@ func prepareBehavior(ctx context.Context, l behaviorLayout, mountpoint string, i
 		// Mark every root before any source bytes are created. Interrupted setup
 		// remains preserved and cannot be silently initialized over on a retry.
 		for _, root := range l.roots() {
-			if err := writeNewJSON(filepath.Join(root, "fixture.json"), l); err != nil {
+			if err := writeNewJSON(ctx, filepath.Join(root, "fixture.json"), l); err != nil {
 				return Config{}, err
 			}
 		}

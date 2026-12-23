@@ -82,6 +82,7 @@ LIVE = [
         ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices."),
+        ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
         ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
@@ -132,6 +133,7 @@ LIVE = [
         ("docs/spec/Observability.md", "Metrics, readiness and alerts."),
         ("docs/spec/Observability-daemon-wiring.md", "W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices."),
         ("docs/spec/CSI.md", "CSI publication for canary volumes (draft)."),
+        ("docs/spec/CSI-views.md", "CSI read-only and subtree views: what the front end enforces, what the daemon serves, the subtree design."),
         ("docs/spec/CSI-records.md", "CSI stage records on the host and the RWO claim: bytes and order of steps."),
         ("docs/spec/CSI-supervisor.md", "CSI export supervisor (off by default): refuse-all when the daemon is gone, locks, stale socket, signals."),
         ("docs/spec/CSI-host-api.md", "CSI host publication API: certificates, authorization, bounds, events and node client rules."),
@@ -159,9 +161,8 @@ LIVE = [
         ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
-        ("docs/lab/results/20261219-nfs7-r6-undo/README.md", "NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1."),
-        ("docs/lab/results/20261222-nfs7-r7/README.md", "NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply."),
         ("docs/lab/results/20261223-nfs7-r8/README.md", "NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state."),
+        ("docs/lab/results/20261223-fence-r2/README.md", "Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof."),
         ("docs/lab/NFS7-window-plan.md", "NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run)."),
         ("docs/lab/Emergency-E01-E04-runbook.md", "EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run)."),
         ("docs/lab/Fence-store.md", "Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run)."),
@@ -246,15 +247,15 @@ FROZEN_DESIGNS = [
 HISTORY = [
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
-    # NFS7 r1 to r5 ended before or early in their window; r8 (live) passed.
-    ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
-     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r5; later runs are live."),
+    # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
+    # r5's network; r8 (live) passed.
+    ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links both fix notes.
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md"],
      "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3."),
-    ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],
-     "Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4)."),
-    ("docs/spec/", ["docs/spec/Retained-9p-*.md"], "Frozen retained-9p bridge specs (`Retained-9p-*.md`)."),
+    ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
+     "Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
     ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
     ("tools/integration/", ["tools/integration/"], "Frozen 9p guest kernel series, lib9p backend and artifact tooling."),
     ("tools/lab/retained9p/", ["tools/lab/retained9p/", "tools/lab/directlaunch/"],

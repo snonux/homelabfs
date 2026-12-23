@@ -1,0 +1,28 @@
+{
+  "schema": "homelabfs.fence-enrolment/1",
+  "host_key_sha256": "5592c5152259f4aee238143f7057a101217309f20e9f44ca143d4bf3dce22f98",
+  "helper_sha256": "1c70a222e55c94b43eecc94c82bdbd9afa6b7778591b1ead6a5b278b83c01d78",
+  "guests": [
+    {
+      "name": "hfs-test0",
+      "vm": "628a8dcd-d054-11f1-95ce-e8ff1ed7f3d7",
+      "node": "3de060b2-b180-4a4c-b6a4-a4f842cf6e22",
+      "cluster": "0d158544-07e2-46a2-9341-c9db2e91d160",
+      "config_path": "/zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf",
+      "config_sha256": "b0c5df58a6912f4ae357e3317c57d692e846d8559ca9190ff7b333648b66343a",
+      "datasets": [
+        16918118123285142280
+      ],
+      "disks": [
+        "0a4d48ec362976c4b4831fdb23a5100d671fc1fd1031c4b3c597e286102443f8",
+        "28e8dd6bcf5256a4c31c6202260b1cc36ee683aae4f48fa216a917e189d9c32f"
+      ],
+      "boot": "21aa0d7f636ffad9c598eb36d9a9b902",
+      "pid": "5288",
+      "start": "Wed_Dec_23_10:14:03_2026",
+      "incarnation": "7fee26f7-b845-4214-94f3-bf89431dff4a",
+      "launch": "a50ac347-ba76-4b14-9e9e-b9753c341c2f",
+      "launch_guard": "none"
+    }
+  ]
+}

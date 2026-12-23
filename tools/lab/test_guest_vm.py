@@ -234,7 +234,9 @@ class Host(Lab):
         self.vm('stop', 'rocky')
         self.assertIn('hfs-test0 does not run', self.ok(self.host('start-lab', 'apply'), 2))
         self.vm('start', 'hfs-test0')
-        write(self.t / 'mem-down', '1000000 0')
+        # Free pages alone count: whose the inactive ones are is not known, and an RSS says
+        # too little (f3, 2026-12-23).
+        write(self.t / 'mem-down', '1000000 3000000')
         self.assertIn('want 6 GiB', self.ok(self.host('start-lab', 'apply'), 2))
         (self.t / 'mem-down').unlink()
         for name, text, why in (('swap', '8', 'swap is in use'), ('other-iom1', '1', 'another VM runs'),
@@ -355,6 +357,19 @@ class Window(Lab):
         for action in ('install', 'window', 'finish', 'uninstall'):
             self.assertIn('RESULT DRY RUN', self.ok(self.drive(action), 3))
         self.assertEqual((self.calls(), self.pid('rocky'), self.canary(), os.listdir(self.t / 'root/var/tmp')), ([], rocky, [], []))
+
+    def test_facts_with_what_f3_answered(self):
+        """2026-12-23 (20261223-fence-r1, -r2): the filter's own grep in ps, the keys of another
+        user, and an RSS that leaves out half of Rocky's memory. All three are read by
+        fence-host.sh, which this driver uses for its facts."""
+        for name, text in (('ps-late', '1'), ('mem-up', '2827258 475922'), ('rss', '1193092'), ('guest-pages', '619854'),
+                           ('root/etc/ssh/sshd_config', 'Match User f3sctl\n    AuthorizedKeysFile /etc/ssh/authorized_keys.d/f3sctl\n')):
+            write(self.t / name, text)
+        self.ok(self.plan())
+        self.ok(self.drive('facts'))
+        facts = (self.t / 'e/facts/f3-facts.txt').read_text()
+        for text in ('OK only bhyve and vm-bhyve name rocky', 'OK other AuthorizedKeysFile', "RSS of Rocky's bhyve 1193092 KiB, its largest object 619854 pages"):
+            self.assertIn(text, facts)
 
     def test_window_needs_the_canary(self):
         self.ok(self.plan())
@@ -499,6 +514,14 @@ class Sources(unittest.TestCase):
             found = re.search(r'poweroff|vm destroy|bhyvectl|pfctl -[efFdD]|--force|umount|(?m:^\s*mount\b)|reboot -r', code)
             self.assertIsNone(found, script.name)
             self.assertEqual(len(re.findall(r'(?:kill -|signal )(?:9|KILL)', code)), 1 if script == HOST else 0)
+
+    def test_three_wrong_facts_of_f3_have_no_second_place(self):
+        """ps filtered in its own pipe, sshd_config and an RSS: fence-host.sh read all three wrongly
+        in its first run on f3. These scripts read none; one that starts to needs its corrections."""
+        for script in (WINDOW, HOST, ROCKY):
+            code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
+            self.assertNotRegex(code, r'ps -ax[^|)]*args=[^|)]*\|', script.name)
+            self.assertNotRegex(code, r'(?i)sshd_config|authorizedkeysfile|rss=|procstat', script.name)
 
     def test_no_vm_name_is_a_remote_word(self):
         for call in re.findall(r'\bgv(?:_do)? ([a-z].*)$', WINDOW.read_text(), re.M):

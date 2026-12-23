@@ -688,6 +688,30 @@ class Rocky(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stdout)
         self.assertIn('cannot read the mount table of 92/93: not a regular file (state R)', p.stdout)
 
+    # Batch review 8, N6: two guards of pc5 without a test.
+    def test_pin_check_a_zombie_whose_threads_cannot_be_read(self):
+        self.zombie(98)
+        shutil.rmtree(self.r.root / 'proc/98/task')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 98: its main thread ended', p.stdout)
+
+    def test_pin_check_a_process_that_hangs_on_the_mount_has_not_ended(self):
+        """State D: it waits for the server, so its mount counts most."""
+        for kind in ('process', 'thread'):
+            with self.subTest(kind):
+                if kind == 'process':
+                    self.task(99, 99, 'D (disk sleep)', MOUNTINFO_ROOT + MOUNTINFO_PIN)
+                    d = self.r.root / 'proc/99'
+                    (d / 'status').write_text('State:\tD (disk sleep)\n')
+                    (d / 'mountinfo').write_text(MOUNTINFO_ROOT + MOUNTINFO_PIN)
+                else:
+                    shutil.rmtree(self.r.root / 'proc/99')
+                    self.zombie(99, (100, 'D (disk sleep)', MOUNTINFO_ROOT + MOUNTINFO_PIN))
+                p = self.rk('pin-check')
+                self.assertEqual(p.returncode, 3, p.stdout)
+                self.assertIn('RESULT PINNED', p.stdout)
+
     def test_pin_check_names_every_process_it_cannot_read(self):
         for pid in (77, 78):
             (self.r.root / ('proc/%d/mountinfo' % pid)).mkdir(parents=True)

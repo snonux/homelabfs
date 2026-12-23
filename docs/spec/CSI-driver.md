@@ -47,6 +47,8 @@ weaker than it says. With it, RWOP is refused.
   (`pod-info-missing`).
 - A read-only pod mount of a staged RW view is a read-only bind. It is no RO
   view and gives no protection beyond that pod.
+- A [read-only view](CSI-views.md#read-only-views) needs `ReadOnlyMany`, and no other view
+  takes it. The driver learns the kind from `Status` and mounts such a view `ro` for every pod.
 
 ## Paths
 
@@ -81,7 +83,7 @@ before an unknown volume.
 
 | Case | gRPC code |
 |---|---|
-| RWX; ROX and any RO or subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
+| RWX; ROX for a view that can write, RWO for a read-only one, any subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
 | RWOP and any other mode; a refused PV field; a missing field; a path that is [not kubelet's](#paths) | `INVALID_ARGUMENT` |
 | Not ready, claim held elsewhere, an older mount or live superblock, host unreachable | `UNAVAILABLE` |
 | Another call works on the same volume | `ABORTED` |

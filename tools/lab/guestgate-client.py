@@ -429,15 +429,21 @@ def w_sqlite_check(run, a):
             return str(e), -1
         finally:
             db.close()
-    with tempfile.TemporaryDirectory(prefix='hfs-gate-', dir='/var/tmp') as local:
-        for name in ('wal.db', 'wal.db-wal'):
-            path = os.path.join(a.dir, name)
-            if name == 'wal.db' or os.path.exists(path):
-                data, _ = run.op('read-direct', base.read_direct, path)
+    copies = {}
+    for name in ('wal.db', 'wal.db-wal'):
+        path = os.path.join(a.dir, name)
+        if name == 'wal.db' or os.path.exists(path):
+            copies[name] = run.op('read-direct', base.read_direct, path)[0]
+    direct, more = (None, None), {}
+    try:
+        with tempfile.TemporaryDirectory(prefix='hfs-gate-', dir='/var/tmp') as local:
+            for name, data in copies.items():
                 Path(local, name).write_bytes(data)
-        direct, _ = run.op('direct-check', look, os.path.join(local, 'wal.db'))
+            direct, _ = run.op('direct-check', look, os.path.join(local, 'wal.db'))
+    except OSError as e:  # the guest's own disk, not the server
+        more = {'local': errname(e)}
     place, _ = run.op('check', look, os.path.join(a.dir, 'wal.db'))
-    return run.finish(direct == place == ('ok', 500), integrity=place[0], rows=place[1], direct_integrity=direct[0], direct_rows=direct[1])
+    return run.finish(direct == place == ('ok', 500), integrity=place[0], rows=place[1], direct_integrity=direct[0], direct_rows=direct[1], **more)
 
 
 def w_root_id(run, a):

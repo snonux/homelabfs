@@ -99,14 +99,18 @@ func (c *Controller) ValidateVolumeCapabilities(_ context.Context, q *csi.Valida
 }
 
 func (c *Controller) refusal(x csihostapi.View, q *csi.ValidateVolumeCapabilitiesRequest) error {
-	if x.ReadOnly || x.Subtree {
-		return fail(codes.FailedPrecondition, string(csihostapi.ReasonEnforcement), "RO and subtree views are not served yet (D8)")
+	if x.Subtree {
+		return fail(codes.FailedPrecondition, string(csihostapi.ReasonEnforcement), "subtree views are not served yet (D8)")
 	}
 	if len(q.GetParameters())+len(q.GetMutableParameters()) != 0 {
 		return fail(codes.InvalidArgument, "parameters-refused", "there is no provisioning")
 	}
 	for _, capability := range q.GetVolumeCapabilities() {
-		if _, err := checkCapability(capability); err != nil {
+		mode, err := checkCapability(capability)
+		if err == nil {
+			err = checkKind(x.ReadOnly, mode)
+		}
+		if err != nil {
 			return err
 		}
 	}

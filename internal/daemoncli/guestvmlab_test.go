@@ -201,11 +201,11 @@ func labPrepare(t *testing.T, dir string) {
 	_, err = initVolume(t.Context(), c)
 	labNoError(t, err)
 	api := netip.MustParseAddrPort(net.JoinHostPort(listen.String(), labPort(t, "HOMELABFS_LAB_API_PORT")))
-	labNoError(t, writeNewJSON(dir+"/config.json", c))
-	labNoError(t, writeNewJSON(c.NFSCSI, csiFile{FormatVersion: 1, ClusterID: cluster.String(), Worker: labWorker, View: labView, Dir: dir + "/csi", APIPort: int(api.Port()),
+	labNoError(t, writeNewJSON(t.Context(), dir+"/config.json", c))
+	labNoError(t, writeNewJSON(t.Context(), c.NFSCSI, csiFile{FormatVersion: 1, ClusterID: cluster.String(), Worker: labWorker, View: labView, Dir: dir + "/csi", APIPort: int(api.Port()),
 		APICert: pki + "api.crt", APIKey: pki + "api.key", APIClientCA: pki + "ca.crt", EtcdEndpoints: []string{"https://127.0.0.1:" + labPort(t, "HOMELABFS_LAB_ETCD_PORT")},
 		EtcdCA: pki + "ca.crt", EtcdCert: pki + "etcd-client.crt", EtcdKey: pki + "etcd-client.key", GuestVM: vm}))
-	labNoError(t, writeNewJSON(dir+"/guest/guest.json", labGuest{csirecord.ID(cluster), csirecord.ID(volume), api, export, labFake() != ""}))
+	labNoError(t, writeNewJSON(t.Context(), dir+"/guest/guest.json", labGuest{csirecord.ID(cluster), csirecord.ID(volume), api, export, labFake() != ""}))
 	labNoError(t, Run(t.Context(), []string{"nfs-csi-init", "--config", dir + "/config.json", "--disposable-validation"}, os.Stdout, os.Stderr))
 	labSaid{Role: "prepare", UID: os.Geteuid()}.say()
 }

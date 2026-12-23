@@ -131,18 +131,19 @@ func FirstRetained(ctx context.Context, backend Backend, stream Stream, limits L
 // journal (Trimmed): closed segments ending at or below the anchor, which
 // an interrupted trim did not unlink yet. They still count against the
 // discovery limits. A segment that straddles the anchor is corrupt.
-func retained(names []segmentName, options RecoveryOptions) ([]segmentName, error) {
+func retained(names []segmentName, options RecoveryOptions) (kept, leftovers []segmentName, err error) {
 	if !options.Trimmed || options.PreviousSeal == nil {
-		return names, nil
+		return names, nil, nil
 	}
 	at := options.PreviousSeal.Position.Sequence
 	for len(names) > 0 && names[0].first <= at {
 		if names[0].open || names[0].last > at {
-			return nil, corrupt("segment %s straddles the journal anchor %d", names[0].base, at)
+			return nil, nil, corrupt("segment %s straddles the journal anchor %d", names[0].base, at)
 		}
+		leftovers = append(leftovers, names[0])
 		names = names[1:]
 	}
-	return names, nil
+	return names, leftovers, nil
 }
 
 // discoverRetained is discover followed by retained.
@@ -151,7 +152,8 @@ func discoverRetained(ctx context.Context, backend Backend, dir string, options 
 	if err != nil {
 		return nil, err
 	}
-	return retained(names, options)
+	names, _, err = retained(names, options)
+	return names, err
 }
 
 // SyncAfter is J0 of storage step S6b (task m65,

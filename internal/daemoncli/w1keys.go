@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -82,6 +82,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_snapshot_signer requires all_origin_snapshot_holder and an Ed25519 public key in 64 lowercase hex digits")
 	case c.AllOriginRetention && (!c.AllOriginPromises || !c.AllOriginAdmin):
 		return fmt.Errorf("all_origin_retention requires all_origin_promises and all_origin_admin")
+	case c.AllOriginClientIO && (!c.AllOriginRetention || c.AllOriginSnapshotHolder != ""):
+		return fmt.Errorf("all_origin_client_io requires all_origin_retention and excludes all_origin_snapshot_holder")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -153,6 +155,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
+	}
+	if c.AllOriginClientIO {
+		r.Client = &normalnode.ClientOptions{} // 9d5
 	}
 	return r
 }

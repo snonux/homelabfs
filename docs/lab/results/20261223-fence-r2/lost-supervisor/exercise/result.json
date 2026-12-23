@@ -1,0 +1,10 @@
+{
+  "run": "fence-20261223-r2-lost-supervisor",
+  "target": "hfs-test0",
+  "launch": "31976d82-aa41-4035-a829-11b2e2502832",
+  "outcome": "UNKNOWN",
+  "attempts": 1,
+  "seconds": 119.328310085,
+  "launch_guard": "none",
+  "fence_proof": false
+}

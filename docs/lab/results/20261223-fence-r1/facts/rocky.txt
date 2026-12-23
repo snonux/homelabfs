@@ -1,0 +1,26 @@
+boot 06e77a27-62f7-4d8a-a860-fd30ab4373c7
+kernel 5.14.0-741.35.1.el9_9.x86_64
+default 5.14.0-741.35.1.el9_9.x86_64
+state running
+unit k3s inactive
+unit k3s-agent inactive
+unit sshd active
+unit NetworkManager active
+unit wg-quick@wg0 active
+running auditd.service
+running chronyd.service
+running crond.service
+running dbus-broker.service
+running firewalld.service
+running getty@tty1.service
+running gssproxy.service
+running irqbalance.service
+running NetworkManager.service
+running polkit.service
+running rsyslog.service
+running sshd.service
+running systemd-journald.service
+running systemd-logind.service
+running systemd-udevd.service
+running user@0.service
+end

@@ -49,6 +49,7 @@
   - [docs/design/Storage-core-S6b-plan/](design/Storage-core-S6b-plan/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
+- [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
 - [docs/adr/0001-fuse-library.md](adr/0001-fuse-library.md) (M): ADR: choice of go-fuse v2.9.0 as the FUSE binding.
@@ -63,7 +64,7 @@
   - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
-  - [docs/spec/Durability/](spec/Durability/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Durability/](spec/Durability/) (4 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
@@ -84,7 +85,7 @@
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
   - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (M): W3 bounds and cleanup: room for release frames, retired intents and spool files.
+- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (L): W3 bounds and cleanup: room for release frames, retired intents and spool files.
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
 - [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
@@ -110,8 +111,9 @@
 - [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
-- [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (S): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
+- [docs/spec/Observability-daemon-wiring.md](spec/Observability-daemon-wiring.md) (M): W5 (p15) metrics key, sampler, textfile bridge and health probe; what is emitted, remaining slices.
 - [docs/spec/CSI.md](spec/CSI.md) (M): CSI publication for canary volumes (draft).
+- [docs/spec/CSI-views.md](spec/CSI-views.md) (M): CSI read-only and subtree views: what the front end enforces, what the daemon serves, the subtree design.
 - [docs/spec/CSI-records.md](spec/CSI-records.md) (M): CSI stage records on the host and the RWO claim: bytes and order of steps.
 - [docs/spec/CSI-supervisor.md](spec/CSI-supervisor.md) (M): CSI export supervisor (off by default): refuse-all when the daemon is gone, locks, stale socket, signals.
 - [docs/spec/CSI-host-api.md](spec/CSI-host-api.md) (S): CSI host publication API: certificates, authorization, bounds, events and node client rules.
@@ -138,14 +140,13 @@
 ## Build and test
 
 - [docs/Code-tour.md](Code-tour.md) (S): Package tour, build commands and CI.
-- [docs/Test-automation.md](Test-automation.md) (L): Test stages, approvals, scripted runs and the documentation checks.
+- [docs/Test-automation.md](Test-automation.md) (M): Test stages, approvals, scripted runs and the documentation checks.
 - [docs/Linux-fuse-ci.md](Linux-fuse-ci.md) (S): Linux FUSE behavioral CI on disposable runners.
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
-- [docs/lab/results/20261222-nfs7-r7/README.md](lab/results/20261222-nfs7-r7/README.md) (S): NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
+- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (S): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
@@ -190,10 +191,9 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/lab/results/](lab/results/) (189 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r5; later runs are live.
+- [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (30 files): Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2 and r3.
-- [docs/design/](design/) (6 files): Frozen retained-9p design notes (et4, hh4, s64, vj4, vv4, xf4).
-- [docs/spec/](spec/) (7 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`).
+- [docs/spec/](spec/) (13 files): Frozen retained-9p bridge specs (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
 - [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.
 - [tools/integration/](../tools/integration/) (6 files): Frozen 9p guest kernel series, lib9p backend and artifact tooling.
 - [tools/lab/retained9p/](../tools/lab/retained9p/) (2 files): Frozen zq3 lab tooling (also `tools/lab/directlaunch/`).

@@ -233,8 +233,10 @@ differs (`authority-changed`); when another barrier of the closure is not
 terminal (`barrier-busy`); when a transition, loss, emergency, membership
 change or trim lease holds the closure (`barrier-conflict`); when two
 completed sets are already pinned (`retention-limit`, which names them and
-[what each needs](#pins-block-new-barriers)); or when a deadline is above its
-cap (`deadline-cap`).
+[what each needs](#pins-block-new-barriers)); when a deadline is above its
+cap (`deadline-cap`); or when A's own stream has no room for the
+[records of the whole set](../Checkpoints-W3-cleanup.md#room-for-a-snapshot-set)
+(`no-room`).
 
 **Lost replies.** A repeat with the same `set` and the same request digest
 returns the current state of that barrier and starts nothing. The same `set`

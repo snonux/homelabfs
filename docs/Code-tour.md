@@ -35,8 +35,9 @@ rebuilds an explicitly authorized genesis history into fresh roots.
 [`internal/fsservice`](spec/Filesystem-service.md) implements a bounded local
 filesystem service with journal-first mutations, gated reads, Unix permissions and
 local handles/advisory locks; normal commit authority remains external.
-[`internal/checkpoint`](spec/Checkpoints.md) supplies immutable local checkpoint
-artifacts, and [`internal/fuseadapter`](spec/FUSE-adapter.md) supplies a restricted
+The packages below `internal/checkpoint` supply the
+[closure checkpoint](spec/Checkpoints-W3-producer.md) (verification, artifacts, store),
+and [`internal/fuseadapter`](spec/FUSE-adapter.md) supplies a restricted
 disposable direct-I/O frontend. Their validation profiles supply local evidence only.
 `internal/transport` implements bounded authenticated peer sessions, `internal/coord`
 isolates ownership allocation and admission policy storage with etcd and

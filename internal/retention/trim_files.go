@@ -186,6 +186,7 @@ func (t *trim) readRemnant(ctx context.Context, index uint64) (remnant, error) {
 // releaseFrame is the SourceRelease a trim acts on and the fields it binds.
 type releaseFrame struct {
 	ref, last record.NormalRef
+	through   uint64
 	index     uint64
 	seal      [sha256.Size]byte
 	reused    bool
@@ -195,30 +196,58 @@ type releaseFrame struct {
 // checkpoint) whose instance fields match, or appends a new one to Own. It
 // appends none while the newest release of the stream is undischarged: a
 // replica that misses that frame would miss a later one too, and a stream
-// near its bound has room for few (segment.ReserveRelease).
+// near its bound has room for few (segment.ReserveRelease). Nor does it while
+// that release is discharged and still of use for a shorter prefix, which it
+// then returns: where n moves on in every pass, a new release each time would
+// never free anything, and each costs every replica a checkpoint.
 func (t *trim) release(ctx context.Context, n uint64, sg StreamGrant, res *TrimResult) (releaseFrame, error) {
 	want, haveLast, err := t.expected(ctx, n)
 	if err != nil {
 		return releaseFrame{}, err
 	}
-	found, newest, ok, err := t.findRelease(ctx, n, want)
+	found, newest, ok, err := t.findRelease(ctx, want)
 	if err != nil || ok {
 		return found, err
 	}
 	if !haveLast {
 		return releaseFrame{}, fmt.Errorf("%w: frame %d is gone and no release under this checkpoint names it", ErrGrant, n)
 	}
-	if newest != (record.NormalRef{}) {
-		res.Undischarged, err = t.cfg.Discharge.Undischarged(ctx, newest)
+	if newest.ref != (record.NormalRef{}) {
+		res.Undischarged, err = t.cfg.Discharge.Undischarged(ctx, newest.ref)
 		if err != nil {
 			return releaseFrame{}, err
 		}
 		if len(res.Undischarged) > 0 {
-			res.Release, res.Reused = newest, true
+			res.Release, res.Reused = newest.ref, true
 			return releaseFrame{}, ErrNotDischarged
+		}
+		if ok, err := t.usable(ctx, newest, n); err != nil || ok {
+			return newest.releaseFrame, err
 		}
 	}
 	return t.appendRelease(ctx, n, sg, want, res)
+}
+
+// foundRelease is a release frame in Own and the checkpoint it names.
+type foundRelease struct {
+	releaseFrame
+	checkpoint record.Hash
+}
+
+// matches reports whether r releases exactly want's instance end.
+func (r foundRelease) matches(want releaseFrame) bool {
+	return r.through == want.through && r.index == want.index && r.seal == want.seal && r.last.SHA256 == want.last.SHA256
+}
+
+// usable reports whether r, of this grant's checkpoint, ends at a whole
+// retained instance below n and above every anchor. The grant allows all
+// through n, so it allows that too.
+func (t *trim) usable(ctx context.Context, r foundRelease, n uint64) (bool, error) {
+	if _, whole := t.instanceEnding(r.through); !whole || r.through >= n || r.checkpoint != t.grant.Checkpoint || !t.needsAnchor(r.through) {
+		return false, nil
+	}
+	want, _, err := t.expected(ctx, r.through)
+	return err == nil && r.matches(want), err
 }
 
 // expected derives the instance index, seal hash and ref at n: from a
@@ -238,13 +267,13 @@ func (t *trim) expected(ctx context.Context, n uint64) (releaseFrame, bool, erro
 		if err != nil {
 			return releaseFrame{}, false, err
 		}
-		return releaseFrame{last: last, index: uint64(in.Index), seal: sha256.Sum256(seal)}, true, nil
+		return releaseFrame{last: last, through: n, index: uint64(in.Index), seal: sha256.Sum256(seal)}, true, nil
 	}
 	a := t.authoritative()
 	if a == nil || a.First != n+1 {
 		return releaseFrame{}, false, fmt.Errorf("%w: nothing ends at %d", ErrStale, n)
 	}
-	want := releaseFrame{index: a.Index - 1, seal: a.PreviousSeal}
+	want := releaseFrame{through: n, index: a.Index - 1, seal: a.PreviousSeal}
 	want.last.SHA256 = a.LastHash
 	read := t.cfg.Own.Read
 	if a.Ref.Stream != t.cfg.OwnStream {
@@ -268,7 +297,7 @@ func (t *trim) expected(ctx context.Context, n uint64) (releaseFrame, bool, erro
 
 // findRelease scans Own's retained suffix for the newest matching release and
 // the newest release of the target stream whatever it names.
-func (t *trim) findRelease(ctx context.Context, n uint64, want releaseFrame) (found releaseFrame, newest record.NormalRef, ok bool, err error) {
+func (t *trim) findRelease(ctx context.Context, want releaseFrame) (found releaseFrame, newest foundRelease, ok bool, err error) {
 	cur, err := t.cfg.Own.Cursor(ctx, nil)
 	if err != nil {
 		return releaseFrame{}, newest, false, err
@@ -289,10 +318,9 @@ func (t *trim) findRelease(ctx context.Context, n uint64, want releaseFrame) (fo
 		if !isRel || p.Stream != t.cfg.TargetStream {
 			continue
 		}
-		newest = ref
-		if p.Through == n && p.Checkpoint == t.grant.Checkpoint &&
-			p.Index == want.index && p.Seal == want.seal && p.Last.SHA256 == want.last.SHA256 {
-			found, ok = releaseFrame{ref: ref, last: p.Last, index: p.Index, seal: p.Seal, reused: true}, true
+		newest = foundRelease{releaseFrame{ref: ref, last: p.Last, through: p.Through, index: p.Index, seal: p.Seal, reused: true}, p.Checkpoint}
+		if p.Checkpoint == t.grant.Checkpoint && newest.matches(want) {
+			found, ok = newest.releaseFrame, true
 		}
 	}
 }

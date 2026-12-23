@@ -51,25 +51,30 @@ func TestRefusalsLeaveACleanEnd(t *testing.T) {
 	}
 }
 
-// TestSkippedReclaimLeavesACleanEnd: an unlink whose reclaim no frame can
-// hold (2c5 review B1) journals the unlink only; the writer still vouches
-// for the end a clean stop names.
+// TestSkippedReclaimLeavesACleanEnd: an unlink whose reclaim one frame cannot
+// hold (2c5 review B1), with no room left for a shortened one either (task
+// ac5), journals the unlink only; the writer still vouches for the end a clean
+// stop names. A start with the normal limit reclaims the object.
 func TestSkippedReclaimLeavesACleanEnd(t *testing.T) {
 	f := setup(t, "sim")
-	f.c.Segment.MaximumBytes = 8 << 10
-	f.c.Reclamation = localPolicy(t, f)
+	smallWorn(t, f, false)
 	f.start()
 	a := f.create(f.c.Storage.Root, "worn")
 	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
 	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
-	wearPins(f, "worn", 100)
-	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "worn"})
+	wearPins(f, "worn", smallPins)
+	removeWornAtLimit(f)
 	if n := orphanCount(f); n != 1 {
-		t.Fatalf("fixture: %d orphans, want the one whose reclaim is too large", n)
+		t.Fatalf("fixture: %d orphans, want the one whose reclaim has no room", n)
 	}
 	last, ok := f.service.writer.End()
 	if end := f.service.cleanEnd(); !ok || end == 0 || end != last {
 		t.Fatalf("clean end %d, the writer's %d (%v)", end, last, ok)
+	}
+	f.stop()
+	resume(f)
+	if n := orphanCount(f); n != 0 {
+		t.Fatalf("%d orphans after a start with room", n)
 	}
 }
 

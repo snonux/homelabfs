@@ -27,10 +27,13 @@ checks in order and the wire format.
   outside the allowlist gets one answer, whether or not it exists.
   `RequestExclusion` is always refused (`exclusion-unavailable`, D5a), and
   `ExclusionStatus` always answers `none`; neither reaches the backend.
+  `Stage` and `Publish` of a subtree view are refused too, and so is a mode that is not of
+  the [view's kind](CSI-views.md#read-only-views), read-only or not.
 - **What the answers say.** Refusals carry a code and a fixed reason, never
   error text. `ClaimStatus` names the holding worker, its `s` and the number of
   unproven stages, not the holder's view, boot ID or record store. `Status`
-  also returns the view's own stage record, for a node that lost its own.
+  also returns the view's own stage record, for a node that lost its own, and
+  `ReadOnly` if the export refuses every mutation.
 - **Authority in requests.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry
   the export authority that the caller read with `Status`. A call from before a
   restart is refused as `stale-authority`; the caller asks again. `Stage` needs

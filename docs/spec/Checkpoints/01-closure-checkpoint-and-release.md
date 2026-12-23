@@ -309,9 +309,12 @@ least f-1.
 - *Release reuse.* A retry reuses the newest `SourceRelease` in H's retained
   suffix whose stream, `Through`, checkpoint, `Index`, `Seal` and last-frame hash
   all equal the instance ending at N (or, once that instance is partly gone,
-  the anchor starting at N+1). Any other release frame is ignored, never
-  reused, and while the newest one is undischarged no other is appended (task
-  ib5). When the anchor exists, the frame at N is gone and no matching
+  the anchor starting at N+1). While the newest release is undischarged no
+  other is appended (task ib5). If it is discharged, names the same checkpoint
+  and ends at a whole retained instance below N and above every anchor, the trim
+  uses it and releases that shorter prefix; the next one goes on to N (task hc5:
+  where N moves on in every pass, a stream was never trimmed). Any other release
+  frame is ignored, never reused. When the anchor exists, the frame at N is gone and no matching
   release exists under the grant's checkpoint, the trim is refused (a new
   release would need the frame's full ref).
 - *Discharge.* Trim takes a `Discharger`; `retention.Undischarged` reads a

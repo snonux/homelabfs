@@ -174,10 +174,13 @@ func t3State(v volume, child int) error {
 }
 
 // TestT3StateRejectsTheWritesSum: t3State is not satisfied where the
-// former T3 case was killed, at the write's storage.sum-updated.
+// former T3 case was killed, at the write's storage.sum-updated. The kill is
+// armed in the redo of that write: which other writes the suffix holds before
+// it depends on where the service cut (the pace of the history, task ub5).
 func TestT3StateRejectsTheWritesSum(t *testing.T) {
 	c := s6bGapCases()[2]
 	c.Hook, c.Nth, c.Label = failpoint.StorageSumUpdated, 1, ""
+	c.RedoOp = &op{Kind: "write", Off: 100, Size: 4096}
 	r := runCase(t, c, false)
 	if r.outcome != outFailed || r.err == nil || !strings.Contains(r.err.Error(), "want the Truncate's 1000") {
 		t.Fatalf("outcome %q (%v), want t3State to refuse the state before the Truncate", r.outcome, r.err)

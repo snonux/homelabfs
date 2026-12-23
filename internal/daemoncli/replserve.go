@@ -51,10 +51,17 @@ type serveOptions struct {
 	// configuration sets it: the daemon has none until the broker store
 	// exists (C4), so outside tests every gated boot refuses at the guard.
 	guard hostreg.GuardReader
-	// capture builds the snapshot barrier's capturer of one install. No
-	// configuration sets it: the daemon has no checkpoint producer (fb5), so
-	// outside tests every barrier request is refused before any effect.
+	// capture builds the snapshot barrier's capturer of one install in place of
+	// the node's checkpoint producer (fb5). No configuration sets it or starts a
+	// producer, so outside tests every barrier request is refused before any
+	// effect.
 	capture func(r *normalnode.Replication, generation uint64) barrier.Capturer
+	// assemble completes the replication wiring right before the node starts.
+	// No configuration sets it: what it stands in for, the checkpoint producer
+	// with its journals and copies, a REQUEST planner and a trust delegate, is
+	// not wired in this daemon (docs/spec/Checkpoints-W3-producer.md,
+	// "Evidence for a snapshot barrier").
+	assemble func(c Config, journal *vfs.OS, r *normalnode.ReplicationConfig)
 	// grants replaces the etcd grant client and journals the size limits of
 	// the journals with all_origin_retention. Only tests set them.
 	grants   promise.GrantReader
@@ -143,6 +150,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
+	if err == nil && c.AllOriginClientIO {
+		clientRoles(s.roles, s.registry.Cluster())
+	}
 	if err == nil && c.AllOriginRetention {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
 	}
@@ -153,10 +163,14 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, s.closeJournal(err)
 	}
 	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
+	replication := serveReplication(c, s.roles, s.grantSource())
+	if opts.assemble != nil {
+		opts.assemble(c, s.journal, &replication)
+	}
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true},
-		Replication: serveReplication(c, s.roles, s.grantSource()), Emergency: s.emergencyGate(c)})
+		Replication: replication, Emergency: s.emergencyGate(c)})
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}

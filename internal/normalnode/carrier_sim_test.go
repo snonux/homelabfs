@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -32,6 +33,16 @@ type memNet struct {
 	sent      []transport.Frame // every envelope, decoded
 	wires     []sentWire        // every envelope as sent
 	links     map[fsapi.UUID][2]*memLink
+	holdReady bool           // keeps every READY of C in readies
+	readies   []func() error // each delivers one
+	// lose, when set, sees every envelope before it is delivered; true loses it
+	// (client_sim_test.go). It is called without a lock of memNet.
+	lose func(transport.Frame) bool
+	// sending, when set, runs after an envelope was delivered and before its
+	// Send returns, with the sender's context.
+	sending func(context.Context, transport.Frame)
+	// refuse, when set, sees every envelope first; its error is the Send's.
+	refuse func(transport.Frame) error
 }
 
 type sentWire struct {
@@ -49,18 +60,30 @@ type memLink struct {
 	mu      sync.Mutex // orders delivery on this link
 	live    bool
 	pending []func() error
+	// lag holds each DATA frame back until the next control-class envelope was
+	// delivered: every class has a socket of its own.
+	lag  bool
+	late func() error
 }
 
 func (l *memLink) Connection(class transport.Class) (fsapi.UUID, error) {
 	return l.conns[class], nil
 }
 
-func (l *memLink) Send(_ context.Context, class transport.Class, wire []byte) error {
+func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) error {
 	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
 	if err != nil {
 		return err
 	}
-	if l.net.drop(f) {
+	if l.net.refuse != nil {
+		if err := l.net.refuse(f); err != nil {
+			return err
+		}
+	}
+	if l.net.sending != nil {
+		defer l.net.sending(ctx, f)
+	}
+	if l.net.drop(f) || l.net.lose != nil && l.net.lose(f) {
 		return nil
 	}
 	l.net.mu.Lock()
@@ -72,13 +95,42 @@ func (l *memLink) Send(_ context.Context, class transport.Class, wire []byte) er
 		}
 		return l.net.carriers[l.to].Deliver(class, wire)
 	}
+	if c, err := record.DecodeControl(f.Body); err == nil && l.from == roleC && l.net.holdReady {
+		if _, ready := c.Payload.(record.SessionReady); ready {
+			l.net.mu.Lock()
+			defer l.net.mu.Unlock()
+			l.net.readies = append(l.net.readies, deliver)
+			return nil
+		}
+	}
 	l.mu.Lock() // held across delivery: one link delivers in send order
 	defer l.mu.Unlock()
 	if !l.live {
 		l.pending = append(l.pending, deliver)
 		return nil
 	}
-	return deliver()
+	if l.lag && f.Kind == transport.Data {
+		l.late = deliver
+		return nil
+	}
+	late := l.late
+	if class != transport.Control || late == nil {
+		return deliver()
+	}
+	l.late = nil
+	return errors.Join(deliver(), late())
+}
+
+// lagging makes DATA from x to y arrive behind the control envelope that
+// follows it.
+func (n *memNet) lagging(id fsapi.UUID, x int) {
+	for _, l := range n.links[id] {
+		if l.from == x {
+			l.mu.Lock()
+			l.lag = true
+			l.mu.Unlock()
+		}
+	}
 }
 
 // start delivers the held frames and every later one directly.
@@ -251,14 +303,88 @@ func (n *memNet) send(x, y int, payload any) error {
 // committed view at that cut (G-01, task y25).
 func TestCarrierThreeNodes(t *testing.T) {
 	for seed := uint64(1); seed <= 4; seed++ {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) { runCarrier(t, seed) })
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { runCarrier(t, seed, false) })
 	}
 }
 
-func runCarrier(t *testing.T, seed uint64) {
+// 9b5: DURABLE goes on the control socket and may overtake the DATA it names on
+// the live one (Transport.md, "Ordering"). Before, A closed the session, and
+// the origin stayed gated until the next install.
+func TestCarrierDurableOvertakesItsFrame(t *testing.T) { runCarrier(t, 5, true) }
+
+// 9b5: a live message may overtake the sender's READY, which goes on the control
+// socket. It waits for that READY; before, it closed the session, and with it
+// gated the receiver's origin. Without this node's own READY no peer can be
+// READY, so that message is still refused.
+func TestCarrierLiveOvertakesReady(t *testing.T) {
+	for _, sent := range []bool{true, false} {
+		w, n := newCarrierWorld(t, 27, true)
+		w.install()
+		n.open(roleA, roleB)
+		n.holdReady = true // C's
+		ac := n.open(roleA, roleC)
+		a := w.nodes[roleA].r
+		if a.SessionReady(ac) || len(n.readies) != 1 || !w.nodes[roleC].r.SessionReady(ac) {
+			t.Fatal("C's READY did not stay behind")
+		}
+		if !sent {
+			a.mu.Lock()
+			a.sessions[ac].sentReady = false
+			a.mu.Unlock()
+		}
+		q, p := n.b.claim(roleC, "file")
+		n.mu.Lock()
+		n.plans[q.Operation] = p
+		n.mu.Unlock()
+		q.Document.Internal.Intent = createIntent(p)
+		if err := n.send(roleC, roleA, q); err != nil {
+			t.Fatal(err)
+		}
+		n.settle()
+		f := n.wires[len(n.wires)-1].frame // the transport checks it first (Conn.readLoop)
+		check := func(f transport.Frame) error {
+			return endpointAuthorizer{a}.Check(w.nodes[roleC].identity(), f, transport.Incoming)
+		}
+		if err := check(f); sent && err != nil {
+			t.Fatalf("the endpoint refused what the carrier holds: %v", err)
+		}
+		f.SourceIncarnation = sim.UUID(27, "old-c")
+		if check(f) == nil {
+			t.Fatal("a stale launch passed the endpoint")
+		}
+		cl, err := a.roles.closureFor(a.hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := cl.published.Newest(); ok {
+			t.Fatal("handled before READY")
+		}
+		if !sent {
+			if n.carriers[roleA].LastError() == nil {
+				t.Fatal("a live message without this node's READY was not refused")
+			}
+			continue
+		}
+		if err := n.carriers[roleA].LastError(); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.readies[0](); err != nil {
+			t.Fatal(err)
+		}
+		n.settle()
+		if cut, ok := cl.published.Newest(); !ok || cut.Slot.Serial != 1 || !a.SessionReady(ac) {
+			t.Fatalf("not published after READY: %+v, %v", cut, n.carriers[roleA].LastError())
+		}
+	}
+}
+
+func runCarrier(t *testing.T, seed uint64, overtake bool) {
 	w, n := newCarrierWorld(t, seed, true)
 	w.install()
 	ab, ac := n.open(roleA, roleB), n.open(roleA, roleC)
+	if overtake {
+		n.lagging(ac, roleC)
+	}
 	for _, i := range []int{roleA, roleB, roleC} {
 		w.wantReady(i, true)
 	}

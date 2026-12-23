@@ -55,9 +55,13 @@ func redoTargetOf(t *testing.T, v volume, o op) (redoTarget, error) {
 				}
 			case record.Write:
 				// truncate-cut in a Write past the end: the gap is there,
-				// the write is not.
+				// the write is not. Another kill names its own length (Size).
 				if o.Kind == "write" && int64(a.Offset) == o.Off {
-					found = append(found, redoTarget{n, a.Object.Allocation[:], o.Off})
+					size := o.Off
+					if o.Size != 0 {
+						size = o.Size
+					}
+					found = append(found, redoTarget{n, a.Object.Allocation[:], size})
 				}
 			}
 		case record.HandlePin, record.HandleRelease, record.Reclaim:
