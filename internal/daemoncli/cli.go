@@ -46,6 +46,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if args[0] == "nfs-csi-init" {
 		return runNFSCSIInit(ctx, args[1:], stderr)
 	}
+	if args[0] == "nfs-csi-claim" {
+		return runNFSCSIClaim(ctx, args[1:], stdout, stderr)
+	}
 	return runVolumeCommand(ctx, args, stdout, stderr)
 }
 

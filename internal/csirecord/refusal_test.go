@@ -135,6 +135,31 @@ func TestHeldStageRechecksClaim(t *testing.T) {
 	want(t, x.Readopt(ctx, volA, auth(110, 1)), ErrClaimHeld, "readopt while closing")
 }
 
+// TestFreeClaimSaysWhoseTurnItIs: a free claim is only "free" (it may be a lost and
+// re-provisioned one) while its Highest is below the recorded stage. From there on
+// the claim store knows the stage and freed it: the host has lost it.
+func TestFreeClaimSaysWhoseTurnItIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		highest func(stage uint64) uint64
+		free    bool
+	}{
+		"provisioned again": {func(uint64) uint64 { return 0 }, true},
+		"just below":        {func(s uint64) uint64 { return s - 1 }, true},
+		"the stage itself":  {func(s uint64) uint64 { return s }, false},
+		"passed on":         {func(s uint64) uint64 { return s + 1 }, false},
+	} {
+		claims := memoryClaims(t, volA)
+		x, _ := newHost(t, claims, "r0", 2)
+		s := mustStage(t, x, stageReq(volA, boot1, auth(102, 1)))
+		setClaim(t, claims, func(k *Claim) { free(k); k.Highest = c.highest(s) })
+		err := x.Readopt(t.Context(), volA, auth(102, 2))
+		want(t, err, ErrClaimMismatch, name)
+		if errors.Is(err, ErrClaimFree) != c.free {
+			t.Errorf("%s: %v, want free %v", name, err, c.free)
+		}
+	}
+}
+
 func TestReadoptIsDurable(t *testing.T) {
 	claims := memoryClaims(t, volA)
 	x, fs := newHost(t, claims, "r0", 2)

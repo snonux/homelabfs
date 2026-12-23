@@ -36,8 +36,8 @@ const (
 	Blocked // for good
 )
 
-// Config binds a Backend to one view. Everything but Launches and Log is
-// required.
+// Config binds a Backend to one view. Everything but Launches with Boots, and Log,
+// is required.
 type Config struct {
 	Volume csirecord.ID
 	View   string
@@ -60,6 +60,8 @@ type Config struct {
 	// Launches observes the guest's VM process. Without it no reboot is ever
 	// seen, and a stage of an earlier guest boot blocks until an operator acts.
 	Launches Launches
+	// Boots keeps which boot ran in which launch. Launches needs it.
+	Boots *Boots
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
@@ -77,9 +79,12 @@ type Config struct {
 type Backend struct {
 	c    Config
 	turn chan struct{}
-	// boots maps a guest boot to the VM process it was seen in. Only a step
-	// uses it.
-	boots map[csirecord.ID]string
+	// lost is the complete stage that got IO because its claim was seen to be
+	// another's. It is never readopted, whatever the claim says later. The daemon's
+	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step uses it.
+	lost uint64
+	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
+	notClosed string
 
 	mu sync.Mutex
 	// installed is the authority that the export has now or, while it does not
@@ -95,7 +100,7 @@ var _ csihostapi.Backend = (*Backend)(nil)
 
 // New checks c. It reads no claim and grants nothing; Run does.
 func New(c Config) (*Backend, error) {
-	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 {
+	if c.Records == nil || c.Claims == nil || c.Gate == nil || c.Authority == nil || c.Drop == nil || c.Health == nil || c.RootFileID == 0 || c.Retry <= 0 || c.Launches != nil && c.Boots == nil {
 		return nil, errors.New("csihost: incomplete configuration")
 	}
 	if c.Records.Worker() != c.Worker {
@@ -110,7 +115,7 @@ func New(c Config) (*Backend, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	b := &Backend{c: c, turn: make(chan struct{}, 1), boots: map[csirecord.ID]string{},
+	b := &Backend{c: c, turn: make(chan struct{}, 1),
 		installed: csirecord.Authority{Incarnation: c.Records.Incarnation(), Epoch: 1, Closure: c.Closure}}
 	if err := b.installed.Check(); err != nil {
 		return nil, err
@@ -189,7 +194,7 @@ func (b *Backend) reason() csihostapi.Reason {
 		return csihostapi.ReasonBlocked
 	case h != Serving:
 		return csihostapi.ReasonRecovering
-	case failed || broken:
+	case failed || broken || b.c.Authority.ListenerLost():
 		return csihostapi.ReasonNotReady
 	case !adopted:
 		return csihostapi.ReasonUnverified
@@ -209,10 +214,28 @@ func (b *Backend) ready() error {
 	}
 }
 
-// revoke is the revocation of csirecord's Unstage and EndBoot.
-func (b *Backend) revoke(ctx context.Context) error {
+// revoke is the revocation of a guest's own Unstage.
+func (b *Backend) revoke(ctx context.Context) error { return b.revokeWith(ctx, b.c.Authority.Revoke) }
+
+// revokeAll is the revocation after the guest's process ended. The guest proved no
+// umount, so what it sent before can still wait on a connection that carried no call
+// yet, or in the accept queue, and must not be served under the next boot's stage.
+func (b *Backend) revokeAll(ctx context.Context) error {
+	return b.revokeWith(ctx, b.c.Authority.RevokeAll)
+}
+
+func (b *Backend) revokeWith(ctx context.Context, revoke func(context.Context) error) error {
 	b.c.Gate.set(nfsfront.ClaimRefused)
-	if err := b.c.Authority.Revoke(ctx); err != nil {
+	err := revoke(ctx)
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if text != b.notClosed && text != "" { // it is tried again every Config.Retry
+		b.c.Log.Warn("the export is not closed", "volume", b.c.Volume.String(), "listener_lost", b.c.Authority.ListenerLost(), "error", text)
+	}
+	b.notClosed = text
+	if err != nil {
 		return &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "export-not-closed"}
 	}
 	if err := b.c.Drop(context.WithoutCancel(ctx)); err != nil {
@@ -240,7 +263,7 @@ func (b *Backend) serve() error {
 // unreachable claim store leave the export as it is: a claim never moves away
 // from a running host. An answer that denies the claim takes the export away.
 func (b *Backend) doubt(ctx context.Context, err error) {
-	state, denied := claimState(err)
+	state, denied := b.withheld(err)
 	cur, ok := b.current()
 	if !denied || !ok || cur.State != csirecord.Staged {
 		return
@@ -251,14 +274,32 @@ func (b *Backend) doubt(ctx context.Context, err error) {
 	b.next(false)
 }
 
+// withheld is claimState for the current stage, and remembers a stage that gets IO. A
+// stage that is not complete or is ending has no mount to wait for: always IO.
+func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
+	state, denied = claimState(err)
+	switch cur, ok := b.current(); {
+	case ok && cur.State != csirecord.Staged:
+		state = nfsfront.ClaimRefused
+	case ok && state == nfsfront.ClaimRefused:
+		b.lost = cur.Generation
+	}
+	return state, denied
+}
+
+// gotIO reports that the current stage was refused for good in this lifetime.
+func (b *Backend) gotIO() bool {
+	cur, ok := b.current()
+	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost
+}
+
 // claimState is what the export answers after a claim check failed with err.
 // denied is false if err says nothing about the claim.
 func claimState(err error) (state nfsfront.ClaimState, denied bool) {
 	switch {
-	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrCorrupt):
-		// A lost claim, also one provisioned again, is no other worker's. Waiting
-		// keeps the guest's unwritten pages while an operator looks; IO would drop
-		// them.
+	case errors.Is(err, csirecord.ErrNoClaim), errors.Is(err, csirecord.ErrClaimFree), errors.Is(err, csirecord.ErrClaimOlder), errors.Is(err, csirecord.ErrCorrupt):
+		// A lost claim that nobody else is known to have had. Waiting keeps the
+		// guest's unwritten pages while an operator looks; IO would drop them.
 		return nfsfront.ClaimUnknown, true
 	case errors.Is(err, csirecord.ErrClaimHeld), errors.Is(err, csirecord.ErrClaimMismatch):
 		return nfsfront.ClaimRefused, true
@@ -399,15 +440,18 @@ func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g ui
 			return err
 		}
 		before, _ := b.current()
+		// Nothing is recorded or moved for a stage without its claim. Any other
+		// request than one for this stage is refused below, whatever the claim says.
+		if before.State == csirecord.Staged && before.Generation == r.Stage && before.Boot == r.Boot && before.Authority == r.Authority {
+			if err := b.verify(ctx); err != nil {
+				return err
+			}
+		}
 		if g, err = b.c.Records.Publish(ctx, r); err != nil {
 			return err
 		}
 		if !slices.ContainsFunc(before.Publications, func(p csirecord.Publication) bool { return p.Generation == g }) {
 			return nil
-		}
-		// Without its claim the stage would not be served again after the move.
-		if err := b.verify(ctx); err != nil {
-			return err
 		}
 		if err := b.move(ctx); err != nil {
 			return err

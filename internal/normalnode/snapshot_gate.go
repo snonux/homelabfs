@@ -36,6 +36,8 @@ const (
 	// service of that install has its pins (AdmitSnapshots).
 	holdInstall = "install"
 	holdBarrier = "snapshot-barrier"
+	// holdCheckpoint is the checkpoint producer's (checkpoint.go).
+	holdCheckpoint = "checkpoint"
 )
 
 // drainPoll spaces the drain steps: the origins' evidence moves the Machine
@@ -163,33 +165,43 @@ func (r *Replication) AdmitSnapshots(generation uint64) {
 	}
 }
 
-// SnapshotGate is the closure gate of one install (barrier.Gate).
+// SnapshotGate is the closure gate of one install (barrier.Gate) for one hold
+// owner; the zero owner is none.
 type SnapshotGate struct {
 	r          *Replication
 	generation uint64
+	owner      string
 }
 
-// SnapshotGate returns the gate for the install generation.
+// SnapshotGate returns the barrier's gate for the install generation.
 func (r *Replication) SnapshotGate(generation uint64) SnapshotGate {
-	return SnapshotGate{r: r, generation: generation}
+	return SnapshotGate{r: r, generation: generation, owner: holdBarrier}
 }
 
 // Close stops admission at once and returns nil when A's Machine has no
-// accepted work left. Nothing is submitted after that while the hold stays,
-// so the cut cannot move. It returns when ctx ends, with the hold kept: a
-// retry goes on draining. A poisoned Machine never drains.
+// accepted work left. A request that waits for room in a full stream is not
+// waited for: it gets BUSY, ungranted (Machine.DenyWaiting), as long as the
+// owner's hold is in place. Nothing is submitted after that while the hold
+// stays, so the cut cannot move. It returns when ctx ends, with the hold kept:
+// a retry goes on draining. A poisoned Machine never drains.
 func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 	g := s.r.snapshot
 	if g == nil {
 		return errors.New("normalnode: no snapshot gate")
 	}
-	g.hold(holdBarrier)
+	g.hold(s.owner)
+	return s.drain(ctx, id)
+}
+
+// drain is Close once the owner's hold is in place.
+func (s SnapshotGate) drain(ctx context.Context, id record.UUID) error {
+	g := s.r.snapshot
 	cl, err := s.r.snapshotClosure(s.generation, id)
 	if err != nil {
 		return err
 	}
 	for {
-		drained, err := g.drainStep(ctx, cl)
+		drained, err := g.drainStep(ctx, cl, s.owner)
 		if err != nil || drained {
 			return err
 		}
@@ -201,10 +213,10 @@ func (s SnapshotGate) Close(ctx context.Context, id record.UUID) error {
 	}
 }
 
-// Open ends the barrier's hold and no other.
+// Open ends the owner's hold and no other.
 func (s SnapshotGate) Open(context.Context, record.UUID) error {
 	if s.r.snapshot != nil {
-		s.r.snapshot.end(holdBarrier)
+		s.r.snapshot.end(s.owner)
 	}
 	return nil
 }
@@ -214,7 +226,7 @@ func (s SnapshotGate) Open(context.Context, record.UUID) error {
 // in its own goroutine: when ctx ends the caller leaves, and the step, at
 // most one at a time, finishes alone. The Machine gets a context that never
 // ends, because a canceled ledger install poisons it.
-func (g *snapshotGate) drainStep(ctx context.Context, cl *closure) (bool, error) {
+func (g *snapshotGate) drainStep(ctx context.Context, cl *closure, owner string) (bool, error) {
 	select {
 	case g.draining <- struct{}{}:
 	case <-ctx.Done():
@@ -229,15 +241,27 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure) (bool, error)
 		defer func() { <-g.draining }()
 		var r result
 		r.err = cl.serial.Sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
-			if r.drained = cl.machine.Quiescent(); r.drained {
-				return nil
+			for more := true; more; {
+				if r.drained = cl.machine.Quiescent(); r.drained {
+					return nil
+				}
+				_, err := cl.pump(ctx)
+				if errors.Is(err, sequencer.ErrPoisoned) {
+					return err
+				}
+				if err != nil {
+					return nil // transient: the next step repeats it
+				}
+				if !g.held(owner) {
+					return nil // this step outlived its capture: nobody needs room now
+				}
+				// Each turn takes one request off a queue that gets no new one.
+				if more, err = cl.machine.DenyWaiting(ctx); err != nil {
+					return nil // the reply was lost, as any may be; the next step goes on
+				}
 			}
-			_, err := cl.pump(ctx)
-			r.drained = err == nil && cl.machine.Quiescent()
-			if errors.Is(err, sequencer.ErrPoisoned) {
-				return err
-			}
-			return nil // transient: the next step repeats it
+			r.drained = cl.machine.Quiescent()
+			return nil
 		})
 		out <- r
 	}()

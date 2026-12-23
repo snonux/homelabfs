@@ -86,6 +86,14 @@ func Open(ctx context.Context, fs vfs.FS, claims ClaimStore, incarnation ID) (*S
 // Worker is the worker whose records these are.
 func (s *Store) Worker() string { return s.owner.Worker }
 
+// LastStage is the largest stage generation this record file ever allocated. If it
+// is not zero, the claim of a volume staged here has existed.
+func (s *Store) LastStage() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.doc.LastStage
+}
+
 // Incarnation is the daemon incarnation the store was opened with.
 func (s *Store) Incarnation() ID { return s.incarnation }
 
@@ -229,8 +237,11 @@ func (s *Store) verify(ctx context.Context, cur Stage) error {
 	if r.Claim.Worker != "" && r.Claim.Worker != s.owner.Worker {
 		return fmt.Errorf("%w: %s", ErrClaimHeld, r.Claim.Worker)
 	}
-	if r.Claim.Worker == "" {
+	switch older := r.Claim.Highest < cur.Generation; {
+	case older && r.Claim.Worker == "":
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimFree, cur.Generation)
+	case older && r.Claim.Store == s.owner.Store:
+		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimOlder, cur.Generation)
 	}
 	return fmt.Errorf("%w: claim does not name stage %d", ErrClaimMismatch, cur.Generation)
 }
