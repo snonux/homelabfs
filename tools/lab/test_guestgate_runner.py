@@ -900,8 +900,13 @@ class OneLock(Driver):
 
     def test_its_line_and_a_cleanup_while_it_is_held(self):
         self.prepared()
-        # F1 of the review of vc5-zc5: a prepare that passed ends its line.
-        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-prepare since \S+, owes nothing, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
+        # Round 2 of the review of vc5-zc5: a prepare that passed leaves its jail
+        # and its staging, so its line owes the cleanup; that cleanup ends it.
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-prepare since \S+, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
+        p = self.do('cleanup', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s gate-cleanup since \S+, owes nothing, log %s/guestgate\.log$' % (RUN, re.escape(str(self.e))))
+        (self.t / 'calls').unlink(missing_ok=True)
         self.hold()
         p = self.do('cleanup', '--apply')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)

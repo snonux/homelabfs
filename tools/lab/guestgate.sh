@@ -320,6 +320,9 @@ plan() {
 	[ ! -e "$E/plan.json" ] || die "$E/plan.json exists: a run has one plan"
 	build_ok "$BIN" "$MOUNT_BIN" "$LIST" # before anything is written
 	mkdir -p "$copy/tools/lab" "$copy/docs/lab" && cp "$REPO/$HOSTS" "$copy/docs/lab/" || die "$HOSTS could not be copied"
+	# The checkout that can start Rocky (vms.sh), for the way out of a window that
+	# owes (one_lock): the copy has no vms.sh (review round 2, G6).
+	realpath "$REPO" >"$E/checkout" || die "$E/checkout could not be written"
 	for t in "${TOOLS[@]}"; do cp "$LAB/$t" "$copy/tools/lab/" || die "$t could not be copied"; done
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts
 	{
@@ -372,12 +375,14 @@ gate_lock() {
 	printf '%s pid %s %s %s\n' "$(stamp)" "$$" "$RUN" "$ACTION" >&9
 }
 # one_lock: with --apply, fence-owed.sh's lock too, named with the gate's
-# action and log (vc5). What another run owes (owing) is named, and then only
-# cleanup goes on; it also goes on when that file cannot be written.
+# action and log (vc5). What another run owes (owing) is named, with a way out
+# from the checkout that plan recorded (CHECKOUT), and then only cleanup goes
+# on; it also goes on when that file cannot be written.
 one_lock() {
-	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's
-	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log undo='' debts
+	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's, CHECKOUT undo_command's
+	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log undo='' debts CHECKOUT=''
 	[ "$APPLY" = 1 ] || return 0
+	[ ! -f "$E/checkout" ] || IFS= read -r CHECKOUT <"$E/checkout"
 	[ "$ACTION" != gate-cleanup ] || undo=1
 	take_lock
 	debts=$(owing)
@@ -388,13 +393,14 @@ one_lock() {
 	# shellcheck disable=SC2119 # not its end: that is gate_end's
 	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
 }
-# gate_end: an apply that passed ends the gate's line in the lock. Without that
-# end (a kill, a stop, a failure) owed names this run's cleanup.
+# gate_end: at the end of an apply that passed the line says ", owes nothing" if
+# the gate's journal shows nothing done and not undone (journal_debt): after its
+# cleanup, not after prepare. Else owed names this run's cleanup.
 gate_end() {
 	# shellcheck disable=SC2034 # note_lock's
 	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log
 	[ -n "${LOCK_FD-}" ] || return 0
-	note_lock ended || say "$LOCK does not take the end of $ACTION: owed names this run until a later apply of it passes"
+	note_lock ended || say "$LOCK does not take the end of $ACTION: owed reads this run's journal still"
 }
 
 # detach ARGS...: run this action again in its own session with its own log,
@@ -538,6 +544,8 @@ cleanup_result() {
 		return 1
 	fi
 	[ "$1" = 0 ] || { say "RESULT STOP cleanup: something is left (above); Rocky runs; cleanup can run again"; return 1; }
+	# Seen gone: the journal's end of what this run made (journal_debt).
+	journal undone || { say "RESULT STOP cleanup: all is gone, but $E/journal does not take its end, so owed names this run still"; return 1; }
 	[ "$undo" = 1 ] || { say "RESULT NOTHING TO UNDO cleanup: the journal in $E has no step; no jail, connection, table or holder was seen"; return 0; }
 	say "RESULT PASS cleanup: seen: no jail on f3; no connection, table or holder on Rocky, which runs; switch, private NIC and nfs-utils stay as after the window"
 }

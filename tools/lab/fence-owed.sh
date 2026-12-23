@@ -20,10 +20,9 @@
 # cut run keep each other out: a second one is refused at once. Read-only
 # actions and NFS7 dry runs take none. A step that only undoes or finishes is
 # never refused because the file cannot be written. An NFS7 window or a guest gate
-# names itself in the file (its run is OTHER_RUN). It owes no finish, but its
-# line owes its own way out (rollback, cleanup) until an apply of that run passes
-# and writes ", owes nothing" behind it (note_lock ended): a killed or failed step
-# may have left Rocky down or the jail up.
+# names itself in the file (its run is OTHER_RUN). It owes no finish. What it owes
+# is what its own journal shows done and not undone (journal_debt, review round 2),
+# whatever its line says; ", owes nothing" is written only when that is nothing.
 
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
@@ -55,31 +54,108 @@ uncut() {
 	local n
 	[ -s "$LOCK.new" ] && n=$(wc -c <"$LOCK.new") && cmp -s -n "$n" "$LOCK" "$LOCK.new"
 }
-# lock_lines FILE: KIND is nothing (that run ended and owed nothing), window
-# (its window had begun), step, rollback (an NFS7 window's apply without an
-# end), cleanup (a guest gate's), or unread for a line, or an empty file, that
-# names no folder.
+# lock_lines FILE: KIND (line_kind) for each line, or unread for a line, or an
+# empty file, that names no folder.
 lock_lines() {
-	local l kind n=0
+	local l n=0
 	{ tr '\0' '?' <"$1"; } 2>/dev/null | {
 		while IFS= read -r l || [ -n "$l" ]; do
 			n=1
 			[ "$l" != 'no run yet' ] || continue
 			if [[ $l =~ $LOCK_LINE ]]; then
-				case "${BASH_REMATCH[6]}${BASH_REMATCH[7]}${BASH_REMATCH[8]}" in
-				'' | window | finish | close-by-hand) kind=window ;;
-				rollback | cleanup) kind=${BASH_REMATCH[8]} ;;
-				*) kind=step ;;
-				esac
-				[[ ${BASH_REMATCH[2]} != nfs7-* ]] || case ${BASH_REMATCH[6]} in gate-*) kind=cleanup ;; *) kind=rollback ;; esac
-				[ -z "${BASH_REMATCH[13]}" ] || kind=nothing
-				printf '%s\t%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[9]}" "$kind" "${BASH_REMATCH[14]}"
+				line_kind
 			else
 				printf '?\tunread\t%s\n' "$l"
 			fi
 		done
 		[ "$n" = 1 ] || printf '?\tunread\t-\n'
 	}
+}
+# line_kind: "RUN <tab> KIND <tab> DIR" of the line in BASH_REMATCH (LOCK_LINE).
+# A fence run's KIND is window (its window had begun), step, or nothing (its end
+# mark). An NFS7 window's or a gate's is what its journal shows, whatever its
+# line says: nothing, or its way out (journal_debt): rollback, w9, undo-w3, or
+# cleanup for a gate. The kept form "owes a rollback" is a window's, "owes a
+# cleanup" a gate's.
+line_kind() {
+	local run=${BASH_REMATCH[2]}${BASH_REMATCH[9]} act=${BASH_REMATCH[6]}${BASH_REMATCH[7]}${BASH_REMATCH[8]} ended=${BASH_REMATCH[13]} d=${BASH_REMATCH[14]} kind
+	if [[ $run == nfs7-* ]]; then
+		kind=$(journal_debt "$d" | sed -n 's/^way //p')
+		case $act in gate-* | cleanup) kind=${kind:+cleanup} ;; esac
+		kind=${kind:-nothing}
+	elif [ -n "$ended" ]; then
+		kind=nothing
+	else
+		case $act in '' | window | finish | close-by-hand) kind=window ;; *) kind=step ;; esac
+	fi
+	printf '%s\t%s\t%s\n' "$run" "$kind" "$d"
+}
+
+# The intents of a window's or a gate's journal that change the lab until a
+# rollback, W9 or the gate's cleanup undoes them: f3's switch and jail (W1a),
+# Rocky's NIC (W3), a volume (W4, vol), Rocky's network (W5c), mounts (W6-W8),
+# undo-w3, and what a gate's prepare made. W1's packages and pins stay by design
+# (plan section 9). The stops and starts of Rocky and of the guest are followed
+# one by one. A volume's intent has no result in every step (W4): it is a change,
+# never a step that was cut off; a step's is, until its result.
+CHANGES='^(W1a|W3|W4|W5c|W6|W7|W8|undo-w3|vol .+|stage-f3|jail|net|stage-rocky|stage-gate)$'
+# rocky: 2 stopped by this run, 1 its start began and nothing proved it, 0 up.
+# W9 proves it by looking (rocky-seen-*), a rollback that passed by its end. conf:
+# rocky.conf holds W3's NIC (a rollback put W0's back: rocky-conf-w0). The way
+# out: undo-w3 again in its own run; W9 while Rocky may run with the NIC (a
+# rollback cannot take it back then, plan section 9); else the rollback.
+JOURNAL_AWK='
+function debt(s) { print s; n++ }
+function settle() { split("", cut); split("", open); guest = 0; conf = 0 }
+!/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z [a-z]/ { bad = NR; next }
+{ k = ($3 == "vol" || $3 == "attempt") ? $3 " " $4 : $3; ok = $4 == "rc=0" }
+$2 == "undone" { settle(); rocky = 0; next }
+$2 == "result" && (k == "W9" || k == "undo-w3") && ok { settle(); undo = 0; next }
+$2 == "rocky-seen-running" { rocky = 0; next }
+$2 == "rocky-seen-stopped" && rocky { rocky = 2; next }
+$2 == "intent" && k == "rocky-stopped" { rocky = 2; next }
+$2 == "intent" && k == "rocky-started" { rocky = 1; next }
+$2 == "result" && k == "rocky-started" && ok { rocky = 0; next }
+$2 == "intent" && k == "guest0-started" { guest = 1; next }
+$2 == "result" && k == "guest0-started" { guest = 0; next }
+$2 == "result" && k == "rocky-conf-w0" && ok { conf = 0; next }
+$2 == "intent" && k != "W0" { if (k !~ /^vol /) cut[k] = 1; if (k ~ changes) open[k] = 1; if (k == "W3") conf = 1; if (k == "undo-w3") undo = 1; next }
+$2 == "result" { delete cut[k] }
+END {
+	if (bad) debt("unread line " bad " of the journal is no journal line")
+	if (rocky == 2) debt("rocky stopped")
+	if (rocky == 1) debt("rocky starting")
+	if (guest) debt("open guest0")
+	for (k in cut) debt("cut " k)
+	for (k in open) if (!(k in cut)) debt("open " k)
+	if (n) print "way " (undo ? "undo-w3" : (conf && rocky != 2) ? "w9" : "rollback")
+}'
+# journal_debt DIR: what the journal of the NFS7 window or guest gate in DIR shows
+# done and not undone, one line each (rocky stopped, rocky starting, cut STEP: it
+# began and has no result, open WHAT, unread WHY), then "way KIND": the one
+# command that works from there (JOURNAL_AWK). Nothing: it owes nothing. What
+# cannot be read is a debt. A folder without a journal did nothing (the first
+# intent makes it), as long as its state names no step but W0.
+journal_debt() {
+	local j=$1/journal
+	if ! { [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ]; }; then
+		printf '%s\n' "unread its folder $1 is not there or cannot be read" 'way rollback'
+	elif [ ! -e "$j" ] && [ ! -L "$j" ]; then
+		no_step_ran "$1" || printf '%s\n' "unread $j is missing, but a step ran" 'way rollback'
+	elif [ ! -f "$j" ] || [ ! -r "$j" ]; then
+		printf '%s\n' "unread $j cannot be read" 'way rollback'
+	else
+		tr '\0' '?' <"$j" | awk -v changes="$CHANGES" "$JOURNAL_AWK" | LC_ALL=C sort
+	fi
+}
+no_step_ran() {
+	[ ! -e "$1/state.json" ] || python3 -c 'import json,sys; sys.exit(any(k != "W0" for k in json.load(open(sys.argv[1]))))' "$1/state.json" 2>/dev/null
+}
+# debt_text DIR: journal_debt in words.
+debt_text() {
+	journal_debt "$1" | sed -n 's/^rocky stopped$/Rocky is stopped by this run and not started since/p
+		s/^rocky starting$/its start of Rocky began and nothing proves it/p
+		s/^cut \(.*\)$/\1 was cut off/p; s/^open \(.*\)$/\1 is not undone/p; s/^unread //p' | paste -sd ';' - | sed 's/;/; /g'
 }
 # run_parents: the folders that hold runs: the usual one, this run's, and those
 # of the runs that the lock names (another checkout, --evidence elsewhere).
@@ -146,15 +222,43 @@ finish_command() {
 	[ -z "$priv" ] || [ "$priv" = "$HOME/hfs-$2" ] || printf ' --private %q' "$priv"
 	echo ' --apply'
 }
-# undo_command rollback|cleanup RUN DIR: the way out of an NFS7 window, or of a
-# guest gate, whose later actions run from the copy that its plan made.
+# undo_command KIND RUN DIR: the way out (line_kind) as a command that works from
+# any directory. A gate's runs from the copy its plan made: its cleanup never
+# starts a VM. A window's needs a checkout that can start Rocky (checkout_for).
 undo_command() {
-	if [ "$1" = rollback ]; then
-		printf 'cd %q && tools/lab/nfs7-window.sh rollback --run %s --evidence %q --apply\n' "$REPO" "$2" "$3"
-	else
+	local at
+	if [ "$1" = cleanup ]; then
 		printf '%q/reviewed/tools/lab/guestgate.sh cleanup --run %s --evidence %q --apply\n' "$3" "$2" "$3"
+		return
 	fi
+	at=$(checkout_for "$3") && at=$(printf 'cd %q' "$at") || at='cd <a checkout of this repository: one with tools/lab/vms.sh>'
+	case $1 in
+	undo-w3) printf '%s && tools/lab/nfs7-window.sh undo-w3 --run %s --from %s --evidence %q --apply\n' "$at" "$2" "$(undo_from "$3")" "$3" ;;
+	w9) printf '%s && tools/lab/nfs7-window.sh cleanup --run %s --evidence %q --apply\n' "$at" "$2" "$3" ;;
+	*) printf '%s && tools/lab/nfs7-window.sh rollback --run %s --evidence %q --apply\n' "$at" "$2" "$3" ;;
+	esac
 }
+# checkout_for DIR: a checkout with vms.sh, which the window's plan hashes and
+# its start of Rocky calls: the gate's (CHECKOUT, from its plan), this one, or
+# the one that holds DIR. A gate's own copy has none (review round 2, G6).
+checkout_for() {
+	local c
+	for c in "${CHECKOUT-}" "$REPO" "${1%/docs/lab/results/*}"; do
+		if [ -n "$c" ] && [ -f "$c/tools/lab/vms.sh" ]; then
+			printf '%s\n' "$c"
+			return 0
+		fi
+	done
+	return 1
+}
+# undo_from DIR: the run whose W3 the undo-w3 run in DIR undoes (its journal).
+undo_from() {
+	local f
+	f=$(sed -n 's/^[^ ]* undo-w3-from \(nfs7-[0-9]*-r[0-9]*\)$/\1/p' "$1/journal" 2>/dev/null | tail -n 1)
+	echo "${f:-<the run whose W3 it undoes>}"
+}
+# way_word KIND: as owed names it.
+way_word() { case $1 in w9 | cleanup) echo CLEANUP ;; undo-w3) echo UNDO-W3 ;; *) echo ROLLBACK ;; esac; }
 # own_line RUN DIR: an NFS7 window's or a gate's line of this driver's own run
 # (FRUN), or of its folder: no debt to it, and its new line takes its place. On
 # the hosts a run's things are named by the run (/var/tmp/hfs-nfs7-RUN).
@@ -179,9 +283,9 @@ owing() {
 	lock_read | awk -F '\t' '$2 != "nothing" && !seen[$1, $3, $2 == "unread"]++' | while IFS=$'\t' read -r run why d; do
 		if [ "$why" = unread ]; then
 			say "OWES FINISH ? ($LOCK is empty or damaged, so a run elsewhere may be missed). Look for its folder, *-fence-r*, *-power-cut-r* or *-guest-vm-r*, on another branch, in git stash list and in another checkout"
-		elif [ "$why" = rollback ] || [ "$why" = cleanup ]; then
+		elif [[ $why =~ ^(rollback|w9|undo-w3|cleanup)$ ]]; then
 			if ! own_line "$run" "$d"; then
-				say "OWES ${why^^} $run (its last apply in $LOCK has no end: it was cut off or did not pass$([ "$why" = cleanup ] || echo ', and Rocky may be down')): $(undo_command "$why" "$run" "$d")"
+				say "OWES $(way_word "$why") $run (its journal $d/journal: $(debt_text "$d")): $(undo_command "$why" "$run" "$d")"
 			fi
 		elif [ ! -d "$d" ]; then
 			say "OWES FINISH $run (its folder $d is not there, so nothing says whether Rocky is down). Look for it on another branch (git log --all --oneline -- $d), in git stash list, or in another checkout that was moved; bring it back, then run owed again"
@@ -242,10 +346,10 @@ lock_closed() { [ -z "${LOCK_FD-}" ] || exec {LOCK_FD}>&-; }
 # the lock. Every run that owes stays named, and so does what could not be read
 # or found: its folder may go away, or was away already. At the end of a run
 # that owes nothing any more the line says so: then its folder may go. end: a
-# fence run, by its state; ended: an NFS7 window's or a gate's apply that passed.
-# An NFS7 window's or a gate's line without an end stays until a later line of
-# the same run ($E) takes its place. LOCK_LOG: the log to follow, if not
-# $E/driver.log (an NFS7 window's step log).
+# fence run, by its state; ended: an NFS7 window or a gate, by its journal
+# (journal_debt), never by the step that ended. An NFS7 window's or a gate's line
+# that owes stays until a later line of the same run ($E) takes its place.
+# LOCK_LOG: the log to follow, if not $E/driver.log (an NFS7 window's step log).
 note_lock() {
 	local keep dry='' ended='' run kind d
 	keep=$({
@@ -256,7 +360,8 @@ note_lock() {
 			case $kind in
 			nothing) ;;
 			unread) echo 'an earlier content of this file was lost' ;;
-			rollback | cleanup) own_line "$run" "$d" || echo "owes a $kind: $run, log $d/journal" ;;
+			rollback | w9 | undo-w3) own_line "$run" "$d" || echo "owes a rollback: $run, log $d/journal" ;;
+			cleanup) own_line "$run" "$d" || echo "owes a cleanup: $run, log $d/journal" ;;
 			*) if [ ! -d "$d" ] || [ -z "$(run_of "$d")" ]; then echo "owes a finish: $run, log $d/driver.log"; fi ;;
 			esac
 		done
@@ -264,7 +369,7 @@ note_lock() {
 	SINCE=${SINCE:-$(stamp)}
 	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
 	case ${1-} in
-	ended) ended=', owes nothing' ;;
+	ended) [ -n "$(journal_debt "$E")" ] || ended=', owes nothing' ;;
 	end) if [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi ;;
 	esac
 	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK.new" &&

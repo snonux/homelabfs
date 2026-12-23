@@ -193,9 +193,19 @@ class FullDisk(unittest.TestCase):  # zc5, batch review 7 N9
         self.assertFalse((self.t / (LOCK + '.new')).exists())
 
 
-class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of the review of vc5-zc5
-    """An NFS7 window's or a gate's line owes its way out until it has an end;
-    a child of a driver keeps no lock; a copy cut before its truncate is read once."""
+def journal(*lines):
+    return ''.join('2026-12-24T10:00:%02dZ %s\n' % (i, l) for i, l in enumerate(lines))
+
+
+# A window's journal (W6 stopped by a kill), and a gate's after its prepare.
+KILLED_W6 = journal('intent W1a', 'result W1a rc=0', 'intent rocky-stopped', 'result rocky-stopped rc=0', 'intent W3',
+                    'result W3 rc=0', 'intent rocky-started', 'result rocky-started rc=0', 'intent W6')
+PREPARED = journal('intent stage-f3', 'result stage-f3 rc=0', 'intent jail', 'result jail rc=0')
+
+
+class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of round 1; round 2 of the review of vc5-zc5
+    """An NFS7 window's or a gate's line owes what its journal shows, whatever the
+    line says; a child of a driver keeps no lock; a copy cut before its truncate is read once."""
     W, G = 'nfs7-20261224-r9', 'nfs7-20261224-r8'
 
     def setUp(self):
@@ -203,35 +213,54 @@ class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of the review of vc5-zc5
         self.addCleanup(shutil.rmtree, self.t, True)
         self.window = 'pid 1, %s W6 since x, log %s/n/W6.log\n' % (self.W, self.t)
         self.gate = 'pid 2, %s gate-run since x, log %s/g/guestgate.log\n' % (self.G, self.t)
+        for d, text in (('n', KILLED_W6), ('g', PREPARED)):
+            (self.t / d).mkdir()
+            (self.t / d / 'journal').write_text(text)
 
     def bash(self, body):
         return FullDisk.bash(self, body)
 
     def test_each_kind_of_line(self):
-        for line, want in ((self.window, (self.W, 'rollback', 'n')),
-                           (self.window.replace(' since x,', ' since x, owes nothing,'), (self.W, 'nothing', 'n')),
+        ended = self.window.replace(' since x,', ' since x, owes nothing,')
+        for line, want in ((self.window, (self.W, 'w9', 'n')),
+                           (ended, (self.W, 'w9', 'n')),  # the journal decides, not the end mark
                            (self.gate, (self.G, 'cleanup', 'g')),
-                           ('owes a rollback: %s, log %s/n/journal\n' % (self.W, self.t), (self.W, 'rollback', 'n')),
+                           ('owes a rollback: %s, log %s/n/journal\n' % (self.W, self.t), (self.W, 'w9', 'n')),
                            ('owes a cleanup: %s, log %s/g/journal\n' % (self.G, self.t), (self.G, 'cleanup', 'g'))):
             with self.subTest(line):
                 (self.t / LOCK).write_text(line)
                 p = self.bash('lock_read')
                 self.assertEqual(p.stdout, '%s\t%s\t%s/%s\n' % (want[0], want[1], self.t, want[2]), p.stderr)
+        (self.t / 'n/journal').write_text(KILLED_W6 + journal('undone'))
+        for line in (self.window, ended):
+            with self.subTest('undone', line=line):
+                (self.t / LOCK).write_text(line)
+                self.assertEqual(self.bash('lock_read').stdout, '%s\tnothing\t%s/n\n' % (self.W, self.t))
 
     def test_the_way_out_of_each_and_of_no_one_its_own(self):
         (self.t / LOCK).write_text(self.window + self.gate)
         out = self.bash('owing').stdout
-        self.assertIn('OWES ROLLBACK %s (' % self.W, out)
-        self.assertIn('tools/lab/nfs7-window.sh rollback --run %s --evidence %s/n --apply' % (self.W, self.t), out)
-        self.assertIn('OWES CLEANUP %s (' % self.G, out)
+        self.assertIn('OWES CLEANUP %s (its journal %s/n/journal: W6 was cut off; ' % (self.W, self.t), out)
+        # Neither REPO here nor the folder's place is a checkout with vms.sh (G6).
+        way = ' && tools/lab/nfs7-window.sh cleanup --run %s --evidence %s/n --apply' % (self.W, self.t)
+        self.assertIn('cd <a checkout of this repository: one with tools/lab/vms.sh>' + way, out)
+        self.assertIn('cd %s%s' % (fw.REPO, way), self.bash('CHECKOUT=%s; owing' % fw.REPO).stdout)
+        self.assertIn('OWES CLEANUP %s (its journal %s/g/journal: jail is not undone; stage-f3 is not undone)' % (self.G, self.t), out)
         self.assertIn('%s/g/reviewed/tools/lab/guestgate.sh cleanup --run %s --evidence %s/g --apply' % (self.t, self.G, self.t), out)
         out = self.bash('FRUN=%s E=$2/n; owing' % self.W).stdout
         self.assertNotIn(self.W, out)
         self.assertIn('OWES CLEANUP %s' % self.G, out)
 
     def test_an_end_takes_the_place_of_its_runs_line(self):
+        """Only when its journal shows nothing done and not undone."""
         (self.t / LOCK).write_text(self.window + self.gate)
-        p = self.bash('FRUN=%s E=$2/n ACTION=W7 APPLY=1; note_lock ended; echo rc=$?' % self.W)
+        end = 'FRUN=%s E=$2/n ACTION=W7 APPLY=1; note_lock ended; echo rc=$?' % self.W
+        self.assertIn('rc=0', self.bash(end).stdout)
+        lines = (self.t / LOCK).read_text().splitlines()
+        self.assertRegex(lines[0], r'^pid \d+, %s W7 since now, log ' % self.W)
+        self.assertEqual(lines[1:], ['owes a cleanup: %s, log %s/g/journal' % (self.G, self.t)])
+        (self.t / 'n/journal').write_text(KILLED_W6 + journal('result W6 rc=1', 'undone'))
+        p = self.bash(end)
         self.assertIn('rc=0', p.stdout, p.stderr)
         lines = (self.t / LOCK).read_text().splitlines()
         self.assertRegex(lines[0], r'^pid \d+, %s W7 since now, owes nothing, log ' % self.W)
@@ -257,6 +286,67 @@ class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of the review of vc5-zc5
         self.assertEqual(self.bash('lock_read').stdout, 'fence-20261225-r7\twindow\t%s/away\n' % self.t)
         (self.t / LOCK).write_text('x' + new)  # not copied in: both are read
         self.assertIn('?\tunread\t', self.bash('lock_read').stdout)
+
+
+STOP = ('intent rocky-stopped', 'result rocky-stopped rc=0')
+START = ('intent rocky-started', 'result rocky-started rc=0')
+W1B = ('intent W1b',) + STOP + START + ('result W1b rc=0',)
+W3 = ('intent W2',) + STOP + ('result W2 rc=0', 'intent W3', 'result W3 rc=0')
+
+
+class JournalDebt(unittest.TestCase):  # round 2 of the review of vc5-zc5: G1, G2, G3, G5
+    """What a journal shows done and not undone, and the one way out of it."""
+    CASES = [
+        ('nothing yet', (), []),
+        ('W1 stays by design', ('intent W1', 'result W1 rc=0'), []),
+        ('W1b stops and starts', W1B, []),
+        ('W1a', ('intent W1a', 'result W1a rc=0'), ['open W1a', 'way rollback']),
+        ('W2', ('intent W2',) + STOP + ('result W2 rc=0',), ['rocky stopped', 'way rollback']),
+        ('W4 and W5 with Rocky down (G1)', W3 + ('intent W4', 'intent vol w6', 'result W4 rc=0', 'intent W5', 'intent guest0-started',
+                                                'result guest0-started rc=0 stopped', 'result W5 rc=0'),
+         ['open W3', 'open W4', 'open vol w6', 'rocky stopped', 'way rollback']),
+        ('W1b killed, W1a again (G1)', ('intent W1b',) + STOP + ('intent W1a', 'result W1a rc=0'),
+         ['cut W1b', 'open W1a', 'rocky stopped', 'way rollback']),
+        ('after W5b (G2)', W3 + ('intent W5b',) + START + ('result W5b rc=0', 'intent W6'), ['cut W6', 'open W3', 'way w9']),
+        ('W5b cut in its start', W3 + ('intent W5b', 'intent rocky-started'), ['cut W5b', 'open W3', 'rocky starting', 'way w9']),
+        ('W5b cut before its start', W3 + ('intent W5b',), ['cut W5b', 'open W3', 'rocky stopped', 'way rollback']),
+        ('W9 saw it stopped', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'rocky-seen-stopped', 'result W9 rc=1'),
+         ['cut W5b', 'open W3', 'rocky stopped', 'way rollback']),
+        ('W9 saw it run, and passed', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'rocky-seen-running', 'result W9 rc=0'), []),
+        ('a passed rollback', W3 + ('intent W4', 'result W4 rc=1', 'result rocky-conf-w0 rc=0', 'intent rocky-started', 'undone'), []),
+        ('a rollback cut after its start', W3 + ('result rocky-conf-w0 rc=0', 'intent rocky-started'),
+         ['open W3', 'rocky starting', 'way rollback']),
+        ('undo-w3 cut after its rollback (G3)', ('intent undo-w3', 'undo-w3-from nfs7-20261224-r1') + STOP
+         + ('intent undo-net', 'result undo-net rc=0', 'intent rocky-started'), ['cut undo-w3', 'rocky starting', 'way undo-w3']),
+        ('undo-w3 that passed', ('intent undo-w3',) + STOP + START + ('result undo-w3 rc=0',), []),
+        ('a gate prepared', ('intent jail', 'result jail rc=0', 'intent net'), ['cut net', 'open jail', 'way rollback']),
+        ('a gate cleaned up', ('intent jail', 'result jail rc=0', 'intent jail-rollback', 'result jail-rollback rc=0', 'undone'), []),
+    ]
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='journal-debt-'))
+        self.addCleanup(shutil.rmtree, self.t, True)
+
+    def debt(self, d='e'):
+        return FullDisk.bash(self, 'journal_debt "$2/%s"' % d).stdout.splitlines()
+
+    def test_each_state(self):
+        (self.t / 'e').mkdir()
+        for name, lines, want in self.CASES:
+            with self.subTest(name):
+                (self.t / 'e/journal').write_text(journal(*lines))
+                self.assertEqual(self.debt(), want)
+
+    def test_what_cannot_be_read_is_a_debt(self):
+        self.assertEqual(self.debt('gone'), ['unread its folder %s/gone is not there or cannot be read' % self.t, 'way rollback'])
+        (self.t / 'e').mkdir()
+        self.assertEqual(self.debt(), [])  # no journal, no state: nothing was done
+        (self.t / 'e/state.json').write_text('{"W0": {"outcome": "passed"}}')
+        self.assertEqual(self.debt(), [])
+        (self.t / 'e/state.json').write_text('{"W0": {"outcome": "passed"}, "W1a": {"outcome": "passed"}}')
+        self.assertEqual(self.debt(), ['unread %s/e/journal is missing, but a step ran' % self.t, 'way rollback'])
+        (self.t / 'e/journal').write_text(journal('intent W1', 'result W1 rc=0') + 'xxxx\n')
+        self.assertEqual(self.debt(), ['unread line 3 of the journal is no journal line', 'way rollback'])
 
 
 class OtherDrivers(Owed):  # vc5
@@ -410,7 +500,7 @@ class Language(Owed):  # X5
 def load_tests(loader, _tests, _pattern):
     """Close reuses CloseByHand's helpers, not its tests."""
     suite = unittest.TestSuite()
-    for c in (Found, LockThatCannotBeWritten, FullDisk, LockLines, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
+    for c in (Found, LockThatCannotBeWritten, FullDisk, LockLines, JournalDebt, OtherDrivers, StateAndJournal, PowerCut, Close, Sheet, Language):
         names = [n for n in vars(c) if n.startswith('test')]
         suite.addTests(c(n) for n in names)
     return suite

@@ -26,7 +26,7 @@ The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
   refused with `another driver holds` while one lives. The kernel drops the
   lock with its last holder, so a dead driver leaves none. It does not reach
   another user or workstation: use one. A refused step writes neither into the lock file nor into a log. A read-only home: `finish` still runs alone.
-  NFS7 windows and guest gates take the same lock (vc5), refuse to open while a run owes, and owe their rollback or cleanup until an apply of theirs passes.
+  NFS7 windows and guest gates take the same lock (vc5), refuse to open while a run owes, and owe what their journal shows done and not undone (Rocky stopped, a switch, an export, a guest change), whatever their line says; `owed` names the one way out that works then.
 - **No new window while a run owes a finish.** A run owes one if its `state` has
   a `window` line and no `finish passed` after it, unless it was closed by hand
   (end of 5.1). What is missing, damaged or older than its journal or the lock

@@ -527,8 +527,9 @@ class UndoW3(unittest.TestCase):
         for want in ('nfs7-rocky.sh lan-check --run %s' % R5, 'nfs7-rocky.sh boot-check --run %s' % R5):
             self.assertIn(want, tools)
         self.assertEqual([l.split(' ', 1)[1] for l in self.h.journal()],
-                         ['intent undo-w3', 'intent rocky-stopped', 'result rocky-stopped rc=0', 'intent rocky-started',
-                          'result rocky-started rc=0', 'result undo-w3 rc=0'])
+                         ['undo-w3-from %s' % R5, 'intent undo-w3', 'intent rocky-stopped', 'result rocky-stopped rc=0',
+                          'intent undo-net', 'result undo-net rc=0', 'intent rocky-started', 'result rocky-started rc=0',
+                          'result undo-w3 rc=0'])
 
     def test_failed_rollback_starts_rocky_again(self):
         (self.h.t / 'net-rollback-fails').touch()
