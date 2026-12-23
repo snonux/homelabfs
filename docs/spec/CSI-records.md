@@ -24,11 +24,13 @@ and hyphenated, counters are JSON integers up to 2^64-1.
 | Object | Fields in order |
 |---|---|
 | File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7) |
-| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `Authority`, `Publications` (ascending by generation) |
+| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `ReadOnly` (only there if `true`), `Authority`, `Publications` (ascending by generation) |
 | `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
 | Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
 
-Format 1 holds RWO stages only; ROX and RWX are refused (D1, D8). Every change
+RWX is refused (D1). A stage taken as ROX is `ReadOnly`, and its publications are ROX; one
+of a writer has neither, so its bytes are as before `zb5`. An older program refuses a file
+with a read-only stage. A stage never changes from one kind to the other. Every change
 replaces the file: temporary file, file sync, rename, directory sync. After a
 failed write the outcome is unknown, so the store refuses every call until it is
 opened again, except the listings `Current` and `Stages`, which answer from the
@@ -86,8 +88,9 @@ refused; creating one is a separate setup step.
   readoption accepts it. Later publications are then missing, their `g` can be
   issued again, and `Unstage` does not see them: only the node's `mountinfo`
   check protects those mounts.
-- **Limit for D8.** The claim records RW stages only. RO views need a new claim
-  format that shows RO stages to other hosts, or D7 cannot hold between guests.
+- **Read-only stages** take the claim exactly as a writer does, and the claim does not say
+  which kind holds it. So D7 holds between guests, but only one worker reads at a time.
+  Several readers need a claim format that names each of them.
 
 <a id="lost-claim-answers"></a>
 ## What a complete stage answers when its claim is in doubt (yb5)

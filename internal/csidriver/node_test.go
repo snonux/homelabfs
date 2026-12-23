@@ -122,7 +122,7 @@ func TestNodeRefusals(t *testing.T) {
 	}
 }
 
-// RO and subtree views are the host's to refuse (D8): as a reason for not being
+// Subtree views are the host's to refuse (D8): as a reason for not being
 // ready it is final, not a retry.
 func TestNodeStageNotReady(t *testing.T) {
 	r := newRig(t)

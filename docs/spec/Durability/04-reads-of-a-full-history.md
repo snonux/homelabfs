@@ -130,6 +130,8 @@ the service gives the reference without a pin, room or not.
 - `Limits.Pins` no longer bounds readers. `Limits.Lookups`, `Limits.Handles`
   and the front end's own 1,024 references and 256 open handles do.
 - It can be turned on and off at any start: the journal only holds fewer pins.
+- While it is on, the daemon's ready line has `unpinned_reads` and its log says
+  so at the start. Off, both are as before.
 - With it, LOOKUP on a full volume takes a normal reference and no longer needs
   the fallback of task 2c5.
 

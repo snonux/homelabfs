@@ -106,6 +106,18 @@ type nfsReady struct {
 	FailForGood bool `json:"fail_for_good"`
 	DrillHold   bool `json:"drill_hold"`
 	RefuseAll   bool `json:"refuse_all"`
+	// UnpinnedReads says that LOOKUP and READ take no durable pin
+	// (nfs_unpinned_reads, task 3d5); absent when they do.
+	UnpinnedReads bool `json:"unpinned_reads,omitempty"`
+}
+
+// logUnpinnedReads says in the log that nfs_unpinned_reads is on, and nothing
+// when it is off. nfs-supervise keeps the ready line to itself, so the log is
+// what shows which way a supervised run was measured.
+func (n *nfsSettings) logUnpinnedReads(logger *slog.Logger) {
+	if n.unpinnedReads {
+		logger.Info("NFS reads take no durable pin", "nfs_unpinned_reads", true)
+	}
 }
 
 // nfsServeSignals catches nfs-serve's hard-mount signals (task 865):
@@ -177,9 +189,10 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		l.listening.Store(false)
 		l.done <- err
 	}()
+	n.logUnpinnedReads(logger)
 	logger.Info("disposable NFS front end ready", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID, "logical_bytes", n.budget.LogicalBytes)
 	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: info.Volume.String(),
-		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true}); err != nil {
+		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true, UnpinnedReads: n.unpinnedReads}); err != nil {
 		return err
 	}
 	for {

@@ -551,7 +551,7 @@ request is an `invalid request` without an event. With the hook
 served; `rollback-preview` is [refused, naming what it lacks](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). `Config.BackupRelease` serves
 [`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-barrier with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because no configuration starts a checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |

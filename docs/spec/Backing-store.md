@@ -174,6 +174,10 @@ control/
   volumes/<volume-uuid>/store-binding.json    # run prefix applies in the lab
 ```
 
+Today no code writes or reads `CURRENT` or the files under `checkpoints/`: task
+p55 removed the local helpers that did, and the checkpoint of one node is a
+record in `index.db`. `Open` still admits these names and ignores the files.
+
 `aa` is the first two hexadecimal digits of the allocation UUID with hyphens
 removed; UUID components use lowercase canonical hyphenated spelling. The data
 root supplies the home UUID. Foreign payloads never appear under another home's

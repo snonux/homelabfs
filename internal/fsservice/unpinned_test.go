@@ -79,6 +79,19 @@ func TestUnpinnedLookupOfTheRoot(t *testing.T) {
 	f.wantPins("root forgotten", 0, 0)
 }
 
+// The guard itself refuses an open that truncates. Through Dispatch this does
+// not show: fsapi refuses every open that truncates and only reads.
+func TestUnpinnedOpenThatTruncatesIsRefused(t *testing.T) {
+	open := fsapi.Command{Operation: fsapi.Open, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}
+	if !onlyReads(open) {
+		t.Fatal("an open for reading may not ask for no pin")
+	}
+	open.Flags.Truncate = true
+	if onlyReads(open) {
+		t.Fatal("an open that truncates may ask for no pin")
+	}
+}
+
 // Only a lookup and an open that only reads may ask, and never under
 // controlled views, whose references may outlive the generation.
 func TestUnpinnedIsOnlyForReaders(t *testing.T) {

@@ -82,7 +82,7 @@ cache; SIGUSR2. Left over: a SIGKILL within milliseconds of the SIGTERM, before 
 | It told no reason, and the pipe was read to its end within 1 s | Above. A pipe that stays open leaves that unknown |
 | Exactly one stage, `staged`, without the mark | A refused stage is never served again. Any other state serves nobody |
 | No automatic restart is spent, and this one is on disk (slice 2) | A loop of crashes |
-| The [checks before a start](../spec/CSI-supervisor.md#what-it-does) pass, so nobody else has the volume | **An unknown writer**, a missing pool, a broken file |
+| The [checks before a start](../spec/CSI-supervisor.md#what-it-does) pass, so nobody else has the volume | **An unknown writer**, a missing pool, a broken file, or a `view` or `read_only` that was [changed too early](../spec/CSI-views.md#read-only-views) |
 | `nfs_ready_timeout_ms` is at most 120 s | Who set it higher has a slow recovery, which the deadline would end after the full wait |
 | Every part of the volume is on ZFS with `failmode=wait` | [A failed sync](#a-sync-that-fails-while-the-kill-lands) could go unseen |
 | The claim store answers within 10 s and the claim names exactly this stage | **A lost claim**, or a store that is down: a daemon would answer JUKEBOX for as long as that lasts |
