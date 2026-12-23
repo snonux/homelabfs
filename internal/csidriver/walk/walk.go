@@ -267,7 +267,9 @@ func (w *walk) call(x *worker, v string) {
 func (x *worker) staging(v string) string {
 	return x.dir + "/plugins/kubernetes.io/csi/" + v[len(v)-6:]
 }
-func (x *worker) target(v string) string { return x.dir + "/pods/" + x.podName[v] }
+func (x *worker) target(v string) string {
+	return x.dir + "/pods/" + x.podName[v] + "/volumes/kubernetes.io~csi/pv/mount"
+}
 
 func capability() *csi.VolumeCapability {
 	return &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},

@@ -57,8 +57,8 @@ type NodeConfig struct {
 	// directory's use, that of nodemount included.
 	StateDir string
 	// KubeletDir is kubelet's root directory, without a symbolic link in its path.
-	// Staging paths must be below its plugins/kubernetes.io/csi and targets below
-	// its pods.
+	// Staging paths must be below its plugins/kubernetes.io/csi and targets have the
+	// form pods/<UID>/volumes/kubernetes.io~csi/<name>/mount.
 	KubeletDir string
 	// GuestFilter reports whether the guest's filter rules that keep pods away
 	// from the host-only network are present. There is no default: without them
@@ -324,7 +324,8 @@ func (n *Node) NodeUnstageVolume(ctx context.Context, q *csi.NodeUnstageVolumeRe
 // NodePublishVolume bind-mounts the staged view at a pod's target.
 func (n *Node) NodePublishVolume(ctx context.Context, q *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
 	mode, err := checkCapability(q.GetVolumeCapability())
-	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath()), err, checkContext(q.GetVolumeContext()))
+	pod := q.GetVolumeContext()[podUIDKey]
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath(), pod), err, checkContext(q.GetVolumeContext()))
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +335,6 @@ func (n *Node) NodePublishVolume(ctx context.Context, q *csi.NodePublishVolumeRe
 	if err := n.c.checkStaging(q.GetStagingTargetPath()); err != nil {
 		return nil, err
 	}
-	pod := q.GetVolumeContext()[podUIDKey]
 	if pod == "" {
 		return nil, fail(codes.InvalidArgument, "pod-info-missing", "the CSIDriver object must set podInfoOnMount")
 	}
@@ -418,7 +418,7 @@ func (n *Node) publish(ctx context.Context, v view, p csirecord.PublishRequest, 
 
 // NodeUnpublishVolume unmounts a pod's target and removes it if a record knows it.
 func (n *Node) NodeUnpublishVolume(ctx context.Context, q *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
-	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath()))
+	v, err := parseRequest(q.GetVolumeId(), n.c.checkTarget(q.GetTargetPath(), "")) // the call has no pod UID
 	if err != nil {
 		return nil, err
 	}

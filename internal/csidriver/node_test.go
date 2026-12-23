@@ -426,7 +426,7 @@ func TestNodeConflicts(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.stage(viewA), r.publish(viewA, "pod-1"), r.stage(viewB))
 	other := r.publishRequest(viewA, "pod-1")
-	other.VolumeContext[podUIDKey] = "pod-2"
+	other.VolumeCapability = capability(csi.VolumeCapability_AccessMode_SINGLE_NODE_MULTI_WRITER)
 	_, err := r.node.NodePublishVolume(t.Context(), other)
 	r.want(err, codes.Unavailable, "target-busy")
 	readonly := r.publishRequest(viewA, "pod-1")
@@ -439,9 +439,9 @@ func TestNodeConflicts(t *testing.T) {
 	// A mount that no record explains is preserved, and so is what lies in a target.
 	r.guest.Mounted[r.target("unknown")] = true
 	r.want(r.unpublish(viewA, "unknown"), codes.FailedPrecondition, "unknown-mount")
-	r.ok(r.publish(viewA, "full"), os.WriteFile(r.target("full/file"), nil, 0o600))
+	r.ok(r.publish(viewA, "full"), os.WriteFile(r.target("full")+"/file", nil, 0o600))
 	r.want(r.unpublish(viewA, "full"), codes.Internal, "target-not-removed")
-	r.ok(os.Remove(r.target("full/file")), r.unpublish(viewA, "full"))
+	r.ok(os.Remove(r.target("full")+"/file"),r.unpublish(viewA, "full"))
 	// The mount is gone below a record (K04).
 	delete(r.guest.Mounted, r.staging(viewA))
 	r.want(r.publish(viewA, "pod-3"), codes.FailedPrecondition, "mount-gone")

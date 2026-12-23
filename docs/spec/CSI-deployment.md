@@ -114,9 +114,9 @@ round, fails.
 {
   "command": "/homelabfs-csi",
   "controller": ["controller", "--endpoint=unix:///run/homelabfs-csi/csi.sock", "--views=/config/views.json"],
-  "node-launch": ["node-launch", "--node=$(NODE_NAME)", "--nodes=/config/nodes.json", "--install-dir=/guest-libexec"],
+  "node-launch": ["node-launch", "--node=$(NODE_NAME)", "--nodes=/config/nodes.json", "--install-dir=/guest-libexec", "--metrics-dir=/var/lib/node_exporter/textfile_collector"],
   "registrar": ["--csi-address=/plugin/csi.sock", "--kubelet-registration-path=/var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock"],
-  "node": ["node", "--endpoint=unix:///var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock", "--cluster=CLUSTER", "--worker=WORKER", "--host-api=HOST_API", "--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"],
+  "node": ["node", "--endpoint=unix:///var/lib/kubelet/plugins/csi.homelabfs.buetow.org/csi.sock", "--cluster=CLUSTER", "--worker=WORKER", "--host-api=HOST_API", "--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi", "--metrics-dir=/var/lib/node_exporter/textfile_collector"],
   "unit": {"Name": "homelabfs-csi-node-RANDOM.service", "Type": "exec", "CollectMode": "inactive-or-failed", "KillMode": "process", "SendSIGKILL": "no", "Restart": "no", "OOMPolicy": "continue", "TimeoutStopSec": "60"},
   "host_paths": {
     "/run/dbus": "node-launch: the guest's system bus",
@@ -152,11 +152,17 @@ round, fails.
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
   these fields, in this order. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
-- **Arguments** are `--name=value`, each once, and all required but two, which no manifest
-  has and `node-launch` hands on to `node`. With `--metrics-dir=DIR` the driver writes its
-  [metrics](CSI-driver.md#metrics) there. `--kubelet-dir=DIR` names kubelet's root directory
-  if it is not `/var/lib/kubelet`; the manifests' host paths then have to change too. An error
-  never repeats an argument that it does not know.
+- **Arguments** are `--name=value`, each once, and all required but two, which `node-launch`
+  hands on to `node`. With `--metrics-dir=DIR` the driver writes its
+  [metrics](CSI-driver.md#metrics) there. `--kubelet-dir=DIR`, which no manifest has, names
+  kubelet's root directory if it is not `/var/lib/kubelet`; the manifests' host paths then
+  have to change too. An error never repeats an argument that it does not know.
+- **`/var/lib/node_exporter/textfile_collector`** on the guest is the manifest's metrics
+  directory: without it only the log would warn of the credentials' end. It gives the pod
+  nothing new: the unit writes there, which is root on the guest anyway, and the pod mounts no
+  path for it. The administrator makes it, for root to write and others to read, and points
+  the guest's node_exporter at it. **If it is missing, or others can write there, the driver
+  does not start.** An administrator without node_exporter takes the argument out.
 - **Kubelet's root directory** has to exist, belong to root and be reached over no link and no
   place that another user can change. The driver mounts and removes only
   [below it](CSI-driver.md#paths).

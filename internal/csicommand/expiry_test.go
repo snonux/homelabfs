@@ -4,6 +4,7 @@ package csicommand
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -65,6 +66,12 @@ func TestCredentialsEndIsShown(t *testing.T) {
 	}
 	if !strings.Contains(r.log.String(), "2096-10-02T07:06:40Z") {
 		t.Errorf("log:\n%s", r.log.String())
+	}
+	// The alert rule names this gauge and warns as early as the log.
+	rules, err := os.ReadFile("../../docs/ops/alerts/homelabfs.rules.yml")
+	must(t, err)
+	if want := fmt.Sprintf("expr: %s - time() < %d\n", expiryMetric(r.ends).Name, expiryWarning/time.Second); !strings.Contains(string(rules), want) {
+		t.Errorf("no rule has %q", want)
 	}
 }
 

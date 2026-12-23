@@ -22,22 +22,44 @@ func (c NodeConfig) stagingRoot() string {
 
 func (c NodeConfig) targetRoot() string { return filepath.Join(c.KubeletDir, "pods") }
 
-func (c NodeConfig) checkStaging(p string) error { return checkPlace(p, c.stagingRoot(), "staging-path") }
-func (c NodeConfig) checkTarget(p string) error  { return checkPlace(p, c.targetRoot(), "target-path") }
+func (c NodeConfig) checkStaging(p string) error {
+	return checkPlace(p, c.stagingRoot(), "staging-path")
+}
 
-// checkKubeletDir checks the directory's name and that no mount of the records lies
-// outside: kubelet would never name that one again.
+// checkTarget takes only kubelet's own path for the CSI volume of a pod, of this pod
+// if the call names it. Between this check and the mount somebody who can write on
+// the way could still lead it elsewhere, and there only kubelet writes. Every other
+// place below pods can be a pod's, such as an emptyDir on the disk.
+func (c NodeConfig) checkTarget(p, pod string) error {
+	if !c.isTarget(p, pod) {
+		return fail(codes.InvalidArgument, "target-path", "%q is not %s/<UID of the pod>/%s/<name>/mount", p, c.targetRoot(), podVolumes)
+	}
+	return checkPlace(p, c.targetRoot(), "target-path")
+}
+
+// podVolumes is where kubelet has a pod's CSI volumes.
+const podVolumes = "volumes/kubernetes.io~csi"
+
+// isTarget looks at the form of a clean path only. An empty pod is any pod.
+func (c NodeConfig) isTarget(p, pod string) bool {
+	rest, ok := strings.CutPrefix(p, c.targetRoot()+"/")
+	parts := strings.Split(rest, "/")
+	return ok && len(parts) == 5 && (pod == "" || parts[0] == pod) && parts[1]+"/"+parts[2] == podVolumes && parts[4] == "mount"
+}
+
+// checkKubeletDir checks the directory's name and that every mount of the records is
+// in a place that a call can name: no other one could be ended.
 func (c NodeConfig) checkKubeletDir() error {
 	if err := checkPath(c.KubeletDir, "kubelet-directory"); err != nil {
 		return err
 	}
 	for _, r := range c.Mounts.Records() {
-		root := c.stagingRoot()
+		ok := below(r.Target, c.stagingRoot())
 		if r.ID.Publication != 0 {
-			root = c.targetRoot()
+			ok = c.isTarget(r.Target, "")
 		}
-		if r.Holds() && !below(r.Target, root) {
-			return fmt.Errorf("csidriver: %s may still be mounted and is not below %s", r.Target, root)
+		if r.Holds() && !ok {
+			return fmt.Errorf("csidriver: %s may still be mounted and is no place of kubelet's in %s", r.Target, c.KubeletDir)
 		}
 	}
 	return nil

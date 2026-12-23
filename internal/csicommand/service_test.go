@@ -157,7 +157,7 @@ func TestNodeService(t *testing.T) {
 	}
 	_, err = node.NodeStageVolume(t.Context(), r.stageRequest())
 	must(t, err)
-	handle, target := r.stageRequest().GetVolumeId(), filepath.Join(r.config.kubelet, "pods/pod")
+	handle, target := r.stageRequest().GetVolumeId(), filepath.Join(r.config.kubelet, "pods/pod-1/volumes/kubernetes.io~csi/pv/mount")
 	_, err = node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: r.staging(), TargetPath: target,
 		VolumeCapability: writer, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": "pod-1"}})
 	must(t, err)

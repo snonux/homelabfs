@@ -56,7 +56,14 @@ unstage, publish and unpublish take only
 
 - staging paths below `plugins/kubernetes.io/csi/`, where kubelet stages every CSI volume. The
   rest of `plugins/` is refused: the registrar can write the driver's own directory there;
-- targets below `pods/`.
+- targets of kubelet's own form `pods/<pod UID>/volumes/kubernetes.io~csi/<name>/mount`, with
+  one component for each. For a publish the UID must be the request's `pod.uid`; an
+  unpublish carries none.
+
+The path is checked first and mounted later, by name, so this form is what keeps a pod from
+changing it in between: only kubelet writes on that way
+([what rests on that](../Security.md#pods-and-the-csi-services)). A pod's `emptyDir` also
+lies below `pods/`, and the pod can swap directories there for links.
 
 The way from there to the path's parent must have no symbolic link and cross no other
 mount, or the call answers `INVALID_ARGUMENT` (`staging-path`, `target-path`). The path
@@ -64,8 +71,8 @@ itself is not looked at, because a dead mount there could block.
 
 - **Unpublish removes a directory only if a mount record of this view names it as a target.**
   Any other one stays, and the call succeeds: kubelet removes its own.
-- `NewNode` fails while a mount that may exist lies outside: with another directory
-  kubelet would never end it. Change the directory only when nothing is mounted.
+- `NewNode` fails while a mount that may exist is in no such place: no call could name it
+  to end it. Change the directory only when nothing is mounted.
 
 ## Error codes
 
@@ -75,10 +82,10 @@ before an unknown volume.
 | Case | gRPC code |
 |---|---|
 | RWX; ROX and any RO or subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
-| RWOP and any other mode; a refused PV field; a missing field | `INVALID_ARGUMENT` |
+| RWOP and any other mode; a refused PV field; a missing field; a path that is [not kubelet's](#paths) | `INVALID_ARGUMENT` |
 | Not ready, claim held elsewhere, an older mount or live superblock, host unreachable | `UNAVAILABLE` |
 | Another call works on the same volume | `ABORTED` |
-| The target is recorded with another pod or mode | `ALREADY_EXISTS` |
+| The target is recorded with another mode | `ALREADY_EXISTS` |
 | Unknown volume or view | `NOT_FOUND` |
 | Host, mount, umount or `statfs` did not end in time | `DEADLINE_EXCEEDED` |
 | `umount-busy`, `intent-write` and unknown errors | `INTERNAL` |
@@ -191,9 +198,13 @@ counters `homelabfs_csi_umount_waits_total`, `…_attempts_total`,
 view and outcome. An effort that gave up and ended later counts once for each
 outcome. They start from zero with each driver. The command adds the gauge
 `homelabfs_csi_credentials_expiry_timestamp_seconds`, the Unix time at which the node's
-certificate or its host's CA ends, whichever is first.
+certificate or its host's CA ends, whichever is first. The alert
+`HomelabFSCSICredentialsExpire` ([rule file](../ops/alerts/homelabfs.rules.yml), installed
+nowhere) warns 14 days before and pages 2 days before. It cannot fire for a guest whose
+file was never written.
 
-**Off by default.** With `--metrics-dir=DIR` the node service writes them to
+**Off by default in the command**; the [node manifest](CSI-deployment.md#what-the-command-must-provide)
+turns it on. With `--metrics-dir=DIR` the node service writes them to
 `DIR/homelabfs-csi-<worker>.prom`, every 30 s and once when it stops, for the
 textfile collector of node_exporter: there is
 [no listener](Observability.md#exposition-and-listener-gap-10-decision). DIR is on the
@@ -234,8 +245,11 @@ HFS_CSI_SANITY=1 go test -race -run '^TestCSISanity$' -v ./internal/csidriver
 
 csi-sanity gets every volume from `CreateVolume`. The test therefore puts a small
 stand-in before the Controller that returns one static view. The driver has no
-such call and the stand-in does not advertise it. Result of 2026-12-22: 29
-passed, 0 failed, 73 skipped, 1 pending:
+such call and the stand-in does not advertise it. csi-sanity names every target
+`<directory>/target` and has no option for that, so the test gives it kubelet's directory,
+turns `target` into `mount` before the driver sees the request, and lets csi-sanity look at
+the real path (`--csi.checkpathcmd`). The driver itself makes no exception for it. Result of
+2026-12-23: 29 passed, 0 failed, 73 skipped, 1 pending:
 
 | Skipped | Tests | Reason |
 |---|---|---|

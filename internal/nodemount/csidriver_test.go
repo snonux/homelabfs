@@ -45,6 +45,7 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 			}
 		}
 		start()
+		const target = "/kubelet/pods/pod-1/volumes/kubernetes.io~csi/pv/mount"
 		handle := volume.String() + "/music-writer"
 		capability := &csi.VolumeCapability{AccessMode: &csi.VolumeCapability_AccessMode{Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER},
 			AccessType: &csi.VolumeCapability_Mount{Mount: &csi.VolumeCapability_MountVolume{}}}
@@ -53,12 +54,12 @@ func TestCSINodeServiceOverTheLibrary(t *testing.T) {
 			return err
 		}
 		publish := func() error {
-			_, err := node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/plugins/kubernetes.io/csi/stage", TargetPath: "/kubelet/pods/pod",
+			_, err := node.NodePublishVolume(t.Context(), &csi.NodePublishVolumeRequest{VolumeId: handle, StagingTargetPath: "/kubelet/plugins/kubernetes.io/csi/stage", TargetPath: target,
 				VolumeCapability: capability, VolumeContext: map[string]string{"csi.storage.k8s.io/pod.uid": "pod-1"}})
 			return err
 		}
 		unpublish := func() error {
-			_, err := node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: "/kubelet/pods/pod"})
+			_, err := node.NodeUnpublishVolume(t.Context(), &csi.NodeUnpublishVolumeRequest{VolumeId: handle, TargetPath: target})
 			return err
 		}
 		unstage := func() error {
