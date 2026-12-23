@@ -1,7 +1,8 @@
-PASS
+BLOCKED
 
-(Round 2 at ec777f81, at the end: PASS; K1 and K2 are closed, N1 settled, N3
-done. Round 1 at 6441bab6 was PASS with conditions.)
+(Reuse, 9c5-reuse at 36f22464, at the end: BLOCKED on R1, a write into the kept
+store under the text "Nothing was changed". Round 2 at ec777f81 was PASS; round 1
+at 6441bab6 was PASS with conditions.)
 
 # Durability review: the torn tail repair as built (9c5-repair, 6441bab6)
 
@@ -471,3 +472,161 @@ All at ec777f81 plus `review_9c5_round2_test.go` (8cc55442 on
   above; the 8 MiB case with `REVIEW_C6_MAX=1` (230 s in all).
 - `go test ./internal/daemoncli/ ./internal/storage/storagecrash/ -run 'RepairTail|Torn|RepairChild'`:
   ok (11 s, 23 s).
+
+## Reuse (9c5-reuse, 36f22464 against 721945c0)
+
+Scope: commit 36f22464. The other commits in the range are o55 power-cut work,
+which I did not review.
+
+**Verdict: BLOCKED** on one finding, R1. The fix is one option.
+
+The rest holds:
+
+- every pointer, store and checkpoint case I tried is refused or planned as a
+  start would plan it;
+- the store is not changed in any other case;
+- a kill at each step followed by a start with Reuse and Trim serves every
+  acknowledged file (the author's test);
+- the moved code changes no normal start, except one stricter refusal in
+  nfsdev (R2).
+
+### R1: the repair writes into the kept store, and says it changed nothing (BLOCKING)
+
+**Reproduce:**
+`go test ./internal/daemoncli/ -run TestReviewEmptyIndexStaysEmpty` on
+`9c5-code-review-tests` (09ee5b0d). It fails at 36f22464.
+
+**Steps:**
+
+1. Take a trimmed, torn volume (`tornTrimmed`).
+2. Truncate the kept store's `data/index.db` to 0 bytes. A crash between the
+   creation of the file and bbolt's first meta pages leaves this, and so does
+   damage.
+3. Run the dry run.
+
+**Result:**
+
+- The command refuses with C7 ("bucket meta missing … Nothing was changed; keep
+  the volume").
+- `index.db` now has 16384 bytes. bbolt's `Open` without `ReadOnly` calls
+  `db.init()` on an empty file: four pages, then fdatasync (bbolt v1.4.3,
+  `db.go:267`).
+- `index.OpenBolt` opens read-write, also with `Existing: true`, and
+  `storage.ReadKeptEvidence` uses it.
+
+**Why it blocks:**
+
+- **False claims.** The page and the plan say "This command only reads it". The
+  refusal says "Nothing was changed". `ReadKeptEvidence`'s comment says "It
+  changes nothing". On a trimmed volume this store is the only copy of the
+  past.
+- **Evidence altered.** AGENTS.md says to preserve failed resources. The 0-byte
+  file is the evidence of the crash, and the dry run, which promises to change
+  nothing, replaces it with an empty valid database.
+
+The outcome of a later start does not change. It refuses the store either way,
+and its own read-write open would do the same write.
+
+**Fix.** `ReadKeptEvidence` opens the index with `bolt.Options{ReadOnly: true}`.
+That takes a shared lock, opens the file `O_RDONLY`, and can neither initialise
+nor commit; on an empty file it returns an error. `checkExisting` and the record
+reads are already views. Keep my test as the guard.
+
+No other write: with `ReadOnly` unset bbolt also commits once at open when the
+freelist is not synced, but no code here sets `NoFreelistSync`.
+
+### 1. Pointers, stores and checkpoints
+
+| Case | Result | Evidence |
+|---|---|---|
+| Checkpoint at the torn frame | C7, store unchanged | `TestRepairTailStoreNamesTheTornFrame` |
+| Checkpoint behind it, same frame hash | planned; the cut keeps what it names | `TestRepairTailTrimmed` |
+| Checkpoint beside it: the frame it names has another hash | C7 (`checkRecord` compares SHA-256) | round 1, unchanged |
+| Store of another volume | C7, `mismatching format marker` (new `checkDataMarker`) | `store-of-another-volume` |
+| Store of an earlier epoch of this volume | same marker, older record; C3 if the journal begins after its floor and next floor, else the plan a start with that pointer would make | read: `chooseAnchor` is shared with the start |
+| One page damaged: the newer bbolt meta | bbolt takes the older meta, an older checkpoint; planned, cut; a start with Reuse and Trim serves all 24 files; store byte for byte unchanged | `TestReviewDamagedMetaPage` |
+| Index damaged as a whole, or gone | C7 | `index-damaged`, `index-gone` |
+| Index of 0 bytes | C7, but written to | R1 |
+| Pointer half written | `PublishFile` writes `REUSE.tmp` and renames; a damaged `REUSE` is C7 | `pointer-garbage`, `pointer-empty` |
+| Pointer to nowhere, to a directory, a link, outside | C7 | `pointer-*` |
+| Pointer to a store that a crash left behind | the pointer is published only in `WorkspaceReady`, after the store can serve; an empty workspace behind it is C7 ("holds no store") | `store-empty` |
+| Two stores | the pointer decides, as for a start; the other is not opened | read |
+| Journal trimmed further than the checkpoint | without the segment that ends at the floor: legal, same digest. One more segment gone: C3, with and without `--confirm` | `TestReviewTrimmedFurther` |
+| Trimmed journal, pointer gone | C3 "the journal was trimmed and begins at frame N, and workspaces/REUSE names no kept store" | `pointer-gone` |
+
+### 2. Does the command write into the store?
+
+Apart from R1, no:
+
+- `keptstore.Read` reads the pointer.
+- `privateDir` only stats.
+- `vfs.NewOS` opens a root.
+- `checkDataMarker` reads `format.json`.
+- bbolt takes an exclusive `flock` on `index.db`. That is a lock, and it changes
+  no byte and no mtime. It is released at close.
+
+The author's `requireSameStore` compares every file of `workspaces/` byte for
+byte after each step; my tests do the same. Access times may move with
+`relatime`; nothing reads them.
+
+### 3. A kill or a power cut at every step, then a start with Reuse and Trim
+
+- **Kills.** `TestRepairTailTrimmedKilled` kills the command at J0, at each
+  evidence write and its sync, after the truncate, and at "done". After each it
+  compares the store and checks the second plan. At the end it starts twice with
+  Reuse and Trim and reads all 24 acknowledged files. It passes here.
+- **Power cuts.** The journal side is unchanged from round 1, and the store is
+  never written (once R1 is fixed), so a power cut can only bring back the tail.
+  The second run then finds the same evidence. That is argued; it is measured
+  only with `HFS_ZFS_TAIL_TRIMMED=1` on a lab VM, which I did not run.
+- **After the cut**, the guard of the kept checkpoint stays on (C8 demands it
+  for a floor), so the start takes the crash path. My damaged-meta test also ran
+  that start from an older checkpoint and served everything.
+
+### 4. The moved code
+
+- **`storage/format.go`.** `checkMarkers` now calls `checkMarker` with the same
+  fields and limits (`s.config` after `newStore` filled `Limits.FileBytes`): the
+  same behaviour. `checkDataMarker` is used only by the repair.
+- **`keptstore.Read`.** It is the old `nfsdev.readReusePointer`, with two
+  changes:
+  - **R2 (non-blocking):** a `REUSE` that is a dangling symlink was "no
+    pointer" before, so an nfsdev start made a fresh workspace and published a
+    new pointer over the link. Now it is an error and the start refuses. That
+    fails closed and is right for a trimmed volume, but it is a change to a
+    normal start, and no doc names it.
+  - The quoted pointer is cut to 80 characters in the error.
+- **`nfsdev/volume.go`** only calls it.
+- **Tests.** The nfsdev, storage and storagecrash tests for reuse, pointer,
+  marker and torn tail pass.
+
+### 5. The operator page
+
+I found no advice that leads to removing the store:
+
+- The new "A trimmed volume" section says never to touch `workspaces/` or
+  `REUSE`. It says to restore only the whole volume directory, from one
+  snapshot, to a new place, keeping the old one.
+- The C3 row for a missing pointer says "the store is probably still in
+  `workspaces/`. Remove nothing there and ask".
+- The C7 rows say "do not empty or remove the store", "do not correct the
+  pointer by hand".
+- "Making room" still says that nothing inside a stopped volume can be deleted.
+- The plan and "done" print the store's path with "Never remove, move or empty
+  that directory", but only when the floor is above zero. A store without a
+  floor is not the only copy, so that is right.
+
+One wording point, which R1's fix resolves: "This command only reads it" is
+false today for a 0-byte index.
+
+### What I ran (Reuse)
+
+- `go test ./internal/daemoncli/ -run 'TestReview(EmptyIndex|DamagedMeta|TrimmedFurther)' -v`:
+  `TestReviewEmptyIndexStaysEmpty` FAILS (R1); the other two pass.
+- `go test ./internal/daemoncli/ ./internal/storage/storagecrash/ -run 'RepairTail|TornTail'`:
+  ok.
+- `go test ./internal/nfsfront/nfsdev/ ./internal/storage/ -run 'Reuse|Pointer|Marker|Format|Kept|Reopen'`:
+  ok.
+
+Tests: `internal/daemoncli/review_9c5_reuse_test.go` on `9c5-code-review-tests`
+(09ee5b0d).
