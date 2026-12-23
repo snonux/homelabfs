@@ -7,9 +7,35 @@ import (
 	"os/exec"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
+
+// TestCSIClaimCommandEtcd makes the first claim in a real etcd and stages with it.
+func TestCSIClaimCommandEtcd(t *testing.T) {
+	etcd := openCSIClaims
+	r := newCSIRig(t)
+	openCSIClaims = etcd // newCSIRig's cleanup restores it too
+	r.file.EtcdEndpoints = []string{startEmbeddedEtcd(t, r.pki)}
+	r.save()
+	r.init()
+	_, stop := startNFSServe(t, r.config)
+	for _, want := range []string{admin.CSIClaimCreated, admin.CSIClaimExists} {
+		if c, err := r.claim(r.confirmed()...); err != nil || c.State != want || c.Worker != "" {
+			t.Fatalf("%+v %v, want %s", c, err, want)
+		}
+	}
+	staged := r.stage()
+	r.wantNFS("staged", 0)
+	if c, err := r.claim(r.confirmed()...); err != nil || c.State != admin.CSIClaimExists || c.Worker != "r0" || c.Stage != staged.Stage {
+		t.Fatalf("held %+v %v", c, err)
+	}
+	r.wantNFS("still staged", 0)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // TestCSIKilledDaemonHelper is the process that TestCSIKilledDaemon kills.
 func TestCSIKilledDaemonHelper(t *testing.T) {

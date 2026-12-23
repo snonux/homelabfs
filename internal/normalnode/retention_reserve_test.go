@@ -94,6 +94,9 @@ func TestRetentionPeersFollowAuthority(t *testing.T) {
 		t.Fatalf("new work without an authority: %v", err)
 	}
 	a := testAuthorityValue()
+	if err := n.promiseStartup(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
 	if err := n.repl.Install(a); err != nil {
 		t.Fatal(err)
 	}

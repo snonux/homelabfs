@@ -32,11 +32,20 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 | The `nfs_csi` file or its directory is missing or broken | Refuse-all: the main file names the address and client. No daemon can be started and a stop is refused until SIGHUP finds it repaired |
 | The main file is missing, broken, not readable within 10 s or names no export, or another supervisor runs | Exit status 1; nothing answers. Repair it, or run `nfs-serve --refuse-all` with a file that names the export |
 | The daemon is not ready in time, or its ready line names another export or records directory | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
-| SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started |
-| SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all |
+| SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. It forgets an earlier IO: **first [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
+| SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. The new daemon forgets an earlier IO: **first [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGTERM or SIGINT | Refused while any stage is recorded, in whatever state, or the records cannot be read. Else it ends the daemon, looks again, and exits 0. A stage that was recorded meanwhile brings the daemon back |
-| SIGUSR1 | Passed to a serving daemon (fail for good) |
+| SIGUSR1 | Passed to a serving daemon (it fails the volume until its next start) |
 | The supervisor is killed | The daemon goes on, also if it was just starting. The next supervisor waits until it ends, then refuses. A killed supervisor that was refusing leaves nobody answering until the next one starts, which starts the daemon |
+
+**Before every SIGHUP, look at the claim.** A stage that got `NFS3ERR_IO` because of its
+claim is refused only as long as that daemon lives
+([IO stays](CSI-records.md#lost-claim-answers)). The new daemon serves it again if the claim
+names it by then, also while another worker still has its own stage: then both write. The
+checks do not look at this, and the state is `serving` although the daemon answers IO.
+So first ask the export or `Status`. If it answers IO, or refuse-all runs and the daemon's
+log says "the stage got IO", make sure at every other host that none has or had a stage since.
+That holds for new certificates too, for a new supervisor and for a reboot of this host.
 
 **The checks:** the configuration and the `nfs_csi` file are valid and name the supervised
 export; the parent directories exist; the keys and certificates can be used; the node's

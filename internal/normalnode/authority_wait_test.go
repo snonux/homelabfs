@@ -104,6 +104,72 @@ func TestTransitionParticipantCanceledBehindAnotherI3(t *testing.T) {
 	}
 }
 
+// A change that waits for a pass is visible while it waits, and only then.
+func TestRetentionObservesWaitingChange(t *testing.T) {
+	f := newGCFixture(t, 8, 7)
+	var once sync.Once
+	entered, hung := make(chan struct{}), make(chan struct{})
+	f.leases.onAcquire = func(context.Context) { once.Do(func() { close(entered); <-hung }) }
+	n := f.start(t)
+	<-entered
+	if o, _ := n.RetentionObservation(); o.ChangesWaiting != 0 {
+		t.Errorf("%d changes wait before any began", o.ChangesWaiting)
+	}
+	installed := make(chan error, 1)
+	go func() { installed <- n.repl.Install(testAuthorityValue()) }()
+	seen := false
+	for end := time.Now().Add(2 * time.Second); !seen && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		o, _ := n.RetentionObservation()
+		seen = o.ChangesWaiting == 1
+	}
+	if !seen {
+		t.Error("the waiting Install is not reported")
+	}
+	close(hung)
+	if err := <-installed; err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := n.RetentionObservation(); o.ChangesWaiting != 0 {
+		t.Errorf("%d changes still wait", o.ChangesWaiting)
+	}
+}
+
+// A leaser whose Release hangs holds an Install up only for ReleaseTimeout.
+// The pass reports it, and a lease that may still be held lets nothing go.
+func TestRetentionReleaseIsBounded(t *testing.T) {
+	f := newGCFixture(t, 8, 7)
+	stop, entered := make(chan struct{}), make(chan struct{}, 1)
+	f.leases.onRelease = func(ctx context.Context) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-stop:
+			return errInjected
+		}
+	}
+	cfg, _ := setup(t)
+	cfg.Replication = f.config(t)
+	cfg.Replication.Retention.ReleaseTimeout = 50 * time.Millisecond
+	cfg.Replication.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
+	n, err := Start(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Close() })
+	<-entered
+	installed := make(chan error, 1)
+	go func() { installed <- n.repl.Install(testAuthorityValue()) }()
+	prompt(t, "Install beside a hung Release", installed, nil)
+	close(stop)
+	waitGC(t, n, func(o RetentionObservation) bool { return o.Passes > 0 && o.Err != nil })
+	morePasses(t, n, 3)
+	f.wantIntact("a lease that may still be held")
+}
+
 // Every wait of I3 looks at the context again, also when the wait succeeded:
 // the participant's lock, the change of the lease and Replication's lock.
 func TestAuthorityChangeRechecksContext(t *testing.T) {

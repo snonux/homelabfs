@@ -137,7 +137,9 @@ waiting.
 - `Machine` asks before it stages a grant. Without room it reports `Waiting`
   and keeps the request at the head; the next `Step` tries again. It is not
   told when a trim made room. Until then the whole closure waits behind that
-  request, also for a grant that is too large ever to fit. A refused selection does not poison it; `Choose`
+  request, also for a grant that is too large ever to fit. Only a closing
+  snapshot gate ends the wait: it answers the request `BUSY`, so that the
+  checkpoint which lets a trim make room can be captured. A refused selection does not poison it; `Choose`
   can be repeated.
 - `Origin` returns `ErrFull`. At `Submit` the operation was not registered or
   sent. Later the operation keeps the state of its durable frames (`Status`

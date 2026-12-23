@@ -108,6 +108,7 @@ LIVE = [
         ("docs/spec/Checkpoints.md", "Checkpoints, bootstrap and all-origin reclamation."),
         ("docs/spec/Checkpoints-W3-cleanup.md", "W3 bounds and cleanup: room for release frames, retired intents and spool files."),
         ("docs/spec/Checkpoints-W3-daemon-retention.md", "W3 daemon retention GC of the own origin stream (off by default)."),
+        ("docs/spec/Checkpoints-W3-producer.md", "W3 checkpoint producer: store, publication, archive and baseline formats (off by default)."),
         ("docs/spec/Versioning.md", "Versioning and rolling-upgrade compatibility."),
         ("docs/spec/Power-lifecycle.md", "Isolated cluster shutdown, maintenance and cold start."),
         ("docs/spec/Backup-policy.md", "Disposable canary backup and restore policy."),

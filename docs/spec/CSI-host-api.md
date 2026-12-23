@@ -61,7 +61,7 @@ checks in order and the wire format.
   node service that breaks the rule above. A `Stage` or `Publish` that finds its
   generation already recorded revokes the front end, takes a higher epoch, readopts
   the records and grants, and only then answers; a complete stage's claim is read
-  first, and an unreachable store changes nothing. Every end of a stage takes a higher
+  first (also for a first `Publish`), and an unreachable store changes nothing. Every end of a stage takes a higher
   epoch too. An older `Unstage`, `Unpublish` or `Stage` is then `stale-authority`. Not
   so after an `Unpublish`, because each ending pod would then disturb all others:
   a `Publish` that comes later leaves a record without a mount. That blocks
