@@ -1,0 +1,13 @@
+1798020436 plan passed
+1798020456 facts passed
+1798020458 install started
+1798020459 install passed
+1798020501 window started
+1798020543 clean-stop passed
+1798020557 changed-launch passed
+1798020685 lost-supervisor passed
+1798020836 hung-guest passed
+1798020898 lost-connection passed
+1798020898 window passed
+1798020929 finish passed
+1798020952 uninstall passed

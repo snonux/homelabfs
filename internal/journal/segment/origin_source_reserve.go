@@ -10,9 +10,10 @@ import (
 
 // The room that keeps a trimmed stream able to finish and to be trimmed
 // (task ib5; docs/spec/Checkpoints-W3-cleanup.md, "Room"). With ReserveRelease
-// the source holds back three rooms: one frame for everything an open slot
-// still owes (origin_source_slots.go), the frames of a trim's releases, and
-// receiver checkpoints (origin_source_ckroom.go).
+// the source holds back four rooms: one frame for everything an open slot
+// still owes (origin_source_slots.go), the later records of a snapshot set
+// (origin_source_sets.go), the frames of a trim's releases, and receiver
+// checkpoints (origin_source_ckroom.go).
 
 const (
 	// releaseRoomFrames release frames always fit behind new work: a trim
@@ -33,12 +34,14 @@ var ErrNoRoom = fmt.Errorf("origin source: no room for the frame, nothing writte
 // trim's release frames need, else it refuses with ErrNoRoom. The class of a
 // frame comes from its kind and the grant it names, never from the caller:
 //
-//   - a frame that an open slot owes is always taken: its room was counted
-//     when the slot opened;
-//   - another frame that finishes something leaves what open slots are owed,
-//     the checkpoint room and one release frame;
+//   - a frame that an open slot or snapshot set owes is always taken: its room
+//     was counted when the slot or the set opened;
+//   - another frame that finishes something leaves what open slots and sets are
+//     owed, the checkpoint room and one release frame;
 //   - every other frame leaves that and releaseRoomFrames release frames, or
-//     as many as one instance holds. A grant counts all its later frames;
+//     as many as one instance holds. A grant and the REQUESTED of a snapshot
+//     set count all their later frames. Only
+//     the first frame of the stream leaves no checkpoint room;
 //   - a receiver checkpoint refused so may still use the room of its stream, or
 //     the spare one of its peer (checkpointRoom). Both are held for each of
 //     peers from the start on, before that has a checkpoint here; see
@@ -59,10 +62,10 @@ func (s *OriginSource) ReserveRelease(ctx context.Context, peers []record.UUID) 
 		return s.err
 	}
 	listed := peerSet(s.stream.Origin, peers)
-	if s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || !s.holdsCheckpoints(2*len(listed)) {
+	if s.limit.Segments < 2 || s.limit.Bytes < 2*ReleaseRoomBytes || !s.holdsCheckpoints(2*len(listed), len(listed)) {
 		return ErrLimit
 	}
-	slots, foreign := map[record.NormalRef]openSlot{}, map[record.OriginStream]foreignStream{}
+	slots, foreign, sets := map[record.NormalRef]openSlot{}, map[record.OriginStream]foreignStream{}, map[record.UUID]openSet{}
 	for n := s.first; n < s.next; n++ {
 		data, err := s.readFrame(ctx, n)
 		if err != nil {
@@ -73,11 +76,12 @@ func (s *OriginSource) ReserveRelease(ctx context.Context, peers []record.UUID) 
 			return err
 		}
 		f.note(slots)
+		f.noteSet(sets)
 		if c, ok := s.covers(f); ok {
 			foreign[c] = foreignStream{last: n}
 		}
 	}
-	s.slots, s.foreign, s.peers, s.reserve = slots, foreign, listed, true
+	s.slots, s.sets, s.foreign, s.peers, s.reserve = slots, sets, foreign, listed, true
 	s.spareUsed = map[record.UUID]int{}
 	s.addCopies()
 	return nil
@@ -126,7 +130,9 @@ func (s *OriginSource) Admits(data []byte) error {
 }
 
 // ReserveState describes the reserve. Open counts the open slots, announced
-// ones included, and Owed the frames they still need. Full means that a small
+// ones included, Sets the snapshot sets that may still write here, and Owed the
+// frames both still need. A set that is captured or aborted keeps the room of
+// its releases until a DISCARD or RETIRE. Full means that a small
 // frame of new work would be refused now. Short means that the open slots and
 // one release frame do not fit, which only a stream that was already that full
 // when the reserve was turned on can report: it needs more instances, or a
@@ -139,7 +145,9 @@ func (s *OriginSource) Admits(data []byte) error {
 // each, those of earlier journals, and for Unlisted streams of other origins:
 // one that left, or a set of peers that is out of date. UsedUp is the number of
 // rooms with nothing left: further checkpoints of those streams wait for a trim
-// of this one.
+// of this one. StreamsLeft is how many more streams, such as the next journals
+// of peers that restart, have room before NoCheckpoints; 0 while the peers are
+// unknown.
 //
 // These states refuse all new work (Full) and do not end by a trim alone.
 // PeersUnknown: nobody named the peers yet. NoCheckpoints: the limits are too
@@ -150,12 +158,13 @@ func (s *OriginSource) Admits(data []byte) error {
 // without a trim between them. It ends when the other nodes discharge this
 // stream's release; when they are Spent too, only a higher bound helps.
 type ReserveState struct {
-	Open, Owed            int
+	Open, Sets, Owed      int
 	Full, Short, TooSmall bool
 	Withheld              uint64
 	Checkpoints           int
 	Peers, Unlisted       int
 	Earlier, UsedUp       int
+	StreamsLeft           int
 	PeersUnknown          bool
 	NoCheckpoints         bool
 	TooManyJournals       bool
@@ -175,13 +184,13 @@ func (s *OriginSource) Reserve() ReserveState {
 	// After every trim the open instance is left, at most full, with nothing
 	// owed. A grant needs its own frame and four larger ones behind it.
 	grant := demand{5, 9 * SlotFrameOverhead, 2 * SlotFrameOverhead}.and(room)
-	rooms, earlier := s.checkpointRooms(slotFrame{}), s.earlier()
-	return ReserveState{Open: len(s.slots) + s.expected, Owed: owed.frames, Full: s.closed(slotFrame{}) || !s.takes(ReleaseRoomBytes, owed.and(room)),
+	fits, earlier := s.holds(slotFrame{}, 0), s.earlier()
+	return ReserveState{Open: len(s.slots) + s.expected, Sets: len(s.sets), Owed: owed.frames, Full: s.closed(slotFrame{}) || !s.takes(ReleaseRoomBytes, owed.and(room)),
 		Short:    !owed.and(releaseFrames(1)).fits(s, seals, count, used),
 		TooSmall: 1+grant.fresh(s.limit) > uint64(s.instances), Withheld: s.withheld(),
 		Checkpoints: checkpoints.frames, Peers: len(s.peers), Unlisted: s.unlisted(), PeersUnknown: s.peers == nil,
-		Earlier: earlier, UsedUp: s.usedUp(),
-		NoCheckpoints: !s.holdsCheckpoints(rooms), TooManyJournals: !s.holdsCheckpoints(rooms) && s.holdsCheckpoints(rooms-earlier), Spent: !s.leavesRelease(CheckpointRoomBytes)}
+		Earlier: earlier, UsedUp: s.usedUp(), StreamsLeft: s.streamsLeft(),
+		NoCheckpoints: !fits, TooManyJournals: !fits && s.holds(slotFrame{}, -earlier), Spent: !s.leavesRelease(CheckpointRoomBytes)}
 }
 
 // withheld is how many frames of the last instance new work never gets.
@@ -205,7 +214,7 @@ func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
 	if s.counted(f) {
 		return f, nil
 	}
-	keep, closed := s.owed(), false
+	keep, closed := s.owed(), f.setStep.begins().demand().largest > s.limit.Bytes
 	switch {
 	case spooled:
 		// A release frees an instance, so a stream that is Short takes it.
@@ -214,8 +223,13 @@ func (s *OriginSource) admit(data []byte, spooled bool) (slotFrame, error) {
 		}
 	case f.finishes:
 		keep = keep.and(f.opened()).and(s.checkpointRoom(f)).and(releaseFrames(1))
+	case f.ref.Sequence == 1:
+		// Whoever opens a stream needs this frame to write anything else, also
+		// the checkpoints that other nodes wait for. The checkpoint room may be
+		// larger than the whole stream when there are too many copies.
+		keep = keep.and(f.opened()).and(releaseFrames(1))
 	default:
-		keep, closed = keep.and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom()), s.closed(f)
+		keep, closed = keep.and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom()), closed || s.closed(f)
 	}
 	if closed || !s.takes(int64(len(data)), keep) {
 		if f.heldBack = s.takesCheckpoint(f); !f.heldBack {

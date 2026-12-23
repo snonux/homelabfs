@@ -10,8 +10,10 @@ package retention
 //  2. choose N, the highest seal end below every floor and within the
 //     closure checkpoint's coverage of the stream (open instances stay);
 //  3. reuse the newest durable SourceRelease for (stream, N, checkpoint) in
-//     H's own stream, or append a new one unless the newest release of the
-//     stream is still undischarged (then abort as in step 4);
+//     H's own stream. Else look at the newest release of the stream: while it
+//     is undischarged abort as in step 4; if it is discharged and still of use
+//     for a shorter prefix under this checkpoint, N becomes that prefix; else
+//     append a new one;
 //  4. check that every INCREMENTAL replica has discharged that release frame;
 //     if not, abort and drop the lease at once (nothing else is written);
 //  5. write and sync the reclaim-<lease> intent and its directory;
@@ -196,6 +198,7 @@ func Trim(ctx context.Context, cfg TrimConfig) (res TrimResult, err error) {
 	if err != nil {
 		return res, err
 	}
+	n = rel.through
 	res.Through, res.Release, res.Reused = n, rel.ref, rel.reused
 	if res.Undischarged, err = cfg.Discharge.Undischarged(ctx, rel.ref); err != nil {
 		return res, err

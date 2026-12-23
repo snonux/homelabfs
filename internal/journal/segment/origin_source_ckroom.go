@@ -1,6 +1,10 @@
 package segment
 
-import "git.buetow.org/homelabfs/internal/journal/record"
+import (
+	"sort"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
 
 // The room for receiver checkpoints (tasks ib5 and qb5; docs/spec/
 // Checkpoints-W3-cleanup.md, "Room for receiver checkpoints"). A node writes
@@ -22,12 +26,15 @@ const (
 	checkpointRoomFrames = 4
 	// CheckpointRoomBytes is at least the size of one receiver checkpoint.
 	CheckpointRoomBytes = 2048
+	// maxStreams is how many streams one closure checkpoint can list. With more
+	// none can be written, and nothing is trimmed any more.
+	maxStreams = 4096
 )
 
 // foreignStream is a stream with a checkpoint here, or with a copy that the
 // receiver will checkpoint: the sequence of the newest one, and how many took
 // held-back room since the last trim. spare: it has no room of its own before
-// the next trim and takes that of its peer.
+// the next trim and takes that of its peer, which spareUsed counts.
 type foreignStream struct {
 	last  uint64
 	used  int
@@ -143,11 +150,24 @@ func (s *OriginSource) unlisted() int {
 	return n
 }
 
-// earlier counts the streams beyond one per peer: those of earlier journals.
+// earlier counts the streams beyond one per peer: those of earlier journals,
+// also the ones that have no room of their own yet.
 func (s *OriginSource) earlier() int {
-	n := 0
+	n := s.waiting()
 	for p := range s.peers {
 		n += max(0, s.streamsOf(p)-1)
+	}
+	return n
+}
+
+// waiting counts the streams that only have the spare room of their peer. The
+// next trim gives each its own, so the limits must have room for them too.
+func (s *OriginSource) waiting() int {
+	n := 0
+	for _, f := range s.foreign {
+		if f.spare {
+			n++
+		}
 	}
 	return n
 }
@@ -157,7 +177,9 @@ func (s *OriginSource) earlier() int {
 func (s *OriginSource) checkpointRoom(f slotFrame) demand {
 	used := 0
 	for _, c := range s.foreign {
-		used += c.used
+		if !c.spare {
+			used += c.used
+		}
 	}
 	for p := range s.peers {
 		used += s.spareUsed[p]
@@ -181,24 +203,55 @@ func (s *OriginSource) usedUp() int {
 	return n
 }
 
-// holdsCheckpoints reports whether the limits allow n rooms: from an empty
-// stream on, new work must be able to seal an instance before it stops, or
-// nothing could ever be trimmed. The frame that seals it is the first of the
-// next instance, so it counts too.
-func (s *OriginSource) holdsCheckpoints(n int) bool {
-	return checkpointFrames(n*checkpointRoomFrames).and(s.releaseRoom()).and(releaseFrames(1)).fresh(s.limit) < uint64(s.instances)
+// holdsCheckpoints reports whether the limits allow n rooms for so many peers:
+// from an empty stream on, new work must be able to seal an instance before it
+// stops, or nothing could ever be trimmed. The frame that seals it is the first
+// of the next instance, so it counts too.
+//
+// The latest checkpoint of each stream stays. While all of them fit into one
+// instance, those that move them leave whole instances free. With more streams
+// they are always spread over the instances behind the open one, and moving
+// them fills as much as a trim frees: then they and one more instance count.
+func (s *OriginSource) holdsCheckpoints(n, peers int) bool {
+	need, spread := checkpointFrames(n*checkpointRoomFrames).and(s.releaseRoom()).and(releaseFrames(1)), uint64(0)
+	if latest := checkpointFrames(n - peers); latest.rolls(s.limit, 0, 0) > 0 {
+		need, spread = need.and(latest), 1
+	}
+	return need.fresh(s.limit)+spread < uint64(s.instances)
 }
 
-// closed reports whether new work is refused however much room there is. The
-// first frame of a stream is always taken: whoever opens it needs it to write
-// anything else.
+// holds is holdsCheckpoints for the streams there are after the next trim, that
+// of f and more ones.
+func (s *OriginSource) holds(f slotFrame, more int) bool {
+	n := s.checkpointRooms(slotFrame{}) + s.waiting() + more
+	if c, ok := s.covers(f); ok && !s.isFirst(c) {
+		if _, known := s.foreign[c]; !known {
+			n++
+		}
+	}
+	return s.holdsCheckpoints(n, len(s.peers))
+}
+
+// streamsLeft is how many more foreign streams the limits have room for.
+func (s *OriginSource) streamsLeft() int {
+	if s.peers == nil || !s.holds(slotFrame{}, 0) {
+		return 0
+	}
+	most := max(0, maxStreams-1-len(s.foreign))
+	return sort.Search(most, func(n int) bool { return !s.holds(slotFrame{}, n+1) })
+}
+
+// closed reports whether new work is refused however much room there is. It is
+// not for the first frame of a stream (admit).
 func (s *OriginSource) closed(f slotFrame) bool {
-	return f.ref.Sequence != 1 && (s.peers == nil || !s.holdsCheckpoints(s.checkpointRooms(f)))
+	return s.peers == nil || !s.holds(f, 0)
 }
 
 // takesCheckpoint reports whether f may use held-back room: that of its stream,
 // or the spare one of its peer. What open slots are owed and one release frame
-// go first.
+// go first. Where the limits do not hold all streams, no share is certain any
+// more: then every stream gets as many as its room would be while one fits,
+// since the trims of other nodes wait for them.
 func (s *OriginSource) takesCheckpoint(f slotFrame) bool {
 	c, ok := s.covers(f)
 	if !ok || f.size > CheckpointRoomBytes || !s.leavesRelease(f.size) {
@@ -207,7 +260,7 @@ func (s *OriginSource) takesCheckpoint(f slotFrame) bool {
 	if s.owns(c) || s.isFirst(c) {
 		return s.foreign[c].used < checkpointRoomFrames
 	}
-	return s.peers[c.Origin] && s.spareUsed[c.Origin] < checkpointRoomFrames
+	return s.peers[c.Origin] && (s.spareUsed[c.Origin] < checkpointRoomFrames || s.foreign[c].used < checkpointRoomFrames && !s.holds(f, 0))
 }
 
 func (s *OriginSource) leavesRelease(size int64) bool {
@@ -224,12 +277,15 @@ func (s *OriginSource) noteCheckpoint(f slotFrame) {
 	n.last = f.ref.Sequence
 	switch {
 	case !f.heldBack:
-		n.spare = false // new work left room for its own
+		if n.spare { // new work left room for its own
+			n = foreignStream{last: n.last}
+		}
 	case s.owns(c) || s.isFirst(c):
 		n.used++
 	default:
 		n.spare = true
-		s.spareUsed[c.Origin]++
+		n.used++
+		s.spareUsed[c.Origin] = min(s.spareUsed[c.Origin]+1, checkpointRoomFrames)
 	}
 	s.foreign[c] = n
 }

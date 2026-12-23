@@ -85,7 +85,7 @@
 - [docs/spec/View-barriers.md](spec/View-barriers.md) (M): Stopped domains, reserved drains and view installation.
 - [docs/spec/Checkpoints.md](spec/Checkpoints.md) (S): Checkpoints, bootstrap and all-origin reclamation.
   - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (M): W3 bounds and cleanup: room for release frames, retired intents and spool files.
+- [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (L): W3 bounds and cleanup: room for release frames, retired intents and spool files.
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
 - [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
@@ -147,6 +147,7 @@
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
 - [docs/lab/results/20261219-nfs7-r6-undo/README.md](lab/results/20261219-nfs7-r6-undo/README.md) (M): NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1.
 - [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
+- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (S): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).

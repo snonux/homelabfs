@@ -1,0 +1,18 @@
+{
+ "ssh": {
+  "address": "ADDR",
+  "user": "USER",
+  "identity_file": "key",
+  "known_hosts": "docs/lab/f3-host-known_hosts"
+ },
+ "cluster": "afd4f404-9f7e-459c-a329-89893dba307d",
+ "clients_enclosed": true,
+ "guests": [
+  {
+   "name": "rocky",
+   "node": "5a84a5af-3bda-4926-bd76-4c745c84bc69",
+   "incarnation": "aa4e402b-cbc7-4b23-8b54-1c8b26b5b0f0",
+   "launch": "7c5e12f7-9b06-4118-9f76-bcb3e3050314"
+  }
+ ]
+}

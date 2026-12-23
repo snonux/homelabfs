@@ -1,0 +1,10 @@
+{
+  "run": "fence-20261223-r2-lost-connection",
+  "target": "hfs-test0",
+  "launch": "a50ac347-ba76-4b14-9e9e-b9753c341c2f",
+  "outcome": "STOPPED",
+  "attempts": 1,
+  "seconds": 42.906030229,
+  "launch_guard": "none",
+  "fence_proof": false
+}

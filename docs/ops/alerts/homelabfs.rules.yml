@@ -176,6 +176,23 @@ groups:
         annotations:
           summary: "Admission on volume {{ $labels.volume }} has been throttled for 10m"
           description: "Journal capacity or a replica sender queue is near its limit."
+      # Every restart of a node begins a journal; an epoch has room for so many (task hc5).
+      - alert: HomelabFSJournalsLeftLow
+        expr: homelabfs_journals_left < 16
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Node {{ $labels.node }} has room for {{ $value }} more journals of volume {{ $labels.volume }} ({{ $labels.limit }})"
+          description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+      - alert: HomelabFSJournalsLeftLow
+        expr: homelabfs_journals_left == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Node {{ $labels.node }} has no room for another journal of volume {{ $labels.volume }} ({{ $labels.limit }})"
+          description: "The next restart, or for checkpoint_room of a peer, stops new work or every trim, if it did not already. For checkpoint_room raise the instance bound and restart; else a new epoch is needed."
       # Readiness, frontier and placement rules.
       - alert: HomelabFSScrapeFailed
         expr: homelabfs_scrape_success == 0 or (time() - homelabfs_bridge_last_run_timestamp_seconds) > 90

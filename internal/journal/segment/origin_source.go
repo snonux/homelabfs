@@ -43,6 +43,7 @@ type OriginSource struct {
 	partial    bool // see Remnant
 	reserve    bool // see ReserveRelease
 	slots      map[record.NormalRef]openSlot
+	sets       map[record.UUID]openSet
 	expected   int                                   // see ExpectGrants
 	foreign    map[record.OriginStream]foreignStream // see checkpointRoom
 	copies     map[record.OriginStream]bool          // see ExpectCopies

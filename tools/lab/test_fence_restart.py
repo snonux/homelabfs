@@ -14,7 +14,8 @@ import test_fence_window as fw
 GIB = 1 << 30
 # f3 with 12.5 GiB available while Rocky runs and 12.9 GiB without it: free and
 # inactive pages of both states, and the RSS of Rocky's bhyve in KiB.
-SHORT = {'mem-up': '2925109 300000', 'mem-down': '3306673 20000', 'rss': str(4 * (3306673 - 2925109))}
+SHORT = {'mem-up': '2925109 300000', 'mem-down': '3306673 20000', 'rss': str(4 * (3306673 - 2925109)),
+         'guest-pages': '1000'}
 QUIET = (signal.SIGQUIT, signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU, signal.SIGUSR1, signal.SIGUSR2, signal.SIGPIPE)
 
 
@@ -84,7 +85,7 @@ class Memory(Restart):  # R2
     def test_an_unread_value_cancels(self):
         self.to_window()
         state = self.read('e/state')
-        for name, value in (('rss', 'unread'), ('rss', '0'), ('rss', '-'), ('sysctl-unread', 'vm.stats.vm.v_free_count'), ('sysctl-unread', 'hw.pagesize'),
+        for name, value in (('guest-pages', 'unread'), ('rss', 'unread'), ('rss', '0'), ('rss', '-'), ('sysctl-unread', 'vm.stats.vm.v_free_count'), ('sysctl-unread', 'hw.pagesize'),
                             ('sysctl-unread', 'kstat.zfs.misc.arcstats.c_min')):
             with self.subTest(name, value=value):
                 self.assertIn('memory was not read', self.cancelled(**{name.replace('-', '_'): value}))
@@ -98,6 +99,19 @@ class Memory(Restart):  # R2
         self.assertEqual(len(after), 1, out)
         self.assertGreater(after[0], 13 * GIB)
         self.assertLessEqual(after[0], 15439611400)  # measured: W1b-after.txt
+
+
+    def after(self):
+        out = self.host('before-stop').stdout
+        return int(next(l.split()[1] for l in out.splitlines() if l.startswith('AFTER-STOP ')))
+
+    def test_the_larger_of_rss_and_guest_memory_counts_once(self):
+        """f3, 2026-12-23: RSS 1193092 KiB, the guest's object 619835 pages."""
+        fw.write(self.t / 'rss', '1193092')
+        fw.write(self.t / 'guest-pages', '1000')
+        small = self.after()
+        fw.write(self.t / 'guest-pages', '619835')
+        self.assertEqual(self.after() - small, 619835 * 4096 - 1193092 * 1024)
 
 
 class Silent(Restart):  # R3

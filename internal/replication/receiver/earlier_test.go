@@ -102,3 +102,118 @@ func TestEarlierCheckpointIsWrittenAgain(t *testing.T) {
 		t.Fatalf("checkpoints: %+v %v", got, err)
 	}
 }
+
+// relaunchKept is relaunch without the nodes in left in S, with an own stream
+// that is trimmed when trims is set.
+func (l *lab) relaunchKept(b segment.Backend, n byte, trims bool, left []record.UUID, earlier ...*segment.OriginSource) {
+	l.t.Helper()
+	ctx, stream := context.Background(), ownStream()
+	stream.Journal, l.self.Incarnation = id(n), id(n)
+	mkdirs(l.t, l.sim, segment.OriginDirectory(stream))
+	own, err := segment.OpenRollingOriginSource(ctx, b, stream, l.limit)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if trims {
+		if err := own.ReserveRelease(ctx, []record.UUID{}); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	a := authority()
+	a.Admitted = slices.DeleteFunc(a.Admitted, func(n record.UUID) bool { return slices.Contains(left, n) })
+	l.own = own
+	l.rcv, err = Open(ctx, Config{Backend: b, Self: l.self, Authority: a, Volume: id(2),
+		Own: own, OwnStream: stream, OwnLimits: l.limit, Earlier: earlier, Interval: time.Second, Now: l.now})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// The checkpoint of an origin that left S moves from an earlier own stream to
+// the present one, once, when that is trimmed and the copy still holds what it
+// claims. Else it stays where it is, and the loss is known when the origin is
+// back.
+func TestDepartedCheckpointMovesToThePresentStream(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		trims, intact bool
+		moves         bool
+	}{{"no trims", false, true, false}, {"intact", true, true, true}, {"shorter", true, false, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newLab(t, segment.OriginLimits{})
+			f := newForeign(t, origins[0])
+			l.ingest(f.next())
+			l.ingest(f.next())
+			l.flush()
+			first := l.own
+			name := replicaDirectory(f.stream) + "/s00000000000000000002.hfsn"
+			lose := func() {
+				if err := l.sim.Unlink(t.Context(), name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !c.intact {
+				lose()
+			}
+			l.relaunchKept(l.sim, 61, c.trims, origins[:1], first)
+			for range 3 {
+				l.flush()
+			}
+			got := l.checkpointsOf(f.stream)
+			if c.moves != (len(got) == 1) || len(got) > 1 {
+				t.Fatalf("checkpoints in the present stream at %v", got)
+			}
+			if st := l.rcv.Status(f.stream); c.trims && !c.intact && (st.State != StateLost || !st.Blocked) {
+				t.Fatalf("a shorter copy: %+v", st)
+			}
+			earlier := []*segment.OriginSource{first}
+			if c.moves {
+				l.sim.Crash()
+				earlier = []*segment.OriginSource{l.own} // the first one was trimmed
+			}
+			if c.intact {
+				lose()
+			}
+			l.relaunchKept(l.sim, 62, true, nil, earlier...)
+			if got, want := l.rcv.Lost(), []LostCopy{{Stream: f.stream, Through: 1, Confirmed: 2}}; !slices.Equal(got, want) {
+				t.Fatalf("back in S with a lost frame: %+v", got)
+			}
+		})
+	}
+}
+
+// Whichever step of moving it fails, the earlier stream still has it, and the
+// next lifetime moves it.
+func TestDepartedCheckpointFailedMove(t *testing.T) {
+	failed := 0
+	for at, done := 1, false; !done; at++ {
+		for _, crash := range []bool{false, true} {
+			l := newLab(t, segment.OriginLimits{})
+			f := newForeign(t, origins[0])
+			l.ingest(f.next())
+			l.flush()
+			first := l.own
+			disk := &failDisk{Simulator: l.sim, at: at}
+			l.relaunchKept(disk, 61, true, origins[:1], first)
+			disk.armed = true
+			err := l.rcv.Flush(t.Context())
+			disk.armed = false
+			if err == nil && len(l.checkpointsOf(f.stream)) == 1 {
+				done = true
+				continue
+			}
+			failed++ // the look at the copy, or the append
+			if crash {
+				l.sim.Crash()
+			}
+			l.relaunchKept(l.sim, 62, true, origins[:1], first)
+			l.flush()
+			if got := l.checkpointsOf(f.stream); len(got) != 1 {
+				t.Fatalf("step %d, crash %v: checkpoints at %v", at, crash, got)
+			}
+		}
+	}
+	if failed < 6 {
+		t.Fatalf("only %d failures", failed)
+	}
+}

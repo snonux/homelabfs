@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -92,6 +93,7 @@ type Node struct {
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
+	catchUp     atomic.Pointer[CatchUp] // StartCatchUp (gb5), or nil
 
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
