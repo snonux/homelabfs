@@ -33,6 +33,11 @@ type Records interface {
 	// set, as far as A and B know, or nil. It is no end until this sequencer
 	// decided it too.
 	Decided(set record.UUID) []byte
+	// DecideRelease is Decide for the kind 26 payload release. A set has two
+	// places for one: REPLACE or DISCARD, and RETIRE. Each is decided by itself.
+	DecideRelease(ctx context.Context, release []byte) error
+	// DecidedRelease is Decided for one of the two places of set.
+	DecidedRelease(set record.UUID, retire bool) []byte
 }
 
 var _ Records = (*Log)(nil)
@@ -46,6 +51,12 @@ func (l *Log) Decide(context.Context, []byte) error { return nil }
 
 // Decided returns nil: Decide records nothing.
 func (l *Log) Decided(record.UUID) []byte { return nil }
+
+// DecideRelease returns nil, like Decide.
+func (l *Log) DecideRelease(context.Context, []byte) error { return nil }
+
+// DecidedRelease returns nil, like Decided.
+func (l *Log) DecidedRelease(record.UUID, bool) []byte { return nil }
 
 // ErrUncertain marks an error of a Records after a write to A's own stream
 // that may or may not be durable. It decides and appends nothing any more; the

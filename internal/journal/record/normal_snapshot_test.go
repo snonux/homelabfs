@@ -161,6 +161,10 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"decide": SnapshotAsk{Nonce: nonce, Op: SnapshotDecide, Body: make([]byte, 983040)},
 		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemDecision, Body: []byte("p")},
 		"end":    SnapshotAnswer{Nonce: nonce, State: SnapshotEnd, Count: 2},
+
+		"decide a release":   SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease, Body: []byte("r")},
+		"store its decision": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemReleaseDecision, Body: []byte("r")},
+		"fetch its decision": SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemReleaseDecision, Body: []byte("r")},
 	}
 	for name, p := range good {
 		b, err := EncodeControl(NormalControl{f.ao, p})
@@ -187,12 +191,46 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"store without a body": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemRecord},
 		"store without a kind": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Body: []byte("x")},
 		"decision too large":   SnapshotAsk{Nonce: nonce, Op: SnapshotDecide, Body: make([]byte, 983041)},
-		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 4, Body: []byte("x")},
+		"unknown operation":    SnapshotAsk{Nonce: nonce, Op: 5, Body: []byte("x")},
+		"unknown item":         SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: 4, Body: []byte("x")},
+		"release without one":  SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease},
+		"release with an item": SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease, Item: SnapshotItemReleaseDecision, Body: []byte("x")},
 		"busy with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotBusy, Item: SnapshotItemRecord, Body: []byte("x")},
 		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 4},
 		"no nonce":             SnapshotAnswer{State: SnapshotOK},
 	} {
 		if _, err := EncodeControl(NormalControl{f.ao, p}); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
+	}
+}
+
+// The decision for a release names an epoch and a valid kind 26 payload, and
+// has one encoding.
+func TestSnapshotReleaseDecisionCodec(t *testing.T) {
+	good := SnapshotReleaseDecision{Epoch: 7, Authority: Hash{1}, Release: snapDiscard()}
+	b, err := EncodeSnapshotReleaseDecision(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSnapshotReleaseDecision(b)
+	if err != nil || got.Epoch != 7 || got.Authority != good.Authority || got.Release.Set != good.Release.Set || *got.Release.Approval != *good.Release.Approval {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if again, err := EncodeSnapshotReleaseDecision(got); err != nil || !bytes.Equal(again, b) {
+		t.Fatalf("re-encoded differently: %v", err)
+	}
+	if _, err := DecodeSnapshotReleaseDecision(append(b, 0)); err == nil {
+		t.Error("trailing bytes accepted")
+	}
+	for name, change := range map[string]func(*SnapshotReleaseDecision){
+		"no epoch":    func(d *SnapshotReleaseDecision) { d.Epoch = 0 },
+		"no approval": func(d *SnapshotReleaseDecision) { d.Release.Approval = nil },
+		"no mode":     func(d *SnapshotReleaseDecision) { d.Release.Mode = 0 },
+	} {
+		d := good
+		change(&d)
+		if _, err := EncodeSnapshotReleaseDecision(d); err == nil {
 			t.Errorf("%s: encoded", name)
 		}
 	}

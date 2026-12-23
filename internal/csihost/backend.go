@@ -84,9 +84,10 @@ type Config struct {
 type Backend struct {
 	c    Config
 	turn chan struct{}
-	// lost is the complete stage that got IO because its claim was seen to be
-	// another's. It is never readopted, whatever the claim says later. The daemon's
-	// end forgets it (docs/spec/CSI-records.md, "IO stays"). Only a step sets it.
+	// lost is the complete stage whose claim was seen to be another's. It is never
+	// readopted, whatever the claim says later. What outlives the daemon is the mark in
+	// its record (csirecord.Store.Refuse); lost holds also while that cannot be written.
+	// Only a step sets it.
 	lost atomic.Uint64
 	// notClosed is why the last revocation failed, or nothing. Only a step uses it.
 	notClosed string
@@ -164,12 +165,17 @@ func (b *Backend) step(f func() error) (err error) {
 		return errBroken
 	}
 	err = f()
+	b.noteFailed(err)
+	return err
+}
+
+// noteFailed remembers that the record store failed, if err says so.
+func (b *Backend) noteFailed(err error) {
 	if errors.Is(err, csirecord.ErrFailed) {
 		b.mu.Lock()
 		b.failed = true
 		b.mu.Unlock()
 	}
-	return err
 }
 
 func (b *Backend) view() (installed csirecord.Authority, adopted, failed, broken bool) {
@@ -229,8 +235,8 @@ func (b *Backend) ready() error {
 // revoke is the revocation of a guest's own Unstage.
 func (b *Backend) revoke(ctx context.Context) error { return b.revokeWith(ctx, b.c.Authority.Revoke) }
 
-// revokeAll is the revocation after the guest's process ended. The guest proved no
-// umount, so what it sent before can still wait on a connection that carried no call
+// revokeAll is the revocation after the guest's process ended, or when an operator ends
+// a refused stage. The guest proved no umount, so what it sent before can still wait on a connection that carried no call
 // yet, or in the accept queue, and must not be served under the next boot's stage.
 func (b *Backend) revokeAll(ctx context.Context) error {
 	return b.revokeWith(ctx, b.c.Authority.RevokeAll)
@@ -275,43 +281,56 @@ func (b *Backend) serve() error {
 // unreachable claim store leave the export as it is: a claim never moves away
 // from a running host. An answer that denies the claim takes the export away.
 func (b *Backend) doubt(ctx context.Context, err error) {
-	state, denied := b.withheld(err)
+	state, denied := claimState(err)
 	cur, ok := b.current()
 	if !denied || !ok || cur.State != csirecord.Staged {
 		return
 	}
 	b.c.Log.Error("the claim no longer names this host's stage; the export is withdrawn", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
-	b.c.Gate.set(state)
-	_ = b.c.Authority.Revoke(ctx) // settle waits for the close before any grant
+	b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
+	_ = b.c.Authority.Revoke(ctx)       // settle waits for the close before any grant
 	b.next(false)
-}
-
-// withheld is claimState for the current stage, and remembers a stage that gets IO. A
-// stage that is not complete or is ending has no mount to wait for: always IO.
-func (b *Backend) withheld(err error) (state nfsfront.ClaimState, denied bool) {
-	state, denied = claimState(err)
-	switch cur, ok := b.current(); {
-	case ok && cur.State != csirecord.Staged:
-		state = nfsfront.ClaimRefused
-	case ok && state == nfsfront.ClaimRefused:
-		b.lost.Store(cur.Generation)
+	if err := b.withhold(ctx, cur, state); err != nil {
+		b.c.Log.Error("the refusal cannot be recorded", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
 	}
-	return state, denied
 }
 
-// gotIO reports that the current stage was refused for good in this lifetime.
-func (b *Backend) gotIO() bool {
-	cur, ok := b.current()
-	return ok && cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+// withhold makes the export answer state for a stage that is not served. A stage that is
+// not complete or is ending has no mount to wait for: always IO. A complete one gets IO
+// only once its mark is durable, and JUKEBOX until then.
+func (b *Backend) withhold(ctx context.Context, cur csirecord.Stage, state nfsfront.ClaimState) error {
+	if cur.State != csirecord.Staged || cur.Refused {
+		state = nfsfront.ClaimRefused
+	} else if state == nfsfront.ClaimRefused {
+		b.lost.Store(cur.Generation)
+		b.c.Gate.set(nfsfront.ClaimUnknown)
+		if err := b.c.Records.Refuse(ctx, cur.Volume, cur.Generation); err != nil {
+			b.noteFailed(err)
+			answers := "so the export answers JUKEBOX, not IO"
+			if b.c.RefuseAll {
+				answers = "and the refuse-all server answers IO all the same"
+			}
+			return fmt.Errorf("the refusal of stage %d cannot be recorded, %s; a new daemon serves the stage if the claim names it: check every other host first: %w", cur.Generation, answers, err)
+		}
+	}
+	b.c.Gate.set(state)
+	return nil
 }
 
-// ClaimIO names the current stage if it got IO because of its claim (task 7c5). It waits
-// for no step.
+// refused reports that cur is never served again: it has the mark, or this lifetime saw
+// that it needs one.
+func (b *Backend) refused(cur csirecord.Stage) bool {
+	return cur.Refused || cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+}
+
+// ClaimIO names the current stage if it got IO because of its claim, in this lifetime or
+// an earlier one (task 7c5), or waits because that cannot be recorded. It waits for no step.
 func (b *Backend) ClaimIO() (stage uint64, io bool) {
-	if !b.gotIO() {
+	cur, ok := b.current()
+	if !ok || cur.State != csirecord.Staged || !b.refused(cur) {
 		return 0, false
 	}
-	return b.lost.Load(), true
+	return cur.Generation, true
 }
 
 // claimState is what the export answers after a claim check failed with err.
@@ -337,6 +356,9 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 	reason := b.reason()
 	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, Answer: b.answer(), Stop: b.c.Stop}
 	if s, ok := b.current(); ok {
+		// Answer says it already, and a node service that does not know the field would
+		// take the whole report for malformed.
+		s.Refused = false
 		st.Stage = &s
 	}
 	// An authority that the stage was not readopted under is not reported.
@@ -435,7 +457,14 @@ func (b *Backend) Unstage(ctx context.Context, r csirecord.StageRef, a csirecord
 		if err := b.mine(r.Volume, r.View); err != nil {
 			return err
 		}
-		_, recorded := b.current()
+		cur, recorded := b.current()
+		if recorded && b.refused(cur) && !cur.Refused {
+			// Only this lifetime knows of the refusal, because the mark could not be written
+			// yet. Without it the records would free a claim that names the stage again.
+			if err := b.withhold(ctx, cur, nfsfront.ClaimRefused); err != nil {
+				return errors.Join(csirecord.ErrClaimMismatch, err)
+			}
+		}
 		err := b.c.Records.Unstage(ctx, r, a, b.revoke)
 		if recorded {
 			b.ended()

@@ -72,7 +72,7 @@ func TestDecisionOutranksAnotherCut(t *testing.T) {
 // is in A's stream, or it is not. The next install of the same process knows
 // which, whether the node is A or B then, for every kind of record.
 func TestNextInstallSettlesAnUncertainWrite(t *testing.T) {
-	for _, kind := range []string{"REQUESTED", "CUT", "hold-ack", "RELEASED", "ABORTED"} {
+	for _, kind := range []string{"REQUESTED", "CUT", "hold-ack", "RELEASED", "ABORTED", "DISCARD"} {
 		for _, durable := range []bool{true, false} {
 			for _, nextA := range []int{0, 2} { // node 0 wrote it; then it is A or B
 				t.Run(fmt.Sprintf("%s durable %v next A %d", kind, durable, nextA), func(t *testing.T) {
@@ -109,6 +109,13 @@ func TestNextInstallSettlesAnUncertainWrite(t *testing.T) {
 						uncertain()
 						_, err = first.m.Abort(t.Context(), set, snapshot.ReasonOperator)
 					}
+					if kind == "DISCARD" { // B2 of the ab5 review
+						w.must(err)
+						_, err = first.m.Abort(t.Context(), set, snapshot.ReasonOperator)
+						w.must(err)
+						uncertain()
+						err = first.release(set)
+					}
 					if err == nil {
 						t.Fatal("an uncertain write succeeded")
 					}
@@ -127,6 +134,9 @@ func TestNextInstallSettlesAnUncertainWrite(t *testing.T) {
 					}
 					if (err == nil) != (want != "") || st.Phase != want {
 						t.Fatalf("the next install says %q %v, want %q", st.Phase, err, want)
+					}
+					if kind == "DISCARD" && st.Pinned { // decided, so completed, with one record at most per node
+						t.Fatal("the decided release was not completed")
 					}
 					w.healthy()
 				})
@@ -223,6 +233,11 @@ func (s *sequencer) complete() {
 	for _, e := range s.r.Entries() {
 		known[e.Ref] = true
 	}
+	for set := range s.w.releases {
+		if st, err := s.m.Status(set); err == nil && st.Pinned {
+			s.w.fatal("install %d undoes the reported release of set %s", s.in.generation, set)
+		}
+	}
 	for _, n := range []int{s.a, s.b} {
 		v := s.w.nodes[n]
 		streams, err := segment.OriginStreams(s.w.t.Context(), v.sim, cluster, volume, id(v.n))
@@ -252,7 +267,7 @@ func TestLifetimes(t *testing.T) {
 	if testing.Short() {
 		runs = 240
 	}
-	var released, aborted, uncertain, again atomic.Int64
+	var released, aborted, uncertain, again, discarded atomic.Int64
 	t.Run("seeds", func(t *testing.T) {
 		for shard := range shards {
 			t.Run(fmt.Sprint(shard), func(t *testing.T) {
@@ -269,6 +284,7 @@ func TestLifetimes(t *testing.T) {
 						}
 					}
 					uncertain.Add(int64(l.uncertain))
+					discarded.Add(int64(len(l.releases)))
 					for _, n := range l.asked {
 						if n > 1 {
 							again.Add(1)
@@ -278,9 +294,9 @@ func TestLifetimes(t *testing.T) {
 			})
 		}
 	})
-	t.Logf("%d runs: %d sets RELEASED, %d ABORTED, %d requested more than once, %d uncertain writes", runs, released.Load(), aborted.Load(), again.Load(), uncertain.Load())
+	t.Logf("%d runs: %d sets RELEASED, %d ABORTED, %d discarded, %d requested more than once, %d uncertain writes", runs, released.Load(), aborted.Load(), discarded.Load(), again.Load(), uncertain.Load())
 	low := int64(runs / 20)
-	for _, n := range []int64{released.Load(), aborted.Load(), uncertain.Load(), again.Load()} {
+	for _, n := range []int64{released.Load(), aborted.Load(), uncertain.Load(), again.Load(), discarded.Load()} {
 		if n < low {
 			t.Fatal("the runs prove little")
 		}
@@ -305,7 +321,7 @@ func (l *lifetime) run() {
 		switch {
 		case s.a == l.away || s.b == l.away:
 			return []fault{lostAsk, lateAsk}[l.r.IntN(2)]
-		case ask.Op == record.SnapshotDecide && l.chance(loss) || l.chance(loss/5):
+		case ask.Op >= record.SnapshotDecide && l.chance(loss) || l.chance(loss/5):
 			return fault(1 + l.r.IntN(3))
 		}
 		return delivered
@@ -414,7 +430,11 @@ func (l *lifetime) work(s *sequencer) {
 	case running == nil:
 		set := id(byte(0x51 + l.r.IntN(3)))
 		if _, err := s.m.Status(set); err == nil {
-			return // known: a repeat starts nothing
+			l.try(s, "discard "+set.String()[:2], func() error { return s.release(set) }) // known: a repeat of the request starts nothing
+			if l.chance(25) {
+				l.leave(s.a)
+			}
+			return
 		}
 		l.try(s, "request "+set.String()[:2], func() error {
 			err := s.request(set)

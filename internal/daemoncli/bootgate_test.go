@@ -78,12 +78,6 @@ func (s *serveCluster) setKeys(m int, set func(*Config)) {
 	s.configs[m] = c
 }
 
-func (s *replicationServe) lastError() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastErr
-}
-
 const testLaunch = "51515151-5151-4151-8151-515151515151"
 
 // An active Control designates daemon 1, the guard is readable, and
@@ -113,7 +107,7 @@ func TestBootGateBarredAdmitsNoNormalSession(t *testing.T) {
 		t.Fatal("the barred daemon accepted normal sessions: three daemons READY")
 	}
 	s.await("a refused dial by daemon 2", func() bool {
-		return s.serves[2].lastError() != "" && s.serves[1].node.Replication().Installed()
+		return strings.Contains(s.logs[2].String(), "dial: ") && s.serves[1].node.Replication().Installed()
 	})
 	w, err := hostreg.ReadWitness(f.Binding.Witness, uint32(os.Geteuid()))
 	if err != nil || w != (gate.Witness{Registry: hostregtest.ID(0x0a), Revision: 2, Control: intentRef, GuardRevision: 3}) {

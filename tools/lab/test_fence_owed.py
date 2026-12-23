@@ -233,7 +233,7 @@ class Language(Owed):  # X5
 def load_tests(loader, _tests, _pattern):
     """Close reuses CloseByHand's helpers, not its tests."""
     suite = unittest.TestSuite()
-    for c in (Found, StateAndJournal, PowerCut, Close, Sheet, Language):
+    for c in (Found, LockThatCannotBeWritten, StateAndJournal, PowerCut, Close, Sheet, Language):
         names = [n for n in vars(c) if n.startswith('test')]
         suite.addTests(c(n) for n in names)
     return suite

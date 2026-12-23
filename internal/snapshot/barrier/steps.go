@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -121,8 +122,8 @@ func (m *Machine) admit(ctx context.Context, req admin.SnapshotBarrierRequest, a
 			return admin.SnapshotAllowlist{}, nil, refuse(RefuseConflict, "%v", err)
 		}
 	}
-	if m.pinnedSets() >= 2 {
-		return admin.SnapshotAllowlist{}, nil, refuse(RefuseRetentionLimit, "two completed sets are pinned")
+	if pinned := m.pinnedSets(); len(pinned) >= 2 {
+		return admin.SnapshotAllowlist{}, nil, refuse(RefuseRetentionLimit, "two completed sets are pinned, and a REPLACE keeps a set pinned: %s", strings.Join(pinned, "; "))
 	}
 	d := req.Deadlines
 	if d.GateMS > snapshot.MaxGateMS || d.CutMS > snapshot.MaxCutMS || d.HoldMS > snapshot.MaxHoldMS ||

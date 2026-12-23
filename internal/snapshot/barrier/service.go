@@ -34,6 +34,12 @@ const (
 	adminPartnerTimeout = 300 * time.Millisecond
 )
 
+// The operations of the driver that a Service reports on.
+const (
+	ReportStep = "step" // a step of the running barrier, or a pending reopen
+	ReportPins = "pins" // the install of the pins of a set that has ended
+)
+
 // Service runs one Machine for the admin socket (W10): it implements
 // admin.SnapshotService. A driver goroutine advances the running barrier
 // under the barrier's own deadlines, so no admin call waits for a gate, a
@@ -55,13 +61,11 @@ const (
 type Service struct {
 	m      *Machine
 	now    func() time.Duration
-	report func(error)
+	report func(string, error)
 
 	lock chan struct{} // guards m, failed and driving
 	// driving marks a machine call of the driver.
 	driving bool
-	// waiting is the last reported failure to reach B or A's own stream.
-	waiting string
 	// failed are the pins whose last install failed; retried by the driver.
 	failed map[record.UUID][]retention.Pin
 	pins   Pinner
@@ -89,15 +93,18 @@ type view struct {
 
 // NewService opens the machine over log (ending an interrupted barrier as Open
 // does and reopening a gate that outlived the last service) and
-// starts the driver, which retries a reopen that failed here. report, when set, receives the
-// errors of driver steps, which are retried until their deadline aborts.
+// starts the driver, which retries a reopen that failed here. report, when set,
+// receives the result of every try of an operation (ReportStep, ReportPins): an
+// error each time it fails, and nil each time it succeeds or has nothing left
+// to do. The driver may retry every servicePoll without end, so report decides
+// what to log. It is called with the machine held and must not call the Service.
 // The caller releases log after Close.
-func NewService(ctx context.Context, log Records, cfg Config, report func(error)) (*Service, error) {
+func NewService(ctx context.Context, log Records, cfg Config, report func(op string, err error)) (*Service, error) {
 	if cfg.Gate == nil || cfg.Capture == nil || cfg.Pins == nil {
 		return nil, errors.New("barrier: incomplete service config")
 	}
 	if report == nil {
-		report = func(error) {}
+		report = func(string, error) {}
 	}
 	s := &Service{now: cfg.Now, report: report, lock: make(chan struct{}, 1), failed: map[record.UUID][]retention.Pin{}, pins: cfg.Pins,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), views: map[record.UUID]view{}, unpinned: map[record.UUID]struct{}{}}
@@ -181,10 +188,42 @@ func (s *Service) BarrierRelease(ctx context.Context, set string, abort bool) (a
 	id, _ := fsapi.ParseUUID(set) // BarrierStatus parsed it
 	st, err = s.m.Abort(context.WithoutCancel(ctx), id, snapshot.ReasonOperator)
 	if errors.Is(err, errPins) {
-		s.report(err) // the abort is durable; the driver retries the pins
+		s.report(ReportPins, err) // the abort is durable; the driver retries the pins
 		return s.m.Status(id)
 	}
 	return st, err
+}
+
+// BackupRelease runs one backup-release (admin.BackupReleaser). It waits for B
+// at most three times adminPartnerTimeout: to settle, decide and settle again.
+func (s *Service) BackupRelease(ctx context.Context, in admin.BackupReleaseInput) (admin.BackupReleaseResult, error) {
+	if err := s.acquire(ctx); err != nil {
+		return admin.BackupReleaseResult{}, err
+	}
+	defer s.release()
+	out, err := s.m.BackupRelease(context.WithoutCancel(ctx), in)
+	if errors.Is(err, errReleasePins) {
+		s.report(ReportPins, err) // the release is durable; the driver retries the pins
+		err = nil
+	}
+	if req, err := admin.DecodeBackupReleaseRequest(in.Request); err == nil {
+		s.republish(req.Set) // after an error too: the release may be pending
+	}
+	return out, err
+}
+
+// republish replaces the published state of an ended set, which publish keeps.
+func (s *Service) republish(name string) {
+	set, _ := fsapi.ParseUUID(name) // the codec checked the spelling
+	status, err := s.m.Status(set)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.views[set]
+	v.status, v.at = status, s.now()
+	s.views[set] = v
 }
 
 // preempt counts a waiting abort and ends the running step; while one
@@ -233,7 +272,7 @@ func (s *Service) publish() {
 	defer s.mu.Unlock()
 	for set, st := range s.m.sets {
 		if v, ok := s.views[set]; ok && v.status.Outcome != nil {
-			continue // an ended set changes only through kind 26, not served here
+			continue // an ended set changes only in BackupRelease, which republishes it
 		}
 		if status, err := s.m.Status(set); err == nil {
 			s.views[set] = view{status: status, request: st.requested.Request, at: at}
@@ -297,28 +336,36 @@ func (s *Service) advance() bool {
 	if s.m.active == nil { // before a pending reopen: pins, then admission
 		for set, pins := range s.failed {
 			if err := (servicePins{s}).SetPins(set, pins); err != nil {
-				s.report(err)
+				s.report(ReportPins, err)
 			}
 		}
 	}
-	if s.m.active != nil || s.m.ReopenPending() {
+	if len(s.failed) == 0 {
+		s.report(ReportPins, nil)
+	}
+	return s.advanceMachine() || len(s.failed) > 0
+}
+
+// advanceMachine is the machine's part of advance: it returns whether a barrier
+// still runs or a reopen is pending. Without either, nothing is left to fail:
+// an abort by an operator ends a failing step too.
+func (s *Service) advanceMachine() bool {
+	work := func() bool { return s.m.active != nil || s.m.ReopenPending() }
+	if work() {
 		s.driving = true
 		_, err := s.m.Advance(context.WithoutCancel(s.run))
 		s.driving = false
 		var r *Refusal
-		switch {
-		case err == nil:
-			s.waiting = ""
-		case errors.As(err, &r): // no-barrier: only a reopen was pending
-		case !errors.Is(err, errPartner) && !ownStream(err):
-			s.report(err)
-		case err.Error() != s.waiting: // this may last until the next install: once per cause
-			s.waiting = err.Error()
-			s.report(err)
+		if !errors.As(err, &r) { // no-barrier: only a reopen was pending
+			s.report(ReportStep, err)
 		}
 		s.publish()
 	}
-	return s.m.active != nil || s.m.ReopenPending() || len(s.failed) > 0
+	if work() {
+		return true
+	}
+	s.report(ReportStep, nil)
+	return false
 }
 
 // step is the context of one gate close or capture: it ends with the
@@ -406,6 +453,12 @@ func (r serviceRecords) Decide(ctx context.Context, body []byte) error {
 	ctx, end := r.ask(ctx)
 	defer end()
 	return r.Records.Decide(ctx, body)
+}
+
+func (r serviceRecords) DecideRelease(ctx context.Context, release []byte) error {
+	ctx, end := r.ask(ctx)
+	defer end()
+	return r.Records.DecideRelease(ctx, release)
 }
 
 type serviceGate struct {
