@@ -1,6 +1,28 @@
-BLOCKED
+PASS for the merge (round 2, `a7b5c7ef`, B1 only)
 
 # Review of task 7d5: setup files are never seen unfinished
+
+## Round 2: B1 is fixed
+
+Only B1 was looked at, by reading `internal/initleft` and its three callers and
+by own probes; no suite was run, and N2 was not judged.
+
+| State | Removal advised |
+|---|---|
+| both ways of B1: foreign file; real volume without `workspaces` and `volume.json` | no |
+| empty `source` beside a short `volume.json`; `source` a dangling link or a file | no |
+| journal elsewhere, absent or empty (daemon layout) | no |
+| `control_dir` with `cluster.json`, `incarnations`, `normal-journal` or a foreign file | no |
+| unreadable entries (read, not run: the probes run as root) | no, each read error is a doubt |
+| empty `control_dir` | yes, only "if the node never ran" |
+| empty mount point: the whole volume, or `source` with no `volume.json` | yes |
+
+- **N6, NON-BLOCKING:** the last row cannot be told from an interrupted init.
+  Removing it loses nothing, because the data is on the file system that is not
+  mounted. But the new init then makes a second volume at that path, and a later
+  mount hides it. Add "if nothing is to be mounted here" to the advice.
+
+The rest of this file is round 1 (`c7f9d8e7`), whose verdict was BLOCKED on B1.
 
 Reviewed: `c7f9d8e7` against `8203bd29`. Report only: no file of the author
 was changed. One blocking finding, in the advice of an error message. The
