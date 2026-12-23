@@ -49,6 +49,12 @@
 # Any STOP runs pin-check, then the rollbacks that are safe at that point in
 # reverse order, none that the pin forbids, and writes RESULT STOP (or
 # RESULT STOP PINNED). Never: kill -9, umount -f or -l, vm poweroff.
+#
+# Signals (task bc5): Ctrl-C (INT), TERM and HUP end the action with its own
+# last RESULT line, which says what is done, what is not and the next command,
+# also when the terminal signals the whole group (the step log's tee ignores
+# them). A signal waits for the command running then (an ssh can take long):
+# `kill PID` may seem to do nothing for a while. Nothing is rolled back.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -81,7 +87,102 @@ act() {
 }
 die() {
 	printf 'REFUSED %s\n' "$*" >&2
+	REFUSAL=$*
 	exit 2
+}
+
+# --- the last line (task bc5, review round 1) ----------------------------------------
+# Every end of a window action (preflight, run, rollback, cleanup, undo-w3)
+# prints its own RESULT line as the last line on stdout: a pass, a dry run,
+# a failure, a refusal, an error and a signal (not SIGKILL, which no shell
+# sees). result prints one; result_at_exit prints one for an end that had
+# none. A dry run says so in it (W0 only reads, so never for W0).
+RESULT_SAID=0 RESULT_NAME='' REFUSAL='' SIGNAL=''
+result() { say "RESULT $*"; RESULT_SAID=1; }
+dry_note() { [ "$APPLY" = 1 ] || [ "$RESULT_NAME" = W0 ] || printf ' (dry run: nothing was done)'; }
+
+# Progress (review round 2, B2): an action that changes hosts in parts
+# (rollback_all, w9, undo_w3) names them with parts LABEL "PART..." NEXT and
+# each one with part PART as it begins. An apply cut off without its own line
+# then says which parts are behind it (done, or not needed), which one was cut
+# off, which did not start, whether Rocky may be stopped, and the next command.
+# A step cut off before any rollback says that its changes may be done.
+PARTS_OF='' PARTS='' PART='' NEXT=''
+parts() { PARTS_OF=$1 PARTS=$2 PART='' NEXT=$3; }
+part() { PART=$1; }
+progress_note() {
+	local p before='' after='' seen=0
+	[ "$APPLY" = 1 ] || return 0
+	if [ -n "$PARTS" ]; then
+		for p in $PARTS; do
+			if [ "$p" = "$PART" ]; then
+				seen=1
+			elif [ "$seen" = 0 ]; then
+				before="$before $p"
+			else
+				after="$after $p"
+			fi
+		done
+		[ -n "$PART" ] || { after=$before before=''; }
+		printf '; %s parts behind it (see their lines above):%s; cut off in: %s; not started:%s' "$PARTS_OF" "${before:- none}" "${PART:-none}" "${after:- none}"
+	else
+		printf '; changes of %s may be done (journal %s)' "$RESULT_NAME" "$E/journal"
+	fi
+	if grep -q ' intent rocky-stopped$' "$E/journal" 2>/dev/null; then
+		printf '; Rocky may be stopped (vm list on f3)'
+	fi
+	printf '; next: inspect, then %s' "${NEXT:-$(next_default)}"
+}
+# next_default: the next command of an action cut off before it named parts.
+next_default() {
+	case $RESULT_NAME in
+	W9) echo "nfs7-window.sh cleanup --run $RUN --evidence $E --apply" ;;
+	undo-w3) echo "nfs7-window.sh undo-w3 --run $RUN --from $FROM --evidence $E --apply" ;;
+	*) echo "nfs7-window.sh rollback --run $RUN --evidence $E --apply" ;;
+	esac
+}
+result_at_exit() {
+	local rc=$?
+	# A subshell or background function that inherited the trap before bash
+	# reset it (review round 2, N2) prints nothing: the driver itself does.
+	[ "$BASHPID" = "$$" ] || exit "$rc"
+	trap - EXIT
+	# A signal that comes while a function runs with its stdout in a file
+	# (f3_snapshot >"$snap", pin_state's log) runs this trap inside that
+	# redirection: the line goes to the action's own stdout, kept on fd 9.
+	if { true >&9; } 2>/dev/null; then exec >&9; fi
+	if [ -n "$RESULT_NAME" ] && [ "$RESULT_SAID" = 0 ]; then
+		if [ -n "$SIGNAL" ]; then
+			result "STOP $RESULT_NAME SIG$SIGNAL: ended by a signal, not finished$(progress_note)$(dry_note)"
+		elif [ "$REFUSAL" = usage ]; then
+			result "REFUSED $RESULT_NAME: usage (nothing was done)"
+		elif [ -n "$REFUSAL" ]; then
+			result "REFUSED $RESULT_NAME: $REFUSAL$(dry_note)"
+		elif [ "$rc" = 2 ]; then
+			result "REFUSED $RESULT_NAME: see the lines above and stderr$(dry_note)"
+		else
+			result "STOP $RESULT_NAME rc $rc: ended without its own line (an error above)$(progress_note)$(dry_note)"
+		fi
+	fi
+	exit "$rc"
+}
+# result_trap NAME: from here on every end of the action NAME has its line.
+result_trap() {
+	RESULT_NAME=$1
+	exec 9>&1 # the action's stdout, for result_at_exit (run_step: its tee)
+	trap result_at_exit EXIT
+	trap 'SIGNAL=INT; exit 130' INT
+	trap 'SIGNAL=TERM; exit 143' TERM
+	trap 'SIGNAL=HUP; exit 129' HUP
+}
+# action_name ACTION: the name an action's line carries before its arguments
+# are parsed (review round 2, N3: a usage error has its line too); none for
+# plan, which writes the fill and changes no host.
+action_name() {
+	case ${1-} in
+	plan) ;; preflight) echo W0 ;; cleanup) echo W9 ;; run) echo run ;;
+	rollback | undo-w3) echo "$1" ;; *) echo "${1:-none}" ;;
+	esac
 }
 now() { date +%s; }
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -96,6 +197,7 @@ watchdog_line() {
 
 usage() {
 	sed -n '6,13p' "${BASH_SOURCE[0]}" >&2
+	REFUSAL=usage
 	exit 2
 }
 
@@ -506,7 +608,8 @@ workload() {
 	serve status --name "$vol" >"$E/$STEP/$name.nfs-status" 2>&1 || true
 	return "$rc"
 }
-result_of() { sed -n 's/^RESULT //p' "$E/$STEP/$1.out" | tail -n 1; }
+# result_of NAME: the workload's RESULT (JSON); a dry run's own last line is none (bc5).
+result_of() { sed -n '/^RESULT DRY RUN /d; s/^RESULT //p' "$E/$STEP/$1.out" | tail -n 1; }
 result_field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$(result_of "$1")" "$2" 2>/dev/null; }
 
 # --- W0: preflight (read-only) ---------------------------------------------------------
@@ -1162,6 +1265,11 @@ w0_checks() {
 
 preflight() {
 	local d=$E/W0-preflight rc=0 io=0
+	# Round 2's sweep: W0's record is the window's start. A W0 after an
+	# applied step would write the changed rocky.conf's SHA-256 as W0's
+	# conf_sha (the rollback proves rocky.conf against it) and a new M0.
+	! grep -Eq ' intent (W[1-9]|rocky-|vol |guest)' "$E/journal" 2>/dev/null ||
+		die "W0 ran before: $E/journal has applied steps, and W0's record ($d: conf_sha, M0) stays as it is"
 	mkdir -p "$d"
 	f3_preflight >"$d/f3.txt" 2>&1 || { say "STOP W0: the f3 read failed"; return 1; }
 	rocky_preflight >"$d/rocky.txt" 2>&1 || { say "STOP W0: the Rocky read failed"; return 1; }
@@ -1411,17 +1519,25 @@ undo_w3() {
 	kernel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"])' "$fe/W0-preflight/facts.json") || return 1
 	slot=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["expect_slot"])' "$fe/plan.json") || return 1
 	grep -q ' intent W3$' "$fe/journal" || { say "undo-w3: $FROM's journal has no W3: nothing to undo"; return 1; }
+	# Named with this run, before RUN becomes FROM below (review round 2, B2).
+	parts undo-w3 "checks rocky-stop net-rollback rocky-start rocky-checks" \
+		"nfs7-window.sh undo-w3 --run $RUN --from $FROM --evidence $E --apply (it checks f3 before it changes anything; if its undo-check refuses, finish by hand: W3's Rollback in docs/lab/NFS7-window-plan.md (and NFS7-r5-fixes.md, D4))"
+	part checks
 	local RUN=$FROM M0_LIVE=1
-	f3_snapshot >"$snap" || { say "undo-w3: cannot read f3 (snapshot); nothing is done"; return 1; }
+	# "This call changed nothing" (round 2's sweep): an earlier undo-w3 that was
+	# cut off may have changed f3 or stopped Rocky; its journal says so.
+	f3_snapshot >"$snap" || { say "undo-w3: cannot read f3 (snapshot); this call changed nothing"; return 1; }
 	if [ "$(vm_state_of "$snap" rocky)" != Stopped ] && ! "${ROCKY[@]}" true </dev/null; then
-		say "undo-w3: Rocky runs but does not answer ssh; nothing is done (plan section 8: Rocky's VNC console)"
+		say "undo-w3: Rocky runs but does not answer ssh; this call changed nothing (plan section 8: Rocky's VNC console)"
 		return 1
 	fi
-	[ "$(pin_state)" = clear ] || { say "undo-w3: the pin of section 5a holds or cannot be read; nothing is done"; return 1; }
+	[ "$(pin_state)" = clear ] || { say "undo-w3: the pin of section 5a holds or cannot be read; this call changed nothing"; return 1; }
 	local rc=0
 	f3_tool nfs7-net.sh undo-check --run "$FROM" --pin-clear --expect-slot "$slot" --conf-sha "$conf" || rc=$?
-	[ "$rc" = 0 ] || { say "undo-w3: f3 is not as $FROM's W3 left it (nfs7-net.sh undo-check rc $rc above; 3: pinned); nothing is done"; return 1; }
+	[ "$rc" = 0 ] || { say "undo-w3: f3 is not as $FROM's W3 left it (nfs7-net.sh undo-check rc $rc above; 3: pinned); this call changed nothing$(grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null && [ "$(grep -c ' intent undo-w3$' "$E/journal")" -gt 1 ] && echo "; an earlier undo-w3 of this run may have (journal $E/journal)")"; return 1; }
+	part rocky-stop
 	if [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then rocky_stop || return 1; fi
+	part net-rollback
 	if [ "$APPLY" = 0 ]; then
 		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $conf --apply (Rocky stopped; its read-only part passed in undo-check above)"
 		rocky_start || return 1
@@ -1430,11 +1546,14 @@ undo_w3() {
 	fi
 	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$conf" --apply; then
 		say "undo-w3: W3's rollback failed; Rocky is started again as it was, or without network1 if only the switch destroy failed; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
+		part rocky-start
 		rocky_start
 		return 1
 	fi
+	part rocky-start
 	rocky_start || return 1
 	journal "intent rocky-started"
+	part rocky-checks
 	rocky_wait || return 1
 	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$kernel" ] || { say "undo-w3: another kernel booted"; return 1; }
 	rocky_tool nfs7-rocky.sh lan-check --run "$FROM" || return 1
@@ -1667,7 +1786,7 @@ import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 out = {"clients": "two caches, one host", "results": {}}
 for f in sorted(root.rglob("*.out")):
-    lines = [l[7:] for l in f.read_text().splitlines() if l.startswith("RESULT ")]
+    lines = [l[7:] for l in f.read_text().splitlines() if l.startswith("RESULT ") and not l.startswith("RESULT DRY RUN ")]
     if lines:
         out["results"][str(f.relative_to(root))[:-4]] = json.loads(lines[-1])
 (root / "summary.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
@@ -1692,9 +1811,21 @@ volumes() { sed -n 's/.* intent vol \([a-z0-9-]*\)$/\1/p' "$E/journal" 2>/dev/nu
 journaled() { grep -q " intent $1\( \|\$\)" "$E/journal" 2>/dev/null; }
 
 # unwind_mounts: stop every lifetime and end the namespace (pin clear only).
+# A volume whose stop failed goes into STOP_FAILED (batch review 6, N4): W9
+# keeps it and ends with 1; the rollback goes on as before (it removes no
+# volume, and must still start Rocky). It is also marked failed (review
+# round 2, B3): its next stop may find no live lifetime and pass, and
+# nfs7-serve.sh's cleanup never removes a failed volume, in any later call.
+STOP_FAILED=''
 unwind_mounts() {
 	local v
-	for v in $(volumes); do serve stop --name "$v" --pin clear "${AF[@]}" || true; done
+	STOP_FAILED=''
+	for v in $(volumes); do
+		serve stop --name "$v" --pin clear "${AF[@]}" && continue
+		STOP_FAILED="$STOP_FAILED $v"
+		say "stop of volume $v failed (above); it is marked failed and kept"
+		serve mark --name "$v" --failed "${AF[@]}" || say "volume $v could not be marked failed (above): do not run W9 before you inspect it"
+	done
 	journaled W6 || journaled W7 || journaled W8 || return 0
 	client ns-down "${AF[@]}"
 }
@@ -1721,24 +1852,33 @@ jail_rollback() {
 # rocky.conf that is not proven to be W0's keeps Rocky stopped.
 rollback_all() {
 	local snap=$E/rollback-snapshot.txt rc=0 r=0
+	parts rollback "pin-check stops rocky-net lab-stop jail rocky.conf-switch rocky-start" \
+		"nfs7-window.sh rollback --run $RUN --evidence $E --apply"
+	part pin-check
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		return 3
 	fi
+	part stops
 	unwind_mounts || return 1
+	part rocky-net
 	if journaled W5c; then rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || return 1; fi
+	part lab-stop
 	if journaled guest0-started && ! grep -q ' result guest0-started rc=0 stopped$' "$E/journal" 2>/dev/null; then
 		act "$LAB/vms.sh" --approved-action stop-lab || return 1
 	fi
+	part jail
 	jail_rollback || r=$?
 	[ "$r" != 3 ] || { mark_pinned; return 3; }
 	[ "$r" = 0 ] || { say "rollback: the server's jail is not removed (rc $r, above): it and the switch stay"; rc=1; }
+	part rocky.conf-switch
 	f3_snapshot >"$snap" || return 1
 	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
 		if journaled W3 || journaled W1a; then
 			conf_back "$rc" || { r=$?; [ "$r" = 4 ] || return "$r"; rc=1; }
 			journal "result rocky-conf-w0 rc=0"
 		fi
+		part rocky-start
 		if journaled rocky-stopped; then rocky_start || return 1; fi
 	elif journaled W3 || journaled W1a; then
 		[ "$rc" != 0 ] || conf_w0 || rc=1
@@ -1774,7 +1914,7 @@ conf_back() {
 	0) return 4 ;;
 	3) mark_pinned; return 3 ;;
 	esac
-	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (section 7)"
+	say "rollback: rocky.conf is not proven to be W0's; Rocky is not started: compare it with the byte copy (W3's Rollback in the plan)"
 	return 1
 }
 
@@ -1813,17 +1953,31 @@ w9_readme() {
 
 w9() {
 	local v rc=0 readme
+	parts W9 "pin-check stops rocky-net volumes jail final-state replication record" \
+		"nfs7-window.sh cleanup --run $RUN --evidence $E --apply"
+	part pin-check
 	if [ "$(pin_state)" != clear ]; then
 		mark_pinned
 		final_state
 		return 3
 	fi
+	part stops
 	unwind_mounts || rc=1
+	[ -z "$STOP_FAILED" ] || rc=1
+	part rocky-net
 	rocky_tool nfs7-rocky.sh rollback --run "$RUN" "${AF[@]}" || rc=1
-	for v in $(volumes); do serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"; done
+	part volumes
+	for v in $(volumes); do
+		case " $STOP_FAILED " in *" $v "*) say "W9: volume $v kept: its stop failed"; continue ;; esac
+		serve cleanup --name "$v" --pin clear "${AF[@]}" || say "W9: volume $v kept"
+	done
+	part jail
 	jail_rollback || rc=1
+	part final-state
 	final_state
+	part replication
 	replication || rc=1
+	part record
 	readme=$(w9_readme)
 	{
 		printf '# NFS7 window %s\n\nSteps:\n' "$RUN"
@@ -1836,12 +1990,19 @@ w9() {
 
 # --- steps -------------------------------------------------------------------------------
 
+# dry_run_end STEP (task bc5): a dry run's last line, never an apply's RESULT PASS.
+dry_run_end() { result "DRY RUN $1: nothing was done"; }
+
 # run_step STEP FUNCTION: journal, log, state; a STOP rolls back (section 6).
 run_step() {
 	local step=$1 rc
 	STEP=$step
 	mkdir -p "$E/$step"
-	exec > >(tee -a "$E/$step.log") 2>&1
+	# The terminal signals the whole group (review round 2, B1): tee ignores
+	# it and ends with its last writer, so the driver's last line still gets
+	# to the screen and the log.
+	exec > >(trap '' INT TERM HUP; exec tee -a "$E/$step.log") 2>&1
+	exec 9>&1
 	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
 	journal "intent $step"
 	"$2"
@@ -1849,12 +2010,14 @@ run_step() {
 	journal "result $step rc=$rc"
 	if [ "$rc" = 0 ]; then
 		state_set "$step" passed
-		say "RESULT PASS $step"
+		# bc5: a dry run has its own last line; W0 only reads, its PASS is real.
+		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then result "PASS $step"; else dry_run_end "$step"; fi
 		return 0
 	fi
 	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
-	if [ "$step" = W5 ] && [ "$rc" = 1 ]; then
-		say "RESULT FAIL W5: W6-W8 do not run; next W5b, then W9"
+	# Review round 1, N1: only an applied W5 sends the window on to W5b.
+	if [ "$step" = W5 ] && [ "$rc" = 1 ] && [ "$APPLY" = 1 ]; then
+		result "FAIL W5: W6-W8 do not run; next W5b, then W9"
 		return 1
 	fi
 	stop_window "$step" "$rc"
@@ -1874,23 +2037,33 @@ rocky_lost() {
 
 stop_window() {
 	local r=0
-	[ "$APPLY" = 1 ] || { say "RESULT STOP $1 (dry run: nothing to roll back)"; return 1; }
+	# Review round 1, N2: W0 only reads; its STOP is no dry run.
+	[ "$1" != W0 ] || [ "$APPLY" = 1 ] || { result "STOP W0 rc $2 (read-only: nothing to roll back)"; return 1; }
+	[ "$APPLY" = 1 ] || { result "STOP $1 (dry run: nothing to roll back)"; return 1; }
 	# B1, section 8: Rocky running without ssh. Stop and report; no rollback
 	# (each needs ssh or a Rocky stop), never a forced stop: the operator
 	# repairs through Rocky's VNC console on f3 (R2).
 	if rocky_lost; then
 		journal "rocky-unreachable $1"
-		say "RESULT STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, Rocky never forced;"
 		say "  rescue through Rocky's VNC console as plan section 8 says: ssh -L 5900:127.0.0.1:5900 f3, then a VNC client on localhost:5900 (vm console rocky gives no login)"
+		result "STOP $1 ROCKY-UNREACHABLE: Rocky runs but ssh fails; nothing rolled back, what $1 did stays, Rocky never forced (rescue: the line above)"
 		return 1
 	fi
-	[ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || [ "$1" = undo-w3 ] || { rollback_all || r=$?; }
+	local how
+	if [ "$2" = 3 ] || [ "$1" = W0 ] || [ "$1" = W9 ] || [ "$1" = undo-w3 ]; then
+		# Round 2's sweep: no rollback ran, so the line must not read as one
+		# that passed (it said "rollback rc 0"); what the step did stays.
+		how="no rollback after $1: what it did stays"
+	else
+		rollback_all || r=$?
+		how="rollback rc $r"
+	fi
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
 		mark_pinned
-		say "RESULT STOP PINNED $1"
+		result "STOP PINNED $1"
 		return 3
 	fi
-	say "RESULT STOP $1 rc $2 (rollback rc $r; failed resources kept)"
+	result "STOP $1 rc $2 ($how; failed resources kept)"
 	return 1
 }
 
@@ -1898,6 +2071,21 @@ stop_window() {
 undo_free() {
 	! grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null ||
 		die "$E is undo-w3's run; a window takes the next run number and its own folder (B7)"
+}
+
+# rollback_end: the rollback action and its own last line (review round 1,
+# B1 and N4): a pass, a dry run, a failure or the pin; the exit status is
+# rollback_all's.
+rollback_end() {
+	local rc=0
+	rollback_all || rc=$?
+	case $rc:$APPLY in
+	0:1) result "PASS rollback${STOP_FAILED:+ (stop failed, kept and marked failed:$STOP_FAILED)}" ;;
+	0:*) dry_run_end rollback ;;
+	3:*) result "STOP PINNED rollback$(dry_note)" ;;
+	*) result "STOP rollback rc $rc$([ "$APPLY" = 0 ] || echo " (failed resources kept${STOP_FAILED:+; stop failed, kept and marked failed:$STOP_FAILED})")$(dry_note)" ;;
+	esac
+	return "$rc"
 }
 
 step_fn() {
@@ -1909,7 +2097,11 @@ step_fn() {
 }
 
 main() {
+	local name
+	name=$(action_name "${1-}")
+	[ -z "$name" ] || result_trap "$name"
 	parse "$@"
+	[ "$ACTION" != run ] || RESULT_NAME=${STEP:-run}
 	case $ACTION in
 	plan) plan ;;
 	preflight) plan_ok && undo_free && run_step W0 preflight ;;
@@ -1924,7 +2116,7 @@ main() {
 		undo_free
 		STEP=rollback
 		mkdir -p "$E/rollback"
-		rollback_all
+		rollback_end
 		;;
 	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
 	undo-w3)

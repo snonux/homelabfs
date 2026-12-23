@@ -518,7 +518,12 @@ class WholeWindowDryRun(unittest.TestCase):
                     p = h.main('run', '--step', step)
                 out = p.stdout + p.stderr
                 self.assertEqual(p.returncode, 0, out[-3000:])
-                self.assertIn('RESULT PASS %s' % step, out)
+                # Task bc5: W0 only reads (its PASS is real); every other dry run says so last.
+                if step == 'W0':
+                    self.assertIn('RESULT PASS W0', out)
+                else:
+                    self.assertNotIn('RESULT PASS', out)
+                    self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], W.DRY_END % step)
                 bad = [e['cmd'] for e in h.log() if not W.read_only(e)]
                 self.assertEqual(bad, [], step)
                 if step == 'W1b':
