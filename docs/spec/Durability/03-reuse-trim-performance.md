@@ -7,8 +7,8 @@
 > block, and the performance consequence. **Sections:** Reuse of the store
 > across a restart (storage step S5, task k55, 2026-12-18), with the
 > operator rule on `IntervalBytes` after a crash; Journal trim
-> (storage step S6, task k55 part 2, 2026-12-18), with The pace of
-> the history (task ub5), Operation IDs under Trim (task q65) and Redo of a torn block
+> (storage step S6, task k55 part 2, 2026-12-18), with The pace of the history (task ub5), Operation IDs under
+> Trim (task q65) and Redo of a torn block
 > (storage step S6b: J0, durable L0, the merge rule, acceptance records and
 > the residual, upgrade and U1, a blocked stop, downgrade, bounded reopen,
 > when Trim may go on); Performance consequence and validation. This summary is not
