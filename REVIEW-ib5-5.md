@@ -25,7 +25,7 @@ another node stops for good:
 | 33x2 (the minimum) | 0 | 4 to 15 | **no** |
 | 17x3 (the minimum) | 0 | 2 to 8 | **not always** |
 | 16x5 | 7 | 8 | yes |
-| 48x5 | 39 | 40, 41 | yes |
+| 48x5 | 39 | 40, 41, 45 | **not always** (45: no) |
 | 64x4 | 39 | 40, 41 | yes |
 | 128x3 | 55 | 59, 76 | **no** |
 | 8x16 | not measured | 12 | **no** |
@@ -36,14 +36,14 @@ another node stops for good:
 
 There are two causes.
 
-1. *At the capacity* (33x2, 17x3, 128x3). A new stream that finds no room of its
+1. *At the capacity* (33x2, 17x3, 48x5, 128x3). A new stream that finds no room of its
    own takes the spare room. `checkpointRooms` does not count such a stream, so
    `NoCheckpoints` and `Earlier` stay as they were and new work goes on. After
    four of them the spare room is used up. Then their pins can never move and no
    trim comes. After a restart with the same journal the flags are right.
    **Trial fix that worked:** count streams that only have spare room in
    `closed`, `NoCheckpoints` and `Earlier`. New work then stops at the capacity,
-   and it is named, in all six cases of these limits.
+   and it is named, in all six cases of 33x2, 17x3 and 128x3.
 2. *Below the capacity* (8x16, 16x16, 16x32, 32x16). The two standing nodes stay
    full, though no pin lies in their oldest instances. It begins when the
    covered streams reach about twice the frames of an instance. Most likely each
