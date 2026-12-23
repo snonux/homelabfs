@@ -94,6 +94,10 @@ func serveMetrics(c Config, config *admin.Config, node *normalnode.Node, local *
 			serving := local.frontend()
 			in.FrontendServing = &serving
 		}
+		if local != nil && local.guestRefused != nil {
+			refused := local.guestRefused()
+			in.GuestRefused = &refused
+		}
 		return in, nil
 	}}
 	if local != nil {
