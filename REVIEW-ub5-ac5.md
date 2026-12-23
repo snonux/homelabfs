@@ -14,6 +14,21 @@ Report only; no product code was changed. Reviewed on 2026-12-23:
 No acknowledged write was lost, and no file that a later start needed was
 deleted, in any run below. "By reading" marks what was not run.
 
+## Follow-up: `efaa8378` (N1 to N4 on ub5): **PASS**
+
+- **N1 closed.** Both callers of `trimTo` hold `sourceCut`, taken once; the order (`sourceCut`, `tail.mu`, `trim.mu`) is unchanged. The new
+  test passes with `-race` and reports the race with the old code put back.
+- **`roomFor` is exact:** equal to a full search for commands 1 to 3,000 (both shares) and 7 I/O sizes; above its first value every limit holds.
+- **Trim off: nothing changed.** All new code returns at once; `TestPaceOffWithoutTrim` passes. No stuck volume went unlogged, at up to 25 fill levels of 7 limits.
+- **F1, non-blocking, fix before Trim is used outside tests: the line's advice can mislead.** "Change something, and start with the old value
+  again" is too little. After 1 to 5 changes at 4,096 frames (1 to 10 at 40 segments) the old limit **refuses the start** (`NO_SPACE`,
+  "journal segment limit"); a volume that could be read no longer starts until the limit is raised again. 20 changes were enough in every case
+  but F2. Say: keep the larger limit until the used value is well below the old one.
+- **F2, non-blocking:** with `Apply.MaxBytes` equal to `Segment.Recovery.Limits.Bytes`, as the NFS budget sets them, the line names only the
+  first. Raising it alone freed nothing (0 of 40 changes admitted). Name both.
+- **F3, non-blocking:** `logFullHistory` can make `New` fail where it served before: a context cancelled after `WorkspaceReady` (run; the next
+  start serves), or a sweep commit that fails just then (by reading). Safe, but a log line should not refuse a start: drop the error. No new wait.
+
 ## Blocking
 
 ### B1 (ac5): `TestSkippedReclaimLeavesACleanEnd` always fails
