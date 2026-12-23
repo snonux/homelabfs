@@ -163,7 +163,7 @@ func TestSeveralCredentials(t *testing.T) {
 
 	must(t, os.RemoveAll(other))
 	soon := nodeCertificate(t, "worker-a")
-	soon.NotAfter = time.Now().Add(time.Minute).Truncate(time.Second)
+	soon.NotAfter = time.Now().UTC().Add(time.Minute).Truncate(time.Second) // UTC, as a parsed certificate has it
 	must(t, os.Rename(credentials(t, second, soon), other))
 	clear(at)
 	host, ends, err := openHosts(c, client)
