@@ -81,6 +81,7 @@ LIVE = [
         ("docs/design/Storage-core-S5-plan.md", "Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback."),
         ("docs/design/Storage-core-S6b-plan.md", "Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper."),
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
+        ("docs/design/Restart-after-kill.md", "Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
         ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
@@ -158,7 +159,6 @@ LIVE = [
         ("docs/Integration-tests.md", "Native integration scenarios, assertions and gates."),
         ("docs/Lab-operations.md", "Lab operations, scripts, results and current state; read before lab work."),
         ("docs/Lab-replication.md", "Lab replication from f3 to f2; read before recovery."),
-        ("docs/lab/results/20261218-nfs7-r5/README.md", "NFS7 window r5 (nfs7-20261218-r5): W0 PASS; W1-W5b applied, STOP after W5b (NM default profile on the new NIC)."),
         ("docs/lab/results/20261219-nfs7-r6-undo/README.md", "NFS7 undo-w3 dry run (r6 from r5): round 1 STOP at nfs7-net.sh status (B7); round 2 after B7 PASS, matches D4; round 3 applied, PASS: network1 and switch gone, Rocky up on 741.35.1."),
         ("docs/lab/results/20261222-nfs7-r7/README.md", "NFS7 fill r7 (nfs7-20261222-r7): W0 rounds, the nc, nftables and W6.1 faults found before any apply."),
         ("docs/lab/results/20261223-nfs7-r8/README.md", "NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state."),
@@ -246,9 +246,9 @@ FROZEN_DESIGNS = [
 HISTORY = [
     ("docs/Status-log.md", ["docs/Status-log.md", "docs/status-log/"],
      "README status entries up to 2026-12-17, moved unchanged."),
-    # NFS7 r1 to r4 ended before or early in their window; r8 (live) passed.
-    ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4")],
-     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r4; later runs are live."),
+    # NFS7 r1 to r5 ended before or early in their window; r8 (live) passed.
+    ("docs/lab/results/", ["dated:docs/lab/results/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
+     f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r5; later runs are live."),
     ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS],
      "Frozen 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17)."),
     ("docs/design/", [f"docs/design/{n}" for n in FROZEN_DESIGNS],

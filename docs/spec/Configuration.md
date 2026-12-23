@@ -203,6 +203,9 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_max_connections` (optional, 1-16, default 4).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
+- `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
+  `nfs-serve`, `nfs-supervise` logs whether it
+  [would restart it](CSI-supervisor.md#would-it-restart-after-a-kill). It restarts nothing yet.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 
