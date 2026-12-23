@@ -5,7 +5,8 @@ What it is: independent review, report only, of `origin/xa5-csi-integration` at
 sudo on a machine that is used for other things.
 Sections: [verdict](#verdict), [how it was tested](#how-it-was-tested),
 [BLOCKING](#blocking), [NON-BLOCKING](#non-blocking), [answers](#answers),
-[what held](#what-held), [not checked](#not-checked).
+[what held](#what-held), [not checked](#not-checked), and [round 2](#round-2) at
+`8285f990`, which decides: **PASS**. All before it is round 1.
 
 ## Verdict
 
@@ -272,4 +273,89 @@ one volume per worker in CSI-deployment.md. To correct: N9, N10, N11.
 - The full `go test ./...` on the merge; only the packages above.
 - The lab. No lab host was used, and no reviewed file was changed.
 
-BLOCKED
+Round 1: BLOCKED
+
+## Round 2
+
+Head `8285f990`, only xa5's own changes since `149dcf24` (`3b02263` to `8285f99`, without
+the merge of main). Same machine and stand-in as in round 1, so still no real NFS mount.
+
+**B1 and B2 are fixed.** One thing still leaves the namespaces: a line in the machine's
+`/run/mount/utab` (R1). It is harmless, so it does not block. No blocking finding is left.
+
+### My two cases again
+
+**B1, tried.** A wrapper logged the network namespace of each `umount` that the cases
+start themselves. All 12 calls, of `umount()` and of `unmountLeft`, ran in a private one;
+the machine's, `net:[4026531833]`, does not occur. With `--net` taken out again:
+
+- `TestNamespacesAreTheCasesOwn` fails: "a case is in net:[4026531833], the machine in
+  net:[4026531833]";
+- `TestK03RepeatedCalls`, as an example of a case, refuses to start: "not in namespaces of
+  its own".
+
+**B2, tried.** The disk full for 1.5 s while a case fails, which was exit status 0:
+
+    exit status 1
+    PASS TestFill
+    FAIL TestVictim: no verdict
+    total: 1 passed, 1 failed, 0 skipped
+
+With the disk full to the end, `result.txt` stays empty and the exit status is 1. The 8
+tests of the script pass, also those with an empty and a cut-off verdict.
+
+### Is anything left that leaves the namespaces?
+
+I went through every command, file and socket that the script, the cases, the driver and
+the supervisor use as root.
+
+| | |
+|---|---|
+| **`/run/mount/utab`** | **Leaves** (R1) |
+| `/var/tmp/hfs-csi-*`, DIR | On the machine on purpose. A failed or interrupted case leaves its directory |
+| Kernel modules | Stay loaded until a reboot |
+| Network, nft, `ip`, `umount` | Inside, now also when a call forgets `netns.run` |
+| Mounts, processes | Inside |
+| The machine's system bus (`/run/dbus`) | A network namespace would not stop a Unix socket, but only the launcher uses it (`csicommand/run.go:76`), and the cases start only `node` (read) |
+| Host mounts copied into a case | Still held until the case ends (N4). Unmount no disk during a run |
+
+**R1. `mount` and `umount` write to the machine's `/run/mount/utab`** (non-blocking). A
+private mount namespace still shares the *file system* `/run`. Tried with the `unshare`
+arguments of `isolated` and a mount that has user-space options, seen from outside:
+
+    while mounted:         SRC=10.77.1.1:/ TARGET=… ROOT=/ OPTS=…
+    after umount -i:       (empty)
+    namespace ended only:  the line stays
+    case killed:           the line stays
+
+That `mount.nfs` writes such a line is kc5's measurement, not mine. The line names a
+mount that the machine does not have. The tools use this file only to add options to real
+mounts, and it is gone after a reboot (read). After an interrupted run, look there for `hfs-csi`.
+**Fix:** in the shell of `isolated` (`main_test.go`), before the case:
+`mkdir -p /run/mount && mount -t tmpfs none /run/mount`. Tried in the same namespaces, with
+a kill: nothing was written outside.
+
+### The smaller points
+
+| | State | |
+|---|---|---|
+| N1 | Fixed | An I/O error must come before 3 s. Read; a tmpfs gives no I/O error |
+| N2 | Fixed | Tried with `mayStop` always true: the case now fails |
+| N3 | Fixed | Tried with the `live-publications` check out: fails at `k03_test.go:58` |
+| N4 | Open | Still `private`; `slave` would release the machine's disks |
+| N5 | Documented | A warning before every run and in the header. The cases still fail then |
+| N6 | Better | `=1` is refused now. Only a made-up `net:[…]` gets through, which takes intent |
+| N7 | Open | The header does not name `/var/tmp/hfs-csi-*` (about 123 MB for each case), nor that SIGTERM to the script alone leaves `xargs` running |
+| N8 | Fixed | A `logs` or `result.txt` of somebody else is refused with status 2, nothing deleted (its test passes). If `logs` is a link, only the link goes (read) |
+| N9–N11 | Fixed | The sentences are right |
+| N12 | Fixed | The header shows the variables after `sudo` |
+
+**R2.** If the disk is full just when the marker file is made, the next run refuses its own
+`logs`. That is safe; delete `DIR/logs` by hand then (read).
+
+### Result of the cases
+
+As in round 1: 11 pass, `TestK01GuestReboot` is skipped, and the same three fail because a
+tmpfs is no NFS. Not checked: the same things as in round 1, above all a real NFS mount.
+
+PASS
