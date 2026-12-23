@@ -41,6 +41,7 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 			return s.openExisting(ctx, cred, c, p, *entry.Target)
 		}
 	}
+	var reserved fsapi.UUID
 	config := planningConfig{root: s.config.Storage.Root, storageLimits: s.config.Storage.Limits, logicalBytes: s.config.Limits.LogicalBytes, identities: func(ctx context.Context, creation bool) (fsapi.UUID, fsapi.ObjectID, error) {
 		op, err := s.newUUID()
 		if err != nil {
@@ -49,11 +50,13 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if !creation {
 			return op, fsapi.ObjectID{}, nil
 		}
+		reserved = op
 		id, err := s.reserve(ctx, op)
 		return op, id, err
 	}}
 	prepared, err := prepareMutation(ctx, cred, c, p, config)
 	if err != nil {
+		s.released(ctx, reserved, false)
 		return fsapi.Result{}, err
 	}
 	result, id := prepared.Result, prepared.Object
@@ -62,8 +65,10 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		return result, nil
 	}
 	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, *prepared.Mutation); err != nil {
+		s.released(ctx, reserved, false)
 		return result, err
 	}
+	s.released(ctx, reserved, true)
 
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		var flags *fsapi.OpenFlags

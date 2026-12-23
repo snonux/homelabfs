@@ -126,7 +126,7 @@ func (s *Server) handle(c *net.UnixConn) {
 	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	response := s.dispatch(ctx, peer, request)
-	_ = writeFrame(c, response)
+	_ = writeResponse(c, response)
 }
 
 // handleLossFrame is handle for a server with Config.Loss (W2),
@@ -162,7 +162,7 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request"})
 		return
 	}
-	_ = writeFrame(c, s.dispatch(ctx, peer, request))
+	_ = writeResponse(c, s.dispatch(ctx, peer, request))
 }
 
 // authorized admits only the daemon's UID, further restricted by Authorize.
@@ -214,7 +214,9 @@ func (s *Server) level(op string) Level {
 		op == lagOperation && s.config.ReplicationLag != nil,
 		op == readinessOperation && s.config.Readiness != nil,
 		op == transitionOperation && s.config.Transition != nil,
-		op == nfsOperation && s.config.NFS != nil:
+		op == nfsOperation && s.config.NFS != nil,
+		op == metricsOperation && s.config.Metrics != nil,
+		op == placementOperation && s.config.Placement != nil:
 		return Read
 	case op == "test-fault":
 		return Control
@@ -240,6 +242,10 @@ func (s *Server) read(ctx context.Context, r Request, authorized bool) Response 
 		return s.transitionResponse(ctx, r)
 	case nfsOperation:
 		return s.nfsResponse(ctx, r)
+	case metricsOperation:
+		return s.metricsResponse(ctx, r)
+	case placementOperation:
+		return s.placementResponse(ctx, r)
 	}
 	status, err := s.config.Status(ctx)
 	if err != nil {

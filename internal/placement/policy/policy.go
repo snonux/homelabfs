@@ -162,6 +162,23 @@ const (
 	Proposed
 )
 
+func (a Action) String() string {
+	return name([]string{"hold", "propose"}, int(a))
+}
+
+func (r Reason) String() string {
+	return name([]string{"incomplete", "blocked", "attempt-active", "insufficient-sample", "no-eligible", "tie", "owner-hottest",
+		"insufficient-advantage", "confirming", "tenure", "cooldown", "proposed"}, int(r))
+}
+
+// name returns the name of the 1-based value v.
+func name(names []string, v int) string {
+	if v < 1 || v > len(names) {
+		return "unknown"
+	}
+	return names[v-1]
+}
+
 // Decision is the outcome of one evaluation.
 type Decision struct {
 	Action      Action

@@ -179,7 +179,7 @@ func TestCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := newChild(t, spec)
-	if ch.c.Arm == armRestart || redoArm(ch.c.Arm) {
+	if ch.c.Arm == armRestart || ch.c.Arm == armLeftover || redoArm(ch.c.Arm) {
 		if ch.c.AtFrame == 0 {
 			ch.arm()
 		}
