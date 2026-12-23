@@ -180,13 +180,14 @@ func loanModel(t *testing.T, seed uint64) (usedUp int) {
 	r := rand.New(rand.NewPCG(seed, 7))
 	limits := segment.OriginLimits{Instance: segment.Limits{Segments: 8 + int(seed%3)*4, Bytes: 1 << 20}, Instances: 56}
 	m := (&fullModel{t: t, limits: limits, loan: true}).start()
-	quiet := m.nodes[seed%3]
-	for step := range 1500 {
+	quiet, gone := m.nodes[seed%3], m.nodes[(seed+1)%3]
+	for step := range 1800 {
+		gone.away = step%600 < 450 // nothing is trimmed for that long
 		m.randomStep(r, quiet)
 		if m.loanUsedUp() {
 			usedUp++
 		}
-		if step%300 != 299 {
+		if step%600 != 599 {
 			continue
 		}
 		m.drain(fmt.Sprintf("step %d", step))
@@ -225,12 +226,10 @@ func (m *fullModel) randomStep(r *rand.Rand, quiet *fullNode) {
 		}
 	case k < 130 && n != to:
 		m.deliver(n, to, 1+r.IntN(20))
-	case k < 160:
+	case k < 175:
 		m.flush(n)
 	case k < 190 && !n.away:
 		m.trim(n)
-	case k < 192 && (n == m.nodes[0] || n.away): // most of the time one is away
-		n.away = !n.away
 	case k == 199:
 		m.restart(n)
 	}
