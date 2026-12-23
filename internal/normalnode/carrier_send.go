@@ -16,12 +16,40 @@ var _ Carrier = (*SessionCarrier)(nil)
 
 // Reply sends A's REQUEST reply to O.
 func (s *SessionCarrier) Reply(ctx context.Context, to record.Launch, r record.RequestReply) error {
-	return s.controlTo(ctx, to, r)
+	l, err := s.link(to)
+	if err != nil {
+		return err
+	}
+	raw, err := record.EncodeControl(record.NormalControl{Header: l.header, Payload: r})
+	if err != nil {
+		return err
+	}
+	return s.sendOrEnd(ctx, l, transport.NormalControl, raw)
 }
 
 // Grant sends A's grant frame to its origin.
 func (s *SessionCarrier) Grant(ctx context.Context, to record.Launch, frame []byte) error {
-	return s.dataTo(ctx, to, frame)
+	l, err := s.link(to)
+	if err != nil {
+		return err
+	}
+	return s.sendOrEnd(ctx, l, transport.Data, slices.Clone(frame))
+}
+
+// sendOrEnd sends a live message that A's dispatch made. When that fails it ends
+// the session, on the worker: the message is lost, and its receiver would wait
+// for ever on a session that lives. The step that made the message is often that
+// of another node, so its caller cannot do this (closure.pump).
+func (s *SessionCarrier) sendOrEnd(ctx context.Context, l carrierLink, kind transport.Kind, body []byte) error {
+	err := s.send(ctx, l, kind, transport.Live, body)
+	if err != nil {
+		s.mu.Lock()
+		s.lastErr = err
+		s.closing = append(s.closing, l.header.Session)
+		s.mu.Unlock()
+		s.signal()
+	}
+	return err
 }
 
 // Selected sends A's selection certificate to its origin.

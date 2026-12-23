@@ -5,11 +5,11 @@
 // READ_REQUEST server (sequencer.ReadServer), never to the node's own applied
 // tree.
 //
-// It is off by default: New refuses a Config without Enabled, and no command
-// links this package (sequencer's TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig
-// pins that). Owner decisions taken under Paul's standing rule of 2026-12-15
-// ("always assume the default"; Replication-protocol.md, "All-origin adapter
-// (R10 part 2)"):
+// It is off by default: New refuses a Config without Enabled, and only
+// normalnode's client path builds one, for its reads (task 9d5; sequencer's
+// TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig pins that). Owner
+// decisions taken under Paul's standing rule of 2026-12-15 ("always assume the
+// default"; Replication-protocol.md, "All-origin adapter (R10 part 2)"):
 //
 //   - G-07: the non-owner role is thin. It verifies and journals A's grant
 //     through the origin state machine (HandleGrant) and is not a full

@@ -37,18 +37,29 @@ func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Pla
 	if err != nil {
 		return sequencer.Event{}, err
 	}
-	var e sequencer.Event
+	return r.enqueue(ctx, cl, sequencer.Request{Wire: q, Launch: c.Header.Sender, Session: c.Header.Session, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation})
+}
+
+// enqueue submits an admitted request and dispatches. The session may have
+// closed since the admission, and its withdrawal may have found nothing yet, so
+// the request is taken back afterwards in that case. That question takes r.mu,
+// which is never taken inside the stream lock (release waits the other way).
+func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Request) (e sequencer.Event, err error) {
 	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
-		if busy, refused, err := r.snapshot.refuse(ctx, cl, c.Header.Sender, q.Operation); refused {
+		if busy, refused, err := r.snapshot.refuse(ctx, cl, q.Launch, q.Wire.Operation); refused {
 			e = busy
 			return err
 		}
-		if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: c.Header.Sender, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+		if err := cl.machine.Submit(q); err != nil {
 			return err
 		}
-		e, err = cl.pump(ctx)
+		var err error
+		e, err = cl.pump(ctx, q.Wire.Operation)
 		return err
 	})
+	if _, gone := r.sessionHeader(q.Session); gone != nil {
+		cl.withdraw(q.Session)
+	}
 	return e, err
 }
 
@@ -192,7 +203,7 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 		if err := next(ctx, a.Ref); err != nil {
 			return err
 		}
-		_, err = c.pump(ctx)
+		_, err = c.pump(ctx, record.UUID{})
 		return err
 	})
 	if err != nil {

@@ -127,6 +127,8 @@ default": fail closed, smallest scope, feature deferred):
 - **Node READY (smallest scope).** A node is READY only with an installed
   authority that admits its launch and a READY session with its dependency: A
   for every node other than A, and B (the owner-origin memory partner) for A.
+  With a readiness gate, or with the client path (task 9d5), A has none: remote
+  O+A completions need no B, and `OwnerOriginReady` gates A's own.
   Reads are served only when the node is READY and the request arrives on a
   READY session from that session's bound peer, under the same authority and
   closure. Closing a session calls every registered close hook
@@ -317,7 +319,9 @@ publishes nothing: nothing is served to a workload. Defaults recorded
   Pinned per phase, and in process: a read built on a serve-path A under
   C's READY session (not carried from C over the socket) is refused by the
   delegate at `ReadObservation` (review round 1).
-  No `Planner` is set either, so every REQUEST is refused (G-09).
+  No `Planner` is set either, so every REQUEST is refused (G-09). Only the
+  off-by-default key `all_origin_client_io` changes both (task 9d5;
+  [design](../../design/Core-client-io.md)).
 - **Resources: fixed.** Origin journals on disk under
   `control_dir/normal-journal` (a fresh journal ID and permission-view ID
   per lifetime, so each lifetime writes a new stream and earlier ones are

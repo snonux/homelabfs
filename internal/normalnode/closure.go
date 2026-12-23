@@ -37,6 +37,8 @@ type closure struct {
 	recipient      *memory.Recipient
 	carrier        Carrier
 	early          earlyDurable
+	clients        bool // the client path: REQUESTs reach the Machine
+	ended          endedSessions
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -44,6 +46,20 @@ var memoryLimits = func() admission.Limits {
 	r := admission.Resources{Bytes: 64 << 20, Operations: 64, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
 	return admission.Limits{Global: r, PerPeer: r, PerVolume: r}
 }()
+
+// memoryLimits are the limits of A's memory role. On the client path they hold
+// the three acceptances (prepared, choice, result) of every claim that the view
+// takes. Nothing is retired yet, and a memory role that is full refuses after
+// the grant, which leaves the slot open for ever; the view refuses before it.
+func (s *roleState) memoryLimits() admission.Limits {
+	l := memoryLimits
+	if s.cfg.planner != nil {
+		for _, r := range []*admission.Resources{&l.Global, &l.PerPeer, &l.PerVolume} {
+			r.Operations = max(r.Operations, 3*uint64(s.cfg.Limits.Claims))
+		}
+	}
+	return l
+}
 
 // build constructs A's closure state for authority a.
 func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closure, error) {
@@ -60,7 +76,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if err != nil {
 		return nil, err
 	}
-	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier()}
+	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
@@ -131,12 +147,16 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 // The Machine publishes through publishingView (R20).
 func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline record.Hash) error {
 	var err error
+	var planner sequencer.Planner = c.planner
+	if s.cfg.planner != nil {
+		planner = s.cfg.planner(c.planner)
+	}
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: c.planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
 	if err != nil {
 		return err
 	}
-	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: memoryLimits, Stream: memoryStream{c.serial, s.local}})
+	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}})
 	return err
 }
 
@@ -166,12 +186,23 @@ func (m memoryStream) Next(history record.OriginStream, creator record.Launch) (
 
 // pump lets the Machine dispatch until it is idle or holds an outstanding
 // slot; it runs inside serial.Sequence.
-func (c *closure) pump(ctx context.Context) (sequencer.Event, error) {
+//
+// A grant or a denial that could not be sent is an error only for own, the
+// request whose step this is (zero: none). Any other step is that of another
+// node, whose published write must be answered whatever became of this one. The
+// carrier ends the session that lost the message; a grant's slot stays open, as
+// for any grant that is lost.
+func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, error) {
 	var e sequencer.Event
 	for range 64 {
+		c.withdrawEnded() // a session may end while this step runs
 		var err error
-		if e, err = c.machine.Step(ctx); err != nil || e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
+		e, err = c.machine.Step(ctx)
+		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
 			return e, err
+		}
+		if e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
+			return e, nil
 		}
 	}
 	return e, nil

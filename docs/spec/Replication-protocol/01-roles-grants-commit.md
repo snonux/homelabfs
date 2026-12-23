@@ -358,7 +358,8 @@ only", same section). A answers CANCEL_REPLY with one state:
 
 REQUEST, CANCEL, their replies and grant DATA share one ordered live connection
 per direction. So a grant that A sent before CANCEL_REPLY GRANTED arrives
-first. Closing a session withdraws its queued ungranted requests.
+first. Closing a session withdraws its queued ungranted requests
+(`sequencer.Machine.Withdraw`, task 9d5).
 
 The DECLINE itself is not a new message. On GRANTED, or when a grant arrives
 for a cancelled request, O stages the grant (if it has not already) and syncs

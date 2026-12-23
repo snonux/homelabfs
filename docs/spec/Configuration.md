@@ -187,6 +187,12 @@ are further keys allowed only with `all_origin:true` and read only by
   that writes nothing itself stops confirming new frames after 512 checkpoints
   per lifetime
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
+- `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
+  `all_origin_snapshot_holder`): the client path through the distributed core,
+  slice 1 ([design](../design/Core-client-io.md)). **Nothing in the daemon calls it
+  yet**: no mount, no NFS and no socket. Set it on every node or on none. A then
+  serves the other nodes without B. For disposable data only: a restart begins
+  with an empty volume, and an authority takes at most 63 mutations.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

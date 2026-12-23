@@ -263,7 +263,7 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure, owner string)
 				if r.drained = cl.machine.Quiescent(); r.drained {
 					return nil
 				}
-				_, err := cl.pump(ctx)
+				_, err := cl.pump(ctx, record.UUID{})
 				if errors.Is(err, sequencer.ErrPoisoned) {
 					return err
 				}

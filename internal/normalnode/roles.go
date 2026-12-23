@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -66,6 +67,10 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+
+	// planner wraps the planner of A's Machine; only the client path sets it
+	// (client.go). Nil leaves the logical planner alone.
+	planner func(*fsservice.LogicalPlanner) sequencer.Planner
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
@@ -213,8 +218,11 @@ func (s *roleState) carrier() Carrier {
 	return s.cfg.Carrier
 }
 
-// sessionClosed revokes the origin bound to a closed session and drops the
-// DURABLE assertions that wait on it.
+// sessionClosed revokes the origin bound to a closed session, drops the
+// DURABLE assertions that wait on it and withdraws its queued requests
+// (Replication-protocol, cancellation). The withdrawal comes last: with the
+// client path it waits for the stream lock, and so perhaps for a Send of A's to
+// another node.
 func (s *roleState) sessionClosed(id fsapi.UUID) {
 	s.mu.Lock()
 	o, c := s.origin, s.closure
@@ -224,6 +232,9 @@ func (s *roleState) sessionClosed(id fsapi.UUID) {
 	}
 	if o != nil && o.session == id {
 		o.origin.Revoke(fmt.Errorf("session with the memory recipient closed"))
+	}
+	if c != nil {
+		c.withdraw(id)
 	}
 }
 

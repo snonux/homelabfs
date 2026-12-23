@@ -35,6 +35,14 @@ type memNet struct {
 	links     map[fsapi.UUID][2]*memLink
 	holdReady bool           // keeps every READY of C in readies
 	readies   []func() error // each delivers one
+	// lose, when set, sees every envelope before it is delivered; true loses it
+	// (client_sim_test.go). It is called without a lock of memNet.
+	lose func(transport.Frame) bool
+	// sending, when set, runs after an envelope was delivered and before its
+	// Send returns, with the sender's context.
+	sending func(context.Context, transport.Frame)
+	// refuse, when set, sees every envelope first; its error is the Send's.
+	refuse func(transport.Frame) error
 }
 
 type sentWire struct {
@@ -62,12 +70,20 @@ func (l *memLink) Connection(class transport.Class) (fsapi.UUID, error) {
 	return l.conns[class], nil
 }
 
-func (l *memLink) Send(_ context.Context, class transport.Class, wire []byte) error {
+func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) error {
 	f, err := transport.DecodeNormalFrame(wire, transport.MaxMessage, runtimeCapability)
 	if err != nil {
 		return err
 	}
-	if l.net.drop(f) {
+	if l.net.refuse != nil {
+		if err := l.net.refuse(f); err != nil {
+			return err
+		}
+	}
+	if l.net.sending != nil {
+		defer l.net.sending(ctx, f)
+	}
+	if l.net.drop(f) || l.net.lose != nil && l.net.lose(f) {
 		return nil
 	}
 	l.net.mu.Lock()
