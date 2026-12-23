@@ -19,6 +19,7 @@ Run with:
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
 from pathlib import Path
+import ast
 import ipaddress
 import json
 import re
@@ -285,8 +286,26 @@ class HelperConsistency(unittest.TestCase):
         self.assertNotEqual(fx.udev_lan('/etc/x.link').splitlines(), raw_section('rocky-extra.txt', 'udev naming'))
 
 
-# The NFS7 window tests: their fakes answer only through nfs7_fixtures.
-WINDOW_TESTS = sorted(p.name for p in HERE.glob('test_nfs7_*.py'))
+# The one test of the fake hosts the scan leaves out: it plants an answer
+# in harness/ on purpose to show the run-time refusal (p65 review, 4).
+SCAN_EXCEPTION = 'test_harness_guard.py'
+
+
+def window_tests(here=HERE):
+    """The NFS7 window tests, whose fakes answer only through nfs7_fixtures:
+    every test_nfs7_*.py, and every other test_*.py that imports
+    test_nfs7_window (its fake hosts), but SCAN_EXCEPTION."""
+    out = set()
+    for p in here.glob('test_*.py'):
+        tree = ast.parse(p.read_text())
+        imports = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {
+            n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        if p.name.startswith('test_nfs7_') or 'test_nfs7_window' in imports:
+            out.add(p.name)
+    return sorted(out - {SCAN_EXCEPTION})
+
+
+WINDOW_TESTS = window_tests()
 
 # The probe (task h65): one hand-written host answer per sink the scan
 # knows, each on a line marked "plant", beside forms a fake may use (lines
@@ -295,6 +314,7 @@ PROBE = r"""
 import base64
 import textwrap
 import nfs7_fixtures as fx
+import nfs7_recorded as rec
 import test_nfs7_probe_other as O
 from test_nfs7_probe_other import UNAME
 from somewhere_unscanned import ANSWER
@@ -307,6 +327,17 @@ PROBE_FAKES = {
     'lsinitrd': LOG + 'cat <<END',  # plant: a heredoc
     'nmcli': LOG + 'cat "$FAKE/nm"; echo "$1" >> "$FAKE/conns"',  # allowed: the store, an argument
     'dnf': LOG + 'echo 42 > "$FAKE/dnf-id"',  # plant: a literal into the store
+    'vmx': LOG + 'cat "$T/harness/step"',  # plant: a harness file printed
+    'vmy': LOG + 'cp "$T/harness/state" "$T/snap"',  # plant: a harness file copied into an answer
+    'vmw': LOG + 's=$(cat "$T/harness/state"); echo "$s"',  # plant: a harness value printed
+    'vmz': LOG + 'printf %s "$(cat "$T/harness/step")" > "$T/harness/state"',  # plant: a shell harness write
+    'vmv': LOG + 'echo W1 > "$T/harness/label"',  # plant: not a harness file
+    'e8': LOG + 's="$(cat "$T/harness/state")"; echo "$s"',  # plant: E8 a quoted assignment
+    'e9': LOG + 's=$(cat "$T/harness/state"); u=$s; echo "$u"',  # plant: E9 a second name
+    'e10': LOG + 's=$(cat "$T/harness/state"); case $s in *) u=$s ;; esac; echo "$u"',  # plant: E10 via case
+    's1': LOG + 'if :; then echo FreeBSD; fi',  # plant: S1 an echo after then (p65 review, 6)
+    's3': LOG + 'a=FreeBSD; echo "$a"',  # plant: S3 a literal through a variable (p65 review, 6)
+    's3a': LOG + 'a="$1"; echo "$a"',  # allowed: an argument through a variable
 }
 SSH = '''#!/usr/bin/env python3
 import sys
@@ -317,6 +348,35 @@ if cmd in answers:
     print(text)
 print('FreeBSD hfs-test0')  # plant: printed directly
 print(open('/t/rec/' + cmd).read())  # allowed: the recorded answers
+import nfs7_recorded as R
+T = '/t'
+step = R.harness_read(T, 'step')  # allowed: a checked label (nfs7_recorded.HARNESS)
+sys.stderr.write(step)  # plant: a label as output (p65 review, blocking 2)
+R.harness_write(T, 'state', R.HARNESS['in %s, from %s on' % (step, cmd)])  # allowed: a label from the set
+R.HARNESS['FreeBSD hfs-test0'] = 'FreeBSD hfs-test0'; print(R.harness_read(T, 'step'))  # plant: P11
+R.harness_read = lambda t, n: 'FreeBSD hfs-test0'; print(R.harness_read(T, 'state'))  # plant: P12
+R.HARNESS.update({'FreeBSD hfs-test0': 'FreeBSD hfs-test0'}); print(R.harness_read(T, 'step'))  # plant: P13
+print(R.harness_read(T, 'step'))  # plant: P14
+if step == R.harness_read(T, 'start'): pass  # allowed: a label compared, not printed
+print('', end='FreeBSD hfs-test0')  # plant: P7 print's end= (p65 review, 6)
+sys.exit('FreeBSD hfs-test0')  # plant: P9 sys.exit's text (p65 review, 6)
+sys.stdout.buffer.write(b'FreeBSD hfs-test0')  # plant: P6 stdout.buffer (p65 review, 6)
+os.write(1, b'FreeBSD hfs-test0')  # plant: P4 os.write (p65 review, 6)
+sys.exit(3)  # allowed: an exit status
+os.write(1, b'\\n')  # allowed: formatting only
+print(open('/t/harness/state').read())  # plant: harness content printed
+with open(T + '/harness/state') as f: s1 = f.read()  # plant: E1 a with block
+print(s1)
+s2 = open(T + '/harness/state').read(); x2 = s2.strip(); print(x2)  # plant: E2 a second name
+s3 = ''; s3 += open(T + '/harness/state').read(); print(s3)  # plant: E3 augmented
+def g(): return open(T + '/harness/state').read()  # plant: E4 a function
+print(g())
+for line in open(T + '/harness/state'): print(line)  # plant: E6 a loop
+d = {}; d['s'] = open(T + '/harness/state').read(); print(d['s'])  # plant: E7 a dict
+open(T + '/harness/label', 'w').write(step)  # plant: not a harness file
+R.harness_write(T, 'state', 'FreeBSD hfs-test0')  # plant: a literal into harness
+R.harness_write(T, 'label', R.START)  # plant: not a harness file
+sys.exit(open(T + '/harness/state').read())  # plant: E5 the exit message
 '''
 LINK = '2: enp0s5: <UP> mtu 1500 link/ether 58:9c:fc:00:00:01\n'  # plant: a module constant
 
@@ -360,12 +420,19 @@ class Probe:
         (self.fake / 'pin').write_text(fx.mountinfo_pin('/var/tmp/hfs-nfs7-%s/mnt-a' % RUN))  # allowed: a path
         (self.fake / 'udev').write_text(fx.NOT_RECORDED.get('udevadm (pinned)'))  # allowed: a key
         (self.fake / 'vm-list').write_text(fx.render_section(fx.f3_a(), 'vm list'))  # allowed: a recorded section
+        rec.harness_write(self.t, 'step', rec.HARNESS['W1 apply'])  # allowed: a label from the set
+        rec.harness_write(self.t, 'start', rec.START)  # allowed: the recorded state's label
+        (self.t / 'harness' / 'step').write_text('W1')  # plant: a harness write past harness_write
+        (self.t / 'harness' / 'state').write_text('FreeBSD hfs-test0\n')  # plant: an answer in harness/state
+        (self.t / 'harness' / 'answer').write_text(fx.kernel())  # plant: not a harness file
+        rec.harness_write(self.t, 'state', fx.kernel())  # plant: a computed value
+        rec.harness_write(self.t, 'state', '%s' % rec.START)  # plant: a computed value
 """
 PROBE_OTHER = r"""
 NM_MATCH = 'enp*'  # plant: read by test_nfs7_probe.py as O.NM_MATCH
 UNAME = 'FreeBSD hfs-test0\n'  # plant: imported by test_nfs7_probe.py
 """
-SCAN_PLANTS = 26
+SCAN_PLANTS = 61
 
 
 def probe_lines(marker, text=PROBE, name='test_nfs7_probe.py'):
@@ -383,6 +450,21 @@ class NoHandWrittenHosts(unittest.TestCase):
         self.assertIn('test_nfs7_tools.py', WINDOW_TESTS)
         self.assertIn('test_nfs7_window.py', WINDOW_TESTS)
         self.assertEqual(fakescan.scan([HERE / n for n in WINDOW_TESTS], skip=['PROBE']), [])
+
+    def test_every_user_of_the_fake_hosts_is_scanned(self):
+        """p65 review, 4: a test of any name that imports test_nfs7_window is
+        scanned; SCAN_EXCEPTION is the one named exception, and it is real."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / 'test_other.py').write_text('import test_nfs7_window as W\n')
+        (d / 'test_from.py').write_text('from test_nfs7_window import Hosts\n')
+        (d / 'test_alone.py').write_text('import unittest\n')
+        (d / SCAN_EXCEPTION).write_text('import test_nfs7_window as W\n')
+        (d / 'test_nfs7_x.py').write_text('')
+        self.assertEqual(window_tests(d), ['test_from.py', 'test_nfs7_x.py', 'test_other.py'])
+        self.assertIn('import test_nfs7_window', (HERE / SCAN_EXCEPTION).read_text())
+        self.assertNotIn(SCAN_EXCEPTION, WINDOW_TESTS)
 
     def test_the_scan_reports_exactly_the_plants(self):
         tmp = tempfile.TemporaryDirectory()

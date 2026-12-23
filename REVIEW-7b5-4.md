@@ -96,3 +96,101 @@ in a dry run gives 1, a refusal 2, and `facts` stays 0 or 1.
 
 **BLOCKED** on U1. S1 and T1 to T7 are closed, and the new order of the checks is
 sound.
+
+# Round 5: U1 and V1 to V5 (`cbcf15f`, `6d5cbc3`)
+
+Head `6d5cbc35`, these two commits only, over the fakes; no lab host. My scripts are
+`repro_7b5_8.py` and `repro_7b5_9.py`.
+
+## U1 again
+
+Fixed. After the slip to the finished run, a run that does not exist, and `facts` of a
+new run, the answer and `owed` both name the run that owes. The printed command,
+copied as it is and run from `/`, brought Rocky up, and `owed` then said `none`.
+V1 to V5 are fixed, by reading and by the author's tests.
+
+## BLOCKING
+
+**W1. If the folder that the lock names is gone, `owed` says that nothing is owed
+while Rocky is down.** `fence-window.sh`, `known_runs`, `fence_owed`, `note_lock`.
+`lock_dirs` still finds the path, but `known_runs` lists only folders that exist, and
+nobody compares the two.
+
+Steps (`repro_7b5_9.py`, a real `git switch`):
+
+1. The window dies after Rocky's stop. `owed` is right: `OWES FINISH`.
+2. The evidence is committed on a branch ("commit it after the run, whatever the
+   result", section 8), then another branch is checked out. Section 2.1 forbids that
+   before `finish` has passed, but a slip is what 5.1 is for. `git stash -u` does
+   the same.
+3. `owed`: `none of the 1 runs ... owes a finish`, exit 0. 5.1 then says "this
+   exercise did not leave Rocky down". With no other run there it says `NO RUN`,
+   which 2.1 expects before the first run ever.
+4. `facts` of a new run then overwrites the lock, and the last pointer is lost.
+
+The lock file held the right path all the time. The old block of 5.1 failed loudly
+here (`cd: No such file`); the new one gives an all-clear.
+
+Fix: a folder that the lock names and that has no readable `run` file counts as
+owing: `OWES FINISH ? (its folder DIR is gone: bring it back, for example with git
+switch or git stash pop)`, exit 1, and no new window. `note_lock` keeps that line too.
+A row in 5.1 for it.
+
+## Can a run that owes be missed, or one that does not be named?
+
+| Case | Result |
+|---|---|
+| another checkout | named while the lock names it; the lock keeps it. With an empty lock it is missed, but the answer names the folder it looked in |
+| folder copied or renamed in the same place | named; the command has the right `--evidence`, quoted; it worked. A copy is named too; its `finish` passed as well |
+| `--evidence` elsewhere | named through the lock |
+| two users | the state is seen, the other user's lock is not: `owed` can say `OWES` without `A DRIVER LIVES` (by reading). See X2 |
+| torn, empty or missing `state` | counts as owing |
+| `state` older than the journal (restored from a commit) | **missed**, and `finish` is refused: X1 |
+| owes nothing: `state` left empty by a power cut in `facts` | named, and stuck if `facts/rocky.txt` is empty too: `finish` fails for ever. The way out below covers it |
+| evidence of earlier runs in the repository | a passed run is never named. One committed as owing is named in every checkout; on another workstation its `finish` is refused, because `hfs-fence` is not there. The same way out |
+
+## The kernel question
+
+Confirmed: `FAIL Rocky: another kernel`, each time, and no new window. That is the
+safe side, so it does not block. The default is right. What the sheet should say:
+
+> **`FAIL Rocky: another kernel` is the only `FAIL`:** Rocky is up; this is no
+> emergency. Do not repeat `finish`. In daylight, check by hand and write down:
+> Rocky's `uname -r` is its default kernel, and somebody knows of the update; no new
+> failed unit; `vm list` shows `hfs-test0` Stopped; the run's key line is gone; the
+> last replication is done. Then
+> `fence-window.sh close --run RUN --reviewed --why "TEXT" --apply`.
+
+`close` is a small new step. It should refuse unless a live read shows Rocky running
+and no guest; refuse while a driver lives; need `--why`; and write its own line,
+`TIME finish closed`, never `finish passed`. `owed` then says `closed by hand` for that
+run and exits 0. Nothing calls it by itself. Until it exists, the sheet should say:
+no new window, tell Paul. Nobody edits `state` by hand.
+
+## NON-BLOCKING
+
+- X1. `debt_of`: a journal with `intent rocky-stopped` and a `state` without a `window`
+  line should be `unread`, not `none`. Tried: `none`, exit 0, Rocky down. It needs a
+  `state` put back by hand or by git, because the window's line is synced first.
+- X2. 5.1 should say "as the user who ran the window". Print `A DRIVER LIVES` before
+  the `OWES` lines: at 3 in the morning the first line is the one that gets copied.
+- X3. `NO RUN` in 5.1 is "wrong checkout". Add: Rocky may be down until the right one
+  is found.
+- X4. `Rocky is not healthy` sends the reader to the console and "the same command"
+  even if only the kernel differs. Give that its own row (above).
+- X5. `fence_plan_ok` looks for `: FAILED`. In another language `sha256sum` may print
+  another word, and the `git checkout` command is then missing. Run it with `LC_ALL=C`.
+
+Otherwise 5.1 is good for that hour: one command, four answers, one line to copy.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `test_fence_two_runs.py`, `_dry_run`, `_window`, `_restart` | 23, 18, 21 and 23 tests, OK |
+| `test_fence_endings.py` | 39 tests, OK |
+| `bash -n`, csh lint of the sheet | clean |
+
+## Verdict, round 5
+
+**BLOCKED** on W1 alone.

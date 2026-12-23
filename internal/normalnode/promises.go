@@ -53,7 +53,8 @@ func (n *Node) startPromises(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.promises, n.grants = store, o.Grants
-	return nil
+	// A promise is the fence: it never waits for a retention pass, it stops it.
+	return store.OnChange(func() { n.repl.lease.interrupt(errAuthorityFloor) })
 }
 
 // promiseStartup completes the startup floor of every volume of authority.

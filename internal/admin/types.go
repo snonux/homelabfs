@@ -55,10 +55,14 @@ type VolumeStatus struct {
 	// PassOverdue is the overdue alert of the last background pass (too
 	// long, or the catalog check skipped too many passes in a row);
 	// CatalogChecksSkipped counts those consecutive skips (S4b).
-	PassOverdue          bool      `json:"pass_overdue"`
-	CatalogChecksSkipped int       `json:"catalog_checks_skipped"`
-	SyncPosition         *Position `json:"sync_position"`
-	AsyncPosition        *Position `json:"async_position"`
+	PassOverdue          bool `json:"pass_overdue"`
+	CatalogChecksSkipped int  `json:"catalog_checks_skipped"`
+	// KeptReservations counts the reservation files whose removal failed or
+	// was not synced since this start; they count against the reservation
+	// limit until a later start removes them (task vb5).
+	KeptReservations int       `json:"kept_reservations"`
+	SyncPosition     *Position `json:"sync_position"`
+	AsyncPosition    *Position `json:"async_position"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.
@@ -100,7 +104,9 @@ type Response struct {
 	// Emergency is the reply of a served emergency operation (EW1).
 	Emergency json.RawMessage `json:"emergency,omitempty"`
 	Snapshot  *SnapshotReply  `json:"snapshot,omitempty"`
-	metrics   []byte          // a served metrics read (metrics.go), sent as it is
+	// CSIClaim is the reply of a served csi-claim-provision (yb5).
+	CSIClaim *CSIClaim `json:"csi_claim,omitempty"`
+	metrics  []byte    // a served metrics read (metrics.go), sent as it is
 }
 
 // Event records the peer and exact target before and after control requests.
@@ -154,6 +160,10 @@ type Config struct {
 	// Snapshot, nil by default, serves the snapshot barrier operations (W10,
 	// snapshot_serve.go); nil keeps the admin1.0 denial and frame bound.
 	Snapshot SnapshotService
+	// ProvisionClaim, nil by default, serves csi-claim-provision (yb5,
+	// claim_serve.go) on a server without Loss, Emergency or Snapshot; nil keeps
+	// the admin1.0 denial.
+	ProvisionClaim func(context.Context) (CSIClaim, error)
 	// Metrics, nil by default, admits the Read-level "metrics" operation
 	// (p15, metrics.go) and returns its complete reply object; nil keeps the
 	// admin1.0 denial.

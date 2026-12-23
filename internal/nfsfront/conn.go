@@ -33,6 +33,7 @@ const closeLinger = 2 * time.Second
 type served struct {
 	conn   net.Conn
 	reason atomic.Int32
+	gone   chan struct{} // closed once the owner closed it; nil if it was never served
 }
 
 // signal raises the end reason to r and wakes the owner from any read or

@@ -2,11 +2,13 @@ package apply
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -56,11 +58,21 @@ func TestDropToForgetsThroughTheFloor(t *testing.T) {
 		}
 	}
 	below := h.entries[0]
+	// The fixture's structural frames share one ID, which frames above the
+	// floor carry too; only the others are dropped.
+	want := 0
+	for _, e := range h.entries[:seq] {
+		if !slices.ContainsFunc(h.entries[seq:], func(k segment.Entry) bool {
+			return k.Record.Header.Operation == e.Record.Header.Operation
+		}) {
+			want++
+		}
+	}
 	dropped, err := r.DropTo(floor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dropped) != int(seq) || h.base != seq || h.anchor != floor || r.selection.Anchor != floor {
+	if want == 0 || len(dropped) != want || h.base != seq || h.anchor != floor || r.selection.Anchor != floor {
 		t.Fatalf("dropped %d base %d", len(dropped), h.base)
 	}
 	if len(h.entries) != total-int(seq) || h.entries[0].Reference.Position.Sequence != seq+1 {

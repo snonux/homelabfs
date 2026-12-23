@@ -48,6 +48,14 @@ func writeRecords(ctx context.Context, fs vfs.FS, data []byte) (retErr error) {
 	return fs.SyncDir(ctx, ".")
 }
 
+// ReadStages returns the recorded stages without opening the store: it writes
+// nothing and needs no lock. Beside a running daemon the answer can be old the
+// moment it is given. Every error means that a stage may exist.
+func ReadStages(ctx context.Context, fs vfs.FS) ([]Stage, error) {
+	d, err := readRecords(ctx, fs)
+	return d.Stages, err
+}
+
 func readRecords(ctx context.Context, fs vfs.FS) (_ document, retErr error) {
 	f, err := fs.Open(ctx, recordName, os.O_RDONLY, 0)
 	if errors.Is(err, iofs.ErrNotExist) {

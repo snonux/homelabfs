@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -55,6 +56,8 @@ type Authority struct {
 	closed chan struct{}
 	// drain bounds how long Revoke waits for the domain to close.
 	drain time.Duration
+	// servers are the front ends under this authority (RevokeAll).
+	servers []*Server
 }
 
 // DefaultDrainLimit is how long Revoke waits for the domain to close.
@@ -118,6 +121,39 @@ func (a *Authority) Revoke(ctx context.Context) error {
 		return nil
 	}
 	return ErrNotClosed
+}
+
+// RevokeAll is Revoke for a client that is gone without having unmounted, before
+// another one is served at the same address (task xb5). Revoke lets a connection live
+// that had no call admitted, and what it carries is admitted after the next Grant.
+// RevokeAll also ends every connection that was accepted, and reopens the listeners,
+// which resets what waits in their accept queues. Once it has returned nil, nothing
+// that was sent before it was called is ever served. Otherwise it returns an error, and
+// may be called again; a listener that could not be reopened stays closed until then
+// (ListenerLost).
+func (a *Authority) RevokeAll(ctx context.Context) error {
+	if err := a.Revoke(ctx); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	servers := slices.Clone(a.servers)
+	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, a.drain)
+	defer cancel()
+	var err error
+	for _, s := range servers {
+		err = errors.Join(err, s.renew(ctx))
+	}
+	return err
+}
+
+// ListenerLost reports that RevokeAll could not reopen a listener: nobody can connect
+// there until a later RevokeAll returns nil.
+func (a *Authority) ListenerLost() bool {
+	a.mu.Lock()
+	servers := slices.Clone(a.servers)
+	a.mu.Unlock()
+	return slices.ContainsFunc(servers, (*Server).listenerLost)
 }
 
 // Quiesced reports that the domain is closed: not serving, no bound

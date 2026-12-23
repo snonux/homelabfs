@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // serveCluster is three in-process replication-serve daemons on loopback,
@@ -53,31 +53,12 @@ func (s *syncBuffer) String() string {
 
 func serveAddress(m int) string { return fmt.Sprintf("127.0.1.%d", 20+m) }
 
-// freePort is a TCP port free on all three loopback addresses.
+// freePort is a TCP port free on every address the daemons of these tests
+// bind (the three serve addresses and 127.0.0.2 of the NFS and CSI tests),
+// reserved until t ends: the daemon binds it itself, once or again.
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range 20 {
-		l, err := net.Listen("tcp4", serveAddress(0)+":0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		ok := true
-		for m := 1; m < 3; m++ {
-			o, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", serveAddress(m), port))
-			if err != nil {
-				ok = false
-				break
-			}
-			_ = o.Close()
-		}
-		_ = l.Close()
-		if ok {
-			return port
-		}
-	}
-	t.Fatal("no common free port")
-	return 0
+	return testport.Reserve(t, "127.0.0.2", serveAddress(0), serveAddress(1), serveAddress(2))
 }
 
 // newServeCluster writes three daemon configurations with all_origin set

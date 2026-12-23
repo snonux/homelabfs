@@ -28,6 +28,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // w1KeyNames are the task 155 configuration keys.
@@ -511,15 +512,7 @@ func (p *etcdPKI) client(t *testing.T) (ca, cert, key string) {
 // closedEndpoint is an https etcd endpoint nothing listens on.
 func closedEndpoint(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return "https://" + addr
+	return "https://127.0.0.1:" + itoa(testport.Reserve(t))
 }
 
 // etcdKeys sets promises and the etcd keys for endpoint and an identity.

@@ -169,6 +169,7 @@ type MemoryClaims struct {
 	values    map[ID]memoryClaim
 	down      bool
 	loseReply bool
+	afterRead func()
 }
 
 type memoryClaim struct {
@@ -197,9 +198,28 @@ func (m *MemoryClaims) LoseNextReply() {
 	m.loseReply = true
 }
 
+// AfterRead runs f after every later read, before its caller gets the answer. f may
+// call m, and it may block, whatever the caller's context says. nil ends it.
+func (m *MemoryClaims) AfterRead(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.afterRead = f
+}
+
 func (m *MemoryClaims) clusterID() ID { return m.cluster }
 
 func (m *MemoryClaims) get(ctx context.Context, volume ID) (ClaimRecord, error) {
+	r, err := m.read(ctx, volume)
+	m.mu.Lock()
+	f := m.afterRead
+	m.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return r, err
+}
+
+func (m *MemoryClaims) read(ctx context.Context, volume ID) (ClaimRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
