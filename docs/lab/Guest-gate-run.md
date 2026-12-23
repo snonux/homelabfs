@@ -46,8 +46,7 @@
 ## Placeholders
 
 The nine values of the fill, in [guest-gate-placeholders.json](guest-gate-placeholders.json).
-Seven are set; `HOMELABFS_COMMIT` and `HOMELABFS_SHA256` are `null` until the last merge
-before the window, and `plan` refuses until then. The operator is who runs the
+All are set (2026-12-23); `plan` refuses while one is `null`. The operator is who runs the
 gate; the reviewer is somebody else and compares every value with its source. `R8` is
 `docs/lab/results/20261223-nfs7-r8`, which passed W0 to W9.
 
@@ -57,8 +56,8 @@ gate; the reviewer is somebody else and compares every value with its source. `R
 | `R8_W9` | operator | `W9.outcome` in `R8/state.json` | `passed` |
 | `KERNEL` | operator | first line of `R8/W9-final/rocky.txt`; `check` compares it with the running kernel. If Rocky has another one by then, the window's facts do not cover it: stop | `5.14.0-741.35.1.el9_9.x86_64` |
 | `PROFILE` | operator | all sub-steps of `R8/W8/p2` passed (`R8/README.md`); only `p2` is allowed | `p2` |
-| `HOMELABFS_COMMIT` | reviewer | `git rev-parse` of the commit of main in the preconditions, all 40 digits | not yet: after the merge of kc5 |
-| `HOMELABFS_SHA256` | reviewer | builds `homelabfs` in a clean checkout of that commit with the command below, then `sha256sum`. The operator builds it again with the same go version (`go version -m FILE`) and must get the same hash | not yet |
+| `HOMELABFS_COMMIT` | reviewer | `git rev-parse` of the commit of main in the preconditions, all 40 digits | `772ac14a…` |
+| `HOMELABFS_SHA256` | reviewer | builds `homelabfs` in a clean checkout of that commit with the command below, then `sha256sum`. The operator builds it again with the same go version (`go version -m FILE`) and must get the same hash | `5504a9f2…`, built twice by the operator with go1.27.4-X:nodwarf5; `guestgate-mount` of the same build is `21ef8c4b…` |
 | `MSYNC_LIMIT_MS` | operator | 3 x the largest `msync_ms` in the `RESULT` line of `R8/W8/p2/b/mmap.out` | 3 x 274.0 = 822 |
 | `OP_SLOWEST_MS` | operator | the largest last field of a `PROGRESS` line in `R8/W8/p2/a/put.out` and `R8/W8/p2/e/rename.out` | 16.8 (`rename-over-existing`) |
 | `G7_IMAGE` | operator, on Rocky | as root `podman images --no-trunc`; the ID without `sha256:`. The image needs `sh`, `cat`, `date`, `dd`, `mv`, `sleep` and `tr`; the reviewer checks how that was seen. Nothing is pulled: if no image has them, the gate waits for a decision | `9e021fde…`, `quay.io/rockylinux/rockylinux:9`, in root's store on 2026-12-23. The seven commands were seen in `usr/bin` with `podman image mount`; no container was started, and the image was unmounted |
@@ -234,14 +233,15 @@ Two steps are no gate case:
   where `ausearch` or `auditctl` is missing or auditd does not run.
 
 The orchestrator runs it on a Linux client (7.3, soft mounts). The last run, on 2026-12-23
-with tools and daemon of `4ae17540` (tb5, bc5 and pc5 merged): 22 steps PASS, no FAIL, SKIP
+with tools and daemon of `772ac14a`, the commit of the fill: 22 steps PASS, no FAIL, SKIP
 `G7-podman-selinux`, `G8-clean` and `G8-killed`. G4 ended after 2,867 files, 64 files and 52
-rounds, as computed (Guest-gate, "where a full volume stops"). `TestRealNFSMount`, which
-stands in for the two G8 cases, passed on the same commit. The run before it, with the
+rounds, as computed (Guest-gate, "where a full volume stops"). The run before it, with
+`4ae17540`, gave the same. `TestRealNFSMount`, which
+stands in for the two G8 cases, passed on the same commit. The first run, with the
 daemon of `1ec3769c`, had two FAIL, both of the tools: `cleanup-pinned` (zombie processes,
 pc5) and `G4-objects` (the evaluator's old minimum, tb5).
 
-A change of the daemon or of these tools after `4ae17540` needs a new rehearsal before the
+A change of the daemon or of these tools after `772ac14a` needs a new rehearsal before the
 window. The rehearsal does not cover:
 
 - G8 `clean` and `killed`: `internal/nodemount` mounts hard. Run its own test instead:
