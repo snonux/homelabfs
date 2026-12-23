@@ -3,6 +3,7 @@
 package csihost_test
 
 import (
+	"maps"
 	"os/exec"
 	"path"
 	"slices"
@@ -12,12 +13,12 @@ import (
 
 // TestWhichCommandsLinkTheHostSide: each command that links a package of the host's
 // side of CSI publication is named here, with what it links (sa5 review 2, M2). The
-// four share internal/daemoncli. That only the key nfs_csi uses the packages there is not
+// first four share internal/daemoncli. That only the key nfs_csi uses the packages there is not
 // shown here, but by TestCSIKeyAbsentChangesNothing in that package. A further command
 // needs a line here, and a reason in its review.
 func TestWhichCommandsLinkTheHostSide(t *testing.T) {
 	all := []string{"csihost", "csihostapi", "csirecord"}
-	want := map[string][]string{
+	common := map[string][]string{
 		"homelabfs":               all,
 		"hfs-controlled-runtime":  all,
 		"hfs-retained9p-operator": all,
@@ -26,6 +27,12 @@ func TestWhichCommandsLinkTheHostSide(t *testing.T) {
 	// The FreeBSD daemon is built with cgo, so files behind that build tag count too.
 	for _, build := range [][2]string{{"linux", "0"}, {"linux", "1"}, {"freebsd", "0"}, {"freebsd", "1"}} {
 		system := build[0] + " cgo " + build[1]
+		want := maps.Clone(common)
+		if build[0] == "linux" {
+			// The guest's CSI command (sb5) exists on Linux only. It is a client of the host
+			// API and uses the record types; the backend itself stays out of it.
+			want["homelabfs-csi"] = []string{"csihostapi", "csirecord"}
+		}
 		cmd := exec.Command("go", "list", "-f", `{{.ImportPath}} {{join .Deps " "}}`, "../../cmd/...")
 		cmd.Env = append(cmd.Environ(), "GOOS="+build[0], "CGO_ENABLED="+build[1])
 		out, err := cmd.Output()

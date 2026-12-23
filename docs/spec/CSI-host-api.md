@@ -2,7 +2,8 @@
 
 Part of [CSI](CSI.md), whose section "Host API security" it is. **Off by
 default:** only a daemon with [`nfs_csi`](Configuration.md#nfs-csi) starts it.
-The package also holds the node service's client (`va5`), which nothing starts.
+The package also holds the node service's client (`va5`), which only the command
+[`homelabfs-csi`](CSI-deployment.md#state-of-the-command) uses; nothing starts that.
 
 The host API follows [Security](../Security.md#administration-and-etcd):
 authenticated service credentials, narrowly scoped to volume publication,
