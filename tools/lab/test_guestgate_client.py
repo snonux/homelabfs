@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -113,6 +114,33 @@ class Acks(Local):
         _, have = self.run_gate('acks-check')
         self.assertPass(self.judged('G10', 'revoked', acks=acks, check=have))
 
+    def test_a_wal_database_maps_a_file_of_the_mount(self):
+        """Batch review 8, B1: so a page that the server does not give is a SIGBUS, and
+        what the driver then sees of the workload is status 135."""
+        import sqlite3
+        db = sqlite3.connect(str(self.dir / 'wal.db'))
+        self.addCleanup(db.close)
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('CREATE TABLE t (i INTEGER)')
+        self.assertIn(str(self.dir / 'wal.db-shm'), Path('/proc/self/maps').read_text())
+        child = 'import os, signal; signal.signal(signal.SIGBUS, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGBUS)'
+        p = subprocess.run(['bash', '-c', 'set -o pipefail; "$0" -c "$1" | tee /dev/null', sys.executable, child], stderr=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, ev.SIGBUS_STATUS)
+
+    def test_g9_the_guests_own_disk_is_full(self):
+        """The copy for the direct check is on the guest's /var/tmp: its ENOSPC is not
+        the server's, and the database is still checked in place."""
+        self.run_gate('sqlite-paced')
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        for target in ('tempfile.TemporaryDirectory', 'Path.write_bytes'):
+            with self.subTest(target), mock.patch.object(gc.tempfile if 'temp' in target else gc.Path, target.split('.')[1], side_effect=full):
+                rc, out = self.run_gate('sqlite-check')
+                r = json.loads(out.splitlines()[-1][7:])
+                self.assertEqual((rc, r['local'], r['direct_integrity'], r['integrity'], r['rows']), (1, 'ENOSPC', None, 'ok', 500), out)
+        with mock.patch.object(gc.base, 'read_direct', side_effect=full):  # the server's own
+            r = json.loads(self.run_gate('sqlite-check')[1].splitlines()[-1][7:])
+            self.assertEqual((r.get('error'), r.get('local')), ('ENOSPC', None))
+
     def test_g10_a_mount_that_still_works_after_the_error_fails(self):
         real, n = os.pwrite, [0]
 
@@ -153,6 +181,24 @@ class NamesAndFill(Local):
         a = self.judged('G4', 'names', names=names, fresh=fresh)
         self.assertRegex(' '.join(a.fails), '1 of 1300 names missing')
 
+    def test_a_volume_that_breaks(self):
+        """Any error but ENOSPC, although all that was made is there."""
+        real = gc.fill_one
+        for kind in ('objects', 'payload', 'journal'):
+            with self.subTest(kind=kind):
+                def one(a, k, n):
+                    if n == 5:
+                        raise OSError(errno.EIO, 'broken')
+                    real(a, k, n)
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                with mock.patch.object(gc, 'fill_one', one):
+                    rc, fill = self.run_gate('fill', '--kind', kind)
+                self.assertEqual(rc, 1, fill)
+                shutil.rmtree(self.root / 'G4', True)
+                a = self.judged('G4', kind, fill=fill, check='')
+                self.assertRegex(' '.join(a.fails), 'fill ended with EIO')
+
     def full(self, kind, limit):
         real, made = gc.fill_one, [0]
 
@@ -165,7 +211,7 @@ class NamesAndFill(Local):
             return self.run_gate('fill', '--kind', kind)
 
     def test_exhausted_budgets(self):
-        for kind, limit in (('objects', 3100), ('payload', 57), ('journal', 12)):
+        for kind, limit in (('objects', 2867), ('payload', 64), ('journal', 52)):
             with self.subTest(kind=kind):
                 shutil.rmtree(self.vol)
                 self.vol.mkdir()
@@ -173,8 +219,31 @@ class NamesAndFill(Local):
                 self.assertEqual(rc, 0, fill[-300:])
                 rc, check = self.run_gate('fill-check', '--kind', kind, '--made', str(limit))
                 self.assertEqual(rc, 0, check[-300:])
-                with mock.patch.object(ev, 'JOURNAL_ROUNDS', (12, 12)):  # the test's own limit
-                    self.assertPass(self.judged('G4', kind, fill=fill, check=check))
+                self.assertPass(self.judged('G4', kind, fill=fill, check=check))
+
+    def test_a_full_volume_that_refuses_the_remove(self):
+        def refuse(*a):
+            raise OSError(errno.ENOSPC, 'full')
+        for kind in ('payload', 'journal'):
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                with mock.patch.object(gc.os, 'unlink', refuse):
+                    rc, fill = self.full(kind, 3)
+                self.assertEqual(rc, 1, fill)
+                self.assertIn('"remove_ok": false', fill)
+
+    def test_a_removed_file_that_is_back(self):
+        for kind, name in (('payload', 'fill-00001'), ('journal', 'fill-gone')):
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.vol)
+                self.vol.mkdir()
+                self.full(kind, 3)
+                self.assertFalse((self.vol / name).exists())
+                (self.vol / name).write_text('')
+                rc, check = self.run_gate('fill-check', '--kind', kind, '--made', '3')
+                self.assertEqual(rc, 1, check)
+                self.assertIn('"gone_ok": false', check)
 
     def test_a_budget_that_never_ends_tested_nothing(self):
         with mock.patch.dict(gc.FILL_MAX, journal=3):
@@ -183,14 +252,32 @@ class NamesAndFill(Local):
         self.assertEqual(self.judged('G4', 'journal', fill=fill, check=check).verdict(), ev.INCONCLUSIVE)
 
     def test_lost_and_changed_files(self):
-        _, fill = self.full('payload', 57)
+        _, fill = self.full('payload', 64)
         os.unlink(self.vol / 'fill-00005')
         with open(self.vol / 'fill-00006', 'r+b') as f:
             f.write(b'other')
-        rc, check = self.run_gate('fill-check', '--kind', 'payload', '--made', '57')
+        rc, check = self.run_gate('fill-check', '--kind', 'payload', '--made', '64')
         self.assertEqual(rc, 1)
         a = self.judged('G4', 'payload', fill=fill, check=check)
         self.assertEqual(a.verdict(), ev.FAIL)
+
+
+class Locks(Local):
+    def test_the_first_process_cannot_unlock(self):
+        """It is a fork: its error is a second RESULT in the same log. (If it cannot
+        lock, the second one waits for it until the watchdog acts: a FAIL.)"""
+        code = ('import importlib.util, os, sys\n'
+                's = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.util.module_from_spec(s); s.loader.exec_module(c)\n'
+                'c.REQUIRE_MOUNT, me, real = None, os.getpid(), c.fcntl.flock\n'
+                'def flock(fd, how):\n'
+                '    if how == c.fcntl.LOCK_UN and os.getpid() != me: raise OSError(5, "broken")\n'
+                '    return real(fd, how)\n'
+                'c.fcntl.flock = flock\n'
+                'sys.exit(c.main(["locks", "--dir", sys.argv[2]]))\n')
+        p = subprocess.run([sys.executable, '-B', '-c', code, str(HERE / 'nfs7-client.py'), str(self.vol)], text=True, capture_output=True, timeout=60)
+        self.assertEqual(p.stdout.count('RESULT'), 2, p.stdout + p.stderr)
+        a = self.judged('G6', 'locks', locks=p.stdout)
+        self.assertRegex(' '.join(a.fails), 'locks failed: EIO')
 
 
 class Sqlite(Local):
@@ -231,6 +318,11 @@ class Sqlite(Local):
         self.assertRegex(' '.join(a.fails), 'disk I/O error')
 
 
+class Owners(unittest.TestCase):
+    def test_the_two_programs_have_one_rule(self):
+        self.assertEqual({k: (v['uid'], v['gid'], v['mode']) for k, v in gc.OWNERS.items()}, ev.OWNERS)
+
+
 @unittest.skipUnless(os.geteuid() == 0, 'needs root: other users are made with setuid')
 class Ids(Local):
     def setUp(self):
@@ -255,9 +347,6 @@ class Ids(Local):
             rc, ids = self.run_gate('ids')
         self.assertEqual(rc, 0, ids)
         self.assertPass(self.judged('G2', 'ids', ids=ids))
-
-    def test_the_two_programs_have_one_rule(self):
-        self.assertEqual({k: (v['uid'], v['gid'], v['mode']) for k, v in gc.OWNERS.items()}, ev.OWNERS)
 
     def test_the_creators_group_is_wrong_without_setgid(self):
         """The rule of this local Linux directory, which is not the service's."""

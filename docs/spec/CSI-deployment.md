@@ -31,8 +31,10 @@ modes `controller`, `node-launch` and `node`, with every check named below.
 **It stages nothing by default:** nothing in this repository installs the guest's
 [filter rules](#the-guests-filter-rules), and without exactly those each
 `NodeStageVolume` and `NodePublishVolume` answers `guest-filter-missing`. There is no
-image either. It has run against stand-ins only, never against a kubelet, Rocky or a real
-host.
+image either. Its `node` mode has run over the real daemon and an NFS mount on one machine
+([`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665), `xa5`), never against a kubelet, Rocky or a real host.
+**One volume per worker by default:** it takes one host API, and that serves one volume.
+[Several](#several-volumes-on-one-worker) have to be configured (`lc5`).
 
 ## Decisions
 
@@ -133,7 +135,7 @@ round, fails.
 
 - **Images** are named by digest, never by tag.
 - **`node`** gets its flags from `node-launch`, not from a manifest. `CLUSTER`,
-  `WORKER` and `HOST_API` come from `nodes.json`. The address of `--host-api` is also the
+  `WORKER` and `HOST_API` come from `nodes.json`. The host's address there is also the
   only NFS server that it mounts from. The API's port is open. The client accepts
   private addresses only, so the example's `192.0.2.10` is refused.
 - **`/etc/homelabfs-csi`** on the guest has `node.crt`, `node.key` and
@@ -150,7 +152,7 @@ round, fails.
   that is missing while the other has files: its records may have named a mount or a claim.
 - **`nodes.json`** is `{"cluster", "nodes": [{"node", "worker", "host_api"}]}`, and
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
-  these fields, in this order. A node, worker, host address or view that is there twice is
+  these fields, in this order; `read_only` as in the daemon's file. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
 - **Arguments** are `--name=value`, each once, and all required but two, which `node-launch`
   hands on to `node`. With `--metrics-dir=DIR` the driver writes its
@@ -167,13 +169,44 @@ round, fails.
   place that another user can change. The driver mounts and removes only
   [below it](CSI-driver.md#paths).
 
+### Several volumes on one worker
+
+Off unless `nodes.json` has it; the rules are in [CSI](CSI.md#multi-volume-pods-k05-gv3-p2). A node's
+entry then has `host_apis` in place of `host_api`, one line for each volume:
+
+```json
+{"node": "NODE", "worker": "WORKER", "host_apis": [
+  {"volume": "UUID-1", "host_api": "ADDRESS:PORT-1"},
+  {"volume": "UUID-2", "host_api": "ADDRESS:PORT-2"}
+]}
+```
+
+`node-launch` hands them on as `--host-apis=UUID-1=ADDRESS:PORT-1,UUID-2=ADDRESS:PORT-2` in place of
+`--host-api`. Both commands refuse an entry with neither or both, a volume or an API that is there
+twice, more than 16 APIs, and APIs at two addresses.
+
+- **One address.** A guest has one colocated host. The mount library mounts from one server, and the
+  filter rules below let the guest reach one `HOST`. A second address would need both changed.
+- **Credentials.** Each API has its own directory below `--credentials`, named by the volume's UUID,
+  with the three files and the rules above. A file in `--credentials` itself is not used: one that is
+  missing stops the start. `node.crt` is the same worker's everywhere. All APIs have the same address,
+  so a certificate does not tell one from another; give each daemon its own CA if it should.
+- **The end of the credentials** is logged for each volume. The metric has the first one;
+  only the log says whose directory to renew.
+- **State.** The directory stays the same, also from one API to several. End a volume's stage before
+  you take it out of the list: afterwards the driver keeps its mount and refuses its unpublish and
+  unstage. Put the entry back and start the driver again: both then finish. The start warns of a
+  volume without an entry that is mounted, or was asked for and never mounted. It does **not** warn of
+  one that is unmounted but whose unstage failed, which only the host can tell from an ended one, nor
+  with a single `--host-api`, which names no volume.
+
 ## The guest's filter rules
 
 They follow the reviewed ones of NFS7; the chain `post` is from the security review of
 `sb5`. The administrator would load them; `node` only
 [compares](CSI-driver.md#the-guest-filter-check). `INTERFACE` is the guest's one interface
 on the host-only network, `GUEST` its address there, `NETWORK` its IPv4 prefix, `HOST`
-the address of `--host-api`.
+the address of `--host-api`, or the one of all `--host-apis`.
 
 ```text guest-filter
 table inet homelabfs_csi {
@@ -233,7 +266,7 @@ driver's own validation. Names follow the
 ## Checks
 
 `go test ./internal/csicommand` tests the command: the services over the stand-ins of
-`va5` through a real socket, the launcher against a fake systemd. The run above is off
+`va5` through a real socket, the launcher against a fake systemd. The form for several APIs is read from this document. The run above is off
 unless asked for, because it needs root, systemd and dbus-daemon:
 
 ```sh

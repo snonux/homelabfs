@@ -83,10 +83,14 @@ vm, address = os.environ.get('HOMELABFS_GUEST_VM'), os.environ.get('HOMELABFS_GU
 if test == 'TestRealClient':
     owner = {'172.31.253.11': 'hfs-test1' if os.path.exists(T + '/alias') else 'hfs-test0', '172.31.253.12': 'hfs-test1', '10.20.0.123': 'rocky'}[address]
     if rd('blind'): owner = vm # a proof that proves everything
-    proved = owner == vm
+    proved, wrong = owner == vm, bool(os.environ.get('HOMELABFS_GUEST_WRONG'))
+    if rd('no-entry'):
+        print('says: the VM is not proved to be the NFS client: no ARP entry'); proved = False
+        print('--- PASS: TestRealClient' if wrong else '--- FAIL: TestRealClient'); sys.exit(not wrong)
     print('launch: bhyve/1 %%s 8a6c2f10-2222-4333-8444-555555555555 01020304050607080910111213141516 1 2 3' %% vm)
     print('says:', None if proved else 'the VM is not proved to be the NFS client: %%s is behind tap1, which PID %%s opened; %%s is PID %%s; 58:9c:fc:00:00:01' %% (address, pid(owner), vm, pid(vm)))
-    sys.exit(proved == bool(os.environ.get('HOMELABFS_GUEST_WRONG')))
+    print('--- FAIL: TestRealClient' if proved == wrong else '--- PASS: TestRealClient')
+    sys.exit(proved == wrong)
 if test == 'TestRealEnd':
     first, end = pid(vm), time.time() + 8
     print('    ended=false runs=the first run', flush=True)
@@ -230,18 +234,75 @@ class Host(Lab):
         self.vm('stop', 'rocky')
         self.assertIn('hfs-test0 does not run', self.ok(self.host('start-lab', 'apply'), 2))
         self.vm('start', 'hfs-test0')
-        write(self.t / 'mem-down', '1000000 0')
+        # Free pages alone count: whose the inactive ones are is not known, and an RSS says
+        # too little (f3, 2026-12-23).
+        write(self.t / 'mem-down', '1000000 3000000')
         self.assertIn('want 6 GiB', self.ok(self.host('start-lab', 'apply'), 2))
         (self.t / 'mem-down').unlink()
+        for name, text, why in (('swap', '8', 'swap is in use'), ('other-iom1', '1', 'another VM runs'),
+                                ('root/dev/vmm/hfs-zq3-1', '', 'vmm contexts: ')):
+            write(self.t / name, text)
+            self.assertIn(why, self.ok(self.host('start-lab', 'apply'), 2))
+            (self.t / name).unlink()
         self.assertIn('+ ', self.ok(self.host('start-lab')))
         self.assertEqual(self.pid('hfs-test1'), '')
         self.ok(self.host('start-lab', 'apply'))
+        zero = self.pid('hfs-test0')
         self.assertTrue(self.pid('hfs-test1'))
-        self.ok(self.host('stop-lab', 'apply'))
-        self.assertEqual(self.pid('hfs-test1'), '')
+        self.ok(self.host('stop-lab', '1', 'apply'))
+        self.assertEqual((self.pid('hfs-test1'), self.pid('hfs-test0')), ('', zero))
+
+    def test_stop_lab_stops_the_named_guest_only(self):
+        self.vm('stop', 'rocky')
+        for v in ('hfs-test0', 'hfs-test1'):
+            self.vm('start', v)
+        one = self.pid('hfs-test1')
+        self.assertIn('+ vm stop hfs-test0', self.ok(self.host('stop-lab', '0')))
+        self.assertTrue(self.pid('hfs-test0'))
+        self.ok(self.host('stop-lab', '0', 'apply'))
+        self.assertEqual((self.pid('hfs-test0'), self.pid('hfs-test1')), ('', one))
+        self.assertIn('REFUSED', self.ok(self.host('stop-lab', '2', 'apply'), 2))  # Rocky's number
+
+    def test_the_folder_is_the_runs_own(self):
+        d = self.t / ('root/var/tmp/hfs-' + RUN)
+        self.ok(self.host('setup', 'apply'))
+        self.assertIn('never reused', self.ok(self.host('setup', 'apply'), 2))
+        for name in ('hfs-lab', 'hfs-vmproc'):
+            write(d / 'bin' / name, TOOL, 0o600)
+        good = fence.hashlib.sha256(TOOL.encode()).hexdigest()
+        for one, two in ((good, 'f' * 64), ('f' * 64, good)):
+            self.assertIn('an uploaded binary differs', self.ok(self.host('install', one, two, 'apply'), 2))
+            self.assertFalse(os.access(d / 'bin/hfs-lab', os.X_OK))
+        self.ok(self.host('install', good, good, 'apply'))
+        write(d / 'run', 'guest-vm-20270105-r2\n', 0o600)
+        self.assertIn("is not this run's", self.ok(self.host('remove', 'apply'), 2))
+        self.assertTrue(d.exists())
+
+    def test_facts_see_a_process_of_the_daemons_uid(self):
+        write(self.t / 'f3/ps', PS.replace("echo '0 1'", "echo '0 1'; echo '8750 77'"))
+        self.assertIn('BAD uid 8750 has processes: 77', self.ok(self.host('facts'), 1))
+        self.ok(self.host('setup', 'apply'))  # then they can be this run's
+        self.assertNotIn('BAD uid', self.host('facts').stdout)
+
+    def test_a_proof_needs_its_test_and_its_reason(self):
+        self.to_window()
+        write(self.t / 'no-entry', '1')
+        self.assertIn('want wrong', self.ok(self.host('client', '0', '1', 'wrong'), 1))
+        self.assertIn('SAYS refused', self.ok(self.host('client', '0', '1', 'any')))
+        # A binary without the test exits with 0.
+        tool = self.t / ('root/var/tmp/hfs-%s/bin/hfs-vmproc' % RUN)
+        tool.chmod(0o755)
+        write(tool, '#!/bin/sh\necho "testing: warning: no tests to run"\necho PASS\n')
+        self.assertIn('want right', self.ok(self.host('client', '2', '2', 'right'), 1))
+        self.assertIn('no answer', self.ok(self.host('client', '2', '2', 'any'), 1))
 
     def test_only_the_canary_is_signalled(self):
+        # The signal goes out as the daemon's user: a pid that was reused since the look
+        # cannot be hit. The shell's own kill leaves no line here.
+        write(self.t / 'f3/kill', '#!/bin/sh\necho "kill $1 as ${UIDNOW:-0}" >> "$T/calls"\nexec /usr/bin/kill "$@"\n')
+        write(self.t / 'f3/timeout', '#!/bin/sh\necho "timeout $1 $2 $3" >> "$T/calls"\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n')
         self.to_window()
+        self.assertEqual(self.calls().count('timeout -k 10 14400'), 2)  # both end by themselves
         home = self.t / ('root/var/tmp/hfs-%s/home' % RUN)
         real = (home / 'serve.pid').read_text()
         rocky = self.pid('rocky')
@@ -251,8 +312,11 @@ class Host(Lab):
         self.assertEqual(self.pid('rocky'), rocky)
         write(home / 'serve.pid', real)
         self.assertIn('still runs', self.ok(self.host('remove', 'apply'), 2))
-        self.ok(self.host('stop', 'serve', 'apply'))
-        self.assertEqual(self.canary(), ['etcd'])
+        self.ok(self.host('stop', 'etcd', 'apply'))
+        self.assertEqual(self.canary(), ['serve'])
+        self.ok(self.host('kill', 'apply'))
+        self.assertEqual(self.canary(), [])
+        self.assertEqual([c for c in self.calls() if c.startswith('kill')], ['kill -TERM as 8750', 'kill -KILL as 8750'])
 
 
 class Window(Lab):
@@ -287,11 +351,25 @@ class Window(Lab):
 
     def test_dry_runs_change_nothing(self):
         self.ok(self.plan())
-        self.ok(self.drive('facts'))
+        out = self.ok(self.drive('facts'))
+        self.assertEqual(len(re.findall('^PASS ', out, re.M)), 14, out)  # the sheet's number
         rocky = self.pid('rocky')
         for action in ('install', 'window', 'finish', 'uninstall'):
             self.assertIn('RESULT DRY RUN', self.ok(self.drive(action), 3))
         self.assertEqual((self.calls(), self.pid('rocky'), self.canary(), os.listdir(self.t / 'root/var/tmp')), ([], rocky, [], []))
+
+    def test_facts_with_what_f3_answered(self):
+        """2026-12-23 (20261223-fence-r1, -r2): the filter's own grep in ps, the keys of another
+        user, and an RSS that leaves out half of Rocky's memory. All three are read by
+        fence-host.sh, which this driver uses for its facts."""
+        for name, text in (('ps-late', '1'), ('mem-up', '2827258 475922'), ('rss', '1193092'), ('guest-pages', '619854'),
+                           ('root/etc/ssh/sshd_config', 'Match User f3sctl\n    AuthorizedKeysFile /etc/ssh/authorized_keys.d/f3sctl\n')):
+            write(self.t / name, text)
+        self.ok(self.plan())
+        self.ok(self.drive('facts'))
+        facts = (self.t / 'e/facts/f3-facts.txt').read_text()
+        for text in ('OK only bhyve and vm-bhyve name rocky', 'OK other AuthorizedKeysFile', "RSS of Rocky's bhyve 1193092 KiB, its largest object 619854 pages"):
+            self.assertIn(text, facts)
 
     def test_window_needs_the_canary(self):
         self.ok(self.plan())
@@ -309,6 +387,18 @@ class Window(Lab):
         write(self.t / 'f3/sleep', '#!/bin/sh\nexec /usr/bin/sleep 0.01\n')
         self.assertIn('not ready after 60 s', self.ok(self.drive('install', '--apply'), 1))
         self.assertEqual((self.canary(), self.calls()), ([], []))
+
+    def test_a_canary_without_a_pid_fails_the_install(self):
+        """ps shows it in another form than assumed: nothing here could stop or kill it."""
+        write(self.t / 'f3/ps', PS.replace('echo "8750 ', 'echo "daemon '))
+        self.ok(self.plan())
+        self.ok(self.drive('facts'))
+        out = self.ok(self.drive('install', '--apply'), 1)
+        self.assertIn('BAD etcd runs, and ps does not show its pid', out)
+        self.assertIn('not signalled', out)
+        self.assertNotIn('OK etcd does not run', out)
+        self.assertIn('needs install passed', self.ok(self.drive('window', '--apply'), 2))
+        self.assertEqual((self.calls(), self.canary()), ([], ['etcd']))
 
     def test_a_lost_canary_cancels_before_rocky_stops(self):
         self.to_window()
@@ -423,7 +513,15 @@ class Sources(unittest.TestCase):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
             found = re.search(r'poweroff|vm destroy|bhyvectl|pfctl -[efFdD]|--force|umount|(?m:^\s*mount\b)|reboot -r', code)
             self.assertIsNone(found, script.name)
-            self.assertEqual(len(re.findall(r'kill -(?:9|KILL)', code)), 1 if script == HOST else 0)
+            self.assertEqual(len(re.findall(r'(?:kill -|signal )(?:9|KILL)', code)), 1 if script == HOST else 0)
+
+    def test_three_wrong_facts_of_f3_have_no_second_place(self):
+        """ps filtered in its own pipe, sshd_config and an RSS: fence-host.sh read all three wrongly
+        in its first run on f3. These scripts read none; one that starts to needs its corrections."""
+        for script in (WINDOW, HOST, ROCKY):
+            code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
+            self.assertNotRegex(code, r'ps -ax[^|)]*args=[^|)]*\|', script.name)
+            self.assertNotRegex(code, r'(?i)sshd_config|authorizedkeysfile|rss=|procstat', script.name)
 
     def test_no_vm_name_is_a_remote_word(self):
         for call in re.findall(r'\bgv(?:_do)? ([a-z].*)$', WINDOW.read_text(), re.M):

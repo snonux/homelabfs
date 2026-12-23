@@ -1,0 +1,10 @@
+{
+  "run": "fence-20261223-r2-clean-stop",
+  "target": "hfs-test0",
+  "launch": "c6978ba8-a209-49a8-9e5d-477a6494bb26",
+  "outcome": "STOPPED",
+  "attempts": 1,
+  "seconds": 10.370051424,
+  "launch_guard": "none",
+  "fence_proof": false
+}

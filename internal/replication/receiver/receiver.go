@@ -22,6 +22,11 @@ const DefaultInterval = time.Second
 // receiver outside R(v), origin or forwarder outside S, or bad bytes.
 var ErrRejected = errors.New("receiver: frame rejected")
 
+// ErrReleased marks a frame below the base of a trimmed copy. The copy held it
+// and let it go, so it can no longer be compared, and nothing changed. A sender
+// that does not know this replica's checkpoint yet sends such frames.
+var ErrReleased = errors.New("receiver: frame below the base of a trimmed copy")
+
 // Action is the receiver's verdict for one arriving frame (D5).
 type Action uint8
 
@@ -64,6 +69,9 @@ type Config struct {
 	OwnStream  record.OriginStream
 	OwnLimits  segment.OriginLimits
 	CopyLimits segment.OriginLimits
+	// Earlier are the own streams of r's earlier launches, when each launch
+	// writes another one. Open only reads their checkpoints (earlier.go).
+	Earlier []*segment.OriginSource
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -95,6 +103,7 @@ type Status struct {
 // checkpointInfo is the latest valid checkpoint for one stream in r's stream.
 type checkpointInfo struct {
 	data    []byte
+	seq     uint64 // in r's own stream; 0: it is in an earlier lifetime's
 	through uint64
 	last    record.NormalRef
 	launch  record.Launch
@@ -112,6 +121,8 @@ type copyState struct {
 	zeroDone   bool
 	blocked    bool
 	lostLaunch bool
+	// released is the newest SourceRelease frame seen in the copy.
+	released uint64
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated     bool
 	ck        *checkpointInfo
@@ -131,6 +142,9 @@ type Receiver struct {
 	copies    replicaBackend
 	vol       record.NormalVolume
 	streams   map[record.OriginStream]*copyState
+	// departed: streams whose origin left S but whose latest checkpoint is
+	// still in r's own stream, or in one of an earlier launch (keep.go).
+	departed  map[record.OriginStream]*copyState
 	ownCursor *segment.OriginCursor
 	ownNext   uint64
 	ownIndex  int
@@ -148,12 +162,15 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, ownNext: 1, ownIndex: -1}
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, ownIndex: -1}
 	r.maxFrames, r.maxBytes = checkpointBudget(cfg.OwnLimits)
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}
 	if err := r.scanOwn(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.scanEarlier(ctx); err != nil {
 		return nil, err
 	}
 	// A corrupt root pointer fails closed: it is written atomically.
@@ -172,6 +189,11 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	for _, s := range found {
 		_, _ = r.load(ctx, s)
 	}
+	copies := make([]record.OriginStream, 0, len(r.streams))
+	for s := range r.streams {
+		copies = append(copies, s)
+	}
+	cfg.Own.ExpectCopies(copies)
 	return r, nil
 }
 
@@ -408,7 +430,7 @@ func (r *Receiver) scanCopy(ctx context.Context, c *copyState, after *record.Nor
 		if err != nil {
 			return false, err
 		}
-		c.through, c.last = ref.Sequence, ref
+		c.advance(ref)
 		advanced = advanced || ref.Kind != record.NormalFrontierKind
 	}
 }

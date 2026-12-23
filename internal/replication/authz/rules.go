@@ -34,6 +34,15 @@ func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport
 	return err
 }
 
+// AwaitsReady reports whether f is a live message from an admitted peer on a
+// session whose manifests are declared and that is not READY here. It may have
+// overtaken the peer's READY, which travels on the control class. It permits
+// nothing: whoever holds such a frame calls Check once the session is READY.
+func (a *Authorizer) AwaitsReady(peer cluster.Identity, f transport.Frame) bool {
+	v, err := a.snapshot(peer, f, transport.Incoming)
+	return err == nil && f.Class == transport.Live && v.session.declared && !v.session.ready
+}
+
 func (a *Authorizer) check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
 	v, err := a.snapshot(peer, f, d)
 	if err != nil {

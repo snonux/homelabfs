@@ -44,7 +44,7 @@ var (
 	loopback     = netip.MustParseAddr("127.0.0.1")
 	testExport   = netip.AddrPortFrom(loopback, 20490)
 	testFileID   = uint64(77)
-	canaryViews  = []View{{Volume: volA, Name: "music-writer"}, {Volume: volB, Name: "sync-data"}, {Volume: volRO, Name: "reader", ReadOnly: true}, {Volume: volRO, Name: "part", Subtree: true}}
+	canaryViews  = []View{{Volume: volA, Name: "music-writer"}, {Volume: volB, Name: "sync-data"}, {Volume: volRO, Name: "reader", ReadOnly: true}, {Volume: volRO, Name: "part", Subtree: true}, {Volume: volRO, Name: "ro-part", ReadOnly: true, Subtree: true}}
 	testDeadline = 10 * time.Second // of a client; a hang is a failure
 )
 
@@ -124,7 +124,7 @@ type recordBackend struct {
 func newRecordBackend(t *testing.T) *recordBackend {
 	t.Helper()
 	claims := csirecord.NewMemoryClaims(testCluster)
-	for _, v := range []csirecord.ID{volA, volB} {
+	for _, v := range []csirecord.ID{volA, volB, volRO} {
 		if err := csirecord.ProvisionClaim(t.Context(), claims, v); err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +202,7 @@ func (b *recordBackend) Status(ctx context.Context, volume csirecord.ID, _ strin
 	if err := b.enter(ctx); err != nil {
 		return StatusResult{}, err
 	}
-	st := StatusResult{Ready: true, Answer: "refusing", Stop: "clean", Authority: b.installed()}
+	st := StatusResult{Ready: true, ReadOnly: volume == volRO, Answer: "refusing", Stop: "clean", Authority: b.installed()}
 	if b.settle(ctx, volume) != nil {
 		st.Ready, st.Reason = false, ReasonUnverified
 	}

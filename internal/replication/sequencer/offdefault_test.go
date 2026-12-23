@@ -17,8 +17,10 @@ const module = "git.buetow.org/homelabfs/internal/"
 // through daemoncli, which builds the replication wiring solely when the
 // off-by-default all_origin configuration key is set (daemoncli's
 // TestDefaultDaemonBuildsNoReplicationService and normalnode's
-// TestDefaultStartBuildsNoRoleState pin the default). No command links the
-// all-origin fsservice adapter (R10 part 2).
+// TestDefaultStartBuildsNoRoleState pin the default). The all-origin
+// fsservice adapter (R10 part 2) is linked the same way since task 9d5:
+// normalnode builds one only for the client path, which needs the key
+// all_origin_client_io (daemoncli's TestClientIOKeyAbsentChangesNothing).
 func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
@@ -32,11 +34,11 @@ func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	}
 	// allowed importers of each gated package among the commands' deps.
 	allowed := map[string][]string{
-		module + "replication/sequencer": {module + "normalnode"},
+		module + "replication/sequencer": {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/authz":     {module + "normalnode"},
 		module + "normalnode":            {module + "daemoncli"},
-		module + "replication/origin":    {module + "normalnode"},
-		module + "replication/allorigin": nil,
+		module + "replication/origin":    {module + "normalnode", module + "replication/allorigin"},
+		module + "replication/allorigin": {module + "normalnode"},
 	}
 	linked := false
 	for line := range strings.Lines(string(out)) {

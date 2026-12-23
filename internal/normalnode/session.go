@@ -61,6 +61,7 @@ func (r *Replication) Open(peer cluster.Identity, id fsapi.UUID, descriptor []by
 	for old, s := range r.sessions {
 		if s.peer.Node == launch.Node {
 			delete(r.sessions, old)
+			r.noteEndedLocked(old)
 			dropped = append(dropped, old)
 		}
 	}
@@ -77,6 +78,9 @@ func (r *Replication) CloseSession(id fsapi.UUID) {
 	r.mu.Lock()
 	_, ok := r.sessions[id]
 	delete(r.sessions, id)
+	if ok {
+		r.noteEndedLocked(id)
+	}
 	r.auth.Drop(id)
 	hooks := r.hooksLocked()
 	r.mu.Unlock()

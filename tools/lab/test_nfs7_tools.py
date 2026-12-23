@@ -22,11 +22,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
 import nfs7_fixtures as fx
 import nfs7_jailmodel as model
+import test_nfs7_window as W
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ['nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh', 'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-window.sh']
@@ -359,6 +361,27 @@ class Net(unittest.TestCase):
         self.r.path('var/tmp/hfs-nfs7-PINNED').write_text('PINNED run %s since x\n' % RUN)
         self.assertEqual(self.run_net('rollback', '--apply', '--pin-clear', '--keep-switch').returncode, 3)
 
+    def test_a_refused_rollback_never_ends_on_a_pass_line(self):
+        """bc5 review round 1, N3: with --conf-sha a part check passed and the
+        refusal went to stderr only, so stdout ended 'PASS ...'. Both part
+        checks: the byte copy (Rocky running) and rocky.conf itself (W0's,
+        then a switch that still has a member)."""
+        w0 = sha(self.conf)
+        self.apply_all()
+        (self.r.fake / 'vm-list').write_text(fx.vm_list('A'))
+        bridge = self.r.fake / ('if-' + BRIDGE)
+        member = lambda: bridge.write_text(bridge.read_text() + '\t' + fx.RECORDED_FORMS['ifconfig member'])
+        for case, prepare in (('byte copy, Rocky runs', lambda: None),
+                              ("rocky.conf W0's, switch has a member", lambda: (self.conf.write_text(CONF), member()))):
+            with self.subTest(case):
+                prepare()
+                for apply in ((), ('--apply',)):
+                    p = self.run_net('rollback', '--pin-clear', '--conf-sha', w0, *apply)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn('REFUSED', p.stderr)
+                    last = (p.stdout.rstrip('\n').splitlines() or [''])[-1]
+                    self.assertFalse(last.startswith('PASS'), last)
+
     def test_rollback_judges_rocky_conf_itself_by_conf_sha(self):
         """Review 2, P1: W0's SHA-256 decides, whatever became of the copy."""
         w0 = sha(self.conf)
@@ -616,6 +639,163 @@ class Rocky(unittest.TestCase):
         d.mkdir(parents=True)
         p = self.rk('pin-check')
         self.assertEqual(p.returncode, 2, p.stdout)
+        # Task pc5: the message names the process and why.
+        self.assertIn('PIN-CHECK FAILED: cannot read the mount table of 77: not a regular file', p.stdout)
+
+    # Task pc5: a zombie's /proc/PID/mountinfo exists and passes -r, but its
+    # read gives EINVAL (measured: Linux 7.3 and 6.18). In the fakes a
+    # directory stands in for a mountinfo that cannot be read.
+    def task(self, pid, tid, state, mountinfo=None):
+        """/proc/PID (and /proc/PID/task/TID) with STATE; MOUNTINFO None:
+        one that cannot be read (a directory)."""
+        for d in {self.r.root / ('proc/%d' % pid), self.r.root / ('proc/%d/task/%d' % (pid, tid))}:
+            d.mkdir(parents=True, exist_ok=True)
+        t = self.r.root / ('proc/%d/task/%d' % (pid, tid))
+        (t / 'status').write_text('Name:\tx\nState:\t%s\n' % state)
+        if mountinfo is None:
+            (t / 'mountinfo').mkdir(exist_ok=True)
+        else:
+            (t / 'mountinfo').write_text(mountinfo)
+        return t
+
+    def zombie(self, pid, *live):
+        """PID's main thread a zombie; LIVE: (tid, state, mountinfo) of its
+        other threads."""
+        self.task(pid, pid, 'Z (zombie)')
+        d = self.r.root / ('proc/%d' % pid)
+        (d / 'status').write_text('Name:\tx\nState:\tZ (zombie)\n')
+        (d / 'mountinfo').mkdir(exist_ok=True)
+        for tid, state, mi in live:
+            self.task(pid, tid, state, mi)
+
+    def test_pin_check_a_zombie_holds_no_mount_namespace(self):
+        self.zombie(88)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn('RESULT NOT PINNED', p.stdout)
+        (self.r.root / 'proc/88/status').write_text('State:\tX (dead)\n')
+        self.assertEqual(self.rk('pin-check').returncode, 0)
+
+    def test_pin_check_reads_the_live_threads_of_a_zombie(self):
+        """The main thread ended, another thread lives: its table counts."""
+        self.zombie(89, (90, 'S (sleeping)', MOUNTINFO_ROOT + MOUNTINFO_PIN), (91, 'Z (zombie)', None))
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 3, p.stdout)
+        self.assertIn('PIN ? 89/90 /var/tmp/hfs-nfs7-%s/mnt-a 172.31.254.1:/' % RUN, p.stdout)
+        # A live thread whose table cannot be read: fail closed, by name.
+        self.zombie(92, (93, 'R (running)', None))
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 92/93: not a regular file (state R)', p.stdout)
+
+    # Batch review 8, N6: two guards of pc5 without a test.
+    def test_pin_check_a_zombie_whose_threads_cannot_be_read(self):
+        self.zombie(98)
+        shutil.rmtree(self.r.root / 'proc/98/task')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 98: its main thread ended', p.stdout)
+
+    def test_pin_check_a_process_that_hangs_on_the_mount_has_not_ended(self):
+        """State D: it waits for the server, so its mount counts most."""
+        for kind in ('process', 'thread'):
+            with self.subTest(kind):
+                if kind == 'process':
+                    self.task(99, 99, 'D (disk sleep)', MOUNTINFO_ROOT + MOUNTINFO_PIN)
+                    d = self.r.root / 'proc/99'
+                    (d / 'status').write_text('State:\tD (disk sleep)\n')
+                    (d / 'mountinfo').write_text(MOUNTINFO_ROOT + MOUNTINFO_PIN)
+                else:
+                    shutil.rmtree(self.r.root / 'proc/99')
+                    self.zombie(99, (100, 'D (disk sleep)', MOUNTINFO_ROOT + MOUNTINFO_PIN))
+                p = self.rk('pin-check')
+                self.assertEqual(p.returncode, 3, p.stdout)
+                self.assertIn('RESULT PINNED', p.stdout)
+
+    def test_pin_check_names_every_process_it_cannot_read(self):
+        for pid in (77, 78):
+            (self.r.root / ('proc/%d/mountinfo' % pid)).mkdir(parents=True)
+        (self.r.root / 'proc/78/status').write_text('State:\tS (sleeping)\n')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('of 77: not a regular file (state unknown)', p.stdout)
+        self.assertIn('of 78: not a regular file (state S)', p.stdout)
+
+    def fifo_status(self, d, first, then):
+        """d/status answers FIRST to the first read and THEN to every later
+        one (a process or thread that changes between two reads): a FIFO
+        whose path, once the first reader has it open, becomes a regular file
+        with THEN before FIRST is written (no second writer on the FIFO, so
+        no answer goes into the wrong read)."""
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / 'status'
+        os.mkfifo(path)
+
+        def feed():
+            with open(path, 'w') as f:
+                path.unlink()
+                path.write_text('State:\t%s\n' % then)
+                f.write('State:\t%s\n' % first)
+
+        t = threading.Thread(target=feed, daemon=True)
+        t.start()
+
+        def release():
+            if t.is_alive():  # never read: open the FIFO here
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                t.join(5)
+                os.close(fd)
+        self.addCleanup(release)
+        return t
+
+    def test_pin_check_race_a_process_becomes_a_zombie_between_reads(self):
+        d = self.r.root / 'proc/94'
+        (d / 'mountinfo').mkdir(parents=True)
+        (d / 'task/94').mkdir(parents=True)
+        (d / 'task/94/status').write_text('State:\tZ (zombie)\n')
+        feed = self.fifo_status(d, 'R (running)', 'Z (zombie)')
+        p = self.rk('pin-check')
+        # R alone leaves a table that cannot be read (rc 2): 0 needs the second read.
+        self.assertEqual(p.returncode, 0, p.stdout)
+        feed.join(5)
+        self.assertFalse(feed.is_alive(), 'the state was never read')
+
+    def test_pin_check_race_a_thread_ends_between_reads(self):
+        self.zombie(95)
+        t = self.r.root / 'proc/95/task/96'
+        (t / 'mountinfo').mkdir(parents=True)
+        feed = self.fifo_status(t, 'S (sleeping)', 'Z (zombie)')
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        feed.join(5)
+        self.assertFalse(feed.is_alive(), "the thread's state was never read")
+
+    def test_pin_check_race_a_process_ends_after_its_state_was_read(self):
+        """It ends (its directory goes) while its state is read: skipped.
+        The directory goes before the read sees its end of file."""
+        d = self.r.root / 'proc/97'
+        (d / 'mountinfo').mkdir(parents=True)
+        path = d / 'status'
+        os.mkfifo(path)
+
+        def feed():
+            with open(path, 'w') as f:
+                f.write('State:\tR (running)\n')
+                f.flush()
+                shutil.rmtree(d)
+
+        t = threading.Thread(target=feed, daemon=True)
+        t.start()
+
+        def release():
+            if t.is_alive():  # never read (the tool before pc5): open it here
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                t.join(5)
+                os.close(fd)
+        self.addCleanup(release)
+        p = self.rk('pin-check')
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertFalse(d.exists())
 
     def test_rollback_resumes_cut_short_prep_net(self):
         """prep-net cut short after the connection: rollback removes what
@@ -638,6 +818,97 @@ class Rocky(unittest.TestCase):
         p = self.rk('prep-net', '--apply')
         self.assertEqual(p.returncode, 1)
         self.assertIn('this run did not make it', p.stderr)
+
+
+# A process whose main thread ends while another thread lives, in a mount
+# namespace of its own with a private tmpfs whose source is F3's export (task
+# pc5). Prints "PID TID DIR", then the main thread calls pthread_exit.
+MAIN_ENDS = r'''
+import ctypes, os, sys, tempfile, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+MS_REC, MS_PRIVATE = 16384, 1 << 18
+d = tempfile.mkdtemp(dir=sys.argv[1])
+os.unshare(os.CLONE_NEWNS)
+if libc.mount(None, b'/', None, MS_REC | MS_PRIVATE, None):
+    sys.exit('make-rprivate: %s' % os.strerror(ctypes.get_errno()))
+if libc.mount(b'172.31.254.1:/', d.encode(), b'tmpfs', 0, b'size=1m'):
+    sys.exit('mount: %s' % os.strerror(ctypes.get_errno()))
+t = threading.Thread(target=time.sleep, args=(60,))
+t.start()
+print(os.getpid(), t.native_id, d, flush=True)
+libc.pthread_exit(None)
+'''
+
+
+def proc_state(pid):
+    try:
+        for line in Path('/proc/%d/status' % pid).read_text().splitlines():
+            if line.startswith('State:'):
+                return line.split()[1]
+    except OSError:
+        return None
+
+
+def read_error(path):
+    """The errno of reading PATH (None: it reads)."""
+    try:
+        Path(path).read_bytes()
+    except OSError as e:
+        return e.errno
+
+
+class RockyRealProc(unittest.TestCase):
+    """Task pc5 on this machine's own /proc (Linux), not a fake: the window's
+    rehearsal failed in cleanup-pinned because a zombie's mountinfo exists,
+    passes -r and gives EINVAL on read, so pin-check answered 2 (treat as
+    pinned) and would block cleanup and rollback on Rocky for good."""
+
+    def setUp(self):
+        if not Path('/proc/self/mountinfo').exists():
+            self.skipTest('no Linux /proc here')
+        self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
+        rocky_host(self.r)
+        self.r.text = self.r.text.replace('\nPROC=$ROOT/proc\n', '\nPROC=/proc\n', 1)
+        assert '\nPROC=/proc\n' in self.r.text
+
+    def wait_state(self, pid, want='Z'):
+        deadline = time.time() + 10
+        while proc_state(pid) != want and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(proc_state(pid), want)
+
+    def test_a_real_zombie_is_not_a_pin(self):
+        z = subprocess.Popen(['true'])
+        self.addCleanup(z.wait)
+        self.wait_state(z.pid)
+        self.assertEqual(read_error('/proc/%d/mountinfo' % z.pid), 22, 'a zombie mountinfo gives EINVAL')
+        self.assertTrue(os.access('/proc/%d/mountinfo' % z.pid, os.R_OK))
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('RESULT NOT PINNED', p.stdout)
+        self.assertEqual(proc_state(z.pid), 'Z', 'the zombie lived through the check')
+
+    def test_a_live_thread_of_a_process_whose_main_thread_ended_counts(self):
+        helper = self.r.tmp / 'main_ends.py'
+        helper.write_text(MAIN_ENDS)
+        h = subprocess.Popen([sys.executable, '-I', str(helper), str(self.r.tmp)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(h.communicate)
+        self.addCleanup(lambda: h.poll() is None and h.kill())
+        line = h.stdout.readline().split()
+        if len(line) != 3:
+            h.kill()
+            self.skipTest('no mount namespace here: %s' % h.stderr.read()[-300:])
+        pid, tid, d = int(line[0]), int(line[1]), line[2]
+        self.wait_state(pid)
+        self.assertEqual(read_error('/proc/%d/mountinfo' % pid), 22)
+        self.assertIsNone(read_error('/proc/%d/task/%d/mountinfo' % (pid, tid)))
+        # tmpfs stands in for NFS: the same source, F3's export.
+        self.r.text = self.r.text.replace('/^nfs4?$/', '/^(nfs4?|tmpfs)$/', 1)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %d/%d %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
+        self.assertIn('RESULT PINNED', p.stdout)
 
 
 # --- nfs7-serve.sh ----------------------------------------------------------------------
@@ -664,7 +935,7 @@ def bye(code):
     sys.exit(code)
 signal.signal(signal.SIGUSR1, lambda *_: log('USR1 %d' % os.getpid()))
 signal.signal(signal.SIGUSR2, lambda *_: log('USR2 %d' % os.getpid()))
-signal.signal(signal.SIGTERM, lambda *_: (log('TERM %d' % os.getpid()), bye(0)))
+signal.signal(signal.SIGTERM, lambda *_: (log('TERM %d' % os.getpid()), bye(1 if os.path.exists(fake + '/term-exit-1') else 0)))
 signal.signal(signal.SIGQUIT, lambda *_: (log('QUIT %d' % os.getpid()), None if os.path.exists(fake + '/ignore-quit') else bye(2)))
 ready = {"profile": "disposable-validation", "listen": "172.31.254.1:32049", "client": "172.31.254.2",
          "fail_for_good": not os.path.exists(fake + '/no-f4g'), "drill_hold": not os.path.exists(fake + '/no-hold'), "refuse_all": refuse}
@@ -718,6 +989,11 @@ esac
 exec /bin/rm "$@"'''
 SERVE_FAKES = {**F3_JAIL_FAKES, 'daemon': DAEMON, 'cat': CAT, 'rm': RM, 'swapinfo': SWAPINFO,
                'uuidgen': 'python3 -c "import uuid; print(str(uuid.uuid4()).upper())"'}  # any new UUID
+
+
+# nfs7-serve.sh's LOCK_S line, which tests replace with a short limit (bc5
+# review round 2, N5: empty, the limit is derived by lock_s when needed).
+LOCK_LINE = '\nLOCK_S=\n'
 
 
 def serve_host(rig):
@@ -1124,7 +1400,8 @@ class Serve(unittest.TestCase):
         """Task n65's stale rule: a lock whose PID no longer runs is
         removed; a lock whose PID runs is kept and the action fails after
         LOCK_S, with nothing started and the lock left for inspection."""
-        self.r.text = self.r.text.replace('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n')
+        self.assertIn(LOCK_LINE, self.r.text)
+        self.r.text = self.r.text.replace(LOCK_LINE, '\nLOCK_S=1\n')
         self.init()
         gone = subprocess.Popen(['true'])
         gone.wait()
@@ -1157,10 +1434,36 @@ class Serve(unittest.TestCase):
         (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
 
     def wait_for(self, cond, seconds, why):
+        """WHY: the failure message, or a function that gives it then."""
         deadline = time.time() + seconds
         while not cond():
-            self.assertLess(time.time(), deadline, why)
+            if time.time() >= deadline:
+                self.fail(why() if callable(why) else why)
             time.sleep(0.02)
+
+    def lock_report(self, out=None):
+        """What a lock wait that ended can be explained by (batch review 6,
+        N6): the action's output, the lock's PID and whether it runs (a
+        reused PID is a live holder: the action waits LOCK_S), lock.break, the
+        dead-man and the hold markers."""
+        def ps(pid):
+            p = subprocess.run(['/bin/ps', '-ww', '-o', 'stat=,command=', '-p', pid], text=True, capture_output=True)
+            return p.stdout.strip() or 'not running'
+        try:
+            pid = (self.vol / 'lock/pid').read_text().strip()
+        except FileNotFoundError:
+            pid = None
+        try:
+            dm = (self.vol / 'deadman.pid').read_text().strip()
+        except FileNotFoundError:
+            dm = None
+        lines = ['lock: %s' % ('absent' if not (self.vol / 'lock').exists() else 'PID %r: %s' % (pid, ps(pid) if pid else 'no PID')),
+                 'lock.break: %s' % (self.vol / 'lock.break').exists(),
+                 'dead-man: %s' % ('PID %s: %s' % (dm, ps(dm)) if dm else 'no deadman.pid'),
+                 'markers: %s' % sorted(p.name for p in self.r.fake.iterdir() if p.name in ('hold-rm', 'rm-held', 'rm-go', 'held', 'go'))]
+        if out is not None:
+            lines.append('output:\n%s' % (out.read_text() if out.exists() else '(none)'))
+        return '\n'.join(lines)
 
     def wd_log(self):
         p = self.rundir / 'watchdog.log'
@@ -1195,9 +1498,15 @@ class Serve(unittest.TestCase):
         gone = self.stale_lock()
         (self.r.fake / 'hold-rm').touch()
         self.arm_tick()
+        # Batch review 6, N6: this wait once ended (20 s, a loaded host). stop
+        # reaches the held rm unless the stale PID runs again (reused: a live
+        # holder, stop waits LOCK_S), lock.break exists, or the host is that
+        # slow; the dead-man is stopped with no lock. The report says which.
+        self.assertFalse(alive(gone), 'the stale PID %d runs again (reused) before stop: %s' % (gone, self.lock_report()))
         out = self.r.tmp / 'stop.out'
         p = self.r.spawn(out, 'stop', '--run', RUN, '--name', 'w6', '--apply', '--pin', 'clear')
-        self.wait_for((self.r.fake / 'rm-held').exists, 20, 'stop did not remove the stale lock')
+        self.wait_for((self.r.fake / 'rm-held').exists, 20,
+                      lambda: 'stop did not remove the stale lock of PID %d\n%s' % (gone, self.lock_report(out)))
         os.kill(pid, signal.SIGCONT)
         deadline = time.time() + 2  # ten polls of the dead-man
         while not (self.r.fake / 'held').exists() and time.time() < deadline:
@@ -1217,6 +1526,24 @@ class Serve(unittest.TestCase):
         self.wait_for(lambda: not self.deadman_runs(), 20, 'the dead-man did not end')
         self.assertFalse((self.vol / 'lock.break').exists(), 'the removal left its own lock')
 
+    def test_the_lock_report_names_a_live_holder(self):
+        """Batch review 6, N6: a lock wait that ends says why: a running
+        (reused) PID with its command line, lock.break, the action's output."""
+        self.init()
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % os.getpid())
+        (self.vol / 'lock.break').mkdir()
+        out = self.r.tmp / 'action.out'
+        out.write_text('waiting for the lock\n')
+        report = self.lock_report(out)
+        self.assertRegex(report, r"lock: PID '%d': \S+ .*python" % os.getpid())
+        self.assertIn('lock.break: True', report)
+        self.assertIn('dead-man: no deadman.pid', report)
+        self.assertIn('output:\nwaiting for the lock', report)
+        with self.assertRaises(AssertionError) as e:
+            self.wait_for(lambda: False, 0.05, lambda: 'ended\n' + self.lock_report())
+        self.assertIn('lock.break: True', str(e.exception))
+
     def test_a_lock_taken_since_the_look_is_not_removed(self):
         """Task 4b5: the PID is read again inside the removal, so a contender
         that lost the race does not remove the winner's lock."""
@@ -1235,10 +1562,89 @@ lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
         self.assertEqual(p.stdout, 'live-kept\nother-kept\n%d\nremoved\n' % os.getpid(), p.stderr)
         self.assertFalse((self.vol / 'lock.break').exists())
 
+    def lock_values(self, **override):
+        """nfs7-serve.sh's constants (f3's, or OVERRIDE), evaluated by sh:
+        LOCK_S, STOP_S, EXIT_S (5 before it had a name), READY_S, GRACE_S."""
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        start, lock = text.index('\nDEADMAN_S='), text.index('\nheld_s() {')
+        block = text[start:lock + 1]
+        for k, v in override.items():
+            block, n = re.subn(r'\n%s=\S+\n' % k, '\n%s=%s\n' % (k, v), block)
+            self.assertEqual(n, 1, k)
+        p = subprocess.run(['sh', '-c', block + 'echo $(lock_s) $STOP_S ${EXIT_S:-5} $READY_S $GRACE_S'],
+                           text=True, capture_output=True, check=True)
+        return [int(x) for x in p.stdout.split()]
+
+    def test_a_later_ready_s_gets_its_own_lock_limit(self):
+        """bc5 review round 2, N5: guestgate-f3.sh sets READY_S=100 after
+        nfs7-serve.sh's constants; the limit is derived when the lock is taken,
+        so it covers that caller's stop --restart (15 + 5 + 2 x 100 s)."""
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        block = text[text.index('\nDEADMAN_S='):text.index('\nheld_s() {') + 1]
+        p = subprocess.run(['sh', '-c', block + 'READY_S=100; lock_s'], text=True, capture_output=True, check=True)
+        self.assertGreater(int(p.stdout), 15 + 5 + 2 * 100)
+
+    def test_a_waiter_and_the_dead_man_use_the_holders_limit(self):
+        """bc5 review round 2, N5: the holder writes its limit into the lock
+        (the gate's is longer than the plain tool's); an action that waits and
+        the dead-man's line both use it, not their own."""
+        self.init()
+        holder = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        (self.vol / 'lock').mkdir()
+        (self.vol / 'lock/pid').write_text('%d\n' % holder.pid)
+        (self.vol / 'lock/limit').write_text('1\n')
+        t0 = time.time()
+        p = self.sv('start', '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('held over 1 s (PID %d)' % holder.pid, p.stderr)
+        self.assertLess(time.time() - t0, 20, 'the waiter used its own limit, not the holder\'s')
+        self.r.text = self.r.text.replace('\nmain "$@"\n', '\nparse "$@"\nlock_skipped\nt0=$(now); while [ "$(now)" = "$t0" ]; do :; done\nlock_skipped\n')
+        p = self.sv('deadman', '--apply')
+        self.assertIn('dead-man: lock held over 1 s (PID %d)' % holder.pid, p.stdout, p.stderr)
+        # The real holder writes its limit, derived from its own values.
+        holder.kill()
+        holder.wait()
+        shutil.rmtree(self.vol / 'lock')
+        self.r.text = self.r.text.replace('\nlock_skipped\nt0=$(now); while [ "$(now)" = "$t0" ]; do :; done\nlock_skipped\n','\nREADY_S=100\nlock_try\ncat "$VOL/lock/limit"\nunlock\n')
+        p = self.sv('deadman', '--apply')
+        self.assertEqual(p.stdout.split()[-1], str(max(15 + 5 + 200, 2 * 10 + 100) + 10), p.stdout + p.stderr)
+
+    def test_the_lock_outlasts_the_longest_action(self):
+        """Batch review 6, N5: an action waits LOCK_S for the lock, and the
+        dead-man warns after it. stop --restart whose new lifetime fails holds
+        it for STOP_S, the exit status wait, a failed launch and refuse-all
+        (about 50 s on f3); a tick's fail path for 2 x GRACE_S + READY_S.
+        LOCK_S was 45 s: a waiting action failed although nothing was stuck."""
+        for override in ({}, {'READY_S': 30}, {'GRACE_S': 40}, {'STOP_S': 90}):
+            with self.subTest(**override):
+                lock, stop, exit_s, ready, grace = self.lock_values(**override)
+                self.assertGreater(lock, stop + exit_s + 2 * ready, 'stop --restart')
+                self.assertGreater(lock, 2 * grace + ready, "a tick's fail path")
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        self.assertIn('[ "$i" -lt $((EXIT_S * 10)) ]', text, 'the exit status wait is EXIT_S')
+
+    def test_the_dead_man_names_a_left_removal(self):
+        """Batch review 6, N5 (smaller): the dead-man's line names
+        $VOL/lock.break when a removal that died left it, as the action does."""
+        self.init()
+        self.r.text = self.r.text.replace('\nmain "$@"\n', '''
+parse "$@"
+LOCK_S=0
+mkdir -p "$VOL/lock" "$VOL/lock.break"
+echo 1 >"$VOL/lock/pid"
+lock_skipped
+lock_skipped
+''')
+        p = self.sv('deadman', '--apply')
+        self.assertIn('lock held over 0 s (PID 1)', p.stdout, p.stderr)
+        self.assertIn('lock.break, left by a removal that died', p.stdout)
+
     def test_a_dead_removal_fails_closed(self):
         """Task 4b5: a removal killed half way leaves lock.break. Nobody
         removes the stale lock then; the action fails and says why."""
-        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.retool((LOCK_LINE, '\nLOCK_S=1\n'))
         self.init()
         self.stale_lock()
         (self.vol / 'lock.break').mkdir()
@@ -1254,7 +1660,7 @@ lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
         one, makes every tick skip its look. The dead-man says so once per
         holder after LOCK_S, never for a short hold, and acts again as soon as
         the lock is free."""
-        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=2\n'))
+        self.retool((LOCK_LINE, '\nLOCK_S=2\n'))
         self.init()
         self.start()
         self.wait_for(self.deadman_runs, 10, 'no dead-man')
@@ -1277,7 +1683,7 @@ lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
         """Task 4b5 (non-blocking 3 and 5): fail, hold, hung, release and
         cleanup take the volume lock too. Held by a live PID, each fails
         after LOCK_S with nothing signalled, started, released or removed."""
-        self.retool(('\nLOCK_S=$((2 * GRACE_S + READY_S + 10))\n', '\nLOCK_S=1\n'))
+        self.retool((LOCK_LINE, '\nLOCK_S=1\n'))
         self.init()
         self.start()
         (self.vol / 'deadman.stop').write_text('test\n')  # no tick takes the lock below
@@ -1369,6 +1775,21 @@ lock_break "$GONE" && [ ! -e "$VOL/lock" ] && echo removed
         p = self.sv('cleanup', '--apply', '--pin', 'clear')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.vol.exists())
+
+    def test_a_plain_stop_of_a_removed_volume_has_nothing_to_stop(self):
+        """bc5 review round 3, N1: a W9 after a W9 that removed the volumes
+        could never pass: stop failed writing deadman.stop into the removed
+        volume. A plain stop finds nothing to stop; a stop that would start
+        a server after it (--restart and the others) still fails."""
+        self.init()
+        self.sv('mark', '--apply', '--passed')
+        self.assertEqual(self.sv('cleanup', '--apply', '--pin', 'clear').returncode, 0)
+        self.assertFalse(self.vol.exists())
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('no %s: nothing to stop' % self.vol, p.stdout)
+        self.assertFalse(self.vol.exists(), 'stop made the volume again')
+        self.assertNotEqual(self.sv('stop', '--apply', '--pin', 'held', '--restart').returncode, 0)
 
     def test_status_reports_rss_and_swap(self):
         """Plan section 2, phase C: status gives the daemon's RSS (KiB) and
@@ -1620,6 +2041,26 @@ def tree(*dirs):
     return out
 
 
+# Task bc5: actions that only read (no --apply form) keep their own last line.
+READ_ONLY_ACTIONS = ('status', 'mountstats', 'pin-check', 'lan-check', 'boot-check', 'undo-check', 'verify')
+
+
+def dry_end(args, p):
+    """What is wrong with the end of a dry run P of ARGS (task bc5): one that
+    passed ends with its own line, never with the PASS line of an apply; one
+    that failed ends with neither. nfs7-rocky.sh too since task pc5 (bc5
+    deferred it to keep r5's recorded pin-check, which pc5 drops anyway)."""
+    if '--apply' in args or args[0] in READ_ONLY_ACTIONS:
+        return []
+    lines = p.stdout.rstrip('\n').splitlines() or ['']
+    want = W.DRY_END % args[0]
+    if p.returncode == 0 and lines[-1] != want:
+        return ['passed, but its last line is %r, not %r' % (lines[-1], want)]
+    if p.returncode != 0 and (lines[-1].startswith('PASS ') or want in lines):
+        return ['failed (rc %d), but ends %r' % (p.returncode, lines[-1])]
+    return []
+
+
 class DryRunSweep(unittest.TestCase):
     def sweep(self, fixture, journal, applies, actions, check=None):
         """fixture: a set-up test case whose .r is the tool's Rig; journal:
@@ -1667,6 +2108,7 @@ class DryRunSweep(unittest.TestCase):
                         bad.append('%s: called %s' % (where, c))
                 if check:
                     bad += ['%s: %s' % (where, m) for m in check()]
+                bad += ['%s: %s' % (where, m) for m in dry_end(args, p)]
         self.assertEqual(bad, [])
 
     def fixture(self, cls):
@@ -1691,7 +2133,10 @@ class DryRunSweep(unittest.TestCase):
                     (None, ('rollback', '--run', RUN, '--pin-clear'))],
                    [[a, '--run', RUN] + x for a, x in (
                        ('dry-run', ['--expect-slot', '5:1']), ('switch-apply', []), ('nic-apply', ['--conf-sha', conf]),
-                       ('rollback', ['--pin-clear']), ('rollback', []), ('status', []),
+                       # bc5 review round 1, N3: the rollback with --conf-sha
+                       # too (its refusals: Net.test_a_refused_rollback_...).
+                       ('rollback', ['--pin-clear']), ('rollback', ['--pin-clear', '--conf-sha', conf]),
+                       ('rollback', []), ('status', []),
                        ('undo-check', ['--pin-clear', '--expect-slot', '5:1', '--conf-sha', conf]))])
 
     def test_rocky(self):
@@ -1705,6 +2150,16 @@ class DryRunSweep(unittest.TestCase):
                    [[a, '--run', RUN] + x for a, x in (
                        ('dry-run', []), ('prep-packages', []), ('prep-net', []), ('rollback', []),
                        ('rollback', ['--packages']), ('status', []), ('pin-check', []))])
+
+    def test_rocky_dry_run_end(self):
+        """Task pc5 (bc5 deferred it): nfs7-rocky.sh ended a dry run with its
+        apply's PASS line; now with its own dry-run line."""
+        f = self.fixture(Rocky)
+        bad = []
+        for args in (['dry-run'], ['prep-packages'], ['prep-net'], ['rollback'], ['rollback', '--packages']):
+            p = f.r.run(args[0], '--run', RUN, *args[1:])
+            bad += ['%s: %s' % (args, m) for m in dry_end(args, p)]
+        self.assertEqual(bad, [])
 
     def test_serve(self):
         f = self.fixture(Serve)

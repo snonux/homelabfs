@@ -150,6 +150,29 @@ func (m *Machine) Cancel(origin record.OriginStream, operation fsapi.UUID) recor
 	return reply
 }
 
+// Withdraw takes back every request that arrived on a closed session and was
+// not granted. Nobody waits for an answer on it any more, and a grant for a node
+// that is gone would hold the closure's one slot. The dispatched request goes
+// too while nothing of it is staged; once the view holds its candidate it stays,
+// as a granted one does. The next Step dispatches what is left.
+func (m *Machine) Withdraw(session record.UUID) error {
+	if !session.Valid() {
+		return nil
+	}
+	var errs []error
+	for lease, r := range m.queued {
+		if r.Session == session {
+			delete(m.queued, lease)
+			errs = append(errs, lease.Release())
+		}
+	}
+	if s := m.slot; s != nil && s.phase <= planned && !s.staged && s.request.Session == session {
+		m.slot = nil
+		errs = append(errs, s.lease.Release())
+	}
+	return errors.Join(errs...)
+}
+
 // Step dispatches the next queued request when no slot is outstanding. It
 // plans on the committed visible cut, stages the candidate, installs the
 // exact grant in A's ledger and then sends it. With a slot outstanding it
@@ -273,6 +296,12 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
+		if errors.Is(err, fsapi.NoSpace) {
+			// The view has no room for the candidate and kept nothing of it, and
+			// no grant exists. Room does not come back by waiting, so a request
+			// that kept the head of the closure would stop every later one.
+			return m.deny(ctx, err)
+		}
 		if err != nil {
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}

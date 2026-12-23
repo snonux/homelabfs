@@ -24,11 +24,13 @@ and hyphenated, counters are JSON integers up to 2^64-1.
 | Object | Fields in order |
 |---|---|
 | File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7) |
-| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `Authority`, `Publications` (ascending by generation) |
+| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `ReadOnly` (only there if `true`), `Authority`, `Publications` (ascending by generation) |
 | `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
 | Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
 
-Format 1 holds RWO stages only; ROX and RWX are refused (D1, D8). Every change
+RWX is refused (D1). A stage taken as ROX is `ReadOnly`, and its publications are ROX; one
+of a writer has neither, so its bytes are as before `zb5`. An older program refuses a file
+with a read-only stage. A stage never changes from one kind to the other. Every change
 replaces the file: temporary file, file sync, rename, directory sync. After a
 failed write the outcome is unknown, so the store refuses every call until it is
 opened again, except the listings `Current` and `Stages`, which answer from the
@@ -86,14 +88,16 @@ refused; creating one is a separate setup step.
   readoption accepts it. Later publications are then missing, their `g` can be
   issued again, and `Unstage` does not see them: only the node's `mountinfo`
   check protects those mounts.
-- **Limit for D8.** The claim records RW stages only. RO views need a new claim
-  format that shows RO stages to other hosts, or D7 cannot hold between guests.
+- **Read-only stages** take the claim exactly as a writer does, and the claim does not say
+  which kind holds it. So D7 holds between guests, but only one worker reads at a time.
+  Several readers need a claim format that names each of them.
 
 <a id="lost-claim-answers"></a>
 ## What a complete stage answers when its claim is in doubt (yb5)
 
 For a `staged` record with generation `s`, after the host looked at the claim (a record in
-another state always gets `NFS3ERR_IO`):
+another state always gets `NFS3ERR_IO`; the last three rows still
+[mark](#the-mark-fc5) one that is ending):
 
 | The claim | Answer | Why |
 |---|---|---|
@@ -125,7 +129,30 @@ or was about to (`internal/csirecord/refuse.go`).
   export first answers JUKEBOX and its authority is revoked. Then the mark is written and
   synced like every record. Only then does the export answer IO. So a kill or a power
   cut leaves either no IO, or IO and the mark.
-- **If it cannot be written,** the export goes on answering JUKEBOX, in this daemon's life
+- **Also while the stage is ending** (`closing` or `releasing`; task `wc5`). Its export
+  answers IO anyway, but its end still has to free the claim, and the driver and the host
+  go on with that by themselves. If a look finds that the right may have passed on, by the
+  [same table](#lost-claim-answers), the stage gets the mark and its end stops: a claim that
+  names `s` again is freed only by the operator's command below. The looks are the
+  first pass after a start, a `ClaimStatus` and the release itself. A `ClaimStatus` counts
+  before the first pass too, also for a complete stage. It reports the claim that it judged,
+  or an error (`busy` while another step runs). Four limits are left:
+  - **An ordinary release looks the same.** Once a stage is `releasing` and `unmounted`,
+    another worker's claim with `Highest` of `s` or more can be what follows this host's
+    release, so the stage ends without a mark. If in truth the claim was lost before it was
+    released, and the old value is restored later, no record speaks against it. That holds
+    during the release too: after a kill before the record is removed, the next daemon frees
+    the restored claim.
+  - **What nobody looks at, nobody sees:** if the other worker's claim came and went between
+    two looks, the end goes on.
+  - **If this mark cannot be written,** the end stops for this daemon's life. A restart
+    forgets it, goes on with the end, and frees a claim that names `s`.
+  - **An abandoned stage never gets the mark.** The claim may have named it, if only the
+    answer to its write was lost. But this host cannot tell a lost claim from an ordinary lost
+    race for it, which would then need an operator each time. So if the old claim that names
+    `s` is restored, the end frees it, also beside another worker's stage. The stage was
+    never served, so its guest has no old pages.
+- **If it cannot be written** for a complete stage, the export goes on answering JUKEBOX, in this daemon's life
   also if the claim names `s` again, and the log says so. After a failed write the store
   needs a daemon restart; if the record file is only full, the daemon tries again by itself,
   also before an `Unstage`, which does nothing until the mark is written.
@@ -513,12 +540,12 @@ prepared and has not run. "Open" stays until the output is in the repository.
 |---|---|---|
 | 1 | Refusals are logged; a proof is bounded and nobody waits for it; the text on wrong proofs is right | **Met**: by tests, and `TestRealClient` passed on f3 with the merged code |
 | 2 | A wrong, running VM is refused on f3, in both directions, right after a frame of each guest, and the right name is proved in the same setting. With the lab's FreeBSD guests while Rocky is off: `HOMELABFS_GUEST_WRONG=1`, the name of one and the address of another | Open: step `two-guests`, hfs-test0 and 1 |
-| 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open: step `duplicate`, hfs-test0 and 1 |
-| 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open: steps `end-*`, hfs-test0. The last sentence is shown by Go tests only, and the window does not show it |
-| 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open: the same steps |
+| 3 | The same with a duplicate address on purpose, to see what a wrong proof looks like | Open: step `duplicate`, hfs-test0 and 1. The tests show the wrong proof; if f3 does not (`NOTE`), it stays open |
+| 4 | The end of a real VM is observed: a shutdown and a reboot in the guest, and the VM manager's stop. `Ended` is false until the process is gone, then true, and the new run has another launch. A guest that restarts without the end of its process stays blocked | Open: steps `end-*`, hfs-test0. The last sentence is **met** by tests, [off the lab](../lab/Guest-vm-window.md#7-what-the-window-cannot-answer): the observer never looks at the guest, only at its process |
+| 5 | After the end, "Opened by PID" names nobody or the new run; no helper keeps the old PID | Open: the same steps, which fail if no tap had the PID before the end |
 | 6 | The whole way in a real daemon outside a jail, as its own user: `Stage`, guest reboot, IO or JUKEBOX for the old boot, `Stage` of the new boot, a claim with one unproven stage. Then a kill of the daemon in the middle of that end | Open: `install`, `guest-end` and the part after it, with Rocky as the guest. Rehearsed off the lab with a made-up VM (`TestGuestVMLabRehearsal`) |
 | 7 | It is decided where that daemon runs. The jail of the NFS7 window cannot use the key | **Met** for the lab: [on f3 itself, on `vm-public`](#where-the-daemon-with-guest_vm-runs-qc5) |
-| 8 | A disposable canary volume only, and the operator's list above checked by hand | Open: the volume is new in each run; the list is a step by hand |
+| 8 | A disposable canary volume only, and the operator's list above checked by hand | Partly: the volume is new in each run, and a used folder is refused (tested). Open: the list, a step by hand with its commands |
 | 9 | `TestRealTable` with `HOMELABFS_VMPROC_LAB=1`, as the daemon's user and as root, and the hosts' UUIDs compared | Open: the package's tests passed on f3 as an ordinary user; no record of the variable, of root or of the UUIDs |
 | 10 | An alarm for a guest that stays refused, and a runbook line: after each upgrade of FreeBSD, `TestRealClient` before the daemon starts with the key | **Met**: the rule `HomelabFSCSIGuestRefused` with its test, and the [runbook](#runbook). Installing the rule is the operator's |
 | 11 | The operator knows the [limit of 128](#the-guests-vm-process-xb5) unproven stages, one for each guest reboot, and that no tool removes one | Partly: documented, and logged from 96 on; not confirmed |

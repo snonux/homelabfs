@@ -196,7 +196,8 @@ func (s *Store) adopted(cur Stage, a Authority) error {
 // daemon restart and every authority transition. For a stage that holds a
 // claim it first checks the claim store, so nil means that a Staged stage may
 // be served. coord.ErrUnavailable means keep waiting (JUKEBOX); ErrClaimHeld
-// and ErrClaimMismatch mean this host must not serve the view.
+// and ErrClaimMismatch mean this host must not serve the view. A Releasing stage
+// is refused only for a claim that this host's release cannot have left.
 func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if err := a.Check(); err != nil {
 		return err
@@ -216,8 +217,9 @@ func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	if err := cur.servable(); err != nil {
 		return err
 	}
-	if cur.State == Staged || cur.State == Closing && cur.End != Abandoned {
-		if err := s.verify(ctx, *cur); err != nil {
+	if cur.WasComplete() {
+		// The release reads the claim again, so of a Releasing stage only another holder matters.
+		if _, err := s.verify(ctx, *cur); err != nil && (cur.State != Releasing || passedOn(err)) {
 			return err
 		}
 	}
@@ -228,22 +230,56 @@ func (s *Store) Readopt(ctx context.Context, volume ID, a Authority) error {
 	return s.put(ctx, *cur)
 }
 
-// verify requires the claim to name the stage now.
-func (s *Store) verify(ctx context.Context, cur Stage) error {
+// Look reads the claim and judges it as Readopt does, but needs no authority and changes
+// nothing. The claim is the one that was judged. Without a stage that was complete there is
+// nothing to judge.
+func (s *Store) Look(ctx context.Context, volume ID) (Claim, error) {
+	cur, done, err := s.begin(volume)
+	if err != nil {
+		return Claim{}, err
+	}
+	defer done()
+	if cur == nil || !cur.WasComplete() {
+		r, err := s.claims.get(ctx, volume)
+		return r.Claim, err
+	}
+	return s.verify(ctx, *cur)
+}
+
+// verify requires the claim to name the stage now or, for a Releasing one, to show its release.
+func (s *Store) verify(ctx context.Context, cur Stage) (Claim, error) {
 	r, err := s.claims.get(ctx, cur.Volume)
 	if err != nil {
-		return err
+		return r.Claim, err
 	}
-	if ok, err := r.Claim.names(s.owner, cur); ok || err != nil {
-		return err
+	ok, err := r.Claim.names(s.owner, cur)
+	if ok || err != nil || cur.State == Releasing && r.Claim.released(cur) {
+		return r.Claim, err
 	}
-	if r.Claim.Worker != "" && r.Claim.Worker != s.owner.Worker {
-		return fmt.Errorf("%w: %s", ErrClaimHeld, r.Claim.Worker)
+	return r.Claim, r.Claim.denies(s.owner, cur)
+}
+
+// released reports that the claim, which does not name the stage, can be what its release left,
+// also if another worker has staged since.
+func (c Claim) released(cur Stage) bool {
+	return c.Highest >= cur.Generation && c.unproven(cur.Generation) == (cur.End == Rebooted)
+}
+
+// passedOn reports that err, from a look at the claim, says that the right may have passed on.
+func passedOn(err error) bool {
+	return (errors.Is(err, ErrClaimHeld) || errors.Is(err, ErrClaimMismatch)) && !errors.Is(err, ErrClaimFree) && !errors.Is(err, ErrClaimOlder)
+}
+
+// denies says what a claim shows that does not name the stage: another holder, only an older
+// copy (ErrClaimFree, ErrClaimOlder), or that the right may have passed on.
+func (c Claim) denies(o owner, cur Stage) error {
+	if c.Worker != "" && c.Worker != o.Worker {
+		return fmt.Errorf("%w: %s", ErrClaimHeld, c.Worker)
 	}
-	switch older := r.Claim.Highest < cur.Generation; {
-	case older && r.Claim.Worker == "":
+	switch older := c.Highest < cur.Generation; {
+	case older && c.Worker == "":
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimFree, cur.Generation)
-	case older && r.Claim.Store == s.owner.Store:
+	case older && c.Store == o.Store:
 		return fmt.Errorf("%w: %w: stage %d", ErrClaimMismatch, ErrClaimOlder, cur.Generation)
 	}
 	return fmt.Errorf("%w: claim does not name stage %d", ErrClaimMismatch, cur.Generation)
@@ -277,7 +313,7 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 		switch {
 		case cur.State == Closing || cur.State == Releasing:
 			return 0, ErrEnding
-		case cur.View != r.View || cur.Boot != r.Boot:
+		case cur.View != r.View || cur.Boot != r.Boot || cur.ReadOnly != r.Mode.ReadOnly():
 			return 0, fmt.Errorf("%w: generation %d", ErrStaged, cur.Generation)
 		}
 		if err := s.adopted(*cur, r.Authority); err != nil {
@@ -287,7 +323,8 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 			return 0, err
 		}
 		if cur.State == Staged {
-			return cur.Generation, s.verify(ctx, *cur)
+			_, err := s.verify(ctx, *cur)
+			return cur.Generation, err
 		}
 	}
 	return s.takeClaim(ctx, cur, r)
@@ -323,7 +360,7 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 			if err != nil {
 				return 0, err
 			}
-			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, Authority: r.Authority, Publications: []Publication{}}
+			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, ReadOnly: r.Mode.ReadOnly(), Authority: r.Authority, Publications: []Publication{}}
 			if err := s.put(ctx, *cur); err != nil {
 				return 0, err
 			}
@@ -486,8 +523,8 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 			c.Highest = cur.Generation
 		case cur.End == Abandoned:
 			return nil
-		case c.Highest < cur.Generation || c.unproven(cur.Generation) != (cur.End == Rebooted):
-			return fmt.Errorf("%w: stage %d was never released", ErrClaimMismatch, cur.Generation)
+		case !c.released(cur):
+			return fmt.Errorf("%w: stage %d was never released: %w", ErrClaimMismatch, cur.Generation, c.denies(s.owner, cur))
 		default:
 			return nil
 		}
@@ -501,7 +538,8 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 // Publish records a pod target under the named stage and returns its
 // publication generation; only then may the bind mount appear. An identical
 // request returns the same generation. A stage of another guest boot than
-// r.Boot is ErrOtherBoot: its mount is gone.
+// r.Boot is ErrOtherBoot: its mount is gone. A mode of the other kind than the
+// stage's is ErrModeRefused.
 func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 	if err := r.Check(); err != nil {
 		return 0, err
@@ -519,6 +557,9 @@ func (s *Store) Publish(ctx context.Context, r PublishRequest) (uint64, error) {
 	}
 	if cur.State != Staged {
 		return 0, fmt.Errorf("%w: %s", ErrNotStaged, cur.State)
+	}
+	if cur.ReadOnly != r.Mode.ReadOnly() {
+		return 0, fmt.Errorf("%w: %s under stage %d", ErrModeRefused, r.Mode, cur.Generation)
 	}
 	if err := cur.servable(); err != nil {
 		return 0, err

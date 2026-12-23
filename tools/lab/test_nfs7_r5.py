@@ -505,9 +505,10 @@ class UndoW3(unittest.TestCase):
         conf = json.loads((fx.REC_R5 / 'W0-preflight/facts.json').read_text())['conf_sha']
         for want in ('+ vms.sh --approved-action stop-rocky',
                      '+ nfs7-net.sh rollback --run %s --pin-clear --conf-sha %s --apply (Rocky stopped' % (R5, conf),
-                     '+ vms.sh --approved-action start-rocky', 'nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check',
-                     'RESULT PASS undo-w3'):
+                     '+ vms.sh --approved-action start-rocky', 'nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check'):
             self.assertIn(want, out)
+        self.assertNotIn('RESULT PASS', out)   # task bc5: a dry run says so last
+        self.assertEqual(p.stdout.rstrip('\n').splitlines()[-1], W.DRY_END % 'undo-w3')
         self.assertEqual([e['cmd'] for e in self.h.log() if not W.read_only(e)], [])
 
     def test_apply_rolls_back_r5s_w3_with_r5s_tools_only(self):

@@ -23,6 +23,23 @@ again at any time:
 | PASS | Every needed value was read, is possible, and is good. |
 
 - Damage never hides a violation: an attempt that shows both is a FAIL.
+- An error that the server gave a workload is a FAIL, also if the attempt then ended before
+  its checks. The expected ones are ENOSPC at the end of `fill`, and EIO or ESTALE in G10
+  after the authority was ended. Errors after a stop for memory or a lost answer to the
+  planned action are no finding.
+- The same holds for an error that no workload could report: a `FAIL` line of the tools in
+  `server.txt` or `mount.txt` (the daemon does not start, the server refuses a mount), a
+  mount that nodemount could not make (`nm.txt`), podman's I/O error for the volume
+  (`pods.out`), and SIGBUS. No answer is a gap: the driver then writes `NO ANSWER rc=N` into
+  the file (124 and 137 are the time limit, 255 is ssh).
+- SIGBUS (exit status 135) is how a mapped file gets the server's error. Two kinds of workload
+  map a file of the mount: `mmap` (G5), and SQLite, whose WAL index `wal.db-shm` is mapped
+  (all three workloads of G9). The others only use a private buffer for O_DIRECT.
+- An error of the guest itself is a gap, not the server's: podman did not start a pod
+  ("nothing from b", and b has no line of its own), or the guest's `/var/tmp` is full
+  (`local` in the result of `sqlite-check`, nodemount's records).
+- If the driver does not reach f3 for 120 s, f3's dead-man ends the volume and the workload
+  gets EIO. That stays a FAIL, and its text names the dead-man and the time.
 - Impossible values (negative, not a number, a wrong type, two values for one key,
   counts that contradict each other) are treated as unread.
 - An inconclusive attempt stays in the evidence, is listed in the report, and is
@@ -39,6 +56,10 @@ again at any time:
   `stop.txt`, the driver's last stop of every attempt. `exit status N` with N other than 0,
   or a daemon that does not end within 15 s of SIGTERM, is a FAIL. No such line, or
   `exit status unknown`, is INCONCLUSIVE; so is a slow end after a stop for memory.
+- A daemon that ended by itself, at any time and with any status (0 and an unknown one
+  too), is a FAIL. Every stop looks for it first and prints `ENDED BY ITSELF life=N status=S
+  ready=yes|no`, S from its `server.exit`. INCONCLUSIVE only if that lifetime was never ready,
+  if a start or the planned action got no answer, or after a stop for memory.
 - `plan.json` must have the hash in `plan.sha256`, which the review looked at.
   If not, nothing is judged.
 - A gate passes when every one of its cases passes. G1 to G10 are recorded
@@ -58,19 +79,19 @@ new volume; `clean` and `killed` of G8 keep one volume for all their attempts.
 | G2 ids | 2 | 2 | `N ids`: 12 permission answers for two users with supplementary groups, and uid, gid and mode of 5 objects: one changed by chown, four new ones | an answer is wrong, or a new object has not its creator's uid and its parent's gid, with or without setgid there ([Filesystem-service](../spec/Filesystem-service.md)); a new directory in a setgid one must have setgid | `ids.out` |
 | G3 kill | 5 | 2 | `N acks`: 150 records of 4 KiB, in turn O_SYNC and write plus fsync; `kill -9` of the daemon while it writes; restart; `N acks-check` with O_DIRECT from a new mount | an acknowledged record is lost or changed, or the open files do not go on | `acks.out`, `kill.txt`, `check.out` |
 | G4 names | 2 | 2 | `N names`: 1,500 files, rename 750, link 100, unlink 300; the listing is compared after each step, and from a new mount | a name is missing (a short listing is a failure, not a retry), too many or twice; a link or a renamed file has other content | `names.out`, `fresh.out` |
-| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, clean restart with the same settings, `N fill-check` | the volume does not open again within 100 s, an acknowledged file is missing, or a remove fails | `fill.out`, `restart.txt`, `check.out` |
+| G4 objects | 1 | 2 | `N fill`: empty files until ENOSPC, one remove in the full volume, clean restart with the same settings, `N fill-check` with one more remove | `fill` ends with another error than ENOSPC, the volume stops outside its window (below), refuses a remove before or after the restart, or does not open again within 100 s; an acknowledged file is missing, or the removed one is back | `server.txt`, `fill.out`, `fill.mountstats`, `restart.txt`, `check.out` |
 | G4 payload | 1 | 2 | the same with 1 MiB files, each fsynced | the same, or data differs | the same |
 | G4 journal | 1 | 2 | the same, 1 MiB overwritten up to 80 times on a volume of 16 MiB, which has a journal of 64 MiB (below) | the same | the same |
-| G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
+| G5 mmap | 3 | 2 | `W mmap`: 4 MiB, one byte per page, `msync(MS_SYNC)`, 8 rounds, read back through a second mount | a round is longer than `MSYNC_LIMIT_MS`, data differs, the workload dies of SIGBUS (exit status 135: a page was not read or written), or the guest logs "server not responding" | `mmap.out`, `kernel.log` |
 | G6 locks | 3 | 2 | `W locks`: flock and fcntl between two processes | the second process gets a held lock | `locks.out` |
-| G7 pods | 2 | 2 | two podman pods, one container each, on one mount: 20 rounds, each writes its file and waits for the other's | a round fails, or the audit log has an SELinux denial | `pods.out`, `avc.txt` |
+| G7 pods | 2 | 2 | two podman pods, one container each, on one mount: 20 rounds, each writes its file and waits for the other's | a round fails, podman gets an I/O error from the mount, or the audit log has an SELinux denial | `pods.out`, `pods.mountstats`, `avc.txt` |
 | G8 open | 3 | 2 | `N acks` with open files over a clean restart | a write fails, the daemon does not stop cleanly, or acknowledged data is lost | `acks.out`, `restart.txt`, `check.out` |
-| G8 clean | 20 | 4 | write, clean restart, umount by `internal/nodemount` | the first umount does not work, or data is lost | `record.json`, `restart.txt`, `check.out` |
-| G8 killed | 20 | 4 | write, `kill -9`, restart, umount by `internal/nodemount` | the umount ends after more than 15 s or gives up, or data is lost | `record.json`, `kill.txt`, `check.out` |
-| G9 between | 2 | 2 | `W sqlite`, paced by `N` (WAL, FULL, 50 transactions, 500 rows), clean restart, `N sqlite-check` on the old and on a new mount: integrity of the server's bytes (O_DIRECT) and in place | integrity is not `ok`, not 500 rows, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
+| G8 clean | 20 | 4 | write, clean restart, umount by `internal/nodemount` | the first umount does not work, the root's inode cannot be read, or data is lost | `root-id.out`, `record.json`, `restart.txt`, `check.out` |
+| G8 killed | 20 | 4 | write, `kill -9`, restart, umount by `internal/nodemount` | the umount ends after more than 15 s or gives up, the root's inode cannot be read, or data is lost | `root-id.out`, `record.json`, `kill.txt`, `check.out` |
+| G9 between | 2 | 2 | `W sqlite`, paced by `N` (WAL, FULL, 50 transactions, 500 rows), clean restart, `N sqlite-check` on the old and on a new mount: integrity of the server's bytes (O_DIRECT) and in place | integrity is not `ok`, not 500 rows, a workload dies of SIGBUS, or "server not responding" | `sqlite.out`, `check.out`, `fresh.out`, `kernel.log` |
 | G9 during | 2 | 2 | the same, the restart comes after 15 operations | the same, or a transaction fails | the same |
 | G9 killed | 2 | 2 | the same with `kill -9` after 15 operations | the same | the same, `kill.txt` |
-| G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, a write that began after the authority was gone was acknowledged, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
+| G10 revoked | 2 | 2 | `N acks` until its error; authority ended with SIGUSR1; five probes of the dead mount, three times each | a probe works, a probe's file is in the volume, a write that began after the authority was gone was acknowledged, the writer's first error came before that, the writer or a probe ended with another error than EIO or ESTALE, or the directory below the mount point changed | `acks.out`, `below.txt`, `check.out` |
 | G10 stopped | 2 | 2 | the same, the daemon is stopped and nothing answers until refuse-all takes the port | the same | the same |
 
 What is INCONCLUSIVE in each gate, besides the general rule:
@@ -82,18 +103,20 @@ What is INCONCLUSIVE in each gate, besides the general rule:
   operations on both sides, see "The planned action".
 - Any planned action whose answer was lost (`acted: lost`, a time limit or ssh): nobody
   knows whether the new lifetime was started. What the watchdog did after that, and the
-  errors of that workload, are no finding. A start that the tool itself reports as failed
-  is one: FAIL.
-- G4 budgets: the budget was not exhausted (no ENOSPC). Then nothing was tested.
-- G4 journal: ENOSPC did not come after 48 to 56 MiB, fewer bytes were sent, more than
-  7,168 changing calls were used (the volume's operations end at 14,336), or the volume
-  does not have 16 MiB. Then another limit may have been the one exhausted.
-- G7: a pod was not confined as `container_t` with its own categories, or the audit
-  log was not read, or its positive control is missing (below).
+  errors of that workload, are no finding, nor is a daemon that ended by itself. A start that
+  the tool itself reports as failed is one: FAIL.
+- Every gate: `server.txt` has not one ready lifetime (G10: two), or `mount.txt` no finished mount.
+- G4 windows: the client's calls (`fill.mountstats`) or the volume's size (the first ready
+  line, in `server.txt`) are not those that the window is computed from: not one CREATE and
+  one SETATTR for each empty file, writes smaller than 64 KiB, fewer bytes sent than
+  acknowledged. Then ENOSPC too early, too late or never shows nothing.
+- G7: a pod was not started, or not confined as `container_t` with its own categories; no
+  WRITE reached the server (both pods share one client cache); the audit log was not read, or
+  its positive control is missing (below).
 - G8 umounts, see the next section.
-- G10: the writer or a probe ended with another error than EIO (ESTALE is
-  allowed for a probe), the directory below was not read twice, no write was acknowledged
-  before the authority was ended, or the first error came before that.
+- G10: the writer ended with ESTALE or without an error (ESTALE is allowed for a probe),
+  the directory below was not read twice, or no write was acknowledged before the
+  authority was ended.
 
 ### The planned action
 
@@ -122,19 +145,33 @@ yet. The rehearsal measured about 4.4 bytes of RSS for each journal byte: 130 Mi
 took 579 MiB, above the limit of 512 MiB, which stays. The journal is always four
 times `nfs_logical_bytes`, so this one case gets a volume of 16 MiB (`init-small`
 in `guestgate-f3.sh`; `nfs7-serve.sh`'s own `volume-init` with another `LOGICAL`).
-Its 64 MiB of journal refuse at 7/8. Off the lab that was after 52 MiB, with 246 MiB
-of RSS.
+Its 64 MiB of journal were full after 52 MiB off the lab, with 246 MiB of RSS.
 
 It does not show that the 256 MiB journal of the 64 MiB volume can be filled, or
 that such a volume opens again. With today's daemon it cannot be filled within the
 memory limit.
 
-### G4 objects: what the limit is
+### G4: where a full volume stops
 
-`objects` ends at the first ENOSPC. That can be the limit of 4,096 objects or the number
-of creates that one life of a volume allows; the evidence does not tell which. Removing
-files and creating again would. This is a question about the product (task 2c5), so
-the case shows only that the volume survives the limit, whichever it was.
+ENOSPC does not say which limit was met. So the evaluator computes from the volume's limits
+(`internal/nfsbudget`; what grows a volume may use 7/8 of each) and from the calls of the
+workload where it must come. Earlier or later is a FAIL: the volume lost room, or took more
+than it can hold. A volume that never refuses is too late.
+
+| Case | Limit that ends it | Computed | Window |
+|---|---|---|---|
+| objects | 16,384 operations, of which 14,336; Trim is off, so none comes back | an empty file made with `O_EXCL` takes 5: the create, the setattr that keeps the verifier of the exclusive CREATE, the client's SETATTR, the pin of its handle and the release of that pin. 14,336 / 5 = 2,867 | 2,839 to 2,895 (1 % for operations that are not a file's) |
+| payload | 64 MiB of logical bytes | 64 files of 1 MiB. They use about 1,300 operations and 64 of 256 MiB of journal | 63 or 64 |
+| journal | 64 segments of 1 MiB, of which 56 | 15 writes of 64 KiB fit in a segment beside its own frames: 56 x 15 / 16 = 52 rounds of 1 MiB | 51 to 53 |
+
+Measured off the lab with 2c5's daemon and a real client (Linux 7.3), in the orchestrator's
+rehearsal: 2,867 files, 64 files and 52 rounds. That is not Rocky's 5.14. A change of
+these limits, of the operations of a create, or Trim on moves the window: change the
+constants in `guestgate_eval.py` with it. The limit of 4,096 objects is not reached.
+
+With 2c5 a full volume can be emptied. So `fill` removes one file while the volume is
+full, before the restart (`journal`: an empty file made for that), and `fill-check` wants it
+gone and removes another. Each refusal is a FAIL.
 
 ### Read-back after a restart
 
@@ -178,10 +215,13 @@ An attempt is `EVIDENCE/Gn/CASE-NN/`. Besides the files above:
 |---|---|
 | `attempt.json` | this run, gate and attempt; it ended with driver status 0; the planned action (and no other) was done; the watchdog did not act. A watchdog that had to act is a FAIL. A stop for memory (limit broken or unread) is INCONCLUSIVE, with the errors that it causes in that workload (also the remove of `fill-check` and an I/O error as the answer of `integrity_check`), also if the daemon hangs after it. Lost or changed data stays a FAIL |
 | `facts-before.json`, `facts-after.json` | the same boot of Rocky, kernel `KERNEL`, SELinux enforcing |
-| `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9 |
+| `server.txt`, `mount.txt` | every start and every mount worked (above) |
+| `kernel.log` | read to its end; "not responding" lines are counted for every gate and fail G5 and G9. "fileid changed" for the server and "readdir loop" are its errors: a FAIL in every gate |
 | `umount.txt` | every normal umount worked at the first try |
 | `check.mountstats`, `fresh.mountstats` | the read-back after a restart came from the server (above) |
-| `stop.txt` | the last daemon of the attempt ended with status 0 |
+| `stop.txt` | the last daemon of the attempt ended with status 0, and none ended by itself |
+| `nm.txt` (G8 clean, killed) | nodemount's mount and its umount worked |
+| `daemon.log` | not needed: the daemon's `server.err`, `server.exit` and output, and the volume's lines of `serve.journal` and of the dead-man's log. A volume is removed only once they are here |
 | `nfsfs.txt` | the kernel dropped the export before the server was stopped |
 | `SHA256SUMS` | written last; every file is listed and unchanged |
 
@@ -194,8 +234,9 @@ the same n at its end. A cut or mixed log is damage.
 |---|---|---|
 | No completed operation and no answer other than JUKEBOX | 120 s; G9 300 s | the window's watchdog ends the volume (SIGUSR1); FAIL |
 | One workload | G1, G2, G6 and checks 120 s; G3, G7, G8, G10 300 s; G5 600 s; G9 900 s; G4 60 s + 2 x its operations x `OP_SLOWEST_MS`, at most 3,600 s | the same |
-| Daemon memory, swap of f3 | 512 MiB, 0 | the same, INCONCLUSIVE |
-| Files in one directory | 1,500 in `names`; `objects` fills the volume's 4,096 objects. Both are well below 16,384 READDIR cookies, and nothing else lists the volume at that time | - |
+| Daemon memory, swap of f3 | 512 MiB, 0 | the same, INCONCLUSIVE. The gate can still pass with repeats: the report and the RESULT line name each such attempt ("stopped for memory") |
+| Free space in f3's `/var/tmp` | 8 GiB, read before every attempt | no attempt starts |
+| Files in one directory | 1,500 in `names`; about 2,870 in `objects`. Both are well below 16,384 READDIR cookies, and nothing else lists the volume at that time | - |
 | `msync` of 4 MiB | `MSYNC_LIMIT_MS`, never above 60 s | FAIL |
 | umount after a kill | 15 s | FAIL |
 

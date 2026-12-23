@@ -796,10 +796,10 @@ Truncate, create and reclaim under redo:
   middle is a partial change (I3). A block dropped entirely needs no old
   content.
 - Create is repeated. The object is not in the index, so whatever its
-  directory holds came from the lost intervals and may be torn. Redo removes
-  identity file and payload and writes them again (today `ensureObject` with
-  `reset` only empties the payload, `format.go:167`, and `immutable` refuses a
-  torn identity file, `publication.go:372`); later writes are redone. An
+  directory holds came from the lost intervals and may be torn. Redo empties
+  the payload and completes an identity file that is a beginning of what it
+  writes (`ensureObject`, `finishIdentity`; task 4d5); any other identity
+  file is damage and refuses the reuse. Later writes are redone. An
   object in the index is never created again, because allocations are never
   reused (`ret`).
 - Reclaim only records `del` (I5), so a payload file that redo may still need

@@ -15,7 +15,8 @@
 #                            user: VM N with the address of VM ADDRESS-OF.
 #                            WANT is right, wrong or any
 #   watch RUN N END SECONDS  TestRealEnd: VM N until its end; END again or gone
-#   state RUN                hfs-test1's state in vm list
+#   state RUN                hfs-test1's state in vm list; "Locked" if f3 crashed
+#                            with it and nothing of it is left
 # Changing, dry run unless the last argument is "apply":
 #   setup RUN                the run's folder, owned by the daemon's user
 #   install RUN SHA SHA      check the two uploaded binaries, make them runnable
@@ -25,7 +26,7 @@
 #   kill RUN                 SIGKILL to exactly the canary's daemon
 #   forget RUN               delete f3's ARP entry of hfs-test0's address
 #   start-lab RUN            start hfs-test1 beside hfs-test0, Rocky being off
-#   stop-lab RUN             vm stop hfs-test1 (graceful)
+#   stop-lab RUN N           vm stop hfs-test0 or hfs-test1, and no other (graceful)
 #   remove RUN               the run's folder, with the keys and the volume
 # The names start-lab and stop-lab let fence-host.sh see a call of them that was
 # cut on the workstation and still runs here. No VM is ever forced off.
@@ -62,6 +63,7 @@ name_of() { case $1 in 0) echo hfs-test0 ;; 1) echo hfs-test1 ;; 2) echo rocky ;
 address_of() { case $1 in 0) echo 172.31.253.11 ;; 1) echo 172.31.253.12 ;; 2) echo 10.20.0.123 ;; *) refuse "VM number $1" ;; esac; }
 state_of() { vm list | awk -v n="$1" '$1 == n {print $NF}'; }
 stopped() { [ "$(state_of "$1")" = Stopped ]; }
+of_daemon() { ps -ax -o uid= -o pid= | awk -v u="$DUSER" '$1 == u {printf "%s%s", s, $2; s = " "}'; }
 
 # --- facts --------------------------------------------------------------------
 
@@ -71,7 +73,7 @@ port_free() { # another process than the canary's has it
 }
 facts() {
 	missing=
-	for c in arp awk chown chroot daemon id ifconfig pfctl ping pkill ps sha256 sockstat swapinfo sysctl sysrc tar timeout vm; do
+	for c in arp awk chown chroot daemon hostname id ifconfig kill pfctl ping ps sha256 sockstat swapinfo sysctl sysrc tar timeout vm; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
@@ -87,7 +89,13 @@ $DUSER" ]; then ok "chroot gives uid $DUSER and no other group"; else bad "chroo
 	if [ "$(sysrc -f "$LAB/hfs-test1/hfs-test1.conf" -n memory)" = 2G ]; then ok 'hfs-test1 has 2G'; else bad 'hfs-test1: memory is not 2G'; fi
 	free=$(df -k "$P/var/tmp" | awk 'NR == 2 {print $4}')
 	if match "$free" '[0-9]{1,15}' && [ "$free" -ge 4194304 ]; then ok "$free KiB free in /var/tmp"; else bad "free in /var/tmp: $free KiB, want 4 GiB"; fi
-	if [ -e "$DIR/run" ]; then echo "NOTE $DIR is there already"; fi
+	if [ -e "$DIR/run" ]; then
+		echo "NOTE $DIR is there already"
+	else
+		# Later such processes are this run's canary.
+		left=$(of_daemon)
+		if [ -z "$left" ]; then ok "uid $DUSER has no process"; else bad "uid $DUSER has processes: $left"; fi
+	fi
 }
 
 # --- the canary ------------------------------------------------------------------
@@ -168,14 +176,29 @@ start() {
 		sleep 1
 	done
 	[ "$1" != serve ] || rm -f "$DIR/log/killed"
-	ok "$1 runs, pid $(process "$1")"
+	# Without it nothing here could stop or kill it later.
+	pid=$(process "$1") || { bad "$1 runs, and ps does not show its pid as uid $DUSER and $DIR/bin/hfs-lab"; return 0; }
+	ok "$1 runs, pid $pid"
+}
+# signal NAME PID: as the daemon's user, so that a pid which ended since the look and
+# is somebody else's now cannot be hit. Whether it worked is looked at afterwards.
+signal() { cmd as_daemon kill "-$1" "$2" || :; }
+# not_seen ROLE: says why there is nothing to stop. A living pid that is not known
+# may be the canary all the same: then it is no "does not run".
+not_seen() {
+	pid=$(cat "$DIR/home/$1.pid" 2>/dev/null) || pid=
+	if match "$pid" '[1-9][0-9]{0,9}' && ps -ww -p "$pid" -o uid= -o args= >/dev/null; then
+		echo "NOTE $1 does not run as the canary: pid $pid is another process, or ps shows it in an unknown form. It is not signalled; a canary ends by itself after $LIFE s"
+	else
+		ok "$1 does not run"
+	fi
 }
 stop() {
 	role_ok "$1"
 	if [ ! -e "$DIR" ]; then ok "no $1: no folder of this run"; return 0; fi
 	ours
-	pid=$(process "$1") || { ok "$1 does not run"; return 0; }
-	cmd kill -TERM "$pid"
+	pid=$(process "$1") || { not_seen "$1"; return 0; }
+	signal TERM "$pid"
 	[ "$APPLY" = 1 ] || return 0
 	n=0
 	while process "$1" >/dev/null; do
@@ -188,7 +211,7 @@ stop() {
 kill_serve() {
 	pid=$(process serve) || refuse 'the daemon does not run'
 	[ "$APPLY" = 0 ] || touch "$DIR/log/killed"
-	cmd kill -KILL "$pid"
+	signal KILL "$pid"
 	[ "$APPLY" = 0 ] || sleep 1
 	if [ "$APPLY" = 0 ] || ! process serve >/dev/null; then ok "killed $pid"; else bad "$pid survives"; fi
 }
@@ -227,6 +250,8 @@ client() {
 	passed=1
 	out=$(proof TestRealClient as_daemon) || passed=0
 	printf '%s\n' "$out"
+	# As in table: a run without the test also exits with 0.
+	printf '%s\n' "$out" | grep -q '^--- PASS: TestRealClient' || passed=0
 	case $3 in
 	any)
 		if [ "$passed" = 1 ]; then echo 'SAYS proved'; elif printf '%s\n' "$out" | grep -q 'not proved to be the NFS client'; then echo 'SAYS refused'; else bad 'no answer'; fi
@@ -268,9 +293,25 @@ start_second() {
 	admit_second
 	vm start hfs-test1
 }
-stop_second() {
-	if stopped hfs-test1; then ok 'hfs-test1 is Stopped'; return 0; fi
-	cmd vm stop hfs-test1
+# stop_one N: vms.sh stop-lab would stop all three, also a guest that somebody else
+# started a moment ago.
+stop_one() {
+	match "$1" '[01]' || refuse "VM number $1"
+	if stopped "$(name_of "$1")"; then ok "$(name_of "$1") is Stopped"; return 0; fi
+	cmd vm stop "$(name_of "$1")"
+}
+# state_second: after a crash of f3 vm-bhyve says "Locked (THIS HOST)" for the
+# run.lock that hfs-test1 left. As in fence-host.sh that is down, but only without a
+# vmm context and a process of it.
+state_second() {
+	state=$(state_of hfs-test1)
+	if [ "$state" = "($(hostname))" ]; then
+		contexts=
+		[ ! -e "$P/dev/vmm" ] || contexts=$(ls "$P/dev/vmm") || refuse 'no list of vmm contexts'
+		table=$(ps -ax -ww -o pid= -o args=) || refuse 'ps failed'
+		printf '%s\n' "$contexts" | grep -Fqx hfs-test1 || printf '%s\n' "$table" | grep -Eq '[[:space:]:]hfs-test1([[:space:]:]|$)' || state=Locked
+	fi
+	echo "$state"
 }
 
 # --- end ---------------------------------------------------------------------------------
@@ -279,7 +320,7 @@ remove() {
 	if [ ! -e "$DIR" ] && [ ! -L "$DIR" ]; then ok "$DIR is absent"; return 0; fi
 	ours
 	for r in serve etcd; do ! process "$r" >/dev/null || refuse "$r still runs"; done
-	left=$(ps -ax -o uid= -o pid= | awk -v u="$DUSER" '$1 == u {print $2}')
+	left=$(of_daemon)
 	[ -z "$left" ] || refuse "processes of uid $DUSER: $left"
 	cmd rm -r "$DIR"
 }
@@ -293,8 +334,8 @@ main() {
 	facts | guest-files | table | state) want=0 ;;
 	role | log) want=1 ;;
 	client | watch) want=3 ;;
-	setup | prepare | claim | kill | forget | start-lab | stop-lab | remove) want=0 APPLY=ask ;;
-	stop) want=1 APPLY=ask ;;
+	setup | prepare | claim | kill | forget | start-lab | remove) want=0 APPLY=ask ;;
+	stop | stop-lab) want=1 APPLY=ask ;;
 	install | start) want=2 APPLY=ask ;;
 	*) refuse "action: $action" ;;
 	esac
@@ -311,12 +352,12 @@ main() {
 	role) match "$1" records || refuse "role $1"; ours; once "$1" ;;
 	guest-files) ours; tar -c -f - -C "$DIR/home/lab" guest ;;
 	log) match "$1" '(etcd|serve)-[1-9]' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
-	state) state_of hfs-test1 ;;
+	state) state_second ;;
 	prepare | claim) one_shot "$action" ;;
 	kill) kill_serve ;;
 	forget) cmd arp -d "$(address_of 0)" ;;
 	start-lab) start_second ;;
-	stop-lab) stop_second ;;
+	stop-lab) stop_one "$1" ;;
 	*) "$action" "$@" ;;
 	esac
 	exit "$BAD"

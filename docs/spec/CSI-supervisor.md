@@ -3,7 +3,7 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
+> would it restart after a kill, the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
 > sees, the alarms, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
@@ -30,8 +30,9 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 | The daemon exits or is killed, also cleanly but unasked | Refuse-all at once. It is **not** restarted by itself |
 | The daemon does not start, the volume cannot be opened, or a parent directory is missing (a pool that is not mounted) | Refuse-all |
 | The `nfs_csi` file or its directory is missing or broken | Refuse-all: the main file names the address and client. No daemon can be started and a stop is refused until SIGHUP finds it repaired |
+| `view` or `read_only` is not the recorded stage's | Refuse-all, with a reason that names the key; no daemon is started. The node can still [unstage](CSI-views.md#read-only-views). Restore the key and send SIGHUP, also if this supervisor was started with the wrong one |
 | The main file is missing, broken, not readable within 10 s or names no export, or another supervisor runs | Exit status 1; nothing answers. Repair it, or run `nfs-serve --refuse-all` with a file that names the export |
-| The daemon is not ready in time, or its ready line names another export or records directory | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
+| The daemon is not ready in time, or its ready line names another export, records directory or `read_only` | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
 | SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGTERM or SIGINT | Refused while any stage is recorded, in whatever state, or the records cannot be read. Else it ends the daemon, looks again, and exits 0. A stage that was recorded meanwhile brings the daemon back |
@@ -45,7 +46,8 @@ The state is `serving` although the daemon answers IO. One case is left: **the m
 not be written.** The daemon then answers JUKEBOX (after a crash the refuse-all server
 answers IO all the same) and the log says "the refusal of stage N cannot be recorded".
 The new daemon serves the stage if the claim names it by then, also while another worker
-still has its own stage: then both write. So before SIGHUP look at the log, and if it names
+still has its own stage: then both write. If the stage was ending (task `wc5`), the new daemon
+frees that claim instead, and a later stage here does the same harm. So before SIGHUP look at the log, and if it names
 this, make sure at every other host that none has or had a stage since. That holds for new
 certificates too, for a new supervisor and for a reboot of this host.
 
@@ -85,6 +87,27 @@ that something is wrong, and a loop of crashes would let writes through between
 them. Default taken: refuse, tell, and let an operator decide. **The refusal is not
 durable:** a new supervisor process starts the daemon. So a service manager must not
 restart the supervisor by itself (`Restart=no`); that would be this loop again.
+
+## Would it restart after a kill
+
+**Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`, slice 1,
+`supervise_verdict.go`). With it, the log gets one line for each daemon that ended, except when it stopped
+cleanly for a SIGHUP or an accepted stop. **It only says so:** nothing is restarted, and the export answers IO first.
+
+| Log line | Meaning |
+|---|---|
+| "would restart the daemon by itself" | It was killed by a SIGKILL from outside, and nothing speaks against a restart |
+| "would not restart the daemon by itself", with `because` | The first reason against it |
+
+The conditions and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). Two
+things to know: the daemon also writes a second line on its standard output,
+`{"no_restart":"<reason>"}`, before it refuses for a reason that only its memory holds; and the
+answer is always "would not" unless the whole volume is on ZFS pools with `failmode=wait`, on FreeBSD.
+The looks take milliseconds. If a disk or the claim store hangs, the host API below begins to answer up
+to 31 s later; the IO does not wait.
+
+The supervisor reads the key at each start of the daemon. Like the daemon's other output, the second line
+needs a reader: `nfs-serve` run by hand into a pipe that nobody reads could wait on it.
 
 ## The host API while it refuses
 
@@ -179,8 +202,9 @@ reason), and a daemon that answers this host but not the guest.
 - While it holds the lock nobody can record a stage, so its look at the records is
   final. The look before a daemon is stopped is not, hence the second one.
 - `nfs-serve --refuse-all` started by hand takes no lock. The port alone keeps it apart.
-- On SIGHUP the address, client, node, volume, directories, cluster, worker and view must
-  be the supervised ones. Other settings, such as certificate paths, may be corrected.
+- On SIGHUP the address, client, node, volume, directories, cluster and worker must
+  be the supervised ones. `view` and `read_only` must be the recorded stage's, or the supervised ones if
+  there is no stage. Other settings, such as certificate paths, may be corrected.
 - The ready line carries device and inode of the daemon's records directory. The
   supervisor accepts only the directory that it has open itself: the file could change
   between the last check and the daemon's own look at it.

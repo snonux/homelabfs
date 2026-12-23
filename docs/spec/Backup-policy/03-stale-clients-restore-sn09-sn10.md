@@ -351,11 +351,10 @@ closed, smallest scope); the owner may override.*
   hold tool and turns the barrier on for `replication-serve`. Absent, there is
   no gate, log, goroutine or served operation. `all_origin_snapshot_signer`
   (ab5) pins the seal's public key; without it every REPLACE is refused.
-- **No capture yet.** The daemon has no checkpoint producer and no durable
-  copies of the other origins' streams. A therefore refuses every request with
-  `barrier-conflict` before any effect. The parts behind that refusal are
-  complete and tested with an injected producer
-  (`normalnode.SnapshotEvidence`).
+- **No capture yet.** No configuration starts a checkpoint producer, so A
+  refuses every request with `barrier-conflict` before any effect. Behind that
+  refusal a barrier completes in tests with fb5's producer. What is missing:
+  [Evidence for a snapshot barrier](../Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 - **Gate.** Admission is checked at the one place that submits to the Machine,
   inside the stream lock. A held request is answered `BUSY` and keeps its
   session, so the origins can finish what was admitted before. Holds have
@@ -381,8 +380,8 @@ closed, smallest scope); the owner may override.*
 - **Limits.** Retention must read `snapshotServe.Pins`. It fails until the
   pins are known, from the moment a `CUT` may be durable until its pins are
   installed, and after a failed install. A result holds only for the moment of
-  the call, so a release must not outlive a later `CUT`; the daemon runs no
-  retention yet (fb5). Transactions (r15)
+  the call, so a release must not outlive a later `CUT`; the daemon trims
+  nothing yet ([gb5](../Checkpoints-W3-daemon-wiring.md)). Transactions (r15)
   must check the same gate before they are wired.
 
 ### Records in A's stream and on B (bb5)

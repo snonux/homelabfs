@@ -3,13 +3,13 @@
 > **What:** the CSI services in `internal/csidriver`: capabilities, PV form, codes, recovery.
 > **When:** you change them, or look up a code or what follows an interrupted call.
 > **Sections:** advertised, static PV, paths, error codes (none final while something is
-> left), interrupted calls, state directory, guest filter, metrics, tests.
+> left), interrupted calls, state directory, guest filter, why `umount -i`, metrics, tests.
 
 Part of [CSI](CSI.md), whose rules it implements. **Not in use:**
 `internal/csidriver` (Linux only, task `va5`) is a library that only the command
 [`homelabfs-csi`](CSI-deployment.md#state-of-the-command) links; `TestNoCommandLinksTheDriver` checks that. It has never spoken to a
-kubelet or a real NFS server, only to stand-ins; `TestDriverWalks` runs it over the
-daemon's real backend, in one process.
+kubelet, only to stand-ins; `TestDriverWalks` runs it over the daemon's real backend, in one
+process, and [`csi-nfs.sh`](../Test-automation.md#local-nfs-runs-task-665) over the real daemon and a Linux NFS mount (`xa5`).
 
 It holds the CSI Identity, Controller and Node services. The Node asks its host
 through `csihostapi.Client` ([host API](CSI-host-api.md)) and mounts through
@@ -47,6 +47,8 @@ weaker than it says. With it, RWOP is refused.
   (`pod-info-missing`).
 - A read-only pod mount of a staged RW view is a read-only bind. It is no RO
   view and gives no protection beyond that pod.
+- A [read-only view](CSI-views.md#read-only-views) needs `ReadOnlyMany`, and no other view
+  takes it. The driver learns the kind from `Status` and mounts such a view `ro` for every pod.
 
 ## Paths
 
@@ -81,7 +83,7 @@ before an unknown volume.
 
 | Case | gRPC code |
 |---|---|
-| RWX; ROX and any RO or subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
+| RWX; ROX for a view that can write, RWO for a read-only one, any subtree view (D8); guest filter rules missing; not staged; a path of another view | `FAILED_PRECONDITION` |
 | RWOP and any other mode; a refused PV field; a missing field; a path that is [not kubelet's](#paths) | `INVALID_ARGUMENT` |
 | Not ready, claim held elsewhere, an older mount or live superblock, host unreachable | `UNAVAILABLE` |
 | Another call works on the same volume | `ABORTED` |
@@ -147,7 +149,11 @@ repeat it:
   at each stage, unstage, publish, unpublish, stats or health call for any volume
   ([rule and limit](CSI-host-api.md)). A look that fails is made again at the next
   contact. While the host does not answer at all, only the first call waits for a
-  look (at most 5 s); the looks go on once the host has answered something. A
+  look (at most 5 s); the looks go on once the host has answered something. With
+  [several host APIs](CSI.md#multi-volume-pods-k05-gv3-p2) (`Hosts`) that holds for each alone:
+  they are looked at side by side, and a silent one again after a minute, because its volume can
+  be unstaged and then no call would ever ask it. After a look at another volume's API that took
+  over 1 s, answered or not, calls look at none but their own for a minute. A
   view that the guest cannot clear does not stop the looks at others. One that
   the host refuses (`view-not-allowed`) is dropped if this boot never asked for it.
 - **A `statfs` that still runs** would make a umount busy. The umount waits for it
@@ -189,6 +195,48 @@ such interfaces, IPv6, or a failing `nft` refuses the call.
 It installs nothing, and rules removed later do not end a mount
 ([what remains](../Security.md#pods-and-the-csi-services)). No Rocky guest's `nft` has
 been read by it.
+
+## Why `umount -i`
+
+The driver unmounts stages and pod targets with `umount -i TARGET` (task `kc5`). Without
+`-i`, `umount` runs the helper `umount.nfs`, which asks the server's TCP port 111 for the
+mount service. The [filter rules](CSI-deployment.md#the-guests-filter-rules) drop that, so it
+waits 10 s and then makes the same call. Measured on Linux 6.8 with util-linux 2.39.3 and
+nfs-utils 2.6.4, under `strace` (which adds about 0.6 s) and with port 111 dropped; Rocky 9 has 2.37.4 and 2.5.4, whose
+source was read.
+
+| | `umount` | `umount -i` |
+|---|---|---|
+| Kernel call | `umount2(TARGET, 0)`, no other flag | The same |
+| Idle stage | 11.9 s | 0.8 s |
+| Pod target | 1.6 s | 0.7 s |
+| Stage in use | Exit 16, "device is busy", after 11.8 s | Exit 32, "target is busy", after 0.7 s; the mount stays |
+| Hung server, nothing unwritten | Unmounted, after the same 10 s | Unmounted at once |
+| `/run/mount/utab` | The mount's line is removed | The same: `umount` does it |
+
+- **Checks.** All of the library's stay: the record's mount and only that at the target,
+  the host's answer before each attempt, and after it no copy in another mount namespace
+  and no superblock. `umount.nfs` checks only that the type is NFS.
+- **The MNT protocol's UMNT call** is left out. HomelabFS keeps no list of mounts and
+  answers it without an effect. For a stage it was not even sent, because port 111 did not
+  answer, and the helper ignores that; for a pod target it was sent to the export's port.
+- **Hung server.** `umount` looks at the target before it would start a helper, so what can
+  block there, or in `umount2` with unwritten pages on a hard mount, is the same. The rule
+  against a silent export stays for that reason.
+- **Helpers.** `-i` skips every `umount.TYPE` and `helper=` option. NFSv3 with `nolock` has
+  no lock service to end. Mounting still needs `mount.nfs`.
+- **SELinux.** Read from Rocky 9's policy (`selinux-policy-targeted` 38.1.86), not run
+  there: systemd starts the installed driver as `unconfined_service_t`. `umount` and
+  `umount.nfs` have the same label (`mount_exec_t`), and running them does not change that
+  domain, which may unmount `nfs_t`. So `-i` needs no right that the default did not need,
+  and no connection to port 111. An audit log from Rocky is still to be seen, with gate G7.
+- **The retry window stays 15 s**, once a second. A client let go 3.2 to 3.4 s after a
+  killed server ([NFS3 result](../NFS3-result.md#42-corrected-local-results-orchestrator-with-the-fix)).
+  With the helper a second attempt would end only after about 22 s, an overrun although the client
+  was long free; now up to 16 attempts fit. Shortening it would only turn a slow client into a failure.
+
+`TestUmountArgvIsPinned` pins the command, and `TestRealUmountCommand` runs it with the
+real `umount`.
 
 ## Metrics
 

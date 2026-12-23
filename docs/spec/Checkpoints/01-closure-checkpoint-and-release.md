@@ -178,8 +178,8 @@ stream directory, then syncs the directory. It records the first retained
 instance index and sequence, the SHA-256 of the last released instance's seal
 file, the hash of the frame at N and its **basis**: the `SourceRelease` ref
 (release) or the closure checkpoint digest plus policy ref (resync install,
-E5). Anchors are immutable, never unlinked by trim, and strictly increase in
-index; the highest valid anchor is authoritative. A release whose whole range
+E5). Anchors are immutable, unlinked only by compaction (below), and strictly
+increase in index; the highest valid anchor is authoritative. A release whose whole range
 lies below an existing anchor writes no new anchor (see "Reclaiming below a
 RESYNC anchor").
 
@@ -251,9 +251,12 @@ delegation; the owner may override):
 - Lower runs are retained bytes but not suffix: `Read`, `Cursor` and `Append`
   refuse them; they are listed read-only (`LowerInstances`) for RC20/RC21.
 - Seal and anchor indexes are absolute instance indexes and may exceed 1024;
-  the 1024 bound applies to retained instances (lower runs plus suffix). Anchors
-  are never unlinked, so a stream with more than 4096 anchor files fails closed
-  (`ErrLimit`) until a later task defines anchor compaction.
+  the 1024 bound applies to retained instances (lower runs plus suffix). A
+  stream with more than 4096 anchor files fails closed (`ErrLimit`).
+- **Anchor compaction** (task ib5). When nothing else is left below an
+  authoritative RELEASE anchor, the lower anchors may be unlinked, in any
+  order, followed by one directory sync
+  ([rules](../Checkpoints-W3-cleanup.md#anchor-compaction)).
 - A RELEASE anchor has index at least 1; a RESYNC anchor may have index 0 (an
   empty old copy).
 - LOCAL_VERIFY (`InspectOriginSource`) is read-only: it syncs no frame, seal
@@ -306,9 +309,12 @@ least f-1.
 - *Release reuse.* A retry reuses the newest `SourceRelease` in H's retained
   suffix whose stream, `Through`, checkpoint, `Index`, `Seal` and last-frame hash
   all equal the instance ending at N (or, once that instance is partly gone,
-  the anchor starting at N+1). Any other release frame is ignored, never
-  reused, and while the newest one is undischarged no other is appended (task
-  ib5). When the anchor exists, the frame at N is gone and no matching
+  the anchor starting at N+1). While the newest release is undischarged no
+  other is appended (task ib5). If it is discharged, names the same checkpoint
+  and ends at a whole retained instance below N and above every anchor, the trim
+  uses it and releases that shorter prefix; the next one goes on to N (task hc5:
+  where N moves on in every pass, a stream was never trimmed). Any other release
+  frame is ignored, never reused. When the anchor exists, the frame at N is gone and no matching
   release exists under the grant's checkpoint, the trim is refused (a new
   release would need the frame's full ref).
 - *Discharge.* Trim takes a `Discharger`; `retention.Undischarged` reads a

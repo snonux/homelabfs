@@ -30,7 +30,7 @@ import (
 // not call back into Place synchronously from inside Sequence: an
 // in-process O = A loopback delivers after Sequence returns.
 type SerialStream struct {
-	mu    sync.Mutex
+	mu    *sync.Mutex // the stream lock; a SharedJournal's own, so its other writers wait too
 	alloc *sequencer.StreamAllocator
 
 	installMu sync.Mutex   // orders token checks and installs with holder changes
@@ -47,7 +47,26 @@ func NewSerialStream(alloc *sequencer.StreamAllocator) (*SerialStream, error) {
 	if alloc == nil {
 		return nil, fmt.Errorf("normalnode: no stream allocator")
 	}
-	return &SerialStream{alloc: alloc}, nil
+	return &SerialStream{mu: new(sync.Mutex), alloc: alloc}, nil
+}
+
+// serialOver is the stream lock and allocator of one role over its journal. A
+// SharedJournal has other writers: the role takes that journal's lock and
+// reads each position from it.
+func serialOver(stream record.OriginStream, next uint64, source *fencedSource) (*SerialStream, error) {
+	j, ok := source.source.(*SharedJournal)
+	if !ok {
+		alloc, err := sequencer.NewStreamAllocator(stream, next, source)
+		if err != nil {
+			return nil, err
+		}
+		return NewSerialStream(alloc)
+	}
+	alloc, err := sequencer.NewSharedStreamAllocator(stream, j.Next, source)
+	if err != nil {
+		return nil, err
+	}
+	return &SerialStream{mu: &j.lock, alloc: alloc}, nil
 }
 
 // Sequence runs one Machine call with the stream lock held. fn must pass the
@@ -88,6 +107,15 @@ func (s *SerialStream) Place(ctx context.Context, encode func(position uint64) (
 // Admits forwards to the allocator. It takes no lock: the origin's encoder
 // calls it from inside Place, the Machine from inside Sequence.
 func (s *SerialStream) Admits(frame []byte) error { return s.alloc.Admits(frame) }
+
+// remoteStream is a remote origin's own shared stream. Its grants are in A's
+// stream, not in this one, so it must keep room for them (origin.GrantRoom).
+type remoteStream struct {
+	*SerialStream
+	source *fencedSource
+}
+
+func (r remoteStream) ExpectGrants(n int) error { return r.source.ExpectGrants(n) }
 
 type serialLedger struct{ s *SerialStream }
 

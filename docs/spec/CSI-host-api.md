@@ -27,10 +27,13 @@ checks in order and the wire format.
   outside the allowlist gets one answer, whether or not it exists.
   `RequestExclusion` is always refused (`exclusion-unavailable`, D5a), and
   `ExclusionStatus` always answers `none`; neither reaches the backend.
+  `Stage` and `Publish` of a subtree view are refused too, and so is a mode that is not of
+  the [view's kind](CSI-views.md#read-only-views), read-only or not.
 - **What the answers say.** Refusals carry a code and a fixed reason, never
   error text. `ClaimStatus` names the holding worker, its `s` and the number of
   unproven stages, not the holder's view, boot ID or record store. `Status`
-  also returns the view's own stage record, for a node that lost its own.
+  also returns the view's own stage record, for a node that lost its own, and
+  `ReadOnly` if the export refuses every mutation.
 - **Authority in requests.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry
   the export authority that the caller read with `Status`. A call from before a
   restart is refused as `stale-authority`; the caller asks again. `Stage` needs
@@ -92,7 +95,9 @@ checks in order and the wire format.
   **Limit:** a node that gets no CSI call at all does not look. Until its next
   one, the late `Stage` holds the claim and other workers get `claim-held`; no
   data is at risk. Any CSI node call that names a volume ends it, and so does the
-  end of the VM process, which the host sees itself.
+  end of the VM process, which the host sees itself. With
+  [several host APIs](CSI-driver.md#interrupted-calls) there is one exception: for a minute after a
+  slow look, a call ends only leftovers of its own volume. If no call follows, the others stay.
 - **The client** (`csihostapi.Client`) opens one connection per request, from a
   free source port in 512-664, and resets it before it returns, so no request can
   overtake its repeat on an open connection. The kernel's NFS client uses 665-1023.

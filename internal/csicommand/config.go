@@ -22,7 +22,10 @@ import (
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-const maxConfig = 64 << 10
+const (
+	maxConfig = 64 << 10
+	maxAPIs   = 16 // of one node: enough for a guest's volumes, and more is a mistake
+)
 
 var (
 	// workerName is the host API's rule. It also keeps systemd from finding a
@@ -36,10 +39,84 @@ type nodesFile struct {
 	Nodes   []nodeEntry  `json:"nodes"`
 }
 
+// nodeEntry has either the one API of its host or one for each volume.
 type nodeEntry struct {
-	Node    string `json:"node"`
-	Worker  string `json:"worker"`
-	HostAPI string `json:"host_api"`
+	Node     string      `json:"node"`
+	Worker   string      `json:"worker"`
+	HostAPI  string      `json:"host_api,omitempty"`
+	HostAPIs []volumeAPI `json:"host_apis,omitempty"`
+}
+
+type volumeAPI struct {
+	Volume  csirecord.ID `json:"volume"`
+	HostAPI string       `json:"host_api"`
+}
+
+// hostAPI is a volume's own API.
+type hostAPI struct {
+	volume csirecord.ID
+	addr   netip.AddrPort
+}
+
+// host checks the entry's APIs and returns the one address that they are at.
+func (n nodeEntry) host() (netip.Addr, error) {
+	if (n.HostAPI == "") == (len(n.HostAPIs) == 0) {
+		return netip.Addr{}, errors.New("it needs exactly one of host_api and host_apis")
+	}
+	if n.HostAPI != "" {
+		p, err := parseHost(n.HostAPI)
+		return p.Addr(), err
+	}
+	apis, err := checkAPIs(n.HostAPIs)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return apis[0].addr.Addr(), nil
+}
+
+// checkAPIs refuses whatever would leave open which API serves a volume. A daemon
+// serves one volume, so an API that two name is a mistake as well. All are at one
+// address: the guest has one host, which its filter rules and the mount library know.
+func checkAPIs(list []volumeAPI) (out []hostAPI, err error) {
+	if len(list) > maxAPIs {
+		return nil, fmt.Errorf("%d host APIs for one node are more than %d", len(list), maxAPIs)
+	}
+	for _, x := range list {
+		addr, err := parseHost(x.HostAPI)
+		if err != nil {
+			return nil, err
+		}
+		if !x.Volume.Valid() {
+			return nil, fmt.Errorf("the host API %s has no valid volume", addr)
+		}
+		for _, o := range out {
+			if o.volume == x.Volume || o.addr == addr {
+				return nil, fmt.Errorf("volume %s or the host API %s is there twice", x.Volume, addr)
+			}
+			if o.addr.Addr() != addr.Addr() {
+				return nil, fmt.Errorf("the host APIs %s and %s are not at one address", o.addr, addr)
+			}
+		}
+		out = append(out, hostAPI{x.Volume, addr})
+	}
+	return out, nil
+}
+
+// parseAPIs reads the list of --host-apis, VOLUME=ADDRESS:PORT with commas between.
+func parseAPIs(text string) ([]hostAPI, error) {
+	var list []volumeAPI
+	for item := range strings.SplitSeq(text, ",") {
+		volume, addr, ok := strings.Cut(item, "=")
+		if !ok {
+			return nil, fmt.Errorf("--%s must be a list of VOLUME=ADDRESS:PORT with commas between", hostsArg)
+		}
+		x := volumeAPI{HostAPI: addr}
+		if err := x.Volume.UnmarshalText([]byte(volume)); err != nil {
+			return nil, fmt.Errorf("--%s: %q is no UUID in lower case", hostsArg, volume)
+		}
+		list = append(list, x)
+	}
+	return checkAPIs(list)
 }
 
 // loadNodes checks every entry, not only this node's: two guests under one
@@ -65,14 +142,14 @@ func loadNodes(name string) (f nodesFile, err error) {
 		if !workerName.MatchString(n.Worker) {
 			return bad("worker %q", n.Worker)
 		}
-		host, err := parseHost(n.HostAPI)
+		host, err := n.host()
 		if err != nil {
 			return bad("node %s: %w", n.Node, err)
 		}
-		if nodes[n.Node] || workers[n.Worker] || hosts[host.Addr()] {
+		if nodes[n.Node] || workers[n.Worker] || hosts[host] {
 			return bad("the node, worker or host of %s is there twice", n.Node)
 		}
-		nodes[n.Node], workers[n.Worker], hosts[host.Addr()] = true, true, true
+		nodes[n.Node], workers[n.Worker], hosts[host] = true, true, true
 	}
 	return f, nil
 }
@@ -153,8 +230,10 @@ func parseHost(text string) (netip.AddrPort, error) {
 }
 
 // These arguments can be left out: then there are no metrics, and kubelet is in its
-// default place.
+// default place. Of the two for the host's API there is exactly one.
 const (
+	hostArg        = "host-api"
+	hostsArg       = "host-apis"
 	metricsArg     = "metrics-dir"
 	kubeletArg     = "kubelet-dir"
 	defaultKubelet = "/var/lib/kubelet"
@@ -175,7 +254,7 @@ func parseArgs(args []string, names ...string) (map[string]string, error) {
 		out[name] = value
 	}
 	for _, name := range names {
-		if out[name] == "" && name != metricsArg && name != kubeletArg {
+		if out[name] == "" && !slices.Contains([]string{metricsArg, kubeletArg, hostArg, hostsArg}, name) {
 			return nil, fmt.Errorf("--%s is missing", name)
 		}
 	}
@@ -238,15 +317,49 @@ type nodeConfig struct {
 	socket      string
 	cluster     csirecord.ID
 	worker      string
-	host        netip.AddrPort
+	host        netip.AddrPort // of the one API; not valid if there are several
+	apis        []hostAPI      // several, one for each volume
 	credentials string
 	state       string
 	kubelet     string // kubelet's root directory
 	metrics     string // empty: none
 }
 
+// address is the host's, whose exports are mounted.
+func (c nodeConfig) address() netip.Addr {
+	if len(c.apis) != 0 {
+		return c.apis[0].addr.Addr()
+	}
+	return c.host.Addr()
+}
+
+// hosts names the APIs for the log.
+func (c nodeConfig) hosts() string {
+	if len(c.apis) == 0 {
+		return c.host.String()
+	}
+	var list []string
+	for _, x := range c.apis {
+		list = append(list, x.addr.String())
+	}
+	return strings.Join(list, ",")
+}
+
+// parseHosts sets the one API or the several.
+func (c *nodeConfig) parseHosts(one, several string) (err error) {
+	switch {
+	case (one == "") == (several == ""):
+		return fmt.Errorf("exactly one of --%s and --%s is needed", hostArg, hostsArg)
+	case several != "":
+		c.apis, err = parseAPIs(several)
+	default:
+		c.host, err = parseHost(one)
+	}
+	return err
+}
+
 func parseNode(args []string) (c nodeConfig, err error) {
-	a, err := parseArgs(args, "endpoint", "cluster", "worker", "host-api", "credentials", "state", metricsArg, kubeletArg)
+	a, err := parseArgs(args, "endpoint", "cluster", "worker", hostArg, hostsArg, "credentials", "state", metricsArg, kubeletArg)
 	if err != nil {
 		return c, err
 	}
@@ -260,7 +373,7 @@ func parseNode(args []string) (c nodeConfig, err error) {
 	if !workerName.MatchString(c.worker) {
 		return c, errors.New("--worker is no worker's name")
 	}
-	if c.host, err = parseHost(a["host-api"]); err != nil {
+	if err := c.parseHosts(a[hostArg], a[hostsArg]); err != nil {
 		return c, err
 	}
 	if err := errors.Join(checkPath("credentials", c.credentials), checkPath("state", c.state), checkPath(kubeletArg, c.kubelet)); err != nil {

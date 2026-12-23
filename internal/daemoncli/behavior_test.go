@@ -182,7 +182,7 @@ func TestBehaviorRootMappingRefusals(t *testing.T) {
 					if err := os.Remove(p); err != nil {
 						t.Fatal(err)
 					}
-					if err := writeNewJSON(p, marker); err != nil {
+					if err := writeNewJSON(t.Context(), p, marker); err != nil {
 						t.Fatal(err)
 					}
 				}

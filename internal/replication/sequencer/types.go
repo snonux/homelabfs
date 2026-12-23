@@ -124,9 +124,12 @@ type Config struct {
 // claim as received; Command, Cred and Allocation are its decoded planning
 // input. Mapping the RequestDocument to a Command is the open gap G-09, so
 // the caller supplies both and the machine checks that the credentials agree.
+// Session is the session that the request arrived on (Withdraw); a caller
+// without sessions leaves it zero.
 type Request struct {
 	Wire       record.Request
 	Launch     record.Launch
+	Session    record.UUID
 	Command    fsapi.Command
 	Cred       fsapi.Cred
 	Allocation fsapi.ObjectID

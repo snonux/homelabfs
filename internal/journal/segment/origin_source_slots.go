@@ -39,18 +39,24 @@ type openSlot struct {
 type slotFrame struct {
 	ref      record.NormalRef
 	size     int64
-	grant    record.NormalRef // the slot it belongs to, if any
-	step     slotStep         // the owed step it is
-	opens    slotStep         // the later steps, when it begins a slot here
-	finishes bool             // it finishes something, counted or not
+	grant    record.NormalRef    // the slot it belongs to, if any
+	step     slotStep            // the owed step it is
+	opens    slotStep            // the later steps, when it begins a slot here
+	finishes bool                // it finishes something, counted or not
+	about    record.OriginStream // the stream a checkpoint covers
+	heldBack bool                // a checkpoint that takes held-back room
+	set      record.UUID         // the snapshot set it belongs to, if any
+	setStep  setStep             // what it is to that set
 }
 
-// finishesUncounted names the kinds that finish a transaction or a recovery.
-// Their room is not counted: no node writes them to an own stream yet, and a
-// writer must add its steps here first.
+// finishesUncounted names the kinds that finish a transaction or a recovery, and
+// those a participant writes before it installs an authority: they must not wait
+// for the peers that only this install names. Their room is not counted: no node
+// writes them to an own stream yet, and a writer must add its steps here first.
 func finishesUncounted(kind uint16) bool {
 	switch kind {
-	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind:
+	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind,
+		record.NormalPromiseKind, record.NormalPlacementReadinessKind, record.NormalPlacementTransitionKind, record.NormalTransitionManifestKind:
 		return true
 	}
 	return false
@@ -64,6 +70,19 @@ func classify(stream record.OriginStream, data []byte) (slotFrame, error) {
 		return f, err
 	}
 	switch ref.Kind {
+	case record.NormalFrontierKind:
+		r, err := record.DecodeNormal(data)
+		if err == nil {
+			f.about = r.Payload.(record.NormalFrontier).Stream
+		}
+		return f, err
+	case record.NormalSnapshotBarrierKind, record.NormalSnapshotHoldAckKind, record.NormalBackupReleaseKind:
+		r, err := record.DecodeNormal(data)
+		if err == nil {
+			f.set, f.setStep = setStepOf(r.Payload)
+			f.finishes = f.setStep.finishes()
+		}
+		return f, err
 	case record.NormalGrantKind, record.NormalFragmentKind, record.NormalChoiceKind, record.NormalAcceptanceKind, record.NormalSelectionKind, record.NormalResultKind:
 	default:
 		f.finishes = finishesUncounted(ref.Kind)
@@ -73,10 +92,15 @@ func classify(stream record.OriginStream, data []byte) (slotFrame, error) {
 	if err != nil {
 		return f, err
 	}
+	return f.ofSlot(stream, r.Payload)
+}
+
+// ofSlot classifies f, a frame of the slot protocol with this payload.
+func (f slotFrame) ofSlot(stream record.OriginStream, payload any) (_ slotFrame, err error) {
 	f.finishes = true
-	switch p := r.Payload.(type) {
+	switch p := payload.(type) {
 	case record.NormalGrant:
-		f.finishes, f.grant, f.opens = false, ref, stepPrepared|stepChosen|stepSelection|stepKept
+		f.finishes, f.grant, f.opens = false, f.ref, stepPrepared|stepChosen|stepSelection|stepKept
 		if p.Origin == stream {
 			f.opens = stepFragment | stepChoice | stepSelection | stepResult
 		}
@@ -100,12 +124,12 @@ func classify(stream record.OriginStream, data []byte) (slotFrame, error) {
 	return f, err
 }
 
-// opened is the room of the later frames when f begins a slot.
+// opened is the room of the later frames when f begins a slot or a set.
 func (f slotFrame) opened() demand {
 	n := bits.OnesCount8(uint8(f.opens))
 	size := f.size + SlotFrameOverhead
 	if n == 0 {
-		return demand{}
+		return f.setStep.begins().demand()
 	}
 	return demand{n, int64(n) * size, size}
 }
@@ -126,19 +150,25 @@ func (f slotFrame) note(slots map[record.NormalRef]openSlot) {
 
 // counted reports whether f's room is part of what is held back for its slot.
 func (s *OriginSource) counted(f slotFrame) bool {
+	if f.setStep != noSetStep {
+		return s.countedSet(f)
+	}
 	if o, open := s.slots[f.grant]; open {
 		return o.owed&f.step != 0
 	}
 	return f.step == stepFragment && s.expected > 0
 }
 
-// owed is the room of every frame that open and announced slots still need. An
+// owed is the room of every frame that open sets and slots still need. An
 // announced grant has no known size yet, so its frames count in full.
 func (s *OriginSource) owed() demand {
 	var d demand
 	for _, o := range s.slots {
 		n := bits.OnesCount8(uint8(o.owed))
 		d = d.and(demand{n, int64(n) * o.size, o.size})
+	}
+	for _, o := range s.sets {
+		d = d.and(o.demand())
 	}
 	if s.expected > 0 {
 		size := min(record.MaxFrame, s.limit.Bytes)
@@ -154,11 +184,14 @@ func (s *OriginSource) wrote(f slotFrame, ref record.NormalRef) {
 	}
 	if s.reserve {
 		f.note(s.slots)
+		f.noteSet(s.sets)
+		s.noteCheckpoint(f)
 	}
 }
 
 // forgetReleased drops the slots that began below the base: a trim went past
-// them, so the checkpoint has them resolved.
+// them, so the checkpoint has them resolved. A snapshot set stays: its end and
+// its releases come whether its first record is still here or not.
 func (s *OriginSource) forgetReleased() {
 	for grant, o := range s.slots {
 		if o.first < s.first {

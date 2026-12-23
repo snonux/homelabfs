@@ -236,8 +236,15 @@ Ordering:
 - Grant DATA from A to O uses the same live connection as that pair's
   REQUEST/CANCEL exchange, so each direction stays ordered.
 - `Durable` may overtake the DATA frames it covers. M binds it only once it
-  holds those frames.
-- Bulk carries only historical forwarding and catch-up.
+  holds those frames; until then it waits, at most 64 per session.
+- A live message may overtake its sender's READY. A receiver that has sent its own
+  READY keeps it, at most 64 per session, and checks and handles it after the
+  peer's READY. One more closes the session, with a security event; one that only
+  waits gives none. What waits ends with its session, and a later session with
+  the same ID does not get it.
+- Bulk carries only historical forwarding and catch-up: with
+  `all_origin_retention`, a creator's own frames
+  ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:

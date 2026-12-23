@@ -240,21 +240,27 @@ func checkThrough(h history, rec index.Checkpoint, through int) error {
 // frames each at most twice (design 5.4: 40,960 frames).
 const redoFrames = 40960
 
-// boundSuffix is R5: the frames after the mark, in frames and bytes, at
+// RedoBound is R5's bound of the suffix, in frames and journal bytes: at
 // most five hard-limit intervals (10 I of journal, I the interval size).
-func boundSuffix(h history, through int, c Config) error {
-	interval := c.Storage.IntervalBytes
+func RedoBound(c storage.Config) (frames, bytes int64) {
+	interval := c.IntervalBytes
 	if interval <= 0 {
 		interval = storage.DefaultIntervalBytes
 	}
+	return redoFrames, 10 * interval
+}
+
+// boundSuffix is R5: it refuses a suffix after the mark over RedoBound.
+func boundSuffix(h history, through int, c Config) error {
+	_, most := RedoBound(c.Storage)
 	first := h.selected[through] + 1
 	var bytes int64
 	for _, e := range h.entries[first:] {
 		bytes += int64(len(e.Bytes))
 	}
 	frames := len(h.entries) - first
-	if frames > redoFrames || bytes > 10*interval {
-		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost", storage.ErrReuseRefused, frames, bytes, redoFrames, 10*interval)
+	if frames > redoFrames || bytes > most {
+		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost", storage.ErrReuseRefused, frames, bytes, redoFrames, most)
 	}
 	return nil
 }

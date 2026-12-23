@@ -537,7 +537,7 @@ func TestNodeRefusedClearIsNoSilence(t *testing.T) {
 	r.want(r.stage(viewA), codes.Unavailable, "target-directory")
 	r.guest.Leaked = true
 	r.node.lookAgain(t.Context(), csirecord.ID{})
-	if r.node.silent {
+	if len(r.node.silent) != 0 {
 		t.Fatal("a refused Clear counts as an outage of the host")
 	}
 	r.guest.Leaked = false
@@ -650,7 +650,7 @@ func TestNodeFailedRecordsAreNoOutcome(t *testing.T) {
 			r.want(r.stage(viewA), codes.Unavailable, "records-failed")
 			r.ok(r.unstage(viewA)) // the failed store shows no stage
 			r.ok(r.unstage(viewB)) // nor at the next contact
-			if r.node.silent {
+			if len(r.node.silent) != 0 {
 				t.Fatal("the host answered")
 			}
 			if restart {

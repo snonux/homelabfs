@@ -135,15 +135,23 @@ control/incarnations/<fresh-incarnation-uuid>.json
 ```
 
 The immutable version-1 `cluster.json` records `format_version`, `cluster_id`
-and `node_id`, binding this control directory to its cluster. An existing corrupt,
-foreign or incorrectly private binding is refused and preserved. An interrupted
+and `node_id`, binding this control directory to its cluster. It is written under
+`cluster.json.tmp`, synced and renamed, and is durable before `incarnations` is
+made. An existing corrupt, foreign or incorrectly private binding is refused and
+preserved, with one exception (task 7d5): versions before it could leave the file
+empty or short after a power cut in the first start. Such a file is finished
+without a human only if its bytes are the beginning of exactly what this start
+would write, `incarnations` does not exist and every other directory in the
+control root is empty. A missing binding beside `incarnations` is refused: the
+node ran before, and must not join whatever cluster is configured now. Each
+refusal names the file and what to do; `node.json` is never made again. An interrupted
 but complete matching binding is resynced before use. Each version-1 incarnation
 file adds `incarnation_id` to those fields. UUIDs come from the OS cryptographic
 random source, files are created with exclusive creation, contents and modified
 parent directories are synced, and no identity is returned before all required
 barriers succeed. A collision fails rather than resuming or overwriting an old
 attempt. Write/sync/close/cancellation failures preserve attempted files; retry
-allocates a new UUID. No incarnation history cleanup or implicit repair exists.
+allocates a new UUID. No incarnation history cleanup or other implicit repair exists.
 
 The returned typed `Identity` names cluster, node and fresh incarnation. The
 caller must keep `Lifetime` open until all services and sockets using that

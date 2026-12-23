@@ -63,6 +63,9 @@ type VolumeStatus struct {
 	KeptReservations int       `json:"kept_reservations"`
 	SyncPosition     *Position `json:"sync_position"`
 	AsyncPosition    *Position `json:"async_position"`
+	// History is absent unless the daemon's metrics key is set, and for a
+	// daemon without a volume worker.
+	History *HistoryUse `json:"history,omitempty"`
 }
 
 // Status contains local daemon observations, not distributed readiness evidence.

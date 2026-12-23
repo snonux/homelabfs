@@ -38,8 +38,16 @@ func StandardNames() []Name {
 	}
 }
 
+// NFSDevReusePointer precedes nfsdev's durable write of workspaces/REUSE, the
+// pointer to the workspace the next start reuses (task dc5). An error
+// returned here fails the open. It is not a point of the store, so it is not
+// in StorageNames.
+const NFSDevReusePointer Name = "nfsdev.reuse-pointer"
+
 func known(name Name) bool {
 	switch name {
+	case NFSDevReusePointer:
+		return true
 	case OperationAdmission, JournalAppend, LocalSyncCompletion, PartnerReceipt,
 		PartnerACKTransmit, CommitVisibilityDecision, Apply, ClientReply,
 		EpochPersistence, CheckpointPublication, JournalTrim:

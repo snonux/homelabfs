@@ -34,6 +34,9 @@ type AuthorityCommitted interface {
 type EmptyBaseline struct {
 	Limits   storage.Limits
 	MaxBytes int64
+	// Shared derives the IDs of the root directory from the authority instead
+	// of drawing them, so that every node knows the root (Client.Root, 9d5).
+	Shared bool
 }
 
 // Baseline refuses: the empty baseline needs the authority's volume.
@@ -47,11 +50,9 @@ func (b EmptyBaseline) BaselineFor(ctx context.Context, a record.NormalAuthority
 		return storage.Snapshot{}, storage.Limits{}, fmt.Errorf("normalnode: one closure volume per authority: %w", fsapi.Unsupported)
 	}
 	v := a.Volumes[0]
-	ids := make([]fsapi.UUID, 2)
-	for i := range ids {
-		if _, err := rand.Read(ids[i][:]); err != nil {
-			return storage.Snapshot{}, storage.Limits{}, err
-		}
+	ids, err := b.rootIDs(a)
+	if err != nil {
+		return storage.Snapshot{}, storage.Limits{}, err
 	}
 	root := fsapi.ObjectID{Home: v.Volume, Allocation: ids[0]}
 	object := storage.Object{Descriptor: storage.Descriptor{Object: root, Kind: fsapi.Directory, Creation: ids[1]},
@@ -70,4 +71,18 @@ func (b EmptyBaseline) BaselineFor(ctx context.Context, a record.NormalAuthority
 		return storage.Snapshot{}, storage.Limits{}, fmt.Errorf("normalnode: empty baseline: %w", err)
 	}
 	return StoreBaseline{Store: s, Exclusive: new(sync.Mutex), Limits: b.Limits, MaxBytes: b.MaxBytes}.Baseline(ctx)
+}
+
+// rootIDs returns the allocation and the creation ID of the root directory.
+func (b EmptyBaseline) rootIDs(a record.NormalAuthority) (ids [2]fsapi.UUID, err error) {
+	if b.Shared {
+		hash, err := record.NormalAuthorityHash(a)
+		return [2]fsapi.UUID{authorityID(hash, "ROOT"), authorityID(hash, "ROOT-CREATION")}, err
+	}
+	for i := range ids {
+		if _, err := rand.Read(ids[i][:]); err != nil {
+			return ids, err
+		}
+	}
+	return ids, nil
 }

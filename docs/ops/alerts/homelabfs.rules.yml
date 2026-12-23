@@ -176,6 +176,23 @@ groups:
         annotations:
           summary: "Admission on volume {{ $labels.volume }} has been throttled for 10m"
           description: "Journal capacity or a replica sender queue is near its limit."
+      # Every restart of a node begins a journal; an epoch has room for so many (task hc5).
+      - alert: HomelabFSJournalsLeftLow
+        expr: homelabfs_journals_left < 16
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Node {{ $labels.node }} has room for {{ $value }} more journals of volume {{ $labels.volume }} ({{ $labels.limit }})"
+          description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+      - alert: HomelabFSJournalsLeftLow
+        expr: homelabfs_journals_left == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Node {{ $labels.node }} has no room for another journal of volume {{ $labels.volume }} ({{ $labels.limit }})"
+          description: "The next restart, or for checkpoint_room of a peer, stops new work or every trim, if it did not already. For checkpoint_room raise the instance bound and restart; else a new epoch is needed."
       # Readiness, frontier and placement rules.
       - alert: HomelabFSScrapeFailed
         expr: homelabfs_scrape_success == 0 or (time() - homelabfs_bridge_last_run_timestamp_seconds) > 90
@@ -280,6 +297,33 @@ groups:
         annotations:
           summary: "The host {{ $labels.node }} refuses to stage volume {{ $labels.volume }} for its guest"
           description: "The VM that guest_vm names was not proved to be the NFS client, so new pods hang in ContainerCreating; what is mounted goes on. The daemon's log has the reason. After an upgrade of FreeBSD run TestRealClient (CSI-records.md, Runbook). It also stays on after a refusal that nobody repeated."
+      # The history limits (ec5). A volume refuses what grows it at the growth
+      # limit; what to do is in docs/spec/Observability-daemon-wiring.md. Without a
+      # trim the use does not fall again, so waiting filters nothing: 0m.
+      - alert: HomelabFSHistoryFilling
+        expr: homelabfs_history_use / homelabfs_history_growth_limit > 0.8
+        for: 0m
+        labels:
+          severity: warn
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} has used more than 80% of its {{ $labels.limit }} before writes stop"
+          description: "For bytes and segments, raise nfs_logical_bytes. For operations and frames, plan the copy to a new volume now: every file stays readable, also on a full volume and after a restart, but while there is room the first read of each file uses history that writes need. At 100% writes and creates are refused. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - alert: HomelabFSHistoryFilling
+        expr: homelabfs_history_use / homelabfs_history_growth_limit > 0.95
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Volume {{ $labels.volume }} on node {{ $labels.node }} refuses writes or is about to: more than 95% of its {{ $labels.limit }} used"
+          description: "Stop what writes. For bytes and segments, raise nfs_logical_bytes. For operations and frames, copy the data to a new volume: every file stays readable, also on a full volume and after a restart. Removes still work but do not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - alert: HomelabFSOrphansUnreclaimable
+        expr: homelabfs_unreclaimable_orphans > 0
+        for: 1h
+        labels:
+          severity: warn
+        annotations:
+          summary: "{{ $value }} removed files on volume {{ $labels.volume }} keep their space"
+          description: "The journal history has no room for their reclaim. A start with a larger history limit, or a trim and then a start, gives the space back. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
       # The NFS export supervisor (docs/spec/CSI-supervisor.md, "Alarms").
       - alert: HomelabFSExportRefused
         expr: homelabfs_supervisor_state{state="refusing"} == 1

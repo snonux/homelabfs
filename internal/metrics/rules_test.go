@@ -5,8 +5,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -32,9 +34,9 @@ var requiredAlerts = []string{
 	"HomelabFSAdmissionPaused", "HomelabFSAdmissionThrottled", "HomelabFSScrapeFailed",
 	"HomelabFSOperatorNeeded", "HomelabFSNotServing", "HomelabFSRecoveryNotReady",
 	"HomelabFSRamOnlyFrames", "HomelabFSApplyBehind", "HomelabFSFrontierUnknown",
-	"HomelabFSPlacementIncomplete", "HomelabFSMetricsDropped",
+	"HomelabFSPlacementIncomplete", "HomelabFSMetricsDropped", "HomelabFSJournalsLeftLow",
 	"HomelabFSSnapshotStale", "HomelabFSVolumeBlocked", "HomelabFSCSICredentialsExpire",
-	"HomelabFSCSIGuestRefused",
+	"HomelabFSCSIGuestRefused", "HomelabFSHistoryFilling", "HomelabFSOrphansUnreclaimable",
 	"HomelabFSExportRefused", "HomelabFSExportUnanswered", "HomelabFSExportHung", "HomelabFSExportWaiting", "HomelabFSSupervisorSilent",
 }
 
@@ -85,6 +87,34 @@ func TestRuleFileShape(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\b(homelabfs_[a-z_]+|zfs_[a-z_]+)\b`).FindAllString(text, -1) {
 		if _, ok := catalogIndex[m]; !ok && !externalSeries[m] {
 			t.Errorf("rule references unknown series %s", m)
+		}
+	}
+}
+
+// The warnings of a filling volume come before it is full, also without
+// promtool: at one small file (6 operations) a second from half full, with the
+// daemon's 16384 operations, of which growth may use 7/8, and one minute for
+// the bridge, the scrape and the evaluation.
+func TestHistoryAlertsFireInTime(t *testing.T) {
+	rules := regexp.MustCompile(`- alert: HomelabFSHistoryFilling\n\s+expr: \S+ / \S+ > (0\.\d+)\n\s+for: (\S+)\n`).FindAllStringSubmatch(readRules(t), -1)
+	if len(rules) != 2 {
+		t.Fatalf("%d HomelabFSHistoryFilling rules, want a warning and a page", len(rules))
+	}
+	const growth, perSecond = 16384 * 7 / 8, 6
+	at := func(share float64) time.Duration {
+		return time.Duration((share - 0.5) * growth / perSecond * float64(time.Second))
+	}
+	for _, r := range rules {
+		share, err := strconv.ParseFloat(r[1], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wait, err := time.ParseDuration(r[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fires := at(share) + wait + time.Minute; fires >= at(1) {
+			t.Errorf("the alert above %v fires after %v, the volume is full after %v", share, fires, at(1))
 		}
 	}
 }

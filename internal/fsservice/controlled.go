@@ -544,7 +544,7 @@ func (c *ControlledCut) applyControlled(ctx context.Context, p ControlledPlan, r
 			}
 			s.lifetimes[p.Object] = &lifetime{pin: p.Pin.Pin}
 		}
-		if err := s.acquire(ctx, p.Object, lookup, flags); err != nil {
+		if err := s.acquire(ctx, p.Object, lookup, flags, pinned); err != nil {
 			return fsapi.Result{}, err
 		}
 		if flags != nil && s.nextHandle != p.Result.Handle {

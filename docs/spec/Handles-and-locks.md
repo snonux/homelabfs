@@ -28,7 +28,11 @@ close; chmod does not revoke descriptor rights. Lookup references and open
 references have separate counts. Forget never closes handles, and final open
 release never drains outstanding kernel lookup references. Both conservatively
 share a protected home HANDLE_PIN. The final combined drain protects a
-HANDLE_RELEASE before any reclamation can rely on it. Allocation tombstones and
+HANDLE_RELEASE before any reclamation can rely on it. One exception: with a
+reclaim policy, an open for reading that finds no room for its pin goes without
+one, and only the count in memory keeps its object
+([task xc5](Durability/04-reads-of-a-full-history.md)). A front end may also ask
+for no pin for its readers (`Command.Unpinned`, task 3d5, off by default). Allocation tombstones and
 name revisions survive payload deletion and prevent identity reuse.
 
 `Reap` requests a serialized sweep. Namespace removal/replacement and lifetime
@@ -54,8 +58,10 @@ generation/owner-incarnation/cut/object/revision
 binding, a retained evidence reference, and a fence reference covering all active
 pins. The service checks these bindings and record shapes; those checks cannot
 authenticate evidence contents. It journals and protects fenced HANDLE_RELEASE
-records, followed by RECLAIM carrying all selected prior and new release
-references. Existing apply removes the payload and permanently retires the ID.
+records, followed by RECLAIM carrying the selected prior and new release
+references: all retained ones, or the newest that fit one frame
+([task ac5](Durability/02-journal-verification-and-limits.md#reclaim-of-an-object-with-many-released-pins-task-ac5-2026-12-23)).
+The list is no proof of drainage; the store checks the pins. Existing apply removes the payload and permanently retires the ID.
 The normal Protocol must independently authenticate lifetime/retention effects
 both online and on replay. A verifier error or uncertain append/protection/apply
 blocks serving and preserves evidence. The lease is released on all return paths.

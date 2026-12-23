@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -68,6 +69,10 @@ import (
 //
 // Checkpoints, nil by default, starts the checkpoint producer (task fb5,
 // checkpoint.go) on A; it needs Roles and SnapshotGate.
+//
+// Client, nil by default, builds the client path (task 9d5, client.go): this
+// node takes writes and reads for A, and A plans and answers them. It needs
+// Roles and a Carrier without Planner and Observe, which it supplies.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -82,6 +87,7 @@ type ReplicationConfig struct {
 	Placement     *PlacementOptions
 	SnapshotGate  bool
 	Checkpoints   *CheckpointOptions
+	Client        *ClientOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -120,6 +126,7 @@ type Replication struct {
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
 	onClose   []func(record.UUID)
+	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
 	reads     *sequencer.ReadServer // A's read server for authority, or nil
 	roles     *roleState            // constructed role state (AttachRoles), or nil
@@ -129,6 +136,8 @@ type Replication struct {
 	// later install, the same authority included (ABA).
 	generation uint64
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh       bool          // sessions with every admitted node (joinMesh)
+	clients    bool          // the client path runs (startClient)
 	closed     bool
 
 	lease authorityLease // excludes a retention pass; taken before mu
@@ -201,9 +210,21 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 		r.auth.Uninstall()
 		r.resetRolesLocked(record.Hash{})
 	}
+	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
+	for _, hook := range installed {
+		hook()
+	}
 	return generation, err
+}
+
+// onInstalled registers a hook that runs after every change of the installed
+// authority, one that left none included, when the new state is visible.
+func (r *Replication) onInstalled(hook func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onInstall = append(slices.Clone(r.onInstall), hook)
 }
 
 // resetRolesLocked releases the role state of an earlier install, keeping
@@ -233,7 +254,8 @@ func (r *Replication) OnSessionClose(hook func(record.UUID)) {
 // admitted by it, the installed closure is ServingReady when a readiness
 // gate is attached (R22), and a READY session exists with every dependency:
 // A for a node other than A, and B for A (its owner-origin memory partner)
-// unless a readiness gate is attached (then OwnerOriginReady gates B).
+// unless a readiness gate is attached or the client path runs (then
+// OwnerOriginReady gates B).
 func (r *Replication) Ready() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -259,9 +281,10 @@ func (r *Replication) readyLocked() error {
 // recipient. With a readiness gate A has none: remote O+A completions need
 // no B (Cluster-and-ownership.md, "loss of B stops owner-origin
 // completions"; Replication-protocol.md, "B can remain unavailable under its
-// old binding"), and OwnerOriginReady gates B instead.
+// old binding"), and OwnerOriginReady gates B instead. The same holds with the
+// client path, which takes no owner-origin work at all.
 func (r *Replication) dependenciesLocked() []record.Launch {
-	if r.local == r.authority.Sequencer && r.gate != nil {
+	if r.local == r.authority.Sequencer && (r.gate != nil || r.clients) {
 		return nil
 	}
 	return []record.Launch{r.memoryRecipientLocked()}
@@ -309,6 +332,7 @@ func (r *Replication) dropAllLocked() []fsapi.UUID {
 	ids := make([]fsapi.UUID, 0, len(r.sessions))
 	for id := range r.sessions {
 		r.auth.Drop(id)
+		r.noteEndedLocked(id)
 		ids = append(ids, id)
 	}
 	clear(r.sessions)

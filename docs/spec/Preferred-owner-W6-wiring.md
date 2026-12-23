@@ -40,9 +40,8 @@ round; the operator reads them (below).
 - **Reporter** (every host of S but A): once per window, as soon as the minute
   ended, it sends its summary on its READY session with A, in class Live. It
   uses a session only after it saw it READY on four ticks (about 3 s): its own
-  READY travels on another connection, and an A that has not handled it yet
-  closes the session on a summary. That makes this race unlikely, not
-  impossible. A failed send is not repeated: that round is incomplete.
+  READY travels on another connection. An A that has not handled it yet keeps
+  the summary until then ([Transport](Transport.md), "Ordering"). A failed send is not repeated: that round is incomplete.
 - **Collector** (A): a round per window, opened when the minute ended, by A's
   timer or by the first summary that arrives; A's own summary is added in
   process; it closes 90 s later on the monotonic clock. A minute that the loop

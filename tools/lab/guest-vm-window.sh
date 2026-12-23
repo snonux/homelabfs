@@ -235,6 +235,9 @@ end_runner() {
 
 guest1_ssh() { "${GUEST1[@]}" "$@" </dev/null; }
 second_is() { [ "$(gv state)" = "$1" ]; }
+# second_down: Stopped, or what a crash of f3 left of it (state in guest-vm-host.sh).
+# Any other answer, and none, is not down.
+second_down() { [[ $(gv state) =~ ^(Stopped|Locked)$ ]]; }
 start_second() {
 	if [ "$APPLY" = 0 ]; then gv_do start-lab; return; fi
 	journal 'intent guest2-started' || { say 'STOP: the start of hfs-test1 could not be noted: not started'; return 1; }
@@ -248,11 +251,11 @@ stop_second() {
 	journaled guest2-started || return 0
 	# A start that was cut on the workstation may still go on and start it later;
 	# fence-host.sh's guests-down, which every start of Rocky needs, sees that.
-	! second_is Stopped || return 0
+	! second_down || return 0
 	guest1_ssh 'shutdown -p now' || true
-	if again "$GUEST_WAIT" second_is Stopped; then return 0; fi
-	gv stop-lab apply
-	again "$GUEST_WAIT" second_is Stopped || { say 'STOP: hfs-test1 does not stop; it is not forced'; return 1; }
+	if again "$GUEST_WAIT" second_down; then return 0; fi
+	gv stop-lab 1 apply
+	again "$GUEST_WAIT" second_down || { say 'STOP: hfs-test1 does not stop; it is not forced'; return 1; }
 }
 # Without this the shared stop_guest would take hfs-test1 for somebody else's.
 eval "base_$(declare -f stop_guest)"
@@ -276,7 +279,11 @@ canary_waits() {
 	fi
 	mkdir -p "$D"
 	records "$D/records.txt" state=staged claim.unproven=0 || { say "FAIL the canary is not staged:$WHY"; return 1; }
-	probe 'the canary still serves Rocky' 0 && gv stop etcd apply
+	probe 'the canary still serves Rocky' 0 || return 1
+	# The dry run of the later kill: without a pid of the daemon the window is for nothing.
+	gv kill >"$D/kill.txt" || { say "FAIL the daemon could not be killed later: $(tail -n 1 "$D/kill.txt")"; return 1; }
+	gv stop etcd apply | tee "$D/stop.txt"
+	grep -q '^OK etcd ended' "$D/stop.txt" || { say 'FAIL the claim store was not seen to end'; return 1; }
 }
 eval "base_$(declare -f could_return)"
 could_return() { canary_waits && base_could_return; }
@@ -352,7 +359,7 @@ watched() {
 	WATCH=$!
 	t0=$(now)
 	until grep -q 'ended=false' "$D/watch.txt" 2>/dev/null; do
-		kill -0 "$WATCH" 2>/dev/null && [ $(($(now) - t0)) -lt 30 ] || { say "FAIL the watch does not begin: $(tail -n 1 "$D/watch.txt")"; return 1; }
+		kill -0 "$WATCH" 2>/dev/null && [ $(($(now) - t0)) -lt 30 ] || { say "FAIL the watch does not begin: $(grep -E '^ +watch' "$D/watch.txt" | tail -n 1)"; return 1; }
 		sleep 0.2
 	done
 	"$@" >"$D/ends.txt" 2>&1 || true # the answer of a guest that goes down gets lost
@@ -378,7 +385,7 @@ case_end_shutdown() {
 }
 case_end_stop() {
 	start_guest || return 1
-	watched gone "$LAB/vms.sh" --approved-action stop-lab && guests_gone 60
+	watched gone gv stop-lab 0 apply && guests_gone 60
 }
 
 run_case() {

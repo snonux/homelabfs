@@ -8,6 +8,10 @@ import "context"
 // on its mount point, by which it verifies the mount.
 func (s *Server) RootFileID() uint64 { return fileID(s.exportRoot()) }
 
+// ReadOnly reports whether this server refuses every mutation, for a caller that must say
+// what the export enforces and not what it was asked to.
+func (s *Server) ReadOnly() bool { return s.c.View.ReadOnly }
+
 // DropReferences gives up every service reference and cached handle that a
 // revoked view still keeps, so that an ended stage holds no unlinked file's
 // space. It is for the end of a stage only: the caller has revoked the

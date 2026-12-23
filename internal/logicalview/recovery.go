@@ -64,6 +64,8 @@ type RecoveryState struct {
 	NextHandle        fsapi.OpenHandle
 	Sources           []record.SourceCoverage
 	Frontiers         Frontiers
+	// TransactionOrder keeps ordinary candidates out of the restored view too.
+	TransactionOrder bool `json:",omitempty"`
 }
 
 // WriteRecovery writes the complete retained component state while its gates
@@ -78,6 +80,9 @@ func (s *Store) WriteRecovery(ctx context.Context, w io.Writer) error {
 	}
 	if s.closed || w == nil {
 		return fsapi.Invalid
+	}
+	if s.transaction != nil {
+		return fsapi.Busy // Its effect may be decided, or its result unprotected.
 	}
 	state := s.recoveryState()
 	writer := &boundedWriter{writer: w, left: s.recoveryLimit()}
@@ -183,7 +188,7 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 }
 
 func (s *Store) recoveryState() RecoveryState {
-	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle}
+	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle, TransactionOrder: s.chained}
 	for i, v := range s.versions {
 		if v == s.selected {
 			state.Selected = i
@@ -278,6 +283,9 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 		claims[c.Stage.Claim] = cloneClaim(c)
 	}
 	var pendingCandidate *pending
+	if state.Pending != nil && state.TransactionOrder {
+		return fsapi.Stale // the chain admits no ordinary candidate
+	}
 	if state.Pending != nil {
 		c, ok := claims[state.Pending.Claim]
 		if !ok {
@@ -389,6 +397,7 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	s.selected = selected
 	s.visible = visible
 	s.pending = pendingCandidate
+	s.chained = state.TransactionOrder
 	s.claims = claims
 	s.identities = identities
 	s.used = used

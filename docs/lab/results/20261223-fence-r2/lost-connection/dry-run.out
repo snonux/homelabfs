@@ -1,0 +1,1 @@
+dry run fence-20261223-r2-lost-connection: hfs-test0 (pid 5288) matches its enrolment; -apply would arm its supervisor and send at most 3 graceful ACPI stops within 2m0s. Nothing was changed.

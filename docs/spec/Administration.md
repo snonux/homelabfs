@@ -43,9 +43,9 @@ replica that went away after reaching CURRENT, with nothing new owed to it,
 keeps reading CURRENT and is not listed as disconnected. A failing hook
 answers "replication lag unavailable", and an observation that would exceed
 the 16 KiB frame bound (roughly 35-40 entries) is refused rather than
-truncated. It uses
-the admin1.0 framing; status replies are unchanged. No daemon command sets the
-hook yet.
+truncated; with `all_origin_retention`, which sets the hook, it is cut and gains
+[`omitted` and `retention`](Checkpoints-W3-daemon-wiring.md#observation). It uses
+the admin1.0 framing; status replies are unchanged.
 
 ## Readiness (R22)
 
@@ -134,8 +134,8 @@ incarnation as the generation. `status` names the node and no volume (the
 serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `readiness` is admitted only with `all_origin_readiness`, `transition` only with
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
-only with `all_origin_placement`; `replication-lag` is not admitted (the serve
-path runs no delivery loop). An existing path at the socket name is preserved and
+only with `all_origin_placement`; `replication-lag` only with
+`all_origin_retention`. An existing path at the socket name is preserved and
 refuses the start (the node is closed again). No control is admitted:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
@@ -280,7 +280,7 @@ Per-volume observations include:
   (it met an index commit on every attempt) in that many passes in a row
   (`storage.PassOptions.MaxCatalogSkips`, default 3; storage step S4b).
 - `catalog_checks_skipped`: those consecutive skips; a completed check clears it.
-- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal.
+- `kept_reservations`: reservation files this start or a later create [failed to remove](Durability/02-journal-verification-and-limits.md); 0 is normal. `history`, only with the `metrics` key: use and limits of the volume's [history](Observability.md#history-use), and its unreclaimable orphans.
 - `sync_position` and `async_position`: JSON `null`. Replica progress is unknown;
   the fixture peer IDs do not establish real partner progress.
 - `profile`: the explicit disposable self-client profile, and
@@ -551,7 +551,7 @@ request is an `invalid request` without an event. With the hook
 served; `rollback-preview` is [refused, naming what it lacks](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). `Config.BackupRelease` serves
 [`backup-release`](Backup-policy.md#backup-ownership-and-release-record-kind-26) (ab5) to the policy's Recovery principals, never the daemon UID; else it is denied. `replication-serve` sets both with `all_origin_snapshot_holder`
 ([9b5](Backup-policy.md#daemon-wiring-decisions-9b5)); it still refuses every
-barrier with `barrier-conflict`, because it has no checkpoint producer.
+barrier with `barrier-conflict`, because no configuration starts a checkpoint producer.
 
 | Operation | Level | Audit once admitted |
 | --- | --- | --- |

@@ -1,0 +1,40 @@
+{"time":"2026-12-23T10:14:12.212699452Z","step":"arm"}
+{"time":"2026-12-23T10:14:13.933550535Z","step":"running","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:14:13.935110163Z","step":"stop","attempt":1}
+{"time":"2026-12-23T10:14:16.246389004Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:14:17.387410491Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:18.580190037Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:19.73204343Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:20.848107956Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:21.942169467Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:23.011787791Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:24.18455086Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:25.374505837Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:26.653222703Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:27.827274867Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:28.977526615Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:30.218691662Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:31.434134898Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:32.814117637Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:34.04815403Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:35.14724156Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:36.31162627Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:37.48069831Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:38.557469918Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:39.720712501Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:40.838416259Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:41.897731285Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:42.957760087Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:44.023422681Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:45.112847378Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:46.311249987Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:47.408561773Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:48.622023928Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:49.837665349Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:50.958979541Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:52.030406961Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:53.153587528Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:54.24931296Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:55.349054485Z","step":"observe","error":"sshexec: no answer: observe hfs-test0: ssh: signal: killed: "}
+{"time":"2026-12-23T10:14:56.838989312Z","step":"observe","observation":{"exited":true,"continuous":true,"no_domain":true,"no_replacement":true,"stopped":"2026-12-23T10:14:23Z"}}
+{"time":"2026-12-23T10:14:56.841123084Z","step":"end-STOPPED"}

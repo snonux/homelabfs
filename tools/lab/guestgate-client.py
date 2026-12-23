@@ -225,6 +225,20 @@ def fill_name(a, kind, n):
     return os.path.join(a.dir, 'fill-journal.bin' if kind == 'journal' else 'fill-%05d' % n)
 
 
+def gone_name(a, kind):
+    """What is removed from the full volume before the restart: the second file.
+    `journal` has only the file that is read back, so it gets an empty one more."""
+    return os.path.join(a.dir, 'fill-gone') if kind == 'journal' else fill_name(a, kind, 1)
+
+
+def removed(run, name):
+    try:
+        run.op('unlink', os.unlink, name, mutation=True)
+        return True
+    except OSError:
+        return False
+
+
 def fill_one(a, kind, n):
     """One empty file, one fsynced file of 1 MiB, or 1 MiB overwritten."""
     flags = os.O_WRONLY | os.O_CREAT | (0 if kind == 'journal' else os.O_EXCL)
@@ -239,38 +253,42 @@ def fill_one(a, kind, n):
 
 
 def w_fill(run, a):
-    made, error = 0, None
+    made, error, full = 0, None, {}
     try:
+        if a.kind == 'journal':
+            os.close(run.op('create', os.open, gone_name(a, a.kind), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, mutation=True)[0])
         while made < FILL_MAX[a.kind]:
             run.op(a.kind, fill_one, a, a.kind, made, mutation=True)
             made += 1
     except OSError as e:
         error = errname(e)
-    return run.finish(error in (None, 'ENOSPC'), kind=a.kind, made=made, error=error)
+    if error in (None, 'ENOSPC'):
+        full = {'remove_ok': removed(run, gone_name(a, a.kind))}
+    return run.finish(error in (None, 'ENOSPC') and all(full.values()), kind=a.kind, made=made, error=error, **full)
 
 
 def w_fill_check(run, a):
-    """Everything that `fill` was told is durable (--made), and one remove."""
+    """Everything that `fill` was told is durable (--made and the removed file),
+    and one remove."""
     kind, found, data_ok = a.kind, 0, True
+    names = set(run.op('list', os.listdir, a.dir)[0])
+    gone_ok = os.path.basename(gone_name(a, kind)) not in names
     if kind == 'journal':
         data, _ = run.op('read-direct', base.read_direct, fill_name(a, kind, 0))
         # The round that got ENOSPC may have written some of its chunks.
         data_ok = len(data) == MIB and all(data[c * CHUNK:(c + 1) * CHUNK] in (chunk(kind, a.made - 1, c), chunk(kind, a.made, c)) for c in range(MIB // CHUNK))
         found = a.made if data_ok else 0
     else:
-        names = set(run.op('list', os.listdir, a.dir)[0])
-        there = [n for n in range(a.made) if 'fill-%05d' % n in names]
+        kept = [n for n in range(a.made) if n != 1]
+        there = [n for n in kept if 'fill-%05d' % n in names]
         found = len(there)
         if kind == 'payload':
             for n in there:
                 data, _ = run.op('read-direct', base.read_direct, fill_name(a, kind, n))
                 data_ok = data_ok and data == b''.join(chunk(kind, n, c) for c in range(MIB // CHUNK))
-    remove_ok = True
-    try:
-        run.op('unlink', os.unlink, fill_name(a, kind, 0), mutation=True)
-    except OSError:
-        remove_ok = False
-    return run.finish(found == a.made and data_ok and remove_ok, kind=kind, found=found, data_ok=data_ok, remove_ok=remove_ok)
+    remove_ok = removed(run, fill_name(a, kind, 0))
+    all_there = found == (a.made if kind == 'journal' else len(kept))
+    return run.finish(all_there and data_ok and gone_ok and remove_ok, kind=kind, found=found, data_ok=data_ok, gone_ok=gone_ok, remove_ok=remove_ok)
 
 
 # --- G2: owners and permissions ---------------------------------------------------------------------
@@ -411,15 +429,21 @@ def w_sqlite_check(run, a):
             return str(e), -1
         finally:
             db.close()
-    with tempfile.TemporaryDirectory(prefix='hfs-gate-', dir='/var/tmp') as local:
-        for name in ('wal.db', 'wal.db-wal'):
-            path = os.path.join(a.dir, name)
-            if name == 'wal.db' or os.path.exists(path):
-                data, _ = run.op('read-direct', base.read_direct, path)
+    copies = {}
+    for name in ('wal.db', 'wal.db-wal'):
+        path = os.path.join(a.dir, name)
+        if name == 'wal.db' or os.path.exists(path):
+            copies[name] = run.op('read-direct', base.read_direct, path)[0]
+    direct, more = (None, None), {}
+    try:
+        with tempfile.TemporaryDirectory(prefix='hfs-gate-', dir='/var/tmp') as local:
+            for name, data in copies.items():
                 Path(local, name).write_bytes(data)
-        direct, _ = run.op('direct-check', look, os.path.join(local, 'wal.db'))
+            direct, _ = run.op('direct-check', look, os.path.join(local, 'wal.db'))
+    except OSError as e:  # the guest's own disk, not the server
+        more = {'local': errname(e)}
     place, _ = run.op('check', look, os.path.join(a.dir, 'wal.db'))
-    return run.finish(direct == place == ('ok', 500), integrity=place[0], rows=place[1], direct_integrity=direct[0], direct_rows=direct[1])
+    return run.finish(direct == place == ('ok', 500), integrity=place[0], rows=place[1], direct_integrity=direct[0], direct_rows=direct[1], **more)
 
 
 def w_root_id(run, a):

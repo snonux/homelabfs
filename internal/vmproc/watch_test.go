@@ -28,8 +28,22 @@ func newWatcher(ctx context.Context, o *Observer, again bool, say func(string)) 
 		return nil, err
 	}
 	l, err := parseLaunch(name)
+	if err != nil {
+		return nil, err
+	}
 	say("launch: " + name)
-	return &watcher{o: o, first: l, again: again, say: say}, err
+	w := &watcher{o: o, first: l, again: again, say: say}
+	// Otherwise the end would find no tap with the old PID only because ifconfig never
+	// shows one.
+	if holders, err := w.holders(ctx); err != nil || !w.held(holders) {
+		return nil, fmt.Errorf("no tap has the VM's PID %d before the end: %q %v", l.pid, holders, err)
+	}
+	return w, nil
+}
+
+// held reports whether the first run's PID is among the holders.
+func (w *watcher) held(holders string) bool {
+	return strings.Contains(holders+" ", fmt.Sprintf(":%d ", w.first.pid))
 }
 
 func (w *watcher) fault(format string, args ...any) {
@@ -73,7 +87,7 @@ func (w *watcher) look(ctx context.Context) bool {
 		w.last = text
 		w.say(text)
 	}
-	left := tapErr == nil && !strings.Contains(holders+" ", fmt.Sprintf(":%d ", w.first.pid))
+	left := tapErr == nil && !w.held(holders)
 	arrived := runs == "none"
 	if w.again {
 		arrived = nowErr == nil && runs != "the first run"
@@ -180,6 +194,24 @@ func TestWatchSeesTheEnd(t *testing.T) {
 	}
 }
 
+// TestWatchNeedsTheTapFirst: "no tap has the old PID" says something only if one had it.
+// The watch does not begin then, so nobody ends the guest for it.
+func TestWatchNeedsTheTapFirst(t *testing.T) {
+	for what, change := range map[string]change{
+		"no PID":           links("\t"+oldPID+"\n", ""),
+		"another form":     links(oldPID, "Opened by process 6387"),
+		"another PID":      links(oldPID, newPID),
+		"a longer PID":     links(oldPID, oldPID+"1"),
+		"no list of links": func(_ *machine, n *network) { n.fail = "ifconfig -n -a" },
+	} {
+		m, n, o, _ := onF3(t)
+		change(m, n)
+		if _, err := newWatcher(t.Context(), o, false, func(string) {}); err == nil || !strings.Contains(err.Error(), "no tap has the VM's PID 6387") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
 // TestWatchFails: what would make guest_vm unsafe is not taken for an end.
 func TestWatchFails(t *testing.T) {
 	for what, c := range map[string]struct {
@@ -203,6 +235,30 @@ func TestWatchFails(t *testing.T) {
 				15: func() { m.end(6387) },
 			}
 		}, "is not any more"},
+		"another run follows a stop": {false, func(m *machine, n *network) map[int]func() {
+			return map[int]func(){5: func() {
+				m.end(6387)
+				m.run(7001, 90*time.Second, "bhyve: rocky\x00")
+				n.links = strings.ReplaceAll(n.links, oldPID, newPID)
+			}}
+		}, "not complete"},
+		"a zombie has not ended": {false, func(m *machine, n *network) map[int]func() {
+			return map[int]func(){5: func() {
+				p := m.procs[6387]
+				p.zombie = true
+				m.procs[6387] = p
+				n.links = strings.ReplaceAll(n.links, "\t"+oldPID+"\n", "")
+			}}
+		}, "not complete"},
+		"over at one look, running at the next": {false, func(m *machine, n *network) map[int]func() {
+			old := m.procs[6387]
+			return map[int]func(){
+				// One look of the watch is three at the table; the first is Ended's.
+				4:  func() { m.end(6387); n.links = strings.ReplaceAll(n.links, "\t"+oldPID+"\n", "") },
+				5:  func() { m.run(old.pid, old.started, "bhyve: rocky\x00") },
+				10: func() { m.end(6387) },
+			}
+		}, "is said to be over, and runs"},
 	} {
 		if said, err := watched(t, c.again, c.steps); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q\n%s", what, err, c.want, said)

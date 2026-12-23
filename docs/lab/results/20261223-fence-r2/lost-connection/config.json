@@ -1,0 +1,18 @@
+{
+ "ssh": {
+  "address": "ADDR",
+  "user": "USER",
+  "identity_file": "key",
+  "known_hosts": "docs/lab/f3-host-known_hosts"
+ },
+ "cluster": "0d158544-07e2-46a2-9341-c9db2e91d160",
+ "clients_enclosed": true,
+ "guests": [
+  {
+   "name": "hfs-test0",
+   "node": "3de060b2-b180-4a4c-b6a4-a4f842cf6e22",
+   "incarnation": "7fee26f7-b845-4214-94f3-bf89431dff4a",
+   "launch": "a50ac347-ba76-4b14-9e9e-b9753c341c2f"
+  }
+ ]
+}

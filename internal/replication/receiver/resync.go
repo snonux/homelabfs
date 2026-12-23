@@ -692,24 +692,7 @@ func (r *Receiver) publishPointer(ctx context.Context, p *stagePlan) error {
 	if err != nil {
 		return err
 	}
-	dir := r.gatedDir()
-	tmp, err := writeTemp(ctx, r.cfg.Backend, dir, data)
-	if err != nil {
-		return err
-	}
-	if err := p.fail.at("tmp:" + pointerName); err != nil {
-		return err
-	}
-	if err := r.cfg.Backend.Rename(ctx, tmp, dir+"/"+pointerName); err != nil {
-		return err
-	}
-	if err := p.fail.at("link:" + pointerName); err != nil {
-		return err
-	}
-	if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
-		return err
-	}
-	return p.fail.at("sync:" + pointerName)
+	return publish(ctx, r.cfg.Backend, r.gatedDir(), pointerName, data, p.fail)
 }
 
 // reloadCopies reopens every foreign copy of the manifest from its anchor.

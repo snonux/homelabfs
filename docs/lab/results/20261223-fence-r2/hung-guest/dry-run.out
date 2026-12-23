@@ -1,0 +1,1 @@
+dry run fence-20261223-r2-hung-guest: hfs-test0 (pid 80344) matches its enrolment; -apply would arm its supervisor and send at most 3 graceful ACPI stops within 2m0s. Nothing was changed.

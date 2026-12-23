@@ -10,8 +10,10 @@ package retention
 //  2. choose N, the highest seal end below every floor and within the
 //     closure checkpoint's coverage of the stream (open instances stay);
 //  3. reuse the newest durable SourceRelease for (stream, N, checkpoint) in
-//     H's own stream, or append a new one unless the newest release of the
-//     stream is still undischarged (then abort as in step 4);
+//     H's own stream. Else look at the newest release of the stream: while it
+//     is undischarged abort as in step 4; if it is discharged and still of use
+//     for a shorter prefix under this checkpoint, N becomes that prefix; else
+//     append a new one;
 //  4. check that every INCREMENTAL replica has discharged that release frame;
 //     if not, abort and drop the lease at once (nothing else is written);
 //  5. write and sync the reclaim-<lease> intent and its directory;
@@ -52,8 +54,8 @@ var (
 	ErrGrant = errors.New("retention: grant does not admit a trim")
 	// ErrStale: the Target view disagrees with its directory; reopen it.
 	ErrStale = errors.New("retention: trim target view is stale")
-	// ErrAnchors: the release needs one more anchor than the opener accepts
-	// (anchors are never removed); nothing was written.
+	// ErrAnchors: the release needs one more anchor than the opener accepts;
+	// nothing was written. OriginSource.CompactAnchors makes room.
 	ErrAnchors = errors.New("retention: the stream holds the maximum number of anchors")
 )
 
@@ -129,7 +131,10 @@ func Undischarged(lag []delivery.Lag, incremental []record.Launch, release recor
 // hold the reclaim intents, outside every stream directory. The
 // release frame and the anchor are renamed from segment.OriginSpool on Own's
 // backend, which must be Backend's file system. Through, when nonzero, caps
-// the released prefix.
+// the released prefix. OtherRelease, when set, reads a release frame from
+// another own stream of H: a lifetime that writes a new journal finishes with
+// it what an earlier one left half unlinked. Without it, that waits until a
+// later instance can go.
 type TrimConfig struct {
 	Self         record.Launch
 	Own          *segment.OriginSource
@@ -142,6 +147,7 @@ type TrimConfig struct {
 	Leases       Leaser
 	Discharge    Discharger
 	Through      uint64
+	OtherRelease func(ctx context.Context, release record.NormalRef) ([]byte, error)
 }
 
 // TrimResult reports one trim. Through is the released prefix (0: nothing
@@ -192,6 +198,7 @@ func Trim(ctx context.Context, cfg TrimConfig) (res TrimResult, err error) {
 	if err != nil {
 		return res, err
 	}
+	n = rel.through
 	res.Through, res.Release, res.Reused = n, rel.ref, rel.reused
 	if res.Undischarged, err = cfg.Discharge.Undischarged(ctx, rel.ref); err != nil {
 		return res, err

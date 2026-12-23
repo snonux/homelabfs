@@ -98,5 +98,17 @@ func volumeStatus(volumeID, generation string, o fsservice.Status) admin.VolumeS
 		Profile: validationName, NormalPublication: false, SourcePosition: adminPosition(o.SourcePosition),
 		AppliedPosition: adminPosition(o.AppliedPosition), BackingSlots: o.BackingSlots,
 		PassOverdue: o.Pass.Last.Overdue, CatalogChecksSkipped: o.Pass.CatalogSkips,
-		KeptReservations: o.KeptReservations}
+		KeptReservations: o.KeptReservations, History: historyStatus(o.History)}
+}
+
+// historyStatus is the admin view of the history use, nil without one.
+func historyStatus(u *fsservice.HistoryUse) *admin.HistoryUse {
+	if u == nil {
+		return nil
+	}
+	out := &admin.HistoryUse{FirstLimit: u.First, UnreclaimableOrphans: u.UnreclaimableOrphans, UnreclaimableOrphanBytes: u.UnreclaimableBytes}
+	for _, l := range u.Limits {
+		out.Limits = append(out.Limits, admin.HistoryLimit(l))
+	}
+	return out
 }

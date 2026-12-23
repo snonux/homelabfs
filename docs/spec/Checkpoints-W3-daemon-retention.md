@@ -1,8 +1,9 @@
 # W3 daemon retention GC (task 105)
 
 > **Summary (not normative; the text below decides).** What: the loop in
-> `internal/normalnode` that trims a node's own origin stream, off by default
-> and not reachable from any configuration key; part of
+> `internal/normalnode` that trims a node's own origin stream, off by default;
+> how the daemon uses it for all its streams:
+> [daemon wiring](Checkpoints-W3-daemon-wiring.md); part of
 > [Checkpoints](Checkpoints.md) (retention, E4, E5). When: before changing
 > `internal/normalnode/retention.go`, `retention.GrantFor`,
 > `delivery.Sender.Maintain`, `segment.PublishOriginFile`,
@@ -13,7 +14,7 @@
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
 rounds 1 and 2 (`REVIEW-105.md`, B1-B4; `REVIEW-105-2.md`, B5, M1-M5). It has only run in unit tests with fake
-evidence: no lab run, and no daemon command starts it. The authority lease and
+evidence: no lab run, and no daemon has the lease holder it needs. The authority lease and
 the own-stream evidence were added by task fb5 (first slice of W3 slice 2).
 
 ## One pass
@@ -158,15 +159,25 @@ replace them. The loop pins them there itself, as RECOVERY
   latest. Without it, a copy that lost frames opens as merely short instead of
   LOST, although their creator may have released them on that checkpoint;
 - every retained `ReplicaPolicy` frame, from the first: a chain is verified
-  from its first frame, and a checkpoint cannot name a policy yet (RC22).
+  from its first frame, and a checkpoint cannot name a policy yet (RC22);
+- the retained snapshot records (kinds 24 to 26, bb5), from the first one on that
+  A's record book does not hold durably (qb5). The book saves them after the append
+  and keeps a failed save in memory only, so the stream may hold the only durable
+  copy. The loop asks the book (`RetentionOptions.Records`, `book.Durable`). The
+  book tries a failed save again first, and counts only synced records that are the
+  same byte for byte. Without a book to ask, every record stays.
 
-A checkpoint is written only when its copy advances, so a quiet foreign stream,
-or one whose origin left S, holds the journal from its last checkpoint on. That
-never deletes too much, but the journal then fills up to its instance bound and
-**new work stops** (`segment.ErrNoRoom`) although everything is archived and
-delivered. It does not free itself: the checkpoint that would move the pin
-cannot be appended either. One writing node beside idle ones is enough. Task qb5
-("Not done" 10) must solve this **before the loop is wired**.
+A quiet foreign stream, or one whose origin left S, would hold the journal from
+its last checkpoint on, until appends stop. So the receiver writes such a
+checkpoint again near the tail
+([rules](Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). In the stream of
+an earlier lifetime it goes once the present one has a checkpoint as high. For an
+origin in S the first `Flush` writes that one. For an origin that left S the receiver
+verifies the copy in full and writes it if everything claimed is there (qb5). If the
+copy is shorter, damaged or gone, the old checkpoint stays and holds its stream: it is
+the only proof of the loss. In the stream of this lifetime, that ends in appends that
+stop. `Status` reports LOST or FAILED with Blocked; a human or a resync must settle it. Policy
+frames still hold it; see "Not done" 10.
 
 ## Files a trim writes
 
@@ -237,14 +248,15 @@ INCREMENTAL rule; the escape (BASELINE_REQUIRED) comes with resync.
 
 Safest defaults, taken without a question (AGENTS.md):
 
-- **No configuration key.** `replication-serve` has no delivery loop, rolling
-  origin journal, checkpoint producer or lease holder yet, so a key could only
-  refuse. R21 delivery set the same precedent.
+- **No configuration key for `Retention` itself.** `all_origin_retention` turns
+  the [daemon wiring](Checkpoints-W3-daemon-wiring.md) on, which trims only with a
+  lease holder, and no daemon has one.
 - **Every replica is INCREMENTAL**, also under a BASELINE_REQUIRED policy.
 - **Any unresolved grant or open transaction blocks the whole stream**, until
   the frames each one needs are derived.
 - **No age window.** Instance files carry no time; only `WindowFrames` applies.
-- **Own current stream only.** Copy trims are refused, and so is a stream of
+- **Own current stream only, with `Retention`.** The catch-up service also trims
+  earlier own streams and copies. `Retention` refuses a stream of
   another origin journal than `RetentionOptions.Journal`, which must match
   `RoleConfig.Journal` when role state is on. Without role state the node has
   no second source for that ID and relies on the caller's value.
@@ -292,8 +304,8 @@ Safest defaults, taken without a question (AGENTS.md):
 
 With `Retention` nil nothing is built, `Node.RetentionObservation` reports
 false and no goroutine starts. `Retention` without `Enabled`, without
-`Promises`, or without a delivery loop holding the stream, refuses the start. `internal/daemoncli` is
-unchanged. Default-visible code: a boolean and the anchor bound set when an
+`Promises`, or without a delivery loop holding the stream, refuses the start.
+Default-visible code: a boolean and the anchor bound set when an
 `OriginSource` is opened, an uncontended mutex and counter in `Install`,
 `AttachReads` and I3, with `Promises` set a hook per floor change that finds no
 pass, one attempt to sync `origin-spool-v3/` per open (it
@@ -335,25 +347,25 @@ the remnant's seal counted before a roll, and `Sender.derive` split in two
    and capture and publication at A exist, off by default:
    [Checkpoints-W3-producer](Checkpoints-W3-producer.md), and so does a
    `RetentionLeaser` for A's own stream ("The survey" there). Missing are real
-   sources for some categories, without which it releases nothing, and the way of
-   a checkpoint to the other creators (item 3's transport); see "Not done" there.
-2. `replication-serve` wiring: rolling origin journals, the delivery loop, the
-   append exclusion, earlier-lifetime streams and copy trims, an off-by-default
-   key and an admin observation.
-3. Resync: the R15 receiver in the daemon, a StageRequest/StageChunk transport,
+   sources for some categories, without which it releases nothing; see "Not
+   done" there, also for the limits on the snapshot barrier's pins.
+2. Done, except for the lease holder (task gb5): the `replication-serve`
+   [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
+   holder and its limits.
+3. Resync: a StageRequest/StageChunk transport,
    the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
-6. Retiring superseded stages and the spool files of resync installs. Old
-   reclaim intents and a trim's own spool files are done:
-   [W3 cleanup](Checkpoints-W3-cleanup.md).
-7. Anchor compaction: after 4096 releases a stream is never trimmed again.
-   `InstallResync` now checks its bounds before it writes (W3 cleanup).
-8. Room for receiver checkpoints when several own streams are full at once.
-   Room for the release frame is done (W3 cleanup).
+6. Retiring superseded stages, old reclaim intents and spool files: done
+   ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls
+   the stage part before resync itself is wired.
+7. Anchor compaction: done ([rules](Checkpoints-W3-cleanup.md#anchor-compaction)).
+   `InstallResync` checks its bounds before it writes (W3 cleanup).
+8. Done: room for the release frame, and for receiver checkpoints when several
+   own streams are full at once (W3 cleanup).
 9. Done: a `Receiver` on a trimmed own stream (W3 cleanup).
-10. **Required before wiring (task qb5).** Letting own-stream evidence go: a
-    receiver that writes a quiet stream's checkpoint again near the tail, and a
-    checkpoint that names the latest `ReplicaPolicy` frames. Until then
-    "Own-stream evidence" keeps them, and a quiet stream ends in
-    `segment.ErrNoRoom`: a receiver checkpoint is new work for the reserve.
+10. A checkpoint that names the latest `ReplicaPolicy` frames. Until then
+    "Own-stream evidence" keeps them all. Quiet streams' checkpoints are done
+    (W3 cleanup).
+11. Done (task hc5): N9, N10 and N12 of [W3 cleanup](Checkpoints-W3-cleanup.md), and
+    room for a snapshot set.

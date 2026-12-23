@@ -231,7 +231,6 @@ func TestStageRequestsRefused(t *testing.T) {
 		change func(*StageRequest)
 		err    error
 	}{
-		"ROX":               {func(r *StageRequest) { r.Mode = MultiNodeReaderOnly }, ErrModeRefused},
 		"RWX":               {func(r *StageRequest) { r.Mode = MultiNodeMultiWriter }, ErrModeRefused},
 		"unknown mode":      {func(r *StageRequest) { r.Mode = "SINGLE_NODE_SINGLE_WRITER" }, ErrInvalid},
 		"zero volume":       {func(r *StageRequest) { r.Volume = ID{} }, ErrInvalid},

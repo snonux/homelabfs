@@ -55,7 +55,7 @@ func TestGivingUpEarlyProvesNoOverrun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			killedServer(t, func(t *testing.T, r *rig) {
 				for range 15 {
-					r.umounts = append(r.umounts, step{code: 16, out: busyText, took: 10 * time.Millisecond})
+					r.umounts = append(r.umounts, step{code: 32, out: busyText, took: 10 * time.Millisecond})
 				}
 				_, err := r.unmount(1)
 				wantReason(t, err, CodeInternal, "umount-busy")
@@ -308,9 +308,9 @@ func TestSupersededWaitWithoutABusyAnswer(t *testing.T) {
 		defect bool
 	}{
 		"never started":  {step{dieBefore: true}, false},
-		"end not seen":   {step{code: 16, out: busyText, took: 2 * time.Second}, true},
+		"end not seen":   {step{code: 32, out: busyText, took: 2 * time.Second}, true},
 		"no such child":  {step{fail: errors.New("no memory")}, false},
-		"start not seen": {step{code: 16, out: busyText, dieAfter: true}, false},
+		"start not seen": {step{code: 32, out: busyText, dieAfter: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bubble(t, func(t *testing.T, r *rig) {
@@ -339,7 +339,7 @@ func TestSupersededWaitWithoutABusyAnswer(t *testing.T) {
 // from the start if nobody saw the end.
 func TestPausesAddUp(t *testing.T) {
 	killedServer(t, func(t *testing.T, r *rig) {
-		r.umounts = append(busySteps(2), step{code: 16, out: busyText, took: time.Second})
+		r.umounts = append(busySteps(2), step{code: 32, out: busyText, took: time.Second})
 		wantReason(t, r.try(), CodeDeadline, "umount-retrying")
 		time.Sleep(2500 * time.Millisecond) // attempts at 0 and 3 s
 		wantReason(t, r.try(), CodeDeadline, "umount-retrying")
@@ -355,7 +355,7 @@ func TestPausesAddUp(t *testing.T) {
 
 func TestUnattendedCountsFromTheFirstUnseenAttempt(t *testing.T) {
 	killedServer(t, func(t *testing.T, r *rig) {
-		r.umounts = []step{{code: 16, out: busyText, took: time.Second}}
+		r.umounts = []step{{code: 32, out: busyText, took: time.Second}}
 		wantReason(t, r.try(), CodeDeadline, "umount-running")
 		time.Sleep(4500 * time.Millisecond)
 		r.restart()
@@ -425,7 +425,7 @@ func TestUnprovenOverrunIsDecidedLater(t *testing.T) {
 		reason string
 		proven bool
 	}{
-		"busy":          {step{code: 16, out: busyText, took: 3 * time.Second}, "umount-busy", true},
+		"busy":          {step{code: 32, out: busyText, took: 3 * time.Second}, "umount-busy", true},
 		"another error": {step{code: 32, out: "umount: /x: no", took: 3 * time.Second}, "umount-failed", false},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -48,7 +48,8 @@ func (r *Replication) SessionWith(node fsapi.UUID) (fsapi.UUID, bool) {
 // authority: A for a node other than A and B for A, except that of the
 // mutual pair A-B only the node with the smaller node ID dials (a second
 // session of a peer would replace the first). Nil without an admitted
-// authority.
+// authority. In a mesh (joinMesh) it also dials every other admitted node that
+// is not A and has a larger node ID; its incarnation is zero while unknown.
 func (r *Replication) DialPeers() []record.Launch {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -60,25 +61,50 @@ func (r *Replication) DialPeers() []record.Launch {
 	if r.local == a.Sequencer {
 		dep = a.OwnerPartner
 	}
+	var peers []record.Launch
 	mutual := r.local == a.Sequencer || r.local == a.OwnerPartner
-	if mutual && slices.Compare(r.local.Node[:], dep.Node[:]) > 0 {
-		return nil
+	if !mutual || slices.Compare(r.local.Node[:], dep.Node[:]) <= 0 {
+		peers = append(peers, dep)
 	}
-	return []record.Launch{dep}
+	if !r.mesh || r.local == a.Sequencer {
+		return peers
+	}
+	for _, node := range a.Admitted {
+		if node != a.Sequencer.Node && slices.Compare(r.local.Node[:], node[:]) < 0 {
+			l, _ := r.auth.Expected(node)
+			peers = append(peers, record.Launch{Node: node, Incarnation: l.Incarnation})
+		}
+	}
+	return peers
 }
 
-// pinFirst installs, on A only, the first incarnation of a node other than
+// joinMesh makes this node open sessions with every admitted node, not only
+// with the one it depends on (task gb5): each replica gets every creator's
+// frames from that creator and tells every node its checkpoints. The rule is
+// the same on all nodes of the cluster, or a pair may never meet.
+func (r *Replication) joinMesh() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mesh = true
+}
+
+// pinFirst installs, on A only (but see joinMesh), the first incarnation of a node other than
 // A and B that negotiates under the installed authority (owner default of
 // task 435, standing rule; spec "Daemon serve path (R11)"): A's own launch
 // is bound into the authority, so A served every lifetime of that node that
 // could hold a grant of this closure. An expectation once installed is
 // never replaced here: a later incarnation is refused until reconciliation
 // (RC work) installs it.
+//
+// In a mesh every node pins so. Such a peer gets no role here (only A takes a
+// REQUEST, only A and B are memory), only frames and a say about its own copies.
+// What it says is a durable fact of its disk, which a later lifetime of that
+// node still has; so an old lifetime pinned first does no harm.
 func (r *Replication) pinFirst(peer cluster.Identity) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.authority
-	if r.closed || a == nil || r.local != a.Sequencer || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) ||
+	if r.closed || a == nil || r.local != a.Sequencer && !r.mesh || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) ||
 		peer.Node == a.Sequencer.Node || peer.Node == a.OwnerPartner.Node {
 		return
 	}
@@ -93,7 +119,12 @@ func (r *Replication) pinFirst(peer cluster.Identity) {
 // negotiation.
 type endpointAuthorizer struct{ r *Replication }
 
+// Check leaves a live message that arrives before the peer's READY to the
+// carrier, which holds it and checks it then (SessionCarrier.receive).
 func (e endpointAuthorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	if d == transport.Incoming && e.r.auth.AwaitsReady(peer, f) {
+		return nil
+	}
 	return e.r.auth.Check(peer, f, d)
 }
 

@@ -41,7 +41,11 @@ const (
 type Config struct {
 	Volume csirecord.ID
 	View   string
-	Worker string // must be the worker of Records
+	// ReadOnly says that the view's front end refuses every mutation. The caller takes it
+	// from that front end, not from what the front end was asked to be. A refuse-all server
+	// has no view, so there it is the configuration's.
+	ReadOnly bool
+	Worker   string // must be the worker of Records
 	// Closure names the installed closure authority (csirecord.Authority).
 	Closure string
 	Records *csirecord.Store
@@ -70,6 +74,11 @@ type Config struct {
 	// Retry is the time between two looks at what is not settled yet.
 	Retry time.Duration
 	Log   *slog.Logger
+	// Refusing, if set, is told why just before the Backend refuses for a reason that the
+	// next daemon may not know (task mc5): the claim is another's, which is told before the
+	// mark is written; the record store failed; a call panicked. It can be called more than
+	// once, must return soon, and must not call the Backend.
+	Refusing func(reason string)
 }
 
 // Backend implements csihostapi.Backend for one view.
@@ -84,7 +93,7 @@ type Config struct {
 type Backend struct {
 	c    Config
 	turn chan struct{}
-	// lost is the complete stage whose claim was seen to be another's. It is never
+	// lost is the stage, complete or ending, whose claim was seen to be another's. It is never
 	// readopted, whatever the claim says later. What outlives the daemon is the mark in
 	// its record (csirecord.Store.Refuse); lost holds also while that cannot be written.
 	// Only a step sets it.
@@ -121,6 +130,11 @@ func New(c Config) (*Backend, error) {
 			// Serving on would leave that stage without an export.
 			return nil, fmt.Errorf("csihost: the records hold a stage of %s/%s, which this daemon does not serve", s.Volume, s.View)
 		}
+		if s.ReadOnly != c.ReadOnly {
+			// The guest has it mounted as what it was: served as a writer's, a mount that
+			// promised read-only could write; served read-only, a writer would lose its data.
+			return nil, fmt.Errorf("csihost: the view is configured with read-only %t, but its recorded stage %d has read-only %t; unstage it before that changes", c.ReadOnly, s.Generation, s.ReadOnly)
+		}
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -145,12 +159,23 @@ func (b *Backend) contain(err *error) {
 	if p == nil {
 		return
 	}
+	b.refusing("a panic in the CSI part")
 	b.mu.Lock()
 	b.broken = true
 	b.mu.Unlock()
 	b.c.Log.Error("CSI publication panicked and is stopped until a restart", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 	*err = errBroken
 }
+
+// refusing tells Config.Refusing.
+func (b *Backend) refusing(reason string) {
+	if f := b.c.Refusing; f != nil {
+		f(reason)
+	}
+}
+
+// claimLost is the reason for Config.Refusing.
+const claimLost = "the claim is another's"
 
 // step runs f alone.
 func (b *Backend) step(f func() error) (err error) {
@@ -172,6 +197,7 @@ func (b *Backend) step(f func() error) (err error) {
 // noteFailed remembers that the record store failed, if err says so.
 func (b *Backend) noteFailed(err error) {
 	if errors.Is(err, csirecord.ErrFailed) {
+		b.refusing("the CSI record store failed")
 		b.mu.Lock()
 		b.failed = true
 		b.mu.Unlock()
@@ -277,57 +303,78 @@ func (b *Backend) serve() error {
 	return nil
 }
 
-// doubt acts on an answer about the claim of a complete stage. nil and an
+// doubt acts on an answer about the claim of a stage that was complete. nil and an
 // unreachable claim store leave the export as it is: a claim never moves away
-// from a running host. An answer that denies the claim takes the export away.
+// from a running host. An answer that denies the claim takes the export away. For a stage
+// that is ending only one that calls for the mark matters (task wc5): the authority goes
+// too, so that neither the driver nor settle goes on with the end.
 func (b *Backend) doubt(ctx context.Context, err error) {
 	state, denied := claimState(err)
 	cur, ok := b.current()
-	if !denied || !ok || cur.State != csirecord.Staged {
+	if !denied || !ok || !cur.WasComplete() || cur.State != csirecord.Staged && state != nfsfront.ClaimRefused {
 		return
 	}
 	b.c.Log.Error("the claim no longer names this host's stage; the export is withdrawn", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
-	b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
-	_ = b.c.Authority.Revoke(ctx)       // settle waits for the close before any grant
+	if state == nfsfront.ClaimRefused {
+		b.refusing(claimLost) // withhold comes only after the revocation
+	}
+	if cur.State == csirecord.Staged {
+		b.c.Gate.set(nfsfront.ClaimUnknown) // no IO while the revocation waits: there is no mark yet
+	}
+	_ = b.c.Authority.Revoke(ctx) // settle waits for the close before any grant
 	b.next(false)
 	if err := b.withhold(ctx, cur, state); err != nil {
 		b.c.Log.Error("the refusal cannot be recorded", "volume", b.c.Volume.String(), "stage", cur.Generation, "error", err)
 	}
 }
 
-// withhold makes the export answer state for a stage that is not served. A stage that is
-// not complete or is ending has no mount to wait for: always IO. A complete one gets IO
-// only once its mark is durable, and JUKEBOX until then.
+// withhold makes the export answer state for a stage that is not served, and marks the stage
+// if state is IO because of the claim. A stage that is not complete or is ending has no
+// mount to wait for: always IO. A complete one gets IO only once its mark is durable, and
+// JUKEBOX until then.
 func (b *Backend) withhold(ctx context.Context, cur csirecord.Stage, state nfsfront.ClaimState) error {
+	mark := state == nfsfront.ClaimRefused && !cur.Refused && cur.WasComplete()
+	unmarked := nfsfront.ClaimUnknown
 	if cur.State != csirecord.Staged || cur.Refused {
-		state = nfsfront.ClaimRefused
-	} else if state == nfsfront.ClaimRefused {
+		state, unmarked = nfsfront.ClaimRefused, nfsfront.ClaimRefused
+	}
+	if mark {
+		b.refusing(claimLost)
 		b.lost.Store(cur.Generation)
-		b.c.Gate.set(nfsfront.ClaimUnknown)
+		b.c.Gate.set(unmarked)
 		if err := b.c.Records.Refuse(ctx, cur.Volume, cur.Generation); err != nil {
 			b.noteFailed(err)
-			answers := "so the export answers JUKEBOX, not IO"
-			if b.c.RefuseAll {
-				answers = "and the refuse-all server answers IO all the same"
-			}
-			return fmt.Errorf("the refusal of stage %d cannot be recorded, %s; a new daemon serves the stage if the claim names it: check every other host first: %w", cur.Generation, answers, err)
+			return b.unwritten(cur, err)
 		}
 	}
 	b.c.Gate.set(state)
 	return nil
 }
 
-// refused reports that cur is never served again: it has the mark, or this lifetime saw
-// that it needs one.
+// unwritten says what it means that the mark cannot be written.
+func (b *Backend) unwritten(cur csirecord.Stage, err error) error {
+	answers, then := "so the export answers JUKEBOX, not IO", "serves the stage"
+	if b.c.RefuseAll {
+		answers = "and the refuse-all server answers IO all the same"
+	}
+	if cur.State != csirecord.Staged {
+		answers, then = "and its end stops", "goes on with the end and frees the claim"
+	}
+	return fmt.Errorf("the refusal of stage %d cannot be recorded, %s; a new daemon %s if the claim names it: check every other host first: %w", cur.Generation, answers, then, err)
+}
+
+// refused reports that cur is never served again, and that only an operator frees a claim
+// that names it: it has the mark, or this lifetime saw that it needs one.
 func (b *Backend) refused(cur csirecord.Stage) bool {
-	return cur.Refused || cur.State == csirecord.Staged && cur.Generation == b.lost.Load()
+	return cur.Refused || cur.Generation == b.lost.Load()
 }
 
 // ClaimIO names the current stage if it got IO because of its claim, in this lifetime or
-// an earlier one (task 7c5), or waits because that cannot be recorded. It waits for no step.
+// an earlier one (task 7c5), or waits because that cannot be recorded. A stage that is ending
+// counts too (task wc5): what is not recorded, a new daemon forgets. It waits for no step.
 func (b *Backend) ClaimIO() (stage uint64, io bool) {
 	cur, ok := b.current()
-	if !ok || cur.State != csirecord.Staged || !b.refused(cur) {
+	if !ok || !b.refused(cur) {
 		return 0, false
 	}
 	return cur.Generation, true
@@ -354,7 +401,7 @@ func (b *Backend) Status(ctx context.Context, _ csirecord.ID, _ string) (st csih
 		return st, err
 	}
 	reason := b.reason()
-	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, Answer: b.answer(), Stop: b.c.Stop}
+	st = csihostapi.StatusResult{Ready: reason == "", Reason: reason, ReadOnly: b.c.ReadOnly, Answer: b.answer(), Stop: b.c.Stop}
 	if s, ok := b.current(); ok {
 		// Answer says it already, and a node service that does not know the field would
 		// take the whole report for malformed.
@@ -395,6 +442,15 @@ func (b *Backend) mine(volume csirecord.ID, view string) error {
 	return nil
 }
 
+// kind refuses an access mode that is not of the view's kind. The server of the host API
+// refuses it before; this holds without it.
+func (b *Backend) kind(m csirecord.Mode) error {
+	if m.ReadOnly() != b.c.ReadOnly {
+		return fmt.Errorf("%w: %s for a view with read-only %t", csirecord.ErrModeRefused, m, b.c.ReadOnly)
+	}
+	return nil
+}
+
 // Stage implements csihostapi.Backend.
 func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csihostapi.StageResult, err error) {
 	if b.c.Launches == nil {
@@ -412,7 +468,7 @@ func (b *Backend) Stage(ctx context.Context, r csirecord.StageRequest) (st csiho
 // observer. Everything that was checked before the proof is checked here again.
 func (b *Backend) stage(ctx context.Context, r csirecord.StageRequest, proved string) (st csihostapi.StageResult, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		if err := b.enterBoot(ctx, r.Boot, proved); err != nil {
@@ -469,6 +525,7 @@ func (b *Backend) Unstage(ctx context.Context, r csirecord.StageRef, a csirecord
 		if recorded {
 			b.ended()
 		}
+		b.doubt(ctx, err) // the release read the claim
 		return err
 	})
 }
@@ -506,7 +563,7 @@ func (b *Backend) ended() {
 // Publish implements csihostapi.Backend.
 func (b *Backend) Publish(ctx context.Context, r csirecord.PublishRequest) (g uint64, err error) {
 	err = b.step(func() error {
-		if err := errors.Join(b.mine(r.Volume, r.View), b.ready()); err != nil {
+		if err := errors.Join(b.mine(r.Volume, r.View), b.kind(r.Mode), b.ready()); err != nil {
 			return err
 		}
 		before, _ := b.current()
@@ -553,8 +610,10 @@ func (b *Backend) Unpublish(ctx context.Context, r csirecord.PublishRequest, pub
 	})
 }
 
-// Claim implements csihostapi.Backend. If the answer is not the claim of a
-// complete stage here, that is looked at again, alone, and acted on.
+// Claim implements csihostapi.Backend. If the answer is not the claim of the
+// stage here, that is looked at again, alone, and acted on, also before the first pass and
+// while the old export cannot be closed (review of wc5, N1). The caller gets that second
+// answer or an error: what cannot be remembered is not reported.
 func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.Claim, err error) {
 	defer b.contain(&err)
 	if err := b.mine(volume, b.c.View); err != nil {
@@ -562,13 +621,18 @@ func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.C
 	}
 	r, err := csirecord.ReadClaim(ctx, b.c.Claims, volume)
 	_, denied := claimState(err)
-	if cur, ok := b.current(); ok && cur.State == csirecord.Staged && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
-		_ = b.step(func() error { // the caller gets what was read
-			if _, adopted, _, _ := b.view(); !adopted {
-				return nil // settle looks
-			}
-			return b.verify(ctx)
+	if cur, ok := b.current(); ok && cur.WasComplete() && !cur.Refused && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
+		err = b.step(func() (err error) {
+			r.Claim, err = b.c.Records.Look(ctx, volume)
+			b.doubt(ctx, err)
+			return err
 		})
+		if errors.Is(err, csirecord.ErrClaimHeld) || errors.Is(err, csirecord.ErrClaimMismatch) {
+			return r.Claim, nil // a claim that was read, whatever it says about the stage
+		}
+		if err != nil {
+			return c, err
+		}
 	}
 	return r.Claim, err
 }
