@@ -47,9 +47,12 @@ type bootLaunches struct {
 	boot csirecord.ID // of the request that runs
 }
 
-func (l *bootLaunches) Current(context.Context) (string, error) { return string(l.boot[15:]), nil }
+func (l *bootLaunches) Current(context.Context) (string, error) {
+	return fmt.Sprintf("%03d", l.boot[15]), nil
+}
+func (l *bootLaunches) Mine(string) bool { return true }
 func (l *bootLaunches) Ended(_ context.Context, launch string) (bool, error) {
-	return launch[0] < l.d.gone, nil
+	return launch < fmt.Sprintf("%03d", l.d.gone), nil
 }
 
 func newDaemons(t *testing.T, claims *csirecord.MemoryClaims, worker int) *daemons {
@@ -90,12 +93,11 @@ func (d *daemons) Restart() {
 			d.t.Fatal(err)
 		}
 		c.Gate, c.Authority = &Gate{}, nfsfront.NewAuthority()
-		if x.Backend, err = New(c); err != nil {
+		if c.Boots, err = OpenBoots(context.Background(), x.disk); err != nil {
 			d.t.Fatal(err)
 		}
-		// The daemon does not know this over a restart yet (docs/spec/CSI.md, Open).
-		if s, ok := x.current(); ok {
-			x.boots[s.Boot] = string(s.Boot[15:])
+		if x.Backend, err = New(c); err != nil {
+			d.t.Fatal(err)
 		}
 		x.look()
 	}

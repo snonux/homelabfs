@@ -93,7 +93,22 @@ type Store struct {
 	cfg     Config
 	volumes map[Lineage]*volumeState
 	failed  error
+	changed func() // OnChange, or nil
 	snap    atomic.Pointer[snapshot]
+}
+
+// OnChange binds f, once. f runs after every change of a floor has been
+// published, and before the call that made it returns, so before a promise is
+// answered. It runs under the store's write lock: it must not wait for
+// anything and may call only Closed, Floor and Retired.
+func (s *Store) OnChange(f func()) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f == nil || s.changed != nil {
+		return fmt.Errorf("%w: absent or second change hook", ErrInvalid)
+	}
+	s.changed = f
+	return nil
 }
 
 // snapshot is an immutable copy of every volume state. Floor and retirement
@@ -111,6 +126,9 @@ func (s *Store) publish() {
 		m[l] = *v
 	}
 	s.snap.Store(&snapshot{volumes: m, failed: s.failed})
+	if s.changed != nil {
+		s.changed()
+	}
 }
 
 // Open loads every floor in the control root. It fails closed on an
@@ -427,8 +445,11 @@ func (s *Store) ensureDir(ctx context.Context, l Lineage) error {
 
 // writeEntry makes one entry durable: a temporary sibling is written and
 // synced, renamed into place and the directory synced. A crash leaves either
-// no entry or the complete one (a leftover temporary is ignored on load).
+// no entry or the complete one (a leftover temporary is ignored on load). The
+// end of ctx does not stop it: an error here fails the store for good (fail),
+// and a caller that gave up is no reason for that.
 func (s *Store) writeEntry(ctx context.Context, l Lineage, name string, b []byte) error {
+	ctx = context.WithoutCancel(ctx)
 	if err := s.ensureDir(ctx, l); err != nil {
 		return err
 	}

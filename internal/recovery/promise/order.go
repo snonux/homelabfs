@@ -70,10 +70,18 @@ type decision struct {
 // only for the counter-floor row; nil means etcd is unreachable. The grant
 // reads run without the store lock; the floors are then decided again, so a
 // floor raised meanwhile is honoured.
+//
+// When ctx ends before the floors were decided, Promise returns its error and
+// has promised nothing. Later it no longer matters: the write then runs to its
+// end (writeEntry).
 func (s *Store) Promise(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, grants GrantReader) (Result, error) {
 	var allocs map[fsapi.UUID]*coord.Allocation
 	for {
 		s.mu.Lock()
+		if err := ctx.Err(); err != nil { // the caller gave up, perhaps while it waited for the lock
+			s.mu.Unlock()
+			return Result{}, fmt.Errorf("promise: nothing was decided: %w", err)
+		}
 		r, done, needGrants, err := s.promiseLocked(ctx, pred, p, allocs)
 		s.mu.Unlock()
 		if done || err != nil {

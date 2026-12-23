@@ -204,8 +204,13 @@ func (s *replicationServe) report(what string, err error) {
 	s.lastErr = msg
 	s.mu.Unlock()
 	if !repeated {
-		s.log.Warn("replication-serve", "error", msg)
+		s.warn(what, err)
 	}
+}
+
+// warn logs err, repeated or not.
+func (s *replicationServe) warn(what string, err error) {
+	s.log.Warn("replication-serve", "error", what+": "+err.Error())
 }
 
 // dialBackoff spaces the redials of a peer whose dial failed: after n

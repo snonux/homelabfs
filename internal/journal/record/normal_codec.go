@@ -20,8 +20,9 @@ type normalHeader struct {
 
 // EncodeNormal returns complete, owned, canonical normal creator bytes: 3.0,
 // 3.1 for the lifetime and transition kinds, 3.2 for the RC05
-// release/policy kinds and the RC04 loss recovery kind 19, or 3.3 for the
-// EM20 placement kinds 28/29 and the SN21 transaction kinds 40-53.
+// release/policy kinds and the RC04 loss recovery kind 19, 3.3 for the
+// EM20 placement kinds 28/29 and the SN21 transaction kinds 40-53, or 3.4 for
+// the snapshot kinds 24-26.
 // It neither negotiates a capability nor establishes authority or commitment.
 func EncodeNormal(r NormalRecord) ([]byte, error) {
 	kind := normalKind(r.Payload)
@@ -42,8 +43,7 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	return normalEnvelope("HFSNREC\x00", kind, append(header, payload...))
 }
 
-// DecodeNormal validates one exact normal 3.0, 3.1, 3.2 or 3.3 frame and owns decoded
-// slices.
+// DecodeNormal validates one exact normal 3.0 to 3.4 frame and owns decoded slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
 	var r NormalRecord
@@ -276,6 +276,12 @@ func normalPayload(kind uint16) any {
 		return ForwardedReport{}
 	case NormalTransitionManifestKind:
 		return TransitionManifest{}
+	case NormalSnapshotBarrierKind:
+		return SnapshotBarrier{}
+	case NormalSnapshotHoldAckKind:
+		return SnapshotHoldAck{}
+	case NormalBackupReleaseKind:
+		return BackupRelease{}
 	case NormalPlacementTransitionKind:
 		return PlacementTransition{}
 	case NormalPlacementReadinessKind:
@@ -328,6 +334,8 @@ func normalRecordContext(r NormalRecord) error {
 		return transitionContext(r)
 	case PlacementTransition, PlacementReadiness:
 		return placementContext(r)
+	case SnapshotBarrier, SnapshotHoldAck, BackupRelease:
+		return snapshotContext(r)
 	case NormalLossRecovery:
 		return lossContext(r, p)
 	case txnPhase:
@@ -461,6 +469,10 @@ func controlPayload(kind uint16) any {
 		return ReadRequest{}
 	case ControlReadReplyKind:
 		return ReadReply{}
+	case ControlSnapshotAskKind:
+		return SnapshotAsk{}
+	case ControlSnapshotAnswerKind:
+		return SnapshotAnswer{}
 	case ControlFormationVoteKind:
 		return FormationVote{}
 	case ControlPlacementSummaryKind:
@@ -472,7 +484,7 @@ func controlPayload(kind uint16) any {
 }
 
 func controlKind(payload any) uint16 {
-	for kind := ControlManifestKind; kind <= ControlFormationVoteKind; kind++ {
+	for kind := ControlManifestKind; kind <= ControlSnapshotAnswerKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
 			return kind
 		}
