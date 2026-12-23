@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -28,7 +29,8 @@ import (
 
 const gcIntents = "gc-intents"
 
-// gcWait only bounds a wait that fails; no result depends on it.
+// gcWait only bounds a wait that fails; a loaded machine must not reach it, and
+// no result depends on it.
 var gcWait = 2 * time.Minute
 
 // gcDisk fails unlinks while failUnlink is set, after allow more of them.
@@ -212,7 +214,7 @@ func (f *gcFixture) appendOne() error {
 func (f *gcFixture) config(t *testing.T) ReplicationConfig {
 	opts := f.options(t)
 	opts.Held = []delivery.Held{{Stream: deliveryStream(id(2)), Source: f.src}}
-	return ReplicationConfig{Enabled: true, Delivery: opts, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Intents: f.disk,
+	return ReplicationConfig{Enabled: true, Delivery: opts, Promises: &PromiseOptions{Generation: id(11), Grants: &noGrant{}}, Retention: &RetentionOptions{Stream: deliveryStream(id(2)), Journal: id(50), Backend: f.disk, Intents: f.disk,
 		IntentDir: gcIntents, Leases: f.leases, Interval: 2 * time.Millisecond,
 		Exclusive: func(ctx context.Context, trim func() error) error {
 			f.append.Lock()
@@ -280,8 +282,9 @@ type gcLeases struct {
 	pins        []retention.Pin
 	edit        func(*record.ClosureCheckpoint, *RetentionEvidence)
 	archiveErr  error
-	onAcquire   func()
+	onAcquire   func(ctx context.Context)
 	onVerify    func()
+	onRelease   func(ctx context.Context) error // set before the node starts
 	taken, held int
 }
 
@@ -296,7 +299,7 @@ func (gcNoHolds) RecoveryHolds(record.UUID) ([]retention.Pin, error) { return ni
 
 func (l *gcLeases) set(edit func(l *gcLeases)) { l.mu.Lock(); defer l.mu.Unlock(); edit(l) }
 
-func (l *gcLeases) Acquire(context.Context, record.UUID) (RetentionLease, error) {
+func (l *gcLeases) Acquire(ctx context.Context, _ record.UUID) (RetentionLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held != 0 {
@@ -305,7 +308,7 @@ func (l *gcLeases) Acquire(context.Context, record.UUID) (RetentionLease, error)
 	l.taken++
 	l.held++
 	if l.onAcquire != nil {
-		l.onAcquire()
+		l.onAcquire(ctx)
 	}
 	var lease record.UUID
 	sum := sha256.Sum256([]byte{byte(l.taken), byte(l.taken >> 8), byte(l.taken >> 16), 7})
@@ -333,16 +336,33 @@ func (l *gcLeases) Acquire(context.Context, record.UUID) (RetentionLease, error)
 
 func (l *gcLease) Evidence() RetentionEvidence { return l.ev }
 
-func (l *gcLease) VerifyArchive(context.Context, record.OriginStream, uint64) error {
+// VerifyArchive also holds the caller to its range: from must reach the lowest
+// frame on the disk, or the end of its instance when that is partly unlinked.
+func (l *gcLease) VerifyArchive(_ context.Context, stream record.OriginStream, from, through uint64) error {
 	l.l.mu.Lock()
 	defer l.l.mu.Unlock()
+	lowest := uint64(1)
+	for lowest < through && !exists(l.l.f.disk, fmt.Sprintf("%s/s%020d.hfsn", segment.OriginDirectory(stream), lowest)) {
+		lowest++
+	}
+	if l.l.f.src.Remnant() {
+		lowest += uint64(gcLimits.Instance.Segments) - 1
+	}
+	if from == 0 || from > lowest || from > through {
+		l.l.f.t.Errorf("archive proof of frames %d to %d, but the trim can unlink from %d", from, through, lowest)
+	}
 	if l.l.onVerify != nil {
 		l.l.onVerify()
 	}
 	return l.l.archiveErr
 }
 
-func (l *gcLease) Release() error {
+func (l *gcLease) Release(ctx context.Context) error {
+	if l.l.onRelease != nil {
+		if err := l.l.onRelease(ctx); err != nil {
+			return err // still held
+		}
+	}
 	l.l.mu.Lock()
 	defer l.l.mu.Unlock()
 	l.l.held--
@@ -603,6 +623,9 @@ func TestRetentionReplicaSetAndAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
+	if err := n.Close(); err != nil { // the cleanup above will see the next node
+		t.Fatal(err)
+	}
 
 	f = newGCFixture(t, 8, 7)
 	cfg, _ = setup(t)
@@ -619,16 +642,17 @@ func TestRetentionReplicaSetAndAuthority(t *testing.T) {
 	f.wantIntact("no authority")
 }
 
-// An authority installed while a pass runs, the same one included, refuses
-// that pass before anything is unlinked.
+// The last check before the first unlink: an install generation that moved
+// during the pass refuses it. Every install waits for the pass (task fb5), so
+// the test moves the generation itself.
 func TestRetentionReinstallRefusesPass(t *testing.T) {
 	f := newGCFixture(t, 8, 7)
 	var node atomic.Pointer[Node]
-	f.leases.onAcquire = func() {
+	f.leases.onAcquire = func(context.Context) {
 		if n := node.Load(); n != nil {
-			if err := n.repl.Install(testAuthorityValue()); err != nil {
-				t.Error(err)
-			}
+			n.repl.mu.Lock()
+			n.repl.generation++
+			n.repl.mu.Unlock()
 		}
 	}
 	f.replicas[id(4)].offline.Store(true) // blocks until node is set
@@ -704,7 +728,7 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 	f := newGCFixture(t, 1, 1)
 	cfg, _ := setup(t)
 	rc := f.config(t)
-	rc.Retention = nil
+	rc.Retention, rc.Promises = nil, nil
 	rc.AuthorityFile = writeAuthority(t, cfg, id(1), 0o600)
 	cfg.Replication = rc
 	n, err := Start(context.Background(), cfg)
@@ -731,6 +755,8 @@ func TestRetentionOffByDefaultAndRefusals(t *testing.T) {
 		"no journal":   func(c *ReplicationConfig) { c.Retention.Journal = record.UUID{} },
 		"no intents":   func(c *ReplicationConfig) { c.Retention.IntentDir = "" },
 		"negative":     func(c *ReplicationConfig) { c.Retention.Interval = -1 },
+		"no promises":  func(c *ReplicationConfig) { c.Promises = nil },
+		"no release":   func(c *ReplicationConfig) { c.Retention.ReleaseTimeout = -1 },
 	} {
 		cfg, _ := setup(t)
 		cfg.Replication = f.config(t)

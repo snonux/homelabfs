@@ -573,12 +573,11 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 - A privileged process on the guest without a certificate can keep the 4
   handshake places busy and so delay new connections, not open ones. A pod's port
   can become a reserved one through source NAT, so the guest's filter rules stay the protection.
-- **No observer of the guest's VM process.** The backend ends an old boot's stage
-  when its `Launches` interface saw that process end, also for a `Stage` that was
-  still running then, and finishes an `Unstage` that was already recorded
-  (tested). The daemon has no such observer yet, and which boot ran in which
-  process is not kept over a daemon restart. Until both exist, a guest reboot
-  blocks the volume, for its own worker too, until an operator acts.
+- **The [observer of the guest's VM process](CSI-records.md#the-guests-vm-process-xb5)**
+  has never run on FreeBSD, and its key `guest_vm` is refused at the start until task `cc5` is done. The backend ends an old boot's stage
+  when it saw that process end, also for a `Stage` that was still running then, and
+  finishes an `Unstage` that was already recorded (tested). Without `guest_vm`, a guest
+  reboot blocks the volume, for its own worker too, until an operator acts.
 - Decided in `sa5`: a panic in a backend call stops publication until the daemon
   restarts, not the daemon: ending it would stop the data path of running pods.
   A failed record store does the same; in both cases the export keeps its state.
