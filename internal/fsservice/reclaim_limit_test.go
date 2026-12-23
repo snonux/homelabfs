@@ -3,9 +3,11 @@ package fsservice
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Review 2c5-1 B1: a reclaim cites every released pin of its object, and one
@@ -153,6 +155,72 @@ func TestRemoveObjectWithMoreReleasesThanAReclaimCites(t *testing.T) {
 			}
 			orphanOf(f, "last")
 		})
+	}
+}
+
+// Review 2c5-1 N1: a trim that moved the floor since the last command makes
+// the next one compact the release list in place, after it planned the
+// reclaim that cites it. The plan must hold a copy, or a citation is there
+// twice and the unlink answers IO.
+func TestUnlinkAfterATrimDroppedSomeReleases(t *testing.T) {
+	f := setup(t, "sim")
+	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
+	f.c.Storage.IntervalBytes = 1 << 10
+	f.c.Segment.MaximumBytes = 4 << 10
+	f.c.Reclamation = localPolicy(t, f)
+	f.start()
+	s := f.service
+	h := f.create(f.c.Storage.Root, "busy").Handle
+	a := f.create(f.c.Storage.Root, "a")
+	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
+	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
+	// pending reports a trim no command has seen yet that drops some of the
+	// citations and keeps some.
+	pending := func() bool {
+		s.sourceCut.Lock()
+		defer s.sourceCut.Unlock()
+		floor, below := storage.MarkSequence(s.anchor), 0
+		refs := s.releases[a.Attr.Object]
+		for _, r := range refs {
+			if r.Position.Sequence <= floor {
+				below++
+			}
+		}
+		return below > 0 && below < len(refs)
+	}
+	for i := 1; ; i++ {
+		if i > 5000 {
+			t.Fatal("fixture: no trim between two commands dropped some releases and kept others")
+		}
+		wearPins(f, "a", 1)
+		f.writeCommit(h, i)
+		for wait := 0; wait < 10 && !pending(); wait++ {
+			time.Sleep(100 * time.Microsecond)
+		}
+		if pending() {
+			break
+		}
+	}
+	f.ok(fsapi.Command{Operation: fsapi.Unlink, Parent: f.c.Storage.Root, Name: "a"})
+	assertCode(t, f.request(fsapi.Command{Operation: fsapi.Getattr, Object: a.Attr.Object}), fsapi.NotFound)
+}
+
+// Review 2c5-1 N6: a lookup that gets one ID and not the second for its pin
+// gives the first one back.
+func TestRefusedPinKeepsNoID(t *testing.T) {
+	f := setup(t, "sim")
+	f.start()
+	a := f.create(f.c.Storage.Root, "a")
+	f.ok(fsapi.Command{Operation: fsapi.Release, Handle: a.Handle})
+	f.ok(fsapi.Command{Operation: fsapi.Forget, Object: a.Attr.Object, Count: 1})
+	s := f.service
+	allowance := s.config.Apply.MaxFrames + s.config.Limits.Reservations*2 + s.config.Limits.Handles*2
+	for n := uint64(1 << 40); len(s.ids) < allowance-1; n++ {
+		s.ids[uid(n)] = true
+	}
+	assertCode(t, f.request(fsapi.Command{Operation: fsapi.Lookup, Parent: f.c.Storage.Root, Name: "a"}), fsapi.NoSpace)
+	if len(s.ids) != allowance-1 {
+		t.Fatalf("%d IDs after a refused lookup, want %d", len(s.ids), allowance-1)
 	}
 }
 

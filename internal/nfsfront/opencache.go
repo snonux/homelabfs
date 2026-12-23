@@ -290,7 +290,10 @@ func (s *Server) learnName(ctx context.Context, cred fsapi.Cred, k nameKey) (fsa
 		return fsapi.ObjectID{}, false
 	}
 	if !referenced {
-		return res.Attr.Object, true // a full volume (task 2c5): no name to keep
+		// No room for a reference (task 2c5), so no name to keep. The ID is
+		// extra caution, which no test holds: it lets the caller drop a
+		// cached handle of the object at once and not after IdleRelease.
+		return res.Attr.Object, true
 	}
 	if s.keepRef(ctx, cred, res.Attr.Object, k.dir, k.name) != nil {
 		return fsapi.ObjectID{}, false

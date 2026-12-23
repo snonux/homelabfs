@@ -325,6 +325,7 @@ func (s *Service) newLifetime(ctx context.Context, id fsapi.ObjectID) (*lifetime
 		}
 		pin, err := s.newUUID()
 		if err != nil {
+			s.unused(op)
 			return nil, err
 		}
 		if err = s.protect(ctx, op, s.pinOf(pin, id)); err != nil {
