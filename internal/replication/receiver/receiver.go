@@ -143,7 +143,7 @@ type Receiver struct {
 	vol       record.NormalVolume
 	streams   map[record.OriginStream]*copyState
 	// departed: streams whose origin left S but whose latest checkpoint is
-	// still in r's own stream (keep.go).
+	// still in r's own stream, or in one of an earlier launch (keep.go).
 	departed  map[record.OriginStream]*copyState
 	ownCursor *segment.OriginCursor
 	ownNext   uint64

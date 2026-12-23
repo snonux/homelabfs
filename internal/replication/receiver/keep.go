@@ -24,10 +24,16 @@ func trimmed(s segment.ReserveState) bool { return s.Withheld > 0 }
 // r's own stream be trimmed: it lies behindInstances back, or in the oldest
 // instance of a full stream. More frames than there are foreign streams must
 // follow it, so that writing them all again never makes the first one due. One
-// in an earlier lifetime's stream holds up nothing here.
+// in an earlier lifetime's stream holds up nothing here, but that stream. One of
+// an origin in S is written here anyway, as the first of this launch. One of an
+// origin that left S must be: nobody appends to the earlier stream any more, so
+// it would keep the frames behind it for good (task qb5).
 func (r *Receiver) behind(c *copyState, room segment.ReserveState) bool {
-	if !trimmed(room) || c.ck == nil || c.ck.seq == 0 {
+	if !trimmed(room) || c.ck == nil {
 		return false
+	}
+	if c.ck.seq == 0 {
+		return r.departed[c.stream] == c
 	}
 	instances := r.cfg.Own.Instances()
 	at := slices.IndexFunc(instances, func(in segment.OriginInstance) bool { return in.First <= c.ck.seq && c.ck.seq <= in.Last })
