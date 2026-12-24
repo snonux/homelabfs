@@ -100,8 +100,8 @@ func TestExpiredOperationsEndByThemselves(t *testing.T) {
 	}
 }
 
-// One guest's contradiction stops neither the end of another guest's operation nor fills the
-// audit with every call.
+// One guest's contradiction does not stop the end of another guest's operation, and it is
+// recorded once, not with every call.
 func TestEndExpiredBesideAnIncident(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -125,7 +125,7 @@ func TestEndExpiredBesideAnIncident(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := countEvents(r, EventIncident); n != 0 {
+	if n := countEvents(r, EventIncident); n != 1 {
 		t.Errorf("%d incidents written", n)
 	}
 	if err := r.b.CheckLaunch(uid(0x11), codec.NodeLaunch{Node: uid(0x21), Incarnation: uid(0xe0), Launch: uid(0xe8)}); err != nil {

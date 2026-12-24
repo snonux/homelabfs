@@ -108,3 +108,9 @@ func (s *StoreRig) Stops() int { return s.r.exec.stopCalls }
 func (s *StoreRig) Verify(res Result) error {
 	return verifier(s.r.t, s.r).Verify(fenceAtt(res, oldLaunch(0)))
 }
+
+// IsIncidentRecord reports whether raw is the audit record of an incident.
+func IsIncidentRecord(raw []byte) bool {
+	a, err := decodeAudit(raw)
+	return err == nil && a.Event == EventIncident
+}

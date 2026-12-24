@@ -2,10 +2,13 @@ package fencebroker_test
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	jr "git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Attacks of the review of mb5-recorded-stop (REVIEW-mb5-authorizer.md, second part).
@@ -52,11 +55,10 @@ func (a *asker) incidents() (n int) {
 	return n
 }
 
-// Finding E1: one broker killed at the wrong moment, one request before the write is
-// finished by the runbook, and this guest never gets a recorded stop again: not for this
-// launch, whose stop completed AFTER the incident, and for no later one. The first
-// proofs are good all the while. When this fails the gap is closed: turn it round.
-func TestKnownGapOneSettledIncidentEndsAllAnswers(t *testing.T) {
+// Finding E1, closed: a broker killed at the wrong moment, a request before the write is
+// finished by the runbook, and the answers still come: for this launch, whose stop
+// completed after the incident, and for each later one.
+func TestASettledIncidentEndsNoLaterAnswer(t *testing.T) {
 	t.Parallel()
 	for _, asked := range []bool{false, true} { // a request between the kill and the repair
 		a := interrupted(t)
@@ -71,23 +73,34 @@ func TestKnownGapOneSettledIncidentEndsAllAnswers(t *testing.T) {
 		if err := a.Verify(first); err != nil {
 			t.Fatalf("the first proof: %v", err)
 		}
-		if !asked {
-			a.accepted("nobody asked in between", a.Old(0), first, 1)
-			continue
+		if (a.incidents() > 0) != asked {
+			t.Errorf("asked %v: %d incidents", asked, a.incidents())
 		}
-		a.refused("settled before the stop (else the gap is closed)", a.Old(0), first.Ref, fencebroker.ErrIncident)
+		a.accepted("settled before the stop", a.Old(0), first, 1)
 		for n := byte(1); n < 4; n++ {
 			a.grant(a.Fresh(n))
-			a.refused("a later launch (else the gap is closed)", a.Fresh(n), a.stop(a.Fresh(n), n+1).Ref, fencebroker.ErrIncident)
+			a.accepted("a later launch", a.Fresh(n), a.stop(a.Fresh(n), n+1), 1+2*uint64(n))
 		}
 	}
 }
 
-// Finding E1, the other side: an incident that only RecordedStop or CheckLaunch saw is
-// in no record. After the tombstone was put back the answers go on. So the rule
-// counts who asked, not whether the store was continuous.
-func TestKnownGapAnIncidentThatNoRequestMetIsForgotten(t *testing.T) {
+// Finding E1, the other side, closed: whoever meets an incident inside the broker records it,
+// once. After the tombstone was put back there is no answer about a launch that ended before,
+// and there is one about a launch that ends later.
+func TestAnIncidentIsRecordedWhoeverMetIt(t *testing.T) {
 	t.Parallel()
+	for name, meet := range map[string]func(*asker) error{
+		"recorded stop": func(a *asker) error { _, err := a.b.RecordedStop(a.t.Context(), a.question(a.Old(0))); return err },
+		"launch":        func(a *asker) error { return a.b.CheckLaunch(a.VM(0), a.Old(0)) },
+		"grant":         func(a *asker) error { return a.Authorize(a.Fresh(1)) },
+		"guard":         func(a *asker) error { return a.b.Current(a.VM(0), codec.GuardBinding{}) },
+	} {
+		incidentMetBy(t, name, meet)
+	}
+}
+
+func incidentMetBy(t *testing.T, name string, meet func(*asker) error) {
+	t.Helper()
 	a := newAsker(t)
 	first := a.stop(a.Old(0), 1)
 	guard := fencebroker.TombstonePath(a.VM(0))
@@ -96,24 +109,36 @@ func TestKnownGapAnIncidentThatNoRequestMetIsForgotten(t *testing.T) {
 	delete(without, guard)
 	a.store = memStore(t, without)
 	a.start(&lifeline{left: -1})
-	a.refused("tombstone gone", a.Old(0), first.Ref, fencebroker.ErrIncident)
-	if err := a.b.CheckLaunch(a.VM(0), a.Old(0)); !errors.Is(err, fencebroker.ErrIncident) {
-		t.Fatal(err)
+	for range 3 {
+		if err := meet(a); !errors.Is(err, fencebroker.ErrIncident) {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 	put(t, a.store, guard, good[guard])
 	a.start(&lifeline{left: -1})
-	if a.incidents() != 0 {
-		t.Error("it is recorded: the gap is closed")
+	if n := a.incidents(); n != 1 {
+		t.Errorf("%s: %d incidents", name, n)
 	}
-	a.accepted("put back by hand", a.Old(0), first, 1)
+	a.refused(name+": put back by hand", a.Old(0), fencebroker.ErrIncident)
+	if err := a.Verify(first); err != nil {
+		t.Errorf("%s: the first proof: %v", name, err)
+	}
+	a.grant(a.Fresh(1))
+	a.accepted(name+": ended after it", a.Fresh(1), a.stop(a.Fresh(1), 2), 3)
 }
 
-// Finding E2: the floor notices a store and copy that were put back only until the new
-// history is longer than the lost one. The answer about L stays true, but the guard has
-// forgotten the stop of a later launch, about which this node has accepted an answer:
-// that launch may start again.
-func TestKnownGapTheFloorMissesALongerHistory(t *testing.T) {
+// Finding E2, closed: a store and copy that were put back and have forgotten the stop of a
+// later launch give no answer under the floor of a node that accepted that stop, however
+// long the new history grows. The floor may come from an answer or from the first proof.
+func TestTheFloorSeesALongerHistory(t *testing.T) {
 	t.Parallel()
+	for _, byProof := range []bool{false, true} {
+		longerHistory(t, byProof)
+	}
+}
+
+func longerHistory(t *testing.T, byProof bool) {
+	t.Helper()
 	a := newAsker(t)
 	old, one := a.Old(0), a.Fresh(1)
 	first := a.stop(old, 1)
@@ -121,33 +146,35 @@ func TestKnownGapTheFloorMissesALongerHistory(t *testing.T) {
 	store, copied := stored(t, a.store), stored(t, a.copy)
 	second := a.stop(one, 2)
 	a.accepted("the later launch ended for good", one, second, 3)
+	if byProof {
+		a.floor = a.proofFloor(second)
+		a.accepted("under the first proof", one, second, 3)
+		a.floor = a.proofFloor(second)
+	}
 
 	a.store, a.copy = memStore(t, store), memStore(t, copied)
 	a.start(&lifeline{left: -1})
 	if err := a.b.CheckLaunch(a.VM(0), one); err != nil {
 		t.Fatalf("the ended launch is not permitted again: %v", err)
 	}
-	q := a.question(old, first.Ref)
-	answer, err := a.b.RecordedStop(q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.verify(q, first.Attestation, answer); !errors.Is(err, codec.ErrGuard) {
-		t.Fatalf("the floor at once: %v", err)
-	}
+	a.refused("at once", old, fencebroker.ErrHistory)
 	a.grant(a.Fresh(2)) // revision 3, another history
-	a.grant(one)        // revision 4: longer than the floor
-	a.accepted("L again: the gap is closed if this is refused", old, first, 4)
-	if err := a.b.CheckLaunch(a.VM(0), one); err != nil {
-		t.Errorf("the ended launch: %v: the gap is closed", err)
+	a.refused("as long as the floor", old, fencebroker.ErrHistory)
+	a.grant(one) // revision 4: longer than the floor
+	a.refused("longer than the floor", old, fencebroker.ErrHistory)
+	a.stop(one, 3) // the same launch ends again, by another request
+	a.refused("with as many revocations", old, fencebroker.ErrHistory)
+	if a.incidents() != 0 {
+		t.Error("a floor that anybody can write was recorded as an incident")
 	}
-	a.refused("the later launch is forgotten", one, second.Ref, fencebroker.ErrNotFound)
+	a.floor = codec.Floor{}
+	a.accepted("without a floor, the limit in the text", old, first, 5)
 }
 
-// Where the answer goes further than the takeover specs of ad5 T2 (cb4a0a56, part 8, "The
-// guard after a recovery launch" and "A proof belongs to one attempt"). Each is
-// true about L; the texts have to agree which rule holds.
-func TestAnswersThatTheTakeoverSpecsRefuse(t *testing.T) {
+// The answers that differ from the takeover specs of ad5 T2 in the review, as decided:
+// a later revocation and a revocation by a request that ended UNKNOWN are no obstacle; a
+// tombstone that held a grant for a later launch when the end was seen is one.
+func TestAnswersAsTheTakeoverSpecsDecide(t *testing.T) {
 	t.Parallel()
 	unknown := func(a *asker, l codec.NodeLaunch, nonce byte) {
 		a.Host(true, 0)
@@ -161,23 +188,60 @@ func TestAnswersThatTheTakeoverSpecsRefuse(t *testing.T) {
 		first := a.stop(a.Old(0), 1)
 		a.grant(a.Fresh(1))
 		a.stop(a.Fresh(1), 2)
-		a.accepted("T2: no continuity", a.Old(0), first, 3)
+		a.accepted("a later stop", a.Old(0), first, 3)
 	})
 	t.Run("revoked by a request that ended unknown", func(t *testing.T) {
 		t.Parallel()
 		a := newAsker(t)
 		unknown(a, a.Old(0), 1)
-		a.accepted("T2: the operation that revoked it is COMPLETED", a.Old(0), a.stop(a.Old(0), 2), 1)
+		a.accepted("the end was seen later", a.Old(0), a.stop(a.Old(0), 2), 1)
 	})
 	t.Run("the attested tombstone held a grant", func(t *testing.T) {
 		t.Parallel()
 		a := newAsker(t)
 		unknown(a, a.Old(0), 1)
 		a.grant(a.Fresh(1)) // while L may still run
-		first := a.stop(a.Old(0), 2)
-		a.accepted("T2: no continuity", a.Old(0), first, 2)
+		a.stop(a.Old(0), 2)
+		a.refused("granted before the end was seen", a.Old(0), fencebroker.ErrHistory)
 		if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); err != nil {
 			t.Errorf("the grant: %v", err)
 		}
 	})
+}
+
+// Finding E3: the views of question, request and present inventory. Whatever differs is
+// refused by its name, and a view that lives on elsewhere is never closed.
+func TestRecordedStopComparesTheViews(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	first := a.stop(a.Old(0), 1)
+	v := a.Views()
+	other := jr.UUID{0xee}
+	for name, c := range map[string]struct {
+		launch codec.NodeLaunch
+		views  []jr.UUID
+		named  string
+	}{
+		"unchanged":                   {a.Old(0), v, ""},
+		"a later launch without them": {a.Fresh(1), nil, ""},
+		"a later launch, new view":    {a.Fresh(1), []jr.UUID{other}, ""},
+		"one was never there":         {a.Old(0), v[:1], fmt.Sprint(v[1])},
+		"one more was there":          {a.Old(0), []jr.UUID{v[0], v[1], other}, fmt.Sprint(other)},
+		"one is in a later launch":    {a.Fresh(1), v[1:], fmt.Sprint(v[1])},
+	} {
+		a.Present(c.launch, c.views...)
+		q := a.question(a.Old(0))
+		answer, err := a.b.RecordedStop(t.Context(), q)
+		if c.named == "" {
+			if err == nil {
+				_, err = a.verify(q, answer)
+			}
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		} else if !errors.Is(err, codec.ErrViews) || !strings.Contains(err.Error(), c.named) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	a.accepted("in the end", a.Old(0), first, 1)
 }
