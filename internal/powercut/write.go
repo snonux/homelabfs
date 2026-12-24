@@ -57,6 +57,8 @@ type writer struct {
 	// disk stands in for the disk of every other volume job in tests: it sets Source
 	// and Data.
 	disk func(j Job, o *nfsdev.GateOptions)
+	// served are the daemons that run (daemon.go); they end with the writer.
+	served map[*served]bool
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -73,6 +75,8 @@ func Init(ctx context.Context, r Round) error {
 			_, err = os.Stat(j.Dir)
 		case j.Kind == KindFrames:
 			err = os.Mkdir(j.Dir, 0o700)
+		case j.Kind == KindDaemon:
+			err = initDaemon(ctx, j.Dir)
 		default:
 			err = nfsdev.Init(ctx, j.Dir, 0o700)
 		}
@@ -99,6 +103,7 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 			}
 		}()
 	}
+	defer w.endDaemons()
 	return w.listen(in)
 }
 
@@ -161,6 +166,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 	switch {
 	case j.Kind == KindFrames:
 		return w.frames(j)
+	case j.Kind == KindDaemon:
+		return w.daemon(ctx, j)
 	case j.Resume:
 		return w.start(ctx, j)
 	case j.Restart:
@@ -244,6 +251,8 @@ func passed(j Job, st fsservice.ReuseStatus) string {
 		return "there was no kept store"
 	case j.Point == string(failpoint.RecoverRedoWrite):
 		return nothingToRedo
+	case j.Case == CaseTrimmedStart && j.Point == string(failpoint.StoragePayloadWritten):
+		return noDataToRedo
 	}
 	return "reused, but it did not stop"
 }
@@ -310,6 +319,9 @@ func tick(n int, took time.Duration) time.Duration {
 // volume.
 func (w *writer) start(ctx context.Context, j Job) error {
 	<-w.armed
+	if first, err := firstFrame(j.Dir); j.Case == CaseTrimmedStart && (err != nil || first <= 1) {
+		return fmt.Errorf("the journal of the left volume begins at frame %d: no trim came before its cut (%w)", first, errors.Join(err, errUntrimmed))
+	}
 	o, arm, y, err := w.hold(j)
 	if err != nil {
 		return err
@@ -341,15 +353,60 @@ func (w *writer) start(ctx context.Context, j Job) error {
 // still held it: the start then has to reclaim them, and the commit of that
 // could trim before the REUSE pointer is written (task dc5).
 func (w *writer) restart(ctx context.Context, j Job) error {
+	s, err := w.withoutTrim(ctx, j)
+	if err != nil || s == nil {
+		return err
+	}
+	if j.Case == CaseFirstTrim {
+		return w.firstTrim(ctx, j, s)
+	}
+	return w.start(ctx, j)
+}
+
+// withoutTrim is restart's first half. It returns the script where it stands, or nil if
+// the recorder is gone.
+func (w *writer) withoutTrim(ctx context.Context, j Job) (*Script, error) {
 	first := j
 	first.Trim, first.Reuse = false, j.KeptIndex
 	c, err := openVolume(ctx, first, nfsdev.GateOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c.v.Reclamation.SetReferences(func(fsapi.ObjectID) bool { return true })
 	s := j.script()
 	for n := 1; n <= j.MinAcks; n++ {
+		if !w.admit(j.Name, n) {
+			return nil, nil
+		}
+		if err := c.run(s.Next()); err != nil {
+			return nil, fmt.Errorf("command %d: %w", n, err)
+		}
+		w.say("A %s %d", j.Name, n)
+	}
+	if err := c.v.Close(); err != nil {
+		return nil, fmt.Errorf("stop before the restart: %w", err)
+	}
+	return s, nil
+}
+
+// firstTrim starts the volume with Trim and writes on until its first trim stops at the
+// job's point. The point is armed before the start, so no trim comes before it.
+func (w *writer) firstTrim(ctx context.Context, j Job, s *Script) error {
+	<-w.armed
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
+	if err := arm(); err != nil {
+		return err
+	}
+	c, err := openVolume(ctx, j, o)
+	if err != nil {
+		w.miss(j, err)
+		return nil
+	}
+	y.opened(c)
+	for n := j.MinAcks + 1; n <= maxOps; n++ {
 		if !w.admit(j.Name, n) {
 			return nil
 		}
@@ -358,10 +415,7 @@ func (w *writer) restart(ctx context.Context, j Job) error {
 		}
 		w.say("A %s %d", j.Name, n)
 	}
-	if err := c.v.Close(); err != nil {
-		return fmt.Errorf("stop before the restart: %w", err)
-	}
-	return w.start(ctx, j)
+	return fmt.Errorf("no trim within %d commands", maxOps)
 }
 
 // frames appends frames to the job's files, one WriteAt and one fsync each,

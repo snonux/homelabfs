@@ -28,6 +28,9 @@ a loss in it is still a FAIL.
 | pointer (`--trim`) | 8 | |
 | undo (`--undo`) | 6 | 1 at each of 3 points |
 
+The counts of `--trimmed` and `--daemon` are in
+[their run sheet](Power-cut-trim-window.md#4-pass-fail-and-inconclusive).
+
 One job of an opt-in group in the evidence asks for the counts of its whole
 group.
 

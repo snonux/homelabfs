@@ -12,6 +12,7 @@ it begins (`room_wanted` in the driver):
 |---|---|
 | a plain round | 0.25 GiB: 0.23 measured in r4 |
 | a round with `--trim` | 0.5 GiB: 0.43 measured. Two rounds with the trim, pace and pointer jobs grew the disk image by 460 and 440 MB (FreeBSD 15.1 in a VM, 2026-12-23) |
+| what `--trimmed` adds to a round, and what `--daemon` adds | 0.25 GiB each: **assumed**, they write less than the jobs of `--trim` |
 | what `--undo` adds to a round (no window in the lab has it) | 0.25 GiB: **assumed**, it fills one journal dataset of 96 MiB |
 | `j0`, `bench` and `full` | 5.5 GiB: 4.2 measured in r4 for the first two; `full` ended after the last reading, so its 5 volumes of about 200 MB are added |
 
@@ -21,6 +22,7 @@ it begins (`room_wanted` in the driver):
 | 12 rounds with every case; 24 rounds | 22 GiB; 28 GiB |
 | `--trim --short`, 12 rounds; 24 | 17 GiB; 29 GiB |
 | `--trim`, 24 rounds with every case | 40 GiB |
+| `--trimmed --daemon --bound --short`, 12 rounds | 23 GiB |
 | `--undo --short`, 12 rounds | 17 GiB |
 
 The quota is 40 GiB and about 37 GiB were free before r4, so 24 rounds with `--trim` need

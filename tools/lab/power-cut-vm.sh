@@ -3,20 +3,22 @@
 # under qemu on a workstation. NOT the lab: it says nothing about f3, bhyve or its disk,
 # and `judge` refuses its evidence beside a lab run's. It needs no root and makes no VM.
 #
-#   power-cut-vm.sh --vm DIR --bin DIR --run RUN --evidence DIR [--trim] [--undo] [--last N] CASE...
+#   power-cut-vm.sh --vm DIR --bin DIR --run RUN --evidence DIR [--trim] [--undo] [--trimmed] [--daemon] [--last N] CASE...
 #
 # CASE  cuts     rounds 1 to N (12) and the last left volume
 #       full     the five attempts
+#       bound    the bounds of a start, as in Power-cut-trim-window.md
 #       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
 # --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
 #       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).
 #       The guest has a pool hfsdata0 with 11 GiB free. Nothing in it is ever removed.
-# --bin has hfs-powercut (Linux), hfs-powercut.freebsd and, for zfsfull, segment.test (FreeBSD).
+# --bin has hfs-powercut (Linux), hfs-powercut.freebsd and, for zfsfull, segment.test (FreeBSD);
+#       for --daemon homelabfs.freebsd, for bound storagecrash.test.freebsd.
 # RUN   is power-cut-YYYYMMDD-rN, never used before in this VM. --evidence must be new.
 # Exit: 0 every case ran (the verdict is in verdict.txt), 1 STOP, 2 refused.
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-VM='' BIN='' RUN='' E='' LAST=12 OPT=() CASES=() RECORDER=''
+VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() RECORDER=''
 WAIT=${HFS_POWERCUT_VM_WAIT:-900} # the longest wait for a boot, a round or a full dataset
 
 refuse() { echo "REFUSED $*" >&2; exit 2; }
@@ -81,6 +83,11 @@ cuts() {
 	local n
 	for n in $(seq -f %02g "$LAST"); do cut_round "$n"; judged; done
 	guest left "$n" >"$E/left.new" && mv "$E/left.new" "$E/cut-$n/left.json" || stop 'the last left volume'
+}
+
+bound() {
+	mkdir "$E/bound"
+	guest bound redo >"$E/bound/redo.txt" && guest bound history >"$E/bound/history.txt" || stop 'a bound does not hold, or its test did not run'
 }
 
 full() {
@@ -155,7 +162,9 @@ while [ $# -gt 0 ]; do
 		[ $# -ge 2 ] || refuse "$1 wants a value"
 		case $1 in --vm) VM=$2 ;; --bin) BIN=$2 ;; --run) RUN=$2 ;; --evidence) E=$2 ;; --last) LAST=$2 ;; esac
 		shift ;;
-	--trim | --undo) OPT+=("$1") ;;
+	--trim | --undo | --trimmed) OPT+=("$1") ;;
+	--daemon) OPT+=("$1") EXTRA+=(homelabfs) ;;
+	bound) CASES+=("$1") EXTRA+=(storagecrash.test) ;;
 	cuts | full | zfsfull) CASES+=("$1") ;;
 	*) refuse "$1: see the head of this file" ;;
 	esac
@@ -164,7 +173,7 @@ done
 [[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $VM == /* && $BIN == /* && $E == /* && ${#CASES[@]} -gt 0 ]] ||
 	refuse 'wants --vm, --bin and --evidence as absolute paths, --run and a case: see the head of this file'
 [ -x "$VM/run.sh" ] && [ -x "$VM/vssh" ] || refuse "$VM has no run.sh or vssh"
-TOOL=$BIN/hfs-powercut ROOT=/pc-$RUN FILES=(hfs-powercut hfs-powercut.freebsd)
+TOOL=$BIN/hfs-powercut ROOT=/pc-$RUN FILES=(hfs-powercut hfs-powercut.freebsd "${EXTRA[@]/%/.freebsd}")
 [[ " ${CASES[*]} " != *' zfsfull '* ]] || FILES+=(segment.test)
 for f in "${FILES[@]}"; do [ -f "$BIN/$f" ] || refuse "$BIN has no $f"; done
 mkdir "$E" || refuse "$E must be new"
@@ -177,6 +186,9 @@ trap 'exit 1' INT TERM HUP
 start_vm
 guest setup >"$E/guest-setup.txt" 2>&1 || stop "setup: $(tail -n 1 "$E/guest-setup.txt")"
 put "$BIN/hfs-powercut.freebsd" bin/hfs-powercut.new && guest tool "$(sha256sum <"$BIN/hfs-powercut.freebsd" | cut -d ' ' -f 1)" || stop 'the tool in the guest'
+for f in "${EXTRA[@]}"; do
+	put "$BIN/$f.freebsd" "bin/$f.new" && guest extra "$f" "$(sha256sum <"$BIN/$f.freebsd" | cut -d ' ' -f 1)" || stop "$f in the guest"
+done
 for c in "${CASES[@]}"; do echo "== $c"; "$c"; judged; done
 echo "Every case ran. A VM, NOT the lab:"
 tail -n 12 "$E/verdict.txt"

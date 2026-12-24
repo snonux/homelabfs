@@ -216,6 +216,8 @@ func (c *recorder) line(text string) error {
 		return fmt.Errorf("line %q", text)
 	}
 	switch i := slices.IndexFunc(c.round.Jobs, func(j Job) bool { return j.Name == f[1] }); {
+	case f[0] == "D" && i >= 0:
+		// For the reader of acks.log: what the daemon job does (daemon.go).
 	case f[0] == "A" && len(f) == 3:
 		return c.ack(f[1], f[2])
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":
@@ -266,7 +268,7 @@ func (c *recorder) ack(key, number string) error {
 		return fmt.Errorf("acknowledgement %q of %q follows %d", number, key, c.acks.Count[key])
 	}
 	c.acks.Count[key] = n
-	if j.Kind != KindVolume {
+	if j.Kind == KindFrames {
 		return nil
 	}
 	return c.send(fmt.Sprintf("C %s %d", key, n))

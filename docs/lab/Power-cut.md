@@ -327,7 +327,7 @@ For trying a build on a workstation with qemu: the same guest script and tool, t
 
 ```sh
 tools/lab/power-cut-vm.sh --vm /DIR --bin /DIR --run power-cut-YYYYMMDD-rN --evidence /DIR \
-    [--trim] [--undo] [--last N] cuts|full|zfsfull...
+    [--trim] [--undo] [--trimmed] [--daemon] [--last N] cuts|full|zfsfull|bound...
 ```
 
 It makes no VM and needs no root. The folder of `--vm` has `run.sh` (starts it), `vssh` (runs one
@@ -554,7 +554,8 @@ never opened. Over all four `judge` says INCONCLUSIVE, only for r3's empty `flus
   which wrote none in all 3 rounds; and a cut during a rebuild;
 - a write that failed inside a frame: 0 of 5 in `full`, so gc5's undo is not shown on the lab;
 - with trim: a cut in the start of a trimmed volume, in a volume's first trim or between two
-  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5);
+  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5;
+  [a window for most of it is prepared](Power-cut-trim-window.md));
 - a disk that leaves out a sync, and a power loss of f3 itself.
 
 Rocky was down for 39 and 22 min. After r5 its start waited for memory until

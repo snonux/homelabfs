@@ -38,25 +38,40 @@ type need struct {
 
 // needs lists the cases that are asked for. A job of an opt-in group in the
 // evidence asks for its whole group.
+//
+// Rounds with Trimmed have no plain start: they leave a trimmed volume. The plain case is
+// asked for unless no round has one and Trimmed is there.
 func needs(o Options, rounds []RoundEvidence) []need {
+	plain := false
 	for _, e := range rounds {
 		for _, j := range e.Round.Jobs {
-			o.Trim = o.Trim || j.Trim
+			o.Trim = o.Trim || slices.Contains([]string{CaseTrim, CasePace, CasePointer}, j.Case)
 			o.Undo = o.Undo || j.Case == CaseUndo
+			o.Trimmed = o.Trimmed || j.Case == CaseTrimmedStart || j.Case == CaseFirstTrim
+			o.Daemon = o.Daemon || j.Case == CaseDaemon
+			plain = plain || j.Case == CaseStart
 		}
 	}
 	n := []need{
 		{CaseWrite, 16, nil, 0},
 		{CaseCheckpoint, 8, checkpointPoints, 1},
 		{CaseRotation, 6, rotationPoints, 1},
-		{CaseStart, 6, startPoints, 1},
 		{CaseTear, 96, []string{"tear4k", "tear66k", "tear1m"}, 24},
+	}
+	if plain || !o.Trimmed {
+		n = slices.Insert(n, 3, need{CaseStart, 6, startPoints, 1})
 	}
 	if o.Trim {
 		n = append(n, need{CaseTrim, 8, trimPoints, 1}, need{CasePace, 8, pacePoints, 1}, need{CasePointer, 8, pointerPoints, 8})
 	}
 	if o.Undo {
 		n = append(n, need{CaseUndo, 6, undoPoints, 1})
+	}
+	if o.Trimmed {
+		n = append(n, need{CaseTrimmedStart, 8, trimmedStartPoints, 1}, need{CaseFirstTrim, 6, firstTrimPoints, 2})
+	}
+	if o.Daemon {
+		n = append(n, need{CaseDaemon, 8, daemonPoints, 4})
 	}
 	return n
 }

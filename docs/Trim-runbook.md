@@ -22,7 +22,8 @@ Only on disposable lab and canary volumes, and only when every gate in
 [When Trim may go on](spec/Durability/03-reuse-trim-performance.md#redo-of-a-torn-block-storage-step-s6b-task-m65-2026-12-19)
 is met. **On 2026-12-24 not every gate is met, so do not set the key yet:** open are the
 undo of half a frame on a full dataset, the ZFS measurements of the plan, and a power-cut
-window with this key through the daemon (task o55 cut the mechanism 20 times, not this key).
+window with this key through the daemon (task o55 cut the mechanism 20 times, not this key;
+[the run sheet](lab/Power-cut-trim-window.md) is prepared and has not run).
 Know these three things first:
 
 - **The disk must honour flushes.** bhyve's NVMe disk does not; `virtio-blk` does

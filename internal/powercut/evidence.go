@@ -74,6 +74,10 @@ type Miss struct {
 // no frame to redo, so that it never came to the point of a redone frame.
 const nothingToRedo = "reused: no frame after the checkpoint"
 
+// noDataToRedo is what it says of the start of a trimmed volume whose redo, if there was
+// one, wrote no file data.
+const noDataToRedo = "reused: the redo wrote no file data"
+
 // rewritten is the one reason to rebuild that can be harmless: the redo of a frame
 // had to merge into a block that the run before had already written again, after
 // its last checkpoint. It is matched whole, so a new wording is no harmless reason
@@ -85,7 +89,9 @@ var rewritten = regexp.MustCompile("^" + regexp.QuoteMeta(storage.ErrReuseRefuse
 // harmless reports whether why explains, without a fault, that the job's start
 // did not stand at its point or did not reuse its store.
 func harmless(j Job, why string, b *BlockReport, synced int) bool {
-	return rewritten.MatchString(why) && b.harmless(synced) || why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite)
+	return rewritten.MatchString(why) && b.harmless(synced) ||
+		why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite) ||
+		why == noDataToRedo && j.Case == CaseTrimmedStart && j.Point == string(failpoint.StoragePayloadWritten)
 }
 
 // EndedByCut is the only end of a writer that a round may have.

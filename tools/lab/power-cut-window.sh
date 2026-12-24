@@ -2,19 +2,22 @@
 # power-cut-window.sh (task o55): the workstation driver of the power-cut test
 # of the storage core. docs/lab/Power-cut.md binds; read it first.
 #
-#   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD
+#   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD [--daemon-bin FREEBSD] [--bound-bin FREEBSD]
 #   power-cut-window.sh facts  --run RUN [the window's options but --apply]    (read-only)
 #   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts | --short]
-#                             [--clean OLDRUN]... [--apply]
+#                             [--trimmed] [--daemon] [--bound] [--clean OLDRUN]... [--apply]
 #                             (--only-cuts: cuts and left; --short: flush as well; --clean: remove the
 #                             dataset of that older, finished run from the guest first; plan and facts take it too)
 #   power-cut-window.sh finish --run RUN [--apply]        (repeatable)
 #   power-cut-window.sh finish --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)
 #   power-cut-window.sh owed                              (which run may have left Rocky down; read-only)
-#   power-cut-window.sh judge  [--trim] [--undo] EVIDENCE... (offline)
+#   power-cut-window.sh judge  [--trim] [--undo] [--trimmed] [--daemon] EVIDENCE... (offline)
+#
+# --trimmed, --daemon (homelabfs of --daemon-bin) and --bound (the test binary of
+# --bound-bin) are the later window of docs/lab/Power-cut-trim-window.md.
 #
 # RUN is power-cut-YYYYMMDD-rN. --evidence DIR and --private DIR replace
-# docs/lab/results/YYYYMMDD-power-cut-rN and $HOME/hfs-RUN (the two binaries).
+# docs/lab/results/YYYYMMDD-power-cut-rN and $HOME/hfs-RUN (the binaries).
 # Log, Rocky's stop and start, the guest's start and stop and `finish` are
 # fence-window.sh's, the lock and what a run owes fence-owed.sh's, both sourced
 # unchanged. So are the exit codes: 0 passed, 1 STOP, 2 refused, 3 a dry run.
@@ -37,11 +40,11 @@ GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
 # What a run writes on f3, in quarters of a GiB (room_wanted).
-ROUND=1 TRIMMED=1 UNDONE=1 MEASURED=22
+ROUND=1 TRIMMED=1 UNDONE=1 MEASURED=22 FLOORED=1 SERVED=1
 CLEAN=()   # the older runs whose datasets are removed before setup
 LEFTOUT='' # what a slow disk left no time for
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
-GBIN='' OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 WITHOUT='' RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
+GBIN='' DBIN='' BBIN='' BOUND=0 OPT=() FIRST=1 LAST=12 ONLYCUTS=0 SHORT=0 WITHOUT='' RECORDER='' ROOT='' TOOL='' GPID='' GSTART=''
 
 fence_usage() {
 	sed -n '5,14p' "${BASH_SOURCE[0]}" >&2
@@ -54,13 +57,15 @@ fence_parse() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--apply) APPLY=1 AF=(--apply) ;;
-		--trim | --undo) OPT+=("$1") ;;
+		--trim | --undo | --trimmed | --daemon) OPT+=("$1") ;;
+		--bound) BOUND=1 ;;
 		--only-cuts) ONLYCUTS=1 ;;
 		--short) SHORT=1 ;;
-		--run | --bin | --guest-bin | --evidence | --private | --first | --last | --clean | --close-by-hand)
+		--run | --bin | --guest-bin | --daemon-bin | --bound-bin | --evidence | --private | --first | --last | --clean | --close-by-hand)
 			[ $# -ge 2 ] || fence_usage
 			case $1 in
 			--run) FRUN=$2 ;; --bin) BIN=$2 ;; --guest-bin) GBIN=$2 ;; --evidence) E=$2 ;;
+			--daemon-bin) DBIN=$2 ;; --bound-bin) BBIN=$2 ;;
 			--private) PRIV=$2 ;; --first) FIRST=$2 ;; --last) LAST=$2 ;; --clean) CLEAN+=("$2") ;;
 			--close-by-hand) CLOSING=1 REASON=$2 ;;
 			esac
@@ -87,6 +92,7 @@ fence_parse() {
 	mapfile -t CASES < <(seq -f 'cut-%02g' "$FIRST" "$LAST")
 	CASES+=(left)
 	[ "$ONLYCUTS" = 1 ] || CASES=(flush "${CASES[@]}")
+	[ "$BOUND" = 0 ] || CASES+=(bound)
 	[ "$ONLYCUTS$SHORT" != 00 ] || CASES+=(j0 bench full)
 	[ "$ONLYCUTS$SHORT" != 11 ] || fence_usage # which of the two was meant?
 	[ "$ONLYCUTS" = 0 ] || WITHOUT=' --only-cuts: without flush, j0, bench and full'
@@ -111,9 +117,23 @@ check_step() {
 	[ "$ACTION" != facts ] || [ -z "$(owing)" ] || die 'another run owes its finish: that comes first'
 	base_check_step
 	check_clean
+	[ "$ACTION" != window ] || planned_extras
 	[ "$ACTION" != window ] || "$TOOL" plan -run "$FRUN" -root "$ROOT" -number "$FIRST" "${OPT[@]}" >/dev/null ||
 		die 'the reviewed hfs-powercut cannot plan this window'
 	[ "$ACTION" != window ] || facts_cover
+}
+# with OPTION: this window was asked for with it.
+with() { [[ " ${OPT[*]} " == *" $1 "* ]]; }
+# extras: the binaries besides the tool that this window needs in the guest.
+extras() {
+	if with --daemon; then echo homelabfs; fi
+	if [ "$BOUND" = 1 ]; then echo storagecrash.test; fi
+}
+planned_extras() {
+	local x
+	for x in $(extras); do
+		grep -q "/$x\.freebsd\$" "$E/plan.sha256sums" 2>/dev/null || die "this window needs $x in the guest: plan did not get it (--daemon-bin, --bound-bin)"
+	done
 }
 # facts_cover: facts asked f3 for the room of these cases, or of more. A dry run
 # without facts has nothing to compare.
@@ -179,20 +199,25 @@ fence_close() {
 	say '(This driver put no key and no helper on f3.)'
 }
 
+for_freebsd() { [[ $(head -c 8 "$2" | od -An -tu1) =~ ^\ *127\ +69\ +76\ +70\ +2\ +1\ +1\ +9$ ]] || die "$1 is no FreeBSD binary"; }
 fence_plan() {
 	local c
 	for c in ssh python3 sha256sum flock timeout tail sync; do type -P "$c" >/dev/null || die "this workstation has no $c"; done
 	[ -f "$BIN" ] && [ -f "$GBIN" ] || die 'plan needs --bin and --guest-bin (hfs-powercut for this workstation and for FreeBSD)'
-	[[ $(head -c 8 "$GBIN" | od -An -tu1) =~ ^\ *127\ +69\ +76\ +70\ +2\ +1\ +1\ +9$ ]] || die '--guest-bin is no FreeBSD binary'
+	for_freebsd --guest-bin "$GBIN"
+	[ -z "$DBIN" ] || for_freebsd --daemon-bin "$DBIN"
+	[ -z "$BBIN" ] || for_freebsd --bound-bin "$BBIN"
 	[ ! -e "$E/plan.sha256sums" ] || die "$E is used: a run number and its folder are never reused"
 	check_clean
 	mkdir -p "$E"
 	(umask 077 && mkdir "$PRIV") || die "cannot make $PRIV"
 	cp "$BIN" "$TOOL" && cp "$GBIN" "$TOOL.freebsd" || die "cannot copy to $PRIV"
+	[ -z "$DBIN" ] || cp "$DBIN" "$PRIV/homelabfs.freebsd" || die "cannot copy to $PRIV"
+	[ -z "$BBIN" ] || cp "$BBIN" "$PRIV/storagecrash.test.freebsd" || die "cannot copy to $PRIV"
 	echo "$FRUN" >"$E/run"
 	git -C "$REPO" rev-parse HEAD >"$E/commit" 2>/dev/null || echo unknown >"$E/commit"
 	(cd "$REPO" && sha256sum "${FENCE_TOOLS[@]}") >"$E/plan.sha256sums"
-	for c in "$TOOL" "$TOOL.freebsd"; do echo "$(sha_of "$c")  ${c/#"$HOME/"/"$TILDE"}" >>"$E/plan.sha256sums"; done
+	for c in "$TOOL" "$PRIV"/*.freebsd; do echo "$(sha_of "$c")  ${c/#"$HOME/"/"$TILDE"}" >>"$E/plan.sha256sums"; done
 	note_plan
 	say "plan $E/plan.sha256sums sha256 $(sha_of "$E/plan.sha256sums")"
 	clean_plan
@@ -213,11 +238,17 @@ pc_host() { f3_tool power-cut-host.sh "$@"; }
 # Not measured, so assumed:
 #   UNDONE    what --undo adds: one volume that fills a journal dataset of 96 MiB, as in
 #             full, where that is about 200 MB, so one more plain round
-# flush writes next to nothing. The 15 GiB before j0 are below 2 * MEASURED + 5.
+#   FLOORED   what --trimmed adds: one volume of 700 small writes, and 390 more in the one
+#             that is left: less than the three volumes of --trim
+#   SERVED    what --daemon adds: up to 300 writes of 64 KiB, each in the journal and
+#             in the file: 40 MB, and what ZFS adds to synced writes
+# flush and bound (12 MB) write next to nothing. The 15 GiB before j0 are below 2 * MEASURED + 5.
 room_wanted() {
 	local each=$ROUND quarters
-	[[ " ${OPT[*]} " != *' --trim '* ]] || each=$((each + TRIMMED))
-	[[ " ${OPT[*]} " != *' --undo '* ]] || each=$((each + UNDONE))
+	! with --trim || each=$((each + TRIMMED))
+	! with --undo || each=$((each + UNDONE))
+	! with --trimmed || each=$((each + FLOORED))
+	! with --daemon || each=$((each + SERVED))
 	quarters=$(((LAST - FIRST + 1) * each))
 	[ "$ONLYCUTS$SHORT" != 00 ] || quarters=$((quarters + MEASURED))
 	echo $(((2 * quarters + 3) / 4 + 5))
@@ -306,6 +337,7 @@ note_free() {
 	fi
 }
 up() { # the guest runs, with the run's dataset and tool
+	local x
 	if [ -z "$GPID" ] || ! [ "$(host guest 2>/dev/null)" = "$GPID $GSTART" ]; then start_guest || return 1; fi
 	[ ! -f "$E/guest-ready" ] || return 0
 	clean_old || return 1
@@ -313,6 +345,9 @@ up() { # the guest runs, with the run's dataset and tool
 	in_guest 300 setup >"$E/guest-setup.txt" 2>&1 || { tail -n 3 "$E/guest-setup.txt"; return 1; }
 	FENCE_CALL=600 put "$TOOL.freebsd" bin/hfs-powercut.new || return 1
 	in_guest 300 tool "$(sha_of "$TOOL.freebsd")" || return 1
+	for x in $(extras); do
+		FENCE_CALL=600 put "$PRIV/$x.freebsd" "bin/$x.new" && in_guest 300 extra "$x" "$(sha_of "$PRIV/$x.freebsd")" || return 1
+	done
 	touch "$E/guest-ready"
 }
 
@@ -392,6 +427,14 @@ case_j0() {
 	else
 		left_out 'j0 1024' 'it writes as much as j0 64'
 	fi
+}
+
+# case_bound: measurements 1 and 2 of plan 6 on ZFS. A bound that does not hold fails its
+# test, and that ends the window; the times are only noted.
+case_bound() {
+	measured "$D/redo.txt" bound redo && measured "$D/history.txt" bound history || return 1
+	! grep -hE '(N=|k=)[ 0-9]+:' "$D"/*.txt || return 0
+	left_out 'the numbers of bound' 'no measurement ended'
 }
 
 # Each repeat goes through the sizes in the other direction.
@@ -566,7 +609,7 @@ run_case() {
 	fi
 	# The last left volume is part of the round before it: it has no limit.
 	limit=$LIMIT
-	case $C in j0 | bench) limit=$MEASURE ;; esac
+	case $C in j0 | bench | bound) limit=$MEASURE ;; esac
 	if [ "$C" != left ] && late "$limit"; then
 		left_out "$C" "$limit s since Rocky stopped; no new case"
 		return 0

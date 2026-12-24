@@ -17,6 +17,9 @@ import (
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
+// onlyOneUnlink is why a first trim is no sample behind its first unlink.
+const onlyOneUnlink = "the start found nothing left of the first trim, so its point did not lie between two unlinks"
+
 // after is how many further commands a recovered volume must take and keep.
 const after = 20
 
@@ -44,6 +47,10 @@ func Verify(ctx context.Context, r Round, a *Acks) ([]Result, error) {
 		n := a.Count[j.Name]
 		if j.Resume {
 			n = j.Logged
+		}
+		if j.Kind == KindDaemon {
+			out = append(out, verifyDaemon(ctx, j, n))
+			continue
 		}
 		out = append(out, verifyVolume(ctx, j, n))
 	}
@@ -150,6 +157,9 @@ func (r *Result) check(ctx context.Context, j Job) error {
 		if r.Journal, err = journalEnd(j.Dir); err != nil {
 			r.Unmeasured = err.Error()
 		}
+	}
+	if j.Case == CaseFirstTrim && c.v.Service.Trim().Removed == 0 {
+		r.Unmeasured = onlyOneUnlink
 	}
 	got, err := c.snapshot()
 	if err != nil {
