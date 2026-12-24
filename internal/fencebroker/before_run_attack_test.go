@@ -71,6 +71,95 @@ func TestAnEarlyRefusalKeepsARecordedExit(t *testing.T) {
 	}
 }
 
+// f3 was away for 10 minutes. A recorded exit gets 120 s from the start of the broker process: the first
+// look refuses, the second proves. If each one refuses, it ends after them. No stop is sent.
+func TestALongRestartKeepsARecordedExit(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	for _, proven := range []bool{true, false} {
+		r := observedRig(t, raw)
+		r.clock.Advance(10 * time.Minute)
+		r.restart()
+		stops := r.exec.stopCalls
+		r.exec.inventoryErr = errGone
+		if err := r.b.EndExpired(t.Context()); !errors.Is(err, ErrCollateral) {
+			t.Fatalf("the first look: %v", err)
+		}
+		r.clock.Advance(TotalBudget - time.Second)
+		want := StepCompleted
+		if proven {
+			r.exec.inventoryErr = nil
+		} else {
+			want = StepUnknown
+			if err := r.b.EndExpired(t.Context()); !errors.Is(err, ErrCollateral) {
+				t.Fatalf("a second before the end: %v", err)
+			}
+			r.clock.Advance(time.Second)
+		}
+		if err := r.b.EndExpired(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := readState(r.store, record.Hash(sha256.Sum256(raw))); err != nil || st.Step != want || r.exec.stopCalls != stops {
+			t.Errorf("proven %v: %+v %v, %d stops", proven, st, err, r.exec.stopCalls-stops)
+		}
+	}
+}
+
+// Everything without a recorded exit keeps its bound: after the same 10 minutes the operation
+// ends at once, without a look or a stop, whoever comes first.
+func TestALongRestartEndsWhatHasNoExit(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	seen := map[Step]bool{}
+	for writes := 1; writes < 12; writes++ {
+		for _, resubmit := range []bool{false, true} {
+			r := newRig(t)
+			r.exec.exitAfter = -1
+			r.store.CrashAfter(writes)
+			_, _ = r.b.Submit(t.Context(), raw)
+			r.clock.Advance(10 * time.Minute)
+			r.restart()
+			was, err := readState(r.store, record.Hash(sha256.Sum256(raw)))
+			if err != nil || was.Step.terminal() {
+				continue // no start is stored, or it ended before the kill
+			}
+			seen[was.Step] = true
+			stops, looks := r.exec.stopCalls, 0
+			r.exec.onLook = func() { looks++ }
+			if resubmit {
+				_, err = r.b.Submit(t.Context(), raw)
+			} else {
+				err = r.b.EndExpired(t.Context())
+			}
+			st, readErr := readState(r.store, was.Request)
+			if err != nil || readErr != nil || st.Step != StepUnknown || r.exec.stopCalls != stops || looks != 0 {
+				t.Errorf("%d writes: %+v %v %v, %d stops, %d looks", writes, st, err, readErr, r.exec.stopCalls-stops, looks)
+			}
+		}
+	}
+	if !seen[StepAccepted] || !seen[StepGuarded] || !seen[StepStopping] {
+		t.Errorf("steps met: %v", seen)
+	}
+}
+
+// A broker that started under a clock a year ahead gives no recorded exit a year.
+func TestAWrongBrokerStartDoesNotCount(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	r := observedRig(t, raw)
+	const ahead = 365 * 24 * time.Hour
+	r.clock.Advance(ahead)
+	r.restart()
+	r.clock.Advance(10*time.Minute - ahead)
+	r.exec.inventoryErr = errGone
+	if err := r.b.EndExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := readState(r.store, record.Hash(sha256.Sum256(raw))); err != nil || st.Step != StepUnknown {
+		t.Errorf("%+v %v", st, err)
+	}
+}
+
 // The result names the clock when that is why the operation ended.
 func TestTheReasonNamesTheClock(t *testing.T) {
 	t.Parallel()

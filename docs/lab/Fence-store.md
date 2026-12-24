@@ -373,7 +373,8 @@ An open operation blocks every launch of its VM, also of one never guarded. In i
 them the broker process ends it
 [by itself](../spec/Fence-store.md#looks-and-ends), so start that process if none runs; or
 send the same request once more. **Keep a plan configured until its operations are COMPLETED or
-UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
+UNKNOWN**: an exit that is recorded but not proven waits for it. After a start of f3 you have 120 s from
+the start of the broker process to put a refused inventory or authorization right for such an exit. If it was removed, put
 the same plan back and send the same request.
 
 **After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
