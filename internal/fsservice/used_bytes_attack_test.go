@@ -28,18 +28,22 @@ func TestUsedBytesByHand(t *testing.T) {
 	write := func(h fsapi.OpenHandle, at int64, n int) fsapi.Errno {
 		return f.request(fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: at, Data: make([]byte, n)}).Code
 	}
+	wrote := func(h fsapi.OpenHandle, at int64, n int) {
+		t.Helper()
+		assertCode(t, fsapi.Result{Code: write(h, at, n)}, fsapi.OK)
+	}
 	gone := func(r fsapi.Result) {
 		f.release(r.Handle)
 		f.ok(fsapi.Command{Operation: fsapi.Forget, Object: r.Attr.Object, Count: 1})
 	}
 	a, b := f.create(root, "a"), f.create(root, "b")
 	want("empty files", 0)
-	write(a.Handle, 0, 1000)
-	write(b.Handle, 0, 500)
+	wrote(a.Handle, 0, 1000)
+	wrote(b.Handle, 0, 500)
 	want("two writes", 1500)
-	write(a.Handle, 200, 100)
+	wrote(a.Handle, 200, 100)
 	want("a write inside", 1500)
-	write(a.Handle, 1<<16, 10)
+	wrote(a.Handle, 1<<16, 10)
 	want("a write behind a hole", 1<<16+10+500)
 	f.ok(fsapi.Command{Operation: fsapi.Truncate, Handle: a.Handle, Size: 1 << 19})
 	want("a longer file", 1<<19+500)
@@ -50,7 +54,7 @@ func TestUsedBytesByHand(t *testing.T) {
 
 	f.ok(fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "a", Destination: root, NewName: "b"})
 	want("renamed over an open file", 1200)
-	write(b.Handle, 0, 600)
+	wrote(b.Handle, 0, 600)
 	want("a write to the file without a name", 1300)
 	gone(b)
 	want("that file is reclaimed", 700)
