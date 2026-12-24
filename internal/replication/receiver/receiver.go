@@ -79,6 +79,9 @@ type Config struct {
 	// covers, nil if it covers none. While it fails no cut end is set aside. A nil Covered
 	// means that this node has no closure checkpoints (cut.go).
 	Covered func(context.Context, record.OriginStream) (*record.NormalRef, error)
+	// CheckpointLoan lets checkpoints use a part of the whole own stream when
+	// the budget of an instance is used up (budget.go). Off by default.
+	CheckpointLoan bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -103,7 +106,7 @@ type Status struct {
 	Through, CheckpointThrough uint64
 	HoleAt                     uint64
 	// Pending: a checkpoint is due. Blocked: the last attempt was refused by
-	// the per-instance checkpoint budget (CHECKPOINT_BLOCKED).
+	// the checkpoint budget (CHECKPOINT_BLOCKED).
 	Pending, Blocked bool
 }
 
@@ -154,11 +157,8 @@ type Receiver struct {
 	departed  map[record.OriginStream]*copyState
 	ownCursor *segment.OriginCursor
 	ownNext   uint64
-	ownIndex  int
-	ckFrames  int
-	ckBytes   int64
-	maxFrames int
-	maxBytes  int64
+	budget    checkpointUse         // of each own instance (budget.go)
+	used      map[int]checkpointUse // the checkpoints in each own instance
 	strays    []string
 	aside     []SetAside
 	kept      []KeptAside
@@ -171,8 +171,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, ownIndex: -1}
-	r.maxFrames, r.maxBytes = checkpointBudget(cfg.OwnLimits)
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}

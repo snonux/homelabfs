@@ -244,7 +244,8 @@ checkpoint over that budget is refused (lag cause CHECKPOINT_BLOCKED) until a
 new own-stream instance exists (R13 rollover); `8r3` release reclaims only
 closed segments and does not lower an open instance's checkpoint count. On an
 own stream that is trimmed, a checkpoint may be written again or over the budget
-([rules](../Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)). Apart
+([rules](../Checkpoints-W3-cleanup.md#room-for-receiver-checkpoints)), and with
+`all_origin_retention` all instances share a loan of 1/32 of the stream (D7). Apart
 from that, in every instance frames other than checkpoints can always use at least 3584 frames and 56 MiB,
 and are refused only at the hard cap.
 

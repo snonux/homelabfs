@@ -12,34 +12,6 @@ import (
 	"strings"
 )
 
-// fixedOptions are the mount options of docs/spec/CSI.md "Mount options"
-// without the ports. The last two are the profile NFS6 measured
-// (docs/NFS6-result.md): another client's change shows after about 1 s.
-var fixedOptions = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard", "timeo=600", "retrans=2",
-	"actimeo=1", "lookupcache=positive"}
-
-// shown is how the kernel lists a requested option in mountinfo.
-func shown(o string) []string {
-	if v, ok := strings.CutPrefix(o, "actimeo="); ok {
-		return []string{"acregmin=" + v, "acregmax=" + v, "acdirmin=" + v, "acdirmax=" + v}
-	}
-	if o == "lookupcache=positive" {
-		return []string{"lookupcache=pos"}
-	}
-	return []string{o}
-}
-
-// unwanted are options that change what the mount promises. The kernel shows
-// each of them only if it is set. checkOptions refuses every one that is not
-// exactly what was asked for, so a second, different value is refused too.
-var unwanted = []string{"soft", "softerr", "softreval", "noac", "nocto", "lookupcache", "acregmin", "acregmax",
-	"acdirmin", "acdirmax", "noresvport", "fsc", "nosharecache"}
-
-// noPrivilege are the options of every mount, the binds included: the volume is
-// mounted in the guest's root namespace, where a pod's setuid file or device node
-// must mean nothing. The kernel keeps them for each mount, as it does ro.
-var noPrivilege = []string{"nosuid", "nodev"}
-
 func mode(r Record) string {
 	if r.ReadOnly {
 		return "ro"
@@ -49,7 +21,7 @@ func mode(r Record) string {
 
 // options are those that the superblock has.
 func (m *Manager) options(r Record) []string {
-	return append([]string{fmt.Sprintf("port=%d", r.Port), fmt.Sprintf("mountport=%d", r.Port)}, m.opts...)
+	return withPorts(r.Port, m.opts)
 }
 
 func (m *Manager) mountArgv(r Record) []string {
@@ -461,29 +433,12 @@ func (m *Manager) verify(ctx context.Context, e *entry, r Record) error {
 }
 
 func (m *Manager) checkOptions(r Record, here mountEntry) error {
-	for _, o := range append([]string{mode(r)}, noPrivilege...) {
-		if !slices.Contains(here.Options, o) {
-			return differs("mounted without %s: %v", o, here.Options)
-		}
+	super := mode(r)
+	if r.bind() { // a read-only bind of a writable stage has a writable superblock
+		super = ""
 	}
-	// A read-only bind of a writable stage has a writable superblock.
-	if !r.bind() && !slices.Contains(here.SBOptions, mode(r)) {
-		return differs("superblock without %s: %v", mode(r), here.SBOptions)
-	}
-	var expected []string
-	for _, o := range m.options(r) {
-		expected = append(expected, shown(o)...)
-	}
-	for _, o := range expected {
-		if !slices.Contains(here.SBOptions, o) {
-			return differs("mounted without %s: %v", o, here.SBOptions)
-		}
-	}
-	for _, o := range here.SBOptions {
-		name, _, _ := strings.Cut(o, "=")
-		if slices.Contains(unwanted, name) && !slices.Contains(expected, o) {
-			return differs("mounted with %s: %v", o, here.SBOptions)
-		}
+	if fault := optionFault(m.options(r), mode(r), super, here.Options, here.SBOptions); fault != "" {
+		return differs("%s", fault)
 	}
 	return nil
 }
