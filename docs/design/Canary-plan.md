@@ -48,7 +48,7 @@ All of it is read again by the run's own `check` (CN5); a point that cannot be r
 | B4 | The full suite passed on exactly the commit whose program goes to f3 | [Test-automation](../Test-automation.md#which-tests-run-when-paul-2026-12-23-replaces-parts-of-task-445): `go test -race ./...` with the long tests, recorded with the commit | per run |
 | B5 | The program is the reviewed one | reproducible build of [Guest-gate-run](../lab/Guest-gate-run.md#which-binary); SHA-256 in `plan.json` and in `nfs-status` (`binary_sha256`) | per run |
 | B6 | That program passes the smoke gate | `guestgate.sh run --gate G1`, then `G3` and `G8`, if the daemon changed since r9 | per run |
-| B7 | A truncate at the hard limit waits at most 1 s at 64 MiB | test 8.6b of [Storage-core](Storage-core/04-integrity-and-acceptance.md); over 1 s it blocks this canary by its own rule | **no result found: CN1** |
+| B7 | A truncate at the hard limit waits at most 1 s at 64 MiB | test 8.6b of [Storage-core](Storage-core/04-integrity-and-acceptance.md); over 1 s it blocks this canary by its own rule | passed on ZFS in a VM: [at most 0.29 s](../lab/results/20261224-truncate-wait-vm/about.txt) in five runs; not on f3's disks |
 | B8 | No other run holds the lab or owes an end | `tools/lab/fence-window.sh owed` names no run; `~/.hfs-fence.lock` is free | per run |
 | B9 | Rocky runs; the three lab guests, the iormesh VMs and any other VM on f3 are stopped | `vm list`, `rocky-iormesh-check.sh` (both only read) | per run |
 | B10 | Memory: swap 0 on f3, and 13 GiB would be available with Rocky stopped | the W0 arithmetic of `nfs7-window.sh` | per run |
