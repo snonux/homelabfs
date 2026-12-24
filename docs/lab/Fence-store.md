@@ -6,7 +6,7 @@
 > **When:** before installing, and when a check or a guest start says so.
 > **Sections:** One window for all of it; Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
-> is open. This summary is not normative; the text below decides.
+> is open; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
@@ -378,3 +378,57 @@ meanwhile.** Each enrolment pins the helper's digest and refuses every other one
 the open operation could not be finished with it. Look for open operations first. If
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
+
+## Replace the programs
+
+Needed when the helper or a package below `hfs-fence` has changed since the
+installation, also before a second attempt with a rebased ON. As root on f3:
+
+1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
+   `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.
+2. Run the installed `hfs-fence store-check` and keep its output: every line `ok`. Its two
+   `program` lines are the old digests; compare them with the noted ones.
+3. Keep the old files, and put the new ones beside them before they take the place:
+
+   ```sh
+   (set -eu
+   b=/var/db/homelabfs-fence/bin
+   for f in hfs-fence-host hfs-fence; do
+     if [ -e $b/$f.old ] || [ -e $b/$f.new ]; then echo "$b/$f: a replacement began already: stop"; exit 1; fi
+   done
+   install -o root -g wheel -m 0500 hfs-fence-host.sh $b/hfs-fence-host.new
+   install -o root -g wheel -m 0500 hfs-fence.f3 $b/hfs-fence.new
+   for f in hfs-fence-host hfs-fence; do cp -p $b/$f $b/$f.old; done
+   sync
+   for f in hfs-fence-host hfs-fence; do mv $b/$f.new $b/$f; done
+   sync)
+   ```
+
+4. `store-check` with the new program: both digests are the new ones, every line `ok`.
+   If it stopped before the first `mv`, the old programs still stand. Between the two `mv`
+   the pair does not fit, and everything refuses: do the second one.
+5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
+   match. The allowlist does not name the helper and stays.
+
+**Way back,** only if at least one `mv` of step 3 ran; before that the old programs still
+stand. Step 1 holds here too. Compare `sha256 -q` of both `.old` files with the digests of
+step 2: a copy that was cut short must not be installed. Then, as root on f3:
+
+```sh
+(set -eu
+o=/var/db/homelabfs-fence/bin
+for f in hfs-fence-host hfs-fence; do
+  if [ ! -f $o/$f.old ] || [ -L $o/$f.old ]; then echo "$o/$f.old is missing: stop"; exit 1; fi
+done
+for f in hfs-fence-host hfs-fence; do cp -p $o/$f.old $o/$f.new; cmp $o/$f.old $o/$f.new; done
+sync
+for f in hfs-fence-host hfs-fence; do mv $o/$f.new $o/$f; done
+sync)
+```
+
+It may be run again after a break. `store-check` then shows the two old digests and every
+line `ok`. Enrolments made with the new helper no longer match. Older ones do, unless f3
+or the guest has started again since: then a new `preflight` of all three guests.
+
+After either way move the `.old` files to the run's evidence folder before the next
+replacement.

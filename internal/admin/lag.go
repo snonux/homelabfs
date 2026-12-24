@@ -35,10 +35,13 @@ type ReplicationLag struct {
 	Entries      []LagEntry `json:"entries"`
 	// Omitted counts entries that did not fit. An observer that cuts the
 	// entries keeps those that are not CURRENT.
-	Omitted    int         `json:"omitted,omitempty"`
-	Retention  *Retention  `json:"retention,omitempty"`
-	Ledger     *Ledger     `json:"ledger,omitempty"`
-	Retirement *Retirement `json:"retirement,omitempty"`
+	Omitted int `json:"omitted,omitempty"`
+	// AdmissionFull counts the requests that A denied since the authority was installed
+	// because its admission budget had no room.
+	AdmissionFull uint64      `json:"admission_full,omitempty"`
+	Retention     *Retention  `json:"retention,omitempty"`
+	Ledger        *Ledger     `json:"ledger,omitempty"`
+	Retirement    *Retirement `json:"retirement,omitempty"`
 }
 
 // Retirement is what A's view gave up of the finished slots, with all_origin_retirement.
@@ -89,6 +92,20 @@ type Retention struct {
 	CheckpointsBlocked int               `json:"checkpoints_blocked"`
 	Streams            []RetentionStream `json:"streams"`
 	Omitted            int               `json:"omitted,omitempty"`
+	Archive            *ArchiveRoom      `json:"archive,omitempty"`
+}
+
+// ArchiveRoom says whether the file system of the journals has room for an archive of trimmed
+// frames, as it was at Asked. State is OK, FULL when less than Limit is free, or UNKNOWN with
+// Error. FULL and UNKNOWN stop the archive and with it new trims, not the writes. No daemon
+// writes an archive yet.
+type ArchiveRoom struct {
+	State string `json:"state"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	Limit uint64 `json:"limit"`
+	Asked string `json:"asked"`
+	Error string `json:"error,omitempty"`
 }
 
 // RetentionStream is the state of one stream. Through is the highest released

@@ -28,9 +28,11 @@ const (
 // NewLocal is New for the broker on f3 itself: it calls the installed helper
 // there without ssh, whose command line would name the guest and count as the
 // guest. The client, the pinned digest, the helper's lock and all its refusals
-// are those of the SSH path. In place of ssh's host key check this host's own
-// public key must be the enrolled one, and the caller must be root. No command
-// uses it yet.
+// are those of the SSH path. The caller must be root, and this host's own public
+// key must be the enrolled one. That finds a mix-up of hosts, not an attacker: ssh
+// makes the host prove that it has the private key, while here a copy of the public
+// file or of the whole disk passes. The helper still compares the boot. No
+// command uses it yet.
 //
 // The caller's own command line must not name a guest either: the helper would
 // count it, and no exit could be proven.
@@ -89,6 +91,11 @@ func (l localHelper) Run(ctx context.Context, command string) ([]byte, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// As sshd does: else a descriptor, and a lock on it, that the broker got from its
+	// parent would go to the supervisor and live as long as the guest.
+	if err := keepDescriptors(); err != nil {
+		return nil, fmt.Errorf("local helper: inherited descriptors: %w", err)
 	}
 	cmd := exec.Command("/bin/sh", l.path, command) //nolint:gosec // the pinned helper
 	cmd.Dir = "/"

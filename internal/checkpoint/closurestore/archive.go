@@ -110,6 +110,25 @@ func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Ins
 	return out, nil
 }
 
+// ToArchive is how many bytes Archive would write for src: every sealed instance that neither
+// the current checkpoint names nor this lifetime archived. An artifact that an attempt before a
+// restart left behind is counted again, although Archive finds it.
+func (s *Store) ToArchive(stream record.OriginStream, src Instances) (uint64, error) {
+	head := uint64(len(archiveHead(stream)) + segment.OriginSealBytes)
+	var need uint64
+	for _, in := range append(src.LowerInstances(), src.Instances()...) {
+		if !in.Sealed {
+			continue
+		}
+		if _, ok, err := s.known(archiveKey{stream, uint64(in.Index)}); err != nil {
+			return 0, err
+		} else if !ok {
+			need += head + uint64(in.Bytes)
+		}
+	}
+	return need, nil
+}
+
 // archiveKey names one instance of one stream.
 type archiveKey struct {
 	stream record.OriginStream
