@@ -10,7 +10,7 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-24 15:40Z (six to eight lines of work in parallel since 12:50Z). Sources:
+Last update: 2026-12-24 19:30Z (eight to ten lines of work in parallel). Sources:
 README, `docs/Direction.md`, the run records, task notes and git. Run results
 are as recorded there, not re-verified by the observer. For r8 the observer also
 read the step results in the operator's logs, and for the gate r9 it counted the verdicts. Parts not named in the newest Check
@@ -56,7 +56,7 @@ This gives up finished 9p work to avoid more of it.**
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 47 open on 12-24 at 15:40Z (that day 3 closed, 1 created), 50 on 12-23 at 16:10Z, 72 that morning. The night's work was all inside `9d5`, so the count hardly moved (counts are not a progress measure) |
+| Open tasks | 56 open on 12-24 at 19:30Z: `yr3` closed and split into twelve canary tasks, `tg5` new, `vc5` and `zc5` closed, 50 on 12-23 at 16:10Z, 72 that morning. Counts are not a progress measure |
 
 ## Overall estimate
 
@@ -174,12 +174,14 @@ come back in two, its fix was never exercised.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
-- **NFS and replication do not run in one daemon yet** (found by `cw3`, 12-24, agent's
-  report): Rocky can use a volume over NFS, but not one with copies on several servers. A
+- **NFS and replication do not run in one daemon yet** (`cw3`, 12-24, agent's report). A
   later step of `9d5` must join them before a canary with replication.
-- **An unexplained failure of the storage crash tests** (12-24): twice, only on small cloud
-  machines, the log cut off. These tests check that confirmed data survives a crash, so it
-  counts as a possible fault until the cause is known. 33 full runs elsewhere were clean.
+- **The failure of the storage crash tests is explained** (12-24): on Linux a kill can cut a
+  write that was never confirmed, which the test took for a loss. On FreeBSD
+  with ZFS it did not happen in 13,064 kills.
+- **Open, found by reviews on 12-24, all switched off:** the log repair command could set aside
+  a confirmed write if one server loses parts of two logs at once (not for data that matters
+  until cured); a full disk on a second server can block writes for all.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
   guests writing the same file is not supported.
@@ -361,5 +363,6 @@ working mount.
 | 12-23 16:15 | `o55` r3 and r4: 26 of 26 cuts passed, after r2 found in two minutes that bhyve's NVMe disk swallows flushes; `d55` merged (331,000 lines less); `2d5`, `1d5` closed | Rocky's start after r4 waited 15 minutes for f3's memory; one command released it and is in the run sheet | estimate 43% to 44%, taken back at 16:25; Paul leaves Rocky on NVMe (no important data there) |
 | 12-23 16:25 | **correction**: the independent review does not accept `o55`'s case `full`; the observer had taken the judge's PASS as it was | a new finding: a half frame can come back after a power cut on a full disk | estimate back to 43%; no lab window before the fixes are reviewed and the full suite is clean |
 | 12-24 08:35 | 13 reviewed `9d5` merges since 01:20Z, full suite passed at 03:13Z (agent's report); f2 off since 12-23 20:40Z, so `o55` waits | none; Wi-Fi off 06:20Z-07:41Z delayed one review | suggested the full suite at night; estimate stays 43%: nothing new on real machines |
-| 12-24 12:25 | `o55` r4 and r5 passed, confirmed by the independent review; r1 (laptop rebooted) and r3 (nested old datasets) ended before any cut; `9d5` slices 6c5e and 6c6 merged | Rocky's start after r5 waited for f3's memory, released as in the run sheet; two tests that depended on speed were cured, not weakened. Full suite on `25ba0b01` (agent's report): clean except `normalnode`, which failed on time limits beside the agent's own extra load; its repeat alone was clean, 686 of 686. Open: one test sees a waiting write refused, 8 of 60 times on a quiet machine | estimate 43% to 44%; suggested reviewing r4 first, a cure for main's first-parent line, the quiet repeat, and going on with `9d5` |
+| 12-24 12:25 | `o55` r4 and r5 passed, confirmed by the independent review; r1 and r3 ended before any cut; `9d5` 6c5e and 6c6 merged | full suite on `25ba0b01` (agent's report): clean except `normalnode` on time limits, clean when repeated alone | estimate 43% to 44%; suggested reviewing r4 first and a cure for main's first-parent line |
 | 12-24 15:40 | Paul: more parallel work; eleven merges of branches since 12:25Z, nearly all switched off or tooling: four parts of `9d5`, two each of `hb5` (`sc5` closed), `mb5` and `cw3`, one of `mc5`. Full suite on `2d882c4c` (agent's report): no product fault; one rule breach in lab tools fixed, parts repeated alone, three crash fixtures too impatient for a slow disk, cure in work | one cloud reviewer stood 35 minutes at a permission prompt and was replaced; the review of the log repair command (`hb5`) blocked it for two ways to set aside a record that another server has | the refused write of 12:25Z was a small real fault, fixed; suggested memory instead of disk for the suite, and a look that freed `r15`; estimate stays 44%: nothing new on real machines |
+| 12-24 19:30 | Full suites on `707c01bb` and `8853cefe` completely green, power-cut rehearsal r98 5 of 5 (agent's report): build for the `rc5` lab run frozen (`rc5-window-freeze-3`), it waits for space on f3, about 12-25 10:30Z. Merged: `tg5` first slice, `r15` parts, takeover design (`ad5`), `mb5`, `hb5`, `cw3` cleanup | suite on `33f50a05` running, three red tests, one cause (agent: the tests) | suggested `ad5`, `qc5` and `yr3` for free lines; estimate stays 44%: nothing new on real machines |
