@@ -228,3 +228,108 @@ func TestPresentJournalIsPushedFirst(t *testing.T) {
 		}
 	}
 }
+
+// The journal that the peer writes now is due in every push and always goes ahead, all the
+// others move on all of the time, and sessions begin again. The ones behind it still have
+// their turn, one round over all of them with one place less in each push.
+func TestLookNoneStarvesBehindTheOneAhead(t *testing.T) {
+	n, session := pushingPair(t, 8911)
+	r := rand.New(rand.NewPCG(8911, 5))
+	tr, cks := n.tr[roleB], n.manyCheckpoints(3*pushFrames+20)
+	present := r.IntN(len(cks))
+	for i := range cks {
+		if i != present {
+			cks[i].Last.Creator.Incarnation = id(77)
+		}
+	}
+	sent := func() map[record.OriginStream]uint64 {
+		for _, s := range tr.pushed {
+			return s.sent
+		}
+		return nil
+	}
+	n.await("a session that is pushed to", func() bool { tr.push(t.Context(), cks); return len(sent()) > 0 })
+	waits, longest, pushes := make([]int, len(cks)), 0, 0
+	for range 30 {
+		if r.IntN(5) == 0 {
+			clear(sent())
+		}
+		// Only the frame's place decides what is due, so each moves on by a new one.
+		for i := range cks {
+			cks[i].Ref.Sequence += 1000
+		}
+		tr.push(t.Context(), cks)
+		got, frames := sent(), 0
+		for i, c := range cks {
+			if waits[i]++; got[c.Stream] == c.Ref.Sequence {
+				waits[i] = 0
+				frames++
+			}
+			longest = max(longest, waits[i])
+		}
+		if frames == 0 {
+			if n.w.nodes[roleB].r.SessionReady(session) {
+				t.Fatal("a push on a live session sent nothing")
+			}
+			break
+		}
+		if frames != pushFrames || waits[present] != 0 {
+			t.Fatalf("push %d: %d frames, the present journal waits for %d", pushes, frames, waits[present])
+		}
+		pushes++
+	}
+	if round := (len(cks) - 1 + pushFrames - 2) / (pushFrames - 1); longest > round || pushes < 12 {
+		t.Fatalf("a stream waited for %d of %d pushes, a round has %d", longest, pushes, round)
+	}
+	t.Logf("no stream waited for more than %d of %d pushes", longest, pushes)
+}
+
+// The floor closes the authority for one write only and is open again. The step ends
+// without a fault, and the next one goes on where it was: nothing is lost by it.
+func TestLookPromiseThatGoesAgain(t *testing.T) {
+	const streams = 40
+	w := newCatchUpWorld(t, 8912)
+	n := &catchUpNet{socketNet: w.socketNet}
+	svc := w.svc[roleB]
+	floor := &promiseFloor{}
+	if err := svc.repl.auth.SetPromiseFloor(floor); err != nil {
+		t.Fatal(err)
+	}
+	svc.step(t.Context()) // begins the round
+	for i := range streams {
+		s := n.stream(roleC, "c")
+		s.Journal = record.UUID{0: 1, 15: byte(i + 1)}
+		if _, err := svc.ingest(t.Context(), w.w.nodes[roleC].launch.Node, n.frame(s, roleC, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() int {
+		return len(slices.DeleteFunc(svc.current().receiver.Copies(), func(s record.OriginStream) bool { return !svc.current().receiver.Status(s).Pending }))
+	}
+	writes := 0
+	step := func(op string) error {
+		if strings.HasPrefix(op, "create ") {
+			writes++
+			floor.accepted.Store(writes%7 == 0)
+		}
+		return nil
+	}
+	w.disks[roleB].step.Store(&step)
+	steps := 0
+	for last := pending(); last > 0; steps++ {
+		floor.accepted.Store(false)
+		svc.step(t.Context())
+		now := pending()
+		if now >= last {
+			t.Fatalf("step %d: %d pending, then %d", steps, last, now)
+		}
+		last = now
+	}
+	w.disks[roleB].step.Store(nil)
+	if steps < streams/7 {
+		t.Fatalf("%d steps: this shows little", steps)
+	}
+	if err := svc.current().own.Err(); err != nil || w.reported(roleB, "may not append") {
+		t.Fatalf("a promise that went again is a fault: %v", err)
+	}
+}
