@@ -2,7 +2,8 @@
 
 > **Summary (not normative; the text below decides).** What: an independent review of
 > `b69c02da` on `qc5-window-2`. When: before the window on f3, and when its conditions are
-> met. Sections: verdict; findings; the five questions; checks; not checked.
+> met. Sections: verdict; findings; the five questions; checks; not checked; the short look at
+> the cures (`0ab10f3e`), which has the verdict that counts now.
 
 Report only: nothing of the branch was changed. My tests are
 `tools/lab/test_review3_qc5.py` on `qc5-review-window-2-tests`. Those of class `Asked` are
@@ -186,3 +187,117 @@ after a `NOTE`. The sheet says this correctly.
 - The fakes do not model memory pressure, dirty ARC or a transfer.
 - A real sleep or power cut of the workstation; a kill of all its processes stood for it.
 - The author's own tests were read, not run again, and I did not run the full suite.
+
+# The short look at the cures
+
+Reviewed: `b69c02da..0ab10f3e`, the merge of `main` aside. Report only. My tests are
+`tools/lab/test_review4_qc5.py` on `qc5-review-window-2-tests`, now on top of `0ab10f3e`.
+Nothing ran on f3.
+
+## Verdict
+
+**PASS.** Nothing is missing in the tools or in the ways back by hand. C1 to C4 are met.
+C6 is the form, filled in on the day. C5, the full suite on exactly the commit that runs,
+is still to come, and that commit needs the fill's hashes again after a merge of `main`:
+
+- `0ab10f3e` does not contain `33f50a05`. The merge has no conflict and changes nothing under
+  `tools/lab`, but it changes **two of the three binaries**, so `sha256sum -c` would stop there.
+- I built them on that merge (`go1.27.5`, commands of 3.2): `hfs-lab.linux`
+  `9325a3bd38534454f44b7053c2c544e741a2806908ed76b83918e79fb08b2e23`, `hfs-lab.freebsd`
+  `de96fcc7720bfafb29b26226edaebba8007f9853b053210c6ae931ea119a1af8`; `hfs-vmproc.freebsd` is unchanged.
+  Any later merge can change them again: fill them in on the frozen commit.
+
+## C1 to C4 and the small findings
+
+| | Result |
+|---|---|
+| C1 | **Right in both places.** 14.25e9 passes, one page less fails: in `facts`, and directly before Rocky's stop. There it is `CANCELLED`: Rocky keeps its process, no guest starts, the canary ends, nothing is owed. Rocky's own start does not use the limit, so 13 GiB stays its rule. An unread number fails in the check below it |
+| C2 | **Right.** It has one place, which every start of hfs-test1 passes. 2 GiB of free pages pass, one page less is refused, and the 6 GiB rule holds beside it. An unread value refuses |
+| C3 | Met, see below |
+| C4 | Met, with `vm stop` as the second graceful way |
+| C6 | The form asks all six points, wants "yes" for each, and counts an empty line as "no" |
+| A silent `forget` | Now a `NOTE` |
+| The fill's hashes | The `sha256sum -c` line finds exactly the three. I built all three at `0ab10f3e`: equal |
+| The UUIDs | The contradiction is gone |
+
+The tests of class `Asked`, red at `b69c02da`, are green now.
+
+## Can the hand way or the swap section do harm?
+
+**I found no harm.**
+
+- **tcsh:** I sent the sheet's swap line through a real tcsh to fakes. `swapoff -a`, `swapon -a` and
+  `swapinfo -k` all run, also when `swapoff` fails. The login shell sees only
+  `doas -n /bin/sh -s`. The new `arp` and `vm stop` lines are plain words.
+- **A VM that is not `Stopped`:** 6.3 wants every VM `Stopped` and no living driver, looked at
+  directly before. In 6.1 the dead workstation must be off, so no driver can start a
+  guest meanwhile. If somebody does it with a guest up, nothing is forced off; the danger is
+  only too little memory.
+- **Too little memory:** the used swap must fit into the memory number. That number counts the
+  ARC too, so it can promise more than is free at once. As far as I know, FreeBSD's `swapoff`
+  refuses then; I have not seen that on f3. `swapon` follows in any case, and the sheet says
+  to wait and look again.
+- **`arp -d` always:** one entry of the lab bridge; a missing one is harmless.
+- **`vm stop`:** graceful, only for a guest that `vm list` shows with a PID. Rocky is not named,
+  and sections 6.1 to 6.3 have no command that forces a VM.
+
+## Does a refusal of hfs-test1 always bring Rocky back?
+
+**The refusal itself never keeps Rocky down, but too little memory still can.** After it the driver
+stops hfs-test0, starts nothing else and goes to Rocky's start.
+
+- With 13 GiB available, Rocky came back healthy and nothing was owed. Tested.
+- With the ARC of r4 and few free pages, Rocky's own rule refused too: a loud STOP,
+  `OWES FINISH`, and `finish --apply` brought it back once there was memory. Tested.
+
+The two are related, for the refusal means that ZFS holds the memory. C1 makes the second
+case unlikely; it cannot exclude it.
+
+**Low, text only:** the new row in section 6 says "Nothing: the window ends and Rocky comes back".
+Better: "... comes back; if not, `admission: available N < 13 GiB` above". No condition.
+
+## `test_a_child_keeps_no_lock`
+
+**The author is right: it is a race of the test, not of the driver.** The shell starts the child
+and ends at once. The test then asks for the lock, perhaps before the child has run
+`lock_closed`. In the driver the same moment only means that a next driver is refused for an
+instant, which is the safe side.
+
+I ran the test's two steps in a loop, the machine busy with other suites:
+
+| Variant | Wrong answers for "keeps no lock" |
+|---|---|
+| As it is | 32 of 100 |
+| As it is, the child 0.3 s late | 10 of 10 |
+| Cured, the child 0.3 s late | 0 of 10 |
+| Cured | 0 of 100 |
+| Cured, but `lock_closed` does nothing | 10 of 10: the fault is still caught |
+
+**The smallest cure:** wait until the child has become `sleep`, then ask once, as today. The
+`exec` comes after `lock_closed`, so from then on the answer is final. After the `addCleanup` line:
+
+```python
+end = time.time() + 10
+while Path('/proc/%s/comm' % p.stdout.strip()).read_text() != 'sleep\n':
+    self.assertLess(time.time(), end, 'the child does not begin')
+    time.sleep(0.01)
+```
+
+- **Do not** repeat the question until the lock is free: after 3 s the `sleep` ends, and a child
+  that does keep the lock would pass.
+- `sleep 3` can become `sleep 30`; the cleanup kills it. On a very slow machine the other half
+  of the test ("keeps it") could otherwise fail, because the child is gone already.
+
+In the real test the cure passed 20 of 20 times, and failed as it must with an empty
+`lock_closed`. It belongs in a change of its own; it does not hold up this window.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `test_review4_qc5.py`: `Limits` (3), `Refused` (2), `Sheet` (3) | Green |
+| `test_review3_qc5.py`: `Asked` (5) | ASKED |
+| `tools/quickset.py` | QUICKSET |
+
+Not run: the full suite, the author's tests, the rest of `test_review3_qc5.py`. Not seen:
+anything on f3, among it real memory pressure and a real `swapoff`.
