@@ -54,17 +54,21 @@ esac
 
 const sep = `["'` + "`" + `,\s\[\](){}]+` // between two words of a command, in sh, Go or Python
 
+// startVerbs are vm-bhyve's words that start a guest. It takes every clear
+// abbreviation: "vm rest NAME" is vm restart.
+const startVerbs = `(?:start(?:a|al|all)?|rest(?:a|ar|art)?|reset?|_r(?:u|un)?|ins(?:t|ta|tal|tall)?)`
+
 // launches are the ways to start a VM: vm-bhyve, its autostart, bhyve itself,
 // and a reboot from inside a guest.
 var launches = regexp.MustCompile(strings.Join([]string{
-	`(?i:\bvm(?:cmd|command|_?bin)?)\b["'}]*` + sep + `(?:-\w+` + sep + `)*(?:start|startall|restart|reset|_run|install)\b`,
+	`(?i:\bvm(?:cmd|command|_?bin)?)\b["'}]*` + sep + `(?:-\w+` + sep + `)*` + startVerbs + `\b`,
 	`\bvm_(?:list|enable)["']?\+?=`, `\brc\.d/vm\b`, `\bservice` + sep + `vm\b`,
 	`\bbhyve(?:load)?["',\s]+-\w`, `\bgrub-bhyve\b`, `\bbhyvectl\b`,
 	`\bshutdown` + sep + `-\w*r`, `\bsystemctl` + sep + `(?:-\S+` + sep + `)*(?:reboot|kexec)`, `\binit` + sep + `6\b`, `(?i:ssh)\b.*\breboot\b`,
 }, "|"))
 
 // inDocs are launches that a runbook must not tell a person to type.
-var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:startall\b|(?:start|restart|reset|_run|install)\s+\S*hfs-test)`)
+var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:starta(?:l|ll)?\b|` + startVerbs + `\s+\S*hfs-test)`)
 
 // skipped holds no live launch path: tests and their fakes, and frozen records. Nor
 // do two things that are in a checkout but not in the repository: what Python compiled
@@ -175,7 +179,7 @@ func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
 // The scan itself: each planted launch is found, in every kind of file.
 func TestScanFindsPlantedLaunches(t *testing.T) {
 	planted := map[string][]string{
-		"tools/lab/x.sh": {"vm start hfs-test0", "doas vm -f start hfs-test0", "vm restart hfs-test1", "vm startall", `"$VM" start hfs-test0`,
+		"tools/lab/x.sh": {"vm start hfs-test0", "doas vm -f start hfs-test0", "vm restart hfs-test1", "vm rest hfs-test1", "vm inst hfs-test1 x.iso", "vm _r hfs-test1", "vm startall", "vm starta", `"$VM" start hfs-test0`,
 			`"${vm}" start hfs-test0`, "/usr/local/sbin/vm start hfs-test2", "/usr/local/sbin/vm _run hfs-test2", "service vm onestart", "/usr/local/etc/rc.d/vm start",
 			`sysrc vm_list="rocky hfs-test0"`, `sysrc vm_list+=" hfs-test0"`, "bhyve -c 2 -m 2G hfs-test0", "/usr/sbin/bhyve -AHP hfs-test0", "bhyveload -m 2G hfs-test0",
 			"grub-bhyve hfs-test0", "bhyvectl --vm=hfs-test0 --destroy", "guest_ssh 'shutdown -r now'", "guest_ssh reboot", "vm \\\n start hfs-test0", `if x; then vm start "$1"; fi`},
@@ -183,7 +187,7 @@ func TestScanFindsPlantedLaunches(t *testing.T) {
 		"tools/x.py":    {`subprocess.run(['vm', 'start', name])`, `run(["doas", "vm", "start"])`},
 		"deploy/x.yaml": {"command: [vm, start, hfs-test0]"},
 		"magefile":      {"vm start x"},
-		"docs/x.md":     {"run `doas vm start hfs-test0`", "    vm startall"},
+		"docs/x.md":     {"run `doas vm start hfs-test0`", "vm rest hfs-test0", "    vm startall"},
 	}
 	harmless := map[string][]string{
 		"tools/lab/x.sh": {"# vm start hfs-test0", "vm stop hfs-test0", "vm list", "start_guest hfs-test0", "shutdown -p now", "vm_starting=1"},

@@ -114,14 +114,21 @@ guests would not know which launches were revoked. So:
 ## A launch that does not end
 
 `hfs-fence launch` (off, see [Launch guard](../spec/Fence-store.md#launch-guard))
-ends only when it sees the new bhyve. If it says `both locks stay held`:
+ends only when it sees the new bhyve. It says `both locks stay held` after 60
+looks: a minute, or up to 11 if f3 answers badly.
 
-1. Leave it running. Read the guest's `vm-bhyve.log` and `vm list`.
+**Do not start Rocky meanwhile**, by no tool and not by hand. `vms.sh start-rocky`
+takes none of the locks and asks only that the guests are `Stopped`. Beside a
+running Rocky the helper refuses every look, so the guard never sees its guest
+and waits for good. If Rocky runs already, leave both and stop Rocky cleanly first.
+
+1. Leave the guard running. Read the guest's `vm-bhyve.log`, `vm list` and the
+   process table.
 2. If the guest comes up, the guard ends by itself.
 3. If it does not: only when no process but the guard names the guest
    (`ps -ax -ww -o pid,args`), `/dev/vmm` has no entry of it and `vm list` says
    `Stopped`, in two looks a minute apart, end **the guard**, and nothing else,
-   with `kill -9`. No other signal ends it.
+   with `kill -9`. That is the way out: it catches every signal of a terminal.
 4. In any other case leave it and preserve the state. The guests stay
    unavailable for the policy until then.
 

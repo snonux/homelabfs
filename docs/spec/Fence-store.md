@@ -220,8 +220,10 @@ While one is open the guard proves nothing, `GUARD` stays `none` and
   attestation, but nothing enforces "one identity, one process" here.
 - The UUIDs of a launch are only printed. Nothing records them or tells the
   daemon in the guest.
-- That Go's `flock` and FreeBSD's `lockf` exclude each other is from their
-  documentation; no run on f3 showed it.
+- Go's `flock` and FreeBSD's `lockf` exclude each other: shown on FreeBSD
+  15.1-RELEASE-p8 in a VM (reported to review 1), where SIGKILL freed the lock at
+  once and a detached child did not keep it. Open: f3's ZFS paths and the guard's
+  own binary.
 
 ## Installation check
 

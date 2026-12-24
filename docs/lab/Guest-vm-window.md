@@ -348,6 +348,7 @@ tools/lab/guest-vm-window.sh owed
 | `another driver holds` | One lives, or the last call of a dead one still runs: up to 5 min after a watched end. Follow the log, then again |
 | `hfs-test1 does not stop; it is not forced` | Rocky stays down. Look at the guest's console on f3 (`doas vm console hfs-test1`), let it shut down, then `finish --apply` |
 | `hfs-test1 not stopped, and not this run's` | Ask who started it |
+| A guest start says `both locks stay held`, or does not return for 11 min | [A waiting launch guard](Fence-store.md#a-launch-that-does-not-end) (off today). Do not start Rocky and kill nothing; look there first |
 | `a guest is not proven down` | Rocky stays down. Tell Paul, keep everything; the same command once the guest is down |
 | `Rocky is down and was not started` | The lines above say why: memory, swap, another VM, replication, a session that names a VM. Clear that, then the same command |
 | `NOTE the canary was not seen to end on f3`, `NOTE ... does not run as the canary` | It does not hold up Rocky. It ends by itself after 4 h. `uninstall --apply` later |
