@@ -19,6 +19,37 @@ func txnOriginal() OriginalRequest {
 	return OriginalRequest{Version: 1, ID: fixtureRequestID(), Operation: 1, Source: end("a", "b"), Destination: end("c"), Replacement: 1}
 }
 
+// txnOriginalParents is a version 2 request that names both parents.
+func txnOriginalParents() OriginalRequest {
+	o, source, destination := txnOriginal(), fixtureParent(), ObjectID{Home: fixtureUUID(0x11), Allocation: fixtureUUID(0x79)}
+	o.Version, o.SourceParentObject, o.DestinationParentObject = 2, &source, &destination
+	return o
+}
+
+func txnDigest(o OriginalRequest) Hash {
+	b, err := EncodeOriginal(o)
+	if err != nil {
+		panic(err)
+	}
+	return sha256.Sum256(b)
+}
+
+// A request document, as in a v1 claim or a kind 3 grant, is of version 1.
+func TestRequestDocumentRefusesVersion2(t *testing.T) {
+	for _, r := range []OriginalRequest{txnOriginal(), txnOriginalParents()} {
+		b, err := marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = marshal(RequestDocument{Class: 1, Original: &r})
+		var d RequestDocument
+		decoded := unmarshal(append([]byte{1}, b...), &d, false)
+		if want := r.Version == 1; (err == nil) != want || (decoded == nil) != want {
+			t.Fatalf("version %d: encode %v, decode %v", r.Version, err, decoded)
+		}
+	}
+}
+
 func txnDecision() TransactionDecision {
 	coordinator, generation, configuration := fixtureUUID(0x22), fixtureUUID(0x23), fixtureUUID(0x24)
 	return TransactionDecision{Coordinator: coordinator, Generation: generation, Configuration: configuration, Epoch: 7, Term: 2,
@@ -29,14 +60,18 @@ func txnDecision() TransactionDecision {
 // whose object and replaced object live in 0x11.
 func txnCommitted() TransactionAnswer {
 	replaced := ObjectID{Home: fixtureUUID(0x11), Allocation: fixtureUUID(0x78)}
-	return TransactionAnswer{Ask: fixtureUUID(0xe1), ID: fixtureRequestID(), Claimed: true, Digest: Hash{0xc1}, State: uint8(fsapi.Committed),
+	return TransactionAnswer{Ask: fixtureUUID(0xe1), ID: fixtureRequestID(), Claimed: true, Digest: txnDigest(txnOriginal()), State: uint8(fsapi.Committed),
 		Receipt: &TransactionReceipt{Object: fixtureObject(), Replaced: &replaced, Decision: txnDecision(),
 			Positions: Vector{{Volume: fixtureUUID(0x11), Generation: fixtureUUID(0x13), Configuration: fixtureUUID(0x14), Epoch: 1}, txnDecision().Record},
 			Closure:   fixtureUUID(0x55), Manifest: 3, Generation: 9}}
 }
 
 func (f controlFixture) txnSession(op uint8, through uint64, end bool) TransactionSession {
-	return TransactionSession{Ask: fixtureUUID(0xe1), Op: op, Session: fixtureRequestID().Session, Through: through, Close: end, Credentials: f.g.Credentials}
+	operations := []UUID{fixtureUUID(0xf1), fixtureUUID(0xf2)}
+	if op != TransactionRegister && (through == 0 || !end) {
+		operations = operations[:1]
+	}
+	return TransactionSession{Ask: fixtureUUID(0xe1), Op: op, Operations: operations, Session: fixtureRequestID().Session, Through: through, Close: end, Credentials: f.g.Credentials}
 }
 
 // transactions is at least one valid body of each of the kinds 40 to 46.
@@ -44,7 +79,7 @@ func (f controlFixture) transactions() []NormalControl {
 	ask, id := fixtureUUID(0xe1), fixtureRequestID()
 	aborted := txnDecision()
 	return []NormalControl{
-		{f.oa, TransactionExecute{Ask: ask, Original: txnOriginal(), Credentials: f.g.Credentials}},
+		{f.oa, TransactionExecute{Ask: ask, Operation: fixtureUUID(0xf1), Original: txnOriginal(), Credentials: f.g.Credentials}},
 		{f.oa, TransactionCancel{Ask: ask, ID: id, Credentials: f.g.Credentials}},
 		{f.oa, TransactionStatus{Ask: ask, ID: id, Credentials: f.g.Credentials}},
 		{f.oa, f.txnSession(TransactionRegister, 0, false)},
@@ -58,6 +93,9 @@ func (f controlFixture) transactions() []NormalControl {
 		{f.ao, TransactionAnswer{Ask: ask, ID: id, State: uint8(fsapi.RetiredID)}},
 		{f.ao, TransactionSessionAnswer{Ask: ask, Session: id.Session, State: uint8(fsapi.SessionReady), RetiredThrough: 4}},
 		{f.ao, TransactionRefusal{Ask: ask, Kind: ControlTransactionExecuteKind, Reason: TransactionNoService}},
+		{f.oa, TransactionExecute{Ask: ask, Operation: fixtureUUID(0xf1), Original: txnOriginalParents(), Credentials: f.g.Credentials}},
+		{f.oa, f.txnSession(TransactionRetire, 4, true)},
+		{f.ao, TransactionRefusal{Ask: ask, Kind: ControlTransactionExecuteKind, Reason: 255}}, // of a later version
 	}
 }
 
@@ -145,9 +183,21 @@ func TestTransactionControlLiteral(t *testing.T) {
 func TestTransactionControlRefusals(t *testing.T) {
 	f := newControlFixture(t)
 	execute := func(edit func(*TransactionExecute)) any {
-		v := TransactionExecute{Ask: fixtureUUID(0xe1), Original: txnOriginal(), Credentials: f.g.Credentials}
+		v := TransactionExecute{Ask: fixtureUUID(0xe1), Operation: fixtureUUID(0xf1), Original: txnOriginal(), Credentials: f.g.Credentials}
 		edit(&v)
 		return v
+	}
+	session := func(op uint8, through uint64, end bool, operations ...UUID) any {
+		v := f.txnSession(op, through, end)
+		v.Operations = operations
+		return v
+	}
+	most := make([]UUID, MaxTransactionOperations+1)
+	for i := range most {
+		most[i] = fixtureUUID(byte(i + 1))
+	}
+	if _, err := EncodeControl(NormalControl{f.oa, session(TransactionRegister, 0, false, most[1:]...)}); err != nil {
+		t.Fatalf("a session of the largest authority: %v", err)
 	}
 	answer := func(edit func(*TransactionAnswer)) any { v := txnCommitted(); edit(&v); return v }
 	refusal := TransactionRefusal{Ask: fixtureUUID(0xe1), Kind: ControlTransactionStatusKind, Reason: TransactionNoService}
@@ -160,12 +210,15 @@ func TestTransactionControlRefusals(t *testing.T) {
 		positions[i] = Position{Volume: fixtureUUID(byte(i + 1)), Generation: fixtureUUID(1), Configuration: fixtureUUID(1), Epoch: 1}
 	}
 	for name, payload := range map[string]any{
-		"no ask":                execute(func(v *TransactionExecute) { v.Ask = UUID{} }),
-		"no request number":     execute(func(v *TransactionExecute) { v.Original.ID.Number = 0 }),
-		"unknown operation":     execute(func(v *TransactionExecute) { v.Original.Operation = 3 }),
-		"other request version": execute(func(v *TransactionExecute) { v.Original.Version = 2 }),
-		"no path":               execute(func(v *TransactionExecute) { v.Original.Source.Components = nil }),
-		"dot dot":               execute(func(v *TransactionExecute) { v.Original.Source.Components = []string{".."} }),
+		"no ask":               execute(func(v *TransactionExecute) { v.Ask = UUID{} }),
+		"no request number":    execute(func(v *TransactionExecute) { v.Original.ID.Number = 0 }),
+		"unknown operation":    execute(func(v *TransactionExecute) { v.Original.Operation = 3 }),
+		"request version 0":    execute(func(v *TransactionExecute) { v.Original.Version = 0 }),
+		"request version 3":    execute(func(v *TransactionExecute) { v.Original = txnOriginalParents(); v.Original.Version = 3 }),
+		"parents in version 1": execute(func(v *TransactionExecute) { v.Original = txnOriginalParents(); v.Original.Version = 1 }),
+		"no operation":         execute(func(v *TransactionExecute) { v.Operation = UUID{} }),
+		"no path":              execute(func(v *TransactionExecute) { v.Original.Source.Components = nil }),
+		"dot dot":              execute(func(v *TransactionExecute) { v.Original.Source.Components = []string{".."} }),
 		"257 components": execute(func(v *TransactionExecute) {
 			v.Original.Source.Components = strings.Split(strings.Repeat("a,", 256)+"a", ",")
 		}),
@@ -180,6 +233,14 @@ func TestTransactionControlRefusals(t *testing.T) {
 		"register with a floor":    f.txnSession(TransactionRegister, 1, false),
 		"register and close":       f.txnSession(TransactionRegister, 0, true),
 		"retire nothing":           f.txnSession(TransactionRetire, 0, false),
+		"register, no operation":   session(TransactionRegister, 0, false),
+		"register, no affinity":    session(TransactionRegister, 0, false, most[:1]...),
+		"66 operations":            session(TransactionRegister, 0, false, most...),
+		"an operation twice":       session(TransactionRegister, 0, false, most[0], most[1], most[0]),
+		"a zero operation":         session(TransactionRegister, 0, false, most[0], UUID{}),
+		"floor with two":           session(TransactionRetire, 4, false, most[:2]...),
+		"tombstone with two":       session(TransactionRetire, 0, true, most[:2]...),
+		"floor and tombstone, one": session(TransactionRetire, 4, true, most[:1]...),
 		"commit without receipt":   answer(func(v *TransactionAnswer) { v.Receipt = nil }),
 		"commit without claim":     answer(func(v *TransactionAnswer) { v.Claimed, v.Digest = false, Hash{} }),
 		"commit with a code":       answer(func(v *TransactionAnswer) { v.Code = 1 }),
@@ -195,7 +256,6 @@ func TestTransactionControlRefusals(t *testing.T) {
 		"session state six":        TransactionSessionAnswer{Ask: fixtureUUID(0xe1), Session: fixtureRequestID().Session, State: 6},
 		"refusal of an answer":     func() any { v := refusal; v.Kind = ControlTransactionAnswerKind; return v }(),
 		"refusal without a reason": func() any { v := refusal; v.Reason = 0; return v }(),
-		"an unknown reason":        func() any { v := refusal; v.Reason = 2; return v }(),
 	} {
 		if _, err := EncodeControl(NormalControl{f.oa, payload}); err == nil {
 			t.Errorf("%s: encoded", name)
@@ -230,7 +290,7 @@ func TestTransactionControlLimits(t *testing.T) {
 		groups[i] = uint32(i)
 	}
 	one := uint64(1)
-	execute := TransactionExecute{Ask: fixtureUUID(0xe1), Original: txnOriginal(), Credentials: Credentials{Groups: groups}}
+	execute := TransactionExecute{Ask: fixtureUUID(0xe1), Operation: fixtureUUID(0xf1), Original: txnOriginalParents(), Credentials: Credentials{Groups: groups}}
 	object := fixtureObject()
 	o := &execute.Original
 	o.ID.Session.Principal.Subject = strings.Repeat("s", 1024)
@@ -240,7 +300,7 @@ func TestTransactionControlLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a request at every limit: %v", err)
 	}
-	if size := len(b) - 28 - controlHeaderBytes; size != 40169 { // as MaxTransactionControl's comment and the spec say
+	if size := len(b) - 28 - controlHeaderBytes; size != 40251 { // as MaxTransactionControl's comment and the spec say
 		t.Fatalf("a request at every limit has %d bytes", size)
 	}
 	if _, err := DecodeControl(b); err != nil {
@@ -303,6 +363,27 @@ func TestCheckTransactionAnswer(t *testing.T) {
 			t.Fatalf("pair %d: %v", i, err)
 		}
 	}
+	answerWith := func(state fsapi.OutcomeState, code fsapi.TransactionCode, digest Hash) NormalControl {
+		a := TransactionAnswer{Ask: fixtureUUID(0xe1), ID: fixtureRequestID(), Claimed: digest != Hash{}, Digest: digest, State: uint8(state), Code: uint8(code)}
+		if state == fsapi.Pending {
+			a.Stage = uint8(fsapi.Deciding)
+		}
+		if err := a.Outcome().Validate(); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+		return NormalControl{f.ao, a}
+	}
+	mine, others := txnDigest(txnOriginal()), txnDigest(txnOriginalParents())
+	unknown := answerWith(fsapi.Rejected, fsapi.UnknownID, Hash{})
+	for i, pair := range [][2]NormalControl{{execute, answerWith(fsapi.Pending, 0, mine)}, {execute, answerWith(fsapi.Rejected, fsapi.IDConflict, others)},
+		{execute, answerWith(fsapi.Rejected, fsapi.ResourceLimit, Hash{})}, {execute, answerWith(fsapi.RetiredID, 0, Hash{})},
+		{status, unknown}, {cancel, unknown}, {status, answerWith(fsapi.Pending, 0, others)}} { // O compares the last one itself
+		if err := CheckTransactionAnswer(pair[0], pair[1]); err != nil {
+			t.Fatalf("answer %d: %v", i, err)
+		}
+	}
+	otherBytes := txnCommitted()
+	otherBytes.Digest = others
 	otherAsk, otherID := txnCommitted(), txnCommitted()
 	otherAsk.Ask = fixtureUUID(0xe2)
 	otherID.ID.Number = 2
@@ -311,6 +392,10 @@ func TestCheckTransactionAnswer(t *testing.T) {
 	header := f.ao
 	header.Session = fixtureUUID(0xc1)
 	for name, pair := range map[string][2]NormalControl{
+		"a commit of other bytes":  {execute, {f.ao, otherBytes}},
+		"pending with other bytes": {execute, answerWith(fsapi.Pending, 0, others)},
+		"a conflict with itself":   {execute, answerWith(fsapi.Rejected, fsapi.IDConflict, mine)},
+		"unknown to an execute":    {execute, unknown},
 		"another ask":              {execute, {f.ao, otherAsk}},
 		"another transaction":      {execute, {f.ao, otherID}},
 		"another session id":       {session, {f.ao, otherSession}},
