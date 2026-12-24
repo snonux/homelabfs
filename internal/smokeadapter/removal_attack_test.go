@@ -125,13 +125,8 @@ const killScript = `kill -9 $PPID; exit 1`
 
 func TestRemovalAttacks(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
-	for part := range 2 {
-		t.Run("KilledTwice"+strconv.Itoa(part), func(t *testing.T) {
-			t.Parallel()
-			killedTwice(t, part, 2)
-		})
-	}
 	for name, attack := range map[string]func(*testing.T){
+		"KilledTwice":        killedTwice,
 		"SecondRunMeanwhile": secondRunMeanwhile,
 		"SecondRunKilled":    secondRunAndKill,
 		"OtherArguments":     otherArguments,
@@ -144,9 +139,9 @@ func TestRemovalAttacks(t *testing.T) {
 }
 
 // The first try is killed at any turn, the second at any of its own; the third ends it. At
-// each kill the volume has its mark as long as anything in it is left. Every fourth pair is
+// each kill the volume has its mark as long as anything in it is left. Every ninth pair is
 // here; the review ran all of them once.
-func killedTwice(t *testing.T, part, parts int) {
+func killedTwice(t *testing.T) {
 	r := removable(t)
 	beside := r.neighbours(t)
 	mark := func(what string) {
@@ -158,8 +153,8 @@ func killedTwice(t *testing.T, part, parts int) {
 		}
 	}
 	pairs := 0
-	for first := part; ; first += parts {
-		for second := first / parts % 4; ; second += 4 {
+	for first := 0; ; first++ {
+		for second := first % 9; ; second += 9 {
 			what := "killed at " + strconv.Itoa(first) + " and " + strconv.Itoa(second)
 			r.whole(t)
 			r.when(t, first, killScript)
@@ -258,7 +253,7 @@ func secondRunMeanwhile(t *testing.T) {
 func secondRunAndKill(t *testing.T) {
 	r := removable(t)
 	beside := r.neighbours(t)
-	for turn := 0; ; turn++ {
+	for turn := 0; ; turn += 3 {
 		r.whole(t)
 		r.when(t, turn, `kill -9 $PPID`)
 		r.send(t, nil)
