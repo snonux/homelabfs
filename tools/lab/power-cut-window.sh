@@ -361,6 +361,7 @@ traced() {
 	local name=$1 tracer t0 rc=0
 	shift
 	t0=$(now) # before the trace begins: it does not end before t0 + TRACE
+	: >"$D/$name.txt" # it exists before grep looks, whose complaint would name a local path in the log
 	pc_host syncs "$GPID" "$GSTART" "$TRACE" >"$D/$name.txt" 2>&1 &
 	tracer=$!
 	until grep -q '^READY' "$D/$name.txt"; do
