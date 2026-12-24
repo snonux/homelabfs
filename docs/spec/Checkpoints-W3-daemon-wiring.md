@@ -208,6 +208,7 @@ path does not need it. An older A ends the session when its budget is full, whic
 
 Trimmed frames live on only in the archive. Built: the limit at the gated producer and its line in
 `replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
+
 **What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
 admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
 the frames stay in the journal until a trim. Before the first trim every *replica* must hold the checkpoint D
@@ -216,9 +217,8 @@ and all that it names, read back on its own disk. A replica that is away stops t
 **The limit.** Archive and journals share a file system, and the archive may not take the room of the journals.
 Limit: 10 % of the file system, at least 4 GiB. A capture that would leave less, counting all it still has to
 archive, is refused **before it writes a byte or closes the gate** (the snapshot barrier holds its own gate
-already). So is one that cannot learn the free space.
-A capture below the limit is refused even if nothing is new to archive. Baseline and manifest are not counted
-beforehand. They may go below the limit by the size of one capture; no other capture follows.
+already). So is one that cannot learn the free space, and below the limit also one with nothing new to archive.
+Baseline and manifest are not counted: they may go below the limit once, and then no other capture follows.
 
 **What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
 
@@ -239,7 +239,7 @@ acknowledged:
   grants none. The answer is "no space"; what was granted ends. *Not built.* Until then an append that finds the
   disk full fails and blocks its origin until a restart: no acknowledged write is lost, but it is not early.
 
-The way out is more disk. Trims against a checkpoint that every replica holds already go on; they need no room.
+The way out is more disk. Trims against a checkpoint that every replica holds already go on; they need little room.
 
 **What may still be asked.** A replica that lacks trimmed frames gets a resync from D, not frames from the
 archive. The survey may ask one thing: does this node hold frames *x* to *y* of a stream, verified? Yes needs
@@ -256,7 +256,7 @@ The archive never says that a frame is *not needed*, nor who needs it.
 | during the unlinks | the stream's anchor is durable before the first one and decides: from it on read the journal, below it the archive |
 
 A reader takes the journal first. Two different frames for one sequence are `ErrCorrupt`, never a choice, and a
-frame in neither is a named gap, never skipped.
+frame in neither is a named gap, never skipped. *No such reader is built.*
 
 **Order from here, and S1.** (1) this limit; (2) the archive on every replica; (3) the write floor; (4) **the
 cure of S1**; (5) the lease and the first trim. S1 of the
