@@ -158,7 +158,8 @@ func (m *Machine) previous(cut *record.SelectedRef) *record.SelectedRef {
 // advanceHead records a published ordinary slot.
 func (m *Machine) advanceHead(selected record.SelectedRef) {
 	if m.runs != nil {
-		m.runs.head = &selected
+		head := selected // so that a write allocates nothing more without runs
+		m.runs.head = &head
 	}
 }
 

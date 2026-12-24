@@ -81,6 +81,14 @@ holds. Each choice is
    - *4a, the order:* runs, head, barriers and coverage in the Machine; the phase
      engine as a holder (`origintxn.Config.Order`); the refusals inside the Machine.
      Alone it is safe because nothing outside its tests can switch it on.
+     Decided while building: all calls go from the engine to the Machine, which
+     never calls back; after a step its caller calls `Advance`. `Config.Gate` stands
+     for the room at O, M and the view and for the domains' word, and has no real
+     implementation yet; neither has `Reserver` for A's own streams. A successor's
+     first run is never refused: without room it waits, and nobody goes before it.
+     A close beside a floor under way is refused, as two runs could change places.
+     Several setup records become one run through `Sequencer.Together`; the service
+     must use it for a session and its affinity copies.
    - *4b, who reads the visible cut:* the proof of item 2 in the verifier, up to
      the claim's own predecessor, and the view's `Previous`; the refusals of
      `closure.Capture`, checkpoint and snapshot; `normalnode` never builds a second

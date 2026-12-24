@@ -35,6 +35,8 @@ type world struct {
 	lineage []record.NormalAuthority
 	// then is the clients' script. It waits for an open session.
 	then func()
+	// configure changes the configuration of the next successor.
+	configure func(*Config)
 }
 
 func newWorld(r *rig) *world {
@@ -45,6 +47,13 @@ func (w *world) nodes() []record.Launch { return []record.Launch{w.la, w.lb, w.l
 
 // ready opens the session and the affinity where the current chain lacks them.
 func (w *world) ready(o record.Launch) {
+	w.t.Helper()
+	if err := w.seq.Together(func() error { w.open(o); return nil }); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) open(o record.Launch) {
 	w.t.Helper()
 	if !w.seq.SessionOpen(w.session) {
 		op := w.op()
@@ -275,7 +284,11 @@ func (w *world) install(next record.NormalAuthority, r *Recovered) error {
 		w.org[next.Sequencer].Own(op)
 	}
 	var err error
-	w.seq, err = NewSuccessor(Config{Authority: next, Streams: w.org[next.Sequencer].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains}, r)
+	cfg := Config{Authority: next, Streams: w.org[next.Sequencer].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains}
+	if w.configure != nil {
+		w.configure(&cfg)
+	}
+	w.seq, err = NewSuccessor(cfg, r)
 	return err
 }
 

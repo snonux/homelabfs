@@ -141,11 +141,11 @@ func (m *Machine) inUse(operation record.UUID) bool {
 	return false
 }
 
-// issueBarrier captures the visible selected cut, or after a run the head above it
-// (run.go), which with no slot outstanding is the queue cut, and the recorded durable coverage of the
-// origin streams that produced it (see cover), then sends the NormalBarrier
-// body to O. A failed
-// capture keeps the dispatched barrier uncaptured for the next Step.
+// issueBarrier captures the visible selected cut, or after a run the head above
+// it (run.go), which with no slot outstanding is the queue cut, and the recorded
+// durable coverage of the origin streams that produced it (see cover), then sends
+// the NormalBarrier body to O. A failed capture keeps the dispatched barrier
+// uncaptured for the next Step.
 func (m *Machine) issueBarrier(ctx context.Context) (Event, error) {
 	b := m.barrier
 	r := b.request
