@@ -327,6 +327,29 @@ func TestRangesFromMemory(t *testing.T) {
 	}
 }
 
+// A healed claim artifact is read by the proof of the same pass, though the pass had read
+// it before (finding A1): what goes bad right after the healing is not proven.
+func TestHealedClaimsAreReadAgain(t *testing.T) {
+	w := newClaimWorld(t, 9654, 256)
+	w.more(3)
+	w.mustPass(w.p) // it read the artifact, and nothing begins another pass here
+	p, file := w.p, w.fileOf("claims", nil)
+	current, _, err := p.store.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage(t, w.disk.Simulator, file, nil)
+	if err := p.again(t.Context(), w.authority, w.closureOfA(), p.store, current); err != nil {
+		t.Fatal(err)
+	}
+	damage(t, w.disk.Simulator, file, nil)
+	if err := p.prove(t.Context(), w.authority, p.store); !errors.Is(err, errNotProven) || !errors.Is(err, closurestore.ErrCorrupt) {
+		t.Fatalf("proven without a look at the healed file: %v", err)
+	}
+	w.mustPass(p)
+	w.provenAt(p, w.disk, 3)
+}
+
 // The remembered list says nothing about its artifacts: a damaged one ends publishing.
 func TestRememberedListIsRead(t *testing.T) {
 	w := newClaimWorld(t, 9655, 256)
