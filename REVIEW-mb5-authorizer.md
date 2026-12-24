@@ -259,3 +259,93 @@ Four tests hold gaps (`TestKnownGap…`: two for E1, one each for E2 and E3). `T
 holds differences and no gap.
 
 Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
+
+---
+
+# Third part: the cures of D1 and D2, and the whole branch
+
+Reviewed: `mb5-recorded-stop` at `f8b768ec` against `64e60e20`: a refused stop revokes nothing, a look before
+the proof, `EndExpired`. Tests: `mb5-review-recorded-stop-tests`, with `f8b768ec` merged in. Report only.
+
+**Verdict: PASS for the merge of the whole branch.** D1, D2 and D3 are closed. No daemon and no command calls the new
+code. Conditions **before the broker process runs** (mb5 step 8): F1 and F2. E1 to E4 of the second
+part are not cured, and stay conditions before a node uses a recorded stop.
+
+## The questions in short
+
+| Question | Answer |
+|---|---|
+| A guest left running **and** counted as stopped | Not found. A state with guard revision 0 holds no attempt, no proof and no recorded stop, and every stop follows the tombstone |
+| Stopped **and** unable to start | Not found. A guest that was sent a stop is revoked, and a recovery launch can be granted as soon as the operation ended. That grant has its own price (F1) |
+| Does an older store open? | Yes; the author's three stores of `f49a17fa` show it. The other way round no, see the remarks |
+| A kill between the last look and the signature | The restart looks again. Only bytes that are stored already are completed without a look |
+| A look that refuses for ever after a real stop: who ends that | The **operation** ends at once, UNKNOWN, and does not block the guest. The **missing proof** is ended only by a person: a right document and a new request, before any recovery launch (F1) |
+
+`TestNoKillAndRefusalMixUpAStop` goes through 2592 combinations: a kill at each write, a second kill in the repeat or in
+`EndExpired`, and a refusal at one look or at every look from there on. Afterwards nobody comes but `EndExpired`. In each
+one a guest that is counted as stopped is down and revoked, a guest that was sent a stop is
+revoked, nothing stays open, and the guest has a way to start. The test fails with a mutant that forgets the
+tombstone at the end, and with one that does not write it.
+
+## Conditions, before the broker process runs
+
+### F1. After a refused proof, a recovery launch loses the proof for good
+
+1. The guest went down by the stop. The look before the proof refuses, for example because the document is
+   being corrected. UNKNOWN, no proof.
+2. Somebody wants the guest back. `AuthorizeRecoveryLaunch` asks only for a tombstone and no open operation,
+   and grants without a word.
+3. The guest runs in the new launch. The inventory names that one, so each request about the old launch is
+   refused ("was looked at in another launch"). The helper also reports a replacement. A recorded stop
+   needs a COMPLETED stop, so there is none either.
+
+`TestKnownGapARecoveryLaunchLosesTheProofForGood`. A takeover that needs this proof then waits for good. That is safe,
+but nobody ends it. Before this change such a stop had ended COMPLETED, so the new look makes the case more frequent.
+The text says that the chance "ends with the next start of f3"; it ends with the next launch of this
+guest as well.
+
+**Fix:** correct that sentence, and give the runbook a step: after an UNKNOWN whose reason is "the guest ended, but the
+look before the proof refused", first the right document and a new request, then the recovery launch.
+Better, the broker refuses the grant while the last operation on the revoked launch ended with this reason and none
+COMPLETED, unless the authorization says that the proof is given up.
+
+### F2. An operation that started in the future never ends
+
+`over` compares with the stored start only upwards. If f3's clock was ahead when the request came, the broker was killed,
+and the clock was put right, the operation is not over until the wrong time is reached. Meanwhile
+every launch of the guest is refused, `EndExpired` reports nothing, and the same request sent again would observe
+until then. `TestKnownGapAStartInTheFutureNeverEnds`: 30 days later still open.
+
+The gap is older than this change, but the text now promises that the broker ends every operation by itself.
+
+**Fix:** an operation whose start is later than now is over. That can only end it too early, as UNKNOWN,
+and sends nothing.
+
+## Remarks, no condition
+
+- **A recorded exit waits 120 s for nothing.** `EndExpired` leaves an OBSERVED operation alone until its time is over. Its proof
+  could be signed at once after a restart; later the authorization may have run out, and the look then refuses a
+  proof that was right. Complete OBSERVED before looking at the time.
+- **The one state that waits for a plan** (OBSERVED, plan removed) could end too: without stored bytes, UNKNOWN loses only the proof.
+  After a new allowlist the old plan does not help, since `bind` refuses the digest. Then nothing ends it.
+- **A look without an end** still holds the broker's lock (D4), in `EndExpired` for all three guests. Whoever calls it gives
+  the context a deadline; with that, the others are ended.
+- **An older `hfs-fence` beside the new broker** calls a state with revision 0 `ErrCorrupt` (by reading). It then refuses the
+  launches of all three guests, and the runbook would call that a damaged store, for which "there is no
+  repair". Add to the runbook: replace all installed copies in one step, and rule out an old
+  build before the store is given up.
+- The bytes stored just before a kill are handed out after the restart even if the document was corrected in
+  between. The same can happen a moment after a normal answer, so it is no new hole. The text says so.
+- The new list of duties in `docs/design/Takeover-in-the-daemon.md` is right and useful. Duty 4 has the limit of
+  E2: the floor does not see a store that was put back once its new history is longer. The views (E3) and whose
+  launch it is (E4) are missing there.
+
+## Checks of the third part
+
+| Check | Result |
+|---|---|
+| My new tests and those of the second part, with `-race` | pass; the gaps E1 to E3 are still there |
+| Merge with `main` | `main` is contained in `f8b768ec`; no conflict |
+| `python3 tools/quickset.py` on `f9d03220` | running when this was pushed |
+
+Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
