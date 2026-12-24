@@ -66,8 +66,10 @@ var launches = regexp.MustCompile(strings.Join([]string{
 // inDocs are launches that a runbook must not tell a person to type.
 var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:startall\b|(?:start|restart|reset|_run|install)\s+\S*hfs-test)`)
 
-// skipped holds no live launch path: tests and their fakes, and frozen records.
-var skipped = regexp.MustCompile(`(^|/)(\.git|testdata)(/|$)|_test\.go$|(^|/)test_[^/]*\.py$|^(evidence|docs/status-log|docs/reviews|docs/lab/results)(/|$)`)
+// skipped holds no live launch path: tests and their fakes, and frozen records. Nor
+// do two things that are in a checkout but not in the repository: what Python compiled
+// from sources that are scanned themselves, and other worktrees.
+var skipped = regexp.MustCompile(`(^|/)(\.git|testdata|__pycache__)(/|$)|^\.claude/worktrees(/|$)|_test\.go$|(^|/)test_[^/]*\.py$|^(evidence|docs/status-log|docs/reviews|docs/lab/results)(/|$)`)
 
 // scan returns each line below dir that can start a VM, as "file: line", with
 // its count. Comment lines do not count, except in documents.
@@ -187,6 +189,8 @@ func TestScanFindsPlantedLaunches(t *testing.T) {
 		"tools/lab/x.sh": {"# vm start hfs-test0", "vm stop hfs-test0", "vm list", "start_guest hfs-test0", "shutdown -p now", "vm_starting=1"},
 		"docs/x.md":      {"`vm start` returns at once", "vm start rocky"},
 		"x_test.go":      {"vm start hfs-test0"},
+		"tools/lab/__pycache__/x.cpython-314.pyc": {"vm start hfs-test0"},
+		".claude/worktrees/x/tools/lab/vms.sh":    {"vm start hfs-test0"},
 	}
 	for want, set := range []map[string][]string{harmless, planted} {
 		for name, lines := range set {
