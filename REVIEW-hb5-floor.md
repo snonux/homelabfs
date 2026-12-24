@@ -1,8 +1,52 @@
-# PASS with conditions: the write floor on every node, `hb5-floor` 8149f405
+# PASS with conditions: the write floor on every node, `hb5-floor` 28917bd5 (first look: 8149f405)
 
 > **What:** independent review of the write floor, the cure of H1 (a full disk after the grant ends all writing for
 > good). **When:** before the merge, and before a node with `all_origin_client_io` runs on a disk that can fill.
-> **Sections:** Verdict; Conditions; Findings; The attacks; Not checked; What ran.
+> **Sections:** Last look before the merge (this decides); then the first look: Verdict; Conditions; Findings; The attacks; Not checked; What ran.
+
+## Last look before the merge, 28917bd5
+
+**PASS with conditions.** Nothing holds up the merge. C1 and C3 are done. C2 is answered by your measurement, which I have not seen as raw output.
+
+| | Condition | Due |
+| --- | --- | --- |
+| D1 | G1: the trimming node asks for room before it begins a *release* of its own | before the first trim |
+| D2 | G2: file the output of the ZFS measurement, and measure once with 2 to 4 MiB left too | before the first trim, or before a lab window relies on the floor, whichever is first |
+
+**Many awaited checkpoints cannot eat the room of an open write (test).** 300 streams with a release each, a node with only what it keeps, each frame
+taking the most that one may take (130 KiB): 16 are written, then the rest wait, and exactly one whole slot is left, also when
+the open write has none of its frames yet. If it goes on in between, more is left. If each answer is one frame old (0.13 MiB, about your 0.12 MiB
+with a quota) the slot lacks one frame of 130 KiB; the largest real slot I found was 70 KiB of these 2 MiB. Five passes later nothing is
+written twice, and with room all the others follow. `TestReviewManyAwaitedCheckpoints`. Why it holds: the question and the write of a
+checkpoint are under the locks that copies and this node's other frames of that stream need too (read). A second slot in doubt can lose
+its room, as the text says. With real sizes both fit into the one that stays. Without a lease holder no reserve is on, so nothing counts as
+awaited: until the first trim F2 changes nothing in a running daemon (read).
+
+**The order in `client_plan.go` is right (test).** Ledger, floor, then the comparison with the request, on every path. Below the floor a wrong
+request and a right one get NO_SPACE, and at the floor the wrong one UNAVAILABLE. None leaves a slot, a frame or an ID behind, and the same ID is
+granted afterwards. The disk is asked once for a plan. `TestReviewLedgerThenFloorThenComparison`; it fails with the floor before the ledger, and without the comparison.
+
+**G1. A release asks nobody (test).** The retention of a node appends its release to its own stream with 0 bytes free by the answer. Now that awaited
+checkpoints go down to one slot, that is the only frame that can wait and still takes from the open write. It is one frame for a stream, not
+one for each pass, so small; but on a disk that is really full a failed append of one's own ends the writing (H1).
+`TestReviewShowsAReleaseIsWrittenWithoutRoom`. *Cure:* the same question as for an awaited checkpoint.
+
+**G2. The numbers cover 4 to 8 MiB, and F2 now works at 2 to 4 MiB.** I expect nothing worse there, but the margin above the slot is 0.13 MiB and
+the measured lateness 0.12 MiB. I found no output of the measurement in the repository, only the table.
+
+**Text against code.** The numbers (2.0, 4.1, 8.1 MiB), F1, F3 and the open point about a release that a node does not have yet are right. Three
+small things, no condition:
+
+- "it confirms a release this node has, or moves the pin of an old one": the first checkpoint of each stream after a start counts as awaited too (`awaited`).
+- The table under "The write floor" still says that a receiver checkpoint waits, without the exception.
+- "A known operation hears first that it is known" (`client_plan.go`) holds only with the permanent ledger. Without it a known ID gets NO_SPACE
+  below the floor, not STALE (test). Harmless: an origin never sends a request twice.
+
+**Not checked:** real ZFS; a real trim on a small disk; two slots really in doubt at one slot of room. **Ran:** the tests above and five wrong variants
+of the code, each noticed by a test. They are on `hb5-review-floor-tests`: `internal/normalnode/review_floor_test.go`,
+`internal/replication/receiver/review_floor_test.go`. Quick set: still running. Full race suite: not run, by the rule.
+
+# The first look, 8149f405
 
 ## Verdict
 
