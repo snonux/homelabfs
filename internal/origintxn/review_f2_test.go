@@ -158,9 +158,9 @@ func (r *syncWorld) evidence(in RecoverInput, synced func(record.NormalRef) bool
 	return in
 }
 
-// commits reports whether r has rid as a commit, answered or to be finished: the successor
+// hasCommit reports whether r has rid as a commit, answered or to be finished: the successor
 // publishes the latter before it serves.
-func commits(r *Recovered, rid record.RequestID) bool {
+func hasCommit(r *Recovered, rid record.RequestID) bool {
 	return slices.ContainsFunc(r.Transactions(), func(x RecoveredTransaction) bool {
 		return x.ID.Request == rid && (x.Commit || x.Outcome != nil && x.Outcome.Outcome == record.TxnCommitted)
 	})
@@ -237,7 +237,7 @@ func TestReviewF2EveryDepthAndEverySyncedLedger(t *testing.T) {
 					case hasOutcome(r, rid):
 						whole1++
 						continue
-					case commits(r, rid):
+					case hasCommit(r, rid):
 						resumed++
 						continue
 					}
@@ -357,7 +357,7 @@ func TestReviewF2ShowsTheBaselineOfAnOpenGrantIsNotCompared(t *testing.T) {
 	w.crash(w.lb)
 	base := w.input(w.next(w.la, w.lb))
 	good, err := Recover(w.evidence(base, synced))
-	if err != nil || !commits(good, rid) {
+	if err != nil || !hasCommit(good, rid) {
 		t.Fatalf("nothing lost: %v", err)
 	}
 	whole := journalOf(t, base, w.lw.Node).Frames
@@ -371,7 +371,7 @@ func TestReviewF2ShowsTheBaselineOfAnOpenGrantIsNotCompared(t *testing.T) {
 			t.Fatal("the grant is not in the ledger that is handed in")
 		}
 		r, err := Recover(in)
-		if err != nil || commits(r, rid) {
+		if err != nil || hasCommit(r, rid) {
 			continue
 		}
 		if want, err := Recover(before(in, base.Predecessors)); err != nil || g.header.Baseline == want.baseline {
@@ -465,7 +465,7 @@ func TestReviewF2ShowsALostLedgerIsNotReported(t *testing.T) {
 		switch {
 		case err != nil:
 			refused++
-		case commits(r, rid):
+		case hasCommit(r, rid):
 			kept++
 		default:
 			if silent++; first == 0 {
@@ -500,7 +500,7 @@ func TestReviewF2ThreeLostFramesDoNotLoseTheCommit(t *testing.T) {
 			}
 			in := w.evidence(base, func(record.NormalRef) bool { return false })
 			r, err := Recover(in)
-			if err != nil || keeps(r, rid) != hasOutcome(r, rid) || !commits(r, rid) {
+			if err != nil || keeps(r, rid) != hasOutcome(r, rid) || !hasCommit(r, rid) {
 				t.Fatalf("scenario %d, %d lost: %v", scenario, lost, err)
 			}
 			if err := w.install(in.Successor, r); err != nil {

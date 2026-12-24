@@ -2,6 +2,7 @@ package origintxn
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"maps"
 	"reflect"
@@ -42,6 +43,8 @@ type world struct {
 	then func()
 	// configure changes the configuration of the next successor.
 	configure func(*Config)
+	// surveys remembers Survey, by all bytes of the journal.
+	surveys map[string]map[record.RequestID]Evidence
 }
 
 func newWorld(r *rig) *world {
@@ -337,16 +340,33 @@ func (w *world) check() {
 	}
 }
 
+// surveyed is Survey, once for the same journal: proved asks for every request.
+func (w *world) surveyed(durable [][]byte) map[record.RequestID]Evidence {
+	w.t.Helper()
+	var all []byte
+	for _, raw := range durable {
+		all = append(binary.BigEndian.AppendUint64(all, uint64(len(raw))), raw...)
+	}
+	if found, ok := w.surveys[string(all)]; ok {
+		return found
+	}
+	found, err := Survey(durable)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.surveys == nil {
+		w.surveys = map[string]map[record.RequestID]Evidence{}
+	}
+	w.surveys[string(all)] = found
+	return found
+}
+
 // proved is what the journals alone say about a request, read independently of
 // Recover: a chosen COMMIT decision anywhere, and any chosen claim or bind.
 func (w *world) proved(rid record.RequestID) (claimed, bound, committed bool) {
 	w.t.Helper()
 	for _, l := range w.nodes() {
-		found, err := Survey(w.logs[l].durable)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		e := found[rid]
+		e := w.surveyed(w.logs[l].durable)[rid]
 		claimed = claimed || e.Chosen[record.TxnClaimKind]
 		bound = bound || e.Chosen[record.TxnBindKind]
 	}
