@@ -220,7 +220,11 @@ func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build 
 	s.issued = append(s.issued, g.ref)
 	s.cur = &slot{grant: g, done: done}
 	self := s.cfg.Authority.Sequencer
-	s.out = append(s.out, Message{Kind: MsgGrant, From: self, To: g.header.Recipient, Grant: g.ref, Frames: [][]byte{raw}, Memory: true},
+	held := [][]byte{raw}
+	if s.active != nil && g.header.Recipient == s.cfg.Authority.OwnerPartner {
+		held = append(held, s.active.turn.Unseen()...)
+	}
+	s.out = append(s.out, Message{Kind: MsgGrant, From: self, To: g.header.Recipient, Grant: g.ref, Frames: held, Memory: true},
 		Message{Kind: MsgGrant, From: self, To: o, Grant: g.ref, Frames: [][]byte{raw}})
 	return nil
 }

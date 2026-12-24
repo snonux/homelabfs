@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 )
 
 // Memory is the distinct memory holder M of the phase rule: A for a remote
@@ -17,6 +18,7 @@ type Memory struct {
 	out       []Message
 	lost      bool
 	sealed    bool
+	order     *memory.OneOrder
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -31,7 +33,22 @@ type holding struct {
 
 // NewMemory returns the memory holder of streams' launch under authority.
 func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
-	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}}
+	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}, order: memory.PhasesAlone(streams.self, authority)}
+}
+
+// Share makes the order that this holder checks the one of the node's ordinary memory
+// role too, before the first grant. The phases then come from an Order (order.go), and
+// B gets A's certificates with each grant.
+func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
+	hash, err := record.NormalAuthorityHash(m.authority)
+	if err != nil {
+		return err
+	}
+	if m.lost || m.sealed || !m.order.Empty() || !o.Binds(m.streams.self, hash, baseline) {
+		return ErrRole
+	}
+	m.order = o
+	return nil
 }
 
 // Lose drops every retained frame. The loss is known: M refuses every later
@@ -102,7 +119,7 @@ func (m *Memory) accept(h *holding, phase uint8, target record.NormalRef, throug
 
 // prepare is P2: retain the candidate and emit PREPARED_ACCEPT to O.
 func (m *Memory) prepare(msg Message) error {
-	if len(msg.Frames) != 1 {
+	if len(msg.Frames) == 0 {
 		return ErrBinding
 	}
 	g, err := decodeGrant(msg.Frames[0])
@@ -118,8 +135,13 @@ func (m *Memory) prepare(msg Message) error {
 	}
 	h := m.held[g.ref]
 	if h == nil {
+		undo, err := m.order.Admit(memory.Reservation{Grant: g.ref, Slot: g.header.Slot, Predecessor: g.header.Predecessor, Baseline: g.header.Baseline, Certificates: msg.Frames[1:]})
+		if err != nil {
+			return err
+		}
 		h = &holding{grant: g}
 		if h.prepared, err = m.accept(h, 1, g.ref, 0); err != nil {
+			undo()
 			return err
 		}
 		m.held[g.ref] = h
@@ -203,7 +225,8 @@ func (m *Memory) retainResult(h *holding, msg Message) error {
 	if err != nil {
 		return err
 	}
-	bound := s.Grant == g.ref && s.Slot == g.header.Slot && s.Choice == h.choice.ref && s.Acceptance == h.choiceAccept.ref
+	p, q := s.Predecessor, g.header.Predecessor
+	bound := s.Grant == g.ref && s.Slot == g.header.Slot && (p == nil && q == nil || p != nil && q != nil && *p == *q) && s.Choice == h.choice.ref && s.Acceptance == h.choiceAccept.ref
 	bound = bound && r.Grant == g.ref && r.Selected == (record.SelectedRef{Slot: g.header.Slot, Certificate: selection.ref}) && result.rec.Stream == g.header.Origin
 	if !bound || msg.Through < result.ref.Sequence {
 		return fmt.Errorf("%w: result", ErrBinding)
@@ -213,5 +236,6 @@ func (m *Memory) retainResult(h *holding, msg Message) error {
 		return err
 	}
 	h.result, h.selection, h.resultAccept = result, selection.raw, accept
+	m.order.Protected(g.ref, selection.ref)
 	return nil
 }

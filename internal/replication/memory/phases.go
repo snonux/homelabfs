@@ -109,6 +109,9 @@ func (r *Recipient) Result(in Result) (Acceptance, error) {
 	h.result, h.selection, h.resultRef, h.selected = bytes.Clone(in.Result), bytes.Clone(in.Selection), resultRef, selected
 	out := h.record(ResultAccepted, a, lease, owned)
 	r.last, r.pending = &record.SelectedRef{Slot: h.grant.Slot, Certificate: selected}, nil
+	if r.cfg.OneOrder != nil {
+		r.cfg.OneOrder.Protected(h.grantRef, selected)
+	}
 	return out, nil
 }
 
