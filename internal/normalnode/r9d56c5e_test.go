@@ -224,7 +224,7 @@ func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	}
 	<-at
 	w.away(roleC, w.ac)
-	w.code(r)
+	_ = w.code(r)
 	w.net.settle()
 	w.net.lose = nil
 	cl := w.closureOfA()
