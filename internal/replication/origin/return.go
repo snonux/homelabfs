@@ -124,8 +124,9 @@ func (o *Origin) inDoubt() (n int) {
 	return n
 }
 
-// newest is the highest slot this origin replied for, or nil.
+// newest is the highest slot this origin replied for, forgotten or not, or nil.
 func (o *Origin) newest() (newest *record.SelectedRef) {
+	newest = o.forgotten
 	for _, op := range o.ops {
 		if op.state == Replied && (newest == nil || op.selected.Slot.Serial > newest.Slot.Serial) {
 			newest = op.selected
