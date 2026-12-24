@@ -184,3 +184,66 @@ context canceled". Nothing is damaged. It can use up one of the four lines.
 
 Not done: the author's tests, the full suite, a real disk that hangs, the lab. Of my 6b tests I ran the four that this
 slice touches; they pass.
+
+# Round 2
+
+- **6c0 at `0acc087b`: PASS, it may go to main now (off by default).** R1, R2 and R3 are closed at their cause. One new
+  finding, R4, must be closed before 6c5 or before the key stays on for long.
+- **Design at `29bf5ccc`: D1 to D5 are settled. 6c2 and 6c3 can be built from it.** 6c4 needs one sentence first (D6),
+  and 6c5 another cure for the damaged checkpoint at a full view (D7).
+
+Tests: `9d5-review-6c-tests`, now on `0acc087b`. One is red on purpose (R4).
+
+## 6c0
+
+- **R1 closed.** `CURRENT` is read back last and compared with the checkpoint in memory. My test is green for all three files.
+- **R2 closed.** Full at 63, the disk works again: proven at 63 within 5 s, without a new slot.
+- **R3 closed.** A hang has its own line past the limit, and again every hour. Two missing nodes stay two causes: the
+  pattern does not swallow a node's ID.
+- **A client's write.** 40 writes of B and C beside a store disk that fails in every pass: median 66 ms, worst 80 ms;
+  with a whole disk 65 and 95 ms. The tries do not touch a write, except through R4.
+
+**R4 (does not block the merge). Each try whose rename fails leaves its spool file for ever.** `expose` does not remove
+the file when the rename fails, and no `Open` removes `tmp-` files. That is older than 6c0. New is the rate: a
+try every 2 s or a little more while the room is low, before that one per pause of up to 64 minutes.
+Steps (`TestR9d56c0RetriesLeaveNoSpools`): three slots, one of them proven, then each rename fails. After 12 s without a
+new slot there are 6 more files with 336 KB. The spool is the whole baseline: at 3.4 MB that is about 100 GB a day
+(calculated), on the disk that A's journal needs. The files stay after the disk works again. "These tries do not pile
+up files" in Core-client-io.md holds for manifests and baselines only.
+*Cure:* remove the spool after a failed rename, and the `tmp-` files at `Open`, under the directory's lock.
+
+## Design
+
+| | Settled? |
+|---|---|
+| D1 | yes: only what is in the answers table is released, with the right test |
+| D2 | yes: ledger, room, then reserve; see the note |
+| D3 | yes: the receipts up to K go before the replay, and the floor is in the format from 6c4 on |
+| D4 | yes: the whole encoded claim and the image at K |
+| D5 | yes: (authority, first, last), joined for each authority |
+| Full ledger | yes: said plainly in the summary, the ledger, the limits and the open items; the times are right |
+
+**D6 (one sentence, before 6c4). A damaged claim artifact is not replaced by the next slot.** 6c0 promises that any new
+slot replaces a damaged checkpoint. 6c4 writes "the claims after the predecessor's K" and takes earlier ones only from
+artifacts it verified. Steps: the checkpoint at 16 is proven, the one at 32 has a damaged artifact for 17 to 32, slot
+33 comes. The producer needs 17 to 32 from the damaged file and refuses, and so do all later ones, although the view still has
+these claims. Writing the range 17 to 32 again does not help, see D7. *Change:* the new range starts after the K of
+the last **proven** checkpoint, here 17 to 33. Other bytes, so another name.
+
+**D7 (before 6c5). "A second checkpoint at the same cut, with a new ID, after the last proven one" does not work.** Two
+reasons in today's store:
+- The ID is only in the manifest. The baseline at the same cut has the same bytes and so the same name, and `Put` finds the
+  damaged file there: `corrupt: ... holds other bytes than its name says` (`TestR9d56c5SameCutMeetsTheDamagedFile`). A
+  claim artifact with the same range is the same case.
+- `Publish` accepts only a successor of the *current* checkpoint, not of the last proven one.
+
+It works as written only for a damaged `CURRENT`; after a damaged manifest it takes two. *Change:* the store may replace a file whose bytes do not
+match its name, with the bytes that do, by spool and rename; the predecessor stays the current one. That is safe: the name
+fixes the content, and nothing was retired by a checkpoint that is not proven.
+
+**Note for the review of 6c3.** With D2 A no longer knows the ID of a request refused for room. If its frame came a second
+time, it would be new, and its grant would go to an O that has forgotten the operation. By reading, that cannot happen
+today: O sends a REQUEST once, on one session. The table "What a retired claim still answers" should say it, since the
+clients' own request IDs will change it.
+
+Not done: the author's tests, the full suite, 6c1, the lab. The design was checked by reading, except D7.
