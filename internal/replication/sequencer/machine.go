@@ -250,6 +250,11 @@ func (m *Machine) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.config.Exact {
+		if err := sameIntent(r.Wire.Document, p.Mutation.Intent); err != nil {
+			return err
+		}
+	}
 	serial := uint64(1)
 	if p.Cut != nil {
 		serial = p.Cut.Slot.Serial + 1
