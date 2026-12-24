@@ -3,11 +3,13 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -87,4 +89,40 @@ func TestFencedSourceAsksForEachGrant(t *testing.T) {
 	if len(inner.expected) != 3 {
 		t.Errorf("the stream heard %v", inner.expected)
 	}
+}
+
+// Without room B neither stores a frame nor confirms one that it has, and its creator does not
+// send again and again. With room both go on by themselves.
+func TestCatchUpWaitsForRoom(t *testing.T) {
+	c := newCatchUpWorld(t, 63)
+	var free atomic.Uint64
+	free.Store(1 << 40)
+	b := c.svc[roleB]
+	b.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+	c.openAll()
+	c.write(roleC, 2)
+	c.until("C's first frames at B", func() bool { return c.through(roleC, roleB) >= 2 })
+	copied := func() receiver.Status { return b.current().receiver.Status(c.own(roleC).Stream()) }
+	c.write(roleC, 3)
+	c.await("frames that B has and did not confirm", func() bool { return copied().Through >= 5 })
+	free.Store(b.roles.room.kept())
+	end := c.own(roleB).Next()
+	for range 20 {
+		c.tick()
+	}
+	if now := c.own(roleB).Next(); now != end || !copied().Pending {
+		t.Errorf("B's own stream went on from %d to %d, %+v", end, now, copied())
+	}
+	c.write(roleC, 3)
+	c.until("the report", func() bool { return c.reported(roleB, "not taken") })
+	said := func() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.reports[roleB]) }
+	before := said()
+	for range 100 {
+		c.tick()
+	}
+	if now := said(); now > before || copied().Through >= 8 {
+		t.Errorf("%d reports more without room, %+v", now-before, copied())
+	}
+	free.Store(1 << 40)
+	c.until("the rest", func() bool { return c.through(roleC, roleB) >= 8 })
 }
