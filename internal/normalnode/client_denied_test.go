@@ -214,3 +214,23 @@ func TestClientAdmissionFullIsTold(t *testing.T) {
 	}
 	want("with room again", 2, false)
 }
+
+// replication-lag of A has the count.
+func TestAdminCountsAFullAdmission(t *testing.T) {
+	w := newRetireWorld(t, 9705, 3).copies
+	w.writes(roleC, "one")
+	w.net.settle()
+	c := w.lifetime(145)
+	want := func(n uint64) {
+		t.Helper()
+		if lag, err := c.AdminReplicationLag(t.Context()); err != nil || lag.AdmissionFull != n {
+			t.Errorf("%d denied, %v, want %d", lag.AdmissionFull, err, n)
+		}
+	}
+	want(0)
+	defer w.fill()()
+	if code := w.creates(roleC, "two"); code != fsapi.Busy {
+		t.Fatal(code)
+	}
+	want(1)
+}
