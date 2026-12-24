@@ -2,9 +2,9 @@
 
 > **What:** independent review, report only, of `39046a9d` (`sk5-canary-workload`). It merges cleanly with
 > `origin/main` `3325fdff`. **Read it** before the merge, and before CN5, CN6 and CN8 use the tools. **Sections:** verdict,
-> conditions, notes, the questions, what to measure on Rocky, what ran.
+> conditions, notes, the questions, what to measure on Rocky, what ran, **second look (`82a4f2ae`)**.
 
-## Verdict: PASS with conditions
+## Verdict of the first look, `39046a9d`: PASS with conditions
 
 **Nothing blocks the merge.** Nothing starts these tools yet, and the core of the check is good. In 150 random runs with up to two
 cut rounds, each with one lost, changed, swapped or doubled acknowledged entry or file, none passed.
@@ -149,3 +149,89 @@ If a round needs more than 25 operations, the pace goes down, as the plan says.
 - `python3 tools/quickset.py origin/main` on that branch: PASS, 157 s (on `1e0bd6dd`; one more Python test came after it).
 - Not run: the author's tests by themselves, the full suite, FreeBSD, a real mount, a kernel client. No lab host was used, no
   product code changed.
+
+# Second look: `82a4f2ae`
+
+## Verdict: PASS with conditions
+
+Nothing blocks the merge. C1 and C4 are met; C2, C3 and C5 are met but for the rest below. My 24 tests of the first look are green.
+
+| # | What is left | Due |
+|---|---|---|
+| D1 | A failure can still be forgotten and end in a wrong `pass` | before CN5 uses it on the lab |
+| D2 | `mount_of` and `mount_point` name a hidden mount | before CN5 uses it on the lab |
+| D3 | The lock belongs to a name, not to the log | before CN5 uses it on the lab |
+| D4 | A wrong `fail` when the log's own disk fails | before the 24 hours (CN10) |
+| D5 | Nobody compares `LOG.run`; a cut end of the log is not seen | with CN6 |
+
+### D1. Two ways to forget a failure
+
+1. **A damaged line before a `START` counts as harmless** (D17), also when no round was open. Then nothing is `unknown`. If the line was
+   `FAILED`, half written because the log's disk was full, the next lifetime goes on, and `check` says `pass` once the file is
+   back. The lifetime itself had ended as `unknown`, not `fail`. *Cure:* a torn line with no open round is `unknown` for good. In
+   the lifetime, a failed check stays `fail` in the RESULT also if the log cannot take the line.
+2. **A name on the volume that is not UTF-8.** `log.add('FAILED ...')` raises `UnicodeEncodeError`: no `RESULT`, no `FAILED` in
+   the log. A damaged directory is just when this comes. *Cure:* write names with `ascii()`; that also keeps a line break out.
+
+### D2. `mount_of`: better, not right
+
+`>=` is correct for two mounts made one after the other on one point. Two real cases are not covered. In both, tried with real
+mounts, the workload wrote two rounds into the wrong file system and passed:
+
+- **A mount over the parent.** The NFS mount on `p/m` is hidden by one on `p`. The longest name still wins.
+- **A mount moved over the point** (`mount --move`). The one on top is older and stands earlier in `mountinfo`.
+
+`open_place` cannot see it, since root and directory are both on the wrong file system. *Cure:* ask the kernel. Open the
+directory, take `mnt_id` from `/proc/self/fdinfo/N`, and find that number in `mountinfo`. The same in `still_there`.
+
+**For the other tools** (`nfs7-client.py`, `guestgate-client.py`) the change is safe: the result differs only for several mounts on one point, and
+there the new answer is right except after a move. Their test is green. A private mount namespace, as `nfs7-client.sh` makes
+it, makes both cases unlikely.
+
+### D3. The lock
+
+| Case | Result |
+|---|---|
+| Holder killed | Free at once; the next lifetime goes on and passes |
+| Holder stopped (SIGSTOP), or hanging in a call | Still held: refused, exit 2. Right |
+| The log by another name (symbolic link) | **Both run**, and the first one's log is ruined |
+| `LOG.lock` removed while it is held | **Both run**, the same |
+| On NFS | Refused if the log's directory is there. But a `LOG` that is itself a **link** to the NFS mount is accepted |
+
+This gives no `pass`, but a needless `fail` that costs the volume. *Cure:* resolve the log's path once and use that everywhere; lock
+the log itself, or compare the lock file's inode with its name after locking. CN5 must not tidy up `*.lock`.
+
+### D4. `ERR` after a complete round
+
+`END` is in the log and its fsync fails. The tool then writes `ERR`, which stands outside a round, so every later check says `fail`.
+*Cure:* decide by what the log holds, or read an `ERR` for the round that just ended as `RERR`.
+
+### D5. For CN6
+
+- **`LOG.run`** is only looked at when the log is missing. With log and directory both from another run, `check` passes. CN6 should
+  compare the identity in the log's first line with `LOG.run` and its own plan.
+- **A log that was cut** is caught as soon as a round's line is gone (tried at every byte up to the last `END`). A cut that takes only what
+  follows, such as `FAILED`, is not seen. If log and volume both go back to an older state, that passes too.
+- So CN6 keeps the `RESULT` of every lifetime, and one `fail` decides. It compares the number of rounds, and it looks at
+  `skipped_rounds`: a lifetime that skipped nearly everything can pass.
+
+## The questions
+
+| Question | Answer |
+|---|---|
+| `still_there`, lazy unmount | `unknown`, nothing written into the local directory. Real mount |
+| Another volume with the same root inode | `unknown`, nothing written: the device number differs. Real mount |
+| The same volume mounted again | Goes on and passes, which is right. Real mount (bind) |
+| Another volume with the same device and inode | `still_there` is blind to it. Harmless: every call goes to the **held** directory. With the look switched off, the other directory got nothing. On NFS the held handle names the old volume, and the server answers a foreign one with STALE (`TestForeignHandleAnswersStaleWithoutDispatch`). That ends as `unknown` |
+| A wrong `fail` from the new rule for a missing `ACK file`? | None found. `ACK file` is on the disk before the removal is sent. 120 random runs with one to three cuts, before and after each call reached the volume: no failure before the damage, and then every lost file was `fail` |
+| The tests that were changed | There are three, all fair. The random test removes `LOG.run`, because each case is a new run. The second workload is refused now, so the first must **pass**, which is stricter. The Go test's limit went from 25 to 40 for a round with a check: the plan says so too, and it is my one sample of 28 with room |
+
+The real mounts were tmpfs under the lab's source name, in a mount namespace of their own. **No NFS mount was tried**: that two NFS mounts of
+different volumes get different device numbers is not shown. As said above, the result does not hang on it.
+
+## What ran
+
+- `sk5-review-2-tests`, on top of `82a4f2ae`: `tools/lab/test_canary_review2.py`, 20 tests, 10 of them marked `expectedFailure` (D1 to D5).
+  The six with real mounts need root and are skipped without it.
+- Also `test_canary_review.py` and `test_nfs7_client.py`: green. `python3 tools/quickset.py origin/main`: PASS, 176 s.
+- Not run: the author's `test_canary_client.py`, the idle test of 11 minutes, the full suite, FreeBSD, NFS. No lab host was used, no product code changed.
