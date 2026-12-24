@@ -3,7 +3,7 @@
 > **What:** independent review of `hb5-archive` at `d3a83a05`: the text "The archive and its limit" and the free-space
 > limit of the gated checkpoint producer. **When:** before the merge, and before the write floor, a rule that drops
 > anything, or a lease holder. **Sections:** Verdict, The text, The code, Findings, Mutants, Not checked, Tests;
-> then the **second look** at `hb5-archive-2` 4e0e74a5, with a verdict of its own.
+> then the **second look** at `hb5-archive-2` 4e0e74a5 and a **third look** at c6c7edcd, each with a verdict of its own.
 
 ## Verdict
 
@@ -291,3 +291,94 @@ its size, and a look that helps only the pass after it.
 
 `internal/normalnode/archive_review2_test.go` on `hb5-review-archive-2-tests` (on 4e0e74a5): nine tests, all pass. The quick set passes at 5dbf4403.
 Those that say "Today" describe G1, G4, G5 and the hung question; the test of G2 shows what the proposal must rule out.
+
+# Third look: `hb5-archive-2` c6c7edcd — PASS with conditions
+
+Only what came after the second look: the limit that follows the checkpoint, the table "What a full disk does", and the two tests that were turned round.
+
+## Verdict of the third look
+
+**PASS with conditions. Nothing stands against the merge now**, since every key is off by default. Before a volume uses the keys:
+
+1. **H1:** the table is wrong for `all_origin_client_io`: a full disk of B or C can end the writes of the *whole* volume for good. Correct the text now, and have the
+   write floor, on every node, before any volume that is meant to last.
+2. **H2:** `TOO_SMALL` must not say that only a larger file system helps.
+
+G1, G2, G3 and the condition on the limit of the second look are met. G2 and G3 are taken over correctly. G4 and G5 are open; both are low.
+
+## Is four enough?
+
+**Yes, for A, for both uses (shown on real small disks).** What can still be written once the question was answered with "yes" is bounded:
+
+| What | Bytes | Share of the limit of 57 MiB |
+|---|---|---|
+| largest checkpoint, as calculated | 14.9 MB | one quarter |
+| largest one that was really written (test of the branch) | 6.7 MB | less than half of that |
+| all frames on A of a full view, 62 writes of 16 KiB | 7.5 MB | one eighth |
+| 300 refused writes and 300 reads after that | less than 256 KiB | nothing |
+
+- **Beside running clients:** one checkpoint and the full view that follows take 22 MB. In a run on a disk of 96 MiB, with the daemon's own question,
+  279 writes went through. Then writing ended with **52 MB free**, of a limit of 59.5 MB. So more than half was left for the floor.
+- 16 was too much; four with the calculated size is the better rule.
+- The frames that are counted are those of this volume. Four does not cover what others write to the same file system.
+- **What it means for the size:** nothing is ever deleted, so a small disk is used up. By the run above a write of 16 KiB costs about 160 KB with its checkpoints, so a journal
+  dataset of 128 MiB ends after roughly 500 of them (estimated). It is enough for a short test, not for a volume that lives.
+
+## When others fill the pool
+
+**The shrinking limit is harmless for checkpoints.** Free space is asked anew each time. While others take space the limit falls more slowly than the free space, so the answer goes from
+yes to no once and does not flip. It ends at the four checkpoints, as the text says.
+
+**It does not protect the journals**, at any value of the limit: others can take the last 57 MiB between two questions, and then H1 follows. The text asks for a reservation. I would make that a *must* for a pool that is
+shared, on all three nodes and not only on A.
+
+## Findings of the third look
+
+**H1 (high before use, text and order): one full node stops all writes for good (shown).** The table says that new calls get `UNAVAILABLE` "on that node", "until a restart", and that only a full A
+stops every node. On real full disks, three daemons:
+
+| Full disk | It writes nothing itself | After one write of its own |
+|---|---|---|
+| A | its next write ends in `IO`; then every write **and every read** on B and C is `UNAVAILABLE` | the same |
+| B | the others go on | its write ends in `IO`; **C's writes are `UNAVAILABLE` from then on**; reads go on |
+| C | the others go on | the same for B's writes |
+
+The write had its grant when the journal failed, so its slot stays open. A cannot end it (`WAITING(slot-holder)`), and that is right: the node may have a COMMIT. But more room does not end it, nor does
+stopping that daemon (both shown). By the design text a restart does not either, and a new authority over this data is refused until `ad5`. No acknowledged write
+is lost, but **the volume takes no more writes**. This behaviour is older than the branch and known for a killed holder. New is only that the table says otherwise.
+
+The limit does not help here: it is asked on A only. With three equal disks A fills first, since it has the checkpoints too. But with a smaller disk or a filled pool at B or C, nobody notices.
+
+**Must say**, for `all_origin_client_io`, "No byte left": "A write in flight gets `IO`: in doubt. If it had its grant, **every node's writes get `UNAVAILABLE` for good**, also with room again and
+after a restart (`WAITING(slot-holder)` in A's log); reads go on. If the full disk is A's, reads stop on every node too, and a restarted A serves no data." And below the table: "The way out is more disk *before* it is full."
+
+**H2 (low to medium): `TOO_SMALL` can be wrong on ZFS (shown for the calculation).** The state compares the total with the limit. For a dataset that holds 10 MiB, in a pool that others filled up to 40 MiB, the total is 50 MiB: `TOO_SMALL`. Log, status and
+text then say that the file system is too small and only a larger one helps. In truth it helps if others give space back, or a snapshot goes. **Wanted:** "or, on ZFS, room that others in the pool give back".
+
+**H3 (low, text): two more cells.**
+
+- `all_origin_checkpoints`, "No byte left: the same". That reads as "clients go on". The key needs `all_origin_client_io`, on the same disk, so it should be "as for client I/O".
+- `all_origin_retirement`: "It goes on by itself once a checkpoint has room" is true (shown before), but no key frees space. It should add "which takes more disk". Before `NO_SPACE` a client can hear `UNAVAILABLE` until the next pass has failed.
+
+**The rest of the table is true.** *Shown:* below the limit clients go on without retirement, and with it writing ends after at most 63 more mutations while reads go on. *By reading and earlier tests:* the row of `all_origin_retention`.
+
+## The two tests that were turned round
+
+| Old | New | As strong |
+|---|---|---|
+| `TestReviewSmallDisksAreAlwaysFull` | `TestReviewSmallDisksHaveRoom` | yes, stronger: exact limit and state for seven sizes, with numbers that are written out |
+| `TestReviewSmallDiskEndsTheWrites` | `TestReviewSmallDiskMakesRoom` | yes: refused at one byte below, done at the limit exactly, and still the end of the writes in between |
+
+Five mutants of the new rule (three checkpoints, no cap, equal size, ledger not counted, the default view for every node): the tests of the branch kill all five.
+
+## Not checked in the third look
+
+- Real ZFS: a filled pool, a quota, a reservation, and what small files take there. The small disks were `tmpfs`, which counts in blocks of 4 KiB.
+- That a restart of B or C does not end the slot: from the design text, not run.
+- That the calculated largest checkpoint is a true upper bound for every kind of mutation. The two full views of the branch's test reach about half of it.
+- The full suite, `-race`, FreeBSD, the lab.
+
+## Tests of the third look
+
+On `hb5-review-archive-3-tests` (on c6c7edcd): `internal/daemoncli/archive_review3_test.go`, three tests with three daemons over a small `tmpfs`; they need root on Linux and are skipped elsewhere.
+One more in `internal/normalnode/archive_review2_test.go`. All pass, and so does the quick set at a72dd81b. "Today" marks H1 and H2.
