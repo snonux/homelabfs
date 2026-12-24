@@ -217,3 +217,53 @@ func TestLossKnownToTheCallerOnly(t *testing.T) {
 		t.Fatal("a failed read was noted as a loss")
 	}
 }
+
+// The process dies at every step of the open that writes the note, and the power stays. The
+// next one finds a name that may not be durable. Then the frames come back, and the power goes.
+func TestNoteIsDurableAfterAKilledStart(t *testing.T) {
+	for n := 0; ; n++ {
+		l, f := cutLab(t, 5, segment.OriginLimits{})
+		l.flush()
+		for k := 4; k <= 5; k++ {
+			if err := l.sim.Unlink(t.Context(), copyFile(f.stream, k)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := &vfstest.Cut{Simulator: l.sim, Left: -1}
+		if _, err := starts(t, c, 61); err != nil { // its own stream is there before the kill
+			t.Fatal(err)
+		}
+		open := func() (*Receiver, error) {
+			cfg := l.rcv.cfg
+			own, err := segment.OpenRollingOriginSource(t.Context(), l.sim, ownStream(), segment.OriginLimits{})
+			if err != nil {
+				return nil, err
+			}
+			stream := ownStream()
+			stream.Journal = id(61)
+			if cfg.Own, err = segment.OpenRollingOriginSource(t.Context(), l.sim, stream, segment.OriginLimits{}); err != nil {
+				return nil, err
+			}
+			cfg.Backend, cfg.OwnStream, cfg.Self.Incarnation, cfg.Earlier = c, stream, id(61), []*segment.OriginSource{own}
+			return Open(t.Context(), cfg)
+		}
+		c.Left = n
+		_, _ = open()
+		killed := c.Hit
+		c.Left = -1
+		r, err := open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep, err := r.Ingest(t.Context(), id(30), f.frames[3]); err != nil || rep.Action != Appended {
+			t.Fatalf("step %d: %+v, %v", n, rep, err)
+		}
+		l.sim.Crash()
+		if notes(t, l.sim, f.stream) != 1 {
+			t.Fatalf("step %d: frame 4 is back, and the note went with the power", n)
+		}
+		if !killed {
+			return
+		}
+	}
+}

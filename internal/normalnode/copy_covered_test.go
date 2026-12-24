@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -65,7 +66,17 @@ func (w *coveredWorld) refuses(before map[string]string, reason string) {
 	w.unchanged(before, reason)
 }
 
-// unchanged wants the copy to be unknown for reason, and no byte on the disk to have changed.
+// noted wants the note that A lost frames of its copy of C's stream.
+func (w *coveredWorld) noted() {
+	w.t.Helper()
+	name := "replica-lost-v3" + strings.TrimPrefix(segment.OriginDirectory(w.copies.streamOfC()), "origin-v3") + "/lost"
+	if _, err := w.disk.Simulator.Stat(w.t.Context(), name); err != nil {
+		w.t.Fatal("no note of the loss: ", err)
+	}
+}
+
+// unchanged wants the copy to be unknown for reason, and no byte on the disk to have changed
+// but for the note of a loss.
 func (w *coveredWorld) unchanged(before map[string]string, reason string) {
 	w.t.Helper()
 	if aside := w.copies.rcv.SetAside(); len(aside) != 0 {
@@ -76,6 +87,9 @@ func (w *coveredWorld) unchanged(before map[string]string, reason string) {
 	for name := range after {
 		if _, had := before[name]; !had && strings.HasPrefix(name, "origin-v3/") {
 			delete(after, name) // the empty own stream of the new lifetime
+		}
+		if strings.HasPrefix(name, "replica-lost-v3") {
+			delete(after, name)
 		}
 	}
 	if !maps.Equal(before, after) {
@@ -101,6 +115,7 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 			t.Fatalf("lost %+v", l)
 		}
 		w.unchanged(before, "it lost frames that it had")
+		w.noted()
 		w.copies.feedAll()
 		if l, aside := w.copies.rcv.Lost(), w.copies.rcv.SetAside(); len(l) != 0 || len(aside) != 1 || aside[0].Sequence != w.covered.Sequence {
 			t.Fatalf("lost %+v, set aside %+v", l, aside)
@@ -128,6 +143,7 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 		}
 		reason := fmt.Sprintf("ended at %d when it was opened, and this node had confirmed %d", w.covered.Sequence-1, w.covered.Sequence)
 		w.copies.unknown("a copy that ends before it", w.c, reason)
+		w.noted()
 		if refused := w.c.refusedCopies(w.c.round); len(refused) != 1 || !strings.Contains(refused[0].Err.Error(), reason) {
 			t.Fatalf("the status has %+v", refused)
 		}
@@ -145,6 +161,7 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 		w.nodes[roleA].r.retired = retiredState{} // it is in RAM
 		c := w.copies.lifetime(152)
 		w.copies.unknown("no copy", c, "no copy of it is open")
+		w.noted()
 		if _, err := w.copies.rcv.Need(t.Context(), w.copies.streamOfC()); err != nil {
 			t.Fatal(err)
 		}
