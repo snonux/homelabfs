@@ -12,8 +12,6 @@ import (
 // F1 on FreeBSD, where the review could not run it: the last part of the look refuses a file
 // or directory with a flag that forbids to unlink it, before anything goes. The archive flag
 // is no such flag, and ZFS sets it on every new file.
-//
-// THIS TEST IS RED until F1 is cured.
 func TestLookSeesFlags(t *testing.T) {
 	const uarch, sunlnk, schg, sappnd = 0x800, 0x100000, 0x20000, 0x40000
 	i := strings.Index(lookBody, "x=$(find ")

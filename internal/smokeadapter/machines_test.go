@@ -42,6 +42,8 @@ const (
 	superblock  = "v3 ac1ffe01 7d31 0:52         1:0                               no"
 )
 
+// Linux has no file flags: the sticky bit stands for the flags that keep a name.
+
 // machines is a lab whose two machines do what they are told.
 type machines struct {
 	*lab
@@ -118,9 +120,9 @@ func (m *machines) programs(t *testing.T, start string) {
 		"sha256": `case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
 		"daemon": `[ "$1 $2" = "-f -p" ] || exit 1; export f="$3"; shift 3; setsid sh -c '` + start + ` "$@" & echo $! >"$f"; echo $! >"$T/pid"; wait; unlink "$f"' x "$@" </dev/null >/dev/null 2>&1 &`,
 		// On the host it is only asked for the table, which Linux writes the same way.
-		"mount":  `[ "$M $1" = "host -p" ] && { cat /proc/self/mounts "$T/hostmounts" 2>/dev/null; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
+		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
 		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/copy" ] && unlink "$T/mountinfo.copy"; [ -e "$T/superblock-stays" ] || head -n 1 "$T/nfsfs" >"$T/new" && mv "$T/new" "$T/nfsfs"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
-		"lockf":  `[ "$1 $2 $3 $4 $5" = "-k -n -s -t 0" ] && [ -e "$6" ] || exit 69; flock -n "$6" "$7" || exit 75`,
+		"lockf":  `[ "$*" = "-s -t 0 9" ] || exit 64; flock -n 9 || exit 75`,
 		// The one use is rootQuery.
 		"python3": `id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
 	} {
@@ -128,6 +130,7 @@ func (m *machines) programs(t *testing.T, start string) {
 			t.Fatal(err)
 		}
 	}
+	there += ` -e 's|-flags +[a-z,]*|-perm -1000|g' -e 's|stat -f %d|stat -c %d|g'`
 	line := acceptedMount(t)
 	if line.Device != "0:52" {
 		t.Fatalf("the fixture's device is %s", line.Device)
