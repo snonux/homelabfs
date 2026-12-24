@@ -50,10 +50,12 @@ func TestLookBesideTheHeldLock(t *testing.T) {
 		t.Errorf("another caller: %v", err)
 	}
 	l := h.local()
-	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, PID: "4242"}) {
+	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, PID: "4242", Others: []string{"4242"}, Context: true}) {
 		t.Errorf("running: %+v %v", got, err)
 	}
 	h.put("vms/hfs-test0", stoppedRow)
+	h.put("exit", "1")
+	h.remove("vmm/hfs-test0")
 	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, Stopped: true}) {
 		t.Errorf("stopped: %+v %v", got, err)
 	}

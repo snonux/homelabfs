@@ -3,6 +3,8 @@ package sshexec
 import (
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -71,19 +73,40 @@ func TestOneIdentityStartedTwiceIsNotAttested(t *testing.T) {
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-1.md, N2). The guard's look before the start does not
-// ask for processes: beside a "vm _run" that has no bhyve and no run.lock yet,
-// left by a killed guard, it says Stopped, and a second start would follow. If
-// inspect refuses this one day, this test has to want that.
-func TestKnownGapTheLookDoesNotSeeALateStart(t *testing.T) {
+// N2 of REVIEW-mb5-1.md. A guard killed after its "vm start" leaves processes
+// that have no bhyve and no run.lock yet, so vm list says Stopped. The look names
+// each of them, and a leftover vmm context; only the asking process is left out.
+func TestTheLookSeesALateStart(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
 	l := h.local()
 	h.put("vms/hfs-test0", stoppedRow)
+	h.put("exit", "1") // the bhyve of the fixture is gone
 	h.remove("vmm/hfs-test0")
-	h.put("processes", " 5000 /bin/sh /usr/local/sbin/vm _run hfs-test0 \n")
-	if f, err := l.Look("hfs-test0"); err != nil || !f.Stopped {
-		t.Errorf("the gap is closed: %+v %v", f, err)
+	own := strconv.Itoa(os.Getpid())
+	for line, want := range map[string][]string{
+		"": nil,
+		" 5000 /bin/sh /usr/local/sbin/vm start hfs-test0\n":                                                            {"5000"},
+		" 5000 /bin/sh /usr/local/sbin/vm _run hfs-test0 \n":                                                            {"5000"},
+		" 5000 /bin/sh /usr/local/sbin/vm _run hfs-test1 \n":                                                            nil,
+		" 5000 bhyveload -c /dev/nmdm-hfs-test0.1A -m 2G -d /zroot/bhyve/homelabfs-lab/hfs-test0/disk0.img hfs-test0\n": {"5000"},
+		// Go's child between fork and exec, a second guard, and a wrapper.
+		" 5000 /var/db/homelabfs-fence/bin/hfs-fence launch -name hfs-test0\n 5001 doas hfs-fence launch -name hfs-test0\n": {"5000", "5001"},
+		" " + own + " /var/db/homelabfs-fence/bin/hfs-fence launch -name hfs-test0\n":                                       nil,
+	} {
+		h.put("processes", line)
+		if f, err := l.Look("hfs-test0"); err != nil || !f.Stopped || f.Context || !slices.Equal(f.Others, want) {
+			t.Errorf("%q: %+v %v, want %v", line, f, err, want)
+		}
+	}
+	h.put("processes", "")
+	h.put("vmm/hfs-test0", "")
+	if f, err := l.Look("hfs-test0"); err != nil || !f.Context || f.Others != nil {
+		t.Errorf("leftover context: %+v %v", f, err)
+	}
+	h.put("ps-fails", "")
+	if f, err := l.Look("hfs-test0"); err == nil {
+		t.Errorf("no process table: %+v", f)
 	}
 }
 

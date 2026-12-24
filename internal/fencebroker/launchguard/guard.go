@@ -49,6 +49,10 @@ type Facts struct {
 	Target  codec.EnrolledTarget
 	Stopped bool   // vm-bhyve says Stopped
 	PID     string // of the running bhyve, or empty
+	// Others are the PIDs of all processes that name the guest, without the
+	// guard's own. Beside "Stopped" one can be a start that has no bhyve yet.
+	Others  []string
+	Context bool // the kernel has a vmm context of the guest
 }
 
 // Host is the lab host. The guard holds the helper's lock during both calls.
@@ -144,6 +148,10 @@ func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (c
 	}
 	if !facts.Stopped || facts.PID != "" {
 		return l, fmt.Errorf("%w: %s is not Stopped", ErrHost, name)
+	}
+	// Left by a guard that was killed after its start, for example.
+	if len(facts.Others) != 0 || facts.Context {
+		return l, fmt.Errorf("%w: %s is Stopped, but processes %v name it, vmm context %v: it may still come up", ErrHost, name, facts.Others, facts.Context)
 	}
 	records, err := held.Read()
 	if err != nil {

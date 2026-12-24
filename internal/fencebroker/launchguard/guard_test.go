@@ -57,6 +57,8 @@ func TestRefusalsStartNothing(t *testing.T) {
 		"other disk":           {facts(func(f *Facts) { f.Target.Disks = []record.Hash{hashOf(9)} }), ErrHost},
 		"already running":      {facts(func(f *Facts) { f.Stopped, f.PID = false, "17" }), ErrHost},
 		"neither up nor down":  {facts(func(f *Facts) { f.Stopped = false }), ErrHost},
+		"a late start":         {facts(func(f *Facts) { f.Others = []string{"5000"} }), ErrHost},
+		"a vmm context":        {facts(func(f *Facts) { f.Context = true }), ErrHost},
 		"no answer":            {func(w *world) { w.host.lookErr = os.ErrDeadlineExceeded }, ErrHost},
 		"no helper lock":       {remove("store/lock"), ErrBusy},
 		"writable helper lock": {func(w *world) { must(w.t, os.Chmod(filepath.Join(w.store, "lock"), 0o666)) }, ErrBusy},

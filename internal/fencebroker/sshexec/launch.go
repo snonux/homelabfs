@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -60,6 +61,17 @@ func (h launchHost) Look(name string) (launchguard.Facts, error) {
 	f := launchguard.Facts{Stopped: g.PID == "Stopped"}
 	if f.Target, err = g.shown(); err != nil {
 		return launchguard.Facts{}, err
+	}
+	if f.Context, err = r.flag("context"); err != nil {
+		return launchguard.Facts{}, err
+	}
+	// Only the guard itself is left out: a doas or ssh command that names the
+	// guest counts too, as the helper cannot tell it from a start.
+	own := strconv.Itoa(os.Getpid())
+	for _, p := range r["process"] {
+		if p != own {
+			f.Others = append(f.Others, p)
+		}
 	}
 	if pidPattern.MatchString(g.PID) {
 		// Only a process that still runs has a start time.

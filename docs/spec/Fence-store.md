@@ -160,7 +160,11 @@ before a fence agrees with itself and has locks of its own.
    the guard lets go. Taking it syncs every directory, as `Open` does, so what is
    read next is durable.
 3. Look at the host with the helper's `inspect`: the guest is `Stopped`, Rocky is
-   stopped, and UUID, configuration, datasets and disks are the enrolled ones.
+   stopped, UUID, configuration, datasets and disks are the enrolled ones, there
+   is no vmm context of the guest, and no process but the guard names it. After
+   `vm start`, `vm list` says `Stopped` until the boot loader runs, so a start that a
+   killed guard left shows only as a process. A `doas` or `ssh` command line with
+   the guest's name refuses as well: type a launch in a root shell.
 4. `filestore.Read`, then `PermitLaunch`. Only its nil permits. The VM UUID
    comes from the allowlist, so nobody can mistype it.
 5. `vm start NAME`, and wait until `inspect` reports the PID of a bhyve.

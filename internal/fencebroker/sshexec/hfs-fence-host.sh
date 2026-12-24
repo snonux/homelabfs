@@ -200,6 +200,11 @@ inspect() {
 	fi
 	rocky=$(rocky_state)
 	echo "rocky=$rocky"
+	# What the launch guard asks before it starts the guest: vm list says Stopped
+	# from "vm start" on until bhyveload runs.
+	pids=$(processes "$name")
+	for p in $pids; do echo "process=$p"; done
+	if has_context "$name"; then echo 'context=yes'; else echo 'context=no'; fi
 	echo "vm=$conf_uuid"
 	echo "config=$conf_sha"
 	memory=$(sysrc -f "$conf" -n memory)
