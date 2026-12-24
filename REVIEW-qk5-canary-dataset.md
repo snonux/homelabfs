@@ -238,7 +238,7 @@ person looks; do not raise the limit for it without a number.
 | `Holds` (7) | Green |
 | `Asked` (9) | Red, as intended |
 | The two wrong indents, read with PyYAML | Both are refused as YAML |
-| `tools/quickset.py origin/main` | QUICKSET |
+| `tools/quickset.py origin/main` | **PASS** on the tests branch at `860c3024` (174 s); it runs no Python tests |
 
 Not checked: `canary-dataset-vm.sh` as it is now, your logs of the VM run, and the running zrepl. zrepl's rule for patterns is that of its
 [documentation](https://zrepl.github.io/configuration/filter_syntax.html), which I read as a search summary only.
