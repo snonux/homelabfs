@@ -258,7 +258,7 @@ a launch. Other progress waits as CHECKPOINT_BLOCKED.
 **The budget** of one eighth per instance does not hold those checkpoints back.
 A node that writes nothing itself fills its instance with checkpoints only up to
 that budget, so it never begins another instance. After 512 checkpoints it would
-have stopped every other node's trims for good. The three-node model found this.
+have stopped every other node's trims for good (found by the three-node model). Other progress has a [loan](Checkpoints-W3-daemon-wiring.md#limits) (sc5).
 
 **An origin that left S.** Its stream is delivered no more, but the origin may
 come back under the same stream, and the checkpoint is the only proof of what
@@ -348,8 +348,7 @@ of their streams is asserted again too.
   already covers it starts, sets `Reserve.NoCheckpoints` and takes no new work: it
   means "might never be trimmed again". Remedy: a higher instance bound. With two
   peers of one stream each 33 frames are needed: 33 x 2 and 17 x 3 are enough,
-  32 x 2, 16 x 3 and 8 x 4 are not; the default (4096 frames) is far away from
-  this.
+  32 x 2, 16 x 3 and 8 x 4 are not; the default (4096 frames) is far from this.
 - A copy that is LOST under its own launch, or unreadable, cannot be asserted
   again before the next launch, and pins until then.
 - `ReplicaPolicy` frames stay pinned from the first one on. No node writes them
@@ -377,10 +376,9 @@ streams do not fit in one instance, a trim cannot free them. Then those frames a
 one more instance count too. So new work stops earlier than before, but by name.
 
 **A trim uses the release it has.** With many streams a release was discharged only
-after the prefix that could go had moved on. The next pass wrote a new release, and
-so on until each peer had used its 4 checkpoints. Now the newest discharged release
-that is still allowed is used first, also when it is shorter
-([rule](Checkpoints/01-closure-checkpoint-and-release.md)).
+after the prefix that could go had moved on. The next pass wrote a new one, until
+each peer had used its 4 checkpoints. Now the newest discharged one that is still
+allowed is used first, also a shorter one ([rule](Checkpoints/01-closure-checkpoint-and-release.md)).
 
 **A new journal in a node with too many copies** (N10). The first frame of a stream
 leaves no checkpoint room, so the node can begin its journal, write checkpoints and
@@ -444,6 +442,8 @@ counts all of them, or it is refused before anything is closed.
 - **A set of an earlier lifetime has no counted room here.** Its end or release goes
   to the present stream as a frame that finishes something: it needs what is owed,
   the checkpoint room and one release frame to stay free.
+  A sequencer moves only with a new epoch, and so to new streams (H4): the room that
+  an open set holds in the old one takes nothing from new work.
 
 ## Resync install at the bounds
 

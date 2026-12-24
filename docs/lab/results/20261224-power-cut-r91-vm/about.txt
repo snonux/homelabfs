@@ -1,0 +1,15 @@
+Rehearsal of the trim window in a FreeBSD VM on a workstation, 2026-12-24. NOT the lab: it
+says nothing about f3 or its disks.
+
+Tool and binaries: branch rc5-window-prep at 2e603792, sums in plan.sha256sums. The binaries
+were built there with GOOS=freebsd CGO_ENABLED=0.
+Command: power-cut-vm.sh --trimmed --daemon --last 3 cuts bound; it ended by itself with exit 0.
+
+bound/redo.txt     TestRepeatedRedoBounded: measurement 1 of the plan (work that a pass
+                   which was cut leaves for the next one)
+bound/history.txt  TestRestartBoundedByHistory: measurement 2 (a restart against the length
+                   of the history). The times are of this VM only.
+verdict.txt        3 of 3 rounds without a finding. INCONCLUSIVE is only for the number of
+                   samples: 8 rounds are needed. The verdict was written before the driver
+                   recorded its end, so it says that the state has no end; the state file
+                   got it (window passed) 10 minutes and 26 seconds after the start.

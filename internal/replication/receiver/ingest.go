@@ -186,7 +186,7 @@ func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
 		}
 		out = append(out, Checkpoint{Stream: s, Ref: ref, Frame: bytes.Clone(c.ck.data)})
 	}
-	slices.SortFunc(out, func(a, b Checkpoint) int { return bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)) })
+	slices.SortFunc(out, func(a, b Checkpoint) int { return compareStreams(a.Stream, b.Stream) })
 	return out, nil
 }
 

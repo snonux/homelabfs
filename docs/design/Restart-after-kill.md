@@ -1,11 +1,12 @@
 # Restart after a kill of the storage daemon (task mc5)
 
 > **What:** facts and a design: when the guest may wait instead of getting `NFS3ERR_IO`
-> after the daemon of `nfs-supervise` was killed. Only slice 1, the verdict in the log, is
-> built (summary; the text below decides). **When:** before building or reviewing it.
-> **Sections:** recommendation, what the documents say, what the supervisor knows, reasons
-> the daemon tells, wait or IO, a failed sync, out of memory, the Linux client, needs,
-> exclusivity, operator, slices and red tests, what Rocky must prove, `wc5`, open.
+> after the daemon of `nfs-supervise` was killed. Slices 1 (the verdict) and 2 (the restart) are
+> built, off by default and never run on the lab (summary; the text below decides). **When:**
+> before changing or reviewing it. **Sections:** recommendation, what the documents say, what the
+> supervisor knows, reasons the daemon tells, wait or IO, a failed sync, out of memory, the Linux
+> client, a call that is sent again, needs, exclusivity, operator, slices and red tests, what
+> Rocky must prove, what came to main since, open.
 
 Extends the [CSI export supervisor](../spec/CSI-supervisor.md). Terms: *stage*, *claim* and
 *mark* as in [CSI records](../spec/CSI-records.md#the-mark-fc5) (`fc5`, on main).
@@ -59,6 +60,7 @@ way to refuse must be added here and to the tests.
 | Reason, only in memory | Told in |
 |---|---|
 | Volume blocked: failed append, sync, read-back or apply; authority check; completion | `fsservice` `setState` |
+| **The store stopped:** a commit in the background failed (sync of the data, index, read-back), or an index read. Nobody waits for that commit, so before the review of slice 2 it showed only in the next command | `storeStopped`, before the store refuses its first call (`Store.OnStop`) |
 | Volume blocked by the background pass (index, payload) or the check of the journal's prefix. **These two never call `setState`** | `stopFor`. The pass tells before the store itself blocks |
 | SIGUSR1, or a front end that did not close | `stopFor` |
 | The claim is another's, seen while serving, also if the mark cannot be written | `csihost` `doubt`, before the export is withdrawn |
@@ -81,15 +83,19 @@ cache; SIGUSR2. Left over: a SIGKILL within milliseconds of the SIGTERM, before 
 | It was ready and not being ended; its last answer was good and no question overdue | A start that fails would fail again; a hang points at a disk |
 | It told no reason, and the pipe was read to its end within 1 s | Above. A pipe that stays open leaves that unknown |
 | Exactly one stage, `staged`, without the mark | A refused stage is never served again. Any other state serves nobody |
-| No automatic restart is spent, and this one is on disk (slice 2) | A loop of crashes |
+| No automatic restart is spent, and this one is on disk | A loop of crashes |
+| The configuration, the `nfs_csi` file, the certificates and keys they name, and the program are those that the killed daemon was started with | An operator prepared something for the next SIGHUP. `trim` for example cannot be taken back once a daemon has run with it |
 | The [checks before a start](../spec/CSI-supervisor.md#what-it-does) pass, so nobody else has the volume | **An unknown writer**, a missing pool, a broken file, or a `view` or `read_only` that was [changed too early](../spec/CSI-views.md#read-only-views) |
 | `nfs_ready_timeout_ms` is at most 120 s | Who set it higher has a slow recovery, which the deadline would end after the full wait |
 | Every part of the volume is on ZFS with `failmode=wait` | [A failed sync](#a-sync-that-fails-while-the-kill-lands) could go unseen |
 | The claim store answers within 10 s and the claim names exactly this stage | **A lost claim**, or a store that is down: a daemon would answer JUKEBOX for as long as that lasts |
 | The new daemon recovers the volume, is ready and serves before the deadline | **A store that is not proven whole**, or JUKEBOX without end (task `565`) |
 
-**One deadline.** From the kill on, whatever step it is in, the supervisor gives the new daemon
-**120 s until it is ready and serves**. Then it ends it, which takes at most **70 s** (30 s to
+**One deadline.** From the kill on (the moment that the killed daemon was reaped), whatever step it is
+in, the supervisor gives the new daemon **120 s until it is ready and serves**. "Serves" is the daemon's
+own word on its admin socket (`answer`), asked every second: ready alone may mean JUKEBOX. If it
+answers IO itself, it is ended at once, unless the node has ended the stage meanwhile: then nobody
+waits, and it stays as a healthy daemon without a stage. Then it ends it, which takes at most **70 s** (30 s to
 SIGQUIT, 30 s to SIGKILL, 10 s for the volume's lock), and answers IO: 190 s at worst. The guest sees
 that IO up to one connection attempt later. Usually it is the time of a planned restart. As today,
 only a daemon that survives SIGKILL has no bound: it still has the volume.
@@ -114,14 +120,18 @@ FreeBSD. SIGHUP has the same gap, but there a person decides.
 ## Out of memory
 
 The kernel kills the process that uses most, so a leak in the daemon is a likely cause. A loop is excluded
-by the one restart. But memory may still be short: the recovery reads the whole journal, and nobody
-has measured its peak against that of serving. If it is higher, the restart fails, or the
-kernel takes a neighbour: another export's daemon, the guest, or this supervisor, and then nobody
-answers. Slice 2 therefore:
+by the one restart. But memory may still be short: the recovery reads the whole journal.
 
-- measures both peaks;
-- protects the supervisor in both service files (`OOMScoreAdjust`, `protect(1)`) and starts the
-  daemon with the normal value, which it would inherit otherwise.
+| Written before the kill, `trim` off | Peak while serving | Peak after the restart | Guest without an answer |
+|---|---|---|---|
+| 30 MiB | 171 MiB | 178 MiB | 1.6 s |
+| 180 MiB | 803 MiB | 839 MiB | 9.5 s |
+
+One run each on Linux with a volume of 64 MiB, in a test process, so only the relation counts:
+**the recovery needs about as much as the daemon had, 4 % more.** If that is not there, the restart
+fails, or the kernel takes a neighbour: another export's daemon, the guest, or this supervisor, and
+then nobody answers. So both service files protect the supervisor (`OOMScoreAdjust`, `protect(1)`),
+and it starts the daemon with the normal value, which it would inherit otherwise.
 
 The log names where to look for the killer: `dmesg` or `journalctl -k`; `/var/log/messages` on FreeBSD.
 
@@ -144,21 +154,49 @@ kernel, without Red Hat's many changes, and checked by the review. "Seen" is a r
 **What is lost today:** a program that ignores the result of `close` loses data without a sign, and its
 file can have holes. That is the strongest reason for the change.
 
-**What a wait costs:** calls that ran but whose answer was lost are repeated to a daemon that does not know
-them. REMOVE, RMDIR and RENAME can then answer "no such file", MKDIR, LINK and SYMLINK "exists". WRITE and
-exclusive CREATE are safe. Every NFSv3 server has this limit; today the guest gets IO there.
+## A call that is sent again
 
-## What the automatic restart needs (slice 2)
+Between the kill and the restart the guest's calls wait: nothing listens, so its connection is reset
+or refused, and it tries again. A call that ran, but whose answer the kill took, comes a second time to a
+daemon that does not know it: the duplicate cache was only in memory. Every NFSv3 server has this limit;
+without the restart the guest gets IO there. `TestRestartRepeatedCalls` sends each
+form of CREATE, MKDIR and REMOVE across a real kill; the other rows follow from the protocol and the code:
+
+| Call | The second time | What a program sees |
+|---|---|---|
+| WRITE | The same bytes again | Nothing |
+| CREATE EXCLUSIVE, which Linux sends for `O_EXCL` | The same file: its verifier is durable. Another verifier gets "exists" | Nothing: `O_EXCL` stays exact, also for lock files |
+| CREATE UNCHECKED, for `O_CREAT` without `O_EXCL` | The same file | Nothing: Linux v5.14 (mainline source) never empties a file with this call |
+| SETATTR with size 0, which it sends for `O_TRUNC` on an existing file | Emptied again | What **another** process of the guest wrote to it between the two is lost. The program itself has not written yet: its `open` has not returned |
+| CREATE GUARDED | "exists" | Linux sends it only to a server without EXCLUSIVE, so not here |
+| MKDIR, SYMLINK, LINK | "exists" | An error although it worked |
+| REMOVE, RMDIR, RENAME | "no such file" | The same. If somebody made the name anew between the two, the new one goes |
+
+If the kill came before the call was durable, the second one is simply the first.
+
+## What the automatic restart needs (slice 2, built: `supervise_restart.go`)
 
 1. **Evidence before the start.** `killed.json` in the `nfs_csi` directory: verdict with reason, stage,
-   time; PID and wait status only for people. Written and synced first. If that fails: IO.
+   time; PID and wait status only for people. Written and synced first. If that fails: IO. What
+   cannot be read or is not understood counts as spent.
 2. **One, not a rate.** While it says that a restart was made, there is no second one, whatever time
    has passed: that bounds a deadly call and a slow leak without a clock.
 3. **Armed again by an operator only:** a SIGHUP whose daemon then serves removes the file.
-4. **A "no" lasts too:** a new supervisor that finds one refuses until SIGHUP. Today it starts the daemon.
+4. **A "no" lasts too:** a new supervisor that finds one refuses until SIGHUP. Without the key it starts
+   the daemon, as before. The "no" is written after the export answers IO, and tried again every
+   second until it is there. Only a supervisor that is killed before that leaves none.
 5. **The same way as every start:** `prepare`, the stop file `killed`, the claim, the child. No host API
    meanwhile, and a stop stays refused.
-6. A daemon that is not its own child and ends gives IO, as today (`takeRecords`). `Restart=no` stays.
+6. **What runs is what was checked.** The daemon reads the files itself, a moment after the last look. So
+   it gets a SHA-256 over the values, certificates and keys that were checked, and refuses **before it
+   opens the volume** if what it read differs. The ready line of every daemon under the key says
+   what it read: if a file changed during an operator's start, that start goes on, but no kill is followed
+   by a restart. The program is compared directly before and directly after the start; if it is
+   another one then, it gets SIGKILL at once. **Left over:** in that moment a replaced program could have
+   run, for less than its own start takes; and a file that is replaced and put back between the two looks.
+7. **SIGUSR1 ends it.** Until the new daemon serves, an operator's SIGUSR1 ends it, and the export
+   answers IO. One that comes during the decision does the same as soon as the daemon was started.
+8. A daemon that is not its own child and ends gives IO, as today (`takeRecords`). `Restart=no` stays.
 
 ## Exclusivity
 
@@ -174,31 +212,35 @@ served stage `s`, or has told that it did not. The new one serves `s` only if th
 | IO because of the claim, then the claim names `s` again | The mark: IO. If it could not be written, the daemon has told: IO. **This is why the pipe is needed** |
 | The guest rebooted in the gap | As in a planned restart: the old boot's stage blocks a new `Stage` |
 | The supervisor is killed too | The next one starts the daemon, as today. No automatic restart is left |
+| Something changes between the decision and the start: another process opens the volume, a file is edited | The checks run again directly before the start: IO, and the evidence becomes a "no". After them the new daemon's own locks decide, and its comparison with what was checked |
 
-## What an operator sees (slice 2)
+## What an operator sees
 
 One log line at the kill, state `starting` with the reason, then `serving`; IO names why there was no
-restart. One rule `HomelabFSDaemonKilled`, `page`: a restart that works must not hide the crash.
+restart. Still to come (slice 3): one rule `HomelabFSDaemonKilled`, `page`, because a restart that works
+must not hide the crash. **Until then only the log and `killed.json` show it.**
 Then: find the cause, look at `killed.json`, SIGHUP. To make the export answer IO by hand, use SIGUSR1.
 
 ## Slices and red tests
 
-**Slice 1, built: the verdict, [in the log only](../spec/CSI-supervisor.md#would-it-restart-after-a-kill).** One
-line for each daemon that ended. Refuse-all listens first, so the guest gets IO as before. No
-`killed.json` yet: only SIGHUP starts a daemon, so nothing can be spent, and slice 2 cannot misread an old
-verdict. It is a commit, not a waiting period: no kills will come where nothing is deployed. Its tests:
+**Slice 1, built: the verdict, in the log only.** It is a commit, not a waiting period: no kills will
+come where nothing is deployed. Its tests:
 the verdict table, a last word written 100 times just before a SIGKILL, every way to block told
 before anybody can see it, an open pipe, real daemons killed under a stage, and the key off.
 
-**Slice 2: the restart.** Red tests: a real daemon killed under a stage, and a repeating guest never gets
+**Slice 2, built: [the restart](../spec/CSI-supervisor.md#one-restart-after-a-kill).** The decision now comes
+before refuse-all listens, or the guest would get IO first. So with the key a kill that is not
+followed by a restart gives IO some milliseconds later than without it, and up to 51 s later if
+disks or the claim store hang; any other end gives it at once. Tests: a real daemon killed under a stage, and a repeating guest never gets
 IO; killed again, also under a new supervisor, IO and no third daemon, until SIGHUP; each row of "Wait
 or IO" gives IO and no start; `killed.json` cannot be written, damaged volume, ready too late, ready but
 never serving: IO within the deadline; another process takes the volume in the gap.
 
 **Slice 3: the alarm rule, its test, and real mounts.** No series of its own if the state can carry "spent".
 
-**What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. 1 to 3 on any Linux first; 4
-to 6 need the node, under a reviewed fill of the guest gate `b55`. The key stays off until then.
+**What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. The steps are in the
+[gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run. The key stays off
+until then. The tests here use a client of their own, not a kernel mount.
 
 1. The time from "listens again" to the first call, with the daemon away for 5, 30, 120 and 300 s.
 2. A writer without `fsync` keeps every byte through a kill; one with `fsync` gets success, no error.
@@ -208,16 +250,25 @@ to 6 need the node, under a reviewed fill of the guest gate `b55`. The key stays
 5. A second volume on the node, written meanwhile: how much it slows down.
 6. A guest that shuts down in the gap: that it ends, and when.
 
-## What changes with `wc5`
+## What came to main since the design (looked at before slice 2)
 
-`wc5` (not on main yet) also marks stages that are ending. The condition "one stage, `staged`, without
-the mark" stays right. `withhold` and `doubt` are rewritten there: the two calls that tell must stay
-before the mark and before the export is withdrawn. An ending stage is then told as well, which is
-harmless: it never gets a restart.
+| Change | Does the design still fit |
+|---|---|
+| `rc5`, the key `trim` | Yes, with one new condition. A start with it recovers from the kept workspace, as after any crash; it leaves no reason in memory that is not told. But a changed key would have been taken over by a restart that nobody asked for, and dropped frames do not come back. Hence "the same configuration", and for the same reason the same program |
+| The admin socket of a killed daemon | Yes. `prepare` removes it only under both locks and if nothing listens there, as for SIGHUP |
+| `wc5`, stages that are ending | Yes: the condition is one stage, `staged`, without the mark |
+| `zb5`, `view` and `read_only` | Yes: the check before a start compares them with the stage |
+| `gc5`, the undo of a failed journal write | Yes. The failed write blocks the volume, which is told. An undo that hangs keeps the process, so nothing is started. Half a frame on the disk is refused by the next start: IO |
+| `9c5`, the repair of a torn tail | Yes: it holds the volume's lock, so there is no restart beside it |
 
 ## Defaults taken, and open
 
 - **Unreachable claim store: IO.** Waiting would be kinder but has no end that this host controls.
 - **Armed by SIGHUP, not by time.** After a forgotten first kill the second gives IO.
 - **Several stages:** one daemon has one view today. With more (D8), each needs its own verdict.
-- **Not known:** the reconnection delay on Rocky, both memory peaks, and `zpool get` on a real FreeBSD host.
+- **The key's name stays** `nfs_restart_after_kill`: slice 1 only logged under it, and it is set nowhere.
+- **A renewed certificate counts as a change:** the daemon reads it only at its start. So after a renewal
+  send SIGHUP, or the next kill gives IO.
+- **Tried on FreeBSD 15.1 in a VM:** `zpool get failmode` as the supervisor calls it, which also
+  refuses UFS and devfs, and `protect -p`, which covers the supervisor and no later child.
+- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD.

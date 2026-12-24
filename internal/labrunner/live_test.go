@@ -47,7 +47,7 @@ func TestLivePlanRejectsUnsafeShapes(t *testing.T) {
 		{"stage1 lifecycle", func(p *Plan) { p.Steps[0].Action = "start-lab" }},
 		{"disruption", func(p *Plan) { p.Disruptions = []string{"rocky-downtime"} }},
 		{"production mount", func(p *Plan) { p.Live.Volumes[0].GuestMount = "/data/production" }},
-		{"raw host path", func(p *Plan) { p.Live.Volumes[0].HostMount = "/zdata/backing" }},
+		{"raw host path", func(p *Plan) { p.Live.Volumes[0].HostDir = "/zdata/backing" }},
 		{"wrong export", func(p *Plan) { p.Live.Volumes[0].Export = "production" }},
 		{"resource mismatch", func(p *Plan) { p.Resources[0].Location = "/mnt/production" }},
 		{"foreign volume", func(p *Plan) { p.Live.Volumes[0].ID = "hfs-smoke-other-test" }},
@@ -338,6 +338,7 @@ func TestLiveCleanupCreationFailureReportsConfirmedAbsence(t *testing.T) {
 	receipt.Epoch = 0
 	receipt.Filesystem = ""
 	receipt.HostFilesystem = ""
+	receipt.NFS = nil
 	adapter := &fakeSmokeAdapter{receipt: receipt}
 	f := &liveCleanupExecutor{forward: fakeExecutor{fail: map[string]error{"create-0": &Error{Category: "infrastructure", Err: errors.New("creation did not allocate a volume")}}}, adapter: adapter}
 	report, err := (Runner{Executor: f, Now: func() time.Time { return now }}).Run(context.Background(), p, a, false, nil)
@@ -370,8 +371,9 @@ func liveFixture(t *testing.T) (Plan, Approval, time.Time) {
 	}
 	root := t.TempDir()
 	p := Plan{Schema: 1, RunID: "live1", Stage: "stage2", Created: earlier.Created, Expires: earlier.Expires, Profile: "live-smoke", PreserveFailures: true, StateDir: filepath.Join(root, "state"), EvidenceDir: filepath.Join(root, "evidence"), Budget: Budget{HostHeadroomBytes: 1 << 30, DiskBytes: 32 << 20, IOBytes: 16 << 20, ArtifactBytes: 2 << 20, RetentionHours: 24, RuntimeSeconds: 120, CleanupSeconds: 30}}
-	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostMount: "/var/run/homelabfs/smoke/hfs-smoke-live1-f0", Export: "hfs-smoke-live1-f0", MaxBytes: 16 << 20}}}
-	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "fake-address", InitialState: "Running", Kernel: "fake-kernel", Packages: "fake-packages"}}
+	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostDir: "/var/run/homelabfs/smoke/hfs-smoke-live1-f0", Export: "/", NFSServer: "172.31.254.1", NFSPort: 32049, MaxBytes: 16 << 20,
+		GuestSSH: SmokeSSH{Address: "192.0.2.10", Port: 22, User: "probe", HostKeyAlias: "r0"}, HostSSH: SmokeSSH{Address: "192.0.2.20", Port: 22, User: "operator", HostKeyAlias: "f0"}}}}
+	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "192.0.2.10", InitialState: "Running", Kernel: "fake-kernel", Packages: "fake-packages"}}
 	v := p.Live.Volumes[0]
 	p.Resources = []Resource{{Name: v.ID, Kind: "smoke-volume", Target: v.Guest, Location: v.GuestMount, MaxBytes: v.MaxBytes}}
 	for i := 1; i <= 9; i++ {
@@ -424,14 +426,17 @@ func liveReceipt(t *testing.T, p Plan, id string) SmokeReceipt {
 	}
 	parts := strings.Split(s.Contract, ":")
 	v := p.Live.Volumes[0]
-	r := SmokeReceipt{Protocol: "hfs-live-v1", PlanHash: h, Step: id, Volume: parts[2], Terminal: true, Success: true, Guest: v.Guest, Owner: v.Owner, Epoch: v.Epoch, Filesystem: "9p", HostFilesystem: "homelabfs-fuse", Mount: v.GuestMount, HostMount: v.HostMount, Export: v.Export}
+	r := SmokeReceipt{Protocol: "hfs-live-v2", PlanHash: h, Step: id, Volume: parts[2], Terminal: true, Success: true, Guest: v.Guest, Owner: v.Owner, Epoch: v.Epoch, Filesystem: "nfs", HostFilesystem: "homelabfs-nfs", Mount: v.GuestMount, HostDir: v.HostDir, Export: v.Export}
+	if parts[2] != "all" {
+		r.NFS = smokeMount(t, readSmokeMounts(t), nil)
+	}
 	switch parts[1] {
 	case "preflight":
 		r.Checks = []string{"stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom", "health-before"}
 	case "create":
 		r.Checks = []string{"dedicated-volume", "quota", "local-primary", "run-ownership"}
 	case "L01":
-		r.Checks = []string{"live-mount-chain", "9p-capabilities", "owner-ready", "replicas-ready", "versions", "numeric-identities"}
+		r.Checks = []string{"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions", "numeric-identities"}
 	case "L02":
 		r.Checks = []string{"write-fsync-reopen-checksum"}
 		r.IOBytes = 8192

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 // As shown by Linux 6.8 for a mount and a bind of the NFS front end; nosuid and
@@ -29,7 +31,7 @@ func TestParseMountinfo(t *testing.T) {
 		t.Fatalf("%v, %v", got, err)
 	}
 	r := Record{Source: "127.0.0.1:/", Port: 20490}
-	m := Manager{opts: fixedOptions}
+	m := Manager{opts: guestmount.FixedOptions}
 	if err := m.checkOptions(r, got[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -317,5 +319,36 @@ func TestPlacement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
+	}
+}
+
+// CheckGuestOptions is the Manager's own rule for a writable stage.
+func TestCheckGuestOptionsAgreesWithTheManager(t *testing.T) {
+	all, err := parseMountinfo(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, m := all[0], Manager{opts: guestmount.FixedOptions}
+	agree := func(port uint16, e mountEntry, want bool) {
+		t.Helper()
+		manager := m.checkOptions(Record{Source: "127.0.0.1:/", Port: port}, e) == nil
+		if guest := guestmount.CheckGuestOptions(port, e.Options, e.SBOptions) == nil; guest != want || manager != want {
+			t.Errorf("accepted: manager %v, CheckGuestOptions %v, want %v: %v", manager, guest, want, e)
+		}
+	}
+	agree(20490, here, true)
+	agree(20491, here, false)
+	for i := range here.SBOptions {
+		o := here.SBOptions[i]
+		bad := here
+		bad.SBOptions = slices.Delete(slices.Clone(here.SBOptions), i, i+1)
+		name, _, _ := strings.Cut(o, "=")
+		judged := !slices.Contains([]string{"rsize", "wsize", "namlen", "sec", "mountaddr", "mountvers", "local_lock", "addr"}, name)
+		agree(20490, bad, !judged)
+	}
+	for _, o := range guestmount.Unwanted {
+		bad := here
+		bad.SBOptions = append(slices.Clone(here.SBOptions), o)
+		agree(20490, bad, false)
 	}
 }

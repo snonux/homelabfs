@@ -38,6 +38,7 @@ const (
 	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
 	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
 	poolEnv     = "HFS_SUPERVISE_POOL"     // the failmode of the pool that the volume is said to be on
+	restartEnv  = "HFS_SUPERVISE_RESTART"  // the time that an automatic restart has
 	holdEnv     = "HFS_SUPERVISE_HOLD"     // a file: while it exists, claim stores opened before do not close
 )
 
@@ -71,6 +72,9 @@ func TestSuperviseHelper(t *testing.T) {
 	}
 	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
 		superviseProbe, superviseAnswer = d, time.Second
+	}
+	if d, err := time.ParseDuration(os.Getenv(restartEnv)); err == nil {
+		superviseRestart = d
 	}
 	if mode := os.Getenv(poolEnv); mode != "" {
 		supervisePool = func(context.Context, string) (string, string, error) { return "lab", mode, nil }
@@ -146,6 +150,11 @@ func fakeDaemon(config, how string) int {
 	if err != nil || unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return 3
 	}
+	if how == "later-silent" { // the first one serves
+		if _, err := os.Lstat(filepath.Join(f.Dir, "printed")); err == nil {
+			how = "silent"
+		}
+	}
 	if how == "mute" { // hangs before it listens, and dies only of SIGKILL
 		signal.Ignore(syscall.SIGTERM, syscall.SIGQUIT)
 		_ = os.WriteFile(filepath.Join(f.Dir, "fake-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
@@ -173,7 +182,11 @@ func fakeDaemon(config, how string) int {
 	if err != nil {
 		return 2
 	}
-	raw, _ := json.Marshal(csiReady{nfsReady: nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, CSIListen: "127.0.0.2:1", CSIDir: id, TellsNoRestart: c.NFSRestartAfterKill})
+	digest, err := checkedDigest(c, f)
+	if err != nil {
+		return 2
+	}
+	raw, _ := json.Marshal(csiReady{nfsReady: nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, CSIListen: "127.0.0.2:1", CSIDir: id, TellsNoRestart: c.NFSRestartAfterKill, Checked: digest})
 	fmt.Println(string(raw))
 	if how == "told" { // says why not, and is killed at once
 		fmt.Println(`{"no_restart":"synthetic"}`)

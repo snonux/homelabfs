@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/csihostapi"
 )
 
 const (
@@ -32,23 +34,34 @@ type child struct {
 	sick                    error       // what was bad in the last answer that the daemon itself gave
 	failed                  bool        // SIGUSR1 was passed on
 	output                  *firstLine
+	deadline                time.Time // until when it must serve, after an automatic restart; zero once it does
+	arms                    bool      // once it serves, one automatic restart is allowed again
 }
 
 // serve runs the daemon until it was reaped, so that nothing of it is left: no
 // listener, no lock. It sets what comes next: the daemon again only if it was
 // asked to end and did so cleanly.
 func (s *supervisor) serve(ctx context.Context) {
-	s.start = false
-	cmd, first, err := s.launch()
+	limit, deadline, arms := s.startLimit(), s.deadline, s.asked && s.judges
+	s.start, s.deadline, s.asked, s.no = false, time.Time{}, false, nil
+	itself := !deadline.IsZero()
+	cmd, first, err := s.launch(itself)
 	if err != nil {
-		s.reason = fmt.Sprintf("the daemon was not started: %v", err)
+		err = fmt.Errorf("the daemon was not started: %w", err)
+		if itself {
+			err = s.notAfterAll(err)
+		}
+		s.reason = err.Error()
 		return
 	}
 	s.started = true
-	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, timer: time.NewTimer(s.ready), output: first}
+	d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, timer: time.NewTimer(limit), output: first, deadline: deadline, arms: arms}
 	defer d.timer.Stop()
 	defer d.watch.stop()
 	s.tell("starting", "", d.pid)
+	if itself {
+		d.sameProgram()
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	remind := time.NewTicker(superviseReminder)
@@ -60,7 +73,7 @@ func (s *supervisor) serve(ctx context.Context) {
 		case <-d.timer.C:
 			d.late()
 		case a := <-d.watch.answers:
-			d.answered(a)
+			d.answered(ctx, a)
 		case <-d.watch.ticks():
 			d.overdue()
 		case <-remind.C:
@@ -71,6 +84,15 @@ func (s *supervisor) serve(ctx context.Context) {
 			d.reaped(err)
 			return
 		}
+	}
+}
+
+// sameProgram looks again once the program runs. launch looked before: the same file at both
+// moments is the one that was started.
+func (d *child) sameProgram() {
+	if err := d.s.sameProgram(d.cmd.Path); err != nil {
+		d.why = err.Error()
+		d.end(d.why, syscall.SIGKILL)
 	}
 }
 
@@ -91,14 +113,27 @@ func (d *child) isReady(ctx context.Context, line []byte) {
 	if d.ending {
 		return
 	}
-	if err := d.s.checkReady(line); err != nil {
+	err := d.s.checkReady(line)
+	if err == nil && !d.deadline.IsZero() && d.s.begun.digest == "" {
+		err = errNotChecked // it should have refused by itself
+	}
+	if err != nil {
 		d.why = err.Error()
 		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 		return
 	}
 	d.ready = true
+	if !d.deadline.IsZero() {
+		d.timer.Reset(time.Until(d.deadline))
+		d.watch = d.s.watchDaemon(ctx, d.pid, superviseRetry)
+		return // prove goes on
+	}
 	d.timer.Stop()
-	d.watch = d.s.watchDaemon(ctx, d.pid)
+	d.serving(ctx)
+}
+
+func (d *child) serving(ctx context.Context) {
+	d.watch = d.s.watchDaemon(ctx, d.pid, superviseProbe)
 	d.s.tell("serving", "", d.pid)
 	d.s.logger.Info("the daemon serves the export under supervision", "pid", d.pid)
 }
@@ -109,6 +144,9 @@ func (d *child) late() {
 	case !d.ending:
 		// SIGQUIT leaves a goroutine dump in the log.
 		d.why = fmt.Sprintf("the daemon was not ready within %s", d.s.ready)
+		if !d.deadline.IsZero() {
+			d.why = fmt.Sprintf("the restarted daemon did not serve within %s of the kill (ready: %t)", superviseRestart, d.ready)
+		}
 		d.end(d.why, syscall.SIGQUIT, syscall.SIGKILL)
 	case len(d.next) > 0:
 		d.s.logger.Error("the daemon does not end", "pid", d.pid, "signal", d.next[0].String())
@@ -122,10 +160,18 @@ func (d *child) late() {
 	}
 }
 
-func (d *child) answered(a answer) {
+func (d *child) answered(ctx context.Context, a answer) {
 	if a.csi != nil {
 		d.s.seeClaim(a.csi.ClaimIOStage)
 		d.sick = a.err
+	}
+	if !d.deadline.IsZero() {
+		d.prove(ctx, a)
+		return
+	}
+	if d.arms && a.err == nil && csihostapi.Answer(a.csi.Answer) == csihostapi.AnswerServing {
+		d.arms = false
+		d.s.arm()
 	}
 	d.watch.answered(a.err)
 	if a.err == nil && d.hung != "" {
@@ -136,6 +182,9 @@ func (d *child) answered(a answer) {
 }
 
 func (d *child) overdue() {
+	if !d.deadline.IsZero() {
+		return // the deadline is shorter than any sign of a hang
+	}
 	why := d.watch.overdue()
 	if why == "" {
 		return
@@ -152,7 +201,7 @@ func (d *child) remind() {
 	switch {
 	case d.survived:
 		d.s.logger.Error(survives, "pid", d.pid)
-	case d.ending || !d.ready:
+	case d.ending || !d.ready || !d.deadline.IsZero():
 		d.s.logger.Error("nothing may answer the export: the daemon is starting or ending", "pid", d.pid, "ending", d.ending, "reason", d.why)
 	case d.hung != "":
 		d.s.logger.Error(hangs, "pid", d.pid, "reason", d.hung)
@@ -172,7 +221,11 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		if !d.ending {
 			d.end("stop", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 		}
-	case !d.ready || d.ending:
+	case sig == syscall.SIGUSR1 && !d.deadline.IsZero() && !d.ending:
+		// The operator wants IO. Without the key the export would refuse by now.
+		d.why = "SIGUSR1 ended the automatic restart"
+		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
+	case !d.ready || d.ending || !d.deadline.IsZero():
 		s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
 	case sig == syscall.SIGHUP:
 		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) { return s.check(ctx) }, nil); err != nil {
@@ -181,7 +234,7 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		}
 		s.warnRestart(ctx, d.pid)
 		s.logger.Info("restarting the daemon")
-		d.restart = true
+		d.restart, s.asked = true, true
 		d.end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 	case sig == syscall.SIGUSR1: // fail for good (task 865)
 		d.failed = true
@@ -214,7 +267,7 @@ func (d *child) reaped(err error) {
 // asEnded is what the verdict needs. A question that got no answer may have met the end
 // itself, so only an interval without a good answer counts as a sign of a hang, or a bad answer.
 func (d *child) asEnded() *ended {
-	e := &ended{ready: d.ready, ending: d.ending, failed: d.failed, hung: d.hung, tells: d.s.tells, output: d.output}
+	e := &ended{ready: d.ready, ending: d.ending, failed: d.failed, hung: d.hung, tells: d.s.tells, output: d.output, pid: d.pid, at: time.Now()}
 	e.status, _ = d.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	switch {
 	case e.hung != "":
@@ -229,10 +282,24 @@ func (d *child) asEnded() *ended {
 // launch starts the daemon in a process group of its own, so that a signal to the
 // supervisor's group does not stop it. The daemon also has the reading end of its
 // standard output: should the supervisor die first, the ready line does not kill it.
-func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
+//
+// itself is for a start that no operator asked for. It takes the program of the last daemon
+// only, and that refuses any other configuration than the one that was checked.
+func (s *supervisor) launch(itself bool) (*exec.Cmd, *firstLine, error) {
 	cmd, err := superviseChild(s.config)
 	if err != nil {
 		return nil, nil, err
+	}
+	if itself {
+		if s.begun.digest == "" {
+			return nil, nil, errNotChecked
+		}
+		cmd.Env = append(cmd.Environ(), checkedEnv+"="+s.begun.digest)
+		if err := s.sameProgram(cmd.Path); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		s.program, _ = os.Stat(cmd.Path) // before the start: a later one must differ if this is replaced
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -246,6 +313,9 @@ func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
 	if err != nil {
 		_ = r.Close()
 		return nil, nil, err
+	}
+	if err := normalMemory(cmd.Process.Pid); err != nil {
+		s.logger.Warn("the daemon may have the supervisor's protection from the out-of-memory killer", "error", err)
 	}
 	first := newFirstLine()
 	go func() {

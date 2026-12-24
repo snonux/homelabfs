@@ -17,7 +17,7 @@ import (
 // openCutSeal opens a copy that the plain open refused, if surely nothing but the end of
 // its last seal is missing. The beginning of the seal is moved unchanged to CutEnd.Path.
 // Anything else is refused with the error of the plain open, and nothing is changed.
-func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed *record.NormalRef, refused error) (*OriginSource, *CutEnd, error) {
+func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed Confirmed, refused error) (*OriginSource, *CutEnd, error) {
 	s, err := newOriginSource(backend, stream, limits)
 	if err != nil {
 		return nil, nil, refused
@@ -59,7 +59,7 @@ func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStrea
 // a seal that a fault of the disk shortened to its first bytes, before they name the last
 // frame, passes for a cut one, and the copy goes on with another seal. No frame suffers. The
 // daemon always uses the hard maximum; a key for these limits must think of this first.
-func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, data []byte, confirmed *record.NormalRef) error {
+func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, data []byte, confirmed Confirmed) error {
 	index := layout.seals[len(layout.seals)-1]
 	layout.seals = layout.seals[:len(layout.seals)-1]
 	p, err := s.plan(ctx, layout, false)
@@ -79,11 +79,5 @@ func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, d
 	if !bytes.HasPrefix(s.openSeal().encode(), data) {
 		return fmt.Errorf("%w: it is not the beginning of the seal of frames %d to %d", ErrNotCutOff, s.openFirst, s.next-1)
 	}
-	if confirmed == nil {
-		return nil
-	}
-	if confirmed.Sequence >= s.next {
-		return fmt.Errorf("%w: this node confirmed frames behind it, up to frame %d", ErrNotCutOff, confirmed.Sequence)
-	}
-	return s.holdsConfirmed(ctx, *confirmed)
+	return s.holdsAll(ctx, confirmed, s.next, "frames behind it")
 }

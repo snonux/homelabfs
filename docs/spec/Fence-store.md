@@ -1,15 +1,16 @@
 # Fence broker store: file store, external copy, readers, installation
 
 > **What:** how the `native-vm-stop-v1` broker keeps its records on the fence
-> host, how a lost or old store is noticed, how other processes read it and what
-> an installation must look like (8b5, lb5). **When:** before changing
-> `internal/fencebroker/filestore`, `copy.go` or `check.go`, or installing the
+> host, how a lost or old store is noticed, how other processes read it, how the
+> launch guard uses it, what closes the other ways to start a guest and what an installation must look like (8b5, lb5, mb5).
+> **When:** before changing `internal/fencebroker/filestore`, `launchguard`,
+> `copy.go` or `check.go`, starting a lab guest in a new place, or installing the
 > store. **Sections:** File store; Record checks; External tombstone copy;
-> Reading beside the broker; Installation check. Record bytes, paths and the
+> Reading beside the broker; Launch guard; Installation check. Record bytes, paths and the
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
 
-Status 2026-12-22: code only. No command opens the store for writing, the daemon
+Status 2026-12-24: code only. No command opens the store for writing, the daemon
 does not import it, and nothing has run on FreeBSD or the lab. Decided under the
 owner's delegation; the owner may override. The
 [runbook](../lab/Fence-store.md) has the installation and incident steps.
@@ -136,13 +137,161 @@ guard and the takeover side.
 
 **Limit.** The answer is as old as the read, and its newest record may not be
 durable yet. A process that acts on it must keep the broker from writing from
-before the read until it has acted; the launch guard slice has to define how.
+before the read until it has acted, as the [launch guard](#launch-guard) does.
 
 **Permission.** Only nil from `PermitLaunch` permits a launch; the broker's
 `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch
 of that VM's node, records that agree, no open operation, and either no
 tombstone or the newest confirmed grant for exactly that launch. A readable
 guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
+
+## Launch guard
+
+Task mb5, 2026-12-24; code and fakes only, **off**, never run on FreeBSD.
+`hfs-fence launch -store DIR -copy DIR -name NAME`, as root on f3, starts one
+enrolled guest or refuses. `DIR` can only be the installed
+`/var/db/homelabfs-fence` and `/var/db/homelabfs-fence-copy`: a copy of both from
+before a fence agrees with itself and has locks of its own.
+`internal/fencebroker/launchguard` has this order:
+
+1. Take the helper's `lock`, waiting up to 5 s: no helper call runs meanwhile.
+2. Take the exclusion, `filestore.Exclude`: the exclusive locks of a broker on
+   store and copy. A running broker refuses the launch, and none can start until
+   the guard lets go. Taking it syncs every directory, as `Open` does, so what is
+   read next is durable.
+3. Look at the host with the helper's `inspect`: the guest is `Stopped`, Rocky is
+   stopped, UUID, configuration, datasets and disks are the enrolled ones, there
+   is no vmm context of the guest, no process but the guard names it, and its
+   configuration is [closed](#closing-the-open-paths). After
+   `vm start`, `vm list` says `Stopped` until the boot loader runs, so a start that a
+   killed guard left shows only as a process. A `doas` or `ssh` command line with
+   the guest's name refuses as well: type a launch in a root shell.
+4. `filestore.Read`, then `PermitLaunch`. Only its nil permits. The VM UUID
+   comes from the allowlist, so nobody can mistype it.
+5. Make the permit file, `vm start NAME`, and wait until `inspect` reports the PID
+   of a bhyve.
+6. Remove the permit file, then let go of both locks.
+
+Any error in steps 1 to 4 refuses, and nothing was started. Without `-launch`
+and `-incarnation` the launch gets fresh random UUIDs, which a VM with a
+tombstone never permits: a recovery launch must be named.
+
+**From step 5 on there is no error and no time limit (decision).** A guest that
+comes up late must not come up after a broker was let in. If no bhyve appears,
+also after a failed `vm start`, or if the permit file cannot be removed, the
+guard keeps both locks and says so every minute or so. Until then no stop, grant
+or other launch is possible. It catches every signal that it can, `Ctrl-\`
+(SIGQUIT) included: SIGKILL ends it, and on FreeBSD a signal from 33 on, which
+only a `kill` by hand sends. The
+[runbook](../lab/Fence-store.md#a-launch-that-does-not-end) has the way out.
+
+**The switch.** `launch_guard=off` stands with the same lines in each script that
+starts a guest; `off` runs `vm start` as before. It is a constant that a reviewed
+commit changes, not an option or a file on f3 that could be missing. It, and
+`GUARD` of the host helper, may change only together and only when no path below
+is open. `paths_test.go` holds all of this.
+
+### Launch paths
+
+The scan covers all tracked kinds of files except tests, fakes and frozen
+records. It reads text: a command put together at run time can escape it.
+
+| Path | State |
+|---|---|
+| `vms.sh`: `start-guest0`, `start-lab` | through the switch |
+| `guest-vm-host.sh`: `start-lab` (hfs-test1) | through the switch |
+| `launch.go` (`hfs-fence launch`) | the guard itself |
+| `vms.sh`: `start-rocky` | starts Rocky by its literal name, no fence target |
+| `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above | only text or help |
+| `Fence-store.md`, the runbook | hfs-test0, typed once by a person to see that it ends without a guest |
+| `guest-vm-window.sh`: `shutdown -r now` in hfs-test0 | **open until f3 is changed.** Then hfs-test0 stays down, and the case starts it through `vms.sh` |
+| not in the repository: any other reboot from inside, `vm restart` typed on f3 | **open until f3 is changed** |
+| not in the repository: `vm start` typed on f3 | **open until f3 is changed** |
+| not in the repository: start of f3 (`vm_list`) | names only Rocky today, and `inspect` refuses autostart of a guest; **open until f3 is changed** |
+
+While one is open the guard proves nothing, `GUARD` stays `none` and
+`sshexec.New` refuses.
+
+### Closing the open paths
+
+Slice 5b, 2026-12-24: the code is there, **f3 is not changed**. All of it is in the
+guests' own configuration files. vm-bhyve, `rc.conf` and Rocky stay as they are.
+Each of the three guests gets two lines, exactly so and once:
+
+```sh
+on_restart="shutdown"
+bhyve_options="-k /var/db/homelabfs-fence/permit-hfs-test0"
+```
+
+- **The permit file.** vm-bhyve hands `bhyve_options` to bhyve, whose `-k FILE` reads
+  a configuration file. Without the file bhyve ends with status 4 before it opens
+  the VM, so the guest's kernel runs no instruction; vm-bhyve then stops. Only the
+  boot loader (`bhyveload`, a program of f3) runs; it opens the guest's system disk,
+  also for writing, and never the data disk. The
+  guard makes the empty file just before its `vm start` and removes it once the
+  bhyve is visible. bhyve has read it by then: it takes the title that `vm list`
+  looks for only at the end of its preparation.
+- **`on_restart`.** Without it vm-bhyve runs bhyve again after a reboot from inside.
+  That bhyve would find no permit either; the line covers a permit left by a
+  killed guard.
+
+| Path | What closes it |
+|---|---|
+| Reboot from inside | `on_restart`: the guest stays `Stopped`. Someone starts it through the scripts |
+| `vm restart` typed on f3 | vm-bhyve runs bhyve once more, without a permit: it ends |
+| `vm start` typed on f3 | No permit: the boot loader runs, bhyve ends |
+| f3's own start | The same, also if `vm_list` names a guest |
+
+**Nobody has to remember it.** `inspect` reports `closed=yes` only for exactly these
+lines and no `on_fault`. Else the guard refuses to start the guest, and the helper
+enrols it with `launch_guard=none`, whatever `GUARD` says. The digest of the
+configuration is in the allowlist and in every enrolment. After a later change the
+guard, `arm` and `stop` refuse, and `observe` denies `no_replacement`; with a guard
+enrolled it also demands `closed` itself. A change after a proof was given stays
+possible, so the runbook forbids the way back from then on.
+
+**A permit that stays** after SIGKILL of the guard, or a crash of f3 in that moment, opens
+the paths again for that guest, `vm restart` included. `arm` and `stop` then refuse,
+so no guest is stopped in vain, `observe` denies `no_replacement`, and the next guard
+removes the file before anything else.
+
+**The order in `observe`:** permit and configuration first, then the processes, the
+contexts and `vm list`. With no permit and a closed file at the first look, no later
+start succeeds, and an earlier one names the guest in the process table. Read
+last, they would miss a start between the two looks whose permit is gone again. A
+second look at the end closes nothing more: only root by hand could have made a permit
+in between, and could as well do it just after the answer.
+
+**What this rests on.** The sources of vm-bhyve 1.7.5 and of bhyve in FreeBSD's
+releng/15.1, and a run of the real vm-bhyve loop on Linux with a fake bhyve. Reported
+from FreeBSD 15.1 in a VM: `bhyve -k` with a missing file exits 4 and makes no
+context, and a context that `bhyvectl --create` made before stays after that exit. So
+vm-bhyve has to destroy the one of `bhyveload`; if it does not, everything refuses
+until [a person does](../lab/Fence-store.md#a-vmm-context-that-stays). Nothing ran
+on f3. The [step for a person](../lab/Fence-store.md#close-the-guests-configurations)
+has the test that shows it there.
+
+**Not closed, by decision:** root on f3 who types a `bhyve` command, makes a permit
+file or edits a configuration. No file on f3 stops root. The
+runbook forbids it, and `observe` still sees such a guest's process.
+
+### Limits
+
+- SIGKILL of the guard, or its crash, frees the locks at any moment. A `vm start`
+  it began goes on. What is left then is the helper's own look: a process that
+  names the guest denies `no_replacement`.
+- Beside a broker nothing starts. So the broker process must not run for good;
+  the default for its slice is one operation per run.
+- An old clone mounted at the installed paths is believed.
+- One grant can start its launch again after it has ended. The helper's
+  supervision is tied to the process and refuses the second one, so there is no
+  attestation, but nothing enforces "one identity, one process" here.
+- The UUIDs of a launch are only printed. Nothing records them or tells the
+  daemon in the guest.
+- Go's `flock` and FreeBSD's `lockf` exclude each other: shown on FreeBSD
+  15.1-RELEASE-p8 in a VM (reported to review 1), where SIGKILL freed the lock at
+  once and a detached child did not keep it. Open: f3's ZFS paths and the guard's
+  own binary.
 
 ## Installation check
 

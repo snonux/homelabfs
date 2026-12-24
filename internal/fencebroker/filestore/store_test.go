@@ -572,12 +572,12 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if files < 100 || declared != 3 {
+	if files < 100 || declared != 4 {
 		t.Fatalf("%d files checked, %d declarations", files, declared)
 	}
 }
 
-var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read)Unprivileged\b`)
+var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|Exclude)Unprivileged\b`)
 
 // N4: a state alone means that its request was lost.
 func TestListRefusesAStateWithoutItsRequest(t *testing.T) {

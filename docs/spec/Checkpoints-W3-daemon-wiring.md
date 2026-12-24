@@ -71,6 +71,15 @@ reported; their number has no bound (hc5). Those that open are delivered;
   way is skipped.
 - Bulk reads never run on the carrier's worker. A PROGRESS does, and only updates
   a table.
+- **A push is paced** (hc5 review, H3): 128 PROGRESS per step (1 s) and peer, an
+  eighth of the peer's inbox, since nothing acknowledges one and a full inbox ends
+  the session. The next step goes on behind the last one sent, also in a new
+  session. So 4096 checkpoints take 32 s, and with two peers that push, a worker
+  that is held for more than about 4 s can still lose the session.
+- **The own stream is held in turns** (H1): a flush pass writes at most 16
+  checkpoints before other appends get their turn. With 4000 copies the longest
+  turn took 35 ms on a simulated disk; on a real one add 16 syncs, and for a
+  departed origin the reading of its copy.
 
 ## A round
 
@@ -176,11 +185,12 @@ Code
 8. Done: the merge of ib5 slice 2, see "Trims".
 9. Denials of A that reach the origin (ib5, item 8 of the
    [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
-10. **hc5**: done, many journals and the 65th restart. **sc5**: the checkpoint
-    budget (limit 1).
+10. **hc5**: done, many journals and the 65th restart. **sc5**: done, the
+    checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
-    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`;
-    without it limit 4 stays.
+    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
+    but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
+    then limit 4 stays, and with it limit 1 for a node with snapshot records.
 12. A way out for a torn earlier journal, which stops every trim for good.
 
 Proof
@@ -214,14 +224,38 @@ Proof
 
 ## Limits
 
-1. **A node that mostly receives stops writing checkpoints.** Checkpoints may
-   take 1/8 of an own instance (R15). At the default limits these are 512, at up
-   to one per second and stream: under steady writes elsewhere they last less
-   than nine minutes. The own stream then rolls only by the node's own writes. If
-   there are none, its copies go on but no checkpoint covers the new frames
-   until the next lifetime, so the creators never converge and could trim
-   nothing. No data is lost; the reply shows `checkpoints_blocked`. With trims a
-   checkpoint that a trim waits for is not held to this budget (ib5).
+1. **A node that writes little stops confirming after the loan** (sc5). Checkpoints
+   may take 1/8 of an own instance (R15), at the default limits 512. One node's
+   checkpoints of two busy streams use that up in 257 seconds (simulated), and only
+   its own writes began the next instance. A busy node stopped too when it wrote
+   less than 7 frames for each checkpoint. Now checkpoints may take 1/32 of the
+   whole stream more
+   ([rule](Replication-protocol/03-claims-recovery-async-obligations.md), D7). That
+   lasts about 20 hours for two busy streams (calculated). **Without trims it ends:**
+   then `checkpoints_blocked` rises, no data is lost, and the creators do not
+   converge until this node writes, a trim gives the loan back, or the next lifetime
+   begins with another journal. The price of a used-up loan: about 150,000 more
+   files, which a peer gets before the next frame of this node: about 10 minutes at
+   256 frames a second (calculated). A start reads each of them about three times:
+   54 s with the files in memory (measured), longer from a cold disk. A
+   delivery pass at rest no longer grows with them: 0.05 ms and 11 KB allocated, and
+   11 MB of memory stay taken (measured by the author of `splitRuns`; before it 0.65 s,
+   636 MB and 210 MB). Every lifetime can use up a loan of its own, and all of them stay.
+
+   *Who gives the loan back:* only a trim of this node's own stream, since the loan is
+   counted from the retained instances. What holds an instance holds what it borrowed:
+   - today no daemon trims, and beside `all_origin_retirement` a trim is refused
+     (`errTrimAndRetirement`), so there the loan lasts one lifetime;
+   - a snapshot record holds its instance and all after it until the record book has
+     it durably (qb5), so without `Records` nothing comes back from there on
+     (`TestSnapshotRecordKeepsTheLoan`);
+   - with fewer than 56 instances the last two, which no trim takes, can hold all of
+     it. Not cured: the bound of 5/32 is worth more than small limits, and no
+     key sets these.
+
+   *What it costs a checkpoint pass of A* (9d5) is in
+   [the bounds](../design/Core-client-receipts.md#the-bounds). The room rules of hc5 hold
+   as before: a borrowed checkpoint is new work to the reserve and leaves the held room.
 2. **4096 streams of an epoch**, those of all nodes together: with more there is no
    closure checkpoint and no trim. The directory of an earlier journal never goes.
    `homelabfs_journals_left` counts down to it
@@ -239,8 +273,10 @@ Proof
 9. LOST is in the log only, not in `replication-lag`.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
     install, and with the install all session handling of that node (F5).
-11. More than 4096 streams in PROGRESS end the session. One checkpoint can still
-    be written just after a promise, which is asked before the write.
+11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session
+    stays, and the log says so. Their frames stay owed, also those of a present
+    journal. The way out is that of limit 2. One checkpoint can still be written
+    just after a promise, which is asked before the write.
 
 ## Operation
 
@@ -272,6 +308,8 @@ fields that are absent.
 - `retention/trim_other_test.go`, `receiver/trim_test.go`: the parts alone.
 - `normalnode/retention_streams_room_test.go`: the peers follow every install;
   anchors go under the own lock.
+- `receiver/budget_test.go`, `normalnode/retention_loan_test.go`: the loan alone; three
+  nodes for eleven minutes of simulated time; trims give it back; random work.
 - `daemoncli/retentionserve_test.go`: three daemons over loopback converge,
   restart and catch up; the key alone keeps every file.
 - `normalnode/catchup_review_test.go`, `receiver/earlier_test.go`,

@@ -370,11 +370,15 @@ watched() {
 	say "PASS the end of the process was seen, $end"
 }
 case_end_reboot() {
-	local old
+	local old end
 	stop_second || return 1
 	zero_up || start_guest || return 1
 	old=$GPID
-	watched again guest_ssh 'shutdown -r now' || return 1
+	end=$(gv reboots)
+	[[ $end =~ ^(again|gone)$ ]] || { say "FAIL f3 does not say what a reboot of hfs-test0 does: $end"; return 1; }
+	watched "$end" guest_ssh 'shutdown -r now' || return 1
+	# Gone: only the launch guard may start it again, through vms.sh.
+	if [ "$end" = gone ]; then guests_gone 60 && start_guest || return 1; fi
 	again "$GUEST_WAIT" guest_ssh true 2>/dev/null || { say 'FAIL hfs-test0 does not come back'; return 1; }
 	read -r GPID GSTART <<<"$(host guest)"
 	[[ ${GPID-} =~ ^[0-9]+$ ]] && [ "$GPID" != "$old" ] || { say "FAIL pid $old, then ${GPID-none}"; return 1; }

@@ -15,6 +15,7 @@ package normalnode
 // roles' frames.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,8 @@ type CatchUpOptions struct {
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
+	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
+	pass time.Duration
 }
 
 // CatchUp is the running service. The node closes it.
@@ -60,10 +63,13 @@ type CatchUp struct {
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
 
-	// mu guards round. An ingest holds it shared, so the end of a round waits
+	// mu guards round, lost and wasUnknown. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
 	round *catchUpRound
+	lost  map[record.OriginStream]receiver.LostCopy // see noteLost
+	// wasUnknown: a round of this lifetime had an own stream that did not open (noteLost).
+	wasUnknown bool
 
 	// trimming is held by the passes over all streams and by the end of a
 	// round, which so waits for them.
@@ -252,7 +258,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.forgetOthers(a)
 	r.replicas = c.replicas(r.volume)
 	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
-		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(defaultCatchUpPass, c.o.Interval)})
+		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(cmp.Or(c.o.pass, defaultCatchUpPass), c.o.Interval)})
 	if err != nil {
 		return err
 	}
@@ -277,12 +283,18 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
 	}
+	covered := func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
+		return coveredBy(ctx, c.journals.backend, a, s)
+	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval})
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
+		Covered:        covered,
+		CheckpointLoan: true}) // else a node that writes little stops confirming (task sc5)
 	if err != nil {
 		return err
 	}
 	c.reportCuts(rcv)
+	c.noteLost(ctx, a, r, rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
@@ -370,14 +382,17 @@ func (r *catchUpRound) held() []delivery.Held {
 	return out
 }
 
-// flush writes the due checkpoints while no role appends. It is not cut by
-// ctx: an append that ends in the middle closes the stream until a restart.
+// flush writes the due checkpoints while no role appends. Roles get their turn
+// between two of its turns. A turn is not cut by ctx: an append that ends in the
+// middle closes the stream until a restart.
 func (r *catchUpRound) flush(ctx context.Context) error {
-	return r.own.Exclusive(ctx, func() error {
-		if err := r.own.Err(); err != nil {
-			return err
-		}
-		return r.receiver.Flush(context.WithoutCancel(ctx))
+	return r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
+		return r.own.Exclusive(ctx, func() error {
+			if err := r.own.Err(); err != nil {
+				return err
+			}
+			return turn()
+		})
 	})
 }
 

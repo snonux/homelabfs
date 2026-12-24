@@ -74,12 +74,14 @@ type Instance struct {
 // lifetime of every node in R(v), one launch per node; a node listed with two
 // different launches is rejected and gets no lag. A checkpoint counts only if
 // its Frame is also among Frames, at that position of the holder's stream.
+// Runs are more frames, in a form that costs the same however many they are.
 // Bases are the holders' retained bases after a release or resync (D8);
 // Survey, when set, is the D9 holder survey.
 type Input struct {
 	Volume      record.UUID
 	Replicas    []record.Launch
 	Frames      []Frame
+	Runs        []*Run
 	Checkpoints []Checkpoint
 	Reports     []Report
 	Instances   []Instance
@@ -240,11 +242,11 @@ func ownBudgetExhausted(r record.Launch, streams []*inventory, instances []Insta
 		}
 		xFrames, yBytes := checkpointBudget(inst)
 		count, bytes := 0, int64(0)
-		for seq, f := range s.frames {
+		s.each(func(seq uint64, f Frame) {
 			if seq >= inst.First && f.Ref.Kind == record.NormalFrontierKind {
 				count, bytes = count+1, bytes+f.Bytes
 			}
-		}
+		})
 		if count >= xFrames || bytes >= yBytes {
 			return true
 		}
@@ -296,9 +298,11 @@ func validReplicas(rs []record.Launch, d *Derivation) []record.Launch {
 
 // inventory is the merged known durable frames of one stream. frames holds
 // only unambiguous positions; a position with differing frames has no
-// representative, and the first such position stops Through below it.
+// representative, and the first such position stops Through below it. A stream
+// with a run has all its frames there, and none in seen and frames.
 type inventory struct {
 	stream        record.OriginStream
+	run           *Run
 	seen          map[uint64][]Frame
 	frames        map[uint64]Frame
 	firstConflict uint64
@@ -309,16 +313,70 @@ type inventory struct {
 	launches      map[record.Launch]bool
 }
 
-func (s *inventory) createdBy(l record.Launch) bool { return s.launches[l] }
+func (s *inventory) createdBy(l record.Launch) bool {
+	return s.launches[l] || s.run != nil && slices.Contains(s.run.creators, l)
+}
+
+// frame returns the unambiguous frame at seq.
+func (s *inventory) frame(seq uint64) (Frame, bool) {
+	if s.run != nil {
+		return s.run.at(seq)
+	}
+	f, ok := s.frames[seq]
+	return f, ok
+}
+
+// holds reports whether ref is the unambiguous frame at its position.
+func (s *inventory) holds(ref record.NormalRef) bool {
+	f, ok := s.frame(ref.Sequence)
+	return ok && f.Ref == ref
+}
+
+// each calls fn for every unambiguous frame.
+func (s *inventory) each(fn func(uint64, Frame)) {
+	if s.run != nil {
+		for i := range s.run.frames {
+			seq := s.run.first + uint64(i)
+			f, _ := s.run.at(seq)
+			fn(seq, f)
+		}
+	}
+	for seq, f := range s.frames {
+		fn(seq, f)
+	}
+}
+
+// bytes adds up the unambiguous frames from from to through.
+func (s *inventory) bytes(from, through uint64) (n int64) {
+	if s.run != nil {
+		return s.run.bytes(from, through)
+	}
+	for seq := from; seq <= through; seq++ {
+		n += s.frames[seq].Bytes // holes and conflicts add 0
+	}
+	return n
+}
 
 // knownAt reports whether some durable holder has a frame at seq.
-func (s *inventory) knownAt(seq uint64) bool { return s != nil && len(s.seen[seq]) > 0 }
+func (s *inventory) knownAt(seq uint64) bool {
+	if s == nil {
+		return false
+	}
+	if s.run != nil {
+		_, ok := s.run.at(seq)
+		return ok
+	}
+	return len(s.seen[seq]) > 0
+}
 
 // buildInventory validates and merges frames per stream, recording
 // rejections, duplicates, conflicts and holes, and computes each owed tail.
 // Every step is independent of input order.
 func buildInventory(in Input, d *Derivation) []*inventory {
 	byStream := map[record.OriginStream]*inventory{}
+	for stream, r := range splitRuns(&in) {
+		byStream[stream] = &inventory{stream: stream, run: r, owedTail: r.owed, base: 1}
+	}
 	copies := map[record.NormalRef]int{}
 	for _, f := range in.Frames {
 		if reason := frameProblem(in.Volume, f.Ref); reason != "" {
@@ -363,6 +421,12 @@ func (s *inventory) add(f Frame) {
 // finish splits positions into unambiguous frames and conflicts, and records
 // the holes below the highest known frame and at or above the retained base.
 func (s *inventory) finish() []Conflict {
+	if s.run != nil {
+		if s.base < s.run.first {
+			s.holes = []Hole{{Stream: s.stream, From: s.base, Through: s.run.first - 1}}
+		}
+		return nil
+	}
 	s.frames = map[uint64]Frame{}
 	var top uint64
 	var conflicts []Conflict
@@ -448,7 +512,7 @@ func currentCheckpointProblem(volume record.UUID, c *Checkpoint, byStream map[re
 		return reason
 	}
 	holder := byStream[c.Frame.Stream]
-	if holder == nil || holder.frames[c.Frame.Sequence].Ref != c.Frame {
+	if holder == nil || !holder.holds(c.Frame) {
 		return "checkpoint frame is not in the holder's durable stream"
 	}
 	if s := byStream[c.Frontier.Stream]; c.Frontier.Durable > 0 && !s.knownAt(c.Frontier.Durable) && (s == nil || !s.released(c.Frontier.Durable)) {
@@ -522,7 +586,7 @@ func checkpointProblem(volume record.UUID, c *Checkpoint) string {
 // checkpoint advances Through; the report contributes observations only.
 func deriveLag(r record.Launch, s *inventory, c *Checkpoint, rep Report, blocked bool) Lag {
 	l := Lag{Replica: r, Stream: s.stream, Owner: s.stream.Origin, OwedTail: s.owedTail, Received: rep.Received}
-	if f, ok := s.frames[s.owedTail]; ok && s.owedTail > 0 {
+	if f, ok := s.frame(s.owedTail); ok && s.owedTail > 0 {
 		ref := f.Ref
 		l.OwedTailRef = &ref
 	}
@@ -534,9 +598,7 @@ func deriveLag(r record.Launch, s *inventory, c *Checkpoint, rep Report, blocked
 	l.FirstHole = firstHole(s, l.Through, rep.HoleAt)
 	if l.Through < l.OwedTail {
 		l.FramesBehind = l.OwedTail - l.Through
-		for seq := l.Through + 1; seq <= l.OwedTail; seq++ {
-			l.BytesBehind += s.frames[seq].Bytes // holes and conflicts add 0
-		}
+		l.BytesBehind = s.bytes(l.Through+1, l.OwedTail)
 	}
 	l.State = classify(l, c != nil, mismatch || s.firstConflict != 0 || rep.Conflict, rep)
 	if l.State != StateCurrent && (blocked || rep.CheckpointBlocked) {
@@ -556,17 +618,17 @@ func verifiedThrough(s *inventory, c *Checkpoint) (uint64, *record.NormalRef, bo
 	}
 	if s.firstConflict != 0 && durable >= s.firstConflict {
 		through := s.firstConflict - 1
-		if f, ok := s.frames[through]; ok {
+		if f, ok := s.frame(through); ok {
 			ref := f.Ref
 			return through, &ref, false
 		}
 		return through, nil, false
 	}
 	last := c.Frontier.Sources[0].Last
-	if _, ok := s.frames[durable]; !ok && s.released(durable) {
+	if _, ok := s.frame(durable); !ok && s.released(durable) {
 		return s.verifyBelowBase(durable, last)
 	}
-	if s.frames[durable].Ref != last {
+	if !s.holds(last) {
 		return 0, nil, true
 	}
 	return durable, &last, false

@@ -17,6 +17,8 @@
 #   watch RUN N END SECONDS  TestRealEnd: VM N until its end; END again or gone
 #   state RUN                hfs-test1's state in vm list; "Locked" if f3 crashed
 #                            with it and nothing of it is left
+#   reboots RUN              again or gone: what a reboot inside hfs-test0 makes
+#                            of it. Gone once only the launch guard can start it
 # Changing, dry run unless the last argument is "apply":
 #   setup RUN                the run's folder, owned by the daemon's user
 #   install RUN SHA SHA      check the two uploaded binaries, make them runnable
@@ -288,10 +290,21 @@ admit_second() {
 	[ "$free" -ge 6442450944 ] || refuse "free memory $free bytes, want 6 GiB"
 	ok "admitted: $free bytes free"
 }
+# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
+# or on. Every script that starts one has these lines, and paths_test.go in
+# internal/fencebroker/launchguard compares them and finds other launches.
+launch_guard=off
+start_guest() {
+case $launch_guard in
+off) vm start "$1" ;;
+on) /var/db/homelabfs-fence/bin/hfs-fence launch -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy -name "$1" ;;
+*) echo "launch guard: $launch_guard" >&2; exit 1 ;;
+esac
+}
 start_second() {
 	if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi
 	admit_second
-	vm start hfs-test1
+	start_guest hfs-test1
 }
 # stop_one N: vms.sh stop-lab would stop all three, also a guest that somebody else
 # started a moment ago.
@@ -314,6 +327,14 @@ state_second() {
 	echo "$state"
 }
 
+# reboots: vm-bhyve starts bhyve again by itself unless on_restart says otherwise
+# (docs/spec/Fence-store.md, "Closing the open paths").
+reboots() {
+	conf=$LAB/hfs-test0/hfs-test0.conf
+	[ -f "$conf" ] || refuse "no $conf"
+	if grep -Fqx 'on_restart="shutdown"' "$conf"; then echo gone; else echo again; fi
+}
+
 # --- end ---------------------------------------------------------------------------------
 
 remove() {
@@ -331,7 +352,7 @@ main() {
 	shift 2
 	DIR=$P/var/tmp/hfs-$RUN
 	case $action in
-	facts | guest-files | table | state) want=0 ;;
+	facts | guest-files | table | state | reboots) want=0 ;;
 	role | log) want=1 ;;
 	client | watch) want=3 ;;
 	setup | prepare | claim | kill | forget | start-lab | remove) want=0 APPLY=ask ;;

@@ -421,9 +421,12 @@ S4b moves the catalog into `data/index.db` (HFSIDX 2.0, Backing-store
     the service never starts serving.
   - *A failed index read, or a record that reads back different after a
     commit (C5):* the store closes its read gate and answers every later
-    call with `Unavailable`; the service blocks on its next operation that
-    reaches the store, read or write, with `operation-failed-preserve-state`
-    (until then its status still says serving).
+    call with `Unavailable`. The service blocks at once with `store-stopped`,
+    just before that, also if the commit failed in the background while no
+    client asked for anything (task `mc5`; before, it went on saying that it
+    serves until the next operation reached the store). The same holds for a
+    commit whose data sync or index write fails. An operation that runs at
+    that moment can be refused although it is durable, as at any other block.
 
   A restart rebuilds the index in every case.
 - **The payload digest is not in the record at S4**: the block checksums

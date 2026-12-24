@@ -255,6 +255,22 @@ func (c *Client) inspect(ctx context.Context, name string) (Guest, error) {
 	if err != nil {
 		return Guest{}, err
 	}
+	g, err := inspected(r, name)
+	if err != nil {
+		return Guest{}, err
+	}
+	if g.Start, err = r.one("start"); err != nil {
+		return Guest{}, fmt.Errorf("%w: %s: %w", ErrPreflight, name, err)
+	}
+	if !pidPattern.MatchString(g.PID) {
+		return Guest{}, fmt.Errorf("%w: %s: state %q is not a running bhyve", ErrPreflight, name, g.PID)
+	}
+	return g, nil
+}
+
+// inspected is the guest that an inspect reply shows, running or not: PID holds
+// the reported state and Start is not set.
+func inspected(r reply, name string) (Guest, error) {
 	fail := func(err error) (Guest, error) {
 		return Guest{}, fmt.Errorf("%w: %s: %w", ErrPreflight, name, err)
 	}
@@ -264,38 +280,44 @@ func (c *Client) inspect(ctx context.Context, name string) (Guest, error) {
 		}
 	}
 	g := Guest{Name: name, ConfigPath: configPath(name)}
+	var err error
 	for _, f := range []struct {
 		key  string
 		into *string
-	}{{"boot", &g.Boot}, {"state", &g.PID}, {"start", &g.Start}, {"vm", &g.VM}, {"config", &g.ConfigSHA256}, {"launch_guard", &g.LaunchGuard}} {
+	}{{"boot", &g.Boot}, {"state", &g.PID}, {"vm", &g.VM}, {"config", &g.ConfigSHA256}, {"launch_guard", &g.LaunchGuard}} {
 		if *f.into, err = r.one(f.key); err != nil {
 			return fail(err)
 		}
 	}
-	if !pidPattern.MatchString(g.PID) {
-		return fail(fmt.Errorf("state %q is not a running bhyve", g.PID))
+	if g.Datasets, g.Disks, err = identities(r); err != nil {
+		return fail(err)
 	}
+	return g, nil
+}
+
+// identities are the sorted dataset GUIDs and disk identities of a reply.
+func identities(r reply) (datasets []uint64, disks []string, err error) {
 	for _, s := range r["dataset"] {
 		n, err := strconv.ParseUint(s, 10, 64)
 		if err != nil {
-			return fail(err)
+			return nil, nil, err
 		}
-		g.Datasets = append(g.Datasets, n)
+		datasets = append(datasets, n)
 	}
-	if len(g.Datasets) == 0 || len(r["disk"]) == 0 {
-		return fail(errors.New("no dataset or disk identity"))
+	if len(datasets) == 0 || len(r["disk"]) == 0 {
+		return nil, nil, errors.New("no dataset or disk identity")
 	}
 	for _, s := range r["disk"] {
 		m := diskPattern.FindStringSubmatch(s)
 		if m == nil {
-			return fail(fmt.Errorf("disk %q", s))
+			return nil, nil, fmt.Errorf("disk %q", s)
 		}
 		// The guest's own dataset is listed first by zfs list -r.
-		g.Disks = append(g.Disks, diskIdentity(g.Datasets[0], m[1], m[2]))
+		disks = append(disks, diskIdentity(datasets[0], m[1], m[2]))
 	}
-	slices.SortFunc(g.Datasets, cmp.Compare[uint64])
-	slices.Sort(g.Disks)
-	return g, nil
+	slices.SortFunc(datasets, cmp.Compare[uint64])
+	slices.Sort(disks)
+	return datasets, disks, nil
 }
 
 // diskIdentity names a disk image by where it is, not by its changing

@@ -43,6 +43,10 @@ type fullModel struct {
 	lease  int
 	cut    [2]*fullNode  // these two do not reach each other
 	left   []record.UUID // these are not in S
+	loan   bool          // receiver.Config.CheckpointLoan
+	timed  bool          // the test moves the clock, not each look at it
+
+	records SnapshotRecords // what a trim asks about snapshot records
 }
 
 func (m *fullModel) authority() record.NormalAuthority {
@@ -58,7 +62,12 @@ func reserveFor(src *segment.OriginSource, self record.UUID) error {
 }
 
 func newFullModel(t *testing.T, limits segment.OriginLimits) *fullModel {
-	m := &fullModel{t: t, limits: limits, clock: time.Unix(1000, 0)}
+	return (&fullModel{t: t, limits: limits}).start()
+}
+
+func (m *fullModel) start() *fullModel {
+	t := m.t
+	m.clock = time.Unix(1000, 0)
 	for _, n := range []byte{2, 3, 4} {
 		node := &fullNode{id: id(n), stream: deliveryStream(id(n)), self: record.Launch{Node: id(n), Incarnation: id(99)}, disk: newDisk(t, id(n))}
 		if err := node.disk.Mkdir(context.Background(), gcIntents, 0o700); err != nil {
@@ -85,10 +94,17 @@ func (m *fullModel) open(n *fullNode) {
 	}
 	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: m.authority(), Volume: id(13),
 		Earlier: n.earlier, Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second,
-		Now: func() time.Time { m.clock = m.clock.Add(time.Hour); return m.clock }})
+		CheckpointLoan: m.loan, Now: m.now})
 	if err != nil {
 		m.t.Fatal(err)
 	}
+}
+
+func (m *fullModel) now() time.Time {
+	if !m.timed {
+		m.clock = m.clock.Add(time.Hour)
+	}
+	return m.clock
 }
 
 // restart is a crash and a new lifetime.
@@ -208,7 +224,7 @@ func (m *fullModel) trim(n *fullNode) {
 	ctx := context.Background()
 	stream := n.stream
 	frames, _ := ownFramesFrom(m.t, n.src)
-	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, elsewhere{})
+	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, elsewhere{records: m.records})
 	if err != nil {
 		m.t.Fatal(err)
 	}
