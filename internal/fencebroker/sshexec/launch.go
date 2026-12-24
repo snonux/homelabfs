@@ -100,7 +100,8 @@ func catching(f func()) {
 	f()
 }
 
-// launchGuest starts one guest of this host under the launch guard.
+// launchGuest starts one guest of this host under the launch guard, which
+// refuses any store and copy but the installed ones.
 func (c cli) launchGuest(ctx context.Context, args []string) error {
 	var store, copied, name, launch, incarnation string
 	if err := parse("launch", args, func(f *flag.FlagSet) {

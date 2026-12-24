@@ -149,7 +149,10 @@ guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 Task mb5, 2026-12-24; code and fakes only, **off**, never run on FreeBSD.
 `hfs-fence launch -store DIR -copy DIR -name NAME`, as root on f3, starts one
-enrolled guest or refuses. `internal/fencebroker/launchguard` has this order:
+enrolled guest or refuses. `DIR` can only be the installed
+`/var/db/homelabfs-fence` and `/var/db/homelabfs-fence-copy`: a copy of both from
+before a fence agrees with itself and has locks of its own.
+`internal/fencebroker/launchguard` has this order:
 
 1. Take the helper's `lock`, waiting up to 5 s: no helper call runs meanwhile.
 2. Take the exclusion, `filestore.Exclude`: the exclusive locks of a broker on

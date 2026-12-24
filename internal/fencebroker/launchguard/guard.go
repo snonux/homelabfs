@@ -16,7 +16,17 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// InstalledStore and InstalledCopy are the only store and tombstone copy that a
+// real launch believes. Any other place could be a clone from before a fence:
+// it agrees with itself and has locks of its own.
+const (
+	InstalledStore = "/var/db/homelabfs-fence"
+	InstalledCopy  = "/var/db/homelabfs-fence-copy"
+)
+
 var (
+	// ErrPlace: not the installed store and copy.
+	ErrPlace = errors.New("launchguard: not the installed store and copy")
 	// ErrTarget: the name is no enrolled guest of the allowlist.
 	ErrTarget = errors.New("launchguard: not an enrolled guest")
 	// ErrBusy: the helper's lock could not be taken.
@@ -55,8 +65,9 @@ type Host interface {
 // which a VM with a tombstone never permits.
 type Identity struct{ Incarnation, Launch record.UUID }
 
-// Guard starts guests under the exclusion. Store and Copy are the installed
-// broker store and its tombstone copy; the helper's lock is in Store.
+// Guard starts guests under the exclusion. Store and Copy must be InstalledStore
+// and InstalledCopy; only tests of this package can use other places. The
+// helper's lock is in Store.
 type Guard struct {
 	Store, Copy string
 	Host        Host
@@ -89,6 +100,9 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 		return out, fmt.Errorf("%w: %q", ErrTarget, name)
 	}
 	if g.exclude == nil {
+		if g.Store != InstalledStore || g.Copy != InstalledCopy {
+			return out, fmt.Errorf("%w: %q and %q", ErrPlace, g.Store, g.Copy)
+		}
 		g.exclude, g.sleep = filestore.Exclude, time.Sleep
 	}
 	lock, err := lockHelper(filepath.Join(g.Store, "lock"), g.uid, g.sleep)

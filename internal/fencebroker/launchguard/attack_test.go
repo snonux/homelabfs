@@ -203,12 +203,10 @@ func TestAGrantStartsNothingElse(t *testing.T) {
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-1.md, N1). The guard believes the directories it is
-// given. A full copy of store and tombstone copy from before a fence is
-// consistent and has locks of its own, so the fenced guest starts, and beside a
-// running broker. The command must accept only the installed places; then this
-// test has to want a refusal.
-func TestKnownGapAnOldCopyOfTheStoreIsBelieved(t *testing.T) {
+// N1 of REVIEW-mb5-1.md. A full copy of store and tombstone copy from before a
+// fence agrees with itself and has locks of its own. A real guard refuses it, and
+// every other place, before it takes a lock.
+func TestAnOldCopyOfTheStoreIsRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	old := t.TempDir()
@@ -232,10 +230,16 @@ func TestKnownGapAnOldCopyOfTheStoreIsBelieved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = broker.Close() }()
-	g := w.guard()
-	g.Store, g.Copy = filepath.Join(old, "store"), filepath.Join(old, "copy")
-	g.Host = &raceHost{t: t, w: w, granted: true, starting: new(atomic.Int32), broker: new(atomic.Bool), starts: new(atomic.Int32)}
-	if _, err := g.Launch(t.Context(), "hfs-test0", Identity{}); err != nil {
-		t.Errorf("the gap is closed: %v", err)
+	old1, old2 := filepath.Join(old, "store"), filepath.Join(old, "copy")
+	g := Guard{Host: w.host, Say: w.guard().Say}
+	for _, places := range [][2]string{{old1, old2}, {InstalledStore, old2}, {old1, InstalledCopy}, {InstalledStore, InstalledStore},
+		{InstalledCopy, InstalledStore}, {InstalledStore + "/", InstalledCopy}, {InstalledStore + "/../homelabfs-fence", InstalledCopy}, {}} {
+		g.Store, g.Copy = places[0], places[1]
+		if _, err := g.Launch(t.Context(), "hfs-test0", Identity{}); !errors.Is(err, ErrPlace) {
+			t.Errorf("%q: %v", places, err)
+		}
+	}
+	if len(w.host.starts) != 0 {
+		t.Errorf("started %q", w.host.starts)
 	}
 }

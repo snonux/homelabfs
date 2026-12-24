@@ -130,6 +130,20 @@ func TestLaunchCommandLine(t *testing.T) {
 	}
 }
 
+// The real command takes no other store: not a copy of it, not a link to it.
+func TestTheRealLaunchTakesOnlyTheInstalledStore(t *testing.T) {
+	c := cli{out: &strings.Builder{}, launch: launchAsRoot}
+	link := filepath.Join(t.TempDir(), "store")
+	if err := os.Symlink(launchguard.InstalledStore, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, places := range [][2]string{{t.TempDir(), t.TempDir()}, {link, launchguard.InstalledCopy}, {launchguard.InstalledStore, t.TempDir()}} {
+		if err := c.run(t.Context(), []string{"launch", "-store", places[0], "-copy", places[1], "-name", "hfs-test0"}); !errors.Is(err, launchguard.ErrPlace) {
+			t.Errorf("%q: %v", places, err)
+		}
+	}
+}
+
 // The signals of a lost session do not end the guard, and a child does not
 // inherit that.
 func TestSignalsDoNotEndTheGuard(t *testing.T) {
