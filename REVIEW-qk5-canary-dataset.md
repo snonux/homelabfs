@@ -144,7 +144,8 @@ script already show the sources of the properties, the mount, the snapshot, the 
 | `Holds` (4) | Green |
 | `Asked` (13) | Red, as intended |
 | The four YAML forms of finding 2, read with PyYAML | All select `zroot<` |
-| `tools/quickset.py origin/main` | QUICKSET |
+| `tools/quickset.py origin/main` | **PASS** on the tests branch at `ccd0ba31` (256 s). It runs no Python tests; those I ran by themselves |
+| Docs checks on this report | Pass, but for `doc_index.py`: a review at the root has no line in the index, as with the earlier ones. If it is merged, it needs one |
 
 ## Not checked
 
