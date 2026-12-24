@@ -206,6 +206,9 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		}
 		return nil
 	}
+	if record.TransactionControl(c.Payload) {
+		return s.transaction(ctx, l, c)
+	}
 	return s.repl.Control(ctx, c)
 }
 

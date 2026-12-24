@@ -439,12 +439,12 @@ func TestM03UnknownVersions(t *testing.T) {
 		t.Fatalf("N0 records %+v", got)
 	}
 	h.check("disk versions")
-	// HFSNCAP features 7: the side that reads it classifies it.
-	_, err := w.DialWith("N1", "N2", normal, simtest.Hello{Dialer: hfsncap(7)})
+	// HFSNCAP features 15: the side that reads it classifies it.
+	_, err := w.DialWith("N1", "N2", normal, simtest.Hello{Dialer: hfsncap(15)})
 	if !errors.Is(err, simtest.ErrNoSession) || len(records(w, "N1", simtest.KindRefused)) != 1 {
 		t.Fatalf("rogue dialer: %v", err)
 	}
-	_, err = w.DialWith("N1", "N2", normal, simtest.Hello{Acceptor: hfsncap(7)})
+	_, err = w.DialWith("N1", "N2", normal, simtest.Hello{Acceptor: hfsncap(15)})
 	if !errors.Is(err, simtest.ErrNoSession) {
 		t.Fatalf("rogue acceptor: %v", err)
 	}
@@ -462,5 +462,5 @@ func TestM03UnknownVersions(t *testing.T) {
 	if len(w.Sessions) != 0 {
 		t.Fatalf("refused HELLOs left sessions %+v", w.Sessions)
 	}
-	h.check("HFSNCAP features 7")
+	h.check("HFSNCAP features 15")
 }

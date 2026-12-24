@@ -416,6 +416,14 @@ const (
 
 	ControlPlacementSummaryKind uint16 = 20 // W6 placement counters (q15)
 	ControlPlacementAckKind     uint16 = 23 // W6; 21 and 22 are the transfer messages
+
+	ControlTransactionExecuteKind       uint16 = 40 // r15: O asks A (40-43)
+	ControlTransactionCancelKind        uint16 = 41
+	ControlTransactionStatusKind        uint16 = 42
+	ControlTransactionSessionKind       uint16 = 43
+	ControlTransactionAnswerKind        uint16 = 44 // r15: A answers O (44-46)
+	ControlTransactionSessionAnswerKind uint16 = 45
+	ControlTransactionRefusalKind       uint16 = 46
 )
 
 // MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one

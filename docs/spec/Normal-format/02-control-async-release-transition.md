@@ -5,7 +5,8 @@
 > old single file, moved unchanged except rebased links (task v55). **When:**
 > for the R01 control bodies, the independent literal vector, async delivery
 > (R12), release, anchor, policy and staging (RC05) and transition kinds 17
-> and 18 (RC02). **Sections:** Control bodies (R01 addendum); Independent
+> and 18 (RC02); and for the transaction request wire (r15, added later).
+> **Sections:** Control bodies (R01 addendum); Transaction request bodies (r15); Independent
 > literal vector; Async delivery: replica copies and receiver checkpoints
 > (R12); Release, anchor, policy and staging (RC05 addendum); Transition kinds
 > 17 and 18 (RC02 addendum). This summary is not normative; the text below
@@ -73,8 +74,9 @@ override). The header is 128 bytes and the kind tags are 1–10 in table order (
 tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tag 14; tags 1–10 and their bytes are unchanged).
 
 - `ControlHeader`: `Sender.Node` differs from `Receiver.Node`.
-- `SessionManifest`: `Capability` is exactly the runtime descriptor (`features`
-  = 3), never the representation descriptor. `Visible` is no newer than
+- `SessionManifest`: `Capability` is exactly a runtime descriptor (`features`
+  = 3, or 7 since r15), never the representation descriptor; the receiver refuses
+  one that is not the session's. `Visible` is no newer than
   `Selected` (the `NormalFrontier` cut rule). `Unresolved` holds only grant refs
   and `Retained` only acceptance refs. Ref sets sort by (stream, sequence).
 - `SessionReady`: `Local` differs from `Peer`. `CheckSessionReady(ready, local,
@@ -136,6 +138,59 @@ frame = struct.pack('>8sHHHHII',b'HFSNCTL\0',3,0,7,0,28+len(body),len(body))+bod
 installs the grant frame in RAM before sending it, and appends it to its own
 source asynchronously. O's synced `OriginFragment` is the first durable copy. A's
 source tail is never an issued-grant frontier.
+
+## Transaction request bodies (r15)
+
+Status: codec, session gate and A's refusal implemented by task r15,
+2026-12-24; **no key offers the kinds and no transaction service answers
+them**. Each choice is *decided 2026-12-24 under the owner's delegation; the
+owner may override.* They carry `fsapi.TransactionService` between the node O
+that took a request and the sequencer A. A `Request` with a transaction
+document stays `UNSUPPORTED`. The kinds are numbered in the control space only;
+the record kinds of the same numbers are unrelated.
+
+| Kind | Body after `ControlHeader` |
+| ---: | --- |
+| 40 `TransactionExecute` | `Ask uuid`; `Original OriginalRequest` (the exact canonical public request); `Credentials Credentials`. O to A, as 41 to 43 |
+| 41 `TransactionCancel` | `Ask uuid`; `ID RequestID`; `Credentials Credentials` |
+| 42 `TransactionStatus` | `Ask uuid`; `ID RequestID`; `Credentials Credentials`. Never executes anything |
+| 43 `TransactionSession` | `Ask uuid`; `Op u8 enum=1:2` (REGISTER=1, RETIRE=2); `Session SessionID`; `Through u64`; `Close bool`; `Credentials Credentials`. REGISTER: `Through` 0 and `Close` false. RETIRE: `Through` nonzero or `Close` |
+| 44 `TransactionAnswer` | `Ask uuid`; `ID RequestID`; `Claimed bool`; `Digest Hash`; `State u8 enum=1:6`; `Code u8 max=17`; `Stage u8 max=5`; `Uncertainty u8 max=3`; `Receipt *TransactionReceipt`; `Abort *TransactionDecision`. Answers 40 to 42; A to O, as 45 and 46 |
+| 45 `TransactionSessionAnswer` | `Ask uuid`; `Session SessionID`; `State u8 enum=1:5`; `RetiredThrough u64`; `Code u8 max=17`; `Uncertainty u8 max=3`. Answers 43 |
+| 46 `TransactionRefusal` | `Ask uuid`; `Kind u16 enum=40:43` (the kind of the ask); `Reason u8 enum=1:1` (NO_SERVICE=1) |
+
+`TransactionDecision = Coordinator, Generation, Configuration uuid || Epoch,
+Term u64 || Record Position || Digest Hash`; the decision's request is the
+answer's `ID` and is not repeated. `TransactionReceipt = Object ObjectID ||
+Replaced *ObjectID || Decision TransactionDecision || Positions Vector ||
+Closure uuid || Manifest, Generation u64`. State, code, stage and uncertainty
+have the numbers of `fsapi`, whose `Validate` rules a whole answer; a body that
+breaks them does not decode.
+
+- **Feature.** The kinds need `HFSNCAP` feature bit 2, so `features` = 7
+  ([Transport](../Transport.md#normal-control-carriage-r01-addendum)).
+  On any other session neither side sends one, and one that arrives ends the
+  session, as an unknown kind does with every earlier version.
+- **Limits.** The body after the header is at most 49,152 bytes, checked before
+  any field is read. The largest valid request has 40,169. Within it the limits of
+  the field types hold (subject 1024 bytes; 256 components and 16,384 bytes per
+  path; 1024 groups; 64 positions), and a count is checked against the bytes
+  that are left before room for it is made.
+- **Ask.** `Ask` is fresh for each message and only pairs it with its answer. The
+  request's identity is its `RequestID`; repeating a request is a new `Ask` with
+  the same ID. `CheckTransactionAnswer(ask, answer)` checks the same `Ask` on the
+  same session in the other direction, the kind that answers it, and the same
+  transaction or session ID.
+- **Refusal.** `NO_SERVICE` says that this lifetime of A did not look at the
+  ask. It is no `Rejected` outcome, which would prove that nothing happened: an
+  earlier lifetime of A may have decided that very transaction. O must treat the
+  outcome as unknown. The refusal keeps the session.
+- **Trust.** A takes principal and credentials from O, as in `Request`. The
+  bodies prove no authentication of the application.
+
+The test `TestTransactionControlLiteral` writes one `TransactionStatus` frame
+down without the codec: 253 bytes, SHA-256
+`0e9308ea315eff055680ebe37f533235c23fc633bcd790eaffff65fe9ff97f04`.
 
 ## Independent literal vector
 

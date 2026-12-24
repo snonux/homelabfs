@@ -11,15 +11,21 @@ import (
 
 // NormalCapability names the indivisible normal all-origin representation.
 // Features 1 is representation only; features 3 adds tag 22 CONTROL and the
-// runtime greeting. Only an Endpoint with Config.Normal set (off by default)
-// negotiates features 3 in its control greeting. Emergency 2.0 is separate;
+// runtime greeting; features 7 adds the transaction kinds of CONTROL (r15).
+// Only an Endpoint with Config.Normal set (off by default) negotiates one of
+// the last two in its control greeting. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
 	Features                             uint64
 }
 
-// EncodeNormalCapability returns the one supported exact 24-byte descriptor.
+// controls reports the control feature, transactions that of the transaction
+// kinds; a valid capability with the second has the first.
+func (c NormalCapability) controls() bool     { return c.Features&2 != 0 }
+func (c NormalCapability) transactions() bool { return c.Features&4 != 0 }
+
+// EncodeNormalCapability returns the exact 24-byte descriptor of a supported c.
 func EncodeNormalCapability(c NormalCapability) ([]byte, error) {
 	if err := validateNormalCapability(c); err != nil {
 		return nil, err
@@ -74,7 +80,7 @@ func EncodeNormalGreeting(g NormalGreeting) ([]byte, error) {
 	return b, nil
 }
 
-// DecodeNormalGreeting accepts only journal 3.0 with the runtime features 3.
+// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3 or 7).
 func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 	if len(b) != normalGreetingSize || binary.BigEndian.Uint16(b) != record.NormalMajor || binary.BigEndian.Uint16(b[2:]) != 0 {
 		return NormalGreeting{}, fmt.Errorf("normal greeting version or length")
@@ -86,7 +92,7 @@ func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 		return NormalGreeting{}, err
 	}
 	c, err := DecodeNormalCapability(b[helloSize:])
-	if err != nil || c.Features != 3 || g.limits.Message < HeaderSize+normalGreetingSize {
+	if err != nil || !c.controls() || g.limits.Message < HeaderSize+normalGreetingSize {
 		return NormalGreeting{}, fmt.Errorf("normal greeting capability or limits")
 	}
 	return NormalGreeting{g.revision, g.limits, g.cluster, c}, nil
@@ -157,9 +163,10 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 }
 
 // validateNormalCapability accepts the representation-only descriptor
-// (features 1) and the runtime descriptor (features 3, records and control).
+// (features 1) and the runtime descriptors (features 3, records and control;
+// features 7, the transaction kinds too).
 func validateNormalCapability(c NormalCapability) error {
-	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 {
+	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 {
 		return fmt.Errorf("unsupported normal component version/features")
 	}
 	return nil
@@ -174,10 +181,10 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 		}
 		return nil
 	case NormalControl:
-		if c.Features != 3 {
+		if !c.controls() {
 			return fmt.Errorf("normal control without the control feature")
 		}
-		return validateControlBody(f)
+		return validateControlBody(f, c)
 	case Data, Accepted, Progress, StatusReply:
 		if f.Kind == Data && f.Class != Live && f.Class != Bulk || f.Kind != Data && f.Class != Control {
 			return fmt.Errorf("normal message class")
@@ -188,11 +195,15 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 }
 
 // validateControlBody fixes the class by control kind and binds the control
-// header to the frame's transport source, destination and session.
-func validateControlBody(f Frame) error {
+// header to the frame's transport source, destination and session. A
+// transaction kind needs the session's own feature.
+func validateControlBody(f Frame, n NormalCapability) error {
 	c, err := record.DecodeControl(f.Body)
 	if err != nil {
 		return err
+	}
+	if record.TransactionControl(c.Payload) && !n.transactions() {
+		return fmt.Errorf("transaction control without the transaction feature")
 	}
 	class := Live
 	switch c.Payload.(type) {
