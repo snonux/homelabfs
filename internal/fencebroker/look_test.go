@@ -55,11 +55,15 @@ func TestAfterAKillNothingIsStoppedWithoutALook(t *testing.T) {
 			if st, err := readState(r.store, sha256.Sum256(raw)); err == nil {
 				counted = st.Attempts > 0
 			}
+			_, before := r.store.Get(guardPath(uid(0x10)))
 			for range 2 {
 				res, err := r.b.Submit(t.Context(), raw)
 				if !counted && (!errors.Is(err, ErrCollateral) && !errors.Is(err, ErrBinding) || res.Outcome != 0) || counted && (err != nil || res.Outcome != Unknown) {
 					t.Errorf("%s: %d writes: %+v %v", name, writes, res, err)
 				}
+			}
+			if _, after := r.store.Get(guardPath(uid(0x10))); (before == nil) != (after == nil) {
+				t.Errorf("%s: %d writes: the refused launch was revoked: %v", name, writes, after)
 			}
 			r.clock.Advance(TotalBudget)
 			if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Unknown || r.exec.stopCalls != 0 {

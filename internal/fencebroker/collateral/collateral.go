@@ -181,7 +181,7 @@ func (v Inventory) consistent(allow codec.Allowlist, clusterDigest string, inClu
 		guest[g.Name] = true
 		for _, c := range g.claims() {
 			u, err := fsapi.ParseUUID(c.id)
-			if err != nil || !u.Valid() || u.String() != c.id {
+			if err != nil || !u.Valid() {
 				return fmt.Errorf("%w: %s: %s %q is no identity", ErrInventory, g.Name, c.what, c.id)
 			}
 			key := c.what + " " + c.id

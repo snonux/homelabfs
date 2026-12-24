@@ -370,6 +370,13 @@ operation; and a new request for a launch a COMPLETED operation revoked. A
 refusal writes only an audit record. A request without a state record counts as
 open. An identical request (same bytes) resumes its operation.
 
+**The look before each stop.** Collateral and authorization are asked again before the
+tombstone and directly before each signal, also after a restart. While nothing was
+signalled, a refusal is returned and audited, the operation stays open and its 120 s run
+on: the same request may ask again in them, and later it ends UNKNOWN without a stop. After
+a first signal a refusal only prevents further ones, and the observation goes on. A yes
+that names no document is a refusal.
+
 **Steps.** ACCEPTED (request stored; the state record carries the start time),
 GUARDED (tombstone durable), STOPPING (attempt counted and stored before each
 stop is sent), OBSERVED (positive completion seen; ordinal allocated and stored
@@ -422,7 +429,8 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
   `sequence:u64 (>=1) || event:u8 (1..9) || request_sha256:bytes[32] ||
   vm:uuid || attempts:u8 || time:Time || detail:blob (<=256)`. Events are
   accepted, refused, guarded, stop signalled, stop failed, completed, unknown,
-  incident and recovery launch.
+  incident and recovery launch. The detail of each stop signalled names the
+  [documents that allowed it](../Fence-store.md#collateral-inventory).
 - Ordinal (`ordinal`): `ordinal:u64 (>=1)`.
 
 **Rejoin inhibition.** Every launch path calls the launcher guard under the
