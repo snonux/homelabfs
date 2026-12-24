@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"runtime"
 	"testing"
 
@@ -73,6 +74,10 @@ func TestReviewAd5T1ActivationGoneLimit(t *testing.T) {
 	}
 }
 
+type lineCounter struct{ n int }
+
+func (c *lineCounter) Write(b []byte) (int, error) { c.n++; return len(b), nil }
+
 // Three days of an etcd that comes and goes with every round and names something else each
 // time it is there: what one round can put into the log, and what stays in memory.
 func TestReviewAd5T1DaysOfFlapping(t *testing.T) {
@@ -85,7 +90,9 @@ func TestReviewAd5T1DaysOfFlapping(t *testing.T) {
 		return errors.Join(coord.ErrUnavailable, errors.New("attempt "+itoa(n)))
 	}
 	e.local = e.observe
-	w, log := watchOf(e, 3)
+	w, _ := watchOf(e, 3)
+	log := &lineCounter{}
+	w.log = slog.New(slog.NewJSONHandler(log, nil)) // one watch for all rounds, and a log that keeps nothing
 	const rounds = 3 * 24 * 360
 	most := 0
 	heap := func() uint64 {
@@ -95,23 +102,16 @@ func TestReviewAd5T1DaysOfFlapping(t *testing.T) {
 		return m.HeapAlloc
 	}
 	w.round(t.Context())
-	total, start := 0, heap()
+	start := heap()
 	for n = range rounds {
-		if n%200 == 0 {
-			fresh := &syncBuffer{}
-			w2, l2 := watchOf(e, 3)
-			w2.status, w = w.observed(), w2
-			log, fresh = l2, log
-			total += lines(fresh)
-		}
 		up = !up
 		e.found = coord.Observation{Activation: namesAuthority(record.Hash{byte(n), byte(n >> 8), 1})}
-		before := lines(log)
+		before := log.n
 		w.round(t.Context())
-		most = max(most, lines(log)-before)
+		most = max(most, log.n-before)
 	}
-	total += lines(log)
-	end := heap()
+	total, end := log.n, heap()
+	runtime.KeepAlive(w)
 	t.Logf("%d lines in %d rounds, at most %d in one; heap %d, then %d bytes", total, rounds, most, start, end)
 	if most > 2 || total > rounds*3/2+2 || end > start+1<<20 {
 		t.Error("the log or the memory grows faster than the review says")
