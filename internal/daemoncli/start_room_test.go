@@ -18,6 +18,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -170,22 +171,25 @@ func TestStartRoomOnlyWithTheReserve(t *testing.T) {
 // The largest volume with an NFS budget, all of it in files of one byte more than a record,
 // needs less than what counts as plenty.
 func TestPlentyIsEnough(t *testing.T) {
-	if most := fsservice.MostStartDisk(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes); most > plentyFree {
+	if most := fsservice.StartBound(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, storage.MostPayloadDisk(nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes)); most > plentyFree {
 		t.Fatalf("a start can need %d bytes", most)
 	}
 }
 
 // The program that measures the bounds on ZFS by hand (TestZFSSmallFiles), on a small tmpfs.
 func TestSmallFilesOnAFullDisk(t *testing.T) {
-	for _, size := range []int{0, 4096} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
+	for _, tc := range []struct {
+		size int
+		disk string
+	}{{0, "16m"}, {4096, "16m"}, {3<<20 + 5000, "40m"}} {
+		t.Run(fmt.Sprint(tc.size), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=16m"); err != nil {
+			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size="+tc.disk); err != nil {
 				t.Skipf("no tmpfs: %v", err)
 			}
 			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
-			fillSmallFiles(t, dir, size, 0)
+			fillSmallFiles(t, dir, tc.size, 0)
 		})
 	}
 }

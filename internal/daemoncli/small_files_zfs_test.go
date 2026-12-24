@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -29,11 +30,13 @@ import (
 //	zfs create -o quota=96M -o recordsize=128K -o compression=off POOL/small
 //	HFS_ZFS_SMALL=/POOL/small HFS_ZFS_SMALL_BYTES=4096 ./daemoncli.test -test.run '^TestZFSSmallFiles$' -test.v
 //
-// HFS_ZFS_SMALL_BYTES is the size of each file, 0 for empty ones and 4096 without it. Take a
-// new dataset for each run. It fills the volume with such files until one is refused, stops,
-// starts it on the full dataset, reads all back, stops, and prints what was used for each
-// object and each frame beside the bounds. It fails if more was used than a bound allows.
-// It leaves the volume there.
+// HFS_ZFS_SMALL_BYTES is the size of each file: 0 for empty ones, up to 64 MiB, and 4096
+// without it. Take a new dataset for each run. It fills the volume with such files until a
+// command is refused, stops, starts it on the full dataset, reads all back, stops, and prints
+// what was used beside the bounds: for each object, each frame and the payload, and the sums.
+// A sum over its bound means that the reserve did not hold here; a single line over its
+// bound, that it would not hold for a volume with more of that. It fails for either, and says
+// which. It leaves the volume there.
 func TestZFSSmallFiles(t *testing.T) {
 	dir := os.Getenv("HFS_ZFS_SMALL")
 	if dir == "" {
@@ -42,8 +45,8 @@ func TestZFSSmallFiles(t *testing.T) {
 	size := 4096
 	if v := os.Getenv("HFS_ZFS_SMALL_BYTES"); v != "" {
 		var err error
-		if size, err = strconv.Atoi(v); err != nil || size < 0 || size > 64<<10 {
-			t.Fatalf("HFS_ZFS_SMALL_BYTES=%s: want 0 to 65536", v)
+		if size, err = strconv.Atoi(v); err != nil || size < 0 || size > 64<<20 {
+			t.Fatalf("HFS_ZFS_SMALL_BYTES=%s: want 0 to 67108864", v)
 		}
 	}
 	// ZFS counts what was written or freed after a transaction group or two.
@@ -62,6 +65,7 @@ type smallVolume struct {
 	size   int           // of each file
 	settle time.Duration // until the free space no longer changes
 	files  []int         // the acknowledged bytes of each acknowledged file
+	bound  int64         // of the payload, by the size that each file has
 }
 
 // usage is what a volume takes at a moment when nothing is written.
@@ -111,13 +115,14 @@ func (v *smallVolume) close(l *localService) {
 	}
 }
 
+// smallWrite is the largest write.
+const smallWrite = 64 << 10
+
 // data is what file i holds. It does not compress.
-func (v *smallVolume) data(i int) []byte {
+func (v *smallVolume) data(i int) *rand.ChaCha8 {
 	var seed [32]byte
 	binary.LittleEndian.PutUint64(seed[:], uint64(i)+1)
-	b := make([]byte, v.size)
-	_, _ = rand.NewChaCha8(seed).Read(b)
-	return b
+	return rand.NewChaCha8(seed)
 }
 
 func smallName(i int) string { return fmt.Sprintf("small-%05d", i) }
@@ -141,7 +146,7 @@ func (v *smallVolume) ask(l *localService, cmd fsapi.Command) fsapi.Result {
 	return result
 }
 
-// fill makes files until one is refused, and requires that the disk was the reason.
+// fill makes files until a command is refused, and requires that the disk was the reason.
 func (v *smallVolume) fill(l *localService) {
 	v.t.Helper()
 	for i := 0; ; i++ {
@@ -149,28 +154,43 @@ func (v *smallVolume) fill(l *localService) {
 		code := made.Code
 		if code == fsapi.OK {
 			v.files = append(v.files, 0)
-			if v.size > 0 {
-				if code = v.ask(l, fsapi.Command{Operation: fsapi.Write, Handle: made.Handle, Data: v.data(i)}).Code; code == fsapi.OK {
-					v.files[i] = v.size
-				}
-			}
+			code = v.write(l, i, made.Handle)
+			v.bound += storage.PayloadDisk(int64(v.files[i]))
 			send(v.t, l, fsapi.Command{Operation: fsapi.Release, Handle: made.Handle})
 			send(v.t, l, fsapi.Command{Operation: fsapi.Forget, Object: made.Attr.Object, Count: 1})
 		}
-		if code == fsapi.OK {
-			continue
+		if code != fsapi.OK {
+			v.refused(l, i, code)
+			return
 		}
-		reserve, known := l.service.DiskReserve()
-		free := v.free()
-		v.t.Logf("file %d: %v; %d bytes are free, the reserve is %d", i, code, free, reserve)
-		if code != fsapi.NoSpace || !known || len(v.files) == 0 {
-			v.t.Fatal("want NO_SPACE after some files")
+	}
+}
+
+func (v *smallVolume) write(l *localService, i int, h fsapi.OpenHandle) fsapi.Errno {
+	v.t.Helper()
+	data := v.data(i)
+	for v.files[i] < v.size {
+		b := make([]byte, min(v.size-v.files[i], smallWrite))
+		_, _ = data.Read(b)
+		if code := v.ask(l, fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: int64(v.files[i]), Data: b}).Code; code != fsapi.OK {
+			return code
 		}
-		// What the command itself takes is less than 1 MiB.
-		if free > reserve+1<<20 {
-			v.t.Fatal("the disk has room, so another limit of the volume was met first: take a smaller quota")
-		}
-		return
+		v.files[i] += len(b)
+	}
+	return fsapi.OK
+}
+
+func (v *smallVolume) refused(l *localService, i int, code fsapi.Errno) {
+	v.t.Helper()
+	reserve, known := l.service.DiskReserve()
+	free := v.free()
+	v.t.Logf("file %d: %v; %d bytes are free, the reserve is %d", i, code, free, reserve)
+	if code != fsapi.NoSpace || !known || len(v.files) == 0 {
+		v.t.Fatal("want NO_SPACE after some files")
+	}
+	// What the command itself takes is less than 1 MiB.
+	if free > reserve+1<<20 {
+		v.t.Fatal("the disk has room, so another limit of the volume was met first: take a smaller quota")
 	}
 }
 
@@ -182,8 +202,13 @@ func (v *smallVolume) readAll(l *localService) {
 			v.t.Fatalf("file %d has %d bytes, %d were acknowledged", i, at.Attr.Size, size)
 		}
 		h := send(v.t, l, fsapi.Command{Operation: fsapi.Open, Object: at.Attr.Object, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}).Handle
-		if got := send(v.t, l, fsapi.Command{Operation: fsapi.Read, Handle: h, Size: 64 << 10}).Data; !bytes.Equal(got, v.data(i)[:size]) {
-			v.t.Fatalf("file %d differs", i)
+		data := v.data(i)
+		for off := 0; off < size; off += smallWrite {
+			want := make([]byte, min(size-off, smallWrite))
+			_, _ = data.Read(want)
+			if got := send(v.t, l, fsapi.Command{Operation: fsapi.Read, Handle: h, Offset: int64(off), Size: smallWrite}).Data; !bytes.Equal(got, want) {
+				v.t.Fatalf("file %d differs at %d", i, off)
+			}
 		}
 		send(v.t, l, fsapi.Command{Operation: fsapi.Release, Handle: h})
 	}
@@ -302,32 +327,35 @@ func (v *smallVolume) blocks(dir, name string) (sum int64) {
 // the little that a workspace has besides.
 func (v *smallVolume) report(full, end usage, started, low uint64) {
 	v.t.Helper()
-	most := fsservice.MostStartDisk
-	perFrame, perObject := most(1, 0, 0)-most(0, 0, 0), most(0, 1, 0)-most(0, 0, 0)
-	var payload int64
-	for _, size := range v.files {
-		payload += int64(size+4095) / 4096 * 4096
-	}
-	bound := most(full.frames, full.objects, 0) + payload
-	took := int64(full.free) - int64(started)
-	peak := int64(full.free) - int64(low)
+	perFrame := fsservice.StartBound(1, 0, 0) - fsservice.StartBound(0, 0, 0)
+	perObject := fsservice.StartBound(0, 1, 0) - fsservice.StartBound(0, 0, 0)
+	journal := end.source - full.source
 	all := int64(full.free) - int64(end.free)
-	objects := all - end.index - end.payload - (end.source - full.source)
+	objects := all - end.index - end.payload - journal
 	var b strings.Builder
+	over := 0
 	line := func(what string, used, bound int64) {
 		note := ""
 		if used > bound {
-			note = "  MORE THAN THE BOUND"
-			v.t.Errorf("%s: %d bytes were used, the bound is %d", what, used, bound)
+			note, over = "  MORE THAN THE BOUND", over+1
 		}
-		_, _ = fmt.Fprintf(&b, "\n%-28s %12d %12d%s", what, used, bound, note)
+		_, _ = fmt.Fprintf(&b, "\n%-34s %12d %12d %4d %%%s", what, used, bound, used*100/bound, note)
 	}
-	_, _ = fmt.Fprintf(&b, "\n%-28s %12s %12s", "bytes", "used", "bound")
+	_, _ = fmt.Fprintf(&b, "\n%-34s %12s %12s", "bytes", "used", "bound")
 	line("for each object", objects/end.objects, perObject)
 	line("for each frame (index.db)", end.index/end.frames, perFrame)
-	line("payload", end.payload, payload)
-	line("the start, when it was ready", took, bound)
-	line("the start, at its most", peak, bound)
-	_, _ = fmt.Fprintf(&b, "\n%d objects, %d frames; the start and stop took %d: index.db %d, payload %d, journal %d, all else %d", end.objects, end.frames, all, end.index, end.payload, end.source-full.source, objects)
+	line("payload", end.payload, v.bound)
+	lines := over
+	bound := fsservice.StartBound(full.frames, full.objects, v.bound)
+	line("sum: the start, when it was ready", int64(full.free)-int64(started), bound)
+	line("sum: the start, at its most", int64(full.free)-int64(low), bound)
+	line("sum: start and stop, no journal", all-journal, fsservice.StartBound(end.frames, end.objects, v.bound))
+	_, _ = fmt.Fprintf(&b, "\n%d objects, %d frames; the start and stop took %d: index.db %d, payload %d, journal %d, all else %d", end.objects, end.frames, all, end.index, end.payload, journal, objects)
 	v.t.Log(b.String())
+	switch sums := over - lines; {
+	case sums > 0:
+		v.t.Errorf("%d sums are over their bound: the reserve does not hold here", sums)
+	case lines > 0:
+		v.t.Errorf("the sums hold here, but %d single bounds do not", lines)
+	}
 }

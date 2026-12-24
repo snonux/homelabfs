@@ -41,14 +41,14 @@ const (
 	// startSlack: the directories and the format of a workspace, and the first frames.
 	startSlack = 256 << 10
 	// indexPerFrame bounds what the index takes for each frame of the journal at rest, and so
-	// also what writing all of its pages anew takes, once. The most that was measured on tmpfs
-	// is 964 bytes (names of 250 bytes), so there is little to spare. On ZFS nothing is
-	// measured yet: TestZFSSmallFiles in internal/daemoncli prints it.
-	indexPerFrame = 1 << 10
+	// also what writing all of its pages anew takes, once. The most that was measured is 964
+	// bytes (new directories with names of 250 bytes), 956 on ZFS (files of 4 KiB), and 1849
+	// for symlinks with a text of 4 KiB, which the index holds.
+	indexPerFrame = 2 << 10
 	// objectDisk bounds the directory and the identity of an object. Both stay after its end.
 	objectDisk = 16 << 10
 	// removeDisk bounds one remove: its frames (three, 2 KiB) and their index, twice.
-	removeDisk = 10 << 10
+	removeDisk = 14 << 10
 	// commandDisk: a frame and a payload block that begin or end within a record.
 	commandDisk = 2 * 128 << 10
 	// createDisk bounds the frames of a create and of its pin and release.
@@ -223,18 +223,18 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
-	sizes := map[fsapi.ObjectID]int64{c.Storage.Root: 0}
+	sizes := map[fsapi.ObjectID]int64{} // what each payload takes
 	var frames, now, peak int64
-	resize := func(id fsapi.ObjectID, size int64) {
-		disk := storage.PayloadDisk(size)
+	resize := func(id fsapi.ObjectID, disk int64) {
 		now += disk - sizes[id]
 		sizes[id] = disk
 		peak = max(peak, now)
 	}
+	resize(c.Storage.Root, storage.PayloadDisk(0))
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return startSlack + startDisk(frames, int64(len(sizes)), peak), nil
+			return StartBound(frames, int64(len(sizes)), peak), nil
 		}
 		if err != nil {
 			return 0, err
@@ -243,7 +243,7 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 		switch p := e.Record.Payload.(type) {
 		case record.Mutation:
 			for _, o := range p.Redo.Objects {
-				resize(o.Object, int64(o.After.Size))
+				resize(o.Object, storage.PayloadDisk(int64(o.After.Size)))
 			}
 		case record.Reclaim:
 			resize(p.Object, 0) // its directory stays, and so it still counts
@@ -251,8 +251,8 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 	}
 }
 
-// MostStartDisk bounds StartDisk for a volume within these limits. A payload can take twice
-// its size: a file of a little more than one record takes two.
-func MostStartDisk(frames, objects, logicalBytes int64) int64 {
-	return startSlack + startDisk(frames, objects, 2*logicalBytes)
+// StartBound bounds what a start takes for a volume of that many frames and objects, whose
+// payload files take payload at most (storage.PayloadDisk).
+func StartBound(frames, objects, payload int64) int64 {
+	return startSlack + startDisk(frames, objects, payload)
 }
