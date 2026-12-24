@@ -19,28 +19,36 @@ import (
 // in place until the origin has sent that frame again.
 
 // confirms notes that r once confirmed the copy up to info's frame. The highest one counts,
-// whichever launch wrote it: a lower checkpoint after a loss takes nothing back.
+// whichever launch wrote it: a lower checkpoint after a loss takes nothing back. Two different
+// frames of the highest number both count. The copy has at most one of them, so it is lost,
+// whichever journal was read first.
 func (c *copyState) confirms(info *checkpointInfo) {
-	if info.through > 0 && (c.highest == nil || info.through > c.highest.Sequence) {
-		last := info.last
-		c.highest = &last
+	switch {
+	case info.through == 0 || len(c.highest) > 0 && info.through < c.highest[0].Sequence:
+	case len(c.highest) == 0 || info.through > c.highest[0].Sequence:
+		c.highest = []record.NormalRef{info.last}
+	case !slices.Contains(c.highest, info.last):
+		c.highest = append(c.highest, info.last)
 	}
 }
 
-// words are the last frames that r's checkpoints name: the latest one, and the highest one if
-// that is another.
+// words are the last frames that r's checkpoints name: the latest one, and those of the
+// highest number.
 func (c *copyState) words() (out []record.NormalRef) {
 	if c.ck != nil && c.ck.through > 0 {
 		out = append(out, c.ck.last)
 	}
-	if c.highest != nil && !slices.Contains(out, *c.highest) {
-		out = append(out, *c.highest)
+	for _, ref := range c.highest {
+		if !slices.Contains(out, ref) {
+			out = append(out, ref)
+		}
 	}
 	return out
 }
 
 // lacks sets the frames that the open copy must get back before anybody may rest on it: each
-// confirmed one that it does not have. One at or below base is covered by a resync.
+// confirmed one that it does not have. One at or below base is covered by a resync. A read
+// that fails counts as "not there", which refuses the copy; looksAgain ends that.
 func (c *copyState) lacks(ctx context.Context, base uint64) {
 	words := c.words()
 	for _, ref := range c.closure {
@@ -90,7 +98,32 @@ func (c *copyState) cameBack(ref record.NormalRef) {
 	if len(c.missing) > 0 || c.lostLaunch || c.state != StateLost {
 		return
 	}
-	c.state = StateOK // the frame that came was the next one, so there is no gap
+	c.state = StateOK
+	if c.holeAt != 0 { // only after looksAgain: a frame that came was the next one
+		c.state = StateHole
+	}
+}
+
+// looksAgain reads each missing frame again whose number the copy has reached. None of them came
+// since the copy was opened, because cameBack notes those. So either that one read failed then,
+// or the copy has another frame there. Without this one failed read would last until the next
+// start: the copy goes past the frame, so its origin never sends it as the next one.
+func (c *copyState) looksAgain(ctx context.Context) {
+	if c.src == nil || c.err != nil || c.gated {
+		return
+	}
+	for _, ref := range slices.Clone(c.missing) {
+		if ref.Sequence > c.through {
+			continue
+		}
+		if _, err := c.src.Read(ctx, ref); err != nil {
+			continue
+		}
+		if c.lostLaunch && c.ck.last == ref { // this launch never lost what it confirmed
+			c.lostLaunch, c.pending = false, true
+		}
+		c.cameBack(ref)
+	}
 }
 
 // openHeld opens a copy whose cut last frame may not be set aside only because r confirmed it

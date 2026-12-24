@@ -4,7 +4,7 @@
 > off opens again (built, for every receiver), and what a node says about its copies (partly built); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
 > `client_retire.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
-> whose last frame was cut off, Before 6e (conditions 2 to 6 are built, 7 is for later). This summary is not normative; the text below decides.
+> whose last frame was cut off, Before 6e (conditions 2 to 6 are built, 7 is for later), How a loss ends (proposal). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
@@ -226,7 +226,8 @@ after the sync can. What the closure checkpoint covers then stays where it is, a
 is set aside like a cut one: O still has it and sends it again, but until then
 A has it neither in the copy nor in the memory role. So the log says only what the code knows: the frame "is in no receiver checkpoint of this node".
 
-What was set aside when a copy was opened is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`). In a lost copy it is (4 below).
+What was set aside when a copy was opened is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`). In a lost copy it is (4 below), but only until the move: after a kill between
+the move and the append the next launch has no cut end any more, and takes another valid frame of that number (`TestReview45AnotherFrameAfterAKill`).
 An honest origin cannot send another one: its own stream has one frame per number. The bytes are kept for whoever wants to compare.
 
 **Still open.**
@@ -319,13 +320,23 @@ lower checkpoint ended the loss for the rest of the launch; that changed for eve
   the write of the whole frame leaves a copy that is only shorter, and still lost.
 - *Until then nothing can be written over it.* The copy is opened as if the file were not there, and refuses a new file of that name.
 - *The daemon's log* says `copy lost frames` at the start, now also that a cut frame waits. When it is set aside later there is no line of its own; the next start names it as `cut writes kept`.
+- *The status has it all the time,* on every node and without any key: `refused_copies` of `replication-lag` has the journal, both numbers, whether a cut frame waits, and which
+  frame the creator must send ([fields](../spec/Checkpoints-W3-daemon-wiring.md#observation)).
+- *One failed read is no loss.* A confirmed frame that cannot be read when the copy is opened makes it lost, and each flush reads it again, so that ends with the first read that works.
+- *Two different confirmed frames of one number* both count, whichever journal was read first. The copy has one at most, so it is lost, and no frame ends that. Only a disk
+  from before this change can have them, and only if an origin sent two frames of one number.
+- *The frame that ends the wait costs three reads of the whole copy,* with the receiver's lock held, and the flush that waits for it holds the own stream. Once for each cut frame.
 - *A frame that a closure checkpoint covers* is treated alike, so the cut frame of 6 no longer closes a copy. If the last covered file is gone altogether, or the cut frame came
-  back and a later covered one did not before a restart, the receiver does not know of the loss. `CopyExtent` and the status do (6).
+  back and a later covered one did not before a restart, the receiver does not know of the loss. `CopyExtent` and the status do (6). The same after a kill between the move of such a frame and
+  the append: the copy opens as good and one frame shorter, where it was closed before (`TestReview45ClosureWordAfterAKill`). Without `all_origin_retirement` the next checkpoint
+  may then cover less, and the word is forgotten. To ask `Covered` at every open, not only at a cut end, closes it.
 - *A cut seal stays refused,* the default above. Nothing in the daemon can ask O whether it has frames without taking them.
-- *A resync does not go over a copy with a waiting cut frame.* It ends with an error that names the frame, as it did when that copy was closed. Without one, a base at or above the lost frames ends the loss.
+- *A resync does not go over a copy with a waiting cut frame.* It ends with an error that names the frame, before it changes any copy, and also if its base covers that
+  frame ([way 3](#how-a-loss-ends-proposal-nothing-of-it-is-built)). Without one, a base at or above the lost frames ends the loss.
 
 What this changes on every node: while a copy is lost nobody reads from it, nothing of it is trimmed, and no closure checkpoint of this node that needs its frames is published. If the
-origin released the lost frames, on the word of this very node, that lasts until a resync; before, it ended with the next checkpoint and only one log line told it. The own streams keep
+origin cannot send the lost frames, that lasts: no daemon resyncs yet. Until one does such a copy stays lost, and on A the volume stops taking writes once its view is full. The same holds for a copy that
+stays closed because a kill cut a *seal* off while it was filled again. Before, a loss ended with the next checkpoint and only one log line told it. The own streams keep
 the higher checkpoint for as long. The launch that itself confirmed what is lost says nothing about the copy until the next launch, as before.
 
 **6. A closure checkpoint rests on the copy too (W4).** What the current manifest covers of a stream counts as confirmed, as in 4. If the store
@@ -357,9 +368,63 @@ though each manifest names the one before it, and the frames are in the journals
 reports what is bad; and it needs a way from an older whole checkpoint plus the frames after it, never from an older one alone:
 that would lose acknowledged writes. Until then: shut, and nothing deleted. What an operator does is in [Configuration](../spec/Configuration.md#when-the-checkpoint-store-stays-shut).
 
-**Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
+### How a loss ends (proposal, nothing of it is built)
+
+**Why.** Today only the origin ends a loss, by sending the frames. If it cannot, the copy stays LOST through every restart. On A no checkpoint is then
+published, for no stream, and the volume stops taking writes once the view is full (`TestReview45LostForGoodStopsTheVolume`: 12 slots, then UNAVAILABLE).
+`Receiver.AdvanceResync` has no caller in the daemon.
+**Hard condition:** the ways 1 to 4 are built and reviewed before `all_origin_checkpoints` holds data that matters, and before anything trims. With
+trims one fault of A's disk is enough, since the origin lets frames go on A's word.
+
+**Rules.** A copy goes to frame t, and its node P once confirmed frame n.
+
+- Only a proof ends a loss: frame n with the confirmed hash, or a checkpoint that covers n, or the word of *every* node that it has none of the frames t+1 to n.
+  Never a time, a number of tries, a restart, or a node that does not answer.
+- **Nothing sets aside, gives up or numbers anew a frame that any node has whole.** It is fetched. This holds for P's copy and for the origin's own journal.
+- Until one way is through, everything stays as it is now: refused, named in the status, nothing deleted.
+
+| | Way | Who decides, by which proof | Cost |
+|---|---|---|---|
+| 1 | The origin sends t+1 to n, *also from an earlier journal whose end is cut off*. That journal is opened for reading up to its last whole frame, as `OpenHeldCopy` does for a copy, and nothing is written to it | nobody; the confirmed hash | small: today a journal that does not open is not delivered |
+| 2 | A third node sends them from its copy, which must itself be usable. `Ingest` takes a forwarder already | nobody; the confirmed hash | a question "who has t+1 to n", and a sender from copies. No new format |
+| 3 | A resync: a closure checkpoint that covers n | the sequencer's `ReplicaPolicy`, with the checks of `AdvanceResync` | the driver, the policy chain and an fsync ([F7](../spec/Checkpoints-W3-daemon-wiring.md)). Only for a node other than A: A makes the checkpoints |
+| 4 | The frames are given up, if no node has any of them | an operator, on stopped nodes, by a command that names the journal, t+1 to n and the hash | a command and a new durable record; the frames are gone |
+
+The daemon tries 1, then 2, then 3. It never comes to 4 by itself.
+
+**Way 3 and a cut frame.** If the base lies at or above the cut frame that waits, the checkpoint covers it. Its bytes then go to the evidence, by the same move as
+now, after all copies were looked at and before the first anchor. If the base lies below it, the resync stays refused. Until this is built every resync beside a waiting
+frame is refused, before it changes any copy.
+
+**Way 4, the proof.** Every node that any disk knows of gives a witness, made for this question while all nodes stand still: it has none of the frames t+1 to n whole.
+A node that is gone for good cannot, so then the way is shut. And nothing durable on any node rests on one of these frames: no acceptance, claim,
+closure checkpoint, promise or release. If something does, an acknowledged write may be in them. That is no repair but the
+[acceptance of a loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md), with its own rules. The record goes into P's own stream: journal, t, n, the hash, the digests of the witnesses. From then on
+the copy *ends* at t for good. It is whole again up to there, `CopyExtent` stays unknown, and the journal gets no frame any more, from nobody. The origin writes another journal at each start anyway.
+
+**A cut seal** behind which confirmed frames are missing: no frame is cut, so the copy opens as LOST without the seal, takes frames by 1 or 2 into memory
+or a side file, and sets the seal aside once n is there with its hash. Until then it stays closed.
+
+**The origin's journal is cut off too, and both wait for each other** (N5 of the review of `hb5`, the repair of a torn own journal with
+`journal-repair-tail`). A lost frame 5, which it confirmed. The origin has 1 to 5 whole and half of 6. The repair refuses, because A has less than it confirmed and may
+have had 6. A stays LOST, because a torn journal is not opened and sends nothing. In the end A stops the writes of the volume. Both refusals are right. It is decided so:
+
+| A lost frame n, the origin's frame k is cut | What happens, in this order |
+|---|---|
+| n < k: the origin has n whole | Way 1. A compares the hash and the loss ends. Then the witnesses are made anew and the repair decides about k as always. No person decides about n |
+| n ≥ k, some node has k to n whole | Way 2 for A. The repair *never* sets k aside: A's word proves that k was whole and may have been used. The origin gets k back from that node, by the proof of `ReleaseHeldFrame`: the cut bytes are its beginning, and the hash is the confirmed one where one is known. This needs a step of its own in `hb5` |
+| n ≥ k, no node has k | Way 4, one decision for both: the operator names A's frames and the origin's cut end in one plan, with one set of witnesses. A's record is durable first, then the origin's bytes are set aside. A kill in between leaves the origin torn, and the same plan goes on |
+
+So the loss ends first, and the repair comes after it. The repair itself is never the proof that ends a loss, and "A is LOST" is never the proof that nobody has the frame. If A still has
+k whole and is not LOST, it is the second row without way 2. Until way 1 is built the first row has no way out either, and an operator keeps both disks as they are.
+
+**Open for the review of this proposal:** whether A itself may rest on its own published checkpoint that covers n (way 3 for A), and the format of the record of way 4.
+
+### Tests
+
+`client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:
 the seeded model with releases and a producer; at the end the frames of every released slot must be on
 both disks after a power loss. `retirement_test.go`: three real daemons, with and without the key.
 `copy_extent_test.go` and `r9d56c5b_test.go`: conditions 2 and 3, over restarts on one disk. `copy_covered_test.go` and
-`receiver/cut_covered_test.go`: condition 6. `receiver/lost_test.go` and `segment/origin_source_cut_held_test.go`: conditions 4 and 5.
+`receiver/cut_covered_test.go`: condition 6. `receiver/lost_test.go` and `segment/origin_source_cut_held_test.go`: conditions 4 and 5, with the review's `review_6c5b45_test.go` there and in `normalnode`.

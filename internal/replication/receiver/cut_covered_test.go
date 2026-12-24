@@ -141,7 +141,7 @@ func TestCutEndNeedsBothWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = treeOf(t, l.sim, "replica-v3")
-	l.rcv.streams[f.stream].highest = &ref
+	l.rcv.streams[f.stream].highest = []record.NormalRef{ref}
 	c := l.rcv.streams[f.stream]
 	l.rcv.cfg.Covered = func(context.Context, record.OriginStream) (*record.NormalRef, error) { return &wrong, nil }
 	if _, _, err := l.rcv.openCut(t.Context(), c); !errors.Is(err, segment.ErrNotCutOff) || errors.Is(err, segment.ErrCutConfirmed) || c.held != nil {

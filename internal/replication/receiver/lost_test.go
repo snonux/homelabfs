@@ -405,7 +405,92 @@ func TestCanceledLookKeepsTheHighest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	l.rcv.loadDeparted(ctx, c)
-	if c.src != nil || c.highest == nil || *c.highest != f.ref(5) {
+	if c.src != nil || !slices.Equal(c.highest, []record.NormalRef{f.ref(5)}) {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// lostByOneRead opens the copy again while one read of confirmed frame n fails, the one that
+// makes a whole copy lost.
+func (l *lab) lostByOneRead(f *foreign, n int) {
+	l.t.Helper()
+	cfg := l.rcv.cfg
+	for at := 1; ; at++ {
+		d := &rev45Read{Simulator: l.sim, name: copyFile(f.stream, n), at: at}
+		cfg.Backend = d
+		r, err := Open(l.t.Context(), cfg)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		if d.n < at {
+			l.t.Fatal("no single read makes the copy lost")
+		}
+		if l.rcv = r; r.Status(f.stream).State == StateLost {
+			return
+		}
+	}
+}
+
+// One failed read made a whole copy lost. The next flush reads the frame again, in the launch
+// that confirmed it and in a later one, and a gap that was noted meanwhile stays one.
+func TestFailedReadEndsWithTheNextFlush(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		for _, gap := range []bool{true, false} {
+			l, f := cutLab(t, 5, segment.OriginLimits{})
+			l.flush()
+			if !same {
+				l.relaunch(61, l.own)
+			}
+			l.lostByOneRead(f, 5)
+			if err := l.rcv.Holds(t.Context(), f.ref(1)); err == nil {
+				t.Fatal("somebody may rest on a copy whose confirmed frame was not read")
+			}
+			f.next()
+			if gap {
+				f.next()
+				if rep := l.ingest(f.frames[6]); rep.Action != Hole || rep.HoleAt != 6 {
+					t.Fatalf("%+v", rep)
+				}
+			}
+			l.flush()
+			if st := l.rcv.Status(f.stream); gap && st.State != StateHole || !gap && st.State != StateOK || st.CheckpointThrough != 5 || len(l.rcv.Refused()) != 0 {
+				t.Fatalf("same launch %v, gap %v: %+v, lost %+v", same, gap, st, l.rcv.Lost())
+			}
+			for n := 6; n <= len(f.frames); n++ {
+				l.ingest(f.frames[n-1])
+			}
+			l.whole(f, len(f.frames))
+			l.flush()
+			if st := l.rcv.Status(f.stream); st.CheckpointThrough != uint64(len(f.frames)) {
+				t.Fatalf("no checkpoint after it: %+v", st)
+			}
+		}
+	}
+}
+
+// What a flush reads again must be the confirmed frame: another one in its place, or none,
+// leaves the copy lost however often it looks.
+func TestFlushEndsNoRealLoss(t *testing.T) {
+	l, f := lostLab(t, 5, 3, 0)
+	other := swapped(f, 4)
+	want := LostCopy{Stream: f.stream, Through: 3, Confirmed: 5}
+	for range 3 {
+		l.flush()
+		if got := l.rcv.Lost(); !slices.Equal(got, []LostCopy{want}) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	l, f = lostLab(t, 4, 3, 0)
+	put(t, l.sim, copyFile(f.stream, 4), other, true)
+	l.relaunch(62, append(l.rcv.cfg.Earlier, l.own)...)
+	want = LostCopy{Stream: f.stream, Through: 4, Confirmed: 4}
+	for range 3 {
+		l.flush()
+		if got := l.rcv.Lost(); !slices.Equal(got, []LostCopy{want}) {
+			t.Fatalf("another frame 4: %+v", got)
+		}
+	}
+	if err := l.rcv.Holds(t.Context(), f.ref(1)); err == nil {
+		t.Fatal("somebody may rest on it")
 	}
 }

@@ -2,10 +2,15 @@ package normalnode
 
 import (
 	"fmt"
+	"math"
+	"slices"
+	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -14,7 +19,10 @@ import (
 // A's copy of C's stream lost its last frame, which A confirmed, and C sends that frame no
 // more: it was released on A's word, or C's disk was replaced. No slot needs the frame: it is
 // a receiver checkpoint of C, behind the last closure checkpoint. Only B writes, and its copy
-// is whole. How long does the volume take writes?
+// is whole. The volume takes writes until A's view is full, and nothing ends that yet: a known
+// limit ("How a loss ends" in docs/design/Core-client-release.md). It must stop with an answer
+// that says so, and the status must name the copy and the frame. Whoever builds the way out
+// finds this test red, and lets the volume take all writes.
 func TestReview45LostForGoodStopsTheVolume(t *testing.T) {
 	for _, drop := range []bool{false, true} {
 		t.Run(fmt.Sprintf("a frame lost %v", drop), func(t *testing.T) {
@@ -54,7 +62,16 @@ func TestReview45LostForGoodStopsTheVolume(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if code := w.code(r); code != fsapi.OK {
+				if code := w.code(r); drop && code == fsapi.Unavailable {
+					if n < 12 {
+						t.Fatalf("write %d is refused, and the view has room for 12", n)
+					}
+					lag, err := c.AdminReplicationLag(t.Context())
+					if err != nil || len(lag.Copies) != 1 || lag.Copies[0].StreamJournal != stream.Journal.String() || lag.Copies[0].Confirmed != last || !strings.Contains(lag.Copies[0].Needs, fmt.Sprintf("frame %d again", last)) {
+						t.Fatalf("the status does not say why: %+v, %v", lag.Copies, err)
+					}
+					return
+				} else if code != fsapi.OK {
 					state, _, refused := w.status()
 					t.Fatalf("write %d of %d: %v; status %s %q", n, writes, code, state, refused)
 				}
@@ -71,6 +88,9 @@ func TestReview45LostForGoodStopsTheVolume(t *testing.T) {
 				if err := w.p.pass(t.Context()); err != nil && n < 3 {
 					t.Logf("pass: %v", err)
 				}
+			}
+			if drop {
+				t.Fatal("a lost copy stops the volume no more; correct the design")
 			}
 		})
 	}
@@ -96,7 +116,52 @@ func TestReview45StatusOfALostCopyWithoutTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lag.Retirement == nil {
-		t.Errorf("the status says nothing of the lost copy: %+v", lag)
+	s := w.streamOfC()
+	want := admin.RefusedCopy{StreamOrigin: s.Origin.String(), StreamJournal: s.Journal.String(), Reason: fmt.Sprintf("it lost frames that it had: it ends at %d, confirmed was %d", last-1, last),
+		Through: last - 1, Confirmed: last, Needs: fmt.Sprintf("its creator must send frame %d again; if it no longer can, nothing ends this yet", last)}
+	if lag.Retirement != nil || !slices.Equal(lag.Copies, []admin.RefusedCopy{want}) || lag.CopiesOmitted != 0 {
+		t.Errorf("%+v\nwant %+v", lag.Copies, want)
+	}
+	w.feedAll()
+	if lag, err = c.AdminReplicationLag(t.Context()); err != nil || len(lag.Copies) != 1 || !strings.Contains(lag.Copies[0].Needs, "the next start") {
+		t.Errorf("the frames are back: %+v, %v", lag.Copies, err)
+	}
+	c = w.lifetime(133)
+	if lag, err = c.AdminReplicationLag(t.Context()); err != nil || len(lag.Copies) != 0 {
+		t.Errorf("after the next start: %+v, %v", lag.Copies, err)
+	}
+}
+
+// The status of a cut frame that waits, and of a cut seal behind which confirmed frames are
+// missing, which nothing ends. The longest texts are not cut.
+func TestStatusOfCutCopies(t *testing.T) {
+	w := newReleaseWorld(t, 9947)
+	w.writes(roleC, "one")
+	w.net.settle()
+	c := w.lifetime(131)
+	w.feedAll()
+	w.confirms(c)
+	last := uint64(len(w.journal(roleC)))
+	w.drops(last-1, last)
+	w.cutCopy(last - 1)
+	c = w.lifetime(132)
+	lag, err := c.AdminReplicationLag(t.Context())
+	if err != nil || len(lag.Copies) != 1 {
+		t.Fatalf("%+v, %v", lag.Copies, err)
+	}
+	if got := lag.Copies[0]; got.Through != last-2 || got.Confirmed != last || !got.CutFrame || !strings.Contains(got.Needs, fmt.Sprintf("send frame %d again", last-1)) {
+		t.Errorf("a cut frame: %+v", got)
+	}
+	other := w.streamOfC()
+	other.Journal = id(200) // an earlier journal of C
+	seal := receiver.RefusedCopy{Stream: other, Err: fmt.Errorf("refused: %w", segment.ErrCutConfirmed)}
+	got, omitted := c.adminCopies(c.round, []receiver.RefusedCopy{seal, seal, seal, seal})
+	if len(got) != adminRefusedCopies || omitted != 1 || got[0].StreamJournal != other.Journal.String() || got[0].CutFrame || !strings.Contains(got[0].Needs, "neither its creator nor a restart") {
+		t.Errorf("a cut seal: %+v, %d omitted", got, omitted)
+	}
+	for _, n := range []uint64{0, math.MaxUint64 - 1} {
+		if long := lossNeeds(n, math.MaxUint64); len(long) > adminTextBytes {
+			t.Errorf("%d bytes: %s", len(long), long)
+		}
 	}
 }

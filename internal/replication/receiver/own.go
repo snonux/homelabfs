@@ -162,6 +162,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 	now, own := r.cfg.Now(), r.ownRoom()
 	for work := 0; len(todo) > 0 && work < turnWork; todo = todo[1:] {
 		c := todo[0]
+		c.looksAgain(ctx)
 		behind := r.behind(c, own)
 		if r.departed[c.stream] == c {
 			if !behind {

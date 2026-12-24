@@ -101,8 +101,9 @@ are back. The first new checkpoint then names what is still there, and a creator
 that has the missing frames sends them again. It stays LOST until the confirmed
 frame is there with its hash: no reader, no trim, no `Holds`
 ([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
-One that released them does not send them: then the copy stays LOST until a resync. A stream that does not open is not read ("Earlier
-streams").
+One that cannot send them any more does not end it, and no daemon resyncs yet: until then such a copy stays LOST, and on A the volume stops
+taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-proposal-nothing-of-it-is-built)
+says how it may end. A stream that does not open is not read ("Earlier streams").
 
 ## Trims
 
@@ -152,8 +153,20 @@ release frame always goes into the current own stream.
 | `streams` | per stream: passes, trims, `through`, and of the last pass what blocked it, which replicas lack the release frame, and the error |
 | `omitted` | streams left out |
 
-To fit one 16 KiB frame a reply has at most 20 lag entries and 6 streams. Those
-that need attention come first and `omitted` counts the rest.
+`refused_copies` is there without the key too, on every node, while there is such a copy: one that the node does not read, trim or count on.
+
+| Field | Meaning |
+|---|---|
+| `stream_origin`, `stream_journal` | whose journal it is. The node's own stream stands for all its copies |
+| `reason` | lost frames, a conflict, full, or why it does not open |
+| `through`, `confirmed` | the copy has every frame up to `through`; the node once confirmed `confirmed`, if frames are missing |
+| `cut_frame` | the beginning of the next frame is there and waits for the whole one |
+| `needs` | what ends the loss: usually the frame that the creator must send. Where nothing ends it yet, it says so |
+
+What a person can do today about a lost copy: start the creator with its journals if it is down, and keep all files of both nodes. Nothing else ends it.
+
+To fit one 16 KiB frame a reply has at most 20 lag entries, 6 streams and 3 refused copies. Those entries and streams
+that need attention come first, and `omitted` (`refused_copies_omitted`) counts the rest.
 
 ## Before any lease holder
 
@@ -272,7 +285,7 @@ Proof
 7. Streams of earlier epochs or configurations are not delivered. A torn earlier
    journal waits for the restart driver.
 8. One volume per authority; more are refused.
-9. LOST is in the log only, not in `replication-lag`.
+9. A lost copy that its creator cannot fill again stays lost: nothing in the daemon ends it.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
     install, and with the install all session handling of that node (F5).
 11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session

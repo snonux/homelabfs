@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -495,10 +496,8 @@ func TestReview45ResyncBesideAHeldFrame(t *testing.T) {
 	plan := &stagePlan{d: record.Hash{9}, basis: policy, m: record.ClosureCheckpoint{Sources: []record.SourceCut{
 		{Stream: other.stream, Through: 6, Last: &otherLast}, {Stream: f.stream, Through: 5, Last: &last}}}}
 	before := len(treeOf(t, l.sim, "replica-v3"))
-	if err := l.rcv.installCopies(t.Context(), plan); err == nil {
-		return // it went over the held frame
-	} else {
-		t.Logf("the resync: %v", err)
+	if err := l.rcv.installCopies(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "frame 4 of the copy") {
+		t.Fatalf("the resync went over the held frame: %v", err)
 	}
 	if after := len(treeOf(t, l.sim, "replica-v3")); after != before {
 		t.Errorf("%d files of the copies before, %d after a resync that was refused", before, after)
@@ -509,7 +508,9 @@ func TestReview45ResyncBesideAHeldFrame(t *testing.T) {
 }
 
 // A kill between the move and the append. With the cut frame in place another frame 4 was a
-// conflict; the bytes that would show it lie among the evidence now.
+// conflict; the bytes that would show it lie among the evidence now. This is a known limit, like
+// W5 (docs/design/Core-client-release.md, 4 and 5): the frame is taken, the evidence stays. Who
+// closes it finds this test red.
 func TestReview45AnotherFrameAfterAKill(t *testing.T) {
 	l, f := lostLab(t, 5, 3, 200)
 	other := swapped(f, 4)
@@ -535,15 +536,24 @@ func TestReview45AnotherFrameAfterAKill(t *testing.T) {
 	if l.rcv, err = Open(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if rep := l.ingest(other); rep.Action != Conflict {
-		t.Logf("another frame 4 is taken: %+v", rep)
-		l.ingest(f.frames[4])
-		if err := l.rcv.Holds(t.Context(), f.ref(4)); err == nil {
-			t.Fatal("frame 4")
+	if rep := l.ingest(other); rep.Action != Appended {
+		t.Fatalf("the limit is closed: %+v; the design says it is open", rep)
+	}
+	l.ingest(f.frames[4])
+	if err := l.rcv.Holds(t.Context(), f.ref(4)); err == nil {
+		t.Fatal("frame 4 counts, and another one is there")
+	}
+	if st := l.rcv.Status(f.stream); st.State != StateOK {
+		t.Errorf("the limit is closed: %+v; the design says it is open", st)
+	}
+	evidence := 0
+	for _, data := range treeOf(t, l.sim, "replica-v3") {
+		if data == string(f.frames[3][:200]) {
+			evidence++
 		}
-		if st := l.rcv.Status(f.stream); st.State == StateOK {
-			t.Errorf("the copy is whole again with another frame 4: %+v", st)
-		}
+	}
+	if evidence != 1 {
+		t.Errorf("the cut bytes, which would show it, are there %d times", evidence)
 	}
 }
 

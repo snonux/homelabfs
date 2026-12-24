@@ -136,11 +136,11 @@ type copyState struct {
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated bool
 	ck    *checkpointInfo
-	// highest is the last frame of the highest checkpoint that any launch of r wrote; ck can
-	// be a lower one since a loss. closure is what the closure checkpoint covers, if it was
+	// highest is the last frame of the highest checkpoint that any launch of r wrote, or each
+	// different one if there are several; ck can be a lower one since a loss. closure is what the closure checkpoint covers, if it was
 	// asked. missing are those that the open copy does not have, held the cut frame behind
 	// its end that waits for them (lost.go).
-	highest   *record.NormalRef
+	highest   []record.NormalRef
 	closure   []record.NormalRef
 	missing   []record.NormalRef
 	held      *record.TornTail

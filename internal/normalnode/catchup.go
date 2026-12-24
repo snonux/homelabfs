@@ -277,7 +277,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // openReceiver opens this node's copies and reports each one that lost frames
 // this node confirmed: their creator may have let them go since. It is an alarm
 // only. The copy goes on from what it has, and gets the frames again when the
-// creator still has them.
+// creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	var earlier []*segment.OriginSource
 	for _, j := range r.earlier {
@@ -301,7 +301,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		if l.Cut {
 			held = fmt.Sprintf(". The write of frame %d was cut off; what is there stays until its creator has sent that frame again", l.Through+1)
 		}
-		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d%s", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed, held))
+		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d%s. The status names it until that ends: %s", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed, held, lossNeeds(l.Through, l.Confirmed)))
 	}
 	if lost != nil {
 		c.o.Report("copy lost frames", record.UUID{}, lost)

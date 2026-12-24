@@ -7,10 +7,13 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // Bounds of one reply. An entry takes at most about 450 bytes and a stream
@@ -43,10 +46,42 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	if r.receiver != nil {
 		c.mu.RLock()
 		refused := c.refusedCopies(r)
+		lag.Copies, lag.CopiesOmitted = c.adminCopies(r, refused)
 		c.mu.RUnlock()
 		lag.Retirement = c.repl.adminRetirement(refused)
 	}
 	return lag, nil
+}
+
+// adminCopies says of each refused copy which journal it is, how far it goes and what it
+// needs. The caller holds c.mu.
+func (c *CatchUp) adminCopies(r *catchUpRound, refused []receiver.RefusedCopy) (out []admin.RefusedCopy, omitted int) {
+	lost := r.receiver.Lost()
+	shown := min(len(refused), adminRefusedCopies)
+	for _, f := range refused[:shown] {
+		s := admin.RefusedCopy{StreamOrigin: f.Stream.Origin.String(), StreamJournal: f.Stream.Journal.String(), Reason: cutText(f.Err.Error()), Through: r.receiver.Status(f.Stream).Through}
+		if at := slices.IndexFunc(lost, func(l receiver.LostCopy) bool { return l.Stream == f.Stream }); at >= 0 {
+			l := lost[at]
+			s.Through, s.Confirmed, s.CutFrame, s.Needs = l.Through, l.Confirmed, l.Cut, lossNeeds(l.Through, l.Confirmed)
+		} else if l, ok := c.lost[f.Stream]; ok {
+			s.Confirmed, s.Needs = l.Confirmed, lossNeeds(s.Through, l.Confirmed)
+			if s.Through >= l.Confirmed {
+				s.Needs = "the frames are back; the next start of the daemon compares them and ends this"
+			}
+		} else if errors.Is(f.Err, segment.ErrCutConfirmed) {
+			s.Needs = "nothing ends this yet, neither its creator nor a restart; keep the files"
+		}
+		out = append(out, s)
+	}
+	return out, len(refused) - shown
+}
+
+// lossNeeds is what ends the loss of a copy that goes to through, for a person at the status.
+func lossNeeds(through, confirmed uint64) string {
+	if through >= confirmed {
+		return fmt.Sprintf("frame %d there cannot be read or is not the confirmed one; if it stays so, nothing ends this yet", confirmed)
+	}
+	return fmt.Sprintf("its creator must send frame %d again; if it no longer can, nothing ends this yet", through+1)
 }
 
 func boundedLag(o DeliveryObservation) admin.ReplicationLag {

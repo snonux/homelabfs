@@ -140,7 +140,7 @@ func (r *Receiver) Refused() (out []RefusedCopy) {
 		case c.state == StateConflict:
 			err = errors.New("in conflict: the origin sent other bytes at a position that it has")
 		case c.state == StateLost:
-			err = errors.New("it lost frames that it had")
+			err = fmt.Errorf("it lost frames that it had: it ends at %d, confirmed was %d", c.through, c.confirmed())
 		case c.state == StateCapped:
 			err = errors.New("it is full")
 		}

@@ -39,6 +39,26 @@ type ReplicationLag struct {
 	Retention  *Retention  `json:"retention,omitempty"`
 	Ledger     *Ledger     `json:"ledger,omitempty"`
 	Retirement *Retirement `json:"retirement,omitempty"`
+	// Copies are the copies of other nodes' streams on which this node does not rest, on
+	// every node and whatever its keys are; CopiesOmitted counts those that did not fit.
+	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
+	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
+}
+
+// RefusedCopy is one copy that this node does not read, trim or count on, and on A a reason
+// why no checkpoint is published: then the volume stops taking writes once A's view is full.
+// Under the node's own stream it stands for all its copies. A copy that lost frames has all up
+// to Through, and this node once confirmed those up to Confirmed. CutFrame: the beginning of
+// frame Through+1 is there and waits for the whole one. Needs says what ends it, and what
+// does not.
+type RefusedCopy struct {
+	StreamOrigin  string `json:"stream_origin"`
+	StreamJournal string `json:"stream_journal"`
+	Reason        string `json:"reason"`
+	Through       uint64 `json:"through"`
+	Confirmed     uint64 `json:"confirmed,omitempty"`
+	CutFrame      bool   `json:"cut_frame,omitempty"`
+	Needs         string `json:"needs,omitempty"`
 }
 
 // Retirement is what A's view gave up of the finished slots, with all_origin_retirement.
