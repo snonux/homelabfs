@@ -373,6 +373,67 @@ func TestARefusedDaemonStartIsALoss(t *testing.T) {
 	}
 }
 
+// TestWhatADaemonRoundSays: what the judge makes of the daemon's state at the cut, of a
+// start that half a frame refused, and of a daemon that died by itself.
+func TestWhatADaemonRoundSays(t *testing.T) {
+	starts := []int{1, 3, 5, 7, 9, 11} // the rounds of daemon.starts, from 0
+	ready := func(e []RoundEvidence, rounds ...int) {
+		for _, i := range rounds {
+			e[i].Acks.Daemon["daemon"] = stateReady
+		}
+	}
+	for name, x := range map[string]struct {
+		change    func(e []RoundEvidence)
+		want, why string
+	}{
+		"two in a start": {func(e []RoundEvidence) { ready(e, starts[2:]...) }, Pass, "2 cuts fell into a start"},
+		"one in a start": {func(e []RoundEvidence) { ready(e, starts[1:]...) }, Inconclusive, "1 cuts fell into a start"},
+		"no word of it":  {func(e []RoundEvidence) { e[3].Acks.Daemon = nil }, Inconclusive, "round 4 does not say whether daemon was in a start"},
+		"half a frame": {func(e []RoundEvidence) {
+			for _, i := range starts[:3] {
+				e[i].Acks.Missed = map[string]Miss{"daemon": {Torn: true, Error: "half a frame"}}
+			}
+		}, Inconclusive, "round 2 daemon is no sample: the daemon did not run at the cut: half a frame"},
+		"died before the request": {func(e []RoundEvidence) {
+			e[4] = RoundEvidence{Round: e[4].Round, Acks: &Acks{Ended: "an error", Errors: []string{"E plain x", "E daemon " + behindPoint + ": command 9: EOF"}}}
+		}, Fail, "round 5 daemon: the daemon failed while the machine ran: command 9: EOF"},
+		"an error before its point": {func(e []RoundEvidence) {
+			e[4].Acks.Ended, e[4].Acks.Errors = "an error", []string{"E daemon command 9: EOF"}
+		}, Pass, "round 5 does not count"},
+	} {
+		e := madeUp(12, Options{Daemon: true})
+		x.change(e)
+		vs := JudgeCuts(e, Options{})
+		if v := verdictOf(t, vs, "all"); v.Verdict != x.want || !strings.Contains(said(vs), x.why) {
+			t.Errorf("%s: %s", name, said(vs))
+		}
+	}
+}
+
+// TestRecorderKeepsEveryError: the daemon's error stands behind another job's in one batch.
+func TestRecorderKeepsEveryError(t *testing.T) {
+	r := only(PlanRound("rehearsal", "/x", 1, 0, Options{Daemon: true}), CaseDaemon, CaseWrite)
+	a, err := Record(t.Context(), r, t.TempDir(), strings.NewReader("D daemon starts\nD daemon ready\nE plain x\nE daemon "+behindPoint+": y\n"), io.Discard, DefaultTimes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first two lines may come in a batch of their own; the errors too.
+	if len(a.Errors) == 0 || a.Errors[0] != "E plain x" || a.Daemon["daemon"] != stateReady {
+		t.Errorf("%+v", a)
+	}
+	ch := make(chan string, 1)
+	ch <- "E daemon " + behindPoint + ": y"
+	c := &recorder{round: r, acks: &Acks{}, log: discard{}}
+	if errs := c.batch("E plain x", ch); len(errs) != 2 {
+		t.Errorf("%v", errs)
+	}
+}
+
+type discard struct{}
+
+func (discard) Write(p []byte) (int, error) { return len(p), nil }
+func (discard) Sync() error                 { return nil }
+
 // TestOnlyADeadSocketGoes: the socket of a daemon that answers stays.
 func TestOnlyADeadSocketGoes(t *testing.T) {
 	dir := shortDir(t)

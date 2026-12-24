@@ -1,14 +1,14 @@
 # Run sheet: power cuts before the trim key is set (rc5, o55)
 
 > **Summary (not normative; the text below decides).** What: the lab window that has to pass
-> before the daemon key `trim` is set on any volume that is not made for a test: cuts of the real
-> daemon with its key, in the start of a trimmed volume and in a volume's first trim, and
-> measurements 1 and 2 of plan 6 on ZFS. When: for the review of this fill, then for the run.
+> before the daemon key `trim` is set on a disposable lab or canary volume (never on production):
+> cuts of the real daemon with its key, in the start of a trimmed volume and in a volume's first
+> trim. When: for the review of this fill, then for the run.
 > Sections: 1 what is cut; 2 rules; 3 steps; 4 PASS, FAIL, INCONCLUSIVE; 5 time; 6 cleaning;
 > 7 what it does not show, with the stop points that would need a change of the product;
 > 8 rehearsal.
 
-Status: **prepared, not reviewed, not run.** The driver, its locks, its refusals and the general rules
+Status: **prepared and reviewed once (PASS with conditions, worked in here), not run on the lab.** The driver, its locks, its refusals and the general rules
 are those of the [power-cut test](Power-cut.md); this sheet only adds to them.
 
 ## 1. What is cut
@@ -21,7 +21,6 @@ All are opt-in; without the options every plan and every verdict is as before.
 | `--trimmed` | `trimmed-start` | The volume that a round leaves for the next is trimmed. The next round starts it with Trim, and the start is held. It **replaces** the plain case `start`, which r4 and r5 passed | 7 points: `recover.journal-synced`, `index-opened`, `l0-committed`, `storage.payload-written`, `recover.redo-write`, `redo-committed`, `serving` |
 | `--trimmed` | `first-trim` | 700 commands without Trim, a clean stop, a start with Trim, then commands until the volume's first trim is held | `storage.trim-before-unlink`, `trim-unlinked`, `trim-dir-synced`, each at its first pass |
 | `--daemon` | `daemon` | The real `homelabfs nfs-serve` with `"trim": true` serves a new volume over NFS on `lo0` of the guest; the tool is its client | `daemon.trimmed`: while it writes, after its first trim. `daemon.starts`: while it is killed and started again and again |
-| `--bound` | `bound` | `TestRepeatedRedoBounded` and `TestRestartBoundedByHistory` (4,000 and 64,000 writes) with their directories on ZFS | no cut |
 
 - **`storage.payload-written` in a start** lies behind the first file data that the redo writes.
   That is the first gap which r4 and r5 name.
@@ -31,8 +30,14 @@ All are opt-in; without the options every plan and every verdict is as before.
   more. The first segment does not count if the cut brought it back (its unlink was not synced).
   Without a second one the round is no sample.
 - **The daemon is not held anywhere.** It is the reviewed binary without a test hook, so it is cut
-  by time. `acks.log` has a line `D daemon starts` and `D daemon ready` for each start: a cut
-  between the two fell into a start, but nobody knows at which step.
+  by time. The tool says `starts` before each start and `ready` behind it, and `acks.json` keeps
+  the last of them: with `starts` the cut fell into a start, but nobody knows at which step.
+- **`bound` is no part of this window.** Measurements 1 and 2 of plan 6 cut no power: they kill a
+  process and check counters, which do not depend on the disk. They ran in a FreeBSD VM on ZFS
+  ([the numbers](../Performance.md#after-storage-step-s6b-2026-12-19-task-m65-commit-8)). In
+  `hfs-test0` Rocky would have to wait for them, about 21 min by the review's estimate, and the
+  driver ends a step after 15. **What stays unknown about f3** is therefore their time there: how
+  long a start over a trimmed journal takes on its disk. No gate asks for it.
 - The key stands in one file, `config.json` of the round's own directory. The tool writes it.
 
 ## 2. Rules
@@ -63,14 +68,13 @@ New, and to be looked at in the review:
 ([Power-cut.md, section 2](Power-cut.md#2-rules-and-defaults)). The full suite has passed on
 exactly the commit that is built (AGENTS.md).
 
-**2. Build** at that commit, outside the repository, all four from one clean tree:
+**2. Build** at that commit, outside the repository, all three from one clean tree:
 
 ```sh
 export GOARCH=amd64 CGO_ENABLED=0
 go build -o /tmp/hfs-powercut ./cmd/hfs-powercut
 GOOS=freebsd go build -o /tmp/hfs-powercut.freebsd ./cmd/hfs-powercut
 GOOS=freebsd go build -o /tmp/homelabfs.freebsd ./cmd/homelabfs
-GOOS=freebsd go test -c -o /tmp/storagecrash.freebsd ./internal/storage/storagecrash
 ```
 
 **3. Plan, facts, dry run.** `--clean` names an older, finished run if `facts` notes that the
@@ -79,38 +83,33 @@ guest's pool has no room.
 ```sh
 RUN=power-cut-YYYYMMDD-rN
 W=tools/lab/power-cut-window.sh
-OPTS="--trimmed --daemon --bound --short --last 12"
+OPTS="--trimmed --daemon --short --last 12"
 $W plan   --run "$RUN" --bin /tmp/hfs-powercut --guest-bin /tmp/hfs-powercut.freebsd \
-          --daemon-bin /tmp/homelabfs.freebsd --bound-bin /tmp/storagecrash.freebsd
+          --daemon-bin /tmp/homelabfs.freebsd
 $W facts  --run "$RUN" $OPTS          # read-only; asks f3 for 23 GiB
 $W window --run "$RUN" $OPTS          # RESULT DRY RUN, exit 3
 ```
 
 Go on only if `facts` has no `BAD`, `disk1_type` is `virtio-blk`, and `plan.sha256sums` names
-`homelabfs.freebsd` and `storagecrash.test.freebsd`. A window without the planned binaries is refused
-while Rocky runs.
+`homelabfs.freebsd`. A window without the planned binary is refused while Rocky runs.
 
 **4. Window.** `$W window --run "$RUN" $OPTS --apply`. The order is: Rocky stops, `flush`, 12
-rounds, `left`, `bound`, Rocky starts. A loss ends the window at once.
+rounds, `left`, Rocky starts. A loss ends the window at once.
 
 **5. Judge** this run alone, after `finish`. `verdict.txt` was written while the window ran and still
 misses its end:
 
 ```sh
-$W judge docs/lab/results/YYYYMMDD-power-cut-rN
+$W judge --trimmed --daemon docs/lab/results/YYYYMMDD-power-cut-rN
 ```
 
+With the two options the judge asks for the new cases also if the window was run without them.
 Not together with r4 and r5: runs of different builds are INCONCLUSIVE together, as they should be.
 The plain start, which this run does not have, has its verdict from those two and their build.
 
-**6. Look by hand** at three things that no verdict says:
-
-- `cut-NN/acks.log` of the even rounds: how many cuts fell between `D daemon starts` and
-  `D daemon ready`. Write the number into the result; 0 is no failure, but then no start of the
-  daemon was cut;
-- `bound/redo.txt` and `bound/history.txt`: the lines with `k=` and `N=` go into
-  [Performance.md](../Performance.md) beside the Linux ones;
-- the evidence before it is committed: Power-cut.md, section 7.
+**6. Look by hand** at what no verdict says: `cut-NN/acks.log` of the even rounds, for how long the
+daemon had been starting at the cut (the last `D daemon starts` against the last lines of the other
+jobs), and the evidence before it is committed (Power-cut.md, section 7).
 
 ## 4. PASS, FAIL and INCONCLUSIVE
 
@@ -121,30 +120,34 @@ the new cases:
 |---|---|---|
 | `trimmed-start` | 8 | 1 at each of 7 points |
 | `first-trim` | 6 | 2 at each of 3 points |
-| `daemon` | 8 | 4 of each kind |
-| `bound` | both tests end with PASS | the driver's log, not `judge` |
+| `daemon` | 8 | 4 of each kind, and 2 cuts in a start of the daemon |
 
-- **PASS** of the window: `PASS case bound` in `driver.log` with both files there, and from
+- **PASS** of the window: `RESULT PASS window` in `driver.log`, with nothing left out for want
+  of time, and from
   `judge` (step 5) PASS for `flush`, `write`, `checkpoint`, `rotation`, `tear`, `trimmed-start`,
   `first-trim` and `daemon`. `all` then still says INCONCLUSIVE, for one reason alone: `full is
   INCONCLUSIVE`, because `--short` leaves `full` out, as in r5. Any other reason there is one.
 - **FAIL**, and one is enough: a volume that does not open; a state that is none of the script's
   from the last acknowledged command on; a start refused under the recorder, also one of the
-  daemon after a kill; a second start that shows something else than the first; a daemon that
-  does not stop cleanly after the recovery; a bound that does not hold.
+  daemon after a kill; a daemon that dies or refuses a command behind its point, while the
+  machine still runs; a second start that shows something else than the first; a daemon that
+  does not stop cleanly after the recovery.
 - **INCONCLUSIVE**: too few samples at a point, a round that does not count, a start that
-  rebuilt for a reason that is not explained, `bound` left out for want of time.
+  rebuilt for a reason that is not explained, fewer than 2 cuts in a start of the daemon.
 
 No sample, and no failure:
 
-- a trimmed start that had nothing to redo (`recover.redo-write`), or whose redo wrote no file
-  data (`storage.payload-written`). In 12 rounds the first has two chances (rounds 2 and 10)
-  and the second three (4, 8 and 12);
+- a trimmed start without a frame after its checkpoint, at `recover.redo-write` (rounds 2 and 11)
+  or `recover.l0-committed` (5 and 10); the tool counts the redone frames, so one that redid any
+  and passed `l0-committed` is a finding;
+- a trimmed start whose redo wrote no file data, at `storage.payload-written` (rounds 4, 9, 12);
+- a daemon whose start after a kill was refused for half a frame, a torn tail as in every other
+  job: it did not run at the cut;
 - a first trim whose next start found no second segment to remove;
 - a daemon volume whose journal still has its beginning.
 
-**After INCONCLUSIVE** for want of samples: a new run with `--first 13 --last 20`, the same
-binaries and otherwise the same options, judged together with this one. **After FAIL:** stop, keep
+**After INCONCLUSIVE** for want of samples: a new run with `--first 13 --last 24`, which has every
+point as often as this one (rounds 14 to 20 have each once), the same binaries and otherwise the same options, judged together with this one. **After FAIL:** stop, keep
 everything, no second window. The key stays off either way until the result is reviewed.
 
 ## 5. Time
@@ -154,13 +157,11 @@ everything, no second window. The key stays off either way until the result is r
 | Rocky's stop, guest's start, `flush` | 3 min | r4 and r5: 2.5 min |
 | 12 rounds | 12 to 18 min | r4: 42 s, r5: 53 s for a round; the new jobs write more, so 60 to 90 s are assumed |
 | `left` | under 1 min | r4 and r5: 3 s |
-| `bound` | 3 to 10 min | 2.5 min in a Linux container; not measured on the guest |
-| **The guest is needed** | **about 20 to 30 min; plan 35** | |
+| **The guest is needed** | **about 16 to 22 min; plan 25** | |
 | Rocky's start | 1 to 12 min | r4: 45 s; r5: 11.5 min, it waited for memory (Power-cut.md, section 6) |
 
-Plan 50 minutes without Rocky. The driver's own bounds: no new round later than 90 min after
-Rocky's stop, no new measurement later than 60 min, no step in the guest longer than 15 min. `bound`
-that takes longer is left out, which is no failure.
+Plan 40 minutes without Rocky. The driver's own bounds: no new round later than 90 min after
+Rocky's stop, no step in the guest longer than 15 min.
 
 On f3 the run may write about 9 GiB, and `facts` asks for 23 GiB. In the guest it stays below its
 quota of 11 GiB.
@@ -173,7 +174,7 @@ quota of 11 GiB.
 - A later window removes the dataset with `--clean RUN`
   ([what that checks](Power-cut-room.md#cleaning)). `zfs destroy -r` may stop about once in two
   cleanings, before `setup`; the next `--clean` goes on.
-- On the workstation: the four files in `/tmp` and, after the review, the run's private folder
+- On the workstation: the three files in `/tmp` and, after the review, the run's private folder
   with the binaries.
 
 ## 7. What it does not show
@@ -187,7 +188,11 @@ quota of 11 GiB.
     descriptor.
 
   Neither is done here. What stands for it: the daemon opens its volume through the same
-  service and the same options as the other jobs, and those are held.
+  service and the same options as the other jobs, and those are held. **That does not cover the
+  daemon's own code** (`internal/daemoncli/trim.go`, `lifecycle.go`): the choice of the kept
+  workspace, the workspace itself and the moment of the `REUSE` pointer. The held jobs run its
+  twin in `nfsdev`. For that code the cuts in `daemon.starts` are all the evidence, six at most.
+- **The very first start** of a new volume with the key: it is never cut.
 - **The way from the kept store to a rebuild** in the daemon, and a cut during a rebuild: a trimmed
   volume has none, and the rebuild has no stop point (Power-cut.md, section 9).
 - **A lost commit of the first trim.** It needs storage that loses what it confirmed. A power-off
@@ -196,8 +201,8 @@ quota of 11 GiB.
 - **The kernel's NFS client**, `volume-init` under a cut, record sizes other than ZFS's default for
   the daemon's volume, and a power loss of f3 itself.
 
-So a PASS closes the window that the review asked for and plan 6's measurements on ZFS. **It does not
-allow the key by itself**: the undo on a full dataset stays open in the
+So a PASS closes the window that the review asked for, and only with cuts in a start of the daemon
+(section 4). **It does not allow the key by itself**: the undo on a full dataset stays open in the
 [check list](../spec/Durability/03-reuse-trim-performance.md).
 
 ## 8. Rehearsal
@@ -213,8 +218,12 @@ In a container, on 2026-12-24, without the lab:
 - `test_power_cut.py`: the driver with fakes of f3 and the guest: the new window as a whole, a
   bound that does not hold, a daemon that does not run, binaries that were not planned.
 
-Not rehearsed: anything on FreeBSD. The tool, `homelabfs` and the test binary only compile for
-it here; the reserved ports, the aliases on `lo0` and `bound` meet FreeBSD first in the window. A run
-of [`power-cut-vm.sh`](Power-cut.md#53-in-a-vm-outside-the-lab-power-cut-vmsh) with
-`--trimmed --daemon --last 3 cuts bound` in a FreeBSD VM on a workstation would show all of
-that before Rocky is stopped. **Do it before the window if such a VM is at hand.**
+**In a FreeBSD VM** (15.1-RELEASE, ZFS, under qemu on a workstation), with the binaries of `2e603792`:
+`power-cut-vm.sh --trimmed --daemon --last 3 cuts bound`. 3 of 3 rounds count, no finding, no refused
+start; every case INCONCLUSIVE only for too few samples. So the reserved ports, the aliases on `lo0`,
+the real `homelabfs` and both tests of `bound` work there. `TestRepeatedRedoBounded` took 9 s and
+`TestRestartBoundedByHistory` 460 s, which is why `bound` left the window. It says nothing about f3,
+bhyve or its disk.
+
+**Before the window** the cuts are repeated there with the final commit and `--last 5`: round 5 is the first
+that stops a start at `recover.l0-committed`. That evidence is judged after the run, by itself.

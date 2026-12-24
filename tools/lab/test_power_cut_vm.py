@@ -145,6 +145,11 @@ class VM(unittest.TestCase):
         self.assertIn('N=  4000', (self.t / 'e/bound/history.txt').read_text())
         self.assertIn('storagecrash.test.freebsd', (self.t / 'e/plan.sha256sums').read_text())
 
+    def test_a_bound_without_its_numbers_is_a_stop(self):
+        write(self.t / 'bin/storagecrash.test.freebsd', 'fake')
+        write(self.t / 'storagecrash', "#!/bin/sh\ncase $2 in *Repeated*) echo 'k=5: x' ;; *) echo 'testing: warning: no tests to run' ;; esac\n")
+        self.assertIn('without its numbers', self.drive('bound', want=1))
+
     def test_zfsfull_records_both_boots_and_the_count(self):
         self.drive('--last', '2', 'zfsfull')
         lines = (self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()

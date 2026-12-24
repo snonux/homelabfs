@@ -444,9 +444,20 @@ asserted.
 
 A redo cut k = 1, 2 and 5 times (600 writes, 256 KiB interval) redid 63
 frames in the open pass each time, wrote L0 once and reused it k times.
-**Bounded:** the frames redone and read, the L0 entries and the J0 syncs
-follow the suffix, not N. **Still grows:** the wall time of both passes
-(10x for 16x N), with the receipts of the catalog, as after S6.
+**On ZFS, in a VM, not on f3** (2026-12-24, rc5: measurements 1 and 2 of
+plan 6 repeated on FreeBSD 15.1 under qemu on a workstation):
+
+| N | frames redone | pass 1, pass 2 |
+|---|---|---|
+| 4,000 | 16 | 24 ms, 60 ms |
+| 64,000 | 13 | 165 ms, 409 ms |
+
+With k = 5 a cut pass redid at most 5 frames; L0 was committed once and
+reused 5 times. The times on f3's disk are not known.
+**Bounded is the work, not the time:** the frames redone and read, the L0
+entries and the J0 syncs follow the suffix, not N. **Still grows:** the wall
+time of both passes (10x for 16x N here, 7x in the VM), with the receipts of
+the catalog, as after S6.
 **Finding (an S6 gap, not of the redo), fixed by q65:** with Trim on, the
 service's set of operation IDs (`newUUID`) kept the pin and segment IDs
 that no window drops, so a long trimmed run reached `NO_SPACE` at its ID

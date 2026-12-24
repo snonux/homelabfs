@@ -90,7 +90,7 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 
 func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reader, out io.Writer, times RecordTimes) *Acks {
 	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{},
-		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}, SyncedThrough: map[string]uint64{}},
+		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}, SyncedThrough: map[string]uint64{}, Daemon: map[string]string{}},
 		blocks: map[string]*BlockReport{}}
 	for _, j := range r.Jobs {
 		for _, k := range j.Keys() {
@@ -145,8 +145,10 @@ func (c *recorder) loop(ctx context.Context, ch <-chan string) {
 			if !ok {
 				ch = nil
 				c.ended()
-			} else if err := c.batch(line, ch); err != nil {
-				c.acks.Errors = append(c.acks.Errors, err.Error())
+			} else if errs := c.batch(line, ch); len(errs) > 0 {
+				for _, err := range errs {
+					c.acks.Errors = append(c.acks.Errors, err.Error())
+				}
 				c.acks.Ended = "an error"
 			}
 		case <-tick.C:
@@ -173,7 +175,7 @@ func (c *recorder) look() {
 
 // batch logs a line of the writer and those that wait behind it, syncs the log
 // once, and only then acts on them in their order.
-func (c *recorder) batch(first string, ch <-chan string) error {
+func (c *recorder) batch(first string, ch <-chan string) (errs []error) {
 	batch := []string{first}
 	for more := true; more && len(batch) < maxBatch; {
 		select {
@@ -190,20 +192,19 @@ func (c *recorder) batch(first string, ch <-chan string) error {
 		fmt.Fprintf(&b, "%d %s\n", time.Now().UnixMilli(), line)
 	}
 	if _, err := io.WriteString(c.log, b.String()); err != nil {
-		return err
+		return []error{err}
 	}
 	if err := c.log.Sync(); err != nil {
-		return err
+		return []error{err}
 	}
 	// The first error ends the round, but what the other jobs said counts too:
-	// a refused start may stand behind it.
-	var failed error
+	// a refused start may stand behind it, or a daemon that died.
 	for _, line := range batch {
-		if err := c.line(line); failed == nil {
-			failed = err
+		if err := c.line(line); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return failed
+	return errs
 }
 
 // line acts on one logged line of the writer.
@@ -216,8 +217,8 @@ func (c *recorder) line(text string) error {
 		return fmt.Errorf("line %q", text)
 	}
 	switch i := slices.IndexFunc(c.round.Jobs, func(j Job) bool { return j.Name == f[1] }); {
-	case f[0] == "D" && i >= 0:
-		// For the reader of acks.log: what the daemon job does (daemon.go).
+	case f[0] == "D" && i >= 0 && len(f) == 3 && (f[2] == stateStarts || f[2] == stateReady):
+		c.acks.Daemon[f[1]] = f[2]
 	case f[0] == "A" && len(f) == 3:
 		return c.ack(f[1], f[2])
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":

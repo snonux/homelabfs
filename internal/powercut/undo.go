@@ -126,8 +126,11 @@ func (e RoundEvidence) undoFault(job Job, r Result) string {
 // notInside says why the volume of an undo job is no sample ("" if it is one): its
 // write did not fail inside a frame, which is known, or nobody measured it.
 // So is that of a first trim that had nothing left to unlink behind its point, and that
-// of a daemon whose journal still has its beginning.
+// of a daemon whose journal still has its beginning, or that did not run at the cut.
 func (e RoundEvidence) notInside(job Job, r Result) (why string, known bool) {
+	if m, missed := e.missed(job); job.Case == CaseDaemon && missed {
+		return "the daemon did not run at the cut: " + m.Error, true
+	}
 	if job.Case == CaseFirstTrim && job.Point != firstTrimPoints[0] || job.Case == CaseDaemon {
 		return r.Unmeasured, true
 	}

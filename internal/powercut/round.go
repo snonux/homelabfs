@@ -154,12 +154,14 @@ var (
 		string(failpoint.StoragePayloadWritten), string(failpoint.RecoverRedoWrite), string(failpoint.RecoverRedoCommitted),
 		string(failpoint.RecoverServing),
 	}
-	// The order of the rounds. A redo may write no file data, or have nothing to do, so
-	// PayloadWritten comes three times in 12 rounds and RedoWrite twice (round 1 has no start).
+	// The order of the rounds, 12 of them. The first round of a window has no start. A redo
+	// may write no file data, so PayloadWritten comes three times; or it has nothing to do,
+	// so RedoWrite and L0Committed come twice. The rounds 2 to 8 have every point once.
 	trimmedStartRounds = []string{
-		string(failpoint.RecoverRedoCommitted), string(failpoint.RecoverRedoWrite), string(failpoint.RecoverIndexOpened),
+		string(failpoint.RecoverIndexOpened), string(failpoint.RecoverRedoWrite), string(failpoint.RecoverIndexOpened),
 		string(failpoint.StoragePayloadWritten), string(failpoint.RecoverL0Committed), string(failpoint.RecoverJournalSynced),
-		string(failpoint.RecoverServing), string(failpoint.StoragePayloadWritten),
+		string(failpoint.RecoverServing), string(failpoint.RecoverRedoCommitted), string(failpoint.StoragePayloadWritten),
+		string(failpoint.RecoverL0Committed), string(failpoint.RecoverRedoWrite), string(failpoint.StoragePayloadWritten),
 	}
 	// Before the first unlink of the first trim; behind it, before and after the sync of
 	// the directory. The last two lie between two unlinks if the trim has a second one.
@@ -183,7 +185,7 @@ const (
 	writeAcks     = 60
 	frameAcks     = 20
 	// So many commands close three segments or more, so that the first trim has more
-	// than one to unlink (TestFirstTrimUnlinksSeveral).
+	// than one to unlink (TestReviewFirstTrimHasMoreThanOneSegment).
 	firstAcks = 700
 	// The daemon has its own sizes: its first trim comes behind about this many writes
 	// of 64 KiB.

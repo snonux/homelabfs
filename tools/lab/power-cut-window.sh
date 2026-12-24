@@ -13,8 +13,9 @@
 #   power-cut-window.sh owed                              (which run may have left Rocky down; read-only)
 #   power-cut-window.sh judge  [--trim] [--undo] [--trimmed] [--daemon] EVIDENCE... (offline)
 #
-# --trimmed, --daemon (homelabfs of --daemon-bin) and --bound (the test binary of
-# --bound-bin) are the later window of docs/lab/Power-cut-trim-window.md.
+# --trimmed and --daemon (homelabfs of --daemon-bin) are the later window of
+# docs/lab/Power-cut-trim-window.md. --bound (the test binary of --bound-bin) is no part of
+# it: it cuts nothing, and power-cut-vm.sh runs it without a wait for Rocky.
 #
 # RUN is power-cut-YYYYMMDD-rN. --evidence DIR and --private DIR replace
 # docs/lab/results/YYYYMMDD-power-cut-rN and $HOME/hfs-RUN (the binaries).
@@ -430,11 +431,13 @@ case_j0() {
 }
 
 # case_bound: measurements 1 and 2 of plan 6 on ZFS. A bound that does not hold fails its
-# test, and that ends the window; the times are only noted.
+# test, and that ends the window; the times are only noted. So does a test without its
+# numbers: Go says "no tests to run" and exits 0. What was left out for want of time is
+# named by measured, and then the case is no PASS either (run_case).
 case_bound() {
 	measured "$D/redo.txt" bound redo && measured "$D/history.txt" bound history || return 1
-	! grep -hE '(N=|k=)[ 0-9]+:' "$D"/*.txt || return 0
-	left_out 'the numbers of bound' 'no measurement ended'
+	[ ! -e "$D/redo.txt" ] || grep -E 'k=[ 0-9]+:' "$D/redo.txt" || { say 'STOP: bound redo ran without its numbers'; return 1; }
+	[ ! -e "$D/history.txt" ] || grep -E 'N=[ 0-9]+:' "$D/history.txt" || { say 'STOP: bound history ran without its numbers'; return 1; }
 }
 
 # Each repeat goes through the sizes in the other direction.
@@ -617,6 +620,10 @@ run_case() {
 	if ! one_case; then
 		early_left
 		return 1
+	fi
+	if [ "$C" = bound ] && { [ ! -e "$D/redo.txt" ] || [ ! -e "$D/history.txt" ]; }; then
+		say 'NOTE case bound is no PASS: it has not the numbers of both tests'
+		return 0
 	fi
 	mark "$C" passed
 	say "PASS case $C"

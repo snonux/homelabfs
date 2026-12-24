@@ -22,7 +22,7 @@ it begins (`room_wanted` in the driver):
 | 12 rounds with every case; 24 rounds | 22 GiB; 28 GiB |
 | `--trim --short`, 12 rounds; 24 | 17 GiB; 29 GiB |
 | `--trim`, 24 rounds with every case | 40 GiB |
-| `--trimmed --daemon --bound --short`, 12 rounds | 23 GiB |
+| `--trimmed --daemon --short`, 12 rounds | 23 GiB |
 | `--undo --short`, 12 rounds | 17 GiB |
 
 The quota is 40 GiB and about 37 GiB were free before r4, so 24 rounds with `--trim` need

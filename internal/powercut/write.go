@@ -235,21 +235,23 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error, y *syncs, 
 // refused for half a frame.
 func (w *writer) miss(j Job, err error) {
 	kind := "N"
-	if torn := (*segment.TornTail)(nil); errors.As(err, &torn) {
+	// The daemon is another process: its refusal is a text.
+	if torn := (*segment.TornTail)(nil); errors.As(err, &torn) || j.Kind == KindDaemon && tornText.MatchString(err.Error()) {
 		kind = "T"
 	}
 	w.say("%s %s %s", kind, j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
 }
 
 // passed is why a start went through without standing at its point, in the words
-// of the start itself if it did not reuse its store.
-func passed(j Job, st fsservice.ReuseStatus) string {
+// of the start itself if it did not reuse its store. redone is how many frames it redid: a
+// start over a floor commits L0 only if there is one, but one that skipped it is a finding.
+func passed(j Job, st fsservice.ReuseStatus, redone uint64) string {
 	switch {
 	case st.Refused != "":
 		return strings.ReplaceAll(st.Refused, "\n", "; ")
 	case !st.Reused:
 		return "there was no kept store"
-	case j.Point == string(failpoint.RecoverRedoWrite):
+	case redone == 0 && (j.Point == string(failpoint.RecoverRedoWrite) || j.Point == string(failpoint.RecoverL0Committed)):
 		return nothingToRedo
 	case j.Case == CaseTrimmedStart && j.Point == string(failpoint.StoragePayloadWritten):
 		return noDataToRedo
@@ -336,7 +338,7 @@ func (w *writer) start(ctx context.Context, j Job) error {
 		w.miss(j, err)
 		return nil
 	}
-	why := passed(j, c.v.Service.Reuse())
+	why := passed(j, c.v.Service.Reuse(), y.redone.Hits())
 	if b := examine(j, kept, why, false); b != nil {
 		raw, err := json.Marshal(b)
 		if err != nil {

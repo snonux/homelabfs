@@ -35,7 +35,7 @@ const (
 	daemonTrimmed = "daemon.trimmed"
 	// daemonStarts: from then on the daemon is killed as soon as it is ready and has
 	// taken a few writes, and started again, so that the cut falls into a start or close
-	// to one. The D lines in acks.log say which.
+	// to one. The last D line says which; the judge wants some of the first kind.
 	daemonStarts = "daemon.starts"
 	// cycleWrites give the next start something to redo.
 	cycleWrites = 3
@@ -259,7 +259,7 @@ func (w *writer) endDaemons() {
 
 // serve starts the daemon of the job and tells the recorder when.
 func (w *writer) serve(j Job) (*served, error) {
-	w.say("D %s starts", j.Name)
+	w.say("D %s %s", j.Name, stateStarts)
 	d, err := serveDaemon(j.Dir, func(d *served) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -272,7 +272,7 @@ func (w *writer) serve(j Job) (*served, error) {
 		}
 	})
 	if err == nil {
-		w.say("D %s ready", j.Name)
+		w.say("D %s %s", j.Name, stateReady)
 	}
 	return d, err
 }
@@ -298,7 +298,11 @@ func (w *writer) daemon(_ context.Context, j Job) error {
 		}
 		began := time.Now()
 		if err := d.client.run(s.Next()); err != nil {
-			return fmt.Errorf("command %d: %w", n, err)
+			err = fmt.Errorf("command %d: %w", n, err)
+			if held {
+				err = fmt.Errorf("%s: %w", behindPoint, err)
+			}
+			return err
 		}
 		w.say("A %s %d", j.Name, n)
 		if since++; held && j.Point == daemonStarts && since >= cycleWrites {
@@ -327,6 +331,30 @@ func (w *writer) daemon(_ context.Context, j Job) error {
 	}
 	return fmt.Errorf("no cut within %d commands", maxOps)
 }
+
+// behindPoint begins the error of a daemon that died or refused a command once the job
+// stood at its point. The machine still ran, for a cut ends the writer without a word: so
+// the fault is the daemon's, and no other rule would see it, as the volume may open later.
+const behindPoint = "behind its point"
+
+// diedByItself is that error among those of the writer ("" if there is none).
+func (e RoundEvidence) diedByItself(job Job) string {
+	if e.Acks == nil || job.Kind != KindDaemon {
+		return ""
+	}
+	for _, text := range e.Acks.Errors {
+		if why, ok := strings.CutPrefix(text, "E "+job.Name+" "+behindPoint+": "); ok {
+			return why
+		}
+	}
+	return ""
+}
+
+// What a D line says of the daemon.
+const (
+	stateStarts = "starts"
+	stateReady  = "ready"
+)
 
 // neverTrimmed is why the volume of a daemon job is no sample.
 const neverTrimmed = "the journal still has its beginning after the cut"

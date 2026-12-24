@@ -44,6 +44,10 @@ type Acks struct {
 	// SyncedThrough is, per job, the frame of the journal that this cut names: what it
 	// synced ends there.
 	SyncedThrough map[string]uint64 `json:"synced_through"`
+	// Daemon is, per daemon job, what its last D line said, "starts" or "ready": whether the
+	// cut fell into a start. A round with such a job must have it (gaps); the runs from
+	// before it have none, so it is left out where there is nothing to say.
+	Daemon map[string]string `json:"daemon,omitempty"`
 	// Open names the starts that were under way, without an answer, when a
 	// round ended that never asked for its cut: nobody knows how they went.
 	Open []string `json:"open"`
@@ -71,7 +75,8 @@ type Miss struct {
 }
 
 // nothingToRedo is what the writer says of a start that reused its store and had
-// no frame to redo, so that it never came to the point of a redone frame.
+// no frame to redo, so that it never came to the point of a redone frame, or to the commit
+// of L0, which a trimmed start makes only for such frames.
 const nothingToRedo = "reused: no frame after the checkpoint"
 
 // noDataToRedo is what it says of the start of a trimmed volume whose redo, if there was
@@ -90,7 +95,8 @@ var rewritten = regexp.MustCompile("^" + regexp.QuoteMeta(storage.ErrReuseRefuse
 // did not stand at its point or did not reuse its store.
 func harmless(j Job, why string, b *BlockReport, synced int) bool {
 	return rewritten.MatchString(why) && b.harmless(synced) ||
-		why == nothingToRedo && j.Point == string(failpoint.RecoverRedoWrite) ||
+		why == nothingToRedo && (j.Point == string(failpoint.RecoverRedoWrite) ||
+			j.Case == CaseTrimmedStart && j.Point == string(failpoint.RecoverL0Committed)) ||
 		why == noDataToRedo && j.Case == CaseTrimmedStart && j.Point == string(failpoint.StoragePayloadWritten)
 }
 

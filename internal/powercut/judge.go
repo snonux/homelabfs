@@ -34,6 +34,8 @@ type need struct {
 	samples int
 	points  []string
 	each    int
+	// inStart is how many cuts have to fall into a start of the daemon.
+	inStart int
 }
 
 // needs lists the cases that are asked for. A job of an opt-in group in the
@@ -53,25 +55,25 @@ func needs(o Options, rounds []RoundEvidence) []need {
 		}
 	}
 	n := []need{
-		{CaseWrite, 16, nil, 0},
-		{CaseCheckpoint, 8, checkpointPoints, 1},
-		{CaseRotation, 6, rotationPoints, 1},
-		{CaseTear, 96, []string{"tear4k", "tear66k", "tear1m"}, 24},
+		{CaseWrite, 16, nil, 0, 0},
+		{CaseCheckpoint, 8, checkpointPoints, 1, 0},
+		{CaseRotation, 6, rotationPoints, 1, 0},
+		{CaseTear, 96, []string{"tear4k", "tear66k", "tear1m"}, 24, 0},
 	}
 	if plain || !o.Trimmed {
-		n = slices.Insert(n, 3, need{CaseStart, 6, startPoints, 1})
+		n = slices.Insert(n, 3, need{CaseStart, 6, startPoints, 1, 0})
 	}
 	if o.Trim {
-		n = append(n, need{CaseTrim, 8, trimPoints, 1}, need{CasePace, 8, pacePoints, 1}, need{CasePointer, 8, pointerPoints, 8})
+		n = append(n, need{CaseTrim, 8, trimPoints, 1, 0}, need{CasePace, 8, pacePoints, 1, 0}, need{CasePointer, 8, pointerPoints, 8, 0})
 	}
 	if o.Undo {
-		n = append(n, need{CaseUndo, 6, undoPoints, 1})
+		n = append(n, need{CaseUndo, 6, undoPoints, 1, 0})
 	}
 	if o.Trimmed {
-		n = append(n, need{CaseTrimmedStart, 8, trimmedStartPoints, 1}, need{CaseFirstTrim, 6, firstTrimPoints, 2})
+		n = append(n, need{CaseTrimmedStart, 8, trimmedStartPoints, 1, 0}, need{CaseFirstTrim, 6, firstTrimPoints, 2, 0})
 	}
 	if o.Daemon {
-		n = append(n, need{CaseDaemon, 8, daemonPoints, 4})
+		n = append(n, need{CaseDaemon, 8, daemonPoints, 4, 2})
 	}
 	return n
 }
@@ -79,6 +81,7 @@ func needs(o Options, rounds []RoundEvidence) []need {
 // tally collects what the rounds say about one case.
 type tally struct {
 	samples        int
+	inStart        int // of them, cuts in a start of the daemon
 	points         map[string]int
 	stores, reused int
 	// starts counts the start jobs of the rounds that were cut, passed those
@@ -219,6 +222,10 @@ func (j *judge) absent(e RoundEvidence) {
 // volume all the same: this one did not.
 func (j *judge) refusals(e RoundEvidence) {
 	for _, job := range e.Round.Jobs {
+		if why := e.diedByItself(job); why != "" {
+			t := j.of(job.Case)
+			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the daemon failed while the machine ran: %s", e.Round.Number, job.Name, why))
+		}
 		m, missed := e.missed(job)
 		switch {
 		case !job.starts() || !missed || m.Torn:
@@ -313,7 +320,7 @@ func (j *judge) round(e RoundEvidence) {
 		if job.starts() && e.Acks != nil {
 			t := j.of(job.Case)
 			t.starts++
-			if m, ok := e.missed(job); ok && m.Error == "" && m.Why != nothingToRedo {
+			if m, ok := e.missed(job); ok && m.Error == "" && m.Why != nothingToRedo && m.Why != noDataToRedo {
 				t.passed++
 			}
 		}
@@ -433,6 +440,9 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	}
 	t.samples++
 	t.points[job.Point]++
+	if job.Point == daemonStarts && e.Acks.Daemon[job.Name] == stateStarts {
+		t.inStart++
+	}
 	// A start refused for half a frame says nothing about the kept store, and
 	// before its REUSE pointer a new store has no name yet.
 	if job.Reuse && !job.Restart && r.Outcome == OutcomeOK {
@@ -570,6 +580,12 @@ func (j *judge) verdict(n need) Verdict {
 		if t.points[p] < n.each {
 			lack("%s: %d samples, %d needed", p, t.points[p], n.each)
 		}
+	}
+	if n.inStart > 0 {
+		if t.inStart < n.inStart {
+			v.Verdict = Inconclusive
+		}
+		v.Why = append(v.Why, fmt.Sprintf("%d cuts fell into a start of the daemon, %d needed", t.inStart, n.inStart))
 	}
 	if t.starts > 0 {
 		v.Why = append(v.Why, fmt.Sprintf("%d of %d starts rebuilt and were not cut in their start", t.passed, t.starts))

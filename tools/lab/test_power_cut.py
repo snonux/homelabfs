@@ -108,6 +108,7 @@ esac
 STORAGECRASH = r'''#!/bin/sh
 echo "$TMPDIR $*" >> "$T/bound-calls"
 case $2 in *Repeated*) echo '    x_test.go:1: k=5: frames redone' ;; *) echo '    x_test.go:2: N=  4000: L0 3 entries' ;; esac
+[ ! -e "$T/bound-slow" ] || case $2 in *History*) sleep 9 ;; esac
 ! grep -q "$2" "$T/bound-fails" 2>/dev/null || { echo '--- FAIL'; exit 1; }
 '''
 
@@ -691,7 +692,7 @@ class Clean(Lab):
                           (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
                           (('--trim', '--short'), 17), (('--trim', '--short', '--last', '24'), 29), (('--trim', '--undo', '--short'), 23),
                           (('--trim', '--last', '24'), 40), (('--trimmed', '--daemon', '--short', '--last', '10'), 20),
-                          (('--trimmed', '--daemon', '--bound', '--short', '--last', '12'), 23)):
+                          (('--trimmed', '--daemon', '--short', '--last', '12'), 23)):
             self.assertEqual(self.wanted(*args), gib, args)
         # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
         log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
@@ -1007,6 +1008,18 @@ case $1 in
         out = self.ok(self.drive('window', *args, '--apply'), 1)
         self.assertIn('FAIL case bound', out)
         self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_bound_left_out_for_want_of_time_is_no_pass(self):
+        """No failure, but the numbers of one test do not pass for both."""
+        args = ('--trimmed', '--bound', '--short', '--last', '1')
+        self.plan_all()
+        self.ok(self.drive('facts', *args))
+        write(self.t / 'bound-slow', '')
+        self.env['HFS_POWERCUT_STEP'] = '6'
+        out = self.ok(self.drive('window', *args, '--apply'))
+        self.assertIn('NOTE bound history is left out', out)
+        self.assertNotIn('PASS case bound', out)
+        self.assertRegex(out, r'(?m)^RESULT PASS window --short: .*; left out for want of time: bound history$')
 
     def test_a_daemon_that_does_not_run_brings_rocky_back(self):
         """The daemon goes into the guest and is no program there: no round, and an end as always."""

@@ -7,7 +7,7 @@
 #
 # CASE  cuts     rounds 1 to N (12) and the last left volume
 #       full     the five attempts
-#       bound    the bounds of a start, as in Power-cut-trim-window.md
+#       bound    the bounds of a start, measurements 1 and 2 of plan 6 (docs/Performance.md)
 #       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
 # --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
 #       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).
@@ -88,6 +88,8 @@ cuts() {
 bound() {
 	mkdir "$E/bound"
 	guest bound redo >"$E/bound/redo.txt" && guest bound history >"$E/bound/history.txt" || stop 'a bound does not hold, or its test did not run'
+	# Go says "no tests to run" and exits 0.
+	grep -qE 'k=[ 0-9]+:' "$E/bound/redo.txt" && grep -qE 'N=[ 0-9]+:' "$E/bound/history.txt" || stop 'a test of bound ran without its numbers'
 }
 
 full() {

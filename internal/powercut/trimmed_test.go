@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
+	"git.buetow.org/homelabfs/internal/fsservice"
 )
 
 // The cases of docs/lab/Power-cut-trim-window.md without the daemon.
@@ -76,43 +77,55 @@ func TestAnUntrimmedLeftVolumeIsNoTrimmedStart(t *testing.T) {
 // TestTrimmedPlan: the new cases are opt-in, take the place of the plain start only, and
 // leave every other job as it was.
 func TestTrimmedPlan(t *testing.T) {
-	seen := map[string]int{}
-	for n := 1; n <= 12; n++ {
-		plain, all := PlanRound("r", "/x", n, n-1, Options{}), PlanRound("r", "/x", n, n-1, Options{Trimmed: true, Daemon: true})
-		if err := all.Validate(); err != nil {
-			t.Fatal(err)
+	for _, first := range []int{1, 13} { // the window, and the one after an INCONCLUSIVE
+		seen := map[string]int{}
+		for n := first; n < first+12; n++ {
+			trimmedRound(t, n, n-first, seen)
 		}
-		for i, j := range plain.Jobs[:5] {
-			if got := all.Jobs[i]; j.Name != "left" && got != j || got.Seed != j.Seed || got.Dir != j.Dir {
-				t.Errorf("round %d: %+v became %+v", n, j, got)
-			}
-		}
-		for _, j := range all.Jobs {
-			seen[j.Case+" "+j.Point]++
-			if j.Case == CaseStart || j.Case == CaseTrimmedStart && !j.Trim {
-				t.Errorf("round %d: %+v", n, j)
-			}
-		}
-		if n > 1 && all.Jobs[5].Seed != PlanRound("r", "/x", n-1, 1, Options{Trimmed: true}).Jobs[4].Seed {
-			t.Errorf("round %d starts a volume of another script", n)
-		}
-	}
-	for c, points := range map[string][]string{CaseTrimmedStart: trimmedStartPoints, CaseFirstTrim: firstTrimPoints, CaseDaemon: daemonPoints} {
-		for _, p := range points {
-			want := 1
-			if p == string(failpoint.StoragePayloadWritten) {
-				want = 3
-			}
-			if seen[c+" "+p] < want {
-				t.Errorf("12 rounds have %s at %s %d times", c, p, seen[c+" "+p])
-			}
-		}
+		chances(t, first, seen)
 	}
 	// The admin socket of the daemon has this name in its control directory; FreeBSD
 	// takes 103 bytes.
 	dir := PlanRound("r", "/pc-power-cut-20261231-r99", 99, 0, Options{Daemon: true}).Jobs[5].Dir
 	if n := len(dir + "/control/admin-" + strings.Repeat("x", 36) + ".sock"); n > 103 || !strings.HasSuffix(dir, "-daemon") {
 		t.Errorf("%s: a socket name of %d bytes", dir, n)
+	}
+}
+
+// trimmedRound looks at round n of a window and counts its points in seen.
+func trimmedRound(t *testing.T, n, logged int, seen map[string]int) {
+	t.Helper()
+	plain, all := PlanRound("r", "/x", n, logged, Options{}), PlanRound("r", "/x", n, logged, Options{Trimmed: true, Daemon: true})
+	if err := all.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for i, j := range plain.Jobs[:5] {
+		if got := all.Jobs[i]; j.Name != "left" && got != j || got.Seed != j.Seed || got.Dir != j.Dir {
+			t.Errorf("round %d: %+v became %+v", n, j, got)
+		}
+	}
+	for _, j := range all.Jobs {
+		seen[j.Case+" "+j.Point]++
+		if j.Case == CaseStart || j.Case == CaseTrimmedStart && !j.Trim {
+			t.Errorf("round %d: %+v", n, j)
+		}
+	}
+	if logged > 0 && all.Jobs[5].Seed != PlanRound("r", "/x", n-1, 1, Options{Trimmed: true}).Jobs[4].Seed {
+		t.Errorf("round %d starts a volume of another script", n)
+	}
+}
+
+// chances: how often the 12 rounds from first on come to each point. A start can pass
+// some of them without a fault.
+func chances(t *testing.T, first int, seen map[string]int) {
+	t.Helper()
+	least := map[string]int{string(failpoint.StoragePayloadWritten): 3, string(failpoint.RecoverRedoWrite): 2, string(failpoint.RecoverL0Committed): 2}
+	for c, points := range map[string][]string{CaseTrimmedStart: trimmedStartPoints, CaseFirstTrim: firstTrimPoints, CaseDaemon: daemonPoints} {
+		for _, p := range points {
+			if got := seen[c+" "+p]; got < max(1, least[p]) {
+				t.Errorf("the 12 rounds from %d on have %s at %s %d times", first, c, p, got)
+			}
+		}
 	}
 }
 
@@ -159,6 +172,45 @@ func TestTrimmedNeeds(t *testing.T) {
 	}{{Job{Case: CaseTrimmedStart, Point: payload}, true}, {Job{Case: CaseTrimmedStart, Point: redo}, false}, {Job{Case: CaseTrim, Point: payload}, false}} {
 		if harmless(x.j, noDataToRedo, nil, 0) != x.want {
 			t.Errorf("%+v", x.j)
+		}
+	}
+}
+
+// TestAStartThatSkippedL0IsAFinding: only a start without a frame to redo may pass the
+// commit of L0. One that redid frames and did not come there is a fault.
+func TestAStartThatSkippedL0IsAFinding(t *testing.T) {
+	l0, reused := string(failpoint.RecoverL0Committed), fsservice.ReuseStatus{Reused: true}
+	for _, x := range []struct {
+		j      Job
+		redone uint64
+		want   bool
+	}{
+		{Job{Case: CaseTrimmedStart, Point: l0}, 0, true},
+		{Job{Case: CaseTrimmedStart, Point: l0}, 1, false},
+		{Job{Case: CaseTrimmedStart, Point: string(failpoint.RecoverServing)}, 0, false},
+		{Job{Case: CaseStart, Point: l0}, 0, false},
+	} {
+		why := passed(x.j, reused, x.redone)
+		if harmless(x.j, why, nil, 0) != x.want {
+			t.Errorf("%+v with %d frames: %q", x.j, x.redone, why)
+		}
+	}
+	e := madeUp(12, Options{Trimmed: true})
+	for i := range e {
+		x := result(e, i, "first")
+		e[i].Acks.Count["first"], x.Logged, x.At = firstAcks, firstAcks, firstAcks
+	}
+	for _, x := range []struct {
+		rounds []int // that had nothing to redo, of the two at this point
+		want   string
+	}{{[]int{5}, Pass}, {[]int{5, 10}, Inconclusive}} {
+		for _, n := range x.rounds {
+			delete(e[n-1].Acks.Held, "start")
+			e[n-1].Acks.Missed = map[string]Miss{"start": {Why: nothingToRedo}}
+		}
+		vs := JudgeCuts(e, Options{})
+		if v := verdictOf(t, vs, "all"); v.Verdict != x.want || strings.Contains(said(vs), "FINDING") {
+			t.Errorf("rounds %v: %s", x.rounds, said(vs))
 		}
 	}
 }
