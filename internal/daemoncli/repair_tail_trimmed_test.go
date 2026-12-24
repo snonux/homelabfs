@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/keptstore"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -81,6 +82,9 @@ func openTrimmed(ctx context.Context, c Config) (_ *localService, retErr error) 
 	fc.Limits.LogicalBytes = 64 << 20
 	fc.Segment.MaximumBytes = trimSegment
 	fc.Storage.Reuse, fc.Storage.Trim, fc.Storage.IntervalBytes = true, true, 4<<10
+	if trimmedFailpoints != nil {
+		fc.Storage.Failpoints = trimmedFailpoints
+	}
 	fc.WorkspaceReady = func(ctx context.Context) error {
 		if !fresh {
 			return nil
@@ -105,13 +109,17 @@ func openTrimmed(ctx context.Context, c Config) (_ *localService, retErr error) 
 	return l, nil
 }
 
+// trimmedFailpoints is set only in the process that is killed (TestTailChild).
+var trimmedFailpoints *failpoint.Registry
+
 const tailChildEnv = "HFS_TAIL_CHILD"
 
 // tailChild is what a child process does before it kills itself.
 type tailChild struct {
 	Config  Config
 	File    string         // of the configuration
-	Files   int            // write these to a volume that trims, or
+	Files   int            // write these to a volume that trims,
+	Behind  bool           // and more, until a full segment is behind the checkpoint, or
 	Confirm string         // make this cut
 	Point   failpoint.Name // until this step
 	Nth     uint64
@@ -141,6 +149,8 @@ func TestTailChild(t *testing.T) {
 		_, err = repairTailCLI(t, do.File, do.Confirm)
 		t.Fatalf("not killed: %v", err)
 	}
+	reg, ctl := failpoint.NewForTesting()
+	trimmedFailpoints = reg
 	l, err := openTrimmed(t.Context(), do.Config)
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +161,40 @@ func TestTailChild(t *testing.T) {
 			t.Fatalf("nothing was trimmed: %+v", l.service.Trim())
 		}
 	}
+	if do.Behind {
+		go killBehind(t, l, do.Config, ctl)
+		putTailFiles(t, l, do.Files, do.Files+200)
+		t.Fatal("no commit was behind a full segment")
+	}
 	putTailFiles(t, l, do.Files-1, do.Files)
 	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+}
+
+// killBehind kills this process in the first commit that finds a full segment after
+// the next floor of the durable record. A commit at its C3 is not durable yet, so the
+// kill leaves that segment behind the checkpoint, on a machine of any speed.
+func killBehind(t *testing.T, l *localService, c Config, ctl *failpoint.Control) {
+	arm := func() *failpoint.Activation {
+		a, err := ctl.Enable(failpoint.StorageCommitFloorChosen, failpoint.Rule{Action: failpoint.Block})
+		if err != nil {
+			panic(err)
+		}
+		return a
+	}
+	for held := arm(); ; {
+		<-held.Triggered()
+		next := storage.MarkSequence(l.service.Status().Catalog.NextFloor)
+		names, _ := filepath.Glob(filepath.Join(c.VolumeDir, "source", "segments", "*", "*", "*", "*", "owner", "*.hfj"))
+		for _, name := range names {
+			var first, last uint64
+			if n, _ := fmt.Sscanf(filepath.Base(name), "%020d-%020d", &first, &last); n == 2 && first > next {
+				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			}
+		}
+		done := held
+		held = arm()
+		done.Release()
+	}
 }
 
 func runTailChild(t *testing.T, do tailChild) {
@@ -176,11 +218,17 @@ const trimmedFiles = 24
 // process was killed after n acknowledged files, and half a frame is behind them.
 func tornTrimmed(t *testing.T) (Config, string) {
 	t.Helper()
+	return tornTrimmedBy(t, tailChild{Files: trimmedFiles})
+}
+
+func tornTrimmedBy(t *testing.T, do tailChild) (Config, string) {
+	t.Helper()
 	c, config := fixtureConfig(t)
 	if _, err := initVolume(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
-	runTailChild(t, tailChild{Config: c, File: config, Files: trimmedFiles})
+	do.Config, do.File = c, config
+	runTailChild(t, do)
 	halfFrame(t, c, trimSegment)
 	requireTrimmed(t, c)
 	return c, config

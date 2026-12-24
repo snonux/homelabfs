@@ -145,22 +145,22 @@ func keptFloors(t *testing.T, c Config) (floor, next uint64) {
 // means that frames above the floor are missing: refused (C3) before anything is read
 // further, and nothing changes. The kill can come before or after the trim removed
 // the segment that ends at the floor, so the test asks the checkpoint where it is
-// and does not take the first segment for that one. About one kill in a hundred leaves
-// a journal in which every beginning is right; then another volume is made.
+// and does not take the first segment for that one. On a quiet machine that kill leaves
+// a journal in which every beginning is right (32 of 32 with -race, 2026-12-24). So a
+// second volume is killed when a full segment is behind the checkpoint: taking the one
+// before it away as well is always a wrong beginning.
 func TestReviewTrimmedFurther(t *testing.T) {
-	for range 5 {
-		if journalBeginnings(t) > 0 {
-			return
-		}
+	journalBeginnings(t, tailChild{Files: trimmedFiles})
+	if journalBeginnings(t, tailChild{Files: trimmedFiles, Behind: true}) == 0 {
+		t.Fatal("no wrong beginning to try")
 	}
-	t.Fatal("five volumes without a wrong beginning to try")
 }
 
 // journalBeginnings tries every beginning of one volume's journal and returns how many
 // of them were wrong, and so refused.
-func journalBeginnings(t *testing.T) (refused int) {
+func journalBeginnings(t *testing.T, do tailChild) (refused int) {
 	t.Helper()
-	c, config := tornTrimmed(t)
+	c, config := tornTrimmedBy(t, do)
 	segments, err := filepath.Glob(filepath.Join(c.VolumeDir, "source", "segments", "*", "*", "*", "*", "owner", "*.hfj"))
 	if err != nil || len(segments) < 2 {
 		t.Fatalf("%v, %v", segments, err)
