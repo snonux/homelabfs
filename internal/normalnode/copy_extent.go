@@ -23,10 +23,18 @@ var ErrCopyUnknown = errors.New("normalnode: how far this node's copy goes is un
 // has, and nobody would notice.
 var errOwnUnknown = errors.New("normalnode: this node does not know all that it confirmed, since not every earlier own stream opens")
 
+// errOwnWasUnknown: as errOwnUnknown, but in an earlier round of this lifetime. The receiver of
+// that round could not see a loss, and wrote a lower checkpoint that hides it from this one.
+var errOwnWasUnknown = errors.New("normalnode: this node does not know all that it confirmed until its next start, since an earlier own stream did not open before")
+
 // CopyExtent returns the sequence up to which this node's own disk has every frame of s,
-// the stream of another node. Every doubt is ErrCopyUnknown, whose number says nothing. 0
-// without an error is a copy that is open, whole and empty, and of which this node never
-// confirmed a frame that it knows of.
+// the stream of another node. Of a copy that was trimmed or resynced it is the end, and the
+// frames below its base are gone. Every doubt is ErrCopyUnknown, whose number says nothing.
+//
+// 0 without an error is a copy that is open, whole and empty, and of which this node never
+// confirmed a frame that it knows of. It does not say that the node never had one: a node
+// whose disk was replaced, own journals included, answers 0 too, as soon as s's origin has
+// made contact.
 //
 // What a node confirmed is what its receiver checkpoints name. A frame that only a closure
 // checkpoint or a release rested on can be missing without a doubt here (condition 6), so no
@@ -42,6 +50,8 @@ func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
 		err = fmt.Errorf("%w: no catch-up round runs under this install", ErrNotReady)
 	case r.unknown != nil:
 		err = fmt.Errorf("%w: %w", errOwnUnknown, r.unknown)
+	case c.wasUnknown:
+		err = errOwnWasUnknown
 	case r.receiver == nil:
 		err = errors.New("this node keeps no copies of the volume")
 	default:
@@ -64,11 +74,13 @@ func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
 
 // refusedCopies are the copies on which this node may not rest, with the reason: those of
 // retiredState.refusedCopies, and those that lost confirmed frames. An own stream that does
-// not open makes all of them doubtful, and comes first under its own name. The caller holds
-// c.mu, and r has a receiver.
+// not open, or did not in an earlier round, makes all of them doubtful, and comes first under
+// this node's own name. The caller holds c.mu, and r has a receiver.
 func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 	if r.unknown != nil {
 		out = append(out, receiver.RefusedCopy{Stream: r.own.Stream(), Err: errOwnUnknown})
+	} else if c.wasUnknown {
+		out = append(out, receiver.RefusedCopy{Stream: r.own.Stream(), Err: errOwnWasUnknown})
 	}
 	out = append(out, c.repl.retired.refusedCopies(r.receiver, c.self.Node)...)
 	for _, s := range r.receiver.Copies() {
@@ -80,19 +92,25 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 	return out
 }
 
-// noteLost keeps for this whole lifetime which copies lost confirmed frames. The receiver
+// noteLost keeps for this whole lifetime which copies lost confirmed frames, and whether a
+// round could not tell. It looks at every copy that ends before its checkpoint, not only at
+// those that the receiver calls lost: one in conflict gets the lower checkpoint too. The
+// mark is not one per copy, since a copy can be made after the round began. The receiver
 // forgets that with its next checkpoint, which is a lower one, and so does a later round,
 // which finds that one. The next lifetime looks at the checkpoints of all earlier ones: it
 // either finds the confirmed frame, with its hash, or the loss again.
-func (c *CatchUp) noteLost(rcv *receiver.Receiver) {
+func (c *CatchUp) noteLost(r *catchUpRound, rcv *receiver.Receiver) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, l := range rcv.Lost() {
+	c.wasUnknown = c.wasUnknown || r.unknown != nil
+	for _, s := range rcv.Copies() {
+		st := rcv.Status(s)
+		if st.Through >= st.CheckpointThrough || st.CheckpointThrough <= c.lost[s].Confirmed {
+			continue
+		}
 		if c.lost == nil {
 			c.lost = map[record.OriginStream]receiver.LostCopy{}
 		}
-		if l.Confirmed > c.lost[l.Stream].Confirmed {
-			c.lost[l.Stream] = l
-		}
+		c.lost[s] = receiver.LostCopy{Stream: s, Through: st.Through, Confirmed: st.CheckpointThrough}
 	}
 }
