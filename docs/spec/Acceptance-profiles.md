@@ -16,9 +16,11 @@
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](../NFS-guest-path.md)). 9p, the custom kernel and
-> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path and stays as record. Nothing on the
-> NFS path is implemented or tested yet.
+> zq3 ended then and their code is removed (tag `last-9p`); zq3 is superseded, not
+> passed (best run r40). Text marked *Historical (9p)* describes the removed path and
+> stays as record. On the NFS path the daemon's off-by-default `nfs-serve` passed its
+> first lab window and the [guest gate](../lab/results/20261223-guest-gate-r9/README.md)
+> on f3 (2026-12-23); no profile here has run.
 
 ## Status and decisions
 

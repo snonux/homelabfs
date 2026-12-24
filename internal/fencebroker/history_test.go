@@ -73,7 +73,7 @@ func histories(t *testing.T, calls int, inspect func(name string, store, copy fe
 					if s.stop {
 						err = completed(w.b.Submit(t.Context(), w.RequestOn(0, s.launch, byte(0x50+i))))
 					} else {
-						err = w.Authorize(s.launch)
+						err = w.AuthorizeAgain(s.launch)
 					}
 					n := h
 					n.name, n.answered = strings.TrimPrefix(h.name+", "+s.name, ", "), err == nil

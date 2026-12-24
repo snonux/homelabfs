@@ -237,7 +237,11 @@ func TestLedgerAfterACrash(t *testing.T) {
 	if err := begin(other, sentRecord{Command: "change"}); err != nil {
 		t.Fatalf("another volume is stopped: %v", err)
 	}
-	put("smoke-ended.vol.L02-0.change.json")
+	put("smoke-ended.vol.L02-0.change.json") // created, not yet written
+	wantUncertain(t, begin(l, sentRecord{Command: "change"}), "earlier command is unknown")
+	if err := os.WriteFile(filepath.Join(dir, "smoke-ended.vol.L02-0.change.json"), []byte(itDid), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l.step = "L02-0"
 	wantRefused(t, begin(l, sentRecord{Command: "change"}), "sent already")
 }

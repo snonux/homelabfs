@@ -51,11 +51,22 @@ type Journal struct {
 // A node excluded since before the authority was installed has an equivalent
 // without frames, under M's name at the caller's word: it stays admitted as an
 // offline replica and chose nothing.
+//
+// Fence is the proof of that: the hash of the positive fence that ended the node's last
+// launch, zero if there is none. It counts only if the authority's FenceLineage, which is
+// fixed at the installation, has it, and if nothing in the evidence shows the node alive
+// under any authority whose FenceLineage has it. The caller vouches that the fence is this
+// node's and that no launch of the node was admitted after it. That is not to be taken from
+// the lineage, which keeps the old fence of a node that came back: compare the launch in the
+// record of the fence with the latest launch of the node. If only the node's own lost disk
+// showed that it came back, a false word loses an answered commit without an error.
+// Without the proof the node may have had the only statement about a lost choice.
 type Equivalent struct {
 	Authority record.Hash
 	Holder    record.Launch
 	Missing   record.UUID
 	Frames    [][]byte
+	Fence     record.Hash
 }
 
 // RecoverInput is the evidence for one closure. Predecessors are all
@@ -68,8 +79,15 @@ type Equivalent struct {
 // holder (A for the other nodes, B for A's own), because only that shows that a
 // journal lost its end. Gone lists the holders it cannot come from any more:
 // launches that are positively ended, or whose Seal said ErrLost. Their
-// origins' journals are then taken at the caller's word. An unreachable holder
+// origins' journals are then held against the Witnesses. An unreachable holder
 // is not gone: Recover answers ErrWaiting for it.
+//
+// Unless each origin has such a copy, Witnesses must have the sealed disk of every
+// admitted node, for each authority. A node may be missing there only if its journal is
+// missing too and a copy replaces it. Then a grant without a choice waits, unless the
+// node was fenced before the authority (Equivalent.Fence), or a grant that was chosen
+// under a later authority rests on the history without it: then an earlier recovery
+// decided it.
 type RecoverInput struct {
 	Predecessors []record.NormalAuthority
 	Successor    record.NormalAuthority
@@ -77,6 +95,17 @@ type RecoverInput struct {
 	Journals     []Journal
 	Equivalents  []Equivalent
 	Gone         []record.Launch
+	Witnesses    []Witness
+}
+
+// Witness is what the sealed disk of one admitted node says of every journal of one
+// authority, its own included (survey.Seal makes the Disk). Ledger has the grants of the
+// authority that are on the disk of its sequencer's node: each that the Disk shows, else
+// Recover waits. If that disk is gone, see Recovered.Unledgered.
+type Witness struct {
+	Authority record.Hash
+	Disk      selection.Disk
+	Ledger    [][]byte
 }
 
 // RecoveredTransaction is one claimed transaction as every authority up to now
@@ -135,6 +164,7 @@ type Recovered struct {
 	transactions []*RecoveredTransaction
 	frames       map[record.NormalRef][]byte
 	volatile     []Equivalent
+	unledgered   []record.Hash
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -196,6 +226,12 @@ func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 // the same history.
 func (r *Recovered) Volatile() []Equivalent { return slices.Clone(r.volatile) }
 
+// Unledgered lists the authorities, oldest first, of which nobody had the sequencer's
+// ledger: its node's sealed disk was not handed in, and not every origin had the copy of its
+// memory holder. The recovery did not wait for it. But if an origin's disk lost its end too,
+// an answered transaction can be missing without an error, so the operator must hear of it.
+func (r *Recovered) Unledgered() []record.Hash { return slices.Clone(r.unledgered) }
+
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {
 	hash      record.Hash
@@ -205,8 +241,14 @@ type lineage struct {
 	choices   []selection.Choice
 	results   []selection.Result
 	through   map[record.OriginStream]record.NormalRef
+	ends      []selection.End  // the journals of its slots
+	disks     []selection.Disk // of the witnesses
+	ledger    []grant          // on the disk of its sequencer
 	cut       []selection.Slot
 	verdicts  []selection.TxnVerdict
+	later     []*lineage // the authorities after it
+	all       []*lineage
+	streams   []record.OriginStream // with a frame of any kind in a journal or copy
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -215,11 +257,11 @@ type lineage struct {
 // in between, its chain alone shows a bound transaction without a decision
 // where an older chain holds the durable COMMIT.
 //
-// A's grant ledger is not needed. Every selected slot has a durable choice
+// A's grant ledger is needed for that last part only. Every selected slot has a durable choice
 // that encloses its exact grant, and a grant names its predecessor, so with
 // all admitted origins read the chosen slots are complete exactly when they
-// have no gap. A later grant without a choice was never selected, and its
-// sealed origin will never choose it.
+// have no gap. A later grant without a choice, and that there is no later one that
+// a lost end took along, is never the origin's word alone: see witness.go.
 func Recover(in RecoverInput) (*Recovered, error) {
 	successor, err := record.NormalAuthorityHash(in.Successor)
 	if err != nil {
@@ -241,7 +283,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := c.covered(in); err != nil {
 			return nil, err
 		}
-		if err := c.resolve(r.baseline); err != nil {
+		c.later = chains[i+1:]
+		if c.unledgered(in) {
+			r.unledgered = append(r.unledgered, c.hash)
+		}
+		if err := c.resolve(in, r.baseline); err != nil {
 			return nil, err
 		}
 		if err := r.fold(c); err != nil {
@@ -277,20 +323,43 @@ func succeeds(a, b record.NormalAuthority) error {
 	return nil
 }
 
-// resolve selects the authority's cut and each transaction's verdict in it.
-func (c *lineage) resolve(baseline record.Hash) error {
+// resolve selects the authority's cut and each transaction's verdict in it. Every grant
+// goes through Select, but a slot that nobody chose is left out of the cut: it is the last
+// one, and a later recovery need not know its grant.
+//
+// If that last slot is all that waits, it need not be asked again when a later authority was
+// started from this chain without it.
+func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
+	err := c.choose(evidence, baseline, nil)
+	open, one := c.open()
+	if !one || !errors.Is(err, ErrWaiting) {
+		return err
+	}
+	if c.choose(evidence, baseline, &open) == nil && c.decidedLater(c.digest(baseline)) {
+		return nil
+	}
+	c.cut, c.verdicts = nil, nil
+	return err
+}
+
+// choose is resolve for all grants but without.
+func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *record.NormalRef) error {
 	in := selection.Input{Choices: c.choices, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
 	last := map[record.Launch]uint64{}
 	var phases []selection.TxnPhase
 	for ref, g := range c.grants {
-		// A choice is synced together with its fragment. A fragment alone is
-		// a torn tail: that grant was never chosen.
-		if _, ok := c.chosen[ref]; !ok {
+		if without != nil && ref == *without {
 			continue
 		}
 		h := g.header
-		if h.Baseline != baseline {
-			return fmt.Errorf("%w: serial %d rests on another history than the one recovered before it", ErrContradiction, h.Slot.Serial)
+		in.Frontier.Through = max(in.Frontier.Through, h.Slot.Serial)
+		last[h.OriginLaunch] = max(last[h.OriginLaunch], h.Slot.Serial)
+		if err := g.restsOn(baseline); err != nil {
+			return err
+		}
+		if _, ok := c.chosen[ref]; !ok {
+			in.Grants = append(in.Grants, unchosen(g))
+			continue
 		}
 		switch g.rec.Payload.(type) {
 		case record.TxnHome, record.TxnLifetime:
@@ -300,12 +369,22 @@ func (c *lineage) resolve(baseline record.Hash) error {
 		}
 		sg, phase, _ := selection.PhaseOf(ref, g.rec)
 		in.Grants, phases = append(in.Grants, sg), append(phases, phase)
-		in.Frontier.Through = max(in.Frontier.Through, sg.Serial)
-		last[sg.Origin] = max(last[sg.Origin], sg.Serial)
 	}
-	for l, serial := range last {
-		in.Reports = append(in.Reports, selection.CloseReport{OriginCloseReport: record.OriginCloseReport{Origin: l, Reporter: l, State: 3, IssuedThrough: serial}})
+	for _, g := range c.ledger {
+		if err := g.restsOn(baseline); err != nil {
+			return err
+		}
+		if _, known := c.grants[g.ref]; !known && (without == nil || g.ref != *without) {
+			in.Frontier.Through = max(in.Frontier.Through, g.header.Slot.Serial)
+			last[g.header.OriginLaunch] = max(last[g.header.OriginLaunch], g.header.Slot.Serial)
+			in.Grants = append(in.Grants, unchosen(g))
+		}
 	}
+	gone, err := c.survey(evidence, &in)
+	if err != nil {
+		return err
+	}
+	closeOrigins(&in, last, gone)
 	for stream, ref := range c.through {
 		in.Sources = append(in.Sources, record.SourceCoverage{Stream: stream, Holder: ref.Creator, Through: ref.Sequence, Last: ref})
 	}
@@ -313,12 +392,31 @@ func (c *lineage) resolve(baseline record.Hash) error {
 	if err := blocked(d.Blocks, d.Quarantined()); err != nil {
 		return err
 	}
+	d.Cut = slices.DeleteFunc(d.Cut, func(s selection.Slot) bool { return s.Basis == selection.BasisClosedAbsence })
 	t := selection.SelectTransactions(selection.TxnInput{Cut: d.Cut, Phases: phases})
 	if err := blocked(t.Blocks, t.Quarantined()); err != nil {
 		return err
 	}
 	c.cut, c.verdicts = d.Cut, t.Transactions
 	return nil
+}
+
+// restsOn refuses a grant that names another history than the one recovered before its
+// authority. It needs no choice for that: its sequencer started from the history it names.
+func (g grant) restsOn(baseline record.Hash) error {
+	if g.header.Baseline != baseline {
+		return fmt.Errorf("%w: serial %d rests on another history than the one recovered before it", ErrContradiction, g.header.Slot.Serial)
+	}
+	return nil
+}
+
+// unchosen is a grant as Select takes it, of whatever kind.
+func unchosen(g grant) selection.Grant {
+	out := selection.Grant{Ref: g.ref, Serial: g.header.Slot.Serial, Origin: g.header.OriginLaunch, Dependencies: g.header.Dependencies}
+	if p := g.header.Predecessor; p != nil {
+		out.Predecessor = p.Slot.Serial
+	}
+	return out
 }
 
 func blocked(blocks []selection.Block, quarantined bool) error {

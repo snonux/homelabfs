@@ -140,6 +140,7 @@ func TestClosedSessionStaysClosed(t *testing.T) {
 // state and again in the middle of the resumption. A floor or tombstone that
 // was proven once is proven from the first moment of every successor.
 func TestRetirementSurvivesACrashInEveryState(t *testing.T) {
+	t.Parallel()
 	begin := func(t testing.TB) (*world, func()) {
 		w := newWorld(newRig(t, BugNone))
 		w.ready(w.lw)

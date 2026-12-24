@@ -73,6 +73,7 @@ func TestTransactionKeptCopiesOutliveTheOwnersDisk(t *testing.T) {
 		f.log.durable = nil // the disk
 		next, in = f.recovery(uid(9), uid(8))
 		in.Evidence.Journals = slices.DeleteFunc(in.Evidence.Journals, func(j origintxn.Journal) bool { return j.Node == uid(6) })
+		sealDisks(&in.Evidence)
 		in.Evidence.Equivalents = append(kept, in.Evidence.Equivalents[len(in.Evidence.Equivalents)-1]) // the new B's
 		if err := f.serve(next, in); err != nil {
 			t.Logf("message %d: %v", n, err)

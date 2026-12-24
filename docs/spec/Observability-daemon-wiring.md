@@ -116,9 +116,9 @@ The rules of the NFS export supervisor and its own textfile: [Alarms](CSI-superv
 
 `HomelabFSHistoryFilling` names the limit. At 100 % of its growth limit every
 write and create gets `NO_SPACE`; removes go on until the limit itself, at least
-256 of them on an [NFS volume](../NFS-guest-path.md). No daemon configuration
-trims the journal yet, so deleting files uses up more history and a restart
-gives nothing back. What to do depends on the limit:
+256 of them on an [NFS volume](../NFS-guest-path.md). The key [`trim`](Configuration.md#trim) lets the journal drop what a checkpoint
+covers; it is off by default and has passed no lab window. Without it deleting
+files uses up more history and a restart gives nothing back. What to do depends on the limit:
 
 - `bytes`, `segments`: raise `nfs_logical_bytes` (at most 128 MiB) and restart;
   both limits grow with it. Keep it: a start refuses a history over its limits.
