@@ -1,7 +1,8 @@
 # Coordination allocation and admission storage
 
 > **What:** The coordination service on etcd or memory: capabilities, policy,
-> allocation, closure reservation and reads. **When:** Before changing
+> allocation, closure reservation and reads. The daemon only reads grants with it, off
+> by default. **When:** Before changing
 > internal/coordination or its etcd use. **Sections:** Principal capabilities
 > and namespace; Policy and manual emergency admission; Allocation and
 > uncertain outcomes; Closure reservation (RC02 addendum);
@@ -21,8 +22,12 @@ and per-volume Allocate API alone cannot activate that authority; successor
 schemas and closure-aware transition integration remain unimplemented.
 
 Task `cr3` implements `internal/coord`, an infrequent control-plane client with
-an etcd v3 backend and an in-memory simulator. Neither backend is connected to
-filesystem operations, normal-node startup or automatic takeover. Normal I/O
+an etcd v3 backend and an in-memory simulator. One use in the daemon exists, off by
+default: with
+[`all_origin_etcd_endpoints`](Replication-protocol-W1-config.md) a node **reads** the
+grants once at its start, for its promise floor (until 2026-12-24 this text said that no
+backend is connected to a node's start). Filesystem operations and automatic takeover use
+neither backend, and no daemon allocates, reserves or activates. Normal I/O
 must use locally installed validated authority without an etcd query per operation.
 
 An allocation authorizes **starting takeover only**. It provides no serving
@@ -230,7 +235,8 @@ governs.)
 
 **No grant at reserve.** `Allocate` binds an owner, which must be an admitted
 member of the volume's placement, and a fresh incarnation. The prospective A
-is chosen only at `M1`, so reserve writes **no** `grants/<volume>`: the
+is [intended since `D1`](Takeover/03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b)
+and confirmed at `M1`, but owns nothing before activation, so reserve writes **no** `grants/<volume>`: the
 allocation that authorizes the recovery is the attempt record plus its
 reservations (`Controller` names who runs it; that is not an owner). The
 grant is written at activation, naming the activated sequencer.
@@ -268,7 +274,8 @@ volume, one commits, and the loser either supersedes the winner by the rule
 above (the superset) or rediscovers (the subset). The rule is the same after X
 activated: a later transition reserves at least the whole activated closure,
 because closures never split implicitly. Y carries forward the promises and
-evidence of every attempt it supersedes.
+frames of every attempt it supersedes, but none of its closes or attestations
+([rule](Takeover/08-rc01-close-and-notes.md#t2-proof-per-attempt)).
 
 **Activate** is one transaction. It compares, for every member, that
 `reservations/<volume>` still has the revision this attempt wrote, that

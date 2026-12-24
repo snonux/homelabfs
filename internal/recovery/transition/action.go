@@ -8,7 +8,8 @@ import (
 
 // Request is one step's identical request. Its idempotency key is (Attempt,
 // Step.Code, Instance): a retry after a crash or a lost reply sends the same
-// key, never a new one, so a participant answers it from persisted state.
+// key, never a new one, so a participant answers it from persisted state. Only C3 may
+// follow a broker's UNKNOWN with a new request (Takeover, part 8, T2); not built yet.
 type Request struct {
 	Attempt  record.UUID
 	Header   AttemptHeader

@@ -28,7 +28,9 @@
 //     the grant's fixed result; an exact durable DECLINE gives NO_EFFECT; an
 //     unchosen grant gives NO_EFFECT only when its origin's own sealed report
 //     closes the lifetime. An equivalent never proves absence. Anything else
-//     is an unknown choice.
+//     is an unknown choice. Select does not see a report that ends too early, has
+//     another frame than a copy, or comes from a disk with a mark of loss: the
+//     caller must refuse those first (Takeover, part 1, "A seal can end too early").
 //   - Sources. Each chosen slot's choice and fragment frames, and a COMMIT's
 //     dependencies, must lie inside a durable prefix some holder preserved.
 //

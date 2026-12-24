@@ -296,7 +296,9 @@ runbook forbids it, and `observe` still sees such a guest's process.
   supervision is tied to the process and refuses the second one, so there is no
   attestation, but nothing enforces "one identity, one process" here.
 - The UUIDs of a launch are only printed. Nothing records them or tells the
-  daemon in the guest.
+  daemon in the guest. So a stop closes no daemon launch yet: that needs a
+  [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
+  does not exist.
 - Go's `flock` and FreeBSD's `lockf` exclude each other: shown on FreeBSD
   15.1-RELEASE-p8 in a VM (reported to review 1), where SIGKILL freed the lock at
   once and a detached child did not keep it. Open: f3's ZFS paths and the guard's
@@ -366,8 +368,10 @@ it keeps it in the run's evidence folder, or the digest leads to nothing.
 **Refused,** with no role returned and nothing stopped:
 
 - a file that is missing, damaged, not root's or writable by others;
-- an inventory of another run, allowlist, node or launch. A daemon that started again has
-  a new incarnation, so what was found before no longer counts;
+- an inventory of another run, allowlist, node or launch. Its `incarnation` and `launch` are
+  compared with those of the request, and these are the guest's. So a daemon that started
+  again in the same guest is **not** noticed here (this said the opposite before 2026-12-24);
+  that needs the [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join);
 - a `cluster_sha256` or `loaded_cluster_sha256` of **any** guest that is not the digest of
   the cluster file: it runs with other volumes than the broker knows;
 - an enrolled guest that is missing, twice in it or not `complete`, or a guest that is not
