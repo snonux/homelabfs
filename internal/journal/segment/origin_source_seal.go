@@ -71,16 +71,23 @@ func decodeOriginSeal(b []byte) (originSeal, error) {
 }
 
 // sealOpen seals the current open instance before a rollover. Any failure is
-// uncertain and poisons the source; a partial seal blocks reopen.
+// uncertain and poisons the source; a partial seal blocks reopen, but for a copy
+// (openCutSeal).
 func (s *OriginSource) sealOpen(ctx context.Context, write originWriter) error {
-	seal := originSeal{index: s.base + uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
-	copy(seal.sha256[:], s.openHash.Sum(nil))
+	seal := s.openSeal()
 	if err := write(ctx, originSealName(int(seal.index)), seal.encode()); err != nil {
 		return err
 	}
 	s.sealed = append(s.sealed, seal)
 	s.resetOpen(s.next)
 	return nil
+}
+
+// openSeal is the seal of the open instance as it is now.
+func (s *OriginSource) openSeal() originSeal {
+	seal := originSeal{index: s.base + uint64(len(s.sealed)), first: s.openFirst, last: s.next - 1, bytes: uint64(s.openBytes)}
+	copy(seal.sha256[:], s.openHash.Sum(nil))
+	return seal
 }
 
 func originSealName(index int) string { return fmt.Sprintf("x%020d.seal", index) }

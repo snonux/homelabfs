@@ -17,9 +17,9 @@
 // the suffix to ordinary Ingest. ResyncPhase derives the phase from files
 // alone. Nothing staged is visible before the root pointer names D.
 //
-// A copy whose last frame a kill cut off within its write opens again: the
-// beginning of that frame is set aside unchanged, and its origin sends the frame
-// again (cut.go). A copy that fails to open or verify for any other reason (other
+// A copy whose last write a kill cut off opens again: the beginning of that frame
+// or seal is set aside unchanged; its origin sends the frame again, and the next
+// frame writes the seal again (cut.go). A copy that fails to open or verify for any other reason (other
 // damage, a stray name) blocks only that stream (StateFailed); stray names in
 // v's copy tree are reported by Strays. A torn frame in r's own stream, a
 // checkpoint included, makes the caller's OpenRollingOriginSource fail closed

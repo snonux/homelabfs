@@ -1,0 +1,82 @@
+package segment
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// A kill within the write of a seal (task 9d5, U1b). The seal is written after every
+// frame of its instance is synced and before the first frame of the next one. So the copy
+// then has only whole frames, and nothing in it depends on the seal: its 80 bytes follow
+// from the frames, and the next frame writes it again.
+
+// openCutSeal opens a copy that the plain open refused, if surely nothing but the end of
+// its last seal is missing. The beginning of the seal is moved unchanged to CutEnd.Path.
+// Anything else is refused with the error of the plain open, and nothing is changed.
+func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed *record.NormalRef, refused error) (*OriginSource, *CutEnd, error) {
+	s, err := newOriginSource(backend, stream, limits)
+	if err != nil {
+		return nil, nil, refused
+	}
+	layout, err := s.discover(ctx)
+	if err != nil || len(layout.seals) == 0 {
+		return nil, nil, refused
+	}
+	index := layout.seals[len(layout.seals)-1]
+	name := originSealName(int(index))
+	data, err := s.readFile(ctx, name, 0, originSealSize-1)
+	if err != nil {
+		return nil, nil, refused // whole, or no private file: the plain open named the damage
+	}
+	if err := s.surelyCutSeal(ctx, layout, data, confirmed); err != nil {
+		return nil, nil, fmt.Errorf("%w; its last seal %d is not set aside: %w", refused, index, err)
+	}
+	next := s.next
+	end := &CutEnd{TornTail: record.TornTail{Stream: stream, Sequence: next, Length: uint64(len(data)), SHA256: sha256.Sum256(data)}, Seal: true}
+	end.Path = fmt.Sprintf("%s/x%020d.%x.partial", TornEvidenceDirectory(stream), index, end.SHA256[:])
+	if err := moveAside(ctx, backend, stream, name, end.Path, end.TornTail, true); err != nil {
+		return nil, nil, fmt.Errorf("%w; its last seal %d is not set aside: %w", refused, index, err)
+	}
+	if s, err = goOnAt(ctx, backend, stream, limits, next); err != nil {
+		return nil, nil, err
+	}
+	return s, end, nil
+}
+
+// surelyCutSeal reads the copy without its last seal, of which data is there, and leaves s
+// at its end. It refuses unless every frame is whole, they are exactly those that the seal
+// would end, that seal was due, and data is its beginning. A frame behind the instance
+// means that the seal was whole once: then it is damage. So is a confirmed frame that is
+// missing, or another one in its place.
+func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, data []byte, confirmed *record.NormalRef) error {
+	index := layout.seals[len(layout.seals)-1]
+	layout.seals = layout.seals[:len(layout.seals)-1]
+	p, err := s.plan(ctx, layout, false)
+	if err != nil {
+		return err
+	}
+	if p.base+uint64(len(p.top)) != index {
+		return fmt.Errorf("%w: it is not the seal of the last instance", ErrNotCutOff)
+	}
+	if err := s.adopt(ctx, p, layout.highFrame, false); err != nil {
+		return err
+	}
+	// A seal is written only when the next frame does not fit, whatever its size.
+	if s.next == s.openFirst || s.fitsOpen(record.MaxFrame) {
+		return fmt.Errorf("%w: its instance still has room, so no seal was due", ErrNotCutOff)
+	}
+	if !bytes.HasPrefix(s.openSeal().encode(), data) {
+		return fmt.Errorf("%w: it is not the beginning of the seal of frames %d to %d", ErrNotCutOff, s.openFirst, s.next-1)
+	}
+	if confirmed == nil {
+		return nil
+	}
+	if confirmed.Sequence >= s.next {
+		return fmt.Errorf("%w: this node confirmed frames behind it, up to frame %d", ErrNotCutOff, confirmed.Sequence)
+	}
+	return s.holdsConfirmed(ctx, *confirmed)
+}

@@ -81,7 +81,7 @@ guessed: nothing is sent to it, and every trim waits.
 
 A checkpoint is written only for frames that are synced. A failed sync in a copy
 ends that copy until the next install. If the write of its last frame was cut off, that
-install sets the beginning of the frame aside, says "copy cut short", and the creator sends the
+install sets the beginning of the frame (or seal) aside, says "copy cut short", and the creator sends the
 frame again ([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)).
 
 **A copy that lost frames is reported at the start** (review F1). Every lifetime

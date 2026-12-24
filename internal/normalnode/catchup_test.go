@@ -253,11 +253,54 @@ func TestCatchUpCopyCutShort(t *testing.T) {
 	for _, s := range c.svc {
 		s.step(t.Context())
 	}
-	if !c.reported(roleB, "copy cut short: ") || !c.reported(roleB, "ended within frame 3, ") || !c.reported(roleB, "kept as replica-v3/torn-evidence/") {
+	if !c.reported(roleB, "copy cut short: ") || !c.reported(roleB, "ended within frame 3, ") || !c.reported(roleB, "is in no receiver checkpoint of this node") || !c.reported(roleB, "kept as replica-v3/torn-evidence/") {
 		t.Fatalf("B says %q", c.reports[roleB])
 	}
 	c.openAll()
 	c.until("C's stream after the reinstall", func() bool { return c.through(roleC, roleB) >= 5 })
+}
+
+// The same for the seal of an instance: B's log names the seal, C's stream goes on, and
+// each later start names what lies set aside.
+func TestCatchUpCutSeal(t *testing.T) {
+	limits := segment.OriginLimits{Instance: segment.Limits{Segments: 8, Bytes: 1 << 20}, Instances: 32}
+	c := newCatchUpWorldWith(t, 91, CatchUpOptions{Interval: time.Millisecond}, limits, func(*catchUpWorld) {})
+	c.openAll()
+	copied := func(n uint64) func() bool { // the checkpoints wait: these instances are small
+		return func() bool { return c.svc[roleB].current().receiver.Status(c.own(roleC).Stream()).Through >= n }
+	}
+	c.write(roleC, 8)
+	c.until("C's first instance at B", copied(8))
+	inCopy := fmt.Sprintf("/%s/", c.w.nodes[roleC].launch.Node)
+	var next atomic.Bool
+	cut := func(op string) error {
+		if strings.HasPrefix(op, "create replica-v3/") && strings.Contains(op, inCopy) && strings.HasSuffix(op, ".seal") {
+			next.Store(true)
+		} else if op == "write" && next.Swap(false) {
+			return errInjected // half of it is in the file
+		}
+		return nil
+	}
+	c.disks[roleB].step.Store(&cut)
+	c.write(roleC, 1)
+	c.until("the failure's report", func() bool { return c.reported(roleB, errInjected.Error()) })
+	c.disks[roleB].step.Store(nil)
+	restart := func() {
+		c.w.install()
+		for _, s := range c.svc {
+			s.step(t.Context())
+		}
+	}
+	restart()
+	if !c.reported(roleB, "copy cut short: ") || !c.reported(roleB, "within the seal behind frame 8, 40 bytes") || c.reported(roleB, "cut writes kept: ") {
+		t.Fatalf("B says %q", c.reports[roleB])
+	}
+	c.openAll()
+	c.until("C's stream after the reinstall", copied(9))
+	restart()
+	if !c.reported(roleB, "cut writes kept: ") || !c.reported(roleB, "1 ends of cut writes") {
+		t.Fatalf("B says %q", c.reports[roleB])
+	}
 }
 
 // Whatever step of B's disk fails, and with a crash after it: a checkpoint

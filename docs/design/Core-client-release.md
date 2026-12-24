@@ -66,11 +66,25 @@ on the disk, and it took no frame any more. `segment.OpenCutCopy` opens it again
   stream stays where it is.
 - *A kill within the repair* leaves the frame in one of the two places. The next open syncs both and comes to the same end.
   The same frame may be cut at the same byte again.
+- *Each later start names what lies there* as `cut writes kept`, with the directory and the number of files: a kill
+  between the move and its log line hides nothing.
+
+**A seal that was cut off** (U1b). A seal of 80 bytes ends each instance (4096 frames or 64 MiB in the daemon). It is written
+after every frame of the instance is synced and before the next frame, so no frame is missing and its bytes follow from
+the frames. The part that is there is moved like a cut frame, as `x<number>.<sha>.partial`; the log names the seal, and the next
+frame writes the same seal again. Surely a cut seal is only this, and all of it is checked before anything moves:
+
+- it is the last seal, right behind the last instance, shorter than 80 bytes, and the exact beginning of the seal that
+  the frames on the disk give;
+- every frame of the copy is whole, none is missing, and no frame, whole or cut, lies behind that instance: its write
+  would have needed the whole seal;
+- the instance is full: it has all its frames, or the largest frame would not fit;
+- this node's latest checkpoint names no frame behind it, and the frame that it names is there with its hash.
 
 **Refused as before**, with the old error and not a byte changed: a last frame of full length with wrong bytes, or
 one with zeros for a part of its magic, version, stream or sequence; the beginning of another frame; a whole frame with wrong
 length fields; frames behind it, or one missing before it; a cut frame in a sealed instance; a frame that this
-node confirmed, or another one than confirmed before it; and any cut frame while one of this node's earlier journals does
+node confirmed, or another one than confirmed before it; a seal for which one of the points above does not hold; and any cut frame or seal while one of this node's earlier journals does
 not open, because then nobody knows what it confirmed.
 
 **Who learns that the copy is shorter.**
@@ -81,20 +95,31 @@ not open, because then nobody knows what it confirmed.
 | C, or A if the copy is B's | nothing: a node reports only its own copy | nothing |
 | This node | the memory role starts empty | its next checkpoint names the end that is there |
 
-**Without any new key** three things change. A copy with a cut end opens, where the catch-up said "journal stream corruption"
-until somebody acted. The open of each copy makes one more look at the disk, for `torn-evidence`. And a node may have that directory.
-A node's *own* stream with a cut end is refused as before: others may have been told of it.
+**Without any new key** three things change. A copy with a cut last frame or seal opens, where the catch-up said "journal stream corruption"
+until somebody acted. The open of each copy looks at the disk for `torn-evidence` and lists it. And a node may have that directory.
+A node's *own* stream with a cut end, a seal too, is refused as before: others may have been told of it.
 
 **Limits.** A frame that was confirmed by a reply only, with no checkpoint yet, and whose file was shortened by a
 fault of the disk later, looks the same as a cut one. It is set aside, and O still has it: O lets frames go only on
 checkpoints. If the disk lost synced bytes *and* the checkpoint, the copy just ends earlier, as it did when whole files were lost.
 
-**Still open.** A kill within the write of a *seal*, which ends each instance (4096 frames or 64 MiB in the daemon), refuses the copy as
-before (`TestCutSealIsStillRefused`); 6c5 needs that too. A copy that was resynced and has no frame yet, and the copy of an origin
-that left, are not repaired.
+A receiver checkpoint is not the only thing that rests on a copy (W4). A *closure checkpoint* of A and a *release* of the memory role
+rest on synced frames of A's copy that no receiver checkpoint may name yet. No kill and no power loss cuts those. A fault of the disk
+after the sync can, and then the frame is set aside like a cut one: O still has it and sends it again, but until then
+A has it neither in the copy nor in the memory role. So the log says only what the code knows: the frame "is in no receiver checkpoint of this node".
 
-**Tests.** `receiver/cut_test.go`: a cut at every byte of the frame, a power loss at every step of the repair, torn
-writes by seed, each refusal. `TestR9d56c2TornTailAfterARelease`: with released frames; its case `power, torn` leaves zeros within the
+What was set aside is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`).
+An honest origin cannot send another one: its own stream has one frame per number. The bytes are kept for whoever wants to compare.
+
+**Still open.**
+
+- A last frame of *full length* with wrong bytes, and damage in the middle, refuse the whole copy, also the whole frames before
+  it (W2). A disk that makes the length durable before the data ends most power losses within a write so: in the review all 127
+  block patterns of one frame with full length and wrong bytes were refused. The same holds for a seal of 80 bytes. Only a checkpoint or O could tell it from damage of a confirmed frame.
+- A copy that was resynced and has no frame yet, and the copy of an origin that left, are not repaired.
+
+**Tests.** `receiver/cut_test.go` and `cut_seal_test.go`: a cut at every byte of the frame and of the seal, a power loss at every step
+of the repair and of the writes after it, torn writes by seed, each refusal. `TestCatchUpCutSeal`: both log lines. `TestR9d56c2TornTailAfterARelease`: with released frames; its case `power, torn` leaves zeros within the
 magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame again.
 
 ## Next
@@ -104,6 +129,18 @@ in the memory role for ever and is reported at each step. Nothing trims today, a
 Once limits fall, such slots fill the role. Decided for 6c5: a trim of A's copy waits until the
 memory role and the view have released the slot. The other way, to take the checkpoint that covered
 the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy` of the design goes with it.
+
+**Condition for 6c5: A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
+confirmed, so no copy is repaired. Until 6c5 this only delays A. From 6c5 on A's copy may be the only place on A with the
+bytes of a released slot. Decided: such an A counts as a node without a copy. It retires, releases and serves nothing by
+its copies until its own tail is released on the existing way (`ReleaseOriginTornTail` with its authority); then the copies are
+opened again and repaired. No second way decides about the own tail. A test cuts both ends at one power loss.
+
+**Condition for 6c5: a lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
+copy is refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
+once O has sent the very frame of that number, with the confirmed hash where one is known, and the bytes on the disk are its beginning. If O no
+longer has it, the copy stays refused. Neither is a few lines, because an open has no session with O. Until then
+an operator must first make sure that O has the frame. 6c5 also asks `holdsConfirmed` for the frames of A's last closure checkpoint (W4).
 
 **Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:

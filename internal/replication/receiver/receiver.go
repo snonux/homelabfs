@@ -157,6 +157,7 @@ type Receiver struct {
 	maxBytes  int64
 	strays    []string
 	aside     []SetAside
+	kept      []KeptAside
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it

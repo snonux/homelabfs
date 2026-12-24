@@ -223,24 +223,29 @@ func ReleaseOriginTornTail(ctx context.Context, backend Backend, stream record.O
 	if err := release.Authorize(ctx, release.Sealed); err != nil {
 		return nil, fmt.Errorf("torn tail authority/evidence: %w", err)
 	}
-	evidenceDir := TornEvidenceDirectory(stream)
 	if !done {
-		if err := moveTorn(ctx, backend, stream, release.Sealed, release.Repeated); err != nil {
+		if err := moveAside(ctx, backend, stream, originName(release.Sealed.Sequence), TornEvidencePath(release.Sealed), release.Sealed, release.Repeated); err != nil {
 			return nil, err
 		}
 	}
-	if err := backend.SyncDir(ctx, evidenceDir); err != nil {
+	return goOnAt(ctx, backend, stream, release.Limits, release.Sealed.Sequence)
+}
+
+// goOnAt makes a move into the evidence tree durable and opens the stream, which must
+// continue at the frame next.
+func goOnAt(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, next uint64) (*OriginSource, error) {
+	if err := backend.SyncDir(ctx, TornEvidenceDirectory(stream)); err != nil {
 		return nil, err
 	}
 	if err := backend.SyncDir(ctx, OriginDirectory(stream)); err != nil {
 		return nil, err
 	}
-	s, err := OpenRollingOriginSource(ctx, backend, stream, release.Limits)
+	s, err := OpenRollingOriginSource(ctx, backend, stream, limits)
 	if err != nil {
 		return nil, err
 	}
-	if s.next != release.Sealed.Sequence {
-		return nil, fmt.Errorf("origin source continues at %d, not released %d: %w", s.next, release.Sealed.Sequence, ErrCorrupt)
+	if s.next != next {
+		return nil, fmt.Errorf("origin source continues at %d, not released %d: %w", s.next, next, ErrCorrupt)
 	}
 	return s, nil
 }
@@ -267,17 +272,17 @@ func locateTorn(ctx context.Context, backend Backend, stream record.OriginStream
 	return true, nil
 }
 
-// moveTorn performs steps 2-5: private evidence parents, fsync of the partial
-// file, an absent target (or, with repeated, an equal one), and the atomic rename.
-func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, torn record.TornTail, repeated bool) error {
+// moveAside performs steps 2-5 for the partial file name of the stream: private evidence
+// parents, fsync of the file, an absent target (or, with repeated, an equal one), and the
+// atomic rename. torn has the length and the hash of its bytes.
+func moveAside(ctx context.Context, backend Backend, stream record.OriginStream, name, target string, torn record.TornTail, repeated bool) error {
 	if err := mkdirPrivate(ctx, backend, TornEvidenceDirectory(stream), ErrTornRefused); err != nil {
 		return err
 	}
-	source := OriginDirectory(stream) + "/" + originName(torn.Sequence)
+	source := OriginDirectory(stream) + "/" + name
 	if err := syncExisting(ctx, backend, source, nil); err != nil {
 		return err
 	}
-	target := TornEvidencePath(torn)
 	if _, err := backend.Stat(ctx, target); err == nil {
 		if !repeated || verifyEvidenceAt(ctx, backend, target, torn) != nil {
 			return fmt.Errorf("%w: evidence target exists while the stream file remains", ErrTornRefused)
