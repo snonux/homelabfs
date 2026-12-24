@@ -3,9 +3,10 @@
 > **What:** an independent look at the run sheet, the power-cut tool and its scripts before the window that
 > cuts the real daemon with its trim key. **When:** before the fill is released. **Sections:** verdict,
 > findings, 1 to 5 the five questions, 6 the author's note, 7 what was run and what was not,
-> 8 the rehearsal on FreeBSD, with the time of `bound`.
+> 8 the rehearsal on FreeBSD, with the time of `bound`, **9 the second look at `21c7c9f7`**, whose verdict
+> replaces the one below.
 
-## Verdict
+## Verdict of the first look
 
 **PASS with conditions.** The window may run once these are done:
 
@@ -185,3 +186,92 @@ each case, so that a loss stops the run at once, and note `window passed` only w
 hidden by it, and Power-cut-verdict.md explains it. What counts is `judge` after `finish`, step 5 of the sheet;
 a VM's folder wants the same. Worth having, but no condition: both drivers judge once more after the last line of
 `state`, for "or its driver was killed" is a false alarm at the end of a good run.
+
+## 9. Second look: `21c7c9f7`
+
+**PASS with conditions.** All of W1 to W8 are met as far as I asked. Two small things are left before the window,
+and neither changes what runs in the guest, so the VM cuts need not be repeated for them:
+
+1. **N1:** a daemon that dies *before* its point must not be passed over either (judge, or a rule in the sheet).
+2. **N3:** the sheet's steps name the VM run and say what to do if the window stops half way.
+
+| | Met | How it was checked |
+|---|---|---|
+| W1 | **yes**, as asked; N1 is the rest of it | `TestReviewADaemonThatDiesByItself` is green |
+| W2 | **yes** | `acks.json` has the last state, 2 cuts in a start are needed, no word is a hole |
+| W3 | **yes** | half a frame is `T`, and no sample |
+| W4 | **yes** | the point comes in rounds 5 and 10, 17 and 22; rounds 14 to 20 have each point once |
+| W5 | **yes** | the Python test is green, and `bound` has left the window |
+| W6 | **yes** | excused only if the tool counted no redone frame |
+| W7 | **yes** | the three sentences are right now |
+| W8 | **yes** | `bound` is out; the VM's logs and sums are committed; `Performance.md` says "the work, not the time" |
+
+| New | Weight | What | Shown by |
+|---|---|---|---|
+| N1 | **low to medium** | The daemon dies or refuses a command before its point, for example in the volume's first trim: `round 5 was never cut`, and `all` can be PASS | `TestReviewADaemonThatDiesInItsFirstTrim` (red) |
+| N3 | **low to medium** | An operator who follows section 3 of the sheet meets neither the VM run nor a way out | reading |
+| N2 | low | A writer whose standard output is closed is ended by SIGPIPE; its daemon lives on | `TestReviewWriterEndsItsDaemon` (red, needs `HFS_POWERCUT_LOOP=1`) |
+
+**(1) Death and refusal.** *Behind the point* every one that the writer sees is a FAIL: an error of a command (E)
+and a start after a kill that is refused (N), whether the round was cut or not. The writer cannot report a daemon that dies
+in the last moment before the cut, or one that hangs for less than the client's 60 s; the volume is
+compared all the same.
+*Before the point* it is not (N1). The job reaches its point only when the first trim is done, so a crash in that
+trim falls here, and the machine runs for certain, as no cut was asked for. In the window the driver stops
+(`the round never came to its cut`), so that run has no `RESULT PASS window`. But the sheet then reads as INCONCLUSIVE, with a
+second window "judged together", and the judge says `PASS all` over the two (16 rounds, the death only in a line). My first report asked only for the time
+behind the point; that was too little. *Asked for:* `E daemon command N` is a FAIL at any time (the judge alone
+can do that), or the sheet lists it under FAIL. A first start that fails may be a hole instead, for it can be the set-up.
+
+*Can a sound run be failed?* I found no way. When the writer ends its own daemon it does say `E daemon behind its
+point`, but by then the recorder has ended or the connection is gone. Reserved ports do not run out: 688 starts in 60 s
+here, no refusal. What stays: one call over 60 s or one start over 2 min on f3 is a FAIL by the clock. A FAIL whose
+text says so has to be read as that first.
+
+**(2) No sample, no excuse for a loss.** The judge looks at the volume before it asks whether the round is a
+sample. `TestReviewNoSampleHidesNoLoss` takes the three reasons (half a frame after a kill, nothing to redo, no data to
+redo), each with six results (short, lost, wrong, refused, torn and short, zeros): 18 times FAIL. One limit, older than this
+change: "nothing to redo" is the start's own word. If it overlooked frames, the start that verifies the volume would
+have to show it; nobody compares the count with the journal.
+
+**(3) The zeros on ext4: out of reach.** `excuseZeros` is in a `_test.go` file, so no binary has it. In the product
+code `Zeros` only adds a text to a FAIL, and the text that ext4 gave is `N` for the daemon's job as well
+(`TestReviewZerosUnderTheRecorderFail`). The rehearsal's excuse covers *any* refusal under the recorder if the
+later start met zeros; that is wide, but it judges nothing of the lab.
+
+**(4) The writer that waits.** Right for what it was made for: the volume is free when `Write` returns, and 10 s
+bound it. It does not help if the recorder's side of the pipe is gone: the next line that a job writes ends the
+program (SIGPIPE) before it kills anything, and the daemon keeps its volume and the address. In a window that
+needs a round without a cut or a lost connection. The driver stops then, the last `left` volume is another one, and the
+guest is stopped in `finish`; so nothing is lost and nothing passes. `signal.Ignore(syscall.SIGPIPE)` in `write` would
+do. No condition.
+
+**(5) The sheet.** The times add up: 16 to 22 min, plan 25, 40 without Rocky with r5's slow start of 11.5 min.
+`--first 13 --last 24` has every point as often as the first window. The first start of a new volume with the
+key is named as never cut, and the daemon's own code as shown by six cuts at most. That a start's length over a long journal
+on f3 is unknown is said rightly. But this window does give some of it: `acks.log` has the
+milliseconds of every `D daemon starts` and `D daemon ready`. Step 6 should ask for them, as they also say how many cuts can
+fall into a start. In 20 such cuts so far (three rehearsals on ext4, r92) 14 did, so fewer than 2 of 6 is unlikely if f3 is
+alike.
+
+**(6) Half way (N3).** The driver is safe there: `owed`, `finish`, and no second `window` for the same run. The sheet is
+not enough by itself:
+
+- "Before the window the cuts are repeated in the VM" is the last paragraph of section 8. It belongs into step 1.
+- No step says what to do if the window stops or the workstation dies: `$W owed`, then
+  `$W finish --run "$RUN" --apply`, and Power-cut.md, section 6. Without that Rocky may stay down.
+- `RUN`, `W` and `OPTS` are gone in a new terminal, and `facts` are good for one hour. One line each.
+- After a STOP the run is over: the next one has a new name and `--first 13`. The sheet says that for
+  INCONCLUSIVE only.
+
+**The VM cuts of this commit** (r92, reported to this session, files not seen): 5 of 5 rounds count, no FAIL, no
+FINDING, 0 of 35 starts refused, INCONCLUSIVE only for the number of samples. `recover.l0-committed` was hit in round 5. One of
+two cuts of `daemon.starts` met a start. The rebuild of round 2 (`commit`) is a block at a version since the
+checkpoint; the judge does not call it a finding. This meets condition 5 above. Please commit the folder, as with r91.
+
+**What was run.** Old and new judge over the 7 stored runs (no option, `--trim`, `--undo`) and r4 with r5: the same
+bytes, the same status. All tests of the first look at this commit, green, but for the two of them that need the loop
+switch, which I did not repeat. The new tests are in `internal/powercut/review_window2_test.go`.
+`python3 tools/quickset.py 21c7c9f7` on the tests branch: builds, vet, lint and the fixed crash tests PASS; its
+result is FAIL only for the red test of N1. The one of N2 is skipped there without the loop switch.
+**Not run:** the full suite, the author's loop, FreeBSD, the lab.
