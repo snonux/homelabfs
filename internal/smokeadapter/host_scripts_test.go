@@ -19,7 +19,7 @@ func TestWriteHostScripts(t *testing.T) {
 		dir = t.TempDir()
 	}
 	for name, body := range map[string]string{"host-dir": hostDirBody, "node-init": nodeInitBody, "config": configBody, "volume-init": volumeInitBody,
-		"serve": serveBody, "stop": stopBody, "log": logBody, "remove": removeBody, "residue": residueBody} {
+		"serve": serveBody, "stop": stopBody, "log": logBody, "remove": removeBody, "residue": residueBody, "journal": journalBody} {
 		c, err := script{name: name, body: body}.command()
 		if err != nil || !strings.HasSuffix(c.line, "hfs-smoke") {
 			t.Fatalf("%s: %v", name, err)

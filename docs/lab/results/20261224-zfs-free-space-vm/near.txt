@@ -1,0 +1,9 @@
+kept /root/near.SJo5aG
+quota24M-append130 start 24552 KiB:  left 0-4 MiB: late max 104 KiB (32 looks)  left 4-8 MiB: late max 115 KiB (32 looks)  left 8-16 MiB: late max 121 KiB (63 looks)  left 16-64 MiB: late max 132 KiB (62 looks)
+quota24M-append32 start 24552 KiB:  left 0-4 MiB: late max 16 KiB (126 looks)  left 4-8 MiB: late max 19 KiB (128 looks)  left 8-16 MiB: late max 25 KiB (256 looks)  left 16-64 MiB: late max 256 KiB (255 looks)
+quota24M-two-writers start 24552 KiB:  left 0-4 MiB: late max 14 KiB (79 looks)  left 4-8 MiB: late max 16 KiB (80 looks)  left 8-16 MiB: late max 22 KiB (150 looks)  left 16-64 MiB: late max 255 KiB (154 looks)
+far-from-the-end start 6291432 KiB:  left >64 MiB: late max 40042 KiB (462 looks)
+small-pool start 73596 KiB:  left 0-4 MiB: late max 0 KiB (31 looks)  left 4-8 MiB: late max 14 KiB (31 looks)  left 8-16 MiB: late max 29 KiB (63 looks)  left 16-64 MiB: late max 1808 KiB (378 looks)  left >64 MiB: late max 2206 KiB (62 looks)
+near32833	144M	72.2M	71.8M
+quota12M-append4 start 12264 KiB:  left 0-4 MiB: late max 0 KiB (999 looks)  left 4-8 MiB: late max 0 KiB (1024 looks)  left 8-16 MiB: late max 4 KiB (1018 looks)
+END

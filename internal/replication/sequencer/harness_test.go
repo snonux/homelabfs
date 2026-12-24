@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -158,8 +159,9 @@ type fixture struct {
 	bSequence uint64 // B's own stream, for owner-origin acceptances
 	verifier  *verify.Verifier
 	budget    *admission.Budget
-	shared    *sequencer.StreamAllocator // A's stream when the shared allocator is configured
-	grantRaw  []byte                     // one real grant frame, for allocator tests
+	shared    *sequencer.StreamAllocator          // A's stream when the shared allocator is configured
+	grantRaw  []byte                              // one real grant frame, for allocator tests
+	real      map[record.Launch]*memory.Recipient // nil: M's acceptances are made up
 }
 
 func newAuthority() record.NormalAuthority {

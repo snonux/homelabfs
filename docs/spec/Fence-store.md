@@ -414,6 +414,10 @@ refusal. The end of the caller's context is neither. The broker looks:
 | the second and third stop | only prevents these. What the first did is still observed |
 | **the proof is signed** | is returned and audited. The recorded exit stays open: each further request or `EndExpired` looks again. The first refusal after its [longer 120 s](#looks-and-ends) ends it UNKNOWN without a proof. The guest is down and its launch revoked |
 
+The error says which it was (K1): `ErrOpen` for each refusal inside an accepted operation, and with it
+`ErrStopped` if the guest has ended and only the proof is missing. The same request asks again;
+another one gets `ErrConflict` until the operation has ended.
+
 **The look before the proof** is there because the proof closes every view of the request.
 If a view turned out to live in another guest, its clients go on there, and a proof would
 allow two writers. Nothing but the proof is lost: a new request with a new authorization, right
@@ -470,8 +474,11 @@ second attempt cannot stop a launch again, and it takes over no attestation of t
 one. For it the broker signs a **recorded stop**: *guest launch L ended, and its
 revocation still stood when you asked.* It is the evidence of the route
 [`guard-recorded-stop`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot).
-`Current` and the attestation verifier stay as strict as they are: the first check of a
-proof wants the guard exactly as attested.
+It does not make `Current` and the attestation verifier less strict: the first check of a
+proof wants the guard exactly as attested, and L's end seen before a later launch was allowed (K2;
+[way out](../lab/Fence-store.md#a-proof-that-the-first-check-refuses)). `Current` is told the launch. It refuses a
+tombstone that holds a recovery grant, and one whose revision is not that of L's revocation: then the later launch
+was stopped again before. The recorded stop asks the same.
 
 **L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's
 launch is another thing with an incarnation of its own. Without a join record of the two, which

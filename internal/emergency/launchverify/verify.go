@@ -212,7 +212,9 @@ func (noResolver) Resolve(record.Hash) ([]byte, error) { return nil, errors.New(
 
 type noGuards struct{}
 
-func (noGuards) Current(record.UUID, codec.GuardBinding) error { return errors.New("unused") }
+func (noGuards) Current(record.UUID, codec.NodeLaunch, codec.GuardBinding) error {
+	return errors.New("unused")
+}
 
 // binding is what every request of this evidence must carry, resolved
 // from the Plan itself.

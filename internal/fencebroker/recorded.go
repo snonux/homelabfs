@@ -130,19 +130,32 @@ func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	if op.req.AllowlistSHA256 != b.allowDigest {
 		return stored{}, fmt.Errorf("%w: launch %v was stopped under another allowlist", ErrTarget, t.Launch.Launch)
 	}
-	first, err := readState(b.cfg.Store, v.guard.revocation(t.Launch).Request)
-	if err != nil {
+	if err := b.seenInTime(v, t.Launch, g); err != nil {
 		return stored{}, err
-	}
-	if g.Revision != first.GuardRevision {
-		return stored{}, fmt.Errorf("%w: the end of launch %v was seen at guard revision %d, but it was revoked at %d: a later launch may have run before",
-			ErrHistory, t.Launch.Launch, g.Revision, first.GuardRevision)
 	}
 	if !v.guard.without(g) {
 		return stored{}, fmt.Errorf("%w: the tombstone of revision %d, at which the end of launch %v was seen, held a grant for a later launch",
 			ErrHistory, g.Revision, t.Launch.Launch)
 	}
 	return op, nil
+}
+
+// seenInTime refuses an end of launch l that was seen at another guard revision than the one at
+// which l was revoked: each grant and each other revocation is one more.
+func (b *Broker) seenInTime(v vmRecords, l codec.NodeLaunch, g codec.GuardBinding) error {
+	r := v.guard.revocation(l)
+	if r == (revocation{}) {
+		return fmt.Errorf("%w: launch %v is not revoked", ErrNotFound, l.Launch)
+	}
+	first, err := readState(b.cfg.Store, r.Request)
+	if err != nil {
+		return err
+	}
+	if g.Revision != first.GuardRevision {
+		return fmt.Errorf("%w: the end of launch %v was seen at guard revision %d, but it was revoked at %d: a later launch may have run before",
+			ErrHistory, l.Launch, g.Revision, first.GuardRevision)
+	}
+	return nil
 }
 
 // attested returns the guard in the attestation of a completed operation.

@@ -518,7 +518,11 @@ func TestOtherOperationsAreNotBuilt(t *testing.T) {
 		l := newLab(t, operation)
 		l.req.PreserveFailedData = true // only for L10
 		r, err := l.run(t)
-		if err != nil || !r.Terminal || r.Success || len(r.Checks) != 0 || !strings.Contains(r.Message, "is not built") || len(l.calls(t)) != 0 {
+		want := "is not built"
+		if slices.Contains(probeOperations, operation) { // built, and off unless the plan says so
+			want = "is off: the plan does not set live.guest_writes"
+		}
+		if err != nil || !r.Terminal || r.Success || len(r.Checks) != 0 || !strings.Contains(r.Message, want) || len(l.calls(t)) != 0 {
 			t.Errorf("%s: %+v, %v", operation, r, err)
 		}
 	}

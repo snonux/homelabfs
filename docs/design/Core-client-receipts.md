@@ -4,7 +4,7 @@
 > verifies that, the format and what other software does with it, the bounds after it with their answers, the cost.
 > **When:** before changing `storage.Image`, `logicalview.Store.Retire` or the baseline format, and before 6e.
 > **Sections:** What leaves; The floor; Who verifies it; The format; Replay; The bounds; The cost; Tests;
-> Defaults taken; For 6e. This summary is not normative; the text below, and above it the specs, decide.
+> Defaults taken; For 6e; The space of an object without a name (`tg5`, a design of its own, not built). This summary is not normative; the text below, and above it the specs, decide.
 
 2026-12-24. **Built**, with the key. It details the entry 6c6 of [Core-client-retirement.md](Core-client-retirement.md#sub-slices). Key:
 `all_origin_retirement`, off by default. Roles as there: **A** the sequencer, **O** the node with the call, **K** the cut of a checkpoint.
@@ -140,3 +140,138 @@ together read about 440 GB. That is the square of 6c4b, which 6c6 does not cure 
 **A replay from an older checkpoint needs more than `ReplayFloor`.** If the newest checkpoint is damaged and the one before it, at K0, is used with the
 frames after it, then A's floor was already higher than K0's, and a replay with the floor of K0 could refuse an acknowledged write. The rule for that way: the floor
 moves up with each replayed slot, as soon as its ID is in the ledger. Nobody replays from there today.
+
+## The space of an object without a name (tg5; design, not built)
+
+2026-12-24. Answers finding 1 of the second review of `tg5`: 29 saves by rename of a 1 KiB file fill 64 KiB for good.
+"Seen" is from a throwaway prototype on `b3efd95a`; the rest was read, not run. **B**, **C** are the nodes whose guests write.
+
+**The proposal in three sentences.** On this path an object ends with its last name, in the same slot: the UNLINK, RMDIR or RENAME
+that takes the name takes the object, its bytes and the trace of the name out of A's view. Nobody is asked whether it is open, since nobody
+can know. That is the rule the NFS front end has today ("an object without names is deleted for every NFS client", `nfsfront/lifetime.go`), so no NFS client gets less.
+
+### Who may know that nobody has it open
+
+| Who | What it knows | Enough? |
+|---|---|---|
+| O, the client path | nothing: it has no handles; a WRITE opens and closes one inside A's own plan (`client_plan.go`) | no |
+| B's and C's NFS front ends | calls in flight, and references of their own (`refs.go`). NFSv3 has no open, so not what a program in the guest has open | no |
+| A client that vanished | nothing says so: its server hears silence, as from an idle one | no |
+| A new A after a takeover | nothing: handles never go over to a new owner | no |
+| A node after a restart | that its own old handles are dead (`STALE`); nothing of the others | no |
+
+So it can be neither known nor asked for: a vote of the front ends finds only calls in flight, which A orders anyway; a time limit is a guess; a node that is away would hold all space.
+
+### What holds from the single-server path, and what does not
+
+| Rule there | Here |
+|---|---|
+| The front end answers `STALE` for an object with no names, whatever the service still keeps | holds; it carries this design |
+| A guest keeps a file that it has open by renaming it to `.nfs…` when *it* removes or replaces the name | holds: such a file has a name and stays. To be shown with a kernel client in slice 5 |
+| A pin on disk is only for references that outlive the daemon; NFS has none ([who needs the pin](../spec/Durability/04-reads-of-a-full-history.md#who-needs-the-pin)) | holds: no pins |
+| Reclaim follows the last reference in memory (`lifetimes.go`, `reap`) | not usable: the references are on several nodes. The last name decides instead |
+| RECLAIM is an operation of its own, which cites releases and a retention proof ([rules](../spec/Handles-and-locks.md#stable-object-lifetime)) | not usable: a `NormalGrant` has no such intent, and the proof names frames of a local journal |
+| The allocation of a reclaimed object stays in the image as retired, for ever | A's permanent ledger has every object ID already, so the image needs none |
+| "Data stays readable through existing descriptors until final close" | needs a handle; there is none here. **It comes back with FUSE** (slice 7), see "What stays" |
+
+### Who asks, and as which operation
+
+Nobody asks. It is a part of the operation that takes the last name: its ID, its slot, its one entry in the ledger. A second operation would cost a
+slot and an ID for good with every save, could be lost between the two, and would need someone to send it.
+
+*The rule, for each candidate of A's view, after the redo is applied and before the bytes are counted:*
+1. An object of this volume with link count 0 goes, with its bytes. The root never has 0.
+2. A name without a target goes. A new entry of that name starts at revision 1, as one that never was.
+3. Nothing else. No clock, no message, no setting that could differ: the outcome follows from the redo alone.
+
+- **The ID never comes back:** the ledger refuses it for a new object. So the rule needs `all_origin_retirement`, and a switch of its own (below); without either all stays as it is.
+- **Why both, and at once:** see the table under "The slice". A name must not go later by a decision of A's own: the next redo of that name says which
+  revision it found, and a replay that had not dropped it at the same slot would refuse an acknowledged write.
+- **Older versions of the view are not changed**, so a read that began before the slot ends with the bytes of its cut. A grant without effect leaves no version: nothing goes.
+
+### What a late call gets
+
+A orders it before or after the slot that takes the name; there is no third case.
+
+| Call | Before | After |
+|---|---|---|
+| WRITE, TRUNCATE, SETATTR | done and acknowledged, then gone with the object | `NotFound` from A before any grant, `STALE` at the NFS client: not done |
+| the same, in doubt (`IO`) | at most done to the old object, never to the new one | the front end's repeat gets `STALE` |
+| READ, GETATTR | the bytes of its cut | `NotFound`, then `STALE` |
+| LINK of the object | it has a name again; the UNLINK takes one of two, nothing goes | `NotFound`, as today |
+| RENAME whose target O saw | as today: O's look differs, A denies, O looks again | as today |
+
+### What a wrong "nobody" loses
+
+Somebody does have it open: a program in C's guest reads or writes a file while B's guest replaces or removes it.
+
+| | Lost? |
+|---|---|
+| The new file, any other file, any name | no |
+| Bytes acknowledged to C before the slot | nobody could reach them by a name any more. Only that program could have read them back; now it gets `STALE` |
+| Bytes in C's guest, not yet sent | yes, and the program hears it at `fsync` or `close` (`STALE`). Never acknowledged |
+| The same with both programs in one guest | no: the guest renames to `.nfs…` first |
+
+That is what two NFS clients of one server have always had. It is less than a local disk gives, and the operator document has to say so.
+*Not* acceptable would be a late write that lands in another file. It cannot: a request names the object, and IDs never return.
+
+### Crashes
+
+| Crash | State | After it |
+|---|---|---|
+| A, before the grant | nothing happened | the client hears "not done" or `IO` |
+| O, with the grant undecided | name and object are both there; the slot is held | the known rule of a held slot. COMMIT: both go. DECLINE: both stay |
+| O, after its COMMIT, before the reply | both go when A publishes | the client's call is in doubt; repeated, it finds the new state (`NotFound` for the source) |
+| A, after the COMMIT, before or after PUBLISHED | the redo is on O's disk, the object is in older images only | a replay takes both out at the same slot, by the same rule. There is no state "name gone, space still to be freed" |
+| A, while it writes a checkpoint at K | the image of version K, already without them | the checkpoint before and the frames after it give the same bytes |
+| C, with a WRITE to the object on its way | ordered before: done and gone. After, or never arrived: not done | as in the table above |
+| C's guest, with a `.nfs…` file | the file has a name | it stays until somebody removes it, as with every NFS server |
+| B's or C's daemon | its references die | nothing to give back: A never knew of them |
+| Takeover, new pair with this rule | both build the view and compare digests | equal |
+| Takeover, or replay, by software without it | the object stays and the name keeps its old revision | the next redo of that name is refused: closed, but only then. So the mark (C3) is necessary |
+
+### The slice, and what it changes
+
+Seen, times until `NoSpace` on 64 KiB (four programs of `TestRtg5bSavesUntilFull`):
+
+| | Today | Objects go, a retired entry stays | Objects go whole | Names go too (proposed) |
+|---|---|---|---|---|
+| save by rename, one temporary name | 29 | not measured | above 149, volume at 7 KB | above 149, 7 KB |
+| save by rename, a new temporary name each time | 27 | 131 | above 149, but at 35 KB: about 300 (calculated) | above 149, 7 KB |
+| empty lock file, made and removed | 65 | 244 | above 149, 9 KB | above 149, 9 KB |
+| one file renamed to a new long name | 116 | 116 | 116 | above 299, 9 KB |
+
+So objects alone end the case "an editor saves by rename" only for one fixed temporary name; many editors take a new one each time. **The slice is rules 1 and 2 together**, in
+the projection of A's view, before the sum of the payload sizes, so that a RENAME on a full volume makes its own room. No local store and no `nfs-serve` of today gets it.
+
+Rules of the slice (C1 to C5 of its review, `REVIEW-tg5-orphans.md`):
+
+- **C1, a switch of its own, off by default.** Not "on with a ledger": a baseline of version 2 or 3 also has one, and a replay over it with the rule would refuse
+  acknowledged writes to a nameless file. It is a flag of the view, fixed when the authority begins on an empty volume, and carried in the
+  baseline **and** in the view's recovery form. What was written with one setting is refused under the other, never read as if it did not matter.
+- **C2, not with transactions.** Their recovery replays outside the view, without the rule: after three cross-volume renames the service did not come back.
+  A view with the flag refuses transactions by name. To be solved before both are allowed together.
+- **C3, the mark is the rule's, not the receipt floor's.** Every baseline of a view with the flag is version **4**, floor 0 included; older software refuses it as unknown.
+  No frame changes and the image has no new field, so nothing else shows it: until a removed name comes back, software without the rule would go on
+  with another digest and say nothing. `logicalview.New` takes no such files as a fresh start.
+- **C4, eight tests change, each named in the commit** with what must stay: `TestClientRename`, `TestClientNameRaces`, `TestClientNameSessionLost`, `TestRtg5bOldRequestFitsAgain`
+  ("0 links" becomes "not found"); `TestClientUnlinkOfAFileInUse` (a write is acknowledged before the UNLINK's slot, or `NotFound` and in no claim);
+  `TestClientNamesOnAFullVolume` (the UNLINK makes the room); `TestRtg5bRenameOverAWrittenFile` (**no acknowledged byte is lost** stays: by the claims where the
+  RENAME was done, and the new file has none of them); `TestRtg5bSavesUntilFull` (ends at the ledger). Without the switch they stay as they are.
+- **C5, the proof by saving uses rolling journals**, as the daemon does. The default test journal is full after about 817 operations, with or without the rule.
+
+- **To prove:** plan and `Stage` agree at the byte; replay from every checkpoint gives the same digest, a crash at each step of the table; a RENAME on a full volume that makes room;
+  a read open across the slot; two nodes on one file; the four programs until the ledger ends them. (A handle that `Restore` finds without its object refuses the view; only A's own plan opens handles here, and closes them.)
+- **Texts with it:** the limit in Configuration.md, the lifetime sentence in Handles and locks and the row on open files in Durability part 1: they do not hold on this path.
+
+### What stays
+
+- **The ledger ends the volume.** A save is at least three operations and one object, so after about 10,900 saves (6,500 with a backup or a lock file, five operations) every write is `NoSpace` for good ("The bounds").
+- **64 KiB for all files:** a save needs room for the old and the new copy at once.
+- **FUSE (slice 7) must not use this rule as it is:** a mount has real handles, and POSIX keeps the file until the last close. It needs a holder that A knows of, and a proof when it is gone.
+  Until then the key and a mounted domain exclude each other, as today (G-08).
+- `.nfs…` files of a guest that died. Links from another volume: one volume only, as today.
+
+> **Decided (2026-12-24):** a program in another guest may get `STALE` when the file it has open is replaced or removed, as the NFS front end
+> does today. This includes bytes that the program had already saved with `fsync`: it cannot read them back through the open file.
+> Programs in one guest are not affected, as their guest renames the file to `.nfs…` first.

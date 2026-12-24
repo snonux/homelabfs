@@ -515,6 +515,9 @@ func TestCSIUnreachableEtcdStarts(t *testing.T) {
 // listener and no goroutine that it did not make before. The reference is
 // nfs-serve's own body, called below the key's branch.
 func TestCSIKeyAbsentChangesNothing(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	withTestLoopback(t)
 	called := false
 	old := openCSIClaims

@@ -50,7 +50,8 @@ const loader = `import sys,hashlib;d,n=sys.argv[1:3];b=sys.stdin.buffer.read(int
 	`hashlib.sha256(b).hexdigest()==d or print("` + probeRefusal + `") or sys.exit(97);` +
 	`exec(compile(b,"smoke-probe.py","exec"),{"__name__":"__main__"})`
 
-// probeOperations are the steps that the guest probe knows. Only L01 writes nothing.
+// probeOperations are the steps that the guest probe knows. Only the first, L01, writes
+// nothing.
 var probeOperations = []string{"L01", "L02", "L03", "L04", "L05", "L06", "L09"}
 
 // RunProbe runs the plan's probe in the guest for the request's step. rootFileID is

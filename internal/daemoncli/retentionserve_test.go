@@ -249,10 +249,24 @@ func (s *catchUpCluster) keptAll(m int, before map[string]bool) {
 	}
 }
 
+// lagOf asks daemon m for its replication-lag.
+func (s *catchUpCluster) lagOf(m int) (admin.Response, error) {
+	s.t.Helper()
+	return admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+}
+
 // retention is what the admin socket of daemon m answers.
 func (s *catchUpCluster) retention(m int) admin.Retention {
 	s.t.Helper()
-	response, err := admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+	response, err := s.lagOf(m)
+	// A daemon is READY a moment before its catch-up has the authority; until then the socket
+	// says "unavailable" (AdminReplicationLag).
+	s.await("the status", func() bool {
+		if response.Error == "replication lag unavailable" {
+			response, err = s.lagOf(m)
+		}
+		return response.Error != "replication lag unavailable"
+	})
 	if err != nil || response.ReplicationLag == nil || response.ReplicationLag.Retention == nil {
 		s.t.Fatalf("daemon %d: %+v %v", m, response, err)
 	}

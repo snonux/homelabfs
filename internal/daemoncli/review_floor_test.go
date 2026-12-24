@@ -151,7 +151,9 @@ func TestReviewHangingQuestion(t *testing.T) {
 			if hung == 1 {
 				stopped := within("a stop of B", 12*time.Second, func() error { s.stopOne(1); return nil })
 				free()
-				<-stopped
+				if err := <-stopped; err != nil {
+					t.Error(err)
+				}
 				t.Logf("the write that hung: %v", <-own)
 				return
 			}

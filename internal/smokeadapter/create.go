@@ -79,6 +79,12 @@ func madePath(req labrunner.SmokeRequest) string {
 	return filepath.Join(req.Plan.StateDir, "smoke-made."+req.Volume+".json")
 }
 
+// rawSum is a SHA-256 as its 32 bytes.
+func rawSum(text string) string {
+	digest := sha256.Sum256([]byte(text))
+	return string(digest[:])
+}
+
 func sum(raw []byte) string {
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])

@@ -93,7 +93,7 @@ func TestAnIncidentIsRecordedWhoeverMetIt(t *testing.T) {
 		"recorded stop": func(a *asker) error { _, err := a.b.RecordedStop(a.t.Context(), a.question(a.Old(0))); return err },
 		"launch":        func(a *asker) error { return a.b.CheckLaunch(a.VM(0), a.Old(0)) },
 		"grant":         func(a *asker) error { return a.Authorize(a.Fresh(1)) },
-		"guard":         func(a *asker) error { return a.b.Current(a.VM(0), codec.GuardBinding{}) },
+		"guard":         func(a *asker) error { return a.b.Current(a.VM(0), a.Old(0), codec.GuardBinding{}) },
 	} {
 		incidentMetBy(t, name, meet)
 	}

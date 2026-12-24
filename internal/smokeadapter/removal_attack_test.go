@@ -121,19 +121,10 @@ func (r *removal) neighbours(t *testing.T) string {
 
 func (r *removal) left() bool { return r.exists(volumeAt) || r.exists(r.control()) }
 
-// every is the distance between the turns that are tried: n, which keeps the package within the
-// limit of the quick set, or with HFS_ALL_KILLS=1 each of them, which takes some two minutes.
-func every(n int) int {
-	if os.Getenv("HFS_ALL_KILLS") != "" {
-		return 1
-	}
-	return n
-}
-
 const killScript = `kill -9 $PPID; exit 1`
 
 func TestRemovalAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, attack := range map[string]func(*testing.T){
 		"KilledTwice":        killedTwice,
 		"SecondRunMeanwhile": secondRunMeanwhile,

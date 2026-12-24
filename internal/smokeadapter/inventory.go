@@ -44,11 +44,11 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 	if len(f.missing["owner-ready"])+len(f.missing["nfs-mount-options"]) != 0 {
 		return nil // the probe opens the mount: not over a daemon or a mount in doubt
 	}
-	seen, err := t.mountedRoot(ctx, v, daemon.NFS, r.NFS.Device)
+	report, err := t.mountedProbe(ctx, v, daemon.NFS, r.NFS.Device, []string{"nfs-mount-options"})
 	if err == nil {
-		r.NFS = &seen
+		r.NFS = &report.NFS
 	}
-	return f.note("live-mount-chain", v.Guest+" mounted root", seen, err)
+	return f.note("live-mount-chain", v.Guest+" mounted root", report.NFS, err)
 }
 
 // inventoryDaemon asks the running daemon what it serves and which program it runs.
@@ -111,38 +111,45 @@ func pauseFor(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// mountedRoot runs the probe, which opens the mount, and judges what it saw against what
-// the daemon says. device is the mount's in the table that was read before.
-func (t *Transport) mountedRoot(ctx context.Context, v labrunner.SmokeVolume, daemon admin.NFS, device string) (labrunner.SmokeNFSMount, error) {
-	var report struct {
-		Error  string                  `json:"error"`
-		Checks []string                `json:"checks"`
-		NFS    labrunner.SmokeNFSMount `json:"nfs"`
-	}
+// probed is what the probe says at a certified end.
+type probed struct {
+	Error      string                  `json:"error,omitempty"`
+	Checks     []string                `json:"checks"`
+	NFS        labrunner.SmokeNFSMount `json:"nfs"`
+	IOBytes    int64                   `json:"io_bytes"`
+	Operations int                     `json:"operations"`
+	History    []json.RawMessage       `json:"history"`
+}
+
+// mountedProbe runs the probe, which opens the mount, and judges what it saw against what
+// the daemon says. device is the mount's in the table that was read before, and checks are
+// all that it must prove.
+func (t *Transport) mountedProbe(ctx context.Context, v labrunner.SmokeVolume, daemon admin.NFS, device string, checks []string) (probed, error) {
+	var report probed
 	result, err := t.RunProbe(ctx, daemon.RootFileID)
 	if err != nil {
-		return report.NFS, err
+		return report, err
 	}
 	if err := json.Unmarshal(result.Stdout, &report); err != nil {
-		return report.NFS, refused("the probe's report: %w", err)
+		return report, refused("the probe's report: %w", err)
 	}
 	// These two are the daemon's to say, not the guest's.
 	compared := report.NFS.RootFileID
 	report.NFS.DaemonListen, report.NFS.RootFileID = daemon.Listen, daemon.RootFileID
 	if result.Exit != 0 || report.Error != "" {
-		return report.NFS, refused("the probe failed with status %d: %s", result.Exit, report.Error)
+		return report, refused("the probe failed with status %d: %s", result.Exit, report.Error)
 	}
 	if report.NFS.Device != device {
-		return report.NFS, refused("the mount was on device %q and is now on %q", device, report.NFS.Device)
+		return report, refused("the mount was on device %q and is now on %q", device, report.NFS.Device)
 	}
 	if err := labrunner.CheckSmokeMount(v, &report.NFS); err != nil {
-		return report.NFS, refused("%w", err)
+		return report, refused("%w", err)
 	}
-	// What it says of itself: the number that it was given, and its one check.
-	if compared != daemon.RootFileID || !slices.Equal(report.Checks, []string{"nfs-mount-options"}) {
-		return report.NFS, refused("the probe compared with inode %d and proved %q", compared, report.Checks)
+	// What it says of itself: the number that it was given, and its checks.
+	if compared != daemon.RootFileID || !slices.Equal(report.Checks, checks) {
+		return report, refused("the probe compared with inode %d and proved %q", compared, report.Checks)
 	}
-	return report.NFS, nil
+	return report, nil
 }
 
 // inventoryMount judges the one mount at the guest mount point by the guest's table.

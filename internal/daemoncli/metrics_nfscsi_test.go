@@ -14,6 +14,9 @@ import (
 // confirm it, and ready while staged. The metrics key adds no socket to the
 // ones nfs_csi opens: it answers on the volume's one admin socket.
 func TestMetricsUnderCSI(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	fastSampler(t)
 	r := newCSIRig(t)
 	r.init()
