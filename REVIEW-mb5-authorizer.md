@@ -1,7 +1,7 @@
 # Review of mb5-authorizer: the look before each stop
 
 Reviewed: `mb5-authorizer` at `f49a17fa` (the cures of C1 to C4) and, with one look,
-`mb5-fd-freebsd` at `a9028d98`. Tests: `mb5-review-authorizer-tests` (`41a6ebb6`), on top of
+`mb5-fd-freebsd` at `a9028d98`. Tests: `mb5-review-authorizer-tests` (`b5beb9a4`), on top of
 `f49a17fa`. Report only, no code changed.
 
 | Slice | Verdict |
@@ -117,7 +117,7 @@ the control and the test of the wrong guest are unchanged in what they ask.
 | My 5 tests in `fencebroker` and 1 in `collateral`, with `-race` | pass |
 | Mutation: a signal that ignores the refusal | my tests fail, as they should |
 | The new runbook script, killed at each `mv` | as above |
-| `python3 tools/quickset.py` on `41a6ebb6` | running when this was pushed |
+| `python3 tools/quickset.py` on `b5beb9a4` | PASS, 252 s, lint included |
 
 Two tests hold today's gaps (`TestKnownGap…`, D1 and D2). They fail when a gap is closed; then turn them
 round.
