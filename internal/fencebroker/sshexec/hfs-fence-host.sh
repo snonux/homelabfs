@@ -27,7 +27,7 @@ SELF=$ROOT/bin/hfs-fence-host
 DATASET=zroot/bhyve/homelabfs-lab
 # The guard on every launch path of the guests: its digest, or none. The digest is
 # that of its sources; paths_test.go computes it.
-GUARD=450bcf79b0ef797033ba68903911801fda51c368f83bc1f8da52e44d06f21bc6
+GUARD=ff2a50889c2f7351f30454706cc7b3a080ee72227344e51060ea54e4bcad50ce
 
 refuse() {
 	echo "refused: $*" >&2
