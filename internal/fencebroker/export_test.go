@@ -52,6 +52,17 @@ func (s *StoreRig) Host(hang bool, loseReplies int) {
 	}
 }
 
+// Present sets the present inventory: the first VM was looked at in l and has these views,
+// by default those of every request.
+func (s *StoreRig) Present(l codec.NodeLaunch, views ...record.UUID) {
+	s.r.exec.mu.Lock()
+	defer s.r.exec.mu.Unlock()
+	s.r.exec.present = presentAt(fixtureAllowlist(), l, views...)
+}
+
+// Views are those of every request.
+func (s *StoreRig) Views() []record.UUID { return []record.UUID{uid(0x75), uid(0x76)} }
+
 // Elapsed and Advance read and move the broker clock.
 func (s *StoreRig) Elapsed() time.Duration  { return s.r.clock.Now().Sub(t0) }
 func (s *StoreRig) Advance(d time.Duration) { s.r.clock.Advance(d) }

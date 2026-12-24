@@ -1,7 +1,6 @@
 package fencebroker
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"time"
 
@@ -130,12 +129,7 @@ type tombstone struct {
 	Recovery  *recoveryGrant
 }
 
-func guardID(vm record.UUID) record.UUID {
-	h := sha256.Sum256(append([]byte("HFS native-vm-stop-v1 guard\x00"), vm[:]...))
-	var u record.UUID
-	copy(u[:], h[:16])
-	return u
-}
+func guardID(vm record.UUID) record.UUID { return codec.GuardID(vm) }
 
 // revokes reports whether l is a revoked launch or reuses a revoked
 // incarnation or launch identity.

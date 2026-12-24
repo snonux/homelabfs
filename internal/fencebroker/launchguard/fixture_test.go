@@ -284,3 +284,7 @@ func (c *brokerClock) Sleep(_ context.Context, d time.Duration) error {
 	c.now = c.now.Add(d)
 	return nil
 }
+
+func (brokerHost) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
+}

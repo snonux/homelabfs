@@ -467,3 +467,7 @@ func (c *fastClock) Sleep(ctx context.Context, _ time.Duration) error {
 	c.skew += 40 * time.Second
 	return ctx.Err()
 }
+
+func (allow) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
+}

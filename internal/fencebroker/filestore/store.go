@@ -162,6 +162,9 @@ func openCopied(dir, copyDir string, uid int) (*Copied, error) {
 	return &Copied{Store: both, store: s, copy: c}, nil
 }
 
+// HasCopy says that every tombstone it returns was compared with the copy.
+func (c *Copied) HasCopy() bool { return true }
+
 // Close releases the store and the copy.
 func (c *Copied) Close() error { return errors.Join(c.store.Close(), c.copy.Close()) }
 

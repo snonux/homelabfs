@@ -46,12 +46,12 @@ func PermitLaunch(s Reader, vm record.UUID, l codec.NodeLaunch) error {
 	return fmt.Errorf("%w: VM %v launch %v", ErrInhibited, vm, l.Launch)
 }
 
-// CheckLaunch is PermitLaunch for a caller inside the broker process. The
-// broker writes nothing while it is asked.
+// CheckLaunch is PermitLaunch for a caller inside the broker process. It writes at most
+// the record of an incident that it met; PermitLaunch by itself cannot.
 func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return PermitLaunch(b.cfg.Store, vm, l)
+	return b.met(vm, PermitLaunch(b.cfg.Store, vm, l))
 }
 
 // AuthorizeRecoveryLaunch records one separately authorized fresh launch of
@@ -71,7 +71,7 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	}
 	v, err := checkVM(b.cfg.Store, vm)
 	if err != nil {
-		return err
+		return b.met(vm, err)
 	}
 	if op, ok := v.open(vm); ok {
 		return fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
@@ -99,9 +99,11 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 // VM's durable tombstone at the same revision and exact bytes, and the
 // other records must not know a later one.
 func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	v, err := checkVM(b.cfg.Store, vm)
 	if err != nil {
-		return err
+		return b.met(vm, err)
 	}
 	if !v.exists {
 		return fmt.Errorf("%w: VM %v has no tombstone", ErrIncident, vm)

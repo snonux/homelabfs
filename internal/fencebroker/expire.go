@@ -37,7 +37,7 @@ func (b *Broker) EndExpired(ctx context.Context) error {
 
 func (b *Broker) endExpired(ctx context.Context, op stored) error {
 	if _, err := b.checkStore(op.req.Target.VM); err != nil {
-		return err // no audit record: it would be one more with every call
+		return b.met(op.req.Target.VM, err)
 	}
 	st, err := b.loadState(op.digest)
 	if err != nil || !b.over(st) {
