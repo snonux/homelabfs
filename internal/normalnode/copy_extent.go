@@ -1,17 +1,20 @@
 package normalnode
 
 // How far this node's copy of another node's stream goes (task 9d5, slice 6c5b, conditions
-// 2 and 3 of docs/design/Core-client-release.md, "Before 6e"). With the key
+// 2, 3 and 6 of docs/design/Core-client-release.md, "Before 6e"). With the key
 // all_origin_retirement such a copy can be the only place on this node with the bytes of an
 // acknowledged write. So whoever builds on it, a recovery or a new authority, must never
 // take a copy that cannot be judged for one that has nothing. Nobody asks yet but the status.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -36,11 +39,11 @@ var errOwnWasUnknown = errors.New("normalnode: this node does not know all that 
 // whose disk was replaced, own journals included, answers 0 too, as soon as s's origin has
 // made contact.
 //
-// What a node confirmed is what its receiver checkpoints name. A frame that only a closure
-// checkpoint or a release rested on can be missing without a doubt here (condition 6), so no
-// slot may count as never written because of this number.
-func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
-	_, _, generation, ok := c.repl.installedAt()
+// What a node confirmed is what its receiver checkpoints name and what its current closure
+// checkpoint covers. A frame that only a release of the memory role rested on can be missing
+// without a doubt here, so no slot may count as never written because of this number alone.
+func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64, error) {
+	a, _, generation, ok := c.repl.installedAt()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var through uint64
@@ -64,12 +67,56 @@ func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
 			err = refused[at].Err
 		} else if !open {
 			err = errors.New("no copy of it is open")
+		} else {
+			err = c.holdsCovered(ctx, r, a, s, through)
 		}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: origin %s, journal %s: %w", ErrCopyUnknown, s.Origin, s.Journal, err)
 	}
 	return through, nil
+}
+
+// holdsCovered wants the copy of s, which goes to through for the caller, to have the last
+// frame that the current closure checkpoint covers. That frame may arrive while this asks, so
+// it must also lie within through: else the caller would give a number below it.
+func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream, through uint64) error {
+	covered, err := coveredBy(ctx, c.journals.backend, a, s)
+	if err != nil || covered == nil {
+		return err
+	}
+	if covered.Sequence > through {
+		return fmt.Errorf("a closure checkpoint covers it up to frame %d, and it went to %d when it was asked", covered.Sequence, through)
+	}
+	if err := r.receiver.Holds(ctx, *covered); err != nil {
+		return fmt.Errorf("a closure checkpoint covers it up to frame %d: %w", covered.Sequence, err)
+	}
+	return nil
+}
+
+// coveredBy returns the last frame of s that the current checkpoint of a's closure covers,
+// nil if it covers none.
+func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthority, s record.OriginStream) (*record.NormalRef, error) {
+	cuts, err := closureCuts(ctx, root, a)
+	if at := slices.IndexFunc(cuts, func(c record.SourceCut) bool { return c.Stream == s }); at >= 0 {
+		return cuts[at].Last, nil
+	}
+	return nil, err
+}
+
+// closureCuts returns what the current checkpoint of a's closure covers of each stream, as
+// it is on the disk of root, a journal root: nothing if there is no store or nothing is
+// published in it. A store that cannot be read whole is an error. A store may be open beside
+// it: its checkpoints only advance, and only over synced frames.
+func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
+	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
+	if err != nil {
+		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
+	}
+	if raw == nil {
+		return nil, nil
+	}
+	return m.Sources, nil
 }
 
 // refusedCopies are the copies on which this node may not rest, with the reason: those of
@@ -94,23 +141,32 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 
 // noteLost keeps for this whole lifetime which copies lost confirmed frames, and whether a
 // round could not tell. It looks at every copy that ends before its checkpoint, not only at
-// those that the receiver calls lost: one in conflict gets the lower checkpoint too. The
+// those that the receiver calls lost: one in conflict gets the lower checkpoint too. It also
+// looks at what this node's closure checkpoint covers, which the receiver asks only about a
+// cut end: if the file of the last frame is gone, nothing is cut. A closure checkpoint that
+// cannot be read is no matter here, since CopyExtent reads it again each time. The
 // mark is not one per copy, since a copy can be made after the round began. The receiver
 // forgets that with its next checkpoint, which is a lower one, and so does a later round,
 // which finds that one. The next lifetime looks at the checkpoints of all earlier ones: it
 // either finds the confirmed frame, with its hash, or the loss again.
-func (c *CatchUp) noteLost(r *catchUpRound, rcv *receiver.Receiver) {
+func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver) {
+	covered := map[record.OriginStream]uint64{}
+	cuts, _ := closureCuts(ctx, c.journals.backend, a)
+	for _, cut := range cuts {
+		covered[cut.Stream] = cut.Through
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.wasUnknown = c.wasUnknown || r.unknown != nil
 	for _, s := range rcv.Copies() {
 		st := rcv.Status(s)
-		if st.Through >= st.CheckpointThrough || st.CheckpointThrough <= c.lost[s].Confirmed {
+		confirmed := max(st.CheckpointThrough, covered[s])
+		if st.Through >= confirmed || confirmed <= c.lost[s].Confirmed {
 			continue
 		}
 		if c.lost == nil {
 			c.lost = map[record.OriginStream]receiver.LostCopy{}
 		}
-		c.lost[s] = receiver.LostCopy{Stream: s, Through: st.Through, Confirmed: st.CheckpointThrough}
+		c.lost[s] = receiver.LostCopy{Stream: s, Through: st.Through, Confirmed: confirmed}
 	}
 }

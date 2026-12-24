@@ -1,0 +1,16 @@
+{
+ "job": "left",
+ "outcome": "ok",
+ "error": "",
+ "logged": 847,
+ "at": 847,
+ "reused": true,
+ "fallback": "",
+ "block": null,
+ "unverified": 0,
+ "tail": null,
+ "zeros": null,
+ "journal": null,
+ "unmeasured": "",
+ "streams": null
+}

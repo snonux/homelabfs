@@ -92,14 +92,14 @@ func (w *releaseWorld) drops(n, last uint64) {
 
 func (w *releaseWorld) knows(what string, c *CatchUp, want uint64) {
 	w.t.Helper()
-	if got, err := c.CopyExtent(w.streamOfC()); err != nil || got != want {
+	if got, err := c.CopyExtent(w.t.Context(), w.streamOfC()); err != nil || got != want {
 		w.t.Fatalf("%s: the copy goes to %d, %v, want %d", what, got, err, want)
 	}
 }
 
 func (w *releaseWorld) unknown(what string, c *CatchUp, reason string) {
 	w.t.Helper()
-	if got, err := c.CopyExtent(w.streamOfC()); !errors.Is(err, ErrCopyUnknown) || got != 0 || !strings.Contains(err.Error(), reason) {
+	if got, err := c.CopyExtent(w.t.Context(), w.streamOfC()); !errors.Is(err, ErrCopyUnknown) || got != 0 || !strings.Contains(err.Error(), reason) {
 		w.t.Fatalf("%s: the copy goes to %d, %v; want unknown, %q", what, got, err, reason)
 	}
 }
@@ -243,7 +243,7 @@ func TestCopyExtentKnown(t *testing.T) {
 	other := w.streamOfC()
 	other.Journal = id(122)
 	for _, s := range []record.OriginStream{other, c.round.own.Stream()} {
-		if n, err := c.CopyExtent(s); !errors.Is(err, ErrCopyUnknown) || n != 0 {
+		if n, err := c.CopyExtent(w.t.Context(), s); !errors.Is(err, ErrCopyUnknown) || n != 0 {
 			t.Errorf("%s: %d, %v", s.Journal, n, err)
 		}
 	}

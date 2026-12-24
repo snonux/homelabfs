@@ -186,8 +186,11 @@ func (s *Store) openPrivate(ctx context.Context, name string) (_ vfs.File, size 
 	if err != nil {
 		return nil, 0, err
 	}
+	if info.Links != 1 { // none: another file has the name now; two: linkAside is at work
+		return nil, 0, fmt.Errorf("%w: %s has %d names: %w", ErrCorrupt, name, info.Links, errMeanwhile)
+	}
 	if !private(info) {
-		return nil, 0, fmt.Errorf("%w: %s has a wrong mode or link count", ErrCorrupt, name)
+		return nil, 0, fmt.Errorf("%w: %s has a wrong mode", ErrCorrupt, name)
 	}
 	return f, info.Size, nil
 }

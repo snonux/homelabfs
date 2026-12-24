@@ -70,15 +70,25 @@ func (r *Receiver) openCopy(ctx context.Context, c *copyState) (*segment.OriginS
 // openCut opens the copy, without its cut end if it has one. The latest checkpoint is r's
 // durable word on it: an origin lets a frame go only on a checkpoint, never on a reply,
 // which a restart of either side forgets. If r cannot know its latest one, the open
-// repairs nothing.
+// repairs nothing. A closure checkpoint of this node is another such word: it can rest on
+// synced frames that no checkpoint of r names yet (Config.Covered). Both are asked, and only
+// about a copy whose end looks cut off.
 func (r *Receiver) openCut(ctx context.Context, c *copyState) (*segment.OriginSource, *segment.CutEnd, error) {
 	if r.cfg.EarlierUnknown {
 		src, err := segment.OpenRollingOriginSource(ctx, r.copies, c.stream, r.cfg.CopyLimits)
 		return src, nil, err
 	}
-	var confirmed *record.NormalRef
-	if c.ck != nil && c.ck.through > 0 {
-		confirmed = &c.ck.last
-	}
-	return segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, confirmed)
+	return segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, func(ctx context.Context) (words []record.NormalRef, err error) {
+		if c.ck != nil && c.ck.through > 0 {
+			words = append(words, c.ck.last)
+		}
+		if r.cfg.Covered == nil {
+			return words, nil
+		}
+		covered, err := r.cfg.Covered(ctx, c.stream)
+		if err == nil && covered != nil {
+			words = append(words, *covered)
+		}
+		return words, err
+	})
 }

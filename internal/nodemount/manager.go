@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 // Code classifies an Error for the caller, which maps it to its own protocol.
@@ -200,7 +202,7 @@ func open(c Config, sys system, run runner) (_ *Manager, err error) {
 	if run == nil {
 		run = processes{dir: c.StateDir, boottime: sys.boottime}
 	}
-	m := &Manager{c: c, sys: sys, run: run, opts: fixedOptions, lock: lock, entries: map[string]*entry{}}
+	m := &Manager{c: c, sys: sys, run: run, opts: guestmount.FixedOptions, lock: lock, entries: map[string]*entry{}}
 	if err := m.reload(); err != nil {
 		return nil, &Error{Code: CodeInternal, Reason: "records", Err: err}
 	}
