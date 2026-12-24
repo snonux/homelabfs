@@ -6,6 +6,7 @@
 - **6c1: PASS, may be merged (off by default)**, also after the second look at `a9785cda`. T4 is for 6c2.
 - **R4 (`15b1a291`): PASS, may be merged.**
 - **6c2 (`3d78f0ad`): PASS, may be merged (off by default).** U1 and U2 before 6c5 lets the frame store go; see "6c2".
+- **6c3 (`1536c7db`): PASS, may be merged (off by default).** U2 is cured. V1 is a correction of the text for `ad5`, `6d` and `6e`; see "6c3".
 
 # Design 6c
 
@@ -419,3 +420,76 @@ reported at each step. Nothing trims today, and holding is the safe side. Once t
 *Cure:* accept the checkpoint that covered the trim, or trim only after the release.
 
 It merges with main without a conflict. My tests ran with `-race`; the author's release tests ran once and are green. Not done: the seeded model with other seeds, the full suite, the lab.
+
+# 6c3
+
+`9d5-6c3` at `1536c7db` against main `4ae66b9f`. Tests: branch `9d5-review-6c3-tests`.
+
+**Verdict: PASS, may be merged (off by default).** I found no way to two effects of one ID, none to an effect whose ID the
+ledger does not have, and no different decision with the key off. No blocker. V1 is wrong advice in the
+document for later slices: correct it before `6d`, `6e` or `ad5` is built on it. V2 to V5 are notes.
+
+## Findings
+
+**V1. The sentence for `ad5`, `6d` and `6e` is not complete, and followed literally it blocks a recovery.** "Enter the ID and
+the object of every grant after K found in the journals, undecided ones included, before the first new grant" leaves
+out:
+
+- *In which state.* A grant whose effect the recovery must still apply goes through `Stage`, and `Stage` refuses an ID in
+  state 2 or 3 and an object that another operation, or none, owns. Steps: checkpoint at slot 1, publish slot 2, restore the
+  checkpoint with slot 2's ID entered as state 3, stage slot 2's candidate: `Stale`. The same with state 1 and the object
+  without its operation. With state 1 and the object under its own operation it is accepted
+  (`TestR9d56c3EnteredGrantCanStillBeApplied`). It fails closed: no double effect, but the write cannot be replayed.
+  Rule: decided without effect or not to be applied: state 3. Still to be applied: state 1 with its own operation, or enter
+  it by its own replay.
+- *Which journals.* Not A's stream alone, because it can be lost or its copy can be behind. Also the grants inside the
+  origins' fragments (`GrantBytes`), in every copy, gated and quarantined ones included. If a stream cannot be read to its
+  end, the ledger is not known to be complete, and no new grant may follow.
+- *How it gets into another authority* (`ad5`). `Restore` wants the same authority hash, and `New` takes only what a
+  baseline has. There is no function yet that hands a ledger over; `ad5` must build it.
+- *Transactions.* Their claims are derived from the transaction ID and are not in a grant's operation. They exclude the
+  client path today; the sentence should say so.
+
+**V2. "The key must stay on for more than 128 entries" is too weak.** Without the key `Restore` refuses a checkpoint of any
+size that carries a retired claim (state 3 with its claim). So the rule is: once on, on for ever for that volume.
+
+**V3. The last slots before the stop get no checkpoint.** One is due after 16 new slots, and a full ledger gives no more
+slots. Up to 15 published slots then stay out of the last checkpoint, and with them their IDs. They are in the journals, so
+nothing is lost; but a volume that is `STOPPED(ledger-full)` is about to be copied away, so take a checkpoint at the stop. For `6c4`.
+
+**V4. A read of A's copy that never returns is silent.** See question 6.
+
+**V5. `ReserveTransaction` looks at the IDs only**, not at a full object part. It has no effect while transactions and clients
+exclude each other.
+
+## The six questions
+
+1. **Between check and Stage: holds.** A has one outstanding slot, and check, Stage and the grant are under one stream lock. The
+   same ID while it is queued or its slot is open: `Exists`, on another session too. After publication: `Stale`. The object of a
+   published operation under a new ID: `Stale`. A plan that was refused, withdrawn or dropped leaves nothing and may come
+   again; it then gets one entry and one effect (`TestR9d56c3OneIDOneEffect`). A kill between Stage and the grant: nobody
+   has the grant, so no effect. A kill after a durable grant: only the journals know the ID, which is V1. The named price (a refused ID is not
+   remembered) is harmless today: an origin sends a REQUEST once and refuses a grant for an operation that was denied.
+2. **Key off: the same.** A seeded transcript of planner and view, with each answer and the whole state after each step: plans
+   that are dropped, refused, declined and published, reservations, retirements, restores whole and broken, at limits of 24 to 35
+   IDs. 12 seeds, about 1,000 steps: **byte for byte the same on main and here**; three seeds are kept as a test with main's
+   digest. Transactions are not in it: those I read, and the package's transaction tests are green. By reading, only the order of two errors in
+   a doubly broken restore can differ. New without the key: the answers table is counted (64 KiB).
+3. **Full ledger: holds.** 12 creates at once from two nodes into room for 6: exactly 6 done, the rest `NoSpace`, the
+   ledger exactly at its limit, reads go on (6 seeds). The slot with the last entry loses its session at each of its messages, with
+   another create waiting: never both, never over the limit, and the next create is `NoSpace`. CREATE against ID: the root is an object too, so
+   creates alone stop at limit - 1 IDs; the percentage is that of the fuller part. The restore of a full one in
+   96 MiB I took from the author's test and arithmetic (73 MB); a second view beside it is refused before it takes memory. Without a catch-up
+   round `replication-lag` answers an error, so it has no ledger state then either.
+4. **D2: holds.** One entry for each granted slot, and refusals are free. A granted slot without effect comes only from a drain,
+   a lost session or the holder limit. A client cannot cause it: cancelling its request changes nothing, and the origin asks its journal
+   for room before it sends.
+5. **Checkpoint and Restore** carry IDs with state, objects and their operations up to K. After K: V1.
+6. **U2 is cured, and no write waits for a release.** With a read of A's copy that never returned, B and C went on for 42 writes until the view
+   was full; when it returned, all slots were released (`TestR9d56c3HungCopyStopsNoWrite`). My test from 6c2 (slow copy) is green: a
+   write takes 75 ms, a getattr 2 ms. What does wait for ever is A's catch-up goroutine itself: no more PROGRESS, no
+   checkpoint, `CatchUp.Close` hangs, and nothing reports it, since the report comes after the return. That is so for every hung
+   disk call in this loop, not new here. A line "release has been reading for N s" would do (V4).
+
+It merges with main without a conflict. My tests ran with `-race`. Of the author's tests I ran only the transaction tests of
+`logicalview`. Not done: the full suite, the lab, a ledger of 32,768 in a real daemon.
