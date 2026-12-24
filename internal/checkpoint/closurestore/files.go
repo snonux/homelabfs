@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -77,7 +78,9 @@ func (s *Store) spool(ctx context.Context, data []byte) (_ string, retErr error)
 
 // expose renames a synced file to target and syncs the directory. The two
 // steps are not cut by ctx: canceled between them, a sound store would become
-// uncertain.
+// uncertain. After a failed rename temp is removed: nothing reads it, and a
+// producer that tries again every few seconds would fill the disk with them. If
+// the rename took effect nevertheless, temp is gone and target stays.
 func (s *Store) expose(ctx context.Context, temp, target string) error {
 	if err := ctx.Err(); err != nil {
 		_ = s.b.Unlink(context.WithoutCancel(ctx), temp)
@@ -85,7 +88,9 @@ func (s *Store) expose(ctx context.Context, temp, target string) error {
 	}
 	ctx = context.WithoutCancel(ctx)
 	err := s.b.Rename(ctx, temp, target)
-	if err == nil {
+	if err != nil {
+		_ = s.b.Unlink(ctx, temp) // sweep tries again; the caller needs the rename's error
+	} else {
 		err = s.b.SyncDir(ctx, s.dir)
 	}
 	if err != nil {
@@ -93,6 +98,41 @@ func (s *Store) expose(ctx context.Context, temp, target string) error {
 		return s.err
 	}
 	return nil
+}
+
+// spooled reports whether e is surely a file that spool made: its exact name
+// form, a private regular file (Mode holds the kind too).
+func spooled(e vfs.Entry) bool {
+	digits, ok := strings.CutPrefix(e.Name, tempPrefix)
+	id, err := hex.DecodeString(digits)
+	return ok && err == nil && len(id) == 16 && hex.EncodeToString(id) == digits && private(e.Info)
+}
+
+// sweep removes what earlier lifetimes left of their spools, after a crash or
+// a failed removal. The directory's lock is held and this store has written
+// nothing yet, so no such file is in use. It is housekeeping only: whatever
+// fails here is left for the next Open and does not stop this one.
+func (s *Store) sweep(ctx context.Context) {
+	d, err := s.b.OpenDir(ctx, s.dir)
+	if err != nil {
+		return
+	}
+	var left []string // removed after the listing, which a removal could disturb
+	for {
+		entries, err := d.ReadDir(ctx, 64)
+		for _, e := range entries {
+			if spooled(e) {
+				left = append(left, s.dir+"/"+e.Name)
+			}
+		}
+		if err != nil || len(entries) == 0 {
+			break
+		}
+	}
+	_ = d.Close()
+	for _, name := range left {
+		_ = s.b.Unlink(ctx, name)
+	}
 }
 
 // read returns the whole private file name, whose size lies in [lo, hi].
