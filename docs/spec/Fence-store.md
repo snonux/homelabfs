@@ -419,14 +419,18 @@ to say yes for a guest that is down. After a kill between exit and proof the bro
 bytes that are in the store already, after a yes, are completed without a look.
 
 **When an operation ends.** Its 120 s run from the stored start, whether a broker runs or
-not. After them no stop is sent. If the launch was not revoked by then, it **stays
+not. **A clock that went back ends them at once** (F2): when it shows less than the start, or
+less than this broker saw while it worked on the operation, nobody knows how much is left. No answer
+of the host that came meanwhile counts. A broker that started again knows only the start: it can miss
+a jump that ends after the start, which lengthens the 120 s by that jump. After them no stop is sent. If the launch was not revoked by then, it **stays
 unrevoked**: the state is UNKNOWN with guard revision 0, no tombstone is written, and the guest
 can start again. Nobody was allowed to stop it, and nobody did. A build from before
 this rule refuses such a state as damaged, so do not go back to one; a store of an earlier
 build opens, and what it revoked stays revoked.
 
 **Who ends it.** The same request, sent again, or the broker by itself: `EndExpired` ends every
-operation whose time is over, whatever plans are configured. The broker process
+operation whose time is over, whatever plans are configured. A recorded exit does not wait for that:
+its proof is looked at and signed at once, before the authorization runs out. The broker process
 (mb5 step 8, not built) must call it at its start and then at least every 10 s. Neither
 `CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch
 of the guest with them: an exit that is recorded but not yet proven, while its plan is not

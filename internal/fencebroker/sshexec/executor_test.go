@@ -79,6 +79,25 @@ func isPositive(o fencebroker.Observation, err error) bool {
 	return err == nil && o.Exited && o.NoDomain && o.NoReplacement && o.Continuous
 }
 
+// A clock that went back after the call was made does not lengthen it.
+func TestACallIsBoundedWhateverTheClockSays(t *testing.T) {
+	var left time.Duration
+	x, _, c := rig(t, func(ctx context.Context, _, _ string) ([]byte, error) {
+		d, ok := ctx.Deadline()
+		if left = time.Until(d); !ok {
+			t.Error("a call without a bound")
+		}
+		return nil, context.DeadlineExceeded
+	})
+	x.clock.(*clock).now = x.clock.Now().Add(-24 * time.Hour)
+	if _, err := x.Observe(t.Context(), c); err == nil || left > fencebroker.RPCBudget {
+		t.Errorf("observe: %v, bound %v", err, left)
+	}
+	if err := x.Stop(t.Context(), c); err == nil || left > fencebroker.RPCBudget {
+		t.Errorf("stop: %v, bound %v", err, left)
+	}
+}
+
 // Only a complete, current, well-formed answer about this launch counts.
 func TestObserveAcceptsOnlyACompleteReply(t *testing.T) {
 	x, _, c := rig(t, func(_ context.Context, v, tok string) ([]byte, error) { return []byte(positiveReply(v, tok)), nil })

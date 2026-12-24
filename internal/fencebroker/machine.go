@@ -72,9 +72,25 @@ func (b *Broker) begin(ctx context.Context, req codec.Request, pt PlanTarget, st
 	return b.guard(req, st)
 }
 
-// over reports whether the total budget of the operation has ended.
+// over reports whether the total budget of the operation has ended, or cannot be measured
+// any more because the clock went back.
 func (b *Broker) over(st opState) bool {
-	return !b.cfg.Clock.Now().Before(goTime(st.Started).Add(TotalBudget))
+	return b.wentBack(st) || !b.cfg.Clock.Now().Before(goTime(st.Started).Add(TotalBudget))
+}
+
+// wentBack reports whether the clock shows less than the operation's start, or less than
+// this process saw while it worked on the operation. Nobody knows then how much of the
+// budget is left, so none is: once true it stays true. A broker that started
+// again knows only the start.
+func (b *Broker) wentBack(st opState) bool {
+	now := b.cfg.Clock.Now().Round(0) // the wall clock, as in the start
+	start := goTime(st.Started)
+	back := now.Before(start) || now.Before(b.seen[st.Request])
+	if back {
+		now = start.Add(TotalBudget) // until then it is back, and from then on over
+	}
+	b.seen[st.Request] = now
+	return back
 }
 
 // end ends an operation UNKNOWN whose budget is over and whose exit nobody saw. It
@@ -192,7 +208,7 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 		if _, err := b.checkGuard(req, st); err != nil {
 			return st, err
 		}
-		if !b.cfg.Clock.Now().Before(deadline) {
+		if b.over(st) {
 			return b.end(req, st)
 		}
 		if st.Attempts > 0 {
@@ -200,8 +216,7 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 				return b.observed(st, obs)
 			}
 		}
-		now := b.cfg.Clock.Now()
-		if !now.Before(deadline) {
+		if b.over(st) {
 			continue
 		}
 		if needSignal && st.Attempts < Attempts {
@@ -211,7 +226,7 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 			}
 			continue
 		}
-		if err := b.cfg.Clock.Sleep(ctx, min(PollInterval, deadline.Sub(now))); err != nil {
+		if err := b.cfg.Clock.Sleep(ctx, min(PollInterval, deadline.Sub(b.cfg.Clock.Now()))); err != nil {
 			return st, err
 		}
 	}
@@ -228,7 +243,7 @@ func (b *Broker) signal(ctx context.Context, req codec.Request, t codec.Enrolled
 	if refusal != nil {
 		return st, false, nil
 	}
-	if !b.cfg.Clock.Now().Before(deadline) {
+	if b.over(st) {
 		return st, true, nil // the look took the rest of the budget
 	}
 	st.Step, st.Attempts = StepStopping, st.Attempts+1
@@ -254,7 +269,7 @@ func (b *Broker) signal(ctx context.Context, req codec.Request, t codec.Enrolled
 func (b *Broker) observe(ctx context.Context, req codec.Request, t codec.EnrolledTarget, st opState, deadline time.Time) (Observation, bool) {
 	c := b.call(req, t, st, deadline)
 	o, err := b.cfg.Executor.Observe(ctx, c)
-	if err != nil || b.cfg.Clock.Now().After(c.Deadline) {
+	if err != nil || b.cfg.Clock.Now().After(c.Deadline) || b.wentBack(st) {
 		return Observation{}, false
 	}
 	ok := o.Launch == req.Target.Launch && o.Exited && o.NoDomain && o.NoReplacement && o.Continuous &&
@@ -284,6 +299,7 @@ func (b *Broker) observed(st opState, o Observation) (opState, error) {
 	}
 	st.Step, st.Ordinal, st.HostBoot, st.BrokerBoot = StepObserved, n, o.HostBoot, b.cfg.Boot
 	st.Stopped, st.Observed = wireTime(o.Stopped), wireTime(b.cfg.Clock.Now())
+	delete(b.seen, st.Request) // its time does not count any more
 	return st, b.putState(st)
 }
 
@@ -347,6 +363,7 @@ func (b *Broker) unknown(req codec.Request, st opState, reason string) (opState,
 	if err := b.putState(st); err != nil {
 		return st, err
 	}
+	delete(b.seen, st.Request)
 	return st, b.audit(EventUnknown, st.Request, req.Target.VM, st.Attempts, reason)
 }
 

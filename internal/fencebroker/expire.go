@@ -6,13 +6,14 @@ import (
 	"fmt"
 )
 
-// EndExpired ends every stored operation whose 120 s are over, so that a guest does not
+// EndExpired ends every stored operation whose 120 s are over or whose start is later
+// than now, and completes every recorded exit at once, so that a guest does not
 // stay blocked until somebody sends the same request again. The broker process calls it
 // at its start and regularly after it (docs/spec/Fence-store.md, "When an operation
 // ends"). It sends no stop and revokes nothing.
 //
 // An operation whose exit nobody recorded ends UNKNOWN, whatever plan is configured. One
-// with a recorded exit is completed as by its own request, which needs its plan for the
+// with a recorded exit is completed as by its own request. That needs its plan for the
 // look; without it, it stays open. An operation whose state never landed gets one, and
 // with it its 120 s. The error names each operation that it could not end; the others
 // are ended all the same.
@@ -40,10 +41,13 @@ func (b *Broker) endExpired(ctx context.Context, op stored) error {
 		return err // no audit record: it would be one more with every call
 	}
 	st, err := b.loadState(op.digest)
-	if err != nil || !b.over(st) {
+	if err != nil {
 		return err
 	}
-	if st.Step != StepObserved {
+	if st.Step != StepObserved { // a recorded exit waits for nothing: its authorization may run out
+		if !b.over(st) {
+			return nil
+		}
 		_, err := b.end(op.req, st)
 		return err
 	}

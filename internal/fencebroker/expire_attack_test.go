@@ -1,6 +1,7 @@
 package fencebroker
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -107,33 +108,175 @@ func TestNoKillAndRefusalMixUpAStop(t *testing.T) {
 	}
 }
 
-// Finding F2: the clock of f3 was ahead when the request came, the broker was killed, and
-// the clock was put right. The operation then neither ends by itself nor lets any launch
-// of its guest through until the wrong time is reached. When this fails the
-// gap is closed: turn it round.
-func TestKnownGapAStartInTheFutureNeverEnds(t *testing.T) {
+// Finding F2, closed: the clock of f3 was ahead when the request came, the broker was
+// killed at any write, and the clock was put right. The operation ends with the next
+// EndExpired, or with the same request, and nothing is sent for it.
+func TestAStartInTheFutureIsOver(t *testing.T) {
 	t.Parallel()
 	raw := encode(t, request(t, 0, 1))
+	for _, resubmit := range []bool{false, true} {
+		for writes := 2; writes <= 9; writes++ {
+			r := newRig(t)
+			r.exec.exitAfter = -1
+			const ahead = 365 * 24 * time.Hour
+			r.clock.Advance(ahead)
+			r.store.CrashAfter(writes)
+			if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+				t.Fatal(err)
+			}
+			r.clock.Advance(-ahead)
+			r.restart()
+			ops, err := readOperations(r.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ops[0].state.Step == 0 {
+				continue // its state is lost, so it starts now
+			}
+			stops := r.exec.stopCalls
+			if resubmit {
+				if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Unknown {
+					t.Errorf("%d writes: %v %v", writes, res.Outcome, err)
+				}
+			} else if err := r.b.EndExpired(t.Context()); err != nil {
+				t.Errorf("%d writes: %v", writes, err)
+			}
+			st, err := readState(r.store, record.Hash(sha256.Sum256(raw)))
+			if err != nil || st.Step != StepUnknown || r.exec.stopCalls != stops {
+				t.Errorf("%d writes: %+v %v, %d stops", writes, st, err, r.exec.stopCalls-stops)
+			}
+			_, guarded := r.store.Get(guardPath(uid(0x10)))
+			if err := r.b.CheckLaunch(uid(0x10), oldLaunch(0)); (guarded != nil) != (err == nil) {
+				t.Errorf("%d writes: launch: %v", writes, err)
+			}
+		}
+	}
+}
+
+// The clock goes back, but not behind the start, between two looks of one broker: nobody
+// knows any more how much of the 120 s is left. The operation ends, no further stop is sent and
+// no exit counts that was seen after the jump.
+func TestAClockThatGoesBackEndsTheOperation(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	for at := 3; at <= 5; at++ { // the look before the first stop, the second, the third
+		r := newRig(t)
+		r.exec.exitAfter, r.exec.loseStopReply = -1, 3
+		looks, stops := 0, 0
+		r.exec.onLook = func() {
+			if looks++; looks == at {
+				r.clock.Advance(-15 * time.Second)
+				stops = r.exec.stopCalls
+				return
+			}
+			r.clock.Advance(20 * time.Second)
+		}
+		res, err := r.b.Submit(t.Context(), raw)
+		if err != nil || res.Outcome != Unknown || looks != at || r.exec.stopCalls != stops {
+			t.Errorf("look %d: %v %v, %d looks, %d stops after it", at, res.Outcome, err, looks, r.exec.stopCalls-stops)
+		}
+		if spent := r.clock.Now().Sub(t0); spent >= TotalBudget {
+			t.Errorf("look %d: ended only after %v", at, spent)
+		}
+	}
+}
+
+// backwards sets the clock back while the host is asked.
+type backwards struct {
+	Executor
+	clock *fakeClock
+	by    time.Duration
+}
+
+func (e *backwards) Observe(ctx context.Context, c Call) (Observation, error) {
+	o, err := e.Executor.Observe(ctx, c)
+	e.clock.Advance(-e.by)
+	e.by = 0
+	return o, err
+}
+
+// The same between the question to the host and its answer.
+func TestAnExitSeenWhileTheClockWentBackDoesNotCount(t *testing.T) {
+	t.Parallel()
+	for by, want := range map[time.Duration]Outcome{0: Completed, time.Second: Unknown, time.Hour: Unknown} {
+		r := newRig(t)
+		r.exec.exitAfter = 0
+		r.exec.onLook = func() { r.clock.Advance(10 * time.Second) }
+		cfg := r.config()
+		cfg.Executor = &backwards{Executor: r.exec, clock: r.clock, by: by}
+		b, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := b.Submit(t.Context(), encode(t, request(t, 0, 1))); err != nil || res.Outcome != want {
+			t.Errorf("back by %v: %v %v", by, res.Outcome, err)
+		}
+	}
+}
+
+// Between two calls the broker remembers too, and the operation stays over
+// although the clock comes past the old time again.
+func TestAClockThatWentBackIsNotForgotten(t *testing.T) {
+	t.Parallel()
 	r := newRig(t)
-	const ahead = 365 * 24 * time.Hour
-	r.clock.Advance(ahead)
-	r.store.CrashAfter(3)
-	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCrashed) {
+	raw := encode(t, request(t, 0, 1))
+	looks := 0
+	r.exec.onLook = func() {
+		if looks++; looks == 2 { // before the first stop: the operation stays open
+			r.exec.inventoryErr = errGone
+		}
+	}
+	r.clock.Advance(time.Hour)
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCollateral) {
 		t.Fatal(err)
 	}
-	r.clock.Advance(-ahead)
-	r.restart()
-	for range 30 {
-		r.clock.Advance(24 * time.Hour)
+	r.clock.Advance(60 * time.Second)
+	if err := r.b.EndExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(-30 * time.Second)
+	st, err := readState(r.store, record.Hash(sha256.Sum256(raw)))
+	if err != nil || st.Step.terminal() || !r.b.over(st) {
+		t.Fatalf("%+v %v", st, err)
+	}
+	r.clock.Advance(40 * time.Second)
+	if !r.b.over(st) {
+		t.Error("the jump is forgotten")
+	}
+	if err := r.b.EndExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = readState(r.store, st.Request); err != nil || st.Step != StepUnknown || len(r.b.seen) != 0 {
+		t.Errorf("%+v %v, %d remembered", st, err, len(r.b.seen))
+	}
+}
+
+// An exit that is recorded waits for nothing: its proof is signed at the start of the next
+// broker, while the authorization still says yes.
+func TestARecordedExitIsProvenAtOnce(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	met := false
+	for writes := 1; ; writes++ {
+		r := newRig(t)
+		r.exec.exitAfter = 0
+		r.store.CrashAfter(writes)
+		if _, err := r.b.Submit(t.Context(), raw); err == nil {
+			break
+		}
+		r.restart()
+		if st, err := readState(r.store, record.Hash(sha256.Sum256(raw))); err != nil || st.Step != StepObserved {
+			continue
+		}
+		met = true
 		if err := r.b.EndExpired(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		if st, err := readState(r.store, record.Hash(sha256.Sum256(raw))); err != nil || st.Step != StepCompleted {
+			t.Errorf("%d writes: %+v %v", writes, st, err)
+		}
 	}
-	st, err := readState(r.store, record.Hash(sha256.Sum256(raw)))
-	if err != nil || st.Step.terminal() {
-		t.Errorf("%+v %v: the gap is closed", st, err)
-	}
-	if err := r.b.CheckLaunch(uid(0x10), oldLaunch(0)); !errors.Is(err, ErrInhibited) {
-		t.Errorf("%v: the gap is closed", err)
+	if !met {
+		t.Error("no kill left a recorded exit")
 	}
 }
