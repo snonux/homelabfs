@@ -45,10 +45,12 @@ const (
 
 // runtimeCapability is the only descriptor advertised and required: normal
 // records plus normal control (features 3). After AdmitTransactionRequests it
-// is transactionCapability instead (features 7).
+// is transactionCapability instead (features 7), after AdmitOneOrder
+// orderCapability (features 15).
 var (
 	runtimeCapability     = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 3}
 	transactionCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 7}
+	orderCapability       = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 15}
 )
 
 type installed struct {
@@ -63,6 +65,7 @@ type binding struct {
 	localRoles, peerRoles Role
 	declared, ready       bool
 	transactions          bool // negotiated with the transaction feature
+	order                 bool // negotiated with the one order's
 }
 
 // Authorizer is a concurrency-safe normal-role transport.Authorizer and
@@ -90,6 +93,8 @@ type Authorizer struct {
 	// transactions offers and requires the transaction kinds (r15); false by
 	// default.
 	transactions bool
+	// order offers and requires those of the one order (r15 4d-2); false by default.
+	order bool
 }
 
 var _ interface {
@@ -145,7 +150,19 @@ func (a *Authorizer) AdmitTransactionRequests() {
 	a.transactions = true
 }
 
+// AdmitOneOrder offers and requires, beside the transaction kinds, the two by
+// which A and B keep one order, and phase grants (r15 4d-2). As with
+// AdmitTransactionRequests no daemon calls it, and it cannot be undone.
+func (a *Authorizer) AdmitOneOrder() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.transactions, a.order = true, true
+}
+
 func (a *Authorizer) capabilityLocked() transport.NormalCapability {
+	if a.order {
+		return orderCapability
+	}
 	if a.transactions {
 		return transactionCapability
 	}
@@ -300,7 +317,7 @@ func memoryFor(in *installed, o record.Launch) record.Launch {
 }
 
 // Advertise returns the exact runtime HFSNCAP descriptor (features 3, or 7
-// after AdmitTransactionRequests). Without installed authority nothing is
+// or 15 after the switches of r15). Without installed authority nothing is
 // offered.
 func (a *Authorizer) Advertise() ([]byte, error) {
 	a.mu.Lock()
@@ -375,7 +392,7 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return nil // the same launch repeats an undeclared session's binding
 	}
 	a.dropNodeLocked(l.Node)
-	a.sessions[session] = &binding{peer: l, transactions: a.transactions}
+	a.sessions[session] = &binding{peer: l, transactions: a.transactions, order: a.order}
 	return nil
 }
 

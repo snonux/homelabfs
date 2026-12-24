@@ -10,12 +10,10 @@ import (
 
 // Prepare is GRANTED/STAGED as M receives it: O's complete OriginFragment
 // frame (which encloses A's exact grant frame) and the creator bytes of every
-// grant dependency. Each dependency must be named by the grant. Certificates are those
-// of a Reservation, only with a OneOrder.
+// grant dependency. Each dependency must be named by the grant.
 type Prepare struct {
 	Fragment     []byte
 	Dependencies [][]byte
-	Certificates [][]byte
 }
 
 // Prepare verifies authority, role, predecessor/slot reservation, intent/redo
@@ -41,14 +39,14 @@ func (r *Recipient) Prepare(in Prepare) (Acceptance, error) {
 	if err := r.checkAuthority(h); err != nil {
 		return Acceptance{}, err
 	}
-	if err := r.checkOrder(h.grant, in.Certificates); err != nil {
+	if err := r.checkOrder(h.grant); err != nil {
 		return Acceptance{}, err
 	}
 	deps, size, err := ownDependencies(h.grant, in.Dependencies)
 	if err != nil {
 		return Acceptance{}, err
 	}
-	undo, err := r.admit(h, in.Certificates)
+	undo, err := r.admit(h)
 	if err != nil {
 		return Acceptance{}, err
 	}
@@ -110,15 +108,12 @@ func (r *Recipient) checkAuthority(h *holding) error {
 // accepted here. Serial 1 names the configured baseline; a successor names the slot this M last retained a
 // RESULT for. Cuts must name that same trusted predecessor: older cuts would
 // need certificates M does not hold. With a OneOrder admit decides, over both roles.
-func (r *Recipient) checkOrder(g record.NormalGrant, certificates [][]byte) error {
+func (r *Recipient) checkOrder(g record.NormalGrant) error {
 	if r.handedOff != nil && g.Slot == *r.handedOff {
 		return ErrTransferred
 	}
 	if r.cfg.OneOrder != nil {
 		return nil
-	}
-	if len(certificates) != 0 {
-		return ErrOrder
 	}
 	if r.pending != nil {
 		if r.pending.grant.Slot == g.Slot {
@@ -144,12 +139,12 @@ func (r *Recipient) checkOrder(g record.NormalGrant, certificates [][]byte) erro
 }
 
 // admit reserves the slot in the order that both roles share, if there is one.
-func (r *Recipient) admit(h *holding, certificates [][]byte) (undo func(), err error) {
+func (r *Recipient) admit(h *holding) (undo func(), err error) {
 	if r.cfg.OneOrder == nil {
 		return func() {}, nil
 	}
 	g := h.grant
-	return r.cfg.OneOrder.Admit(Reservation{Grant: h.grantRef, Slot: g.Slot, Predecessor: g.Predecessor, Baseline: g.Baseline, Cuts: g.Cuts, Certificates: certificates})
+	return r.cfg.OneOrder.Admit(Reservation{Grant: h.grantRef, Slot: g.Slot, Predecessor: g.Predecessor, Baseline: g.Baseline, Cuts: g.Cuts})
 }
 
 // ownDependencies requires exactly the grant's dependency set as verified
