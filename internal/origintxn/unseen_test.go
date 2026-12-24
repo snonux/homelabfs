@@ -47,9 +47,21 @@ func TestUnseenSlotsHaveNoEffect(t *testing.T) {
 	r.release()
 	r.run()
 	end := len(r.seq.Issued())
+	without := map[int]bool{} // the slots of the second transaction that O declined, by index
+	seen := map[uint16]bool{}
+	r.hold = func(m Message) bool {
+		if k := m.Grant.Kind; m.Kind == MsgGrant && !m.Memory && (k == record.TxnDecisionKind || k == record.TxnInstallKind) && !seen[k] {
+			seen[k], r.org[r.lw].Decline = true, 1
+			without[len(r.seq.Issued())-1] = true
+		}
+		return false
+	}
 	r.execute(r.lw, 2, "c")
 	r.run()
 	r.clean()
+	if len(without) != 2 {
+		t.Fatalf("declined %v", without)
+	}
 	f := forge(t, r.seq, nil)
 	cuts, kinds := f.every()
 	if !declined || !slices.Contains(kinds[:end], record.TxnCompleteKind) || !slices.Contains(kinds[end:], record.TxnCompleteKind) {
@@ -63,7 +75,10 @@ func TestUnseenSlotsHaveNoEffect(t *testing.T) {
 				visible = &cuts[from-1]
 			}
 			first := max(from, end) // only the second transaction commits
-			hidden := to >= first && slices.ContainsFunc(kinds[first:to+1], func(k uint16) bool { return slices.Contains(commits, k) })
+			hidden := false
+			for i := first; i <= to; i++ {
+				hidden = hidden || slices.Contains(commits, kinds[i]) && !without[i]
+			}
 			if err := f.unseen(cuts[to], visible); (err != nil) != hidden || errors.Is(err, record.ErrTxnEvidence) {
 				t.Fatalf("%d visible, head %d of kinds %v: %v", from, to+1, kinds, err)
 			}

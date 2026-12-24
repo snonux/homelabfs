@@ -250,6 +250,24 @@ func TestAPlanOfAnotherCutIsNotStaged(t *testing.T) {
 	x.requireWritten(3)
 }
 
+// While a run grows above one visible cut, each slot is proved once.
+func TestAGrowingRunIsProvedOnce(t *testing.T) {
+	x, frames := newSeen(t, true)
+	x.setup(launchO1)
+	x.settle()
+	var d logicalview.Descender = x.verifier
+	for i, link := range x.chain() {
+		for range 2 {
+			if err := d.Descends(t.Context(), nil, link.selected); err != nil || frames.asked != i+1 {
+				t.Fatalf("slot %d: %v, %d looked at", i+1, err, frames.asked)
+			}
+		}
+	}
+	if err := d.Descends(t.Context(), x.chain()[0].selected, x.chain()[1].selected); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("from a cut that the verifier does not trust: %v", err)
+	}
+}
+
 // READ_REPLY names the same generation as PUBLISHED.
 func TestAReadNamesTheGenerationWithItsBase(t *testing.T) {
 	f := newFixture(t)
