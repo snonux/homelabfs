@@ -123,10 +123,10 @@ func TestAStoppedGrantIsNotForgotten(t *testing.T) {
 	a.accepted("the later launch itself", a.Fresh(1), second, 3)
 }
 
-// Finding H3: the guard of a first proof together with the history of an older answer is the
-// highest of each, but no floor: the broker then compares only the history, and does
-// not see that the proven stop was lost. When this fails the gap is closed: turn it round.
-func TestKnownGapAMixedFloorMissesALostProof(t *testing.T) {
+// Finding H3, closed: a floor is one accepted thing as a whole. After a first proof it is the guard
+// of that proof without the history of an older answer, and the broker sees that the proven
+// stop was lost, however long the new history grows.
+func TestAFloorIsNeverMixed(t *testing.T) {
 	t.Parallel()
 	a := newAsker(t)
 	old, one := a.Old(0), a.Fresh(1)
@@ -134,45 +134,62 @@ func TestKnownGapAMixedFloorMissesALostProof(t *testing.T) {
 	a.grant(one)
 	a.accepted("the older answer", old, first, 2)
 	store, copied := stored(t, a.store), stored(t, a.copy)
-	a.floor.Guard = a.proofFloor(a.stop(one, 2)).Guard
-	mixed := a.floor
-
+	a.floor = a.proofFloor(a.stop(one, 2))
+	if a.floor.Guard().Revision != 3 || a.floor.History() != (codec.History{}) {
+		t.Fatalf("the floor of a proof: %+v", a.floor)
+	}
 	a.store, a.copy = memStore(t, store), memStore(t, copied)
 	a.start(&lifeline{left: -1})
-	a.grant(a.Fresh(2))
-	a.refused("no longer than the floor", old, fencebroker.ErrHistory)
-	a.grant(one)
-	a.accepted("longer: the gap is closed if this is refused", old, first, 4)
-	if err := a.b.CheckLaunch(a.VM(0), one); err != nil {
-		t.Errorf("the launch that was proven to have ended: %v", err)
+	for _, l := range []codec.NodeLaunch{a.Fresh(2), one} {
+		a.grant(l)
+		a.refused("the proven stop is lost", old, fencebroker.ErrHistory)
 	}
-	a.floor = codec.Floor{Guard: mixed.Guard}
-	a.refused("the guard alone sees it", old, fencebroker.ErrHistory)
 }
 
-// Finding H4: the inventory names a launch of this guest that the broker never granted: a slip
-// of the pen in the document of L. The views are then compared as with a later launch, and
-// the document that places one of them no longer in L says nothing. When this
-// fails the gap is closed: turn it round.
-func TestKnownGapAnInventedLaunchHidesAView(t *testing.T) {
+// Finding H4, closed: the inventory names a launch of this guest that cannot have run since: a
+// slip of the pen in the document of L, a launch that nobody granted, or one from
+// before L. It says nothing about L's views then, and there is no answer.
+func TestAnInventedLaunchHidesNoView(t *testing.T) {
 	t.Parallel()
 	a := newAsker(t)
 	a.stop(a.Old(0), 1)
-	v := a.Views()
-	a.Present(a.Old(0), v[0])
+	a.Present(a.Old(0), a.Views()[0])
 	if _, err := a.b.RecordedStop(t.Context(), a.question(a.Old(0))); !errors.Is(err, codec.ErrViews) {
 		t.Fatalf("the right name: %v", err)
 	}
-	slip := a.Old(0)
-	slip.Incarnation[7]++
-	a.Present(slip)
-	q := a.question(a.Old(0))
-	answer, err := a.b.RecordedStop(t.Context(), q)
-	if err == nil {
-		_, err = a.verify(q, answer)
+	ask := func(about, lookedAt codec.NodeLaunch) error {
+		a.t.Helper()
+		a.Present(lookedAt)
+		q := a.question(about)
+		answer, err := a.b.RecordedStop(t.Context(), q)
+		if err == nil {
+			_, err = a.verify(q, answer)
+		}
+		return err
 	}
-	if err != nil {
-		t.Errorf("%v: the gap is closed", err)
+	slip := func(l codec.NodeLaunch, change func(*codec.NodeLaunch)) codec.NodeLaunch { change(&l); return l }
+	incarnation := func(l *codec.NodeLaunch) { l.Incarnation[7]++ }
+	launch := func(l *codec.NodeLaunch) { l.Launch[7]++ }
+	for _, l := range []codec.NodeLaunch{slip(a.Old(0), incarnation), slip(a.Old(0), launch), a.Fresh(1)} {
+		if err := ask(a.Old(0), l); !errors.Is(err, fencebroker.ErrCollateral) {
+			t.Errorf("%v: %v", l, err)
+		}
+	}
+	a.grant(a.Fresh(1))
+	if err := ask(a.Old(0), a.Fresh(1)); err != nil {
+		t.Errorf("granted: %v", err)
+	}
+	for _, l := range []codec.NodeLaunch{slip(a.Fresh(1), incarnation), slip(a.Fresh(1), launch), a.Fresh(2)} {
+		if err := ask(a.Old(0), l); !errors.Is(err, fencebroker.ErrCollateral) {
+			t.Errorf("beside a grant, %v: %v", l, err)
+		}
+	}
+	a.stop(a.Fresh(1), 2)
+	if err := ask(a.Old(0), a.Fresh(1)); err != nil {
+		t.Errorf("granted and stopped: %v", err)
+	}
+	if err := ask(a.Fresh(1), a.Old(0)); !errors.Is(err, fencebroker.ErrCollateral) {
+		t.Errorf("a launch from before: %v", err)
 	}
 }
 
@@ -255,7 +272,7 @@ func TestOnlyAnUnrecordedRevocationEscapesTheFloor(t *testing.T) {
 					b.grant(b.Fresh(2))
 				}
 				b.grant(b.Fresh(3))
-				b.floor = codec.Floor{Guard: s.Guard, History: s.History}
+				b.floor = s.Floor()
 				b.Present(b.Old(0), b.Views()...)
 				if _, err := b.b.RecordedStop(t.Context(), b.question(b.Old(0))); err != nil {
 					continue

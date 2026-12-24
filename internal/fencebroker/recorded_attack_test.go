@@ -218,6 +218,7 @@ func TestRecordedStopComparesTheViews(t *testing.T) {
 	t.Parallel()
 	a := newAsker(t)
 	first := a.stop(a.Old(0), 1)
+	a.grant(a.Fresh(1))
 	v := a.Views()
 	other := jr.UUID{0xee}
 	for name, c := range map[string]struct {
@@ -252,7 +253,7 @@ func TestRecordedStopComparesTheViews(t *testing.T) {
 	if _, err := a.b.RecordedStop(t.Context(), q); !errors.Is(err, codec.ErrViews) || !strings.Contains(err.Error(), fmt.Sprint(other)) {
 		t.Errorf("asked for a view that the stop did not name: %v", err)
 	}
-	a.accepted("in the end", a.Old(0), first, 1)
+	a.accepted("in the end", a.Old(0), first, 2)
 }
 
 // A floor is compared as a whole: a proof of the same revision from another history, or the
@@ -273,6 +274,8 @@ func TestAFloorIsComparedAsAWhole(t *testing.T) {
 	a.refused("the lost proof of this revision", old, fencebroker.ErrHistory)
 	a.floor = a.proofFloor(now)
 	a.accepted("the present one", one, now, 4)
-	a.floor.Guard.Revision++
+	later := codec.RecordedStop{Guard: a.floor.Guard(), History: a.floor.History()}
+	later.Guard.Revision++
+	a.floor = later.Floor()
 	a.refused("a guard of a later revision", old, fencebroker.ErrHistory)
 }

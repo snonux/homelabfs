@@ -22,7 +22,7 @@ func fixtureStop(t testing.TB) RecordedStop {
 	seen := History{}.Next([]byte("one"))
 	guard := GuardBinding{Guard: GuardID(r.Target.VM), Revision: 3, SHA256: hashOf(0x81)}
 	s := RecordedStop{Question: StopQuestion{Run: uid(0xd0), Attempt: uid(0xd1), Promise: hashOf(0xd4), Nonce: hashOf(0xd2), Target: r.Target,
-		Views: r.Views, Floor: Floor{Guard: guard, History: seen}},
+		Views: r.Views, Floor: Floor{guard: guard, history: seen}},
 		AllowlistSHA256: digest, Guard: guard, History: seen.Next([]byte("two")), Proof: hashOf(0xd5), Requested: r.Views, Evidence: "inventory"}
 	s.Guard.Revision, s.Guard.SHA256 = 4, hashOf(0xd3)
 	for i, e := range list.Targets {
@@ -76,7 +76,7 @@ func TestVerifyRecordedStop(t *testing.T) {
 	}
 	now := fixtureStop(t)
 	at := func(revision uint64, digest record.Hash, h History) Floor {
-		return Floor{Guard: GuardBinding{Guard: now.Guard.Guard, Revision: revision, SHA256: digest}, History: h}
+		return Floor{guard: GuardBinding{Guard: now.Guard.Guard, Revision: revision, SHA256: digest}, history: h}
 	}
 	other := History{Length: now.History.Length, SHA256: hashOf(1)}
 	longer := now.History.Next(nil)
@@ -89,13 +89,13 @@ func TestVerifyRecordedStop(t *testing.T) {
 	}{
 		"right":                       {func(*testing.T, *asked) {}, nil},
 		"no floor":                    {floor(Floor{}), nil},
-		"at the floor":                {floor(Floor{Guard: now.Guard, History: now.History}), nil},
+		"at the floor":                {floor(now.Floor()), nil},
 		"floor of a first proof":      {floor(at(3, hashOf(9), History{})), nil},
 		"below the floor":             {floor(at(5, hashOf(1), History{})), ErrGuard},
 		"beside the floor":            {floor(at(4, hashOf(1), History{})), ErrGuard},
 		"shorter history":             {floor(at(3, hashOf(9), longer)), ErrGuard},
 		"another history":             {floor(at(3, hashOf(9), other)), ErrGuard},
-		"floor of another guard":      {floor(Floor{Guard: GuardBinding{Guard: uid(1), Revision: 1, SHA256: hashOf(1)}}), ErrGuard},
+		"floor of another guard":      {floor(Floor{guard: GuardBinding{Guard: uid(1), Revision: 1, SHA256: hashOf(1)}}), ErrGuard},
 		"another guard":               {answer(func(s *RecordedStop) { s.Guard.Guard, s.Question.Floor = uid(1), Floor{} }), ErrGuard},
 		"another run":                 {question(func(q *StopQuestion) { q.Run = uid(1) }), ErrBinding},
 		"another attempt":             {question(func(q *StopQuestion) { q.Attempt = uid(1) }), ErrBinding},

@@ -50,7 +50,7 @@ func (a *asker) proofFloor(res fencebroker.Result) codec.Floor {
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	return codec.Floor{Guard: s.Body.Guard}
+	return s.Floor()
 }
 
 // accepted asks, with an inventory that was not changed since the stop, verifies and
@@ -67,7 +67,7 @@ func (a *asker) accepted(what string, l codec.NodeLaunch, first fencebroker.Resu
 	if err != nil || s.Guard.Revision != revision || s.Proof != first.Ref {
 		a.t.Fatalf("%s: revision %d, want %d: %v", what, s.Guard.Revision, revision, err)
 	}
-	a.floor = codec.Floor{Guard: s.Guard, History: s.History}
+	a.floor = s.Floor()
 	return answer
 }
 
@@ -164,12 +164,14 @@ func TestWhoMayAskForARecordedStop(t *testing.T) {
 		change func(*codec.StopQuestion)
 		want   error
 	}{
-		"no run":              {func(q *codec.StopQuestion) { q.Run = jr.UUID{} }, fencebroker.ErrBinding},
-		"another run":         {func(q *codec.StopQuestion) { q.Run[3]++ }, fencebroker.ErrBinding},
-		"no attempt":          {func(q *codec.StopQuestion) { q.Attempt = jr.UUID{} }, fencebroker.ErrBinding},
-		"no nonce":            {func(q *codec.StopQuestion) { q.Nonce = jr.Hash{} }, fencebroker.ErrBinding},
-		"no promise":          {func(q *codec.StopQuestion) { q.Promise = jr.Hash{} }, fencebroker.ErrBinding},
-		"half a floor":        {func(q *codec.StopQuestion) { q.Floor.Guard.Revision = 1 }, fencebroker.ErrBinding},
+		"no run":      {func(q *codec.StopQuestion) { q.Run = jr.UUID{} }, fencebroker.ErrBinding},
+		"another run": {func(q *codec.StopQuestion) { q.Run[3]++ }, fencebroker.ErrBinding},
+		"no attempt":  {func(q *codec.StopQuestion) { q.Attempt = jr.UUID{} }, fencebroker.ErrBinding},
+		"no nonce":    {func(q *codec.StopQuestion) { q.Nonce = jr.Hash{} }, fencebroker.ErrBinding},
+		"no promise":  {func(q *codec.StopQuestion) { q.Promise = jr.Hash{} }, fencebroker.ErrBinding},
+		"half a floor": {func(q *codec.StopQuestion) {
+			q.Floor = codec.RecordedStop{Guard: codec.GuardBinding{Revision: 1}}.Floor()
+		}, fencebroker.ErrBinding},
 		"views not in order":  {func(q *codec.StopQuestion) { q.Views[0], q.Views[1] = q.Views[1], q.Views[0] }, fencebroker.ErrBinding},
 		"one view less":       {func(q *codec.StopQuestion) { q.Views = q.Views[:1] }, codec.ErrViews},
 		"one view more":       {func(q *codec.StopQuestion) { q.Views = append(q.Views, jr.UUID{0xff}) }, codec.ErrViews},

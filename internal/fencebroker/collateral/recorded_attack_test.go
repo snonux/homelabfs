@@ -34,6 +34,15 @@ func TestARecordedStopRepeatsNoWrongView(t *testing.T) {
 	doc := string(must(r.source.read(r.inventory)))
 	swap := func(pairs ...string) string { return strings.NewReplacer(pairs...).Replace(doc) }
 	q := codec.StopQuestion{Run: uid(run), Attempt: uid(1), Promise: record.Hash{2}, Nonce: record.Hash{1}, Target: r.req.Target, Views: []record.UUID{uid(view)}}
+	later := swap(text(uid(launch)), text(uid(0xe8)), text(uid(incarnation)), text(uid(0xe0)), text(uid(view)), text(uid(0xe1)))
+	r.put(r.inventory, later)
+	if _, err := b.RecordedStop(t.Context(), q); !errors.Is(err, fencebroker.ErrCollateral) || !strings.Contains(err.Error(), "not granted") {
+		t.Errorf("a later launch that nobody granted: %v", err)
+	}
+	fresh := codec.NodeLaunch{Node: uid(node), Incarnation: uid(0xe0), Launch: uid(0xe8)}
+	if err := b.AuthorizeRecoveryLaunch(t.Context(), uid(vm), fresh, record.Artifact{Kind: 6, ID: uid(0xe3), Length: 1, SHA256: record.Hash{1}}); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		doc  string
 		want error
@@ -41,7 +50,7 @@ func TestARecordedStopRepeatsNoWrongView(t *testing.T) {
 		"as at the stop":         {doc, nil},
 		"corrected":              {swap(text(uid(view)), text(uid(view+1)), text(uid(view+1)), text(uid(view))), codec.ErrViews},
 		"a later launch with it": {swap(text(uid(launch)), text(uid(0xe8)), text(uid(incarnation)), text(uid(0xe0))), codec.ErrViews},
-		"a later launch without": {swap(text(uid(launch)), text(uid(0xe8)), text(uid(incarnation)), text(uid(0xe0)), text(uid(view)), text(uid(0xe1))), nil},
+		"a later launch without": {later, nil},
 		"of another run":         {swap(text(uid(run)), text(uid(0xe2))), fencebroker.ErrCollateral},
 		"incomplete":             {swap(`"complete":true`, `"complete":false`), fencebroker.ErrCollateral},
 	} {

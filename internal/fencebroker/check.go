@@ -165,8 +165,11 @@ func (v vmRecords) granted(vm record.UUID, l codec.NodeLaunch) bool {
 // revision is one revocation or one grant, so the difference is the number of
 // the grant, which later revocations do not change.
 func (t tombstone) grantDetail() string {
-	return fmt.Sprintf("grant %d launch %v incarnation %v",
-		t.Revision-uint64(len(t.Revoked)), t.Recovery.Launch.Launch, t.Recovery.Launch.Incarnation)
+	return fmt.Sprintf("grant %d", t.Revision-uint64(len(t.Revoked))) + grantedLaunchDetail(t.Recovery.Launch)
+}
+
+func grantedLaunchDetail(l codec.NodeLaunch) string {
+	return fmt.Sprintf(" launch %v incarnation %v", l.Launch, l.Incarnation)
 }
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it

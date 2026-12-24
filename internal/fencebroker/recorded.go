@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -54,6 +55,9 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 	}
 	if err := s.CheckViews(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCollateral, err)
+	}
+	if err := v.checkLookedAt(op, s.Present); err != nil {
+		return nil, err
 	}
 	return codec.SignRecordedStop(s, b.cfg.Key)
 }
@@ -174,17 +178,44 @@ func (t tombstone) without(g codec.GuardBinding) bool {
 // had ended. An earlier one was settled by then: the end was seen under records that
 // agreed. If a kill lost the record of the end, the last one of the operation counts.
 func (v vmRecords) incidentAfter(op stored) (AuditRecord, bool) {
+	after := v.after(op)
+	i := slices.IndexFunc(after, func(a AuditRecord) bool { return a.VM == op.req.Target.VM && a.Event == EventIncident })
+	if i < 0 {
+		return AuditRecord{}, false
+	}
+	return after[i], true
+}
+
+// after returns the audit records after the last one of the operation.
+func (v vmRecords) after(op stored) []AuditRecord {
 	from := 0
 	for i, a := range v.audits {
 		if a.Request == op.digest && a.Event != EventIncident && a.Event != EventRefused {
 			from = i + 1
 		}
 	}
-	i := slices.IndexFunc(v.audits[from:], func(a AuditRecord) bool { return a.VM == op.req.Target.VM && a.Event == EventIncident })
-	if i < 0 {
-		return AuditRecord{}, false
+	return v.audits[from:]
+}
+
+// checkLookedAt requires that the inventory looked at the guest in the stopped launch or in
+// one that was granted after its end. No other one can have run since. A slip in the name would
+// else pass for a later launch, whose views say little about the stopped one. In the
+// other guests the name decides nothing: a view that is there is refused in any launch.
+func (v vmRecords) checkLookedAt(op stored, present []codec.GuestViews) error {
+	vm := op.req.Target.VM
+	for _, g := range present {
+		l := g.Target.Launch
+		if g.Target.VM != vm || l == op.req.Target.Launch {
+			continue
+		}
+		if !slices.ContainsFunc(v.after(op), func(a AuditRecord) bool {
+			return a.Event == EventRecoveryLaunch && a.VM == vm && strings.HasSuffix(a.Detail, grantedLaunchDetail(l))
+		}) {
+			return fmt.Errorf("%w: the present inventory looked at VM %v in launch %v, incarnation %v, which was not granted after the end of launch %v",
+				ErrCollateral, vm, l.Launch, l.Incarnation, op.req.Target.Launch.Launch)
+		}
 	}
-	return v.audits[from+i], true
+	return nil
 }
 
 func (v vmRecords) binding() codec.GuardBinding {
@@ -210,26 +241,27 @@ func (b *Broker) holds(v vmRecords, vm record.UUID, f codec.Floor) error {
 	if f == (codec.Floor{}) {
 		return nil
 	}
-	lost := fmt.Errorf("%w: the store does not hold what the node accepted at guard revision %d, audit %d", ErrHistory, f.Guard.Revision, f.History.Length)
-	if f.Guard.Guard != v.guard.Guard || f.Guard.Revision > v.guard.Revision || f.Guard.Revision == v.guard.Revision && f.Guard != v.binding() {
+	guard, history := f.Guard(), f.History()
+	lost := fmt.Errorf("%w: the store does not hold what the node accepted at guard revision %d, audit %d", ErrHistory, guard.Revision, history.Length)
+	if guard.Guard != v.guard.Guard || guard.Revision > v.guard.Revision || guard.Revision == v.guard.Revision && guard != v.binding() {
 		return lost
 	}
-	if f.History != (codec.History{}) {
-		if f.History.Length > uint64(len(v.audits)) {
+	if history != (codec.History{}) {
+		if history.Length > uint64(len(v.audits)) {
 			return lost
 		}
-		if h, err := v.history(f.History.Length); err != nil || h != f.History {
+		if h, err := v.history(history.Length); err != nil || h != history {
 			return errors.Join(lost, err)
 		}
 		return nil
 	}
 	for _, op := range v.ops {
-		if op.req.Target.VM != vm || op.state.Step != StepCompleted || op.state.GuardRevision != f.Guard.Revision {
+		if op.req.Target.VM != vm || op.state.Step != StepCompleted || op.state.GuardRevision != guard.Revision {
 			continue
 		}
 		if g, err := b.attested(op); err != nil {
 			return err
-		} else if g == f.Guard {
+		} else if g == guard {
 			return nil
 		}
 	}

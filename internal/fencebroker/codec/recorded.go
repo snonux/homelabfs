@@ -50,15 +50,29 @@ func (h History) Next(raw []byte) History {
 
 func (h History) zeroOrWhole() bool { return (h.Length == 0) == (h.SHA256 == record.Hash{}) }
 
-// Floor is what a node accepted last about one VM. Of an answer it is Guard and History,
-// of an attestation only Guard. It is zero only if no node ever accepted either.
+// Floor is the one last thing that a node accepted about one VM, as a whole: an answer, with
+// its guard and history, or the first check of an attestation, with its guard and no history. Only
+// their Floor methods make one, because the guard of one with the history of the other
+// would hide that the attested stop was lost. It is zero only if no node ever accepted either.
 type Floor struct {
-	Guard   GuardBinding
-	History History
+	guard   GuardBinding
+	history History
 }
 
+// Floor is that of a node that accepted this answer.
+func (s RecordedStop) Floor() Floor { return Floor{guard: s.Guard, history: s.History} }
+
+// Floor is that of a node that accepted this attestation in its first check.
+func (a SignedAttestation) Floor() Floor { return Floor{guard: a.Body.Guard} }
+
+// Guard is the guard of what was accepted.
+func (f Floor) Guard() GuardBinding { return f.guard }
+
+// History is that of the answer, and zero for an attestation.
+func (f Floor) History() History { return f.history }
+
 func (f Floor) valid() bool {
-	return f == Floor{} || f.Guard.whole() && f.History.zeroOrWhole()
+	return f == Floor{} || f.guard.whole() && f.history.zeroOrWhole()
 }
 
 func (g GuardBinding) whole() bool {
@@ -92,14 +106,14 @@ func (q StopQuestion) write(w *writer) {
 	w.hash(q.Nonce)
 	writeTarget(w, q.Target)
 	w.uuids(q.Views)
-	writeGuard(w, q.Floor.Guard)
-	w.u64(q.Floor.History.Length)
-	w.hash(q.Floor.History.SHA256)
+	writeGuard(w, q.Floor.guard)
+	w.u64(q.Floor.history.Length)
+	w.hash(q.Floor.history.SHA256)
 }
 
 func readQuestion(r *reader) StopQuestion {
 	return StopQuestion{Run: r.uuid(), Attempt: r.uuid(), Promise: r.hash(), Nonce: r.hash(), Target: readTarget(r),
-		Views: r.uuids(maxSet), Floor: Floor{Guard: readGuard(r), History: History{Length: r.u64(), SHA256: r.hash()}}}
+		Views: r.uuids(maxSet), Floor: Floor{guard: readGuard(r), history: History{Length: r.u64(), SHA256: r.hash()}}}
 }
 
 func (q StopQuestion) equal(o StopQuestion) bool {
@@ -337,6 +351,6 @@ func (s RecordedStop) follows(f Floor) bool {
 	if f == (Floor{}) {
 		return true
 	}
-	guard := s.Guard == f.Guard || s.Guard.Guard == f.Guard.Guard && s.Guard.Revision > f.Guard.Revision
-	return guard && (s.History == f.History || s.History.Length > f.History.Length)
+	guard := s.Guard == f.guard || s.Guard.Guard == f.guard.Guard && s.Guard.Revision > f.guard.Revision
+	return guard && (s.History == f.history || s.History.Length > f.history.Length)
 }
