@@ -11,6 +11,9 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
+// journalName is the runner's journal in the plan's state directory.
+const journalName = "journal.json"
+
 // cleaning are L10's own commands. Before their end nothing is lost, so one that was in use
 // or not sent may be tried again.
 var cleaning = []string{"unmount", "stop", "remove", "mount-point"}
@@ -68,15 +71,16 @@ func attemptOf(key string) string {
 }
 
 // cleanJournal looks at the runner's own record of the steps before cleanup: a check can fail
-// although every command was done. A request that no runner made may have none.
+// although every command was done, and only the runner writes that down. So without its journal
+// nobody can say that the run was clean.
 func cleanJournal(req labrunner.SmokeRequest) error {
 	var s labrunner.State
-	err := labrunner.ReadJSON(filepath.Join(req.Plan.StateDir, "journal.json"), &s)
+	err := labrunner.ReadJSON(filepath.Join(req.Plan.StateDir, journalName), &s)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return refused("the runner's journal is missing, so nobody can say that no step failed: %w", err)
 	}
 	if err != nil {
-		return refused("the runner's journal: %w", err)
+		return refused("the runner's journal cannot be read: %w", err)
 	}
 	if s.PlanHash != req.PlanHash || s.Aborted {
 		return refused("the runner's journal is of another plan or an aborted run")

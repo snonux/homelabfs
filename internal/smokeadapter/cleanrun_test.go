@@ -1,6 +1,8 @@
 package smokeadapter
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -69,7 +71,16 @@ func TestCleanL10NeedsACleanRun(t *testing.T) {
 		"aborted": {func(t *testing.T, m *machines) {
 			m.stateFile(t, "journal.json", `{"plan_hash":"`+m.req.PlanHash+`","aborted":true}`)
 		}, "aborted"},
-		"a journal cut": {func(t *testing.T, m *machines) { m.stateFile(t, "journal.json", `{"plan`) }, "the runner's journal"},
+		"a journal cut": {func(t *testing.T, m *machines) { m.stateFile(t, "journal.json", `{"plan`) }, "the runner's journal cannot be read"},
+		"no journal": {func(t *testing.T, m *machines) {
+			must(t, os.Remove(filepath.Join(m.req.Plan.StateDir, journalName)))
+		}, "the runner's journal is missing"},
+		"a journal that does not open": {func(t *testing.T, m *machines) {
+			at := filepath.Join(m.req.Plan.StateDir, journalName)
+			must(t, os.Remove(at))
+			must(t, os.Mkdir(at, 0o700))
+		}, "the runner's journal cannot be read"},
+		"an empty journal": {func(t *testing.T, m *machines) { m.stateFile(t, journalName, "") }, "the runner's journal cannot be read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
