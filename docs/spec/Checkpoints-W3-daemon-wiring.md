@@ -8,8 +8,8 @@
 > `internal/normalnode/catchup*.go`, `shared_journals.go`, `earlier_streams.go`,
 > `retention_streams.go` or `internal/daemoncli/retentionserve.go`, or before
 > giving the daemon a lease holder. Sections: what the key does, one writer,
-> earlier streams, transport, a round, trims, observation, before any lease
-> holder, limits, operation, default path, tests, not done.
+> earlier streams, transport, a round, trims, observation, a denied request,
+> before any lease holder, limits, operation, default path, tests, not done.
 
 2026-12-23. Slice 3 of W3, after the
 [retention GC](Checkpoints-W3-daemon-retention.md), its
@@ -153,6 +153,47 @@ release frame always goes into the current own stream.
 To fit one 16 KiB frame a reply has at most 20 lag entries and 6 streams. Those
 that need attention come first and `omitted` counts the rest.
 
+## A denied request
+
+A capture closes admission at A, so a `BUSY` is an everyday answer. It must cost its origin neither room
+nor a false "in doubt". Key: `all_origin_client_io` (needs `all_origin_retention`). Without it A takes no
+REQUEST, so nothing is denied. The wire is unchanged.
+
+**Who tells whom.** A tells the one origin (O) that sent the REQUEST, on the session it came on, by
+REQUEST_REPLY. No other node hears of it and no journal has it.
+
+| State | When | O takes it as |
+|---|---|---|
+| `DENIED` with a code | the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`) | final |
+| `BUSY` | a hold of a capture or an install; no room for the request in A's admission budget | final |
+| `UNSUPPORTED` | the plan does not know the operation | final |
+| `QUEUED`, `BOUND`, `ID_CONFLICT`, `RETIRED_ID` | A never sends them today | nothing: the operation stays in doubt |
+
+A request that breaks the protocol (another launch, a document that no node with the key sends) still ends
+the session. So does an ID that A has queued or granted: a denial would deny what may still be done.
+
+**What O concludes:** this submission got no grant and never will. So its room goes back, `Wait` ends,
+`Status` has the denial, the same claim again gets the same answer without a message, and `Cancel` sends nothing.
+
+**What O never concludes:**
+
+- that a frame is gone, durable, covered or not needed. A denial names no frame, and no trim, checkpoint,
+  release or survey may read one;
+- that the *ID* never had an effect: `Stale` says the opposite. Only this submission had none;
+- anything about another operation, or that A has room, now or later.
+
+A grant that comes all the same is a fault of A: O refuses it, which ends the session, and the slot stays open.
+
+**Lost.** A cannot send it: A ends the session. O then does not know, and says "in doubt" to its caller. On the
+next session it sends CANCEL, never the REQUEST again; A answers UNKNOWN, and the room goes back.
+**Repeated:** the first one stands. **Late:** one of another session, of an operation that O forgot, or after a
+grant changes nothing. After a CANCEL it is as good as WITHDRAWN.
+
+**An older node.** An older O gives the room back on the same three states; only `Wait` hangs there, and its client
+path does not need it. An older A ends the session when its budget is full, which O takes as a lost denial.
+
+**Not here:** the write's wait at the [frontend](Checkpoints-W3-producer.md): a guest sees `BUSY` at once.
+
 ## Before any lease holder
 
 The [durability review](https://github.com/snonux/homelabfs/blob/gb5-review-1/REVIEW-gb5.md)
@@ -183,8 +224,7 @@ Code
    the same limits on every node they fill up together.
 7. F2: done, see "Transport".
 8. Done: the merge of ib5 slice 2, see "Trims".
-9. Denials of A that reach the origin (ib5, item 8 of the
-   [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
+9. Denials of A that reach the origin: done, see [A denied request](#a-denied-request). Room for barrier records: done (hc5).
 10. **hc5**: done, many journals and the 65th restart. **sc5**: done, the
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
