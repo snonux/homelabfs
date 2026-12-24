@@ -358,6 +358,20 @@ sequence 1) and counts for the owed-tail and budget rules like any other.
   a fresh budget. An `8r3` release reclaims only closed segments, so it cannot
   lower the open instance's checkpoint count. On an own stream that is trimmed,
   a checkpoint that a trim waits for is written over the budget (same rules).
+  **Loan (task sc5; only with `all_origin_retention`).** Only r's own writes fill
+  an instance, so with X alone a node that writes little stops confirming for good,
+  though its stream is almost free. So checkpoints may also go over X and Y as long
+  as what **all retained instances** hold above their X and Y, the new one
+  included, is at most 1/32 of the stream's frames and bytes. They may then fill
+  instances themselves. The loan is counted from the retained frames: opening the
+  journal again does not renew it, a trim of an instance gives its part back. When
+  it is used up, X and Y hold as before. The property below is then one of the
+  stream, not of each instance: at least 27/32 of its frames and bytes stay for
+  other frames, apart from checkpoints that a trim waits for. A trim takes sealed
+  instances only, so the loan needs at least 56 instances to come back in every
+  case; the default is 1024. `Derive` knows X and Y only. In the daemon it gets no
+  more than a few checkpoint frames of r, so it does not count them; whether r is
+  blocked is in r's own `checkpoints_blocked`.
   **Property.** In every own-stream instance, frames other than checkpoints
   (`OriginOpen`/`OriginSeal`, fragments, choices, results, barriers, A's grants
   and selections, M's acceptances) can always use at least cap - X = 3584
