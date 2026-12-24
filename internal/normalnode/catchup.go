@@ -15,6 +15,7 @@ package normalnode
 // roles' frames.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,8 @@ type CatchUpOptions struct {
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
+	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
+	pass time.Duration
 }
 
 // CatchUp is the running service. The node closes it.
@@ -252,7 +255,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.forgetOthers(a)
 	r.replicas = c.replicas(r.volume)
 	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
-		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(defaultCatchUpPass, c.o.Interval)})
+		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(cmp.Or(c.o.pass, defaultCatchUpPass), c.o.Interval)})
 	if err != nil {
 		return err
 	}

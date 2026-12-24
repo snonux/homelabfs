@@ -49,7 +49,9 @@ func newTrimWorld(t *testing.T, seed uint64) *trimWorld {
 func newTrimWorldWith(t *testing.T, seed uint64, replicas segment.OriginLimits) *trimWorld {
 	t.Helper()
 	w := &trimWorld{streams: map[record.OriginStream]int{}}
-	o := CatchUpOptions{Interval: 10 * time.Millisecond, Retention: &CatchUpRetention{Leases: w}}
+	// A pass that is cut starts again behind the last checkpoint. The first frames are
+	// awaited without one, so a machine that needs longer for them would send for ever.
+	o := CatchUpOptions{Interval: 10 * time.Millisecond, Retention: &CatchUpRetention{Leases: w}, pass: gcWait}
 	w.catchUpWorld = newCatchUpWorldWith(t, seed, o, trimLimits, func(c *catchUpWorld) {
 		w.earlier = originStream(c.w.authority, c.w.nodes[roleB].launch.Node, id(210))
 		w.streams[w.earlier] = roleB

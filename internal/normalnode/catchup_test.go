@@ -99,7 +99,7 @@ func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits seg
 		rc.Journals = NewSharedJournals(c.disks[m], limits)
 	})
 	c.socketNet = newSocketNetOver(t, w, mem, true, func(_ int, tc *transport.Config) {
-		tc.Network = silentNetwork{tc.Network}
+		tc.Network, tc.Timeout = silentNetwork{tc.Network}, time.Minute // the maximum
 	})
 	before(c)
 	for m := range w.nodes {
