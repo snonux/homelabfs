@@ -1,0 +1,218 @@
+"""Attacks of the independent review of rk5-canary-kind (e7a22722).
+
+test_r<N>_* are its findings and red until settled; the others are guards. Fake
+hosts only.
+
+    python3 -B -m unittest discover -s tools/lab -p test_rk5_review.py -v
+"""
+from pathlib import Path
+import json
+import re
+import shutil
+import subprocess
+import unittest
+
+import canary_kind_record as rec
+import test_canary_kind as ck
+import test_nfs7_tools as T
+
+HERE = Path(__file__).resolve().parent
+CR = ck.CR
+W = 'nfs7-20261224-r9'
+LINE = 'pid 1, %s canary-watch since 2026-12-24T10:00:00Z, log %s/c/canary.log\n'
+STEPS = ('intent prepare', 'result prepare rc=0', 'intent smoke', 'result smoke rc=0')
+
+
+class Journal(ck.World):
+    def setUp(self):
+        super().setUp()
+        self.lock.write_text(LINE % (CR, self.t))
+
+    def owes(self, *lines):
+        self.journal(*lines)
+        out = self.sh('tools/lab/fence-window.sh owed --evidence %s/e' % self.t, None)
+        self.assertIn('OWES CLEANUP ' + CR, out, 'an unfinished canary owes nothing: %s' % (lines,))
+
+    def sh(self, text, rc=0):
+        if rc is not None:
+            return super().sh(text, rc)
+        return subprocess.run(['bash', '-c', text], env=self.env, cwd=ck.REPO, text=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout
+
+    # D13: "every journaled step but W0, until undone".
+
+    def test_r1_the_results_of_the_window_s_last_steps(self):
+        """'result W9 rc=0' settles a window; the text gives a canary one end only."""
+        for step in ('W9', 'undo-w3'):
+            with self.subTest(step):
+                self.owes(*STEPS, 'intent ' + step, 'result %s rc=0' % step)
+
+    def test_r2_an_empty_journal_beside_a_state_that_names_steps(self):
+        """A missing journal is a debt then; one that a crash left empty is not."""
+        (self.t / 'c/state.json').write_text(json.dumps({'prepare': {'outcome': 'passed'}, 'watch': {'outcome': 'passed'}}))
+        self.assertIn('OWES', self.sh('tools/lab/fence-window.sh owed --evidence %s/e' % self.t, None))
+        (self.t / 'c/journal').write_text('')
+        self.assertIn('OWES CLEANUP ' + CR, self.sh('tools/lab/fence-window.sh owed --evidence %s/e' % self.t, None))
+
+    def test_damaged_lines(self):
+        for last in ('intent', 'intent watch extra words', 'intent vol a', 'intent undone', 'attempt undone', 'undone-not', 'Undone',
+                     'result prepare rc=1', 'result watch rc=0', 'rocky-seen-running', 'intent W0', 'result W0 rc=0'):
+            with self.subTest(last):
+                self.journal(*STEPS, last)
+                self.assertIn('OWES', self.sh('tools/lab/fence-window.sh owed --evidence %s/e' % self.t, None))
+
+    def test_the_line_of_the_lock(self):
+        """Whatever its first line says, the journal decides while the folder is there."""
+        self.journal(*STEPS)
+        for text in (LINE % (CR, self.t),
+                     'pid 1, %s canary-cleanup since x, owes nothing, log %s/c/canary.log\n' % (CR, self.t),
+                     'pid 1, %s gate-cleanup since x, owes nothing, log %s/c/guestgate.log\n' % (CR, self.t),
+                     'pid 1, %s W9 (dry run) since x, owes nothing, log %s/c/W9.log\n' % (CR, self.t),
+                     'owes a rollback: %s, log %s/c/journal\n' % (CR, self.t),
+                     'owes a finish: %s, log %s/c/journal\n' % (CR, self.t)):
+            with self.subTest(text):
+                self.lock.write_text(text)
+                out = self.owed()
+                self.assertIn('OWES CLEANUP %s (' % CR, out)
+                self.assertIn('canary-window.sh cleanup', out)
+
+    def test_r3_close_line_under_a_window_s_name(self):
+        """close-line looks at no plan: with a window's name it takes the canary's place
+        in the lock, and the window's list knows no step of the canary."""
+        self.journal(*STEPS, end='\n2026-12-24T10:0')
+        self.assertIn('CLOSE-LINE ' + CR, self.owed())
+        out = self.sh('tools/lab/nfs7-window.sh close-line --line 5 --run %s --evidence %s/c --apply' % (W, self.t), None)
+        said = self.sh('tools/lab/fence-window.sh owed --evidence %s/e' % self.t, None)
+        self.assertIn(CR, said, 'the canary is not named any more. close-line: %s\nowed: %s\nlock: %s' % (out[-300:], said, self.lock.read_text()))
+
+    def test_r3_close_line_under_a_canary_s_name(self):
+        """And the other way: Rocky, stopped by a window, is then named with a cleanup that starts no VM."""
+        self.journal('intent W1b', 'intent rocky-stopped', 'result rocky-stopped rc=0', d='n', end='\n2026-12-24T10:0')
+        self.lock.write_text('pid 1, %s W1b since x, log %s/n/W1b.log\n' % (W, self.t))
+        self.assertIn('CLOSE-LINE ' + W, self.owed())
+        self.sh('tools/lab/nfs7-window.sh close-line --line 4 --run %s --evidence %s/n --apply' % (CR, self.t), None)
+        said = self.owed()
+        self.assertIn('Rocky is stopped', said)
+        self.assertIn('nfs7-window.sh rollback', said, 'the way out that starts Rocky is not named any more')
+
+
+class OldCheckout(ck.World):
+    """fence-owed.sh and the window of origin/main at the branch's base, beside a canary."""
+    BASE = 'b968371b23f391095d2feb0a4c72de08b61b50d8'
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.t / 'old'
+        self.old.mkdir()
+        text = subprocess.run('git -C %s archive %s tools/lab | tar -x -C %s' % (ck.REPO, self.BASE, self.old), shell=True, stderr=subprocess.PIPE, text=True)
+        if text.returncode:
+            self.skipTest('the base is not in this clone: ' + text.stderr)
+        self.env['LAB0'] = str(self.old / 'tools/lab')
+
+    def test_an_unfinished_canary_keeps_old_drivers_out(self):
+        for i, text in enumerate((LINE % (CR, self.t), 'no run yet\nowes a cleanup: %s, log %s/c/journal\n' % (CR, self.t))):
+            self.journal(*STEPS)
+            for kind in ('gate', 'nfs7', 'fence', 'power'):
+                with self.subTest(kind=kind, form=i):
+                    self.lock.write_text(text)
+                    p = subprocess.Popen(['bash', '-c', 'go() { :; }\n' + ck.OWING[kind], 'driver'], env=self.env, text=True,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    out = p.communicate(timeout=60)[0]
+                    self.assertNotEqual(p.returncode, 0, out)
+                    self.assertIn('OWES FINISH ?', out)
+                    self.assertEqual(self.lock.read_text(), text)
+
+    def test_an_old_step_that_undoes_leaves_the_lab_closed(self):
+        """It drops the canary's name and folder from the lock, but what stays still refuses."""
+        self.journal(*STEPS)
+        self.lock.write_text(LINE % (CR, self.t))
+        self.sh('source "$LAB0/nfs7-window.sh"; RUN=%s E=$T/n RESULT_NAME=rollback APPLY=1; window_lock; journal undone; window_end' % W)
+        kept = self.lock.read_text()
+        self.assertNotIn(CR, kept)
+        self.assertIn('OWES FINISH ?', self.owed())
+        self.env['LAB0'] = str(HERE)
+        self.assertIn('OWES FINISH ?', self.once('nfs7'))
+        # The canary's own cleanup gets in and is named again; the mark of the loss stays.
+        self.assertIn('OWES FINISH ?', self.canary('canary_lock cleanup; journal undone; canary_end cleanup'))
+        self.assertIn(CR + ' canary-cleanup', self.lock.read_text())
+        self.assertIn('OWES FINISH ?', self.owed())
+
+
+class Names(unittest.TestCase):
+    BAD = ('canary-20261218-r1/..', '../canary-20261218-r1', 'canary-20261218-r1 ', ' canary-20261218-r1', 'canary-20261218-r1;id', 'canary-20261218-r$(id)',
+           'canary-20261218-r1234', 'canary-20261218-r', 'canary-2026121-r1', 'Canary-20261218-r1', 'canary-nfs7-20261218-r1', 'nfs7-canary-20261218-r1',
+           'canary-20261218-r1|nfs7-20261218-r1', 'canary', '-', '--apply', 'canary-20261218-r*')
+    LINES = ('canary-20261218-r1\n', 'canary-20261218-r1\n/../x', 'nfs7-x\ncanary-20261218-r1', 'canary-x\nnfs7-20261218-r1')
+    TOOLS = {'nfs7-jail.sh': ('apply', '--apply'), 'nfs7-serve.sh': ('volume-init', '--name', 'w6', '--bin-sha', 'a' * 64, '--apply'),
+             'nfs7-net.sh': ('switch-apply', '--apply'), 'nfs7-rocky.sh': ('prep-net', '--apply'), 'nfs7-client.sh': ('ns-up', '--py-sha', 'a' * 64, '--apply')}
+
+    def refused(self, names):
+        for tool, args in self.TOOLS.items():
+            for name in names:
+                with self.subTest(tool=tool, name=name):
+                    t = rec.Tool(HERE, tool, {}, **({'base': '/var/tmp'} if 'client' in tool else {}))
+                    self.addCleanup(t.keep.close)
+                    before = sorted(str(p) for p in t.r.root.rglob('*'))
+                    p = t.call(args[0], '--run', name, *args[1:])
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertEqual(sorted(str(p) for p in t.r.root.rglob('*')), before)
+
+    def test_crafted_names_change_nothing(self):
+        self.refused(self.BAD)
+
+    def test_r4_a_name_of_two_lines(self):
+        """grep takes a name if one of its lines is one (jail, serve, net; as before rk5)."""
+        self.refused(self.LINES)
+
+    def test_the_last_run_counts(self):
+        """--run twice: what a canary may do is asked of the name that is used."""
+        for tool, args in (('nfs7-rocky.sh', ('lan-unpin', '--apply')), ('nfs7-net.sh', ('switch-apply', '--apply')), ('nfs7-rocky.sh', ('rollback', '--packages', '--apply'))):
+            with self.subTest(tool=tool, args=args):
+                t = rec.Tool(HERE, tool, {})
+                self.addCleanup(t.keep.close)
+                p = t.call(args[0], '--run', 'nfs7-20261218-r1', *args[1:], '--run', 'canary-20261218-r1')
+                self.assertEqual(p.returncode, 2)
+                self.assertIn('REFUSED', p.stdout + p.stderr)
+
+
+class Keep(ck.World):
+    """W0 of a later NFS window, with what a canary leaves: refused by its name, nothing read as a window's."""
+
+    def judge(self, host, dirs='', keep='', entries=''):
+        (self.t / 'read').write_text('== run dirs\n%s== keep\n%s== run dir entries\n%s== end\n' % (dirs, keep, entries))
+        return self.sh('source "$LAB0/nfs7-window.sh"; RUN=%s E=$T/n; keep_ok $T/read %s; echo "rc=$?"' % (W, host))
+
+    def test_what_a_canary_leaves_refuses_w0(self):
+        self.assertIn('rc=0', self.judge('f3'))
+        for host, journal in (('f3', 'jail.journal'), ('rocky', 'rocky.journal')):
+            with self.subTest(host=host):
+                out = self.judge(host, keep='D %s\nF %s/%s\nJ %s/%s 2026-12-24T10:00:00Z result jail-rollback rc=0\n' % (CR, CR, journal, CR, journal))
+                self.assertIn(CR + ': not a run name', out)
+                self.assertNotIn('rc=0\n', out)
+                out = self.judge(host, dirs='/var/tmp/hfs-nfs7-%s\n' % CR, entries='D hfs-nfs7-%s\n' % CR)
+                self.assertRegex(out, 'not a run directory name|a run directory on Rocky')
+                self.assertNotIn('rc=0\n', out)
+
+
+class OldPaths(unittest.TestCase):
+    """The apply paths that the recorder does not take: the code of jail and serve is
+    main's but for the name, the usage and the one more key."""
+
+    def test_the_code_differs_only_there(self):
+        def code(text):
+            text = re.sub(r'(?ms)^usage\(\) \{.*?^\}\n', '', text)
+            return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
+        for tool, lines in (('nfs7-jail.sh', 1), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
+            with self.subTest(tool):
+                p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
+                if p.returncode:
+                    self.skipTest('the base is not in this clone')
+                old, new = code(p.stdout), code((HERE / tool).read_text())
+                more = [l for l in new if l not in old]
+                self.assertEqual(len(more), lines, more)
+                for l in more:
+                    self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes')
+
+
+if __name__ == '__main__':
+    unittest.main()
