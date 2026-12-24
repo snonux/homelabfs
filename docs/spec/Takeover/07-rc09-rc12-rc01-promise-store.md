@@ -480,8 +480,8 @@ also embeds floors as evidence is left to RC05 (closure checkpoint layout).
 ### Stored answers and record codecs (T5)
 
 *Decided 2026-12-24 under the owner's delegation (task `ad5`, T5); the owner may
-override.* **Built as a library** in `internal/recovery/participant`: formats and
-store. The steps that make the answers are not built, and nothing calls it.
+override.* **Built as a library** in `internal/recovery/participant`: formats,
+store and the four steps. No message brings a request yet, and no daemon calls it.
 
 **One key, one answer.** A node keeps its answer to `D3`, `D4`, `C1` and `C2` under
 the key (attempt, step, node) and syncs it **before** it gives it. A repeat of the
@@ -494,6 +494,16 @@ bytes of its promise.
 may hand on what is stored; those bytes still speak for the earlier launch only. It
 makes no answer in the earlier launch's name. So a `CLOSED(P)` that was not stored
 leaves that launch to [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch).
+
+**The steps** (`Node`). A request is refused before any effect if it is for another launch
+without a stored answer, names an unknown predecessor, or brings another promise than the
+attempt's other step had. Then the rights under **all** named predecessors stop, for good and
+also after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending
+frames and names them; a repeat after an error names them again. A launch that is not the
+authority's A or B, on the node that was, says that the RAM is lost. `C1` syncs the promise.
+`C2` closes each right of the launch and names the node's last frame. A promise that is
+refused (superseded, conflict) is an answer too, and is stored. Waiting for etcd
+or for a person, and any error, is no answer; the same request may be sent again.
 
 **Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root,
 written like a promise file (temporary file, sync, rename, sync of the directory), never

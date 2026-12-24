@@ -348,6 +348,44 @@ func TestPromiseRefused(t *testing.T) {
 	}
 }
 
+// overtaken is a promise store whose floor rises after its first answer.
+type overtaken struct{ calls int }
+
+func (o *overtaken) Promise(context.Context, record.NormalAuthority, record.TransitionPromise, promise.GrantReader) (promise.Result, error) {
+	if o.calls++; o.calls == 1 {
+		return promise.Result{Outcome: promise.Accepted}, nil
+	}
+	return promise.Result{Outcome: promise.Superseded, Epoch: 5, Term: 5}, nil
+}
+
+// A refusal of one right is the answer for all of them, also of those that
+// closed before it.
+func TestRefusalAfterAClosedRight(t *testing.T) {
+	self, a, promises := launch(nodeA, life1), authority(0x20), &overtaken{}
+	s, err := OpenStore(t.Context(), newDisk(t, 1, vfs.Lose), cluster, self.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
+	for _, k := range rightsOf(a, hashOf(t, a), self) {
+		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: promises})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Rights = append(c.Rights, p)
+	}
+	n, err := NewNode(Config{Self: self, Store: s, Closures: []Closure{c}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := requestTo(t, StepRights, self)
+	r.Closes = slices.DeleteFunc(r.Closes, func(c Close) bool { return c.Predecessor != hashOf(t, a) })
+	got := handle(t, daemon{node: n}, r).Results[0]
+	if promises.calls != 2 || got.Outcome != Superseded || got.Epoch != 5 || len(got.Rights) != 0 {
+		t.Fatalf("%d calls, %+v", promises.calls, got)
+	}
+}
+
 // D4 and C2 wait for work that was admitted before; meanwhile there is no
 // answer and nothing new is admitted, under any of the predecessors.
 func TestStepsWaitForAdmittedWork(t *testing.T) {
