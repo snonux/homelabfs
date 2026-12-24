@@ -176,6 +176,10 @@ const (
 	SnapshotOK   uint8 = iota + 1
 	SnapshotEnd        // SnapshotFetch: no item at Index
 	SnapshotBusy       // not done; it proves nothing and A may ask again
+	// SnapshotLost: B's book lacks records that B's own streams let go. A FETCH or
+	// a decision is not done. The item of a STORE is taken, but B confirms nothing
+	// while more is missing. A sends B what it has, then fetches again.
+	SnapshotLost
 )
 
 // SnapshotAsk is control kind 12, from the sequencer A to its owner partner B.
@@ -191,7 +195,7 @@ type SnapshotAsk struct {
 // is how many items B holds or was told to hold, the larger of the two.
 type SnapshotAnswer struct {
 	Nonce UUID
-	State uint8 `wire:"enum=1:3"`
+	State uint8 `wire:"enum=1:4"`
 	Count uint64
 	Item  uint8  `wire:"max=3"`
 	Body  []byte `wire:"max=983040"`

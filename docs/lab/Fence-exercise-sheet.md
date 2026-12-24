@@ -25,8 +25,8 @@ The exercise is not a fence proof. Background: [runbook](Fence-exercise.md),
   on `$HOME/.hfs-fence.lock`, for all runs and checkouts of this user, and is
   refused with `another driver holds` while one lives. The kernel drops the
   lock with its last holder, so a dead driver leaves none. It does not reach
-  another user or workstation: use one. A refused step writes neither into the
-  lock file nor into a log.
+  another user or workstation: use one. A refused step writes neither into the lock file nor into a log. A read-only home: `finish` still runs alone.
+  NFS7 windows and guest gates take the same lock (vc5), refuse to open while a run owes, and owe what their journal shows done and not undone (Rocky stopped, a switch, an export, a guest change), whatever their line says; `owed` names the one way out that works then.
 - **No new window while a run owes a finish.** A run owes one if its `state` has
   a `window` line and no `finish passed` after it, unless it was closed by hand
   (end of 5.1). What is missing, damaged or older than its journal or the lock
@@ -320,7 +320,7 @@ tools/lab/fence-window.sh owed
 | It prints | Do |
 |---|---|
 | `A DRIVER LIVES`, always the first line | **Start nothing**, whatever else it prints. Run the `tail -F` it shows, wait for the `RESULT` line, then run `owed` again |
-| `OWES FINISH RUN (...): cd ...` | **Rocky may be down.** Copy everything from `cd` on and run it as it is |
+| `OWES FINISH RUN (...): cd ...`, `OWES ROLLBACK RUN (...): cd ...` (an NFS7 window cut off), `OWES CLEANUP RUN (...): ...` (a guest gate); `OWES CLOSE-LINE`: a journal line that cannot be read; `bring the folder or its journal back`: no command | **Rocky may be down.** Copy everything after `): ` and run it as it is. `CLOSE-LINE`: first read that line and those around it, look at Rocky (`ssh f3 'doas -n vm list'`), decide what it was (a stop of Rocky: who starts it is decided by a person, `vms.sh --approved-action start-rocky`), then run the `cd ... && ... close-line ...` at its end and `owed` again. No command: find the folder as in the next row |
 | `OWES FINISH RUN (its folder ... is not there`, `... holds no run`, or `OWES FINISH ?` | **Rocky may be down, and the run was not found.** Look where the line says: another branch (`git switch`), `git stash list` (`git stash pop`), another checkout. Bring the folder back, run `owed` again. If it is nowhere: tell Paul; see "Never found" below |
 | `none of the N runs ... owes a finish` | nothing: this exercise did not leave Rocky down. If it is down, ask who stopped it |
 | `NO RUN`, `NO RECORD` | wrong checkout, user or workstation: go to the right one. Until then Rocky may be down |
@@ -342,12 +342,12 @@ ends in any other way, find the line in its output:
 | `Rocky is down and was not started` | the lines above it say why: memory, swap, a foreign VM, busy replication, or `BAD` for a context, process or call that still shows Rocky or a guest | wait or have its owner clear it; the same command again |
 | `Rocky on f3 now: locked`, or `admission: hfs-test0 is not stopped` with nothing of it running | f3 crashed and vm-bhyve kept the VM's `run.lock` | tell Paul; the lock is his to clear. Then the same command |
 | `f3 gives no answer` | f3 or the network is away | the same command when f3 is back |
-| `Rocky is down, but this run did not stop it` | another run or person did | another `OWES` line first; else ask |
+| `Rocky is down, but this run did not stop it`, `stopped by somebody else` | another run or person did, or stopped it again after this run started it; no tool starts it then | another `OWES` line first; else a person decides who starts it |
 | `FAIL Rocky: another kernel`, and no other `FAIL` | Rocky is up, no emergency: it was updated since `facts`, so `finish` can never pass | do not repeat it. By day: close it by hand, below |
 | `Rocky is not healthy` | the `FAIL` lines above it say what; it may still be shutting down or booting | look at its console: `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on `localhost:5900`. Then the same command |
 | `replication is not done` | Rocky is up | the same command after the next cycle (10 min); never touch the sink |
 | `key is STILL ENABLED` | the line in `authorized_keys` stayed | the same command again |
-| `does not take the line` | Rocky is up; the evidence disk is full or `state` is no file | clear that, then the same command |
+| `cannot be written`, `cannot write`, `does not take the line` (zc5) | a full disk or a file that is no file. `.hfs-fence.lock`: the step ended as the lines above say, the lock does not name it; `f3.txt`, `guests.txt`, `driver.log`: Rocky stays down, finish stops no guest and starts nothing without its record; `state`: Rocky is up | free space (`df -h ~ EVIDENCE`), then `owed`, then the same command |
 
 **Close by hand**, only if `finish --apply` ran and each `FAIL` it still prints
 has a known, wanted cause, such as a new kernel. In the checkout, look:

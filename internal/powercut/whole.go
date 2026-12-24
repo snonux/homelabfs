@@ -88,8 +88,11 @@ func lackingField(m map[string]any, t reflect.Type) string {
 			}
 			continue
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		name, option, _ := strings.Cut(f.Tag.Get("json"), ",")
 		x, ok := m[name]
+		if !ok && option == "omitempty" {
+			continue // the tool leaves it out as well; gaps asks for it where it counts
+		}
 		if !ok {
 			return "." + name
 		}
@@ -125,6 +128,9 @@ func (j *judge) gaps(e RoundEvidence) {
 	for _, job := range e.Round.Jobs {
 		if e.Acks != nil && !e.old && e.held(job) && syncedPoint(job.Point) && (e.Acks.Synced[job.Name] == 0 || e.Acks.SyncedThrough[job.Name] == 0) {
 			hole("does not say how far %s had synced its files at %s", job.Name, job.Point)
+		}
+		if e.Acks != nil && job.Kind == KindDaemon && e.held(job) && e.Acks.Daemon[job.Name] == "" {
+			hole("does not say whether %s was in a start at the cut", job.Name)
 		}
 	}
 	for _, r := range e.Results {

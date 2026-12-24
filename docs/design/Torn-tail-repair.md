@@ -427,7 +427,8 @@ for frame n in memory or on disk, and the owner's files do not show it.
 `record.TornTail` of an origin-v3 stream with durable assertions for that same
 `OriginStream`. The v1 owner stream has another format and identity, and
 nothing collects assertions for it. Origin streams keep their own path,
-`ReleaseOriginTornTail`. A receiver's *copy* of one is repaired at the open, without an
+`ReleaseOriginTornTail` or, for an earlier journal,
+[`journal-repair-tail`](../spec/Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal). A receiver's *copy* of one is repaired at the open, without an
 operator, since its origin still has the frame
 ([rules](Core-client-release.md#a-copy-whose-last-frame-was-cut-off)).
 

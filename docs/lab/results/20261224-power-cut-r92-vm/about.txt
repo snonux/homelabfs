@@ -1,0 +1,12 @@
+Rehearsal of the trim window's power cuts in a FreeBSD VM on a workstation, 2026-12-24.
+NOT the lab: it says nothing about f3 or its disks.
+
+Tool and binaries: branch rc5-window-prep at 21c7c9f7, sums in plan.sha256sums. The
+binaries were built there with CGO_ENABLED=0, those of the guest with GOOS=freebsd.
+Command: power-cut-vm.sh --trimmed --daemon --last 5 cuts; it ended by itself with exit 0
+after 4 minutes and 8 seconds.
+
+verdict.txt  5 of 5 rounds without a finding. INCONCLUSIVE is only for the number of
+             samples: 8 rounds are needed. It was written before the driver recorded its
+             end; the state file has it (window passed).
+cut-NN       each round's record; acks.log and writer.err (0.7 MB) are not kept here.

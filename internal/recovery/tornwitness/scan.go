@@ -1,0 +1,474 @@
+package tornwitness
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// ErrUnread reports something on the disk that could not be read, decoded or placed. It
+// can hide an answer, so there is none.
+var ErrUnread = errors.New("the disk cannot be read as a whole")
+
+// maxFound bounds the findings that a Result lists; More counts the rest.
+const maxFound = 16
+
+// Finding is one file that names a frame at or past the question's.
+type Finding struct {
+	File string `json:"file"`
+	What string `json:"what"`
+}
+
+// Result is what a scan of one node's disk says.
+type Result struct {
+	Files  uint64 `json:"files"`
+	Frames uint64 `json:"frames"`
+	Bytes  uint64 `json:"bytes"`
+	// Held is the last frame of the stream that lies on this disk below the question's.
+	Held uint64 `json:"held"`
+	// Named is the highest frame below the question's that anything here names.
+	Named uint64    `json:"named"`
+	Found []Finding `json:"found"`
+	More  uint64    `json:"more"`
+	// Confirmed says how far each other node has the stream durably, by its own word or by
+	// a coverage that names it as the holder. A node whose disk has less lost something.
+	Confirmed map[string]uint64 `json:"confirmed"`
+	// Nodes are the origins of all streams that lie on this disk or that something here
+	// names beside the stream in question.
+	Nodes []string `json:"nodes"`
+	// Journals has the last whole frame of every journal on this disk, or of a copy. A copy
+	// comes from frames that its origin had synced, so an origin that has less lost data.
+	Journals map[string]uint64 `json:"journals"`
+	// Cut are the last frames of other journals that a cut write left. They count for what
+	// their bytes name; what the rest would have named nobody can say.
+	Cut []CutRecord `json:"cut"`
+}
+
+// CutRecord is the beginning of a last frame.
+type CutRecord struct {
+	Journal  string `json:"journal"`
+	Sequence uint64 `json:"sequence"`
+	Kind     string `json:"kind"`
+}
+
+// Clear reports whether nothing names the frame.
+func (r Result) Clear() bool { return len(r.Found) == 0 && r.More == 0 }
+
+// Extra is one file outside the journal root that also holds records.
+type Extra struct {
+	Name string
+	Data []byte
+}
+
+// Scan reads all of root, a stopped node's journal root, and extra. own is the cut end
+// itself if this is the disk of the stream's origin, and nil on any other node: there a
+// file of the stream at or past the question's frame is a finding.
+func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.OwnCutEnd, extra ...Extra) (Result, error) {
+	s := &scan{root: root, q: q, own: own, archived: map[record.OriginStream][]span{}, trimmed: map[record.OriginStream]uint64{}, nodes: map[fsapi.UUID]bool{}, settled: map[string]bool{},
+		out: Result{Confirmed: map[string]uint64{}, Journals: map[string]uint64{}}}
+	if err := s.directory(ctx, "."); err != nil {
+		return Result{}, err
+	}
+	for _, e := range extra {
+		s.count(e.Data)
+		if err := s.take(e.Name, func(n *names) error { n.loose("a record", e.Data); return nil }); err != nil {
+			return Result{}, err
+		}
+	}
+	if err := s.trimsArchived(); err != nil {
+		return Result{}, err
+	}
+	for node := range s.nodes {
+		s.out.Nodes = append(s.out.Nodes, node.String())
+	}
+	slices.Sort(s.out.Nodes)
+	return s.out, nil
+}
+
+func unread(name string, err error) error { return fmt.Errorf("%w: %s: %w", ErrUnread, name, err) }
+
+type span struct{ first, last uint64 }
+
+type scan struct {
+	root segment.Backend
+	q    Question
+	own  *segment.OwnCutEnd
+	out  Result
+
+	archived map[record.OriginStream][]span
+	trimmed  map[record.OriginStream]uint64 // the first frame that is still there
+	nodes    map[fsapi.UUID]bool
+	settled  map[string]bool // what an earlier repair of the journal set aside, without "partial"
+}
+
+// has notes that frames of stream up to n are on this disk, or were until a trim.
+func (s *scan) has(stream record.OriginStream, n uint64) {
+	text := StreamText(stream)
+	s.out.Journals[text] = max(s.out.Journals[text], n)
+}
+
+func (s *scan) count(raw []byte) {
+	s.out.Files++
+	s.out.Bytes += uint64(len(raw))
+}
+
+func (s *scan) find(file, what string) {
+	if len(s.out.Found) == maxFound {
+		s.out.More++
+		return
+	}
+	s.out.Found = append(s.out.Found, Finding{file, what})
+}
+
+// take lets look collect what file names.
+func (s *scan) take(file string, look func(*names) error) error {
+	n := newNames(s.q)
+	if err := look(n); err != nil {
+		return unread(file, err)
+	}
+	s.out.Named = max(s.out.Named, n.highest)
+	maps.Copy(s.nodes, n.nodes)
+	for node, sequence := range n.confirmed {
+		s.out.Confirmed[node.String()] = max(s.out.Confirmed[node.String()], sequence)
+	}
+	slices.Sort(n.found)
+	for _, what := range slices.Compact(n.found) {
+		s.find(file, what)
+	}
+	return nil
+}
+
+// trees are the directories that this version writes below the journal root.
+var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "origin-reclaim-v3", segment.OriginSpool, closurestore.Root}
+
+func (s *scan) directory(ctx context.Context, dir string) error {
+	entries, err := readEntries(ctx, s.root, dir)
+	if err != nil {
+		return unread(dir, err)
+	}
+	if dir != "." && slices.ContainsFunc(entries, isStreamFile) {
+		return s.stream(ctx, dir, entries)
+	}
+	if err := s.currentStore(ctx, dir); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := path.Join(dir, e.Name)
+		switch {
+		case dir == "." && e.Info.Mode.IsDir() && !slices.Contains(trees, e.Name):
+			return unread(name, errors.New("a directory that this version does not know"))
+		case e.Info.Mode.IsDir():
+			err = s.directory(ctx, name)
+		default:
+			err = s.file(ctx, name, e.Info)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readEntries(ctx context.Context, root segment.Backend, dir string) (out []vfs.Entry, err error) {
+	d, err := root.OpenDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	for {
+		entries, err := d.ReadDir(ctx, 256)
+		out = append(out, entries...)
+		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
+			slices.SortFunc(out, func(x, y vfs.Entry) int { return strings.Compare(x.Name, y.Name) })
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+}
+
+// file takes a file outside of the stream directories.
+func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
+	raw, err := s.read(ctx, name, info)
+	if err != nil {
+		return err
+	}
+	s.count(raw)
+	if s.note(name, raw) {
+		return nil
+	}
+	if evidence, own := s.setAside(name); own {
+		return nil // an earlier run of the repair made it
+	} else if evidence >= s.q.Sequence {
+		s.find(name, fmt.Sprintf("the beginning of frame %d, set aside", evidence))
+	} else if evidence > 0 && strings.HasSuffix(name, ".partial") && cut(raw) {
+		s.out.Named = max(s.out.Named, evidence)
+		return nil // the name says which frame it was, also if the bytes end before that
+	}
+	if strings.HasPrefix(name, closurestore.Root+"/") {
+		return s.closure(ctx, name, raw)
+	}
+	return s.take(name, func(n *names) error { n.loose("the file", raw); return nil })
+}
+
+// setAside returns the sequence of a frame of the stream that lies in an evidence tree.
+// own: it is the question's own frame or seal, or the note of it, on the origin's disk, or
+// what an earlier repair set aside there. Its note is read first: digits sort before "partial".
+func (s *scan) setAside(name string) (sequence uint64, own bool) {
+	dir, base := path.Split(name)
+	stream, ok := streamOf(path.Clean(dir))
+	if !ok || stream != s.q.Stream || !strings.Contains(dir, "-evidence/") {
+		return 0, false
+	}
+	if s.own != nil && path.Clean(dir) == segment.TornEvidenceDirectory(stream) && (strings.HasPrefix(name, strings.TrimSuffix(s.own.Path, "partial")) || s.settled[strings.TrimSuffix(name, "partial")]) {
+		return 0, true
+	}
+	if _, err := fmt.Sscanf(base, "s%020d.", &sequence); err != nil {
+		return 0, false
+	}
+	return sequence, false
+}
+
+func (s *scan) read(ctx context.Context, name string, info vfs.Info) ([]byte, error) {
+	if !info.Mode.IsRegular() {
+		return nil, unread(name, fmt.Errorf("mode %v", info.Mode))
+	}
+	raw, err := readAll(ctx, s.root, name, info.Size)
+	if err != nil {
+		return nil, unread(name, err)
+	}
+	return raw, nil
+}
+
+func readAll(ctx context.Context, root vfs.FS, name string, size int64) ([]byte, error) {
+	if size < 0 || size > closurestore.MaxArtifact {
+		return nil, fmt.Errorf("%d bytes", size)
+	}
+	f, err := root.Open(ctx, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	raw := make([]byte, size)
+	n, err := f.ReadAt(ctx, raw, 0)
+	if n == len(raw) && errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return raw, errors.Join(err, f.Close())
+}
+
+// streamOf returns the stream whose directory dir is, in whichever tree.
+func streamOf(dir string) (s record.OriginStream, ok bool) {
+	parts := strings.Split(dir, "/")
+	if len(parts) < 8 {
+		return s, false
+	}
+	parts = parts[len(parts)-7:]
+	for i, id := range []*record.UUID{&s.Cluster, &s.Volume, &s.Generation, &s.Configuration, nil, &s.Origin, &s.Journal} {
+		if id == nil {
+			if _, err := fmt.Sscanf(parts[i], "e%020d", &s.Epoch); err != nil {
+				return s, false
+			}
+			continue
+		}
+		got, err := fsapi.ParseUUID(parts[i])
+		if err != nil {
+			return s, false
+		}
+		*id = got
+	}
+	return s, strings.HasSuffix(segment.OriginDirectory(s), "/"+strings.Join(parts, "/"))
+}
+
+func isStreamFile(e vfs.Entry) bool {
+	_, _, ok := streamFile(e.Name)
+	return ok
+}
+
+// streamFile splits the name of a frame ('s'), a seal ('x') or an anchor ('a').
+func streamFile(name string) (kind byte, number uint64, ok bool) {
+	for kind, form := range map[byte]string{'s': "s%020d.hfsn", 'x': "x%020d.seal", 'a': "a%020d.anchor"} {
+		if _, err := fmt.Sscanf(name, form, &number); err == nil && name == fmt.Sprintf(form, number) {
+			return kind, number, true
+		}
+	}
+	return 0, 0, false
+}
+
+// stream takes the directory of one stream, or of a copy of one. Every frame must be
+// whole, of this stream and in its place, up to a last one that a cut write left.
+func (s *scan) stream(ctx context.Context, dir string, entries []vfs.Entry) error {
+	stream, ok := streamOf(dir)
+	if !ok {
+		return unread(dir, errors.New("frames outside of a stream's directory"))
+	}
+	s.nodes[stream.Origin] = true
+	var frames []vfs.Entry
+	for _, e := range entries {
+		kind, _, ok := streamFile(e.Name)
+		switch {
+		case !ok:
+			return unread(path.Join(dir, e.Name), errors.New("a foreign name among a stream's files"))
+		case kind == 's':
+			frames = append(frames, e)
+			continue
+		}
+		if err := s.beside(ctx, stream, path.Join(dir, e.Name), kind, e.Info); err != nil {
+			return err
+		}
+	}
+	if len(frames) == 0 {
+		if s.trimmed[stream] == 0 {
+			return unread(dir, errors.New("seals without a frame or an anchor"))
+		}
+		return nil
+	}
+	_, first, _ := streamFile(frames[0].Name)
+	if first > 1 {
+		s.trimmed[stream] = max(s.trimmed[stream], first)
+	}
+	for i, e := range frames {
+		if err := s.streamFrame(ctx, stream, dir, e, first+uint64(i), i == len(frames)-1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// beside takes a seal or an anchor.
+func (s *scan) beside(ctx context.Context, stream record.OriginStream, name string, kind byte, info vfs.Info) error {
+	raw, err := s.read(ctx, name, info)
+	if err != nil {
+		return err
+	}
+	s.count(raw)
+	const lastAt = 32 // of a seal: the last frame of its instance
+	if kind == 'x' && stream == s.q.Stream && len(raw) >= lastAt+8 {
+		if last := binary.BigEndian.Uint64(raw[lastAt:]); last >= s.q.Sequence && !s.isOwn(name) {
+			s.find(name, fmt.Sprintf("the seal of frames up to %d", last))
+		}
+	}
+	if kind == 'x' {
+		return nil // it names no stream
+	}
+	anchor, err := segment.DecodeOriginAnchor(raw)
+	if err != nil {
+		return unread(name, err)
+	}
+	s.trimmed[stream] = max(s.trimmed[stream], anchor.First)
+	s.has(stream, max(anchor.First, 1)-1)
+	if stream == s.q.Stream {
+		if anchor.First > s.q.Sequence {
+			s.find(name, fmt.Sprintf("the copy had the frames before %d and let them go", anchor.First))
+		} else if anchor.First > 0 {
+			s.out.Held = max(s.out.Held, anchor.First-1)
+		}
+	}
+	return s.take(name, func(n *names) error { n.walk(anchor.Ref); return nil })
+}
+
+// isOwn reports whether name is the cut end in question.
+func (s *scan) isOwn(name string) bool {
+	return s.own != nil && name == segment.OriginDirectory(s.own.Stream)+"/"+s.own.Name
+}
+
+// streamFrame takes the file e, which must be frame n of stream. The last file may be a
+// cut one: it was never durable. It still counts for what its bytes name.
+func (s *scan) streamFrame(ctx context.Context, stream record.OriginStream, dir string, e vfs.Entry, n uint64, last bool) error {
+	name := path.Join(dir, e.Name)
+	raw, err := s.read(ctx, name, e.Info)
+	if err != nil {
+		return err
+	}
+	s.count(raw)
+	if s.isOwn(name) {
+		return nil
+	}
+	if _, number, _ := streamFile(e.Name); number != n {
+		return unread(name, fmt.Errorf("frame %d is missing before it", n))
+	}
+	if stream == s.q.Stream {
+		if n >= s.q.Sequence {
+			s.find(name, fmt.Sprintf("the file of frame %d itself", n))
+		}
+	}
+	if last && cut(raw) {
+		_, kind := cutKind(raw)
+		s.out.Cut = append(s.out.Cut, CutRecord{Journal: StreamText(stream), Sequence: n, Kind: kind})
+		if stream == s.q.Stream && n < s.q.Sequence {
+			return nil // an older frame of the journal; the bytes can end within its number
+		}
+		return s.take(name, func(n *names) error { n.cutFrame(raw); return nil })
+	}
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		return unread(name, err)
+	}
+	if ref.Stream != stream || ref.Sequence != n {
+		return unread(name, errors.New("it is a frame of another place"))
+	}
+	if stream == s.q.Stream && n < s.q.Sequence {
+		s.out.Held = max(s.out.Held, n)
+	}
+	s.has(stream, n)
+	s.out.Frames++
+	return s.take(name, func(n *names) error { return n.frame(raw) })
+}
+
+// cut reports whether raw is the beginning of a frame, as segment.partialNormalFrame does.
+func cut(raw []byte) bool {
+	const magic, envelope = "HFSNREC\x00", 24
+	if len(raw) < envelope {
+		return bytes.HasPrefix([]byte(magic), raw[:min(len(raw), len(magic))])
+	}
+	_, err := record.DecodeNormal(raw)
+	var e *record.Error
+	return errors.As(err, &e) && e.Kind == record.Torn
+}
+
+// cutKind returns the record kind that the beginning of a frame shows, and its name.
+func cutKind(raw []byte) (uint16, string) {
+	const at = 12
+	if len(raw) < at+2 {
+		return 0, "too short to show the kind"
+	}
+	kind := binary.BigEndian.Uint16(raw[at:])
+	return kind, record.NormalKindName(kind)
+}
+
+// trimsArchived wants every frame that a trim removed in an archive on this disk, where
+// it was read. Another one could have named the frame. The stream in question is not
+// asked: what it lost is older than the frame.
+func (s *scan) trimsArchived() error {
+	for stream, first := range s.trimmed {
+		if stream == s.q.Stream {
+			continue
+		}
+		spans, next := s.archived[stream], uint64(1)
+		slices.SortFunc(spans, func(x, y span) int { return cmp.Compare(x.first, y.first) })
+		for _, in := range spans {
+			if in.first <= next {
+				next = max(next, in.last+1)
+			}
+		}
+		if next < first {
+			return unread(segment.OriginDirectory(stream), fmt.Errorf("frames from %d on were trimmed and are in no archive here", next))
+		}
+	}
+	return nil
+}

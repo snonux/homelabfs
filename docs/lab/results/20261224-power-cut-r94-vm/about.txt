@@ -1,0 +1,19 @@
+Rehearsal of the trim window's power cuts in a FreeBSD VM on a workstation, 2026-12-24.
+NOT the lab: it says nothing about f3 or its disks.
+
+Tool and binaries: main at db13d470 (the merge of rc5-window-prep), sums in plan.sha256sums,
+built there with CGO_ENABLED=0, those of the guest with GOOS=freebsd.
+Command: power-cut-vm.sh --trimmed --daemon --last 5 cuts; it ended by itself with exit 0
+after 3 minutes and 54 seconds.
+
+verdict.txt  5 of 5 rounds without a finding. INCONCLUSIVE is only for the number of
+             samples: 8 rounds are needed. It was written before the driver recorded its
+             end; the state file has it (window passed).
+cut-NN       each round's record; acks.log and writer.err are not kept here.
+
+On the same day, tests of internal/powercut built from db13d470 and run in the same guest: TestGone,
+and TestDaemonEndsWithItsWriter with linprocfs on /proc (it finds children by Linux's /proc):
+input, output early and output late pass, twice.
+
+r93 (0b46ca4b, the merge before) had 5 of 5 rounds without a finding too. Its last boot took 5.5
+minutes, because the workstation slept. It is not kept here.

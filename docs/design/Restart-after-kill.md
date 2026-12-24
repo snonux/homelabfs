@@ -51,6 +51,13 @@ Both objections shape the design: "something is wrong" limits it to SIGKILL, "a 
 SIGKILL keeps the host's page cache: every completed write is still there for the recovery. The
 [crash harness](Storage-crash-harness.md) kills at named points and compares after reopening.
 
+**A kill in the middle of a write.** A frame that is cut short would make the new daemon refuse the
+volume (a torn tail, task `9c5`), and the restart would then help nobody. On FreeBSD with ZFS a kill does not
+do that: 0 of 13,064 kills in a VM, under load too, and `zfs_write` looks at no signal in its
+loop ([numbers and program](../lab/results/20261224-kill-during-write-vm/about.txt)). On Linux with tmpfs the
+same program finds thousands. So a torn tail after a kill on f3 would be a finding, not a case to
+expect; the volume then stays refused until an operator repairs it, and the export answers IO.
+
 ## The reasons that the daemon tells
 
 Before it acts on one of these, the daemon writes `{"no_restart":"<reason>"}`, once, into the pipe that

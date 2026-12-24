@@ -114,29 +114,36 @@ type Approval struct {
 	Statement  string    `json:"statement"`
 }
 
+// maxJSON bounds every JSON file that the runner reads.
+const maxJSON = 4 << 20
+
 // ReadJSON reads strict, bounded JSON and rejects trailing or unknown fields.
 func ReadJSON(path string, value any) error {
-	const maxBytes = 4 << 20
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, maxJSON+1))
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if len(raw) > maxBytes {
-		return fmt.Errorf("%s: JSON exceeds %d bytes", path, maxBytes)
+	if len(raw) > maxJSON {
+		return fmt.Errorf("%s: JSON exceeds %d bytes", path, maxJSON)
 	}
+	return decodeJSON(path, raw, value)
+}
+
+// decodeJSON takes exactly one value without unknown fields; name is for the error.
+func decodeJSON(name string, raw []byte, value any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return fmt.Errorf("read %s: %w", name, err)
 	}
 	var extra any
 	if err := d.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("%s: expected exactly one JSON value", path)
+		return fmt.Errorf("%s: expected exactly one JSON value", name)
 	}
 	return nil
 }

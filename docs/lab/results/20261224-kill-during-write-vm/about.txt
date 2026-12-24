@@ -1,0 +1,26 @@
+Does SIGKILL cut a pwrite short? 2026-12-24, asked by task mc5. NOT the lab: a FreeBSD VM on a
+workstation. No HomelabFS code: killwrite.go.txt (go build, name it main.go) appends records of
+one size with pwrite in a child, kills the child at a random moment and looks at the length.
+
+FreeBSD 15.1-RELEASE-p8, ZFS 2.4.2, 2 CPUs, records of the file system 128K and 16K:
+  record size       128K dataset          16K dataset
+        3192     1062 kills, 0 torn    1107 kills, 0 torn
+       65536     1138 kills, 0 torn    1149 kills, 0 torn
+      300000     1136 kills, 0 torn    1159 kills, 0 torn
+     1048576     1010 kills, 0 torn    1125 kills, 0 torn
+Beside a loop that writes 600 MiB with fsync into the same pool:
+        3192      939 kills, 0 torn     942 kills, 0 torn
+     1048576      794 kills, 0 torn     802 kills, 0 torn
+     8388608      344 kills, 0 torn     357 kills, 0 torn
+Together 13064 kills, 0 torn.
+
+The control: the same program on Linux.
+  tmpfs:  3192: 390 of 7245 torn; 65536: 5175 of 6732; 1048576: 4505 of 5252
+  btrfs:  0 of 10137 (records as above)
+
+Why (read, OpenZFS 2.4.2, module/zfs/zfs_vnops.c): the loop of zfs_write looks at no signal; the
+two issig() of the file are in zfs_rewrite and zfs_clone_range. The journal writes a frame
+with one WriteAt (internal/journal/segment/writer.go, write).
+
+Limits: a kill only. A power cut can still tear a frame between two ZFS records, and a full
+dataset can cut a write (gc5). Another version of ZFS or another file system needs a new run.

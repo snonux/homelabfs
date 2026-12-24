@@ -228,9 +228,10 @@ are further keys allowed only with `all_origin:true` and read only by
 `closure-v3/` of A's journal directory. If `CURRENT`, the current manifest or the baseline is damaged when A
 starts again, the store does not open any more. While A ran it had the right bytes in memory; they are gone.
 
-- **What it means today:** no loss. A restarted A serves no data anyway (until `6e`), nothing reads the store, and
+- **What it means today:** no loss. A restarted A serves no data anyway (until `6e`), and
   every acknowledged write is still in the journals: on its origin's disk, and once published also in A's copy.
-  A log line comes only from a daemon that opens the store; `zpool status -v` names files with bad blocks.
+  Only a copy in `replica-v3` whose last write was cut off needs the store: it stays closed until the store can be read, and the log says so.
+  Another log line comes only from a daemon that opens the store; `zpool status -v` names files with bad blocks.
 - **Do not** delete or edit `closure-v3/`, `CURRENT` or the journals, and do not put an older `CURRENT` in place: a
   checkpoint from before would hide the writes after it. Do not take the volume for empty.
 - **Do** keep the disk as it is, replace a bad device by ZFS's own means, and let a scrub run. If the file is whole
@@ -523,7 +524,12 @@ configured. For half a frame at the very end there is an offline command:
 would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
 takes the volume's lock, refuses replication, and starts nothing. If
 `workspaces/REUSE` names a kept store, it reads that store and never changes it
-([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
+([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). For half a
+frame at the end of a *replication* journal of an earlier start there are
+`journal-repair-tail` and `journal-witness`, which need `all_origin_retention`
+and a `control_dir` without foreign names
+([steps](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
+The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream by hand**; only
 [`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate
 disk capacity must account for all retained workspaces, source and reservations;

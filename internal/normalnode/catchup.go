@@ -283,14 +283,20 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
 	}
+	covered := func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
+		return coveredBy(ctx, c.journals.backend, a, s)
+	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
 		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
-		CheckpointLoan: true}) // else a node that writes little stops confirming (task sc5)
+		Covered:        covered,
+		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
+		// step asked whether this launch may append at all; a promise can close a since.
+		Permitted: func() bool { return c.repl.auth.Closed(a) == nil }})
 	if err != nil {
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(r, rcv)
+	c.noteLost(ctx, a, r, rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
@@ -380,9 +386,10 @@ func (r *catchUpRound) held() []delivery.Held {
 
 // flush writes the due checkpoints while no role appends. Roles get their turn
 // between two of its turns. A turn is not cut by ctx: an append that ends in the
-// middle closes the stream until a restart.
+// middle closes the stream until a restart. A promise that closes the authority ends
+// it, which is no fault: the next step appends nothing at all.
 func (r *catchUpRound) flush(ctx context.Context) error {
-	return r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
+	err := r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
 		return r.own.Exclusive(ctx, func() error {
 			if err := r.own.Err(); err != nil {
 				return err
@@ -390,6 +397,10 @@ func (r *catchUpRound) flush(ctx context.Context) error {
 			return turn()
 		})
 	})
+	if errors.Is(err, receiver.ErrNotPermitted) {
+		return nil
+	}
+	return err
 }
 
 // inventory lists every stream of the volume beside this node's current own one,

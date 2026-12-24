@@ -10,7 +10,7 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-24 12:25Z (`o55` and `9c5` closed, `rc5` merged with its switch off). Sources:
+Last update: 2026-12-24 15:40Z (six to eight lines of work in parallel since 12:50Z). Sources:
 README, `docs/Direction.md`, the run records, task notes and git. Run results
 are as recorded there, not re-verified by the observer. For r8 the observer also
 read the step results in the operator's logs, and for the gate r9 it counted the verdicts. Parts not named in the newest Check
@@ -56,7 +56,7 @@ This gives up finished 9p work to avoid more of it.**
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 47 open on 12-24 at 12:25Z, 50 on 12-23 at 16:10Z, 72 that morning. The night's work was all inside `9d5`, so the count hardly moved (counts are not a progress measure) |
+| Open tasks | 47 open on 12-24 at 15:40Z (that day 3 closed, 1 created), 50 on 12-23 at 16:10Z, 72 that morning. The night's work was all inside `9d5`, so the count hardly moved (counts are not a progress measure) |
 
 ## Overall estimate
 
@@ -68,10 +68,10 @@ went up.
 | Part | Done, roughly | Why |
 |---|---|---|
 | 1. One machine, used from a VM | 77% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off: its power-cut run passed and `rc5` is merged, a lab run through the daemon's own switch is missing; saves and reads are flat with a real NFS mount on the laptop); the NFS guest gate passed on the lab (r9); power cuts lost nothing, confirmed by review; the fix for a cut on a full disk is merged but its rare case did not come up on the lab |
-| 2. Replication between machines | 35-40% | Most parts exist and work together in simulation; the real daemon delivers and keeps copies, client reads and writes through it are merged in part, off by default (`9d5`): since 12-24 three server processes write past the old limit of 63 changes, and old records are freed from memory only after a verified checkpoint; the limit of about 460 changes per volume is raised to about 32,000 small writes to few files, 7,000 of the largest (by design, 12-24); nothing on real machines |
-| 3. Recovery when a machine fails | 25% | Much designed and simulated; the check that a VM has really stopped passed its lab exercise (`7b5`); nothing in the daemon takes over from a failed node (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
+| 2. Replication between machines | 35-40% | Most parts exist and work together in simulation; the real daemon delivers and keeps copies, client reads and writes through it are merged in part, off by default (`9d5`): since 12-24 three server processes write past the old limit of 63 changes, and old records are freed from memory only after a verified checkpoint; a server can now say that it does not know how complete its copy is; the limit of about 460 changes per volume is raised to about 32,000 small writes to few files, 7,000 of the largest (by design, 12-24); nothing on real machines |
+| 3. Recovery when a machine fails | 25% | Much designed and simulated; a guard against starting a VM twice is merged, off, never used on f3 (`mb5`, 12-24); the check that a VM has really stopped passed its lab exercise (`7b5`); nothing in the daemon takes over from a failed node (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
-| 5. Packaging, Kubernetes, canary | 15% | Driver, node command and supervisor are merged and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; no canary |
+| 5. Packaging, Kubernetes, canary | 15% | Driver, node command and supervisor are merged, with one automatic restart after a crash (`mc5`, off, not yet tested on Rocky), and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; no canary |
 
 ## Recent zq3 runs
 
@@ -93,16 +93,9 @@ went up.
 
 ## Loops
 
-1. **T7: loop closed.** It was held up by a new setup or harness problem in each
-   attempt from r35 to r39. Before r40, its remaining limits were compared with
-   recorded values, and it passed.
-2. **Guest `EAGAIN` (R34-1, R37-1): quiet for three runs.** It had stopped two
-   of the four runs before r38. The fix (z25) is holding. It was intermittent,
-   so this is strong evidence, not proof.
-3. **Recall hang (R38-3): has not come back in two runs, but its fix has not
-   been exercised.** No leases were left before T9, so the fence (w35) never had
-   to act on the lab.
-4. **Harness stops: none in r40.**
+All loops belonged to zq3, which is closed and removed from main: T7 and the harness stops
+ended with r40; guest `EAGAIN` (fix z25) stayed away for three runs; the recall hang did not
+come back in two, its fix was never exercised.
 
 ## Current blockers
 
@@ -151,16 +144,8 @@ went up.
     command looks only at the files it touches, and a save hashes 4 KiB of file content
     at any file size (12 MiB before, for a 4 MiB file). The time becomes flat only with
     step S4.
-  - S4 is planned in two parts. S4a changes no format and should fix slow reads, the
-    early "volume full" and the volume that does not open again; S4b moves the file list
-    into the index. The plan passed its second review and is
-    merged; the first part of S4a (no full copy per save) is merged too: 2,000 small
-    saves leave no copies, and a full volume opens again in the tests. The second part
-    (each save checks only what it touches) is merged after three review rounds. The review also
-    found and fixed an older bug: in rare cases (6 of 120 test runs) a healthy volume was
-    reported as damaged and blocked. The first of two parts of S4b (file list into the index) is merged: the
-    new index runs beside the old lists and is compared with them; the second part,
-    which switches over, is merged too (12-18): step S4 is complete.
+  - S4 (reads, "volume full", the file list in the index) is complete since 12-18. Its
+    review also found and fixed an older bug that reported a healthy volume as damaged.
 - **A full volume could not be opened again** (found by `e55`, about 500 small saves
   over NFS). Rule since 12-17: a volume that confirmed saves must always open again.
   Fixed on main by the first part of S4a; only test data was affected. The journal was
@@ -170,16 +155,9 @@ went up.
   (`655`), the handover between servers (`755`) and the volume limit (`e55`). The
   connection to the real daemon's settings (`855`) is merged too,
   off by default; its test with a real NFS mount passed on the laptop.
-- **A crash while the journal changes files can leave a volume that does not open**
-  (found 12-18 by the new crash tests `a65`, 40 cases): in one case the first opening
-  fails and the second works; in another every opening fails until someone acts by
-  hand. Confirmed data was intact. Fixed by `b65`, merged 12-18: such a volume opens
-  again, and a really damaged journal is still refused.
-- **A kill while a new file is created can leave a volume that does not open** (found
-  12-18 by the extended crash tests `d65`): a half-written internal file makes every
-  opening fail; nothing confirmed is lost. Fixed by `f65`, merged 12-18. `g65` lists every file
-  written outside the journal and gives each a crash test, so the next such case is
-  found by a list.
+- **Two ways a crash or kill could leave a volume that does not open** (found 12-18 by the
+  crash tests `a65` and `d65`) are fixed since 12-18 (`b65`, `f65`); nothing confirmed was
+  lost. `g65` gives every file written outside the journal its own crash test.
 - **A stuck volume made programs hang** (found 12-17): when the storage was blocked for
   good, the NFS server kept answering "try again later", so programs waited forever. `565`
   is merged and makes it report an error; a check with a real mount follows, before the
@@ -196,6 +174,12 @@ went up.
 - The "busy" error when unmounting after a server restart: 18 of 20 runs before, 0 of
   60 now after a normal stop, 2 of 20 after a kill (about 3 s). The main cause was
   probably the directory listing missing in the first slice. Still to test on Rocky.
+- **NFS and replication do not run in one daemon yet** (found by `cw3`, 12-24, agent's
+  report): Rocky can use a volume over NFS, but not one with copies on several servers. A
+  later step of `9d5` must join them before a canary with replication.
+- **An unexplained failure of the storage crash tests** (12-24): twice, only on small cloud
+  machines, the log cut off. These tests check that confirmed data survives a crash, so it
+  counts as a possible fault until the cause is known. 33 full runs elsewhere were clean.
 - **NFS costs about three times the direct path** in the first slice (`h55`).
 - **Known price of NFS:** another guest can briefly read old data, so several
   guests writing the same file is not supported.
@@ -220,8 +204,6 @@ went up.
   package updates on f3. This is temporary (reminder: task u35).
 
 **Process friction:**
-- Race tests of the frozen 9p code take up to 27 minutes per run and hold up every
-  storage change; since 12-17 18:35 local they run once per step, not in every round.
 - Test time: reviewers no longer need a second full run for old cloud failures
   (245), and fewer long race runs are needed per change (445). Speeding up the
   lab tool tests themselves gained little: about 18 s of 7 minutes (345,
@@ -380,3 +362,4 @@ working mount.
 | 12-23 16:25 | **correction**: the independent review does not accept `o55`'s case `full`; the observer had taken the judge's PASS as it was | a new finding: a half frame can come back after a power cut on a full disk | estimate back to 43%; no lab window before the fixes are reviewed and the full suite is clean |
 | 12-24 08:35 | 13 reviewed `9d5` merges since 01:20Z, full suite passed at 03:13Z (agent's report); f2 off since 12-23 20:40Z, so `o55` waits | none; Wi-Fi off 06:20Z-07:41Z delayed one review | suggested the full suite at night; estimate stays 43%: nothing new on real machines |
 | 12-24 12:25 | `o55` r4 and r5 passed, confirmed by the independent review; r1 (laptop rebooted) and r3 (nested old datasets) ended before any cut; `9d5` slices 6c5e and 6c6 merged | Rocky's start after r5 waited for f3's memory, released as in the run sheet; two tests that depended on speed were cured, not weakened. Full suite on `25ba0b01` (agent's report): clean except `normalnode`, which failed on time limits beside the agent's own extra load; its repeat alone was clean, 686 of 686. Open: one test sees a waiting write refused, 8 of 60 times on a quiet machine | estimate 43% to 44%; suggested reviewing r4 first, a cure for main's first-parent line, the quiet repeat, and going on with `9d5` |
+| 12-24 15:40 | Paul: more parallel work; eleven merges of branches since 12:25Z, nearly all switched off or tooling: four parts of `9d5`, two each of `hb5` (`sc5` closed), `mb5` and `cw3`, one of `mc5`. Full suite on `2d882c4c` (agent's report): no product fault; one rule breach in lab tools fixed, parts repeated alone, three crash fixtures too impatient for a slow disk, cure in work | one cloud reviewer stood 35 minutes at a permission prompt and was replaced; the review of the log repair command (`hb5`) blocked it for two ways to set aside a record that another server has | the refused write of 12:25Z was a small real fault, fixed; suggested memory instead of disk for the suite, and a look that freed `r15`; estimate stays 44%: nothing new on real machines |

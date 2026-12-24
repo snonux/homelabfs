@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 // checkOptionsBeforeMove is Manager.checkOptions as it was in mount.go before the
 // rule moved to options.go (cw3). It is the reference of the test below.
 func checkOptionsBeforeMove(m *Manager, r Record, here mountEntry) error {
-	for _, o := range append([]string{mode(r)}, noPrivilege...) {
+	for _, o := range append([]string{mode(r)}, guestmount.NoPrivilege...) {
 		if !slices.Contains(here.Options, o) {
 			return differs("mounted without %s: %v", o, here.Options)
 		}
@@ -24,7 +26,7 @@ func checkOptionsBeforeMove(m *Manager, r Record, here mountEntry) error {
 	requested := append([]string{fmt.Sprintf("port=%d", r.Port), fmt.Sprintf("mountport=%d", r.Port)}, m.opts...)
 	var expected []string
 	for _, o := range requested {
-		expected = append(expected, shown(o)...)
+		expected = append(expected, guestmount.Shown(o)...)
 	}
 	for _, o := range expected {
 		if !slices.Contains(here.SBOptions, o) {
@@ -33,7 +35,7 @@ func checkOptionsBeforeMove(m *Manager, r Record, here mountEntry) error {
 	}
 	for _, o := range here.SBOptions {
 		name, _, _ := strings.Cut(o, "=")
-		if slices.Contains(unwanted, name) && !slices.Contains(expected, o) {
+		if slices.Contains(guestmount.Unwanted, name) && !slices.Contains(expected, o) {
 			return differs("mounted with %s: %v", o, here.SBOptions)
 		}
 	}
@@ -43,10 +45,10 @@ func checkOptionsBeforeMove(m *Manager, r Record, here mountEntry) error {
 // The lists themselves moved too, so the reference above cannot see a lost entry.
 func TestOptionListsAfterMove(t *testing.T) {
 	for name, got := range map[string][2]string{
-		"fixed":       {strings.Join(fixedOptions, ","), "vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive"},
-		"unwanted":    {strings.Join(unwanted, ","), "soft,softerr,softreval,noac,nocto,lookupcache,acregmin,acregmax,acdirmin,acdirmax,noresvport,fsc,nosharecache"},
-		"noPrivilege": {strings.Join(noPrivilege, ","), "nosuid,nodev"},
-		"ports":       {strings.Join(withPorts(7, []string{"x"}), ","), "port=7,mountport=7,x"},
+		"fixed":       {strings.Join(guestmount.FixedOptions, ","), "vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive"},
+		"unwanted":    {strings.Join(guestmount.Unwanted, ","), "soft,softerr,softreval,noac,nocto,lookupcache,acregmin,acregmax,acdirmin,acdirmax,noresvport,fsc,nosharecache"},
+		"noPrivilege": {strings.Join(guestmount.NoPrivilege, ","), "nosuid,nodev"},
+		"ports":       {strings.Join(guestmount.WithPorts(7, []string{"x"}), ","), "port=7,mountport=7,x"},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("%s: %s, want %s", name, got[0], got[1])
@@ -87,7 +89,7 @@ func TestCheckOptionsVerdictUnchangedByMove(t *testing.T) {
 		if rng.IntN(50) == 0 {
 			here.Options = nil
 		}
-		m := &Manager{opts: fixedOptions}
+		m := &Manager{opts: guestmount.FixedOptions}
 		if rng.IntN(4) == 0 {
 			m.opts = []string{"vers=3", "hard", "soft"} // a test Manager's
 		}

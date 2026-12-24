@@ -51,6 +51,7 @@ type Log struct {
 	f       vfs.File
 	size    int64
 	dirty   bool // a failed append may have left bytes after size
+	dropped int64
 	entries []Entry
 }
 
@@ -117,7 +118,7 @@ func (l *Log) replay(ctx context.Context) error {
 	if err := errors.Join(l.f.Sync(ctx), l.fs.SyncDir(ctx, path.Dir(l.name))); err != nil {
 		return fmt.Errorf("barrier log: sync the replayed log: %w", err)
 	}
-	l.size = int64(off)
+	l.size, l.dropped = int64(off), int64(len(data)-off)
 	return nil
 }
 
@@ -228,6 +229,9 @@ func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, bo
 
 // Entries returns the replayed and appended entries in order.
 func (l *Log) Entries() []Entry { return l.entries }
+
+// Dropped is the length of the last entry that OpenLog dropped as torn, or 0.
+func (l *Log) Dropped() int64 { return l.dropped }
 
 // Stream is what the refs of the entries name.
 func (l *Log) Stream() record.OriginStream { return l.stream }

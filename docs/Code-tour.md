@@ -50,7 +50,7 @@ obligations and lag from durable evidence (R14, pure, not wired into serving);
 `internal/recovery` is a reserved package boundary. The distributed
 replication, commit, fencing and failover protocol is not implemented. `internal/logicalview`
 holds the bounded committed [owner RAM views](spec/Logical-views.md).
-`internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
+`internal/guestmount` reads and judges a guest's mount table and links nothing. `internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
 the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
 claims, and `internal/csihostapi` is the host's mTLS publication API over a
 backend interface, with its client. `internal/csidriver`
@@ -72,7 +72,7 @@ With Go 1.26.x and Mage installed, `mage build` writes Linux/amd64 and
 FreeBSD/amd64 daemon binaries under `bin/`. Build the controllers separately with
 `go build -o bin/hfs-lab ./cmd/hfs-lab` and
 `go build -o bin/hfs-smoke-driver ./cmd/hfs-smoke-driver` (the driver's adapter,
-`./cmd/hfs-smoke-adapter`, has only its SSH transport so far); see the
+`./cmd/hfs-smoke-adapter`, has its SSH transport and the reads of preflight and L01 so far); see the
 [lab runner](Lab-runner.md) and [Stage 2 smoke runner](Live-smoke-runner.md)
 for their implemented boundaries and missing drivers/adapters. `mage behaviorBuild`
 builds the fourth binary, `hfs-behavior`, for Linux/amd64 and FreeBSD/amd64 under

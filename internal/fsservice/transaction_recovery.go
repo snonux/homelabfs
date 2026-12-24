@@ -1,0 +1,304 @@
+package fsservice
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// TransactionRecovery is what a successor starts from. Images are the
+// snapshots the first of Evidence.Predecessors was installed over; only their
+// positions are checked, so choosing the right ones is the caller's duty. Limits
+// and MaxBytes are those of the view.
+//
+// Retain makes the copies in Evidence.Equivalents durable, where a later
+// recovery finds them, each completed with what the origin's journal holds
+// beyond it. The caller must keep what it is handed, not the sealed copy. It is
+// required when there are any: they may exist in one node's RAM only, and the
+// successor's history rests on them.
+type TransactionRecovery struct {
+	Evidence origintxn.RecoverInput
+	Images   []storage.Snapshot
+	Limits   storage.Limits
+	MaxBytes int64
+	Retain   func(context.Context, []origintxn.Equivalent) error
+}
+
+// TransactionHistory is the recovered history of a closure for one successor.
+type TransactionHistory struct {
+	recovered   *origintxn.Recovered
+	authorities map[record.Hash]record.NormalAuthority
+	images      []storage.Snapshot
+}
+
+// RecoverTransactions reads the closure's whole transaction history and builds
+// the images its successor serves: the first baseline with every finished
+// commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
+// means evidence is missing, fsapi.Stale that it conflicts (quarantine), and
+// fsapi.Unsupported that this engine cannot resume it.
+func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*TransactionHistory, error) {
+	if len(in.Evidence.Predecessors) == 0 {
+		return nil, fmt.Errorf("%w: a recovery needs the authorities before it", fsapi.Invalid)
+	}
+	recovered, err := origintxn.Recover(in.Evidence)
+	if err != nil {
+		return nil, recoveryError(err)
+	}
+	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
+	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		h.authorities[hash] = a
+	}
+	if h.images, err = successorImages(ctx, in); err != nil {
+		return nil, err
+	}
+	for _, t := range recovered.Visible() {
+		if err := h.replay(ctx, in, t); err != nil {
+			return nil, fmt.Errorf("replay request %d: %w", t.ID.Request.Number, err)
+		}
+	}
+	if kept := recovered.Volatile(); len(kept) > 0 {
+		if in.Retain == nil {
+			return nil, fmt.Errorf("%w: evidence that exists in RAM only must be kept first", fsapi.Unavailable)
+		}
+		if err := in.Retain(ctx, kept); err != nil {
+			return nil, fmt.Errorf("keep recovery evidence: %w", err)
+		}
+	}
+	return h, nil
+}
+
+func recoveryError(err error) error {
+	for _, c := range []struct {
+		from error
+		to   fsapi.Errno
+	}{{origintxn.ErrWaiting, fsapi.Unavailable}, {origintxn.ErrContradiction, fsapi.Stale}, {origintxn.ErrStarted, fsapi.Stale}, {origintxn.ErrUnsupported, fsapi.Unsupported}} {
+		if errors.Is(err, c.from) {
+			return fmt.Errorf("%w: %w", c.to, err)
+		}
+	}
+	return err
+}
+
+// successorImages moves the first baseline to the successor's epochs. The slot
+// count stays: an image has one receipt for each of its slots.
+func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Snapshot, error) {
+	first, next := in.Evidence.Predecessors[0], in.Evidence.Successor
+	if len(in.Images) != len(first.Volumes) {
+		return nil, fmt.Errorf("%w: a recovery needs one image of every member", fsapi.Invalid)
+	}
+	var out []storage.Snapshot
+	for i, v := range first.Volumes {
+		at := slices.IndexFunc(in.Images, func(s storage.Snapshot) bool { return s.Image.Volume == v.Volume })
+		if at < 0 {
+			return nil, fmt.Errorf("%w: a recovery needs one image of every member", fsapi.Invalid)
+		}
+		image := in.Images[at]
+		if p := image.Image.Position; p.Volume != v.Volume || p.Generation != v.Generation || p.Configuration != v.Configuration || p.Epoch != v.Epoch {
+			return nil, fmt.Errorf("%w: an image that the first authority was not installed over", fsapi.Stale)
+		}
+		n := next.Volumes[i] // Recover checked that the members are the same
+		p := &image.Image.Position
+		p.Generation, p.Configuration, p.Epoch = n.Generation, n.Configuration, n.Epoch
+		image, err := storage.Project(ctx, image, nil, in.Limits, in.MaxBytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, image)
+	}
+	return out, nil
+}
+
+// replay applies one finished commit exactly as Plan projected it.
+func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery, t origintxn.RecoveredTransaction) error {
+	var images []storage.Image
+	for _, s := range h.images {
+		images = append(images, storage.CopyImage(s.Image)) // building an operation edits its catalog
+	}
+	operations, code := homeOperations(ctx, newClosureCatalog(images), transactionClaim(t.ID), t.Plan)
+	if code != fsapi.NoFailure {
+		return fmt.Errorf("%w: a committed effect does not fit its history (code %d)", fsapi.Stale, code)
+	}
+	for _, op := range operations {
+		i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == op.Position.Volume })
+		next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
+		if err != nil {
+			return err
+		}
+		h.images[i] = next
+	}
+	return nil
+}
+
+// Images are the baseline of the successor's view. The caller must not change
+// them.
+func (h *TransactionHistory) Images() []storage.Snapshot { return slices.Clone(h.images) }
+
+// ResumeTransactionService builds the service of a successor over the view of
+// h.Images. It answers finished requests as before. If a COMMIT is still open
+// the view admits no reader from before this returns until its effect is
+// published again, because a reader of the earlier authority may have seen it;
+// that also holds when this returns an error.
+//
+// h starts one service, and c.Log must hold no frame of the successor's
+// authority: after a failure the way on is a new recovery for a new authority,
+// never this call again. It is refused with fsapi.Stale.
+//
+// Like NewTransactionService it starts nothing: Resume does.
+func ResumeTransactionService(c TransactionConfig, h *TransactionHistory) (*TransactionService, error) {
+	if h == nil || c.FreshHistory {
+		return nil, fmt.Errorf("%w: a successor has a recovered history", fsapi.Invalid)
+	}
+	s, err := buildTransactionService(c, func(cfg origintxn.Config) (*origintxn.Sequencer, error) {
+		if held, err := c.Log.Holds(c.View.AuthorityHash()); err != nil {
+			return nil, fmt.Errorf("read the transaction log: %w", err)
+		} else if held {
+			return nil, fmt.Errorf("%w: the transaction log holds a history of this authority already", fsapi.Stale)
+		}
+		if err := claimOrder(c.View); err != nil { // first: nothing changes the images from here on
+			return nil, err
+		}
+		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
+			return nil, err
+		}
+		seq, err := origintxn.NewSuccessor(cfg, h.recovered)
+		if err != nil {
+			return nil, recoveryError(err)
+		}
+		return seq, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.adopt(h); err != nil {
+		s.cancel()
+		return nil, err
+	}
+	return s, nil
+}
+
+// serves checks that the view starts at exactly the recovered images.
+func (h *TransactionHistory) serves(p *transactionPlanner) error {
+	o, err := p.view.Begin(p.ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = o.Close() }()
+	for _, want := range h.images {
+		got, err := o.Image(p.ctx, want.Image.Volume)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(got, storage.CopyImage(want.Image)) {
+			return fmt.Errorf("%w: the view does not start at the recovered images", fsapi.Stale)
+		}
+	}
+	return nil
+}
+
+// adopt fills the service's index from the history.
+func (s *TransactionService) adopt(h *TransactionHistory) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authorities = h.authorities
+	for _, id := range h.recovered.Operations() {
+		s.origin.Own(id)
+	}
+	for _, id := range h.recovered.Sessions() {
+		s.sessions[id] = nil
+	}
+	s.affinity = h.recovered.Affine()
+	if len(s.sessions) > 0 && !s.affinity {
+		if err := s.publishAffinity(); err != nil {
+			return err
+		}
+	}
+	for _, t := range h.recovered.Transactions() {
+		original, err := originalRequest(t.Original)
+		if err != nil {
+			return err
+		}
+		if record.Hash(original.Digest()) != t.ID.Digest {
+			return fmt.Errorf("%w: a recovered request has another digest", fsapi.Stale)
+		}
+		if s.unusable(t.ID.Request) {
+			continue
+		}
+		r := &transactionRequest{original: original}
+		s.requests[t.ID.Request], s.open[t.ID.Request] = r, r
+	}
+	s.resumed = make(chan struct{})
+	s.settle()
+	return s.failed
+}
+
+// Resume starts the resumption, and drives it again after a lost message.
+func (s *TransactionService) Resume() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down() {
+		return
+	}
+	s.resend()
+	s.runBarrier()
+	s.pump()
+}
+
+// Resumed closes once every recovered session, the affinity and the open
+// transaction are protected under this service's own authority. Until then
+// requests of a session not yet protected again are answered INDETERMINATE. It
+// stays open if the service fails first; see Err.
+func (s *TransactionService) Resumed() <-chan struct{} { return s.resumed }
+
+// settleResumption runs under mu, whenever the exchange has come to rest.
+func (s *TransactionService) settleResumption() {
+	select {
+	case <-s.resumed:
+		return
+	default:
+	}
+	if s.seq.Resuming() || !s.protected() {
+		return
+	}
+	close(s.resumed)
+}
+
+// protected reports that every record of the sessions and the affinity is.
+func (s *TransactionService) protected() bool {
+	for id := range s.sessions {
+		if !s.seq.Session(id).Settled {
+			return false
+		}
+	}
+	return !s.affinity || s.seq.AffinityOpen()
+}
+
+// originalRequest is the inverse of the journal's canonical request bytes.
+func originalRequest(r record.OriginalRequest) (fsapi.OriginalRequest, error) {
+	revision := func(v *uint64) fsapi.ExpectedRevision {
+		if v == nil {
+			return fsapi.ExpectedRevision{}
+		}
+		return fsapi.ExpectedRevision{Set: true, Value: *v}
+	}
+	endpoint := func(e record.Endpoint) fsapi.Endpoint {
+		return fsapi.Endpoint{Volume: e.Volume, View: e.View, Components: e.Components}
+	}
+	spec := fsapi.TransactionSpec{Version: r.Version, ID: r.ID, Operation: fsapi.NamespaceOperation(r.Operation), Source: endpoint(r.Source), Destination: endpoint(r.Destination),
+		Replacement: fsapi.ReplacementPolicy(r.Replacement), SourceParent: revision(r.SourceParent), SourceName: revision(r.SourceName),
+		DestinationParent: revision(r.DestinationParent), DestinationName: revision(r.DestinationName)}
+	if r.ExpectedSource != nil {
+		spec.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: *r.ExpectedSource}
+	}
+	return fsapi.NewOriginalRequest(spec)
+}

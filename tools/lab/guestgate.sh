@@ -22,6 +22,11 @@
 #   could do it are replaced by a refusal, and vms.sh is not even in the plan.
 # - One exclusive lock per workstation for every changing action, cleanup
 #   included. A second one refuses at once.
+# - Two locks (task vc5). Its own (GATE_LOCK, in /var/tmp, also without
+#   --apply) keeps guest gates apart and is taken first. Then, with --apply, the
+#   one of fence-owed.sh, which NFS7 windows, fence and power cut runs take too:
+#   a gate is refused at once while one of them runs, and they while a gate
+#   runs. cleanup only undoes: it goes on when that file cannot be written.
 # - Every remote call has a time limit and notices a dead connection in 30 s.
 # - Reads are tried three times; a changing call is never repeated blindly.
 # - plan copies every tool into the evidence directory. Every other action runs from
@@ -70,7 +75,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then handoff "$@"; fi
 
 EVAL=$LAB/guestgate_eval.py
 LIST=${GUESTGATE_PLACEHOLDERS:-$REPO/docs/lab/guest-gate-placeholders.json}
-LOCK=${GUESTGATE_LOCK:-/var/tmp/hfs-guest-lab.lock}
+GATE_LOCK=${GUESTGATE_LOCK:-/var/tmp/hfs-guest-lab.lock} # its own; LOCK is fence-owed.sh's
 CALL_S=${GUESTGATE_CALL_S:-150}  # one remote call; a workload has its own cap
 LOOK_S=${GUESTGATE_LOOK_S:-40}   # one call of the watchdog: status, heartbeat, fail
 RETRY_S=${GUESTGATE_RETRY_S:-5}  # between the three tries of a read
@@ -79,8 +84,8 @@ MIN_DISK_KB=8388608              # in f3's /var/tmp; failed volumes stay there
 # What `podman image inspect` said of G7_IMAGE on Rocky on 2026-12-23. An entrypoint
 # would take the pods' `sh -c` as its arguments.
 IMAGE_FACTS='user=[] entrypoint=null cmd=["/bin/bash"] arch=amd64 os=linux volumes=null'
-TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh
-	guestgate.sh guestgate_eval.py guestgate-client.py guestgate-f3.sh guestgate-rocky.sh guestgate-pins.sh)
+TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
+	guestgate.sh guestgate_eval.py guestgate-client.py guestgate-f3.sh guestgate-rocky.sh)
 GATE='' MOUNT_BIN='' STOP_ASKED=0
 G='' CASE='' NN='' D='' VOL='' WHY='' T0=0 NM_STAGED=0 PLANNED=''
 DRILL='' DRILL_FROM=- DRILL_TO=- DRILL_RC=0
@@ -182,11 +187,12 @@ gate_rocky() {
 	"${ROCKY[@]}" "bash -s -- $args" < <(printf '%s' "$TEXT")
 }
 
-# pins pin-check|rollback ARGS: nfs7-rocky.sh's, with the threads of live processes.
+# pins pin-check|rollback ARGS: nfs7-rocky.sh's, which reads the threads of live
+# processes itself (5d5 added that here; it moved into the tool in vc5-zc5).
 pins() {
 	local args TEXT
 	args=$(safe_args "$1" --run "$RUN" "${@:2}") || exit 2
-	joined nfs7-rocky.sh guestgate-pins.sh || return
+	reviewed nfs7-rocky.sh || return
 	"${ROCKY[@]}" "bash -s -- $args" < <(printf '%s' "$TEXT")
 }
 
@@ -314,6 +320,9 @@ plan() {
 	[ ! -e "$E/plan.json" ] || die "$E/plan.json exists: a run has one plan"
 	build_ok "$BIN" "$MOUNT_BIN" "$LIST" # before anything is written
 	mkdir -p "$copy/tools/lab" "$copy/docs/lab" && cp "$REPO/$HOSTS" "$copy/docs/lab/" || die "$HOSTS could not be copied"
+	# The checkout that can start Rocky (vms.sh), for the way out of a window that
+	# owes (one_lock): the copy has no vms.sh (review round 2, G6).
+	realpath "$REPO" >"$E/checkout" || die "$E/checkout could not be written"
 	for t in "${TOOLS[@]}"; do cp "$LAB/$t" "$copy/tools/lab/" || die "$t could not be copied"; done
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts
 	{
@@ -360,10 +369,38 @@ built_from() {
 	LC_ALL=C grep -aqE "^build[[:space:]]vcs\.revision=$2\$" "$1" && LC_ALL=C grep -aqE '^build[[:space:]]vcs\.modified=false$' "$1"
 }
 
-take_lock() {
-	exec 9>>"$LOCK" || die "cannot open the lock $LOCK"
-	flock -n 9 || die "another driver holds $LOCK: $(tail -n 1 "$LOCK" 2>/dev/null)"
+gate_lock() {
+	exec 9>>"$GATE_LOCK" || die "cannot open the lock $GATE_LOCK"
+	flock -n 9 || die "another driver holds $GATE_LOCK: $(tail -n 1 "$GATE_LOCK" 2>/dev/null)"
 	printf '%s pid %s %s %s\n' "$(stamp)" "$$" "$RUN" "$ACTION" >&9
+}
+# one_lock: with --apply, fence-owed.sh's lock too, named with the gate's
+# action and log (vc5). What another run owes (owing) is named, with a way out
+# from the checkout that plan recorded (CHECKOUT), and then only cleanup goes
+# on; it also goes on when that file cannot be written.
+one_lock() {
+	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's, CHECKOUT undo_command's
+	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log undo='' debts CHECKOUT=''
+	[ "$APPLY" = 1 ] || return 0
+	[ ! -f "$E/checkout" ] || IFS= read -r CHECKOUT <"$E/checkout"
+	[ "$ACTION" != gate-cleanup ] || undo=1
+	take_lock
+	debts=$(owing)
+	if [ -n "$debts" ]; then
+		say "$debts"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): Rocky may be down. $ACTION starts nothing until then; cleanup still runs"
+	fi
+	# shellcheck disable=SC2119 # not its end: that is gate_end's
+	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+# gate_end: at the end of an apply that passed the line says ", owes nothing" if
+# the gate's journal shows nothing done and not undone (journal_debt): after its
+# cleanup, not after prepare. Else owed names this run's cleanup.
+gate_end() {
+	# shellcheck disable=SC2034 # note_lock's
+	local FRUN=$RUN ACTION=gate-$ACTION LOCK_LOG=$E/guestgate.log
+	[ -n "${LOCK_FD-}" ] || return 0
+	note_lock ended || say "$LOCK does not take the end of $ACTION: owed reads this run's journal still"
 }
 
 # detach ARGS...: run this action again in its own session with its own log,
@@ -507,6 +544,8 @@ cleanup_result() {
 		return 1
 	fi
 	[ "$1" = 0 ] || { say "RESULT STOP cleanup: something is left (above); Rocky runs; cleanup can run again"; return 1; }
+	# Seen gone: the journal's end of what this run made (journal_debt).
+	journal undone || { say "RESULT STOP cleanup: all is gone, but $E/journal does not take its end, so owed names this run still"; return 1; }
 	[ "$undo" = 1 ] || { say "RESULT NOTHING TO UNDO cleanup: the journal in $E has no step; no jail, connection, table or holder was seen"; return 0; }
 	say "RESULT PASS cleanup: seen: no jail on f3; no connection, table or holder on Rocky, which runs; switch, private NIC and nfs-utils stay as after the window"
 }
@@ -914,7 +953,7 @@ cut_off() {
 gate_was_judged() { [ "$(evaluator next "$E" "$1")" = 'DONE INCONCLUSIVE' ]; }
 
 status() {
-	say "lock $LOCK: $(flock -n "$LOCK" true 2>/dev/null && echo free || echo "held, $(tail -n 1 "$LOCK" 2>/dev/null)")"
+	say "lock $GATE_LOCK: $(flock -n "$GATE_LOCK" true 2>/dev/null && echo free || echo "held, $(tail -n 1 "$GATE_LOCK" 2>/dev/null)")"
 	[ ! -e "$E/STOP" ] || say "a stop was asked for"
 	tail -n 5 "$E/journal" 2>/dev/null
 	say "mounts from the server on Rocky: $(pin_state)"
@@ -923,9 +962,11 @@ status() {
 }
 
 locked() {
-	take_lock
+	gate_lock
+	one_lock
 	trap 'STOP_ASKED=1' TERM
-	"$@"
+	"$@" || return
+	gate_end
 }
 
 # dry_end RC NAME: the last line of a run without --apply. A pin is 1 and in that

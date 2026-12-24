@@ -188,8 +188,8 @@ func TestLetGoOnlyWithTheNote(t *testing.T) {
 		t.Fatalf("the file grew from %d to %d", size, got)
 	}
 	a.crash()
-	if len(a.book.letGo) != 2 || a.book.missingLocked() != 0 {
-		t.Fatalf("after a crash: %d let go, %d missing", len(a.book.letGo), a.book.missingLocked())
+	if len(a.book.letGo) != 2 || len(a.book.lacks) != 0 {
+		t.Fatalf("after a crash: %d let go, %d missing", len(a.book.letGo), len(a.book.lacks))
 	}
 }
 

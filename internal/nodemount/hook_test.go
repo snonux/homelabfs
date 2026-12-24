@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 // Without PrivateNamespaceForTest a Manager mounts hard and checks its place.
@@ -36,7 +38,7 @@ func TestPrivateNamespaceForTest(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = m.Close() }()
-		if !slices.Equal(m.opts, fixedOptions) || !slices.Contains(m.opts, "hard") {
+		if !slices.Equal(m.opts, guestmount.FixedOptions) || !slices.Contains(m.opts, "hard") {
 			t.Fatalf("options %v", m.opts)
 		}
 	}
@@ -47,7 +49,7 @@ func TestPrivateNamespaceForTest(t *testing.T) {
 	}
 	undo()
 	undo = PrivateNamespaceForTest(false)
-	if got := options(); !slices.Equal(got, fixedOptions) {
+	if got := options(); !slices.Equal(got, guestmount.FixedOptions) {
 		t.Fatalf("hard: %v", got)
 	}
 	undo()

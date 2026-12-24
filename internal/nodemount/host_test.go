@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 // As shown by Linux 6.8 for a mount and a bind of the NFS front end; nosuid and
@@ -29,7 +31,7 @@ func TestParseMountinfo(t *testing.T) {
 		t.Fatalf("%v, %v", got, err)
 	}
 	r := Record{Source: "127.0.0.1:/", Port: 20490}
-	m := Manager{opts: fixedOptions}
+	m := Manager{opts: guestmount.FixedOptions}
 	if err := m.checkOptions(r, got[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,7 @@ func TestParseMountinfo(t *testing.T) {
 	if got[1].Target != "/var/tmp/a b" || got[1].ID != 31 || got[1].Options[0] != "ro" {
 		t.Fatalf("%+v", got[1])
 	}
-	if !got[0].ofExport("127.0.0.1:/", 20490) || got[0].ofExport("127.0.0.1:/", 2049) || got[0].ofExport("127.0.0.2:/", 20490) {
+	if !ofExport(got[0], "127.0.0.1:/", 20490) || ofExport(got[0], "127.0.0.1:/", 2049) || ofExport(got[0], "127.0.0.2:/", 20490) {
 		t.Fatal("ofExport")
 	}
 	for _, bad := range []string{"x", "1 2 0:1 / /a rw nfs s rw", "a 2 0:1 / /a rw - nfs s rw"} {
@@ -326,11 +328,11 @@ func TestCheckGuestOptionsAgreesWithTheManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	here, m := all[0], Manager{opts: fixedOptions}
+	here, m := all[0], Manager{opts: guestmount.FixedOptions}
 	agree := func(port uint16, e mountEntry, want bool) {
 		t.Helper()
 		manager := m.checkOptions(Record{Source: "127.0.0.1:/", Port: port}, e) == nil
-		if guest := CheckGuestOptions(port, e.Options, e.SBOptions) == nil; guest != want || manager != want {
+		if guest := guestmount.CheckGuestOptions(port, e.Options, e.SBOptions) == nil; guest != want || manager != want {
 			t.Errorf("accepted: manager %v, CheckGuestOptions %v, want %v: %v", manager, guest, want, e)
 		}
 	}
@@ -344,7 +346,7 @@ func TestCheckGuestOptionsAgreesWithTheManager(t *testing.T) {
 		judged := !slices.Contains([]string{"rsize", "wsize", "namlen", "sec", "mountaddr", "mountvers", "local_lock", "addr"}, name)
 		agree(20490, bad, !judged)
 	}
-	for _, o := range unwanted {
+	for _, o := range guestmount.Unwanted {
 		bad := here
 		bad.SBOptions = append(slices.Clone(here.SBOptions), o)
 		agree(20490, bad, false)

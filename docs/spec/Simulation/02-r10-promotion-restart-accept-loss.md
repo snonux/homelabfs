@@ -250,7 +250,8 @@ and post-activation writes is not exercised; W1 closes it. **W1 (`zz4`,
 2026-12-17; rechecked by task 355, 2026-12-18): still deferred**, recorded in
 [Replication-protocol.md "W1 wiring"](../Replication-protocol.md#w1-wiring-first-slice):
 no successor writes after activation in the real daemon either (the serve
-path refuses every REQUEST, G-09, on an empty baseline), so there is no
+path, on an empty baseline, refuses every REQUEST, G-09, or with
+`all_origin_client_io` a new authority over written data), so there is no
 successor-configuration stream to catch up from. Task 255 routes a
 transition's I3 through `Replication.Install`, but no daemon path builds
 that participant or runs a controller. Task 355's restart driver does not

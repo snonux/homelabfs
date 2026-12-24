@@ -168,7 +168,8 @@ Nothing is wired into the daemon or serving. Each item below is **decided
   until then the returning node reaches `REPLICA` only for the predecessor
   history. W1's first slice (`zz4`, 2026-12-17) keeps this deferred: no
   successor writes after activation on the serve path (every REQUEST is
-  refused, G-09) and the transition install is not routed through
+  refused, G-09, or with `all_origin_client_io` a new authority over written
+  data) and the transition install is not routed through
   `Replication.Install` yet ([Replication-protocol.md "W1 wiring"](../Replication-protocol.md#w1-wiring-first-slice)).
 - **Derived state past the selected cut** (applied tree, published view),
   which the `DIVERGENT_SUFFIX` row also names, is not handled by

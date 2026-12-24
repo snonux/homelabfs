@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 func mode(r Record) string {
@@ -21,12 +23,12 @@ func mode(r Record) string {
 
 // options are those that the superblock has.
 func (m *Manager) options(r Record) []string {
-	return withPorts(r.Port, m.opts)
+	return guestmount.WithPorts(r.Port, m.opts)
 }
 
 func (m *Manager) mountArgv(r Record) []string {
 	if !r.bind() {
-		all := slices.Concat([]string{mode(r)}, noPrivilege, m.options(r))
+		all := slices.Concat([]string{mode(r)}, guestmount.NoPrivilege, m.options(r))
 		return []string{m.c.Mount, "-t", "nfs", "-o", strings.Join(all, ","), r.Source, r.Target}
 	}
 	// A bind copies the staged mount's options; with any option of its own, mount
@@ -35,7 +37,7 @@ func (m *Manager) mountArgv(r Record) []string {
 	if r.ReadOnly {
 		bind = append(bind, "ro")
 	}
-	return []string{m.c.Mount, "-o", strings.Join(append(bind, noPrivilege...), ","), r.Staged, r.Target}
+	return []string{m.c.Mount, "-o", strings.Join(append(bind, guestmount.NoPrivilege...), ","), r.Staged, r.Target}
 }
 
 // StageRequest asks for the NFS mount of one view.
@@ -60,7 +62,7 @@ type PublishRequest struct {
 // request, and returns only after the identity check. The caller holds the
 // host's stage generation; the directory's parent must exist.
 func (m *Manager) Stage(ctx context.Context, q StageRequest) (Record, error) {
-	want := Record{Format: recordFormat, ID: q.ID, Target: q.Target, Source: sourceOf(m.c.Server), Port: q.Port, ReadOnly: q.ReadOnly, FileID: q.FileID}
+	want := Record{Format: recordFormat, ID: q.ID, Target: q.Target, Source: guestmount.SourceOf(m.c.Server), Port: q.Port, ReadOnly: q.ReadOnly, FileID: q.FileID}
 	if err := errors.Join(checkIdentity(q.ID), checkPath(q.Target)); err != nil || q.ID.Publication != 0 || q.Port == 0 || q.FileID == 0 {
 		return Record{}, fail(CodeInvalid, "request", "stage %+v: %w", q, err)
 	}
@@ -223,7 +225,7 @@ func (m *Manager) absent(r Record, reason string) error {
 		return &Error{Code: CodeInternal, Reason: "mount-namespaces", Err: err}
 	}
 	for _, x := range all {
-		if x.ofExport(r.Source, r.Port) {
+		if ofExport(x, r.Source, r.Port) {
 			return fail(CodeUnavailable, reason, "%s port %d is mounted at %s in some mount namespace", r.Source, r.Port, x.Target)
 		}
 	}
@@ -269,7 +271,7 @@ func (m *Manager) Clear(volume, view string) error {
 	if err := read(); err != nil {
 		return err
 	}
-	source := sourceOf(m.c.Server)
+	source := guestmount.SourceOf(m.c.Server)
 	for _, x := range mounts {
 		p, _ := option(x.SBOptions, "port")
 		port, err := strconv.ParseUint(p, 10, 16)
@@ -293,7 +295,7 @@ func (m *Manager) written(r Record) error {
 		return &Error{Code: CodeInternal, Reason: "superblocks", Err: err}
 	}
 	for _, s := range all {
-		if sourceOf(s.server) == r.Source && s.port == r.Port {
+		if guestmount.SourceOf(s.server) == r.Source && s.port == r.Port {
 			return fail(CodeUnavailable, "superblock-alive", "%s port %d is unmounted, but the kernel still holds data of it", r.Source, r.Port)
 		}
 	}
@@ -437,7 +439,7 @@ func (m *Manager) checkOptions(r Record, here mountEntry) error {
 	if r.bind() { // a read-only bind of a writable stage has a writable superblock
 		super = ""
 	}
-	if fault := optionFault(m.options(r), mode(r), super, here.Options, here.SBOptions); fault != "" {
+	if fault := guestmount.OptionFault(m.options(r), mode(r), super, here.Options, here.SBOptions); fault != "" {
 		return differs("%s", fault)
 	}
 	return nil
