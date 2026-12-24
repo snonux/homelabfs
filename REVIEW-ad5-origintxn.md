@@ -2,7 +2,8 @@
 
 > **What:** independent review of the cure for F2 of `REVIEW-ad5-t4.md`: `Recover` takes the sealed disks and A's ledger, and no
 > longer skips a grant without a choice. **When:** before the merge, and before anything outside of tests calls
-> `RecoverTransactions`. **Sections:** Verdict; Conditions; Findings; The author's open point; The four attacks; Not checked; What ran.
+> `RecoverTransactions`. **Sections:** Verdict; Conditions; Findings; The author's open point; The four attacks; Not checked; What ran;
+> then the last look at `d3469265` (PASS with conditions, finding 5; the time of the package).
 
 ## Verdict
 
@@ -94,3 +95,63 @@ The spec says of the disks and the ledger: "without one of them it waits". For t
 
 Linux, Go tests only, no lab. Tests: `ad5-review-origintxn-tests`, `internal/origintxn/review_f2_test.go` (seven). Those named `...Shows...` pass today and describe the gap; they say so when it is cured.
 The numbers in attacks 1 and 4 are of a wider run; the pushed tests take fewer steps. Quick set of `7a2d3e64` against `04ce4681`: PASS, 306 s, so a few seconds over the five minutes. Full suite: not run, by the rule.
+
+# Last look: d3469265
+
+**PASS with conditions.** The merge is safe: only tests call this code. Findings 1, 3 and 4 are cured. Finding 2 is cured for a node that stayed dead, but the proof also fits a node
+that came back, and then an answered commit can be lost without an error (finding 5).
+
+| | Condition | Due |
+|---|---|---|
+| C5 | Finding 5: the caller vouches for more than "this fence is the node's", and the code refuses a fence that the evidence shows to be old | the sentence with this merge; the check before the first code that fills in `Fence` |
+
+C1, C3 and C4 are met, and C2 as far as C5 allows.
+
+## Does the comparison of the old history refuse an honest recovery?
+
+No. `TestReviewF2HonestHistoriesOverManyAuthorities` has 24 random histories of four authorities one after the other. Each ends at a random step by a crash of A, B, both or W, or by a planned change; what A and B had synced of
+their own frames is random too, and in some of them C dies on the way and is fenced. All 96 recoveries decide and keep each answer; 94 of the ends had an open slot, and in 27 C was already fenced. The open slot is
+not in the hash, so it does not matter whether an earlier recovery knew of it.
+
+Then W's end is lost at 126 random depths: 41 refused, 85 keep every commit, none is lost.
+
+*Read, not tried:* a ledger with ordinary kind 3 grants of another baseline would now be a contradiction. Their chain is refused as unsupported once one is chosen.
+
+## 5. High for the recovery: an old fence of a node that came back (tried)
+
+`TestReviewF2ShowsAnOldFenceOfANodeThatCameBack`. Each successor inherits the whole `FenceLineage`, so a fence stays in it for good.
+
+1. C was fenced once, came back with a new launch, and is alive under the present authority. Its old fence is in the lineage.
+2. Request 2 is answered COMMITTED. W's disk loses its end, back to the decision. C's disk names a lost frame. A and B end; A's disk has the grant of the decision as its last one.
+3. With C's disk: a contradiction, as it should be. C's disk is gone too: it waits, as it should.
+4. C's empty copy names the old fence. It is this node's, which is all that the last sentence of the comment asks the caller to vouch for. `Recover` returns a history **without the commit and without an error**.
+
+`fencedBefore` looks for a trace of the node under this authority. C chose nothing, and the only disk that names W's frame is C's own, so there is none.
+The comment does say "that ended the node's last launch", but the spec only says "positively fenced before the authority was installed", and the code cannot see the difference.
+
+*Cure:* the caller vouches that **no launch of the node was admitted after that fence**, in the comment and in the spec. The code can refuse the plain cases: a trace of the node under any authority whose lineage already has the
+fence shows that it came back, and then the fence proves nothing for the later ones either. (A proposal, not tried.) Whoever fills in `Fence` must take it from the record of the fence, with its launch, and compare that with the node's latest launch.
+
+## The proof by a later authority (finding 3)
+
+It lets no lost write pass that I could make. `TestReviewF2ALaterGrantDoesNotHideAShorterCopy` cuts the kept copy of W for the first authority after each slot, with W's disk gone and a second
+authority that chose grants: all 54 cases are refused. The shorter history has another hash. There is a second guard: with the comparison in `decidedLater` broken on purpose, all 54 were still refused, 27 of them by the grants of the later authority itself.
+So no test fails if that comparison goes; that is no danger, only a note.
+
+Any other reason to wait stays: the second try has to pass without a single block, and a mark, an unread disk or a slot that is named as selected still stops it (read).
+
+## The time of the package
+
+Measured on four cores, without `-race`:
+
+- **My tests take about 40 of 277 seconds of CPU, 15 %.** Nearly all of it is in two: `TestReviewF2EveryDepthAndEverySyncedLedger` (20 s alone) and `TestReviewF2AnOrdinaryRecoveryDecides` (14 s). The other seven together: 5 s.
+- **They can run side by side.** On my branch both run their two scenarios as parallel subtests: 14 s instead of 20 s for the two, with the same counts. For the whole package it gains nothing (98 s before, 109 s after, one run each): it is short of CPU, not of parallel tests.
+- **The rest is older.** The time of their subtests, added up: `TestAttackTheOriginDiesAndASurvives` 45 s, `TestResumeAfterACrashInEveryState` 42 s, `TestResumeAfterACrashAroundEverySync` 38 s, `TestResumeAfterASecondCrashInEveryState` 21 s, `TestResumeRandomSchedules` 18 s.
+- **The quick set runs changed tests twice**, once in the package and once by name. It also runs other packages at the same time, so the package took 181 s there and 98 s alone. My two broad tests are in both, and so is each older sweep that only got a `t.Parallel()`. That ends with the merge.
+
+My advice: take the parallel form, and no more for now. If it has to be shorter, less work helps and more parallel tests do not.
+
+## What ran
+
+Tests: `ad5-review-origintxn-last-tests`, `internal/origintxn/review_f2_last_test.go` (three; 11 s, 2 s and under 1 s). `...Shows...` passes today and says so when it is cured. Quick set of `81740750` against
+`d3469265`: PASS, 334 s, so over the five minutes. A race run of the package was cut off at 580 s, with no failure up to there. Full suite: not run, by the rule.
