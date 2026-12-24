@@ -63,12 +63,16 @@ func (headView) Publish(context.Context, logicalview.Evidence) error { return ni
 type renames struct {
 	published []uint64
 	extra     int
-	full      bool // as much as the service's planner can say: see Plan
+	reject    fsapi.TransactionCode // instead of any plan
+	full      bool                  // as much as the service's planner can say: see Plan
 }
 
 func (p *renames) Plan(_ record.TxnID, _ record.OriginalRequest, credentials record.Credentials) (origintxn.Plan, fsapi.TransactionCode) {
 	object := record.ObjectID{Home: volume, Allocation: uid(71)}
 	from, to := record.ObjectID{Home: volume, Allocation: uid(72)}, record.ObjectID{Home: second, Allocation: uid(73)}
+	if p.reject != 0 {
+		return origintxn.Plan{}, p.reject
+	}
 	plan := origintxn.Plan{Participants: []record.UUID{volume, second}, Source: object,
 		Intent: record.Intent{Kind: 7, Arguments: record.Rename{SourceParent: from, SourceName: "a", Source: object, DestinationParent: to, DestinationName: "b", Policy: 1, Noop: !p.full}},
 		Redo: map[record.UUID]record.Redo{
@@ -141,6 +145,7 @@ type mixed struct {
 	ledgers   map[record.UUID]*roomLedger
 	gate      *gate
 	plans     *renames
+	counted   *editedPlanner // of newSeen
 	session   fsapi.SessionID
 	ops       byte
 	queue     []origintxn.Message

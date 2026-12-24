@@ -270,6 +270,25 @@ type clock struct{}
 func (clock) Now() time.Time                                   { return time.Unix(1_800_000_000, 0) }
 func (clock) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
+// later is a clock that a test moves.
+type later struct {
+	clock
+	by time.Duration
+}
+
+func (l *later) Now() time.Time { return l.clock.Now().Add(l.by) }
+
+// submitTwice expects a refusal that leaves the operation open, and submits it again when
+// its 120 s are over.
+func submitTwice(t *testing.T, b *fencebroker.Broker, c *later, raw []byte) (fencebroker.Result, error) {
+	t.Helper()
+	if res, err := b.Submit(t.Context(), raw); !errors.Is(err, fencebroker.ErrCollateral) || res.Outcome != 0 {
+		t.Errorf("an early refusal: %v %v", res.Outcome, err)
+	}
+	c.by += fencebroker.TotalBudget
+	return b.Submit(t.Context(), raw)
+}
+
 // The real broker over this source: a plan that names everything passes, one that
 // has forgotten any single role stops nothing.
 func TestTheBrokerRefusesAPlanThatForgotARole(t *testing.T) {

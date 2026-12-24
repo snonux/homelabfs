@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -39,6 +40,8 @@ type Broker struct {
 	allowRaw    []byte
 	allowDigest record.Hash
 	allow       codec.Allowlist
+	started     time.Time                 // of this broker process, on the wall clock
+	seen        map[record.Hash]time.Time // latest time seen in each open operation
 }
 
 // New checks the configuration and loads the allowlist from the store. Any
@@ -67,7 +70,7 @@ func New(cfg Config) (*Broker, error) {
 	if !bytes.Equal(cfg.Key.Public().(ed25519.PublicKey), allow.AttestationKey[:]) {
 		return nil, fmt.Errorf("%w: key is not the allowlist attestation key", ErrConfig)
 	}
-	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow}
+	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow, started: cfg.Clock.Now().Round(0), seen: map[record.Hash]time.Time{}}
 	if err := b.checkPlans(); err != nil {
 		return nil, err
 	}
@@ -169,13 +172,28 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 	return b.resume(ctx, raw, d, req, pt)
 }
 
-// refused audits a refusal; contradictory records are an incident.
+// refused audits a refusal; contradictory records are an incident, unless eventOf says so.
+// Nothing is written beside a record of a newer build.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
-	ev := EventRefused
-	if errors.Is(err, ErrIncident) || errors.Is(err, ErrCorrupt) {
-		ev = EventIncident
+	if _, newer := readAudits(b.cfg.Store); errors.Is(newer, ErrNewer) {
+		return errors.Join(err, newer)
 	}
-	return errors.Join(err, b.audit(ev, d, vm, 0, err.Error()))
+	return errors.Join(err, b.audit(b.eventOf(vm, err), d, vm, 0, err.Error()))
+}
+
+// eventOf is the audit event of an error that was met while asking about vm. A tombstone
+// write that a kill interrupted before its copy blocks the guest like every incident, until the
+// write is finished by hand. But no record relies on it and none was lost, so
+// it is recorded as a refusal and says nothing against the launches that ended before.
+func (b *Broker) eventOf(vm record.UUID, err error) AuditEvent {
+	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) {
+		return EventRefused
+	}
+	s, ok := b.cfg.Store.(interface{ InspectCopy(record.UUID) error })
+	if ok && errors.Is(s.InspectCopy(vm), ErrInterrupted) {
+		return EventRefused
+	}
+	return EventIncident
 }
 
 // checkStore cross-checks the records before a stop request relies on them,

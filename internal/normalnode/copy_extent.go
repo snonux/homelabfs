@@ -7,10 +7,12 @@ package normalnode
 // take a copy that cannot be judged for one that has nothing. Nobody asks yet but the status.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -119,6 +121,27 @@ func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAutho
 	return m.Sources, nil
 }
 
+// A closure store that cannot be read at the open of the copies is read storeReads times, with
+// defaultStoreWait between two, before it counts as a doubt: the notes of a doubt are for good.
+const (
+	storeReads       = 5
+	defaultStoreWait = time.Second
+)
+
+// cutsAtOpen is closureCuts for the open of the copies. Any error can pass, so it asks again.
+func (c *CatchUp) cutsAtOpen(ctx context.Context, a record.NormalAuthority) (cuts []record.SourceCut, err error) {
+	for n := 1; ; n++ {
+		if cuts, err = closureCuts(ctx, c.journals.backend, a); err == nil || n == storeReads {
+			return cuts, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(cmp.Or(c.o.storeWait, defaultStoreWait)):
+		}
+	}
+}
+
 // refusedCopies are the copies on which this node may not rest, with the reason: those of
 // retiredState.refusedCopies, and those that lost confirmed frames. An own stream that does
 // not open, or did not in an earlier round, makes all of them doubtful, and comes first under
@@ -143,18 +166,27 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 // round could not tell. It looks at every copy that ends before its checkpoint, not only at
 // those that the receiver calls lost: one in conflict gets the lower checkpoint too. It also
 // looks at what this node's closure checkpoint covers, which the receiver asks only about a
-// cut end: if the file of the last frame is gone, nothing is cut. A closure checkpoint that
-// cannot be read is no matter here, since CopyExtent reads it again each time. The
+// cut end: if the file of the last frame is gone, nothing is cut (cuts, or why they could not be read:
+// cutsAtOpen). If a closure checkpoint cannot be read, CopyExtent reads it again each time, but for the repair of a torn journal every copy
+// counts as one that may have lost frames (receiver.NoteDoubt). The
 // mark is not one per copy, since a copy can be made after the round began. The receiver
 // ends a loss once the confirmed frames are back; here it lasts longer, since the receiver
 // does not know what a closure checkpoint covers of a copy without a cut end. The next
 // lifetime looks at the checkpoints of all earlier ones: it either finds the confirmed
 // frame, with its hash, or the loss again.
-func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver) {
+func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver, cuts []record.SourceCut, unread error) {
 	covered := map[record.OriginStream]uint64{}
-	cuts, _ := closureCuts(ctx, c.journals.backend, a)
+	if unread != nil {
+		c.o.Report("note of a lost copy", record.UUID{}, errors.Join(fmt.Errorf("normalnode: whether a copy lost frames is not known: %w", unread), rcv.NoteDoubt(ctx)))
+	}
 	for _, cut := range cuts {
 		covered[cut.Stream] = cut.Through
+		if cut.Stream.Origin == c.self.Node || !slices.Contains(a.Admitted, cut.Stream.Origin) {
+			continue
+		}
+		if err := rcv.NoteLost(ctx, cut.Stream, cut.Through); err != nil {
+			c.o.Report("note of a lost copy", record.UUID{}, fmt.Errorf("normalnode: origin %s, journal %s: %w", cut.Stream.Origin, cut.Stream.Journal, err))
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -17,13 +17,14 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Roots of the three receiver trees. They never overlap the origin-v3/ tree in
+// Roots of the four receiver trees. They never overlap the origin-v3/ tree in
 // which r writes the streams it creates, and no file moves between trees.
 const (
 	originRoot     = "origin-v3"
 	replicaRoot    = "replica-v3"
 	quarantineRoot = "replica-quarantine-v3"
 	gatedRoot      = "replica-gated-v3"
+	lostRoot       = "replica-lost-v3" // notes, no frames (lostnote.go)
 )
 
 // streamSuffix is the original stream identity path below the tree root.

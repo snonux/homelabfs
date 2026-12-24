@@ -17,9 +17,9 @@ import (
 // This file makes the Machine the one order of ordinary and phase grants
 // (docs/spec/Transactions/05-one-order.md, r15 slice 4a). Its third holder, beside
 // a slot and a barrier, is a run of the phase engine (origintxn). Runs are
-// disabled unless allowRuns was called, and only tests call it: the view, the
-// verifier, checkpoints and M do not know a slot above the visible cut before 4b
-// and 4c.
+// disabled unless allowRuns was called, and only tests call it: M does not know a slot
+// above the visible cut before 4c. The view and the verifier do (4b), and a checkpoint
+// refuses.
 //
 // The Machine never calls the engine. A Step that gives a run its turn says so,
 // and the caller then calls origintxn.Sequencer.Advance.
@@ -136,6 +136,11 @@ func (r *runs) inUse(operation record.UUID) bool {
 // serial 1 again. Only a new authority goes on.
 func (m *Machine) Spent() bool { return m.gave || m.poisoned }
 
+// GaveRun reports that a phase grant went out. The visible cut alone then no longer
+// says what this Machine did, and a checkpoint, a snapshot cut and an export, which
+// cannot carry phase slots yet, must refuse.
+func (m *Machine) GaveRun() bool { return m.runs.gave() }
+
 // Head implements origintxn.Order.
 func (m *Machine) Head() *record.SelectedRef {
 	if m.runs == nil {
@@ -159,6 +164,23 @@ func (m *Machine) previous(cut *record.SelectedRef) *record.SelectedRef {
 		return cut
 	}
 	return m.runs.head
+}
+
+// planStands reports whether the view still shows the cut that the request was planned
+// on. A request may wait between its plan and its candidate, and only the cut below the
+// phase slots ties the plan to an image. It cannot be planned again: its identity is
+// reserved.
+func (m *Machine) planStands(ctx context.Context) (bool, error) {
+	o, err := m.config.View.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	cut, err := o.Cut()
+	if err := errors.Join(err, o.Close()); err != nil {
+		return false, err
+	}
+	planned := m.slot.plan.Cut
+	return cut == nil && planned == nil || cut != nil && planned != nil && *cut == *planned, nil
 }
 
 // advanceHead records a published ordinary slot.

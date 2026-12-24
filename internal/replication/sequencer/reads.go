@@ -71,6 +71,7 @@ type ReadConfig struct {
 	PermissionView fsapi.UUID
 	Permissions    fsservice.PermissionPolicy
 	History        PublishedHistory
+	Base           uint64 // Machine.Base: a generation is it plus the serial
 }
 
 // PublishedHistory is A's own record of the certificates it published under
@@ -90,7 +91,7 @@ type PublishedHistory interface {
 // "Read routing"; R10 first cut): it answers LOOKUP, GETATTR, READDIR, READ,
 // ACCESS and READLINK from the committed logical view at the visible cut,
 // never from a staged or selected-but-unpublished candidate. READ_REPLY names
-// that exact cut and its generation (the published serial, as PUBLISHED does)
+// that exact cut and its generation (Base plus the published serial, as PUBLISHED does)
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
 // stay in front of it. An AtLeast is first verified against A's own
@@ -174,13 +175,13 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	if cut == nil {
 		return record.NormalControl{}, ErrNoPublishedCut
 	}
-	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial}
+	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: s.config.Base + cut.Slot.Serial}
 	if err := s.answer(ctx, o, q, &p); err != nil {
 		code, ok := replyCode(err)
 		if !ok {
 			return record.NormalControl{}, fmt.Errorf("%s: read: %w", errPrefix, err)
 		}
-		p = record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial, Code: uint16(code)}
+		p = record.ReadReply{Read: q.Read, Cut: *cut, Generation: s.config.Base + cut.Slot.Serial, Code: uint16(code)}
 	}
 	h := request.Header
 	reply := record.NormalControl{Header: record.ControlHeader{Authority: h.Authority, Closure: h.Closure, Sender: h.Receiver, Receiver: h.Sender, Session: h.Session}, Payload: p}
