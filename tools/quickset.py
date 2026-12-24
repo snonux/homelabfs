@@ -128,8 +128,9 @@ def run(step, tmp):
     name, command, env = step
     begin = time.monotonic()
     try:
-        r = subprocess.run(command, env={**os.environ, "TMPDIR": tmp, **env}, text=True, timeout=LIMIT + 20,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # a failing test may print bytes that are no UTF-8; its result must still be told
+        r = subprocess.run(command, env={**os.environ, "TMPDIR": tmp, **env}, text=True, errors="replace",
+                           timeout=LIMIT + 20, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         ok, out = r.returncode == 0, r.stdout
         if ok and name.startswith("fixed ") and ("--- SKIP" in out or "no tests to run" in out):
             ok, out = False, "a test of the fixed set was skipped or is gone:\n" + out
