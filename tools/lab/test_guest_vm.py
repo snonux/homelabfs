@@ -168,8 +168,11 @@ class Lab(fence.Lab):
                 ('sockstat', '#!/bin/sh\necho USER COMMAND\ncat "$T/listeners" 2>/dev/null || :\n'),
                 ('pfctl', '#!/bin/sh\n[ ! -e "$T/pf-closed" ] || exit 1\necho "pass in quick on vm-public from <trusted_lan> to (vm-public) flags S/SA keep state"\n'),
                 ('timeout', '#!/bin/sh\n[ "$1" != -k ] || shift 2\nshift\nexec "$@"\n'),
-                # ssh passes on no descriptor of the driver (its lock, its terminal).
-                ('daemon', '#!/bin/sh\nshift\nlog=/dev/null\nif [ "$1" = -o ]; then log=$2; shift 2; fi\nsetsid "$@" >> "$log" 2>&1 < /dev/null 8>&- 9>&- &\n')):
+                # ssh passes on no descriptor of the driver (its lock, its terminal):
+                # none above 2, whatever its number (the lock's is 10 or more since vc5).
+                ('daemon', '#!/bin/bash\nshift\nlog=/dev/null\nif [ "$1" = -o ]; then log=$2; shift 2; fi\n'
+                           'for fd in /proc/$$/fd/*; do fd=${fd##*/}; [ "$fd" -le 2 ] || eval "exec $fd>&-" 2>/dev/null; done\n'
+                           'setsid "$@" >> "$log" 2>&1 < /dev/null &\n')):
             (t / 'f3' / name).unlink(missing_ok=True)
             write(t / 'f3' / name, text)
         sysctl = "elif me == 'sysctl':\n    if a[-1] == 'security.jail.jailed': print(0); sys.exit()\n"

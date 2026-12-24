@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,10 @@ import (
 // lock file for the volume keeps two adapters from looking at the same time.
 type ledger struct {
 	dir, volume, step, planHash string
+}
+
+func ledgerOf(req labrunner.SmokeRequest) ledger {
+	return ledger{dir: req.Plan.StateDir, volume: req.Volume, step: req.Step.ID, planHash: req.PlanHash}
 }
 
 // maxAttempts bounds how often one command is tried in one step. The unmount rule
@@ -118,6 +123,28 @@ func (l ledger) admit(r sentRecord) (string, error) {
 	return key, nil
 }
 
+// ended lists the commands with effects on the volume, of all steps, by the end on record.
+// It is uncertain if one has none.
+func (l ledger) ended() (map[string]endedRecord, error) {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return nil, refused("operation record: %w", err)
+	}
+	all := map[string]endedRecord{}
+	for _, e := range entries {
+		key, ok := strings.CutPrefix(e.Name(), sentPrefix)
+		if !ok || !strings.HasPrefix(key, l.volume+".") {
+			continue
+		}
+		var end endedRecord
+		if err := labrunner.ReadJSON(filepath.Join(l.dir, endedPrefix+key), &end); err != nil {
+			return nil, uncertain("the end of an earlier command is unknown: %w", err)
+		}
+		all[strings.TrimSuffix(strings.TrimPrefix(key, l.volume+"."), ".json")] = end
+	}
+	return all, nil
+}
+
 func (s *sending) end(r endedRecord) error {
 	r.At = time.Now().UTC()
 	return labrunner.WriteJSON(s.path, r)
@@ -138,4 +165,19 @@ func refused(format string, args ...any) error {
 
 func uncertain(format string, args ...any) error {
 	return &labrunner.Error{Category: "infrastructure", Uncertain: true, Err: fmt.Errorf(format, args...)}
+}
+
+// isUncertain reports whether err, or any error joined or wrapped in it, leaves open what
+// a remote command did.
+func isUncertain(err error) bool {
+	if e, ok := err.(*labrunner.Error); ok && e.Uncertain { // errors.As would stop at the first of several
+		return true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isUncertain)
+	case interface{ Unwrap() error }:
+		return isUncertain(e.Unwrap())
+	}
+	return false
 }

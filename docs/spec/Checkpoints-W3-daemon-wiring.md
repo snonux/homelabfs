@@ -8,8 +8,8 @@
 > `internal/normalnode/catchup*.go`, `shared_journals.go`, `earlier_streams.go`,
 > `retention_streams.go` or `internal/daemoncli/retentionserve.go`, or before
 > giving the daemon a lease holder. Sections: what the key does, one writer,
-> earlier streams, transport, a round, trims, observation, before any lease
-> holder, limits, operation, default path, tests, not done.
+> earlier streams, transport, a round, trims, observation, a denied request,
+> before any lease holder, limits, operation, default path, tests, not done.
 
 2026-12-23. Slice 3 of W3, after the
 [retention GC](Checkpoints-W3-daemon-retention.md), its
@@ -74,10 +74,12 @@ reported; their number has no bound (hc5). Those that open are delivered;
 - **A push is paced** (hc5 review, H3): 128 PROGRESS per step (1 s) and peer, an
   eighth of the peer's inbox, since nothing acknowledges one and a full inbox ends
   the session. The next step goes on behind the last one sent, also in a new
-  session. So 4096 checkpoints take 32 s, and with two peers that push, a worker
+  session. Before these goes the one of the journal that the peer writes now, if it is
+  due (hb5 review, F5). So 4096 checkpoints take 33 s, and with two peers that push, a worker
   that is held for more than about 4 s can still lose the session.
 - **The own stream is held in turns** (H1): a flush pass writes at most 16
-  checkpoints before other appends get their turn. With 4000 copies the longest
+  checkpoints before other appends get their turn. Before each it asks whether the
+  authority is still open, and ends if not (hb5 review, F2). With 4000 copies the longest
   turn took 35 ms on a simulated disk; on a real one add 16 syncs, and for a
   departed origin the reading of its copy.
 
@@ -168,6 +170,47 @@ What a person can do today about a lost copy: start the creator with its journal
 To fit one 16 KiB frame a reply has at most 20 lag entries, 6 streams and 3 refused copies. Those entries and streams
 that need attention come first, and `omitted` (`refused_copies_omitted`) counts the rest.
 
+## A denied request
+
+A capture closes admission at A, so a `BUSY` is an everyday answer. It must cost its origin neither room
+nor a false "in doubt". Key: `all_origin_client_io` (needs `all_origin_retention`). Without it A takes no
+REQUEST, so nothing is denied. The wire is unchanged.
+
+**Who tells whom.** A tells the one origin (O) that sent the REQUEST, on the session it came on, by
+REQUEST_REPLY. No other node hears of it and no journal has it.
+
+| State | When | O takes it as |
+|---|---|---|
+| `DENIED` with a code | the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`) | final |
+| `BUSY` | a hold of a capture or an install; no room for the request in A's admission budget | final |
+| `UNSUPPORTED` | the plan does not know the operation | final |
+| `QUEUED`, `BOUND`, `ID_CONFLICT`, `RETIRED_ID` | A never sends them today | nothing: the operation stays in doubt |
+
+A request that breaks the protocol (another launch, a document that no node with the key sends) still ends
+the session. So does an ID that A has queued or granted: a denial would deny what may still be done.
+
+**What O concludes:** this submission got no grant and never will. So its room goes back, `Wait` ends,
+`Status` has the denial, the same claim again gets the same answer without a message, and `Cancel` sends nothing.
+
+**What O never concludes:**
+
+- that a frame is gone, durable, covered or not needed. A denial names no frame, and no trim, checkpoint,
+  release or survey may read one;
+- that the *ID* never had an effect: `Stale` says the opposite. Only this submission had none;
+- anything about another operation, or that A has room, now or later.
+
+A grant that comes all the same is a fault of A: O refuses it, which ends the session, and the slot stays open.
+
+**Lost.** A cannot send it: A ends the session. O then does not know, and says "in doubt" to its caller. On the
+next session it sends CANCEL, never the REQUEST again; A answers UNKNOWN, and the room goes back.
+**Repeated:** the first one stands. **Late:** one of another session, of an operation that O forgot, or after a
+grant changes nothing. After a CANCEL it is as good as WITHDRAWN.
+
+**An older node.** An older O gives the room back on the same three states; only `Wait` hangs there, and its client
+path does not need it. An older A ends the session when its budget is full, which O takes as a lost denial.
+
+**Not here:** the write's wait at the [frontend](Checkpoints-W3-producer.md): a guest sees `BUSY` at once.
+
 ## Before any lease holder
 
 The [durability review](https://github.com/snonux/homelabfs/blob/gb5-review-1/REVIEW-gb5.md)
@@ -198,15 +241,15 @@ Code
    the same limits on every node they fill up together.
 7. F2: done, see "Transport".
 8. Done: the merge of ib5 slice 2, see "Trims".
-9. Denials of A that reach the origin (ib5, item 8 of the
-   [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
+9. Denials of A that reach the origin: done, see [A denied request](#a-denied-request). Room for barrier records: done (hc5).
 10. **hc5**: done, many journals and the 65th restart. **sc5**: done, the
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
     The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
-    but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
+    but **not before the cures of Q1 and of F1 of its review are reviewed** (a lost book, same section). Until
     then limit 4 stays, and with it limit 1 for a node with snapshot records.
-12. A way out for a torn earlier journal, which stops every trim for good.
+12. Done: [a torn earlier journal](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal),
+    which stops every trim, has an operator's command.
 
 Proof
 
@@ -283,7 +326,7 @@ Proof
    has read every retained byte. Writes wait meanwhile.
 6. A peer that takes nothing can hold up a delivery pass or a PROGRESS for 10 s.
 7. Streams of earlier epochs or configurations are not delivered. A torn earlier
-   journal waits for the restart driver.
+   journal waits for the operator (item 12).
 8. One volume per authority; more are refused.
 9. A lost copy that its creator cannot fill again stays lost: nothing in the daemon ends it.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
@@ -291,7 +334,8 @@ Proof
 11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session
     stays, and the log says so. Their frames stay owed, also those of a present
     journal. The way out is that of limit 2. One checkpoint can still be written
-    just after a promise, which is asked before the write.
+    just after a promise, which is asked before each write. So a recovery must not take
+    the end of this node's stream, read just after its promise, as final.
 
 ## Operation
 

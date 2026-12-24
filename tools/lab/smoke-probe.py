@@ -29,7 +29,7 @@ CHILD_CLEANUP_SECONDS = 1.5
 
 # The deployed guest mount in the form the kernel lists it (docs/spec/CSI.md,
 # "Mount options"). This file is staged alone in the guest, so it repeats the rule
-# of internal/nodemount/options.go; testdata/smoke-nfs-mounts.json tests both.
+# of internal/guestmount/options.go; testdata/smoke-nfs-mounts.json tests both.
 MOUNT_OPTIONS = ("rw", "nosuid", "nodev")
 CACHE_OPTIONS = ("acregmin=1", "acregmax=1", "acdirmin=1", "acdirmax=1", "lookupcache=pos")
 SUPER_OPTIONS = ("rw", "vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard",
@@ -270,14 +270,19 @@ class Probe:
 
     def bytes_io(self):
         data = hashlib.sha256(self.request["plan_hash"].encode()).digest() * 128
-        self.reserve(8, len(data) * 2)
+        self.reserve(10, len(data) * 2)
+        uid, gid = self.live["uid"], self.live["gid"]
         with open("payload", "xb", buffering=0) as out:
             out.write(data)
             os.fsync(out.fileno())
         with open("payload", "rb", buffering=0) as source:
             actual = source.read(len(data) + 1)
+            os.fchown(source.fileno(), uid, gid)
+        owner = os.stat("payload")
         self.check("write-fsync-reopen-checksum", actual == data)
-        self.history.append({"sha256": hashlib.sha256(actual).hexdigest(), "length": len(actual)})
+        # The first step that writes shows that numbers pass unchanged: no squash, no mapping.
+        self.check("numeric-identities", (owner.st_uid, owner.st_gid) == (uid, gid))
+        self.history.append({"sha256": hashlib.sha256(actual).hexdigest(), "length": len(actual), "uid": owner.st_uid, "gid": owner.st_gid})
 
     def semantics(self):
         self.reserve(28, 128)

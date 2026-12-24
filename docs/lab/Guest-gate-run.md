@@ -37,7 +37,7 @@
 | | That commit is on main and contains `4ae17540` (2c5, vb5, 1c5, yb5, xb5, bb5, tb5, bc5, pc5) and kc5, which G8 measures |
 | R | The tools have the hashes in the reviewed plan |
 | | The checkout in which `plan` runs is clean, at the reviewed commit of the tools: `5d9b9bce`, or a later one with the same files under `tools/lab`. The reviewer compares `plan.json` with the hashes in `REVIEW-b55-fill.md` (branch `b55-fill-review-2`). That commit may be a later one than the daemon's: a change of a tool does not change the program. The report names both commits. Their own dry runs then end `RESULT DRY RUN ACTION: nothing was done` with exit 0; the last line and exit 3 of `guestgate.sh` stay |
-| | No fence run owes a finish: `tools/lab/fence-window.sh owed` ends with 0, `none of the N runs in DIRECTORY owes a finish`. Before the first fence run it ends with 1 and `NO RUN` or `NO RECORD`: that is allowed. And no fence window and no power cut window (`power-cut-window.sh`) begins before `cleanup` has passed: they have other locks, and would stop Rocky between two attempts |
+| | No fence run owes a finish: `tools/lab/fence-window.sh owed` ends with 0, `none of the N runs in DIRECTORY owes a finish`. Before the first fence run it ends with 1 and `NO RUN` or `NO RECORD`: that is allowed. And no fence window and no power cut window (`power-cut-window.sh`) begins before `cleanup` has passed: they take the same lock (`~/.hfs-fence.lock`), but only while a step of the gate runs, so between two steps they would stop Rocky. `prepare` and `run` refuse while a run owes; `owed` reads the gate's journal and names a gate with anything done and not undone (after `prepare` too, until a `cleanup` passed) with `OWES CLEANUP` and its command; an NFS7 window's way out starts with `cd` to the checkout that `plan` recorded (it has `tools/lab/vms.sh`) |
 | R | G1 passed with this binary in this run, before any other gate |
 | C | Rocky runs, on kernel `KERNEL`, SELinux enforcing; the three guests, `freebsd` and every foreign VM are stopped; only Rocky has a vmm context |
 | C | f3: swap 0, 1 GiB available with Rocky running, 8 GiB free in `/var/tmp`, no `nfs-serve` or zq3 process. All of it is read again before every attempt |
@@ -118,6 +118,9 @@ refuses and names it (exit 2): put back that one file from the reviewed commit o
 - Until `cleanup` has passed, no `git clean` and no `git stash -u` in the checkout: the
   evidence directory is untracked, and without its journal, plan and copies nothing can undo.
 - `cleanup` also needs the two `*.bin` files there. Keep both builds in `/var/tmp` until then.
+- Merge a change of the lock's tools (`fence-owed.sh`, `nfs7-window.sh`, as vc5-zc5) only while
+  no gate plan is open, from `plan` to a passed `cleanup`: the gate runs from its old copies,
+  which read a lock line of the new form as damaged.
 - `plan` was interrupted: nothing is on a host yet. Keep its directory, take a new run name.
 
 The review looks at `plan.json` and its hash. `plan.sha256` is in the same directory as the
@@ -198,7 +201,9 @@ inhibitor blocks a clean shutdown.
 | Ctrl-C, closed terminal, broken pipe | only the view ends; the run goes on | the last line of the view names PID and log | `tail -f guestgate.log`, or `stop` |
 | SIGTERM to the driver | as `stop`: ends after the running attempt | `RESULT STOPPED`, exit 4 | `run` |
 | The driver is killed, or the workstation crashes | the workload ends or is failed by f3's dead-man after 120 s; the mount stays until it is unmounted; nothing starts again by itself | nobody. A new `run` refuses ("a mount is left"), `status` shows it | wait 2 min for the dead-man, unmount by hand (below), then `run` or `cleanup`. The next `run` stops the daemon of the cut attempt and, in G8, has nodemount close its record. The cut attempt stays INCONCLUSIVE |
-| A second start | refused at once by the lock (exit 2); the first is not disturbed | the refusal names PID and run | wait, or `stop` |
+| A second start | refused at once by the gate's own lock (exit 2); the first is not disturbed | the refusal names PID and run | wait, or `stop` |
+| An NFS7 window, a fence or a power cut run of this user runs (vc5) | with `--apply` the gate also takes `fence-owed.sh`'s lock (`~/.hfs-fence.lock`) after its own: `prepare`, `run` and `cleanup` are refused at once (`cleanup` goes on when the file cannot be written, or is read-only); they are refused while a gate runs | `another driver holds ~/.hfs-fence.lock: <its line>` | follow its log to its `RESULT` line, then start again |
+| Another run owes: a fence finish, an NFS7 window's rollback, another gate's cleanup | `prepare` and `run` start nothing; `cleanup` goes on | `OWES ...` lines, then `REFUSED another run owes its end` | run the command of each `OWES` line, then start again |
 | A second start on another machine | the lock is per machine. `prepare` refuses because the jail has another owner | the refusal | use one workstation |
 | f3 reboots | Rocky goes with it, as for every other reason | f3 is gone | f3's own recovery; then `cleanup` |
 | Rocky reboots or panics | mounts are gone; the attempt is INCONCLUSIVE (another boot) | facts of the attempt | `check`, `cleanup`, new run name |
@@ -212,10 +217,10 @@ this run's name; `f3` must still answer (daemon or refuse-all), or a umount wait
 RUN=nfs7-YYYYMMDD-rN
 V=EVIDENCE/reviewed            # this run's evidence directory: the reviewed copies, never the checkout's files
 R="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$V/docs/lab/rocky-known_hosts -o HostKeyAlias=rocky root@rocky.lan"
-(head -n -1 $V/tools/lab/nfs7-rocky.sh; cat $V/tools/lab/guestgate-pins.sh) | $R "bash -s -- pin-check --run $RUN"     # what is mounted, and in which process
+$R "bash -s -- pin-check --run $RUN" <$V/tools/lab/nfs7-rocky.sh     # what is mounted, and in which process
 ```
 
-The second file adds the mounts that only one thread of a live process holds; the driver
+It also reads the mounts that only one thread of a live process holds; the driver
 sends the same. Each `PIN` line names a mount point. Which command it needs depends on that:
 
 | Mount point below `/var/tmp/hfs-nfs7-RUN` | Command |
@@ -299,9 +304,9 @@ get them in the tools:
 
 1. `nfs7-window.sh`: a time limit and `ServerAliveInterval` for `F3`, `ROCKY`, `F2`; the
    same in `vms.sh`.
-2. `nfs7-rocky.sh`: `pin-check` reads the threads of live processes (`guestgate-pins.sh`).
-   Until then a window of `nfs7-window.sh` misses such a mount.
-3. `nfs7-window.sh`: one lock for all changing actions.
+2. `nfs7-rocky.sh`: `pin-check` reads the threads of live processes. Done in vc5-zc5:
+   the check of 5d5's `guestgate-pins.sh` is in `nfs7-rocky.sh`, and that file is gone.
+3. `nfs7-window.sh`: one lock for all changing actions. Done in vc5: `fence-owed.sh`'s lock, which the gate takes too.
 4. `nfs7-window.sh`: repeat the start admission directly before `stop-rocky`.
 5. `nfs7-window.sh`: own session and log in place of `tee`; ignore SIGPIPE.
 6. `nfs7-window.sh`: retry reads (`f3_snapshot`, pin-check), never changing calls.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -22,8 +23,11 @@ import (
 // the stream what is still there, and could so reach the count without the one
 // that is gone.
 //
-// Not noticed: both files lost, or both directories set back together, as by a
-// rollback of a pool that holds the two. A decision is in no stream, so losing one
+// A note that is damaged or lost while the book is sound is written again at the next
+// start (mendNote).
+//
+// Not noticed: both files lost before a start could do so, or both directories set back
+// together, as by a rollback of a pool that holds the two. A decision is in no stream, so losing one
 // with the book file is not noticed either, with or without trims.
 
 // letGoKind marks an entry of the file: frame hashes, one after another.
@@ -61,6 +65,10 @@ func (b *Book) openLetGoLocked(ctx context.Context, create bool) error {
 		b.noteLetGo(e.Body)
 	}
 	b.letGoLog = log
+	if n := log.Dropped(); n > 0 {
+		b.noteErr = fmt.Errorf("snapshot book: the last entry of the note about records let go (%s) was incomplete or damaged and is dropped, %d bytes", b.letGoName(), n)
+	}
+	b.lacks = b.lackingLocked()
 	return nil
 }
 
@@ -95,22 +103,61 @@ func (b *Book) letGoLocked(ctx context.Context, refs []record.NormalRef) int {
 	return len(refs)
 }
 
-// missingLocked returns how many records that were let go the book lacks.
-func (b *Book) missingLocked() int {
+// lackingLocked compares every record that was let go with the book. That is done once,
+// when the note is read: later the book only grows, and only what it holds is let go.
+func (b *Book) lackingLocked() map[record.Hash]bool {
+	out := map[record.Hash]bool{}
 	if len(b.letGo) == 0 {
-		return 0
+		return out
 	}
 	held := map[record.Hash]bool{}
 	for _, ref := range b.at {
 		held[ref.SHA256] = true
 	}
-	n := 0
 	for h := range b.letGo {
 		if !held[h] {
-			n++
+			out[h] = true
 		}
 	}
-	return n
+	return out
+}
+
+// mendNote notes again every record of this node's earlier lifetimes that the book holds
+// and no stream does (streamed: what the scan found in them all). Only the note could
+// have let it go, so the note was lost or damaged. Writing is safe whatever the
+// reason: the book has the record durably, and the note asks for no more than that.
+// If the write fails the start goes on, and Durable lets nothing go until it succeeds.
+func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, present record.UUID) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for at, ref := range b.at {
+		if at.stream.Origin == b.self.Node && at.stream.Journal != present && !streamed[ref.SHA256] && !b.letGo[ref.SHA256] {
+			b.renote = append(b.renote, ref)
+		}
+	}
+	n := len(b.renote)
+	if n == 0 {
+		return
+	}
+	slices.SortFunc(b.renote, func(x, y record.NormalRef) int { return slices.Compare(x.SHA256[:], y.SHA256[:]) })
+	what := "they are noted again"
+	if left := b.renoteLocked(ctx); left > 0 {
+		what = fmt.Sprintf("%d could not be noted again, and until they are no trim takes a snapshot record", left)
+	}
+	b.noteErr = errors.Join(b.noteErr, fmt.Errorf("snapshot book: the note about records let go (%s) lacked %d that only the book holds; %s", b.letGoName(), n, what))
+}
+
+// renoteLocked writes what mendNote found and returns how many are left.
+func (b *Book) renoteLocked(ctx context.Context) int {
+	b.renote = b.renote[b.letGoLocked(ctx, b.renote):]
+	return len(b.renote)
+}
+
+// NoteFault returns what Scan found wrong with the note, also when it is mended.
+func (b *Book) NoteFault() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.noteErr
 }
 
 // scanLetGo begins a scan of the streams in backend.

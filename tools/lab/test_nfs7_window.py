@@ -15,6 +15,7 @@ and Rocky answer with W0's recording in the plan's phase states A, B and C
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
 from pathlib import Path
+import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -365,7 +367,7 @@ class Driver(unittest.TestCase):
         plan = json.loads((self.e / 'plan.json').read_text())
         self.assertEqual(plan['expect_slot'], '5:1')
         self.assertEqual(set(plan['artifacts']), {'homelabfs', 'nfsfront.test', 'vms.sh', 'nfs7-net.sh', 'nfs7-jail.sh', 'nfs7-rocky.sh',
-                                                   'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-window.sh'})
+                                                   'nfs7-serve.sh', 'nfs7-client.sh', 'nfs7-client.py', 'nfs7-window.sh', 'fence-owed.sh'})
         self.assertEqual(len((self.e / 'plan.sha256').read_text().strip()), 64)
 
     def test_plan_needs_slot_and_binaries(self):
@@ -413,6 +415,96 @@ class Driver(unittest.TestCase):
     def test_unsafe_remote_argument_refused(self):
         p = self.b.run('safe_args a "b;rm -rf /"; echo rc=$?')
         self.assertIn('unsafe argument', p.stderr)
+
+
+class WindowLock(unittest.TestCase):
+    """vc5 (bc5 review round 3, point 2): an apply takes the one lock of
+    fence-owed.sh. A second driver is refused at once, also a step that only
+    undoes; what only reads takes none."""
+    OTHER = 'pid 1, fence-20261224-r1 window since x, log /x/e/driver.log\n'
+    main, plan = Driver.main, Driver.plan
+
+    def setUp(self):
+        Driver.setUp(self)
+        self.home = self.b.t / 'home'
+        self.home.mkdir()
+        self.lock = self.home / '.hfs-fence.lock'
+        self.plan()
+
+    def go(self, *args, **env):
+        return self.main(*args, env=dict(env, HOME=str(self.home)))
+
+    def hold(self, seconds=None):
+        """Another driver holds the lock (until SECONDS, else the end of the test)."""
+        self.lock.write_text(self.OTHER)
+        f = open(self.lock)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        self.addCleanup(f.close)
+        if seconds:
+            t = threading.Timer(seconds, f.close)
+            t.start()
+            self.addCleanup(t.cancel)
+
+    def passed(self, *steps):
+        (self.e / 'state.json').write_text(json.dumps({s: {'outcome': 'passed'} for s in steps}))
+
+    def last(self, p):
+        return p.stdout.rstrip('\n').splitlines()[-1]
+
+    def test_an_apply_is_refused_while_another_driver_holds_it(self):
+        self.passed('W0')
+        self.hold()
+        p = self.go('run', '--step', 'W1', '--apply')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertTrue(self.last(p).startswith('RESULT REFUSED W1: another driver holds %s: %s' % (self.lock, self.OTHER.strip())), p.stdout)
+        self.assertEqual(p.ssh, [])
+        self.assertFalse((self.e / 'journal').exists())
+        self.assertEqual(self.lock.read_text(), self.OTHER)
+
+    def test_a_dry_run_and_w0_take_none(self):
+        self.passed('W0')
+        self.hold()
+        for args in (('run', '--step', 'W1'), ('preflight', '--apply')):
+            p = self.go(*args)
+            self.assertNotIn('another driver', p.stdout + p.stderr, args)
+        self.assertEqual(self.lock.read_text(), self.OTHER)
+
+    def test_the_lock_names_the_step_and_owes_no_finish(self):
+        """F1 of the review of vc5-zc5: a step that passed ends its line."""
+        self.passed('W0')
+        self.go('run', '--step', 'W1', '--apply')
+        first = self.lock.read_text().splitlines()[0]
+        self.assertRegex(first, r'^pid \d+, %s W1 since \S+, owes nothing, log %s/W1\.log$' % (RUN, re.escape(str(self.e))))
+        p = subprocess.run(['bash', '-c', 'source "$1"; lock_read', '-', str(HERE / 'fence-owed.sh')],
+                           text=True, capture_output=True, env=dict(os.environ, HOME=str(self.home)))
+        self.assertEqual(p.stdout, '%s\tnothing\t%s\n' % (RUN, self.e), p.stderr)
+
+    def test_no_rollback_while_another_driver_runs(self):
+        """The reviewer's case: no rollback PASS while W1 still runs."""
+        self.hold(seconds=2)
+        p = self.go('rollback', '--apply')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertTrue(self.last(p).startswith('RESULT REFUSED rollback: another driver holds'), p.stdout)
+        self.assertEqual(p.ssh, [])
+        time.sleep(2.5)  # it has ended
+        p = self.go('rollback', '--apply')
+        self.assertNotIn('REFUSED', self.last(p), p.stdout + p.stderr)
+        # Round 2 of the review: the end follows the journal; this run changed nothing.
+        journal = (self.e / 'journal').read_text() if (self.e / 'journal').exists() else ''
+        self.assertNotRegex(journal, r' intent (W1a|W3|W4|rocky-stopped|rocky-started)\b')
+        self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s rollback since \S+, owes nothing, log %s/journal$' % (RUN, re.escape(str(self.e))))
+
+    def test_a_lock_that_cannot_be_written(self):
+        """Only a step that undoes goes on (as fence-window.sh's finish)."""
+        self.passed('W0')
+        sync = self.b.fakebin / 'sync'
+        sync.write_text('#!/bin/sh\ncase "$*" in *.hfs-fence.lock*) exit 1 ;; esac\nexec /usr/bin/sync "$@"\n')
+        sync.chmod(0o755)
+        p = self.go('run', '--step', 'W1', '--apply')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('RESULT REFUSED W1: cannot write %s' % self.lock, self.last(p))
+        p = self.go('rollback', '--apply')
+        self.assertNotIn('REFUSED', self.last(p), p.stdout + p.stderr)
 
 
 # --- the real steps against fake hosts --------------------------------------------
@@ -694,7 +786,7 @@ class Hosts:
         for d in (self.lab, fakebin, self.t / 'state'):
             d.mkdir()
         for f in HERE.iterdir():
-            if f.name.startswith('nfs7-') or f.name == 'rocky-iormesh-check.sh':
+            if f.name.startswith('nfs7-') or f.name in ('rocky-iormesh-check.sh', 'fence-owed.sh'):
                 shutil.copy(f, self.lab / f.name)
         for name, body in (('vms.sh', FAKE_VMS), ('../bin/ssh', FAKE_SSH), ('../bin/vms-state', FAKE_VMS_STATE)):
             (self.lab / name).write_text(body)
@@ -717,7 +809,9 @@ class Hosts:
                            ('who', fx.who()), ('conf-copy', fx.conf_copy_r3()), ('guest-uname', fx.NOT_RECORDED['uname -a@hfs-test0'])):
             (rec / name).write_text(text)
         self.world('running')
-        self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab),
+        # HOME: a lock of its own (vc5). A window that a test cuts off owes its
+        # rollback there, which must not refuse the next test's window.
+        self.env = dict(os.environ, T=str(self.t), SCRIPT=str(SCRIPT), LABDIR=str(self.lab), HOME=str(self.t),
                         PATH='%s:%s' % (fakebin, os.environ['PATH']), HFS_NFS_WATCHDOG='1',
                         HFS_NFS_WATCHDOG_GRACE='1', HFS_NFS7_POLL='0', HFS_NFS7_MEM_RETRY='0',
                         HFS_NFS7_MEM_WAIT='0', HFS_NFS7_REPL_WAIT='0')

@@ -53,7 +53,8 @@ cost per key and freeing under snapshots (5.3).
   one file it can change is `hfs-test0.conf`, one line of it, by hand and never in a window (5.1).
 - The lock, `finish`, exit codes, Rocky's stop and start, and the question which run owes a finish
   are those of [`fence-window.sh`](Fence-exercise-sheet.md), sourced unchanged (the lock and the
-  debts: `fence-owed.sh`). The lock file is shared, so the two drivers exclude each other.
+  debts: `fence-owed.sh`). The lock file is shared, so the two drivers exclude each other. The
+  recorder, its writer and the tracer do not hold the lock: after a killed driver `finish` is not refused.
 - **Replication from f3 to f2 goes on during the run.** It sends what the test writes, up to about
   30 GiB, and both sides keep it for up to 14 days. **Look at f2's free space by hand before the
   run**; no script here asks f2. The transfers also disturb the times of `j0` and `bench`. Section
@@ -69,7 +70,7 @@ Defaults chosen, for the reviewer:
 | One step in the guest | 15 min; 30 min in `full` | the guest ends it itself. A measurement that takes longer is left out, any other step is a STOP |
 | One trace of `flush` | 60 s | no append begins after 45 s |
 | Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
-| Free space on f3 | in `facts` twice what the cases write, and 5 GiB ([numbers](Power-cut-room.md#the-room-on-f3)); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
+| Free space on f3 | in `facts` what the planned rounds and cases need, a margin of at least half of that, and 5 GiB ([numbers](Power-cut-room.md#the-room-on-f3)); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
 | Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; a FAIL of `full` would end the window before the measurements |
@@ -332,7 +333,7 @@ For trying a build on a workstation with qemu: the same guest script and tool, t
 
 ```sh
 tools/lab/power-cut-vm.sh --vm /DIR --bin /DIR --run power-cut-YYYYMMDD-rN --evidence /DIR \
-    [--trim] [--undo] [--last N] cuts|full|zfsfull...
+    [--trim] [--undo] [--trimmed] [--daemon] [--last N] cuts|full|zfsfull|bound...
 ```
 
 It makes no VM and needs no root. The folder of `--vm` has `run.sh` (starts it), `vssh` (runs one
@@ -348,7 +349,8 @@ not measured there, so the whole is INCONCLUSIVE at best; read the verdict of ea
 - **Is Rocky down?** `$W owed` and every refusal of this driver print
   `OWES FINISH RUN` for each run, of this driver or the fence driver, whose window
   began and whose `finish` has not passed, with the command where the folder is
-  there. No other run starts before that. What each line means and what to do is
+  there, and `OWES ROLLBACK` or `OWES CLEANUP` for an NFS7 window or a guest gate
+  that was cut off. No other run starts before that. What each line means and what to do is
   the table in 5.1 of the [fence run-sheet](Fence-exercise-sheet.md); it holds for
   this driver too, with `power-cut` in the names.
 - **The evidence folder is gone or its `state` is empty:** the run still owes; the
@@ -559,7 +561,8 @@ never opened. Over all four `judge` says INCONCLUSIVE, only for r3's empty `flus
   which wrote none in all 3 rounds; and a cut during a rebuild;
 - a write that failed inside a frame: 0 of 5 in `full`, so gc5's undo is not shown on the lab;
 - with trim: a cut in the start of a trimmed volume, in a volume's first trim or between two
-  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5);
+  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5;
+  [a window for most of it is prepared](Power-cut-trim-window.md));
 - a disk that leaves out a sync, and a power loss of f3 itself.
 
 Rocky was down for 39 and 22 min. After r5 its start waited for memory until

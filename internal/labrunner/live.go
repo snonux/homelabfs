@@ -1,11 +1,14 @@
 package labrunner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +46,10 @@ type SmokeVolume struct {
 	Export     string   `json:"export"`
 	NFSServer  string   `json:"nfs_server"`
 	NFSPort    int      `json:"nfs_port"`
-	MaxBytes   int64    `json:"max_bytes"`
+	// NFSClient is the one address of the guest from which the daemon takes calls.
+	NFSClient string `json:"nfs_client"`
+	// MaxBytes is the daemon's logical budget (nfs_logical_bytes).
+	MaxBytes int64 `json:"max_bytes"`
 	// GuestSSH and HostSSH are how the adapter reaches Guest and Owner.
 	GuestSSH SmokeSSH `json:"guest_ssh"`
 	HostSSH  SmokeSSH `json:"host_ssh"`
@@ -170,6 +176,26 @@ func (p Plan) validateSmokeVolumes() error {
 	return p.checkSmokeEndpoints()
 }
 
+// SmokeHostRoot holds the host directories of all smoke runs. It must survive a boot:
+// FreeBSD empties /var/run at each one.
+const SmokeHostRoot = "/var/db/homelabfs-smoke"
+
+// SmokeHostDir is the run-owned directory of a volume on its owner.
+func SmokeHostDir(runID, volume string) string { return SmokeHostRoot + "/" + runID + "/" + volume }
+
+// SmokeControlRoot holds the control directories, with the sockets, of all smoke volumes.
+// It may vanish at a boot. SmokeHostRoot is too long for a socket's name.
+const SmokeControlRoot = "/var/run/homelabfs-smoke"
+
+// SmokeControlDir is a volume's control directory: 12 digits of the SHA-256 of RUN/VOLUME.
+func SmokeControlDir(runID, volume string) string {
+	sum := sha256.Sum256([]byte(runID + "/" + volume))
+	return SmokeControlRoot + "/" + hex.EncodeToString(sum[:6])
+}
+
+// packagesDigest is the form in which this repository's plans name a package list.
+var packagesDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // validateSmokeVolume binds one volume to its replicas, guest, host and mount.
 func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	replicas := map[string]bool{}
@@ -182,7 +208,7 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	if !replicas[v.Owner] {
 		return errors.New("local primary must belong to replica set")
 	}
-	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != "/var/run/homelabfs/smoke/"+v.ID || v.Export != smokeExport {
+	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != SmokeHostDir(p.RunID, v.ID) || v.Export != smokeExport {
 		return errors.New("live mount, host directory and export must use the dedicated smoke namespace")
 	}
 	if err := checkSmokeServer(v); err != nil {
@@ -190,6 +216,9 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	}
 	if t.Name != v.Guest || t.Host != v.Owner || t.InitialState != "Running" || t.Address == "" || t.Kernel == "" || t.Packages == "" {
 		return errors.New("live inventory must identify each already running Rocky guest and colocated FreeBSD owner")
+	}
+	if !packagesDigest.MatchString(t.Packages) {
+		return fmt.Errorf("%s: packages must be sha256: and 64 lower-case hexadecimal digits: %q", t.Name, t.Packages)
 	}
 	if r.Name != v.ID || r.Kind != "smoke-volume" || r.Target != v.Guest || r.Location != v.GuestMount || r.MaxBytes != v.MaxBytes {
 		return errors.New("live resources must exactly match approved smoke volumes")

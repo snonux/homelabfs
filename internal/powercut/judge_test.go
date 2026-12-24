@@ -21,6 +21,9 @@ func madeUp(n int, o Options) []RoundEvidence {
 			if j.Point != "" {
 				e.Acks.Held[j.Name] = 40
 			}
+			if j.Kind == KindDaemon {
+				e.Acks.Daemon = map[string]string{j.Name: stateStarts}
+			}
 			if syncedPoint(j.Point) {
 				e.Acks.Synced, e.Acks.SyncedThrough = map[string]int{j.Name: 495}, map[string]uint64{j.Name: 2000}
 			}

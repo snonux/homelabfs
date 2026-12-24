@@ -109,6 +109,9 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, jo
 	if err := records.Scan(ctx, journals, journal); err != nil {
 		return nil, errors.Join(err, records.Close(), disk.Close())
 	}
+	if err := records.NoteFault(); err != nil {
+		report("snapshot records let go", err)
+	}
 	run, cancel := context.WithCancel(context.Background())
 	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, signer: snapshotSigner(c.AllOriginSnapshotSigner), capture: opts.capture, retry: opts.tick, report: report,
 		disk: disk, book: records, cancel: cancel, done: make(chan struct{})}
@@ -157,7 +160,7 @@ func reportAnswer(op uint8) string {
 	return "snapshot records, as the owner partner (" + name + ")"
 }
 
-// answer is B's store. A hears only BUSY when it fails, and may keep admission
+// answer is B's store. A hears only BUSY or LOST when it fails, and may keep admission
 // closed for that, so this node's operator is told why. A success of another
 // operation ends nothing, because a retry of A fetches before it stores.
 func (s *snapshotServe) answer(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {

@@ -26,9 +26,10 @@ type syncs struct {
 	mu           sync.Mutex
 	ctl          *failpoint.Control
 	cut, flushed *failpoint.Activation
-	before       uint64 // syncs that a replaced rule counted
-	running      int    // the command that runs now
-	at           []int  // the command in which each cut fell
+	redone       *failpoint.Activation // the frames that the start redid
+	before       uint64                // syncs that a replaced rule counted
+	running      int                   // the command that runs now
+	at           []int                 // the command in which each cut fell
 	said         int
 	// through is the store's own word for the frame (0 until the volume is open), and
 	// saidThrough what the recorder knows of it.
@@ -43,12 +44,16 @@ func watchSyncs(ctl *failpoint.Control) (*syncs, error) {
 	if err != nil {
 		return nil, err
 	}
+	redone, err := ctl.Enable(failpoint.RecoverRedoWrite, never)
+	if err != nil {
+		return nil, err
+	}
 	flushed, err := ctl.Enable(failpoint.StorageCommitFlushed, never)
-	return &syncs{ctl: ctl, cut: cut, flushed: flushed, running: 1, through: func() uint64 { return 0 }}, err
+	return &syncs{ctl: ctl, cut: cut, flushed: flushed, redone: redone, running: 1, through: func() uint64 { return 0 }}, err
 }
 
-// enable adds the rule of the job's point. At StorageCommitFlushed it takes the place of
-// the one that counts there.
+// enable adds the rule of the job's point. At StorageCommitFlushed and RecoverRedoWrite it
+// takes the place of the one that counts there.
 func (y *syncs) enable(name failpoint.Name, r failpoint.Rule) (*failpoint.Activation, error) {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -56,6 +61,9 @@ func (y *syncs) enable(name failpoint.Name, r failpoint.Rule) (*failpoint.Activa
 	if err == nil && name == failpoint.StorageCommitFlushed {
 		y.before += y.flushed.Hits()
 		y.flushed = a
+	}
+	if err == nil && name == failpoint.RecoverRedoWrite {
+		y.redone = a
 	}
 	return a, err
 }

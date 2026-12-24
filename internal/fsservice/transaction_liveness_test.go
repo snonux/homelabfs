@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
@@ -51,7 +53,7 @@ func (w *looseWire) waiting() int {
 
 // deliver moves one message. A role may refuse a late one; that is no failure.
 func (w *looseWire) deliver(m origintxn.Message) {
-	if m.To == w.f.config.Authority.Sequencer {
+	if m.To.Node == w.f.self.Node {
 		_ = w.f.Deliver(m)
 		return
 	}
@@ -109,6 +111,15 @@ func (w *looseWire) register() {
 	w.drain(nil)
 	if out := wait(w.f.t, c); out.State != fsapi.SessionReady {
 		w.f.t.Fatalf("session %+v", out)
+	}
+}
+
+func (f *txFixture) isResumed() bool {
+	select {
+	case <-f.Resumed():
+		return true
+	default:
+		return false
 	}
 }
 
@@ -216,6 +227,82 @@ func TestTransactionCancelResends(t *testing.T) {
 	}
 }
 
+// stopAt runs move, aborted or not, until its first message about kind, loses
+// everything from there on and reports the messages lost with A.
+func (w *looseWire) stopAt(kind uint16, abort bool) []origintxn.Message {
+	w.f.Execute(w.f.move())
+	if abort {
+		w.f.TransactionService.Cancel(w.f.identity(1))
+	}
+	var lost []origintxn.Message
+	w.drain(func(m origintxn.Message) bool {
+		if len(lost) > 0 || m.Grant.Kind == kind {
+			lost = append(lost, m)
+		}
+		return len(lost) > 0
+	})
+	if len(lost) == 0 {
+		w.f.t.Fatalf("no message about kind %d", kind)
+	}
+	return lost
+}
+
+// The resumption has the same exchange, so the same rule: a late duplicate, also
+// one from before the restart, never takes the place of a lost message.
+func TestTransactionResumeResendsTheNewestMessage(t *testing.T) {
+	const kind = record.TxnViewBarrierKind
+	resume := func(lost int) (total int) {
+		f, w := openLoose(t)
+		w.register()
+		before := f.before()
+		old := w.stopAt(kind, false)
+		if err := f.reopen(uid(6), uid(8)); err != nil {
+			t.Fatal(err)
+		}
+		var late *origintxn.Message
+		w.drain(func(m origintxn.Message) bool {
+			if late == nil && m.Kind == origintxn.MsgPrepared {
+				late = &m
+			}
+			if m.To.Node == uid(8) {
+				total++
+				return total == lost
+			}
+			return false
+		})
+		if lost > 0 {
+			for _, m := range old {
+				w.deliver(m)
+			}
+			if late != nil {
+				w.deliver(*late)
+			}
+			w.drain(nil)
+			for range 3 {
+				f.Resume()
+				w.drain(nil)
+			}
+		}
+		select {
+		case <-f.Resumed():
+		default:
+			t.Errorf("message %d: not resumed", lost)
+			return total
+		}
+		if done, _ := f.effect(before); !done || f.Err() != nil || f.verifyGraph() != nil {
+			t.Errorf("message %d: done %v, %v, %v", lost, done, f.Err(), f.verifyGraph())
+		}
+		return total
+	}
+	total := resume(0)
+	if total < 30 {
+		t.Fatalf("only %d messages", total)
+	}
+	for lost := 1; lost <= total; lost++ {
+		resume(lost)
+	}
+}
+
 // txPool are the requests of a random run. Each path can be the source or the
 // destination of others, so requests depend on what committed before them.
 func (f *txFixture) txPool(r *rand.Rand, number uint64) fsapi.ExecuteRequest {
@@ -254,10 +341,19 @@ func TestTransactionRandomFaultsEnd(t *testing.T) {
 }
 
 func randomFaults(t *testing.T, first, step, runs int) {
-	committed, lost := 0, 0
+	committed, lost, crashed := 0, 0, 0
 	for seed := first; seed < runs; seed += step {
 		r := rand.New(rand.NewPCG(uint64(seed), 15))
 		f, w := openLoose(t)
+		restarts := 0
+		restart := func() { // what is still on the wire arrives late, or never
+			restarts++
+			nodes := []fsapi.UUID{uid(6), uid(8), uid(9)}
+			r.Shuffle(len(nodes), func(i, j int) { nodes[i], nodes[j] = nodes[j], nodes[i] })
+			if err := f.reopen(nodes[0], nodes[1]); err != nil {
+				t.Fatalf("seed %d: restart: %v", seed, err)
+			}
+		}
 		disturb := func(steps int, call func()) {
 			for range steps {
 				i := w.waiting()
@@ -294,6 +390,10 @@ func randomFaults(t *testing.T, first, step, runs int) {
 		disturb(100+r.IntN(400), func() {
 			i := r.IntN(len(requests))
 			switch n := r.IntN(60); {
+			case n == 59 && restarts < 3:
+				restart()
+			case n >= 56:
+				f.Resume()
 			case n == 0:
 				f.TransactionService.Cancel(f.identity(uint64(i + 1)))
 			case n < 6:
@@ -308,6 +408,13 @@ func randomFaults(t *testing.T, first, step, runs int) {
 
 		f.barriers[0].set(nil, false)
 		f.barriers[1].set(nil, false)
+		for round := 0; !f.isResumed(); round++ {
+			if round == 20 {
+				t.Fatalf("seed %d: the resumption never ends: %v", seed, f.Err())
+			}
+			f.Resume()
+			w.drain(nil)
+		}
 		final := 0
 		for i, request := range requests {
 			var out fsapi.TransactionOutcome
@@ -332,13 +439,23 @@ func randomFaults(t *testing.T, first, step, runs int) {
 		if _, err := f.Snapshot(); err != nil {
 			t.Fatalf("seed %d: the view stays shut: %v", seed, err)
 		}
-		if err := f.verifyGraph(); err != nil || f.Err() != nil || f.verifier.published != final {
+		if err := f.view.WriteRecovery(t.Context(), io.Discard); err != nil {
+			t.Fatalf("seed %d: the reservation stays: %v", seed, err)
+		}
+		crashed += restarts
+		// A successor replays finished commits and publishes open ones again.
+		if err := f.verifyGraph(); err != nil || f.Err() != nil || restarts == 0 && f.verifier.published != final {
 			t.Fatalf("seed %d: %d committed, %d published, %v %v", seed, final, f.verifier.published, err, f.Err())
 		}
 		committed += final
 	}
-	if n := runs / step; committed < n || lost < n {
-		t.Fatalf("a weak run: %d commits, %d lost messages in %d seeds", committed, lost, n)
+	n := runs / step
+	t.Logf("%d commits, %d restarts, %d lost messages in %d seeds", committed, crashed, lost, n)
+	commits := n
+	if testing.Short() {
+		commits = n / 2 // ten seeds are too few for an average of one
 	}
-	t.Logf("%d commits, %d lost messages in %d seeds", committed, lost, runs/step)
+	if committed < commits || lost < n || crashed < n/2 {
+		t.Fatal("a weak run")
+	}
 }

@@ -201,6 +201,8 @@ case "$*" in
 *' f3 doas -n /bin/sh -s -- '*)
 	args=${all##* -s -- }
 	cat > "$T/stdin.$$"
+	# Once the launch guard is on, the scripts call it; the fake starts the guest.
+	sed -i 's#/var/db/homelabfs-fence/bin/hfs-fence launch #guard launch #' "$T/stdin.$$"
 	if grep -q '^P=$' "$T/stdin.$$"; then sed -i -e "s#^P=\$#P=$T/root#" -e 's#^PATH=/sbin.*#:#' "$T/stdin.$$"
 	else sed -i -e "s#/dev/vmm#$T/root/dev/vmm#g" -e "s#/zroot/#$T/root/zroot/#g" "$T/stdin.$$"; fi
 	eval "f3 sh -s -- $args" < "$T/stdin.$$" ;;
@@ -286,6 +288,7 @@ class Lab(unittest.TestCase):
         write(self.t / 'f3/.f3', F3)
         for n in F3_NAMES:
             (self.t / 'f3' / n).symlink_to('.f3')
+        write(self.t / 'f3/guard', '#!/bin/sh\necho "$*" >> "$T/guards"\n[ "$1 $6" = "launch -name" ] || exit 99\nexec vm start "$7"\n')
         write(self.t / 'bin/ssh', SSH)
         write(self.t / 'bin/ssh-keygen', '#!/bin/sh\nfor f; do :; done\necho private > "$f"; echo "ssh-ed25519 %s c" > "$f.pub"\n' % KEY)
         write(self.t / 'hfs-fence', FENCE)

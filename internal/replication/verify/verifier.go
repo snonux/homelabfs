@@ -39,10 +39,18 @@
 // Cross-slot uniqueness (one grant per slot, operation and claim) stays with
 // the sequencer and the logical view's permanent identity ledger.
 //
+// # Transactions
+//
+// Config.Transactions adds the TransactionPublished phase (off by default). A
+// transaction's slots are one unbroken run from its claim to its COMPLETE, so
+// that check too is bounded: record.VerifyTxnCommitted proves the run, and this
+// package compares its redo with the view's operations and its barrier with the
+// cache-domain inventory. The trusted cut then moves to COMPLETE's cut.
+//
 // The verifier does not authenticate sessions, prove physical sync, or prove
 // current RAM retention: source coverage and acceptance references are taken
-// as the caller's already authenticated assertions. It is not wired into
-// fsservice or the daemon.
+// as the caller's already authenticated assertions. Nothing outside tests sets
+// Config.Transactions yet.
 package verify
 
 import (
@@ -79,6 +87,9 @@ type Config struct {
 	Frames    Frames
 	Delegate  logicalview.Verifier
 	Trusted   *record.SelectedRef
+	// Transactions, when set, checks TransactionPublished here. Nil leaves that
+	// phase to Delegate like every other unknown one.
+	Transactions *Transactions
 }
 
 // Verifier checks Candidate, Selection and Publication evidence. Its only
@@ -89,6 +100,7 @@ type Verifier struct {
 	hash      record.Hash
 	frames    Frames
 	delegate  logicalview.Verifier
+	txns      *Transactions
 
 	mu sync.Mutex
 	// trusted is the predecessor a stage may name (nil: genesis). selected,
@@ -109,6 +121,13 @@ func New(c Config) (*Verifier, error) {
 		return nil, fmt.Errorf("replication verify: installed authority: %w", err)
 	}
 	v := &Verifier{authority: c.Authority, hash: hash, frames: c.Frames, delegate: c.Delegate}
+	if c.Transactions != nil {
+		if c.Transactions.Frames == nil {
+			return nil, reject(fsapi.Invalid, "missing transaction chain")
+		}
+		txns := *c.Transactions
+		v.txns = &txns
+	}
 	if c.Trusted != nil {
 		if err := v.Trust(*c.Trusted); err != nil {
 			return nil, err
@@ -164,6 +183,9 @@ func (v *Verifier) Check(ctx context.Context, c logicalview.Check) error {
 	switch c.Phase {
 	case logicalview.Candidate, logicalview.Selection, logicalview.Publication:
 	default:
+		if c.Phase == logicalview.TransactionPublished && v.txns != nil {
+			return v.transaction(ctx, c)
+		}
 		if v.delegate != nil {
 			return v.delegate.Check(ctx, c)
 		}

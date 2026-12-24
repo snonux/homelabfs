@@ -91,7 +91,8 @@ func journalNames(ctx context.Context, journal segment.Backend, dir string) (_ [
 // nothing that a caller acts on. A journal that does not open is named in the
 // error next to the ones that did; the caller may deliver those, but must
 // release nothing, since it does not know all of the node's streams. A journal
-// torn by a crash stays refused until the restart driver releases its tail.
+// torn by a crash stays refused until an operator sets its end aside (the command
+// journal-repair-tail).
 // Their number has no bound here, since one that is left out would stop every
 // trim for good: the closure checkpoint sets it (maxStreams). Each costs its
 // verified view in memory, a scan in every delivery pass, and at the start a read

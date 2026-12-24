@@ -18,9 +18,9 @@ const (
 	smokeExport = "/"
 	// smokeFilesystem is the type of an NFSv3 mount; NFSv4 shows "nfs4".
 	smokeFilesystem = "nfs"
-	// smokeHostFilesystem names the HomelabFS daemon's own NFS front end, as
+	// SmokeHostFilesystem names the HomelabFS daemon's own NFS front end, as
 	// opposed to the host's NFS server over any directory.
-	smokeHostFilesystem = "homelabfs-nfs"
+	SmokeHostFilesystem = "homelabfs-nfs"
 )
 
 // SmokeNFSMount is the observed mount of a smoke volume: what the guest's kernel
@@ -43,7 +43,7 @@ type SmokeNFSMount struct {
 	DaemonListen string `json:"daemon_listen"`
 }
 
-// checkSmokeServer holds a plan's server and port to what nfs-serve accepts
+// checkSmokeServer holds a plan's server, port, client and quota to what nfs-serve accepts
 // (internal/daemoncli, nfsSettingsOf): one private address and no standard port,
 // so a plan can name neither a host's own NFS server nor a public one. It refuses
 // IPv6, which nfs-serve accepts: the kernel lists such a mount with proto=tcp6, and
@@ -59,29 +59,31 @@ func checkSmokeServer(v SmokeVolume) error {
 	if v.NFSPort < 1024 || v.NFSPort > 65535 || v.NFSPort == 2049 {
 		return fmt.Errorf("live NFS port must be 1024-65535 and not 2049: %d", v.NFSPort)
 	}
+	c, err := netip.ParseAddr(v.NFSClient)
+	if err != nil || c.String() != v.NFSClient || !c.Is4() || !c.IsPrivate() || c == a {
+		return fmt.Errorf("live NFS client must be the guest's plain private IPv4 address, not the server's: %q", v.NFSClient)
+	}
+	// As internal/nfsbudget, which links the whole service.
+	if v.MaxBytes < 4<<20 || v.MaxBytes > 128<<20 || v.MaxBytes%(1<<20) != 0 {
+		return fmt.Errorf("live volume must have 4-128 whole MiB: %d bytes", v.MaxBytes)
+	}
 	return nil
 }
 
-// checkSmokeMount refuses a mount of another server, port, path or version, one
+// CheckSmokeMount refuses a mount of another server, port, path or version, one
 // that lacks an option of the deployed profile or has one that the node service's
 // rule names as unwanted (soft among them), a directory below the mount point, and a
 // root that is not the one the daemon exports. An option that the rule does not know,
 // such as nconnect or fatal_neterrors, passes. v is from a validated plan.
-func checkSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
+func CheckSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
 	if m == nil {
 		return errors.New("receipt has no observed NFS mount")
 	}
-	server, err := netip.ParseAddr(v.NFSServer)
-	if err != nil {
+	if err := CheckSmokeMountTable(v, *m); err != nil {
 		return err
 	}
-	if m.Type != smokeFilesystem || m.Source != guestmount.SourceOf(server) || m.Root != smokeExport {
-		return fmt.Errorf("guest mount is %s of %q, root %q, not the approved NFS export", m.Type, m.Source, m.Root)
-	}
-	if err := guestmount.CheckGuestOptions(uint16(v.NFSPort), m.Options, m.SuperOptions); err != nil {
-		return fmt.Errorf("guest NFS mount: %w", err)
-	}
-	if err := checkMountAddresses(v.NFSServer, m.SuperOptions); err != nil {
+	server, err := netip.ParseAddr(v.NFSServer)
+	if err != nil {
 		return err
 	}
 	if m.DaemonListen != netip.AddrPortFrom(server, uint16(v.NFSPort)).String() {
@@ -94,6 +96,22 @@ func checkSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
 		return fmt.Errorf("mounted root is inode %d, the daemon exports %d", m.RootInode, m.RootFileID)
 	}
 	return nil
+}
+
+// CheckSmokeMountTable is the part of the mount check that needs only the guest's
+// mount table: export, options and addresses. v is from a validated plan.
+func CheckSmokeMountTable(v SmokeVolume, m SmokeNFSMount) error {
+	server, err := netip.ParseAddr(v.NFSServer)
+	if err != nil {
+		return err
+	}
+	if m.Type != smokeFilesystem || m.Source != guestmount.SourceOf(server) || m.Root != smokeExport {
+		return fmt.Errorf("guest mount is %s of %q, root %q, not the approved NFS export", m.Type, m.Source, m.Root)
+	}
+	if err := guestmount.CheckGuestOptions(uint16(v.NFSPort), m.Options, m.SuperOptions); err != nil {
+		return fmt.Errorf("guest NFS mount: %w", err)
+	}
+	return checkMountAddresses(v.NFSServer, m.SuperOptions)
 }
 
 // checkMountAddresses requires the addresses the kernel really uses for NFS and

@@ -512,11 +512,9 @@ new install. For the gated producer they stay as written.
      wait is bounded by `Drain`; then the write gets `BUSY`.
    - **Until that place is built, `BUSY` at once stays**, and the producer stays
      unwired.
-   - **A `BUSY` must also give back the room at its origin** (review 3, from
-     reading). A denial does not reach `Origin` yet, so the operation stays counted
-     by `ExpectGrants`, three frames of up to 8 MiB, until its `Origin` is
-     replaced (W3 cleanup, "Limits"). Each capture can add some, until a remote
-     origin's stream refuses new work with nothing in it to finish.
+   - **A `BUSY` gives back the room at its origin** (review 3): three frames of up
+     to 8 MiB that `ExpectGrants` counted
+     ([a denied request](Checkpoints-W3-daemon-wiring.md#a-denied-request)).
 
    What that place must keep (the reviewer's conditions): a bounded queue, `BUSY`
    when it is full, and the order per origin; one deadline per request, counted
@@ -577,7 +575,7 @@ new install. For the gated producer they stay as written.
     one on that the book does not hold durably. One in doubt is never among those.
     Without the pins a trim removes them (review of slice 4, by test). Passing `Records`
     makes the book the only copy; a lost one [is noticed](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
-    (Q1). **Do not pass it before that is reviewed.**
+    (Q1). **Do not pass it before the cure of its review's F1 is reviewed.**
 14. **One transaction frame stops the trim for good (required before wiring).** A
     retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
     RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of

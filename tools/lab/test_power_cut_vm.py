@@ -56,7 +56,8 @@ case $c in
 	esac ;;
 '/bin/sh -s -- '*)
 	sed -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' > "$T/gstdin"
-	case $c in *'-- tool '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin" ;; esac
+	sed -i "s#^\(.*\)\"\$ROOT/bin/storagecrash.test\"#\1$T/storagecrash#" "$T/gstdin"
+	case $c in *'-- tool '* | *'-- extra '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin" ;; esac
 	eval "sh $T/gstdin ${1#*-- }" ;;
 'cat >'*'.json '*) sed "s#\"/pc-#\"$T/groot/pc-#" > "$T/in"; eval "cat $T/in | (${c/ && sync/})" ;;
 *) eval "$c" ;;
@@ -88,6 +89,7 @@ class VM(unittest.TestCase):
         write(t / 'vm/vssh', VSSH % t)
         write(t / 'vm/qemu-fake', '#!/bin/bash\nwhile :; do sleep 0.1; done\n')
         write(t / 'tool', pc.TOOL)
+        write(t / 'storagecrash', pc.STORAGECRASH)
         write(t / 'attempt', json.dumps(pc.ATTEMPT))
         write(t / 'result', json.dumps(pc.RESULT))
         (t / 'groot').mkdir()
@@ -131,6 +133,22 @@ class VM(unittest.TestCase):
         self.assertIn('never counted together', self.judge(lab, self.t / 'e'))
         # A run and its folder are used once.
         self.assertIn('must be new', self.drive('cuts', want=2))
+
+    def test_the_trimmed_cases_and_the_bounds(self):
+        self.assertIn('no storagecrash.test.freebsd', self.drive('bound', want=2))
+        self.assertIn('no homelabfs.freebsd', self.drive('--daemon', 'cuts', want=2))
+        write(self.t / 'bin/storagecrash.test.freebsd', 'fake')
+        self.drive('--trimmed', '--last', '2', 'cuts', 'bound')
+        verdict = (self.t / 'e/verdict.txt').read_text()
+        self.assertIn('INCONCLUSIVE trimmed-start', verdict)
+        self.assertNotIn('FAIL', verdict)
+        self.assertIn('N=  4000', (self.t / 'e/bound/history.txt').read_text())
+        self.assertIn('storagecrash.test.freebsd', (self.t / 'e/plan.sha256sums').read_text())
+
+    def test_a_bound_without_its_numbers_is_a_stop(self):
+        write(self.t / 'bin/storagecrash.test.freebsd', 'fake')
+        write(self.t / 'storagecrash', "#!/bin/sh\ncase $2 in *Repeated*) echo 'k=5: x' ;; *) echo 'testing: warning: no tests to run' ;; esac\n")
+        self.assertIn('without its numbers', self.drive('bound', want=1))
 
     def test_zfsfull_records_both_boots_and_the_count(self):
         self.drive('--last', '2', 'zfsfull')

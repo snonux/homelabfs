@@ -1,6 +1,7 @@
 // Command hfs-smoke-adapter is the deployment adapter of the Stage 2 smoke runner.
-// It is started by hfs-smoke-driver with one request on stdin. So far it refuses
-// every operation (docs/Live-smoke-runner.md, slice A1).
+// It is started by hfs-smoke-driver with one request on stdin. So far it
+// answers preflight and L01 by reading, and refuses every other operation
+// (docs/Live-smoke-runner.md, slices A1 and A2).
 package main
 
 import (

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"reflect"
 )
@@ -405,6 +406,9 @@ func EncodeControl(c NormalControl) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if transactionControlKind(kind) && len(payload) > MaxTransactionControl {
+		return nil, failure("transaction control size")
+	}
 	if err := controlContext(c); err != nil {
 		return nil, err
 	}
@@ -425,6 +429,9 @@ func DecodeControl(data []byte) (NormalControl, error) {
 	}
 	if len(body) < controlHeaderBytes {
 		return c, failure("normal control header size")
+	}
+	if transactionControlKind(kind) && len(body)-controlHeaderBytes > MaxTransactionControl {
+		return c, failure("transaction control size") // before any field is allocated
 	}
 	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
 		return NormalControl{}, err
@@ -482,12 +489,17 @@ func controlPayload(kind uint16) any {
 	case ControlPlacementAckKind:
 		return PlacementAck{}
 	}
-	return nil
+	return transactionPayload(kind)
 }
 
 func controlKind(payload any) uint16 {
 	for kind := ControlManifestKind; kind <= ControlEarlierCheckedKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
+			return kind
+		}
+	}
+	for kind := ControlTransactionExecuteKind; kind <= ControlTransactionRefusalKind; kind++ {
+		if reflect.TypeOf(payload) == reflect.TypeOf(transactionPayload(kind)) {
 			return kind
 		}
 	}
@@ -530,4 +542,21 @@ func (w *wire) request(v reflect.Value) {
 	if w.err == nil {
 		w.err = validate(v.Interface())
 	}
+}
+
+// NormalKindName is the name of a record kind for a person.
+func NormalKindName(kind uint16) string {
+	if payload := normalPayload(kind); payload != nil {
+		return reflect.TypeOf(payload).Name()
+	}
+	return fmt.Sprintf("unknown kind %d", kind)
+}
+
+// NormalPayloads returns an empty payload of every record kind, for a check that must
+// know all of them.
+func NormalPayloads() (out []any) {
+	for _, kind := range normalKinds() {
+		out = append(out, normalPayload(kind))
+	}
+	return out
 }

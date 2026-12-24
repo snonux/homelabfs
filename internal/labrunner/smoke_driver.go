@@ -289,13 +289,13 @@ func (o *adapterOutput) snapshot() (string, string, bool) {
 	return o.stdout.String(), o.stderr.String(), o.exceeded
 }
 
-// smokeChecks are the exact ordered checks of the request's operation.
-func smokeChecks(req SmokeRequest) []string {
+// SmokeChecks are the exact ordered checks of the request's operation.
+func SmokeChecks(req SmokeRequest) []string {
 	checks := map[string][]string{
 		"preflight": {"stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom", "health-before"},
 		"create":    {"dedicated-volume", "quota", "local-primary", "run-ownership"},
-		"L01":       {"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions", "numeric-identities"},
-		"L02":       {"write-fsync-reopen-checksum"}, "L03": {"mkdir-rmdir", "rename-replace", "truncate", "hardlink", "unlink-open"},
+		"L01":       {"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions"},
+		"L02":       {"write-fsync-reopen-checksum", "numeric-identities"}, "L03": {"mkdir-rmdir", "rename-replace", "truncate", "hardlink", "unlink-open"},
 		"L04": {"uid-gid-mode", "allowed-access", "denied-access"}, "L05": {"flock-contention", "fcntl-contention", "mmap-flush-sync"},
 		"L06": {"sqlite-delete-full", "sqlite-wal-full", "sqlite-reopen-integrity"},
 		"L07": {"sync-contract", "async-catchup"}, "L08": {"checkpoint-inspection", "content-metadata-match"},
@@ -310,7 +310,7 @@ func smokeChecks(req SmokeRequest) []string {
 }
 
 func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
-	if !reflect.DeepEqual(r.Checks, smokeChecks(req)) {
+	if !reflect.DeepEqual(r.Checks, SmokeChecks(req)) {
 		return fmt.Errorf("%s lacks exact required evidence checks", req.Operation)
 	}
 	for _, check := range r.Checks {
@@ -364,7 +364,7 @@ func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) erro
 		}
 		return nil
 	}
-	if r.Epoch != v.Epoch || r.HostFilesystem != smokeHostFilesystem {
+	if r.Epoch != v.Epoch || r.HostFilesystem != SmokeHostFilesystem {
 		return errors.New("live evidence lacks the approved owner epoch and NFS/HomelabFS daemon chain")
 	}
 	if r.NFS == nil || r.NFS.Type == "" || r.Filesystem != r.NFS.Type {
@@ -373,7 +373,7 @@ func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) erro
 	if preserving {
 		return nil
 	}
-	return checkSmokeMount(v, r.NFS)
+	return CheckSmokeMount(v, r.NFS)
 }
 
 // validateSmokeReplicas requires every configured replica at the run's
@@ -430,13 +430,11 @@ func smokeOraclePath(p Plan, volume string) string {
 	return filepath.Join(p.StateDir, "smoke-oracle-"+volume+".json")
 }
 
+// verifyStage1 judges the bytes that it hashes: the files can have changed since the
+// artifacts were checked.
 func verifyStage1(p Plan) error {
-	paths := map[string]string{}
-	for _, a := range p.Artifacts {
-		paths[a.ID] = a.Path
-	}
 	var earlier Plan
-	if err := ReadJSON(paths[p.Live.Stage1Plan], &earlier); err != nil {
+	if err := p.readPinned(p.Live.Stage1Plan, &earlier); err != nil {
 		return fmt.Errorf("read Stage 1 plan: %w", err)
 	}
 	if earlier.Stage != "stage1" {
@@ -447,7 +445,7 @@ func verifyStage1(p Plan) error {
 		return err
 	}
 	var report Report
-	if err := ReadJSON(paths[p.Live.Stage1Evidence], &report); err != nil {
+	if err := p.readPinned(p.Live.Stage1Evidence, &report); err != nil {
 		return err
 	}
 	if !report.Success || !report.Complete || report.PlanHash != h || report.RunID != earlier.RunID || len(report.Results) != len(earlier.Steps) {

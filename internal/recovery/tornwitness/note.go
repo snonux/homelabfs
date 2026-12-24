@@ -1,0 +1,98 @@
+package tornwitness
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// repairNote is what the scan needs of the plan that journal-repair-tail keeps beside what
+// it set aside.
+type repairNote struct {
+	Node      string    `json:"node"`
+	Question  Question  `json:"question"`
+	Own       Result    `json:"own_disk"`
+	Witnesses []Witness `json:"witnesses"`
+}
+
+// note takes the plan of an earlier repair, and reports whether name is one. It has
+// journals as text, which would count as a finding for good: no journal could be repaired
+// twice, and of two torn ones the second never. What such a plan does say is read here.
+func (s *scan) note(name string, raw []byte) bool {
+	dir, base := path.Split(name)
+	stream, ok := streamOf(path.Clean(dir))
+	if !ok || path.Clean(dir) != segment.TornEvidenceDirectory(stream) || !strings.HasSuffix(base, ".json") {
+		return false
+	}
+	var plan repairNote
+	whole := json.Unmarshal(raw, &plan) == nil && plan.Question.Stream == stream
+	if whole { // whoever was asked then can know of this frame too
+		s.askedThen(plan)
+	}
+	if stream == s.q.Stream {
+		return s.own != nil && s.earlier(name, whole, plan.Question.Sequence)
+	}
+	if !whole {
+		return false
+	}
+	s.cutThen(name, plan.Node, plan.Own)
+	for _, w := range plan.Witnesses {
+		s.cutThen(name, w.Node, w.Disk)
+	}
+	return true
+}
+
+func (s *scan) askedThen(plan repairNote) {
+	for _, text := range append([]string{plan.Node}, nodesOf(plan.Witnesses)...) {
+		if node, err := fsapi.ParseUUID(text); err == nil {
+			s.nodes[node] = true
+		}
+	}
+}
+
+func nodesOf(witnesses []Witness) (out []string) {
+	for _, w := range witnesses {
+		out = append(out, w.Node)
+	}
+	return out
+}
+
+// earlier reports whether name is the note of an earlier repair of this journal on its own
+// origin. An end before n is settled, since the frame before n is whole. So is an end at n
+// that has a whole plan: a trim writes its release into the freed place, and that write can
+// be cut too. An end behind n is not: the journal had frame n then. planned is the plan's
+// frame; only it tells which one a seal was before, whose name has the seal's number.
+func (s *scan) earlier(name string, whole bool, planned uint64) bool {
+	base := path.Base(name)
+	var sequence uint64
+	_, err := fmt.Sscanf(base, "s%020d.", &sequence)
+	switch {
+	case err == nil && whole && sequence != planned:
+		return false
+	case err == nil && !whole:
+		return sequence < s.q.Sequence
+	case !whole || planned > s.q.Sequence:
+		return false
+	}
+	at := strings.LastIndexByte(strings.TrimSuffix(name, ".json"), '.')
+	s.settled[name[:at+1]] = true
+	return true
+}
+
+// cutThen looks whether node had the frame in question, or a part of it, when another one
+// was repaired. On the journal's origin that is the cut end itself.
+func (s *scan) cutThen(name, node string, r Result) {
+	if had := r.Journals[StreamText(s.q.Stream)]; had >= s.q.Sequence {
+		s.find(name, fmt.Sprintf("node %s had the journal up to frame %d", node, had))
+	}
+	for _, c := range r.Cut {
+		if c.Journal != StreamText(s.q.Stream) || c.Sequence < s.q.Sequence || c.Sequence == s.q.Sequence && node == s.q.Stream.Origin.String() {
+			continue
+		}
+		s.find(name, fmt.Sprintf("node %s had the beginning of frame %d", node, c.Sequence))
+	}
+}

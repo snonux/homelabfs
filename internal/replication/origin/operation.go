@@ -20,9 +20,10 @@ type operation struct {
 	id        record.UUID
 	request   []byte // canonical REQUEST body: the immutable claim
 	cancelled bool
-	refused   bool // A denied it before any grant (Refused)
-	withdrawn bool // A answered its CANCEL: never granted
-	room      bool // it counts in Origin.expected
+	refused   bool                 // A denied it before any grant (Refused)
+	denial    *record.RequestReply // what it said then, nil if op was withdrawn already
+	withdrawn bool                 // A answered its CANCEL: never granted
+	room      bool                 // it counts in Origin.expected
 	state     State
 	finished  bool
 	done      chan struct{}
@@ -48,6 +49,10 @@ type operation struct {
 
 func (op *operation) status() Status {
 	st := Status{State: op.state, NoEffect: op.selected != nil && op.choiceKind == choiceDecline, Withdrawn: op.withdrawn && op.grantFrame == nil}
+	if op.denial != nil {
+		d := *op.denial
+		st.Denied = &d
+	}
 	if op.grantFrame != nil {
 		g := op.grantRef
 		st.Grant = &g

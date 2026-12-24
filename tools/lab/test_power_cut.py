@@ -42,11 +42,12 @@ GUEST_SSH = r'''*172.31.253.11*)
 	'cat >'*) f=${last#cat >}; f=$T/groot${f%% *}; sed "s#\"/pc-#\"$T/groot/pc-#" > "$f" ;;
 	'/bin/sh -s -- '* | 'timeout '*' /bin/sh -s -- '*)
 		cat > "$T/gstdin.$$"
-		# $T/too-slow: the actions that the guest's own timeout ends.
-		a=${last#*/bin/sh -s -- }; a=${a%% *}
-		! grep -qx "$a" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
+		# $T/too-slow: the actions that the guest's own timeout ends, or "ACTION LASTARGUMENT".
+		a=${last#*/bin/sh -s -- }; a=${a%% *}; b=${last% }; b=${b##* }
+		! grep -qx -e "$a" -e "$a $b" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
 		sed -i -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' "$T/gstdin.$$"
-		case "$last" in *'-- tool '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin.$$" ;; esac
+		sed -i "s#^\(.*\)\"\$ROOT/bin/storagecrash.test\"#\1$T/storagecrash#" "$T/gstdin.$$"
+		case "$last" in *'-- tool '* | *'-- extra '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin.$$" ;; esac
 		eval "g sh -s -- ${last#*/bin/sh -s -- }" < "$T/gstdin.$$" ;;
 	*'hfs-powercut write '*) echo $$ > "$T/writer"; exec "$T/tool" write -round "$T/groot${last##* }" ;;
 	*'hfs-powercut appends '*) echo "$last" >> "$T/appends"; if [ -e "$T/appends-as" ]; then . "$T/appends-as"; else echo 200; fi ;;
@@ -92,6 +93,24 @@ ATTEMPT = {'name': 'v', 'filler': 1, 'acked': 300, 'failed': 'IO', 'full': True,
 RESULT = {'job': 'v', 'outcome': 'ok', 'error': '', 'logged': 300, 'at': 300, 'reused': False, 'fallback': '', 'block': None,
           'unverified': 0, 'tail': None, 'zeros': None, 'journal': END, 'unmeasured': '', 'streams': None}
 
+# FreeBSD's ifconfig, as far as the guest script asks: $T/addresses has "INTERFACE ADDRESS" lines.
+IFCONFIG = r'''#!/bin/sh
+echo "ifconfig $*" >> "$T/ifconfig-calls"
+touch "$T/addresses"
+case "$*" in
+'-a inet') printf 'vtnet0: flags=8863<UP> metric 0\n\tinet 172.31.253.11 netmask 0xffffff00\nlo0: flags=8049<UP>\n\tinet 127.0.0.1 netmask 0xff000000\n'
+	while read -r i a; do printf '%s: flags=1\n\tinet %s netmask 0xffffffff\n' "$i" "$a"; done < "$T/addresses" ;;
+'lo0 inet '*'/32 alias') echo "lo0 ${3%/32}" >> "$T/addresses" ;;
+*) exit 9 ;;
+esac
+'''
+
+STORAGECRASH = r'''#!/bin/sh
+echo "$TMPDIR $*" >> "$T/bound-calls"
+case $2 in *Repeated*) echo '    x_test.go:1: k=5: frames redone' ;; *) echo '    x_test.go:2: N=  4000: L0 3 entries' ;; esac
+! grep -q "$2" "$T/bound-fails" 2>/dev/null || { echo '--- FAIL'; exit 1; }
+'''
+
 GUEST_SYSCTL = r'''#!/bin/sh
 case $2 in
 kern.disks) echo nda0 vtbd0 ;;
@@ -128,6 +147,11 @@ destroy)
 	[ ! -e "$T/slow-destroy" ] || { touch "$T/destroying"; sleep 3; }
 	# Part of it goes, the snapshots, before it fails.
 	[ ! -s "$T/no-destroy" ] || { : > "$T/snaps"; cat "$T/no-destroy" >&2; exit 1; }
+	# As ZFS: a dataset of the set with another one of it mounted inside, not below it
+	# by name, is busy (fullws/aN inside full/aN).
+	busy=$(awk -v s="$last" '$1 == s || index($1, s "/") == 1 {n[++k] = $1; m[k] = $2}
+		END {for (i = 1; i <= k; i++) for (j = 1; j <= k; j++) if (i != j && index(m[j], m[i] "/") == 1 && index(n[j], n[i] "/") != 1) {print m[i]; exit}}' "$T/zfs")
+	[ -z "$busy" ] || { echo "cannot unmount '$busy': pool or dataset is busy" >&2; exit 1; }
 	m=$(awk -v s="$last" '$1 == s {print $2}' "$T/zfs")
 	cat "$T/zfs" "$T/snaps" | below "$last" > "$T/gone"
 	for f in zfs snaps; do grep -vwFf "$T/gone" "$T/$f" > "$T/kept"; cp "$T/kept" "$T/$f"; done
@@ -186,7 +210,7 @@ echo ' 1 vcpu CALL  ioctl(0x3,0xc0,0x11)'
 n=$(grep -c -- '-f' "$T/ktrace"); [ "$n" = 1 ] && n=205 || n=2
 seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
 ''')
-        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', GUEST_SYSCTL),
+        for name, text in (('zfs', ZFS), ('ifconfig', IFCONFIG), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', GUEST_SYSCTL),
                            ('gpart', '#!/bin/sh\n[ "$2" != "$(cat "$T/data-disk" 2>/dev/null || echo vtbd0)" ] || echo "   label: hfs-data0"\n'),
                            ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n'),
                            ('iostat', '#!/bin/sh\necho x >> "$T/io"; echo "device r/i w/i kr/i kw/i"; echo "nda1 1 1 1 $(wc -l < "$T/io")"\n')):
@@ -194,6 +218,7 @@ seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
         (t / 'groot').mkdir()
         (t / 'root/var/tmp').mkdir()
         write(t / 'tool', TOOL)
+        write(t / 'storagecrash', STORAGECRASH)
         write(t / 'attempt', json.dumps(ATTEMPT))
         write(t / 'result', json.dumps(RESULT))
         (t / 'real-tool').symlink_to(BUILT / 'tool')
@@ -215,6 +240,13 @@ seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
 
     def plan(self, **kw):
         return self.drive('plan', '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd'), **kw)
+
+    def plan_all(self):
+        """With the two binaries of the later window."""
+        for name in ('daemon', 'bound'):
+            write(self.t / name, '\x7fELF\x02\x01\x01\x09 fake ' + name)
+        self.ok(self.drive('plan', '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd'),
+                           '--daemon-bin', str(self.t / 'daemon'), '--bound-bin', str(self.t / 'bound')))
 
     def to_window(self):
         self.ok(self.plan())
@@ -330,7 +362,7 @@ class Scripts(Lab):
             self.assertTrue(line.startswith('hfsdata0/pc-' + RUN), line)
         write(self.t / 'guest-free', '1000')
         self.assertIn('bytes free', self.ok(self.guest('setup', RUN[:-1] + '2'), 2))
-        for args in (('setup', 'x'), ('round', RUN, '1'), ('left', RUN, '1'), ('fill', RUN, '1', '8K'), ('bench', RUN, '16K', 'x', '1'), ('destroy', RUN), ()):
+        for args in (('setup', 'x'), ('round', RUN, '1'), ('left', RUN, '1'), ('fill', RUN, '1', '8K'), ('bench', RUN, '16K', 'x', '1'), ('bound', RUN, 'all'), ('extra', RUN, 'sh', '0' * 64), ('destroy', RUN), ()):
             self.assertIn('REFUSED', self.ok(self.guest(*args), 2))
 
     def test_an_unmounted_dataset_is_no_verify(self):
@@ -354,13 +386,44 @@ class Scripts(Lab):
         # Room first: a snapshot of a full dataset may fail.
         self.assertRegex(self.read('zfs-calls'), r'(?s)set quota=256M \S+/undo/r01\n.*snapshot \S+/undo/r01@r01')
 
+    def test_the_daemons_addresses_stay_on_lo0(self):
+        """Added once per boot, only for a run that has the daemon, and never over another interface."""
+        go = (REPO / 'internal/powercut/daemon.go').read_text()
+        want = [re.search(r'listen: "([0-9.]+):', go)[1], re.search(r'client: "([0-9.]+)"', go)[1]]
+        self.assertIn("SERVED='%s'" % ' '.join(want), GUEST.read_text())
+        self.vm('start', 'hfs-test0')
+        self.ok(self.guest('setup', RUN))
+        root = self.t / 'groot' / ('pc-' + RUN)
+        write(root / 'r01.json', json.dumps({'run': RUN, 'number': 1, 'jobs': []}))
+        self.guest('round', RUN, '01')
+        self.assertEqual(self.read('ifconfig-calls'), '')
+        write(root / 'bin/homelabfs', 'x')
+        for _ in range(2):
+            self.guest('round', RUN, '01')
+        self.assertEqual(self.read('addresses').splitlines(), ['lo0 ' + a for a in want])
+        write(self.t / 'addresses', 'vtnet1 %s\n' % want[1])
+        self.assertIn('is in use on vtnet1:', self.ok(self.guest('round', RUN, '01'), 2))
+        self.assertIn('is in use on vtnet1:', self.ok(self.guest('verify', RUN, '01'), 2))
+
+    def test_an_extra_binary_is_checked(self):
+        self.vm('start', 'hfs-test0')
+        self.ok(self.guest('setup', RUN))
+        new = self.t / 'groot' / ('pc-' + RUN) / 'bin/homelabfs.new'
+        write(new, 'x')
+        self.assertIn('the uploaded homelabfs differs', self.ok(self.guest('extra', RUN, 'homelabfs', '0' * 64), 2))
+        self.ok(self.guest('extra', RUN, 'homelabfs', hashlib.sha256(b'x').hexdigest()))
+        self.assertEqual((new.exists(), new.with_suffix('').read_text()), (False, 'x'))
+
     def test_no_script_destroys(self):
-        """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
+        """Except for the two lines of `clean` (its workspaces, then the run): one
+        dataset by its full name, no -R, no -f."""
         for script in (WINDOW, HOST, GUEST, HERE / 'power-cut-vm.sh'):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
             the_one = '\t\terr=$(zfs destroy -r "$OLD" 2>&1) || undestroyed\n'
-            self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
-            code = code.replace(the_one, '')
+            workspaces = '\t\t\t\terr=$(zfs destroy -r "$OLD/$ws" 2>&1) || undestroyed\n'  # fullws, undows first
+            for line in (the_one, workspaces):
+                self.assertEqual(code.count(line), 1 if script == GUEST else 0)
+                code = code.replace(line, '')
             self.assertNotRegex(code, r'(zfs|vm) destroy|bhyvectl|zpool (create|destroy|export|labelclear)|rm -r[f ](?!"\$dir")')
             for line in code.splitlines():
                 if 'poweroff' in line:
@@ -423,6 +486,25 @@ class Clean(Lab):
         free = (self.t / 'e/guest-free.txt').read_text()
         self.assertEqual(re.findall(r'(?m)^(\S+) available (\d+)$', free), [('after-clean', '16000000000'), ('end', '16000000000')])
         self.assertIn('end used hfsdata0/pc-%s 3000000000' % RUN, free)
+
+    def test_clean_destroys_the_workspaces_first(self):
+        """fullws/a1 is mounted inside full/a1: a destroy of the whole run first is
+        busy (as measured, 6 of 6), fullws first goes through."""
+        self.old_run()
+        ds, root = 'hfsdata0/pc-' + OLD, self.t / 'groot' / ('pc-' + OLD)
+        with open(self.t / 'zfs', 'a') as f:
+            f.write('%s/full %s/full\n%s/full/a1 %s/full/a1\n' % (ds, root, ds, root))
+            f.write('%s/fullws %s/fullws\n%s/fullws/a1 %s/full/a1/v/workspaces\n' % (ds, root, ds, root))
+        p = subprocess.run(['sh', '-c', ZFS, 'zfs', 'destroy', '-r', ds], env=dict(os.environ, T=str(self.t)), capture_output=True, text=True)
+        self.assertRegex(p.stderr, "cannot unmount '%s/full(/a1)?': pool or dataset is busy" % re.escape(str(root)))  # the fake as ZFS
+        (self.t / 'zfs-calls').unlink()
+        write(self.t / 'guest-free', '1000')
+        write(self.t / 'free-then', '16000000000')
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, out)
+        self.assertEqual(self.destroys(), ['zfs destroy -r %s/fullws' % ds, 'zfs destroy -r ' + ds])
+        self.assertFalse([n for n in self.datasets() if OLD in n])
 
     def test_clean_says_what_the_evidence_holds(self):
         """Review T7: state, verdict, unexplained rebuilds and unread rounds, and no refusal."""
@@ -635,7 +717,9 @@ class Clean(Lab):
         for args, gib in (((), 22), (('--last', '24'), 28), (('--short', '--last', '24'), 17), (('--only-cuts', '--last', '2'), 6),
                           (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
                           (('--trim', '--short'), 17), (('--trim', '--short', '--last', '24'), 29), (('--trim', '--undo', '--short'), 23),
-                          (('--trim', '--last', '24'), 40)):
+                          (('--trim', '--last', '24'), 40), (('--trimmed', '--daemon', '--short', '--last', '8'), 14),
+                          (('--trimmed', '--daemon', '--short', '--last', '10'), 17), (('--trimmed', '--daemon', '--short', '--last', '12'), 19),
+                          (('--trimmed', '--daemon', '--short', '--first', '13', '--last', '20'), 14)):
             self.assertEqual(self.wanted(*args), gib, args)
         # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
         log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
@@ -643,6 +727,26 @@ class Clean(Lab):
         self.assertGreaterEqual(28, 2 * (free[0] - free[-1]) / 2**30 + 5)
         # The check before each case holds as well: 15 GiB before j0.
         self.assertGreaterEqual(28 - 2 * 24 / 4, 15)
+
+    def used(self, run):
+        """GiB that each round of a run took on f3."""
+        log = (REPO / 'docs/lab/results' / run / 'driver.log').read_text()
+        free = dict(re.findall(r'(?m)^== case (\S+)\nOK (\d+) bytes free$', log))
+        cuts = [c for c in free if c.startswith('cut-')]
+        return [(int(free[c]) - int(free[n])) / 2**30 for c, n in zip(cuts, cuts[1:] + ['left'])]
+
+    def test_the_room_is_never_less_than_the_need_and_its_margin(self):
+        # Of what f3 measured: half as much again for the whole run, and the worst round.
+        for run, args in (('20261223-power-cut-r4', ()), ('20261224-power-cut-r4', ()), ('20261224-power-cut-r5', ('--trim',))):
+            used = self.used(run)
+            rounds = self.wanted(*args, '--short', '--last', str(len(used))) - 5
+            self.assertGreaterEqual(rounds, 1.5 * sum(used), run)
+            self.assertGreaterEqual(rounds, len(used) * max(used), run)
+        # Of the trim window, which f3 has not seen: 0.75 GiB a round, and half as much again.
+        for first, last in ((1, 1), (1, 8), (9, 16), (1, 12), (13, 20), (13, 24), (1, 24)):
+            got = self.wanted('--trimmed', '--daemon', '--short', '--first', str(first), '--last', str(last))
+            self.assertGreaterEqual(got, 1.5 * 0.75 * (last - first + 1) + 5)
+            self.assertLess(got, 1.5 * 0.75 * (last - first + 1) + 6)
 
     def test_facts_ask_f3_for_that_room(self):
         self.ok(self.plan())
@@ -924,6 +1028,62 @@ case $1 in
         self.assertRegex(out, r'(?m)^RESULT PASS window --short\b.*full')
         self.assertIn('RESULT PASS window --short', (self.t / 'e/driver.log').read_text())
 
+    def test_the_trimmed_window(self):
+        """The window of Power-cut-trim-window.md without its daemon, which needs root and lo:
+        TestLoopCutTrimmed runs that."""
+        args = ('--trimmed', '--bound', '--short', '--last', '2')
+        self.plan_all()
+        self.ok(self.drive('facts', *args))
+        out = self.ok(self.drive('window', *args, '--apply'))
+        self.assertEqual(re.findall(r'^PASS case (\S+)$', out, re.M), ['flush', 'cut-01', 'cut-02', 'left', 'bound'])
+        self.assertIn('N=  4000: L0', out)
+        self.assertEqual([l.split()[-2] for l in self.read('bound-calls').splitlines()], ['^TestRepeatedRedoBounded$', '^TestRestartBoundedByHistory$'])
+        self.assertIn('pc-%s/bound-redo ' % RUN, self.read('bound-calls'))
+        verdict = (self.t / 'e/verdict.txt').read_text()
+        for want in ('2 of 2 rounds count', 'INCONCLUSIVE trimmed-start', 'INCONCLUSIVE first-trim'):
+            self.assertIn(want, verdict)
+        self.assertNotIn('FAIL', verdict)
+        self.assertNotRegex(verdict, r'(?m)^\S+ start$')
+        self.assertFalse((self.t / 'groot' / ('pc-' + RUN) / 'bin/homelabfs').exists())
+        self.assert_no_local_path()
+
+    def test_a_bound_that_does_not_hold_is_a_stop(self):
+        args = ('--trimmed', '--bound', '--short', '--last', '1')
+        self.plan_all()
+        self.ok(self.drive('facts', *args))
+        write(self.t / 'bound-fails', 'TestRestartBoundedByHistory')
+        out = self.ok(self.drive('window', *args, '--apply'), 1)
+        self.assertIn('FAIL case bound', out)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_bound_left_out_for_want_of_time_is_no_pass(self):
+        """No failure, but the numbers of one test do not pass for both."""
+        args = ('--trimmed', '--bound', '--short', '--last', '1')
+        self.plan_all()
+        self.ok(self.drive('facts', *args))
+        write(self.t / 'too-slow', 'bound history\n')
+        out = self.ok(self.drive('window', *args, '--apply'))
+        self.assertIn('NOTE bound history is left out', out)
+        self.assertNotIn('PASS case bound', out)
+        self.assertRegex(out, r'(?m)^RESULT PASS window --short: .*; left out for want of time: bound history$')
+
+    def test_a_daemon_that_does_not_run_brings_rocky_back(self):
+        """The daemon goes into the guest and is no program there: no round, and an end as always."""
+        args = ('--daemon', '--only-cuts', '--last', '1')
+        self.plan_all()
+        self.ok(self.drive('facts', *args))
+        out = self.ok(self.drive('window', *args, '--apply'), 1)
+        self.assertEqual((self.t / 'groot' / ('pc-' + RUN) / 'bin/homelabfs').read_text(), (self.t / 'daemon').read_text())
+        self.assertIn('FAIL case cut-01', out)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_window_whose_binaries_were_not_planned_is_refused(self):
+        self.ok(self.plan())
+        self.ok(self.drive('facts', '--trimmed', '--daemon', '--bound'))
+        for args, name in (('--daemon', 'homelabfs'), ('--bound', 'storagecrash.test')):
+            self.assertIn('needs %s in the guest' % name, self.ok(self.drive('window', args, '--apply'), 2))
+        self.assertEqual(self.calls(), [])
+
     def test_the_verdict_names_the_build(self):
         self.to_window()
         self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'))
@@ -1052,6 +1212,9 @@ case $1 in
     def test_plan_wants_the_right_binaries(self):
         r = self.drive('plan', '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'real-tool'))
         self.assertIn('no FreeBSD binary', self.ok(r, 2))
+        for option in ('--daemon-bin', '--bound-bin'):
+            r = self.drive('plan', '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd'), option, str(self.t / 'real-tool'))
+            self.assertIn(option + ' is no FreeBSD binary', self.ok(r, 2))
         self.ok(self.plan())
         self.assertIn('is used', self.ok(self.plan(), 2))
         self.assertIn('needs install passed', self.ok(self.drive('window', '--apply'), 2))

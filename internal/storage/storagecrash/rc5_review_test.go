@@ -100,6 +100,10 @@ func tryLostCommit(t *testing.T, first bool) (volume, map[string][]byte, bool) {
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
 	defer n.close()
+	// With a free committer the first record that names a next_floor could be a later
+	// one, whose floor leaves a single file (4 of 120 with commits up to 20 ms late).
+	// Not quiet between the commands: that would wait for the trims stopped below.
+	stepApplies(t, n, ctl)
 	n.v.Reuse = true
 	if err := n.start(0); err != nil {
 		t.Fatal(err)
