@@ -93,15 +93,15 @@ while Rocky runs.
 **4. Window.** `$W window --run "$RUN" $OPTS --apply`. The order is: Rocky stops, `flush`, 12
 rounds, `left`, `bound`, Rocky starts. A loss ends the window at once.
 
-**5. Judge**, together with the plain and the `--trim` run, which hold the plain `start`. Without
-them the new run is judged alone, and its verdict says nothing about the plain start:
+**5. Judge** this run alone, after `finish`. `verdict.txt` was written while the window ran and still
+misses its end:
 
 ```sh
-$W judge docs/lab/results/20261224-power-cut-r4 docs/lab/results/20261224-power-cut-r5 \
-         docs/lab/results/YYYYMMDD-power-cut-rN
+$W judge docs/lab/results/YYYYMMDD-power-cut-rN
 ```
 
-The builds differ, and `judge` names each. Read this run's own `verdict.txt` first.
+Not together with r4 and r5: runs of different builds are INCONCLUSIVE together, as they should be.
+The plain start, which this run does not have, has its verdict from those two and their build.
 
 **6. Look by hand** at three things that no verdict says:
 
@@ -124,8 +124,10 @@ the new cases:
 | `daemon` | 8 | 4 of each kind |
 | `bound` | both tests end with PASS | the driver's log, not `judge` |
 
-- **PASS** of the window is `PASS all` from `judge`, and `PASS case bound` in `driver.log`
-  with both files there.
+- **PASS** of the window: `PASS case bound` in `driver.log` with both files there, and from
+  `judge` (step 5) PASS for `flush`, `write`, `checkpoint`, `rotation`, `tear`, `trimmed-start`,
+  `first-trim` and `daemon`. `all` then still says INCONCLUSIVE, for one reason alone: `full is
+  INCONCLUSIVE`, because `--short` leaves `full` out, as in r5. Any other reason there is one.
 - **FAIL**, and one is enough: a volume that does not open; a state that is none of the script's
   from the last acknowledged command on; a start refused under the recorder, also one of the
   daemon after a kill; a second start that shows something else than the first; a daemon that
