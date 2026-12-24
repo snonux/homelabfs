@@ -54,7 +54,7 @@ func did(e endedRecord) bool { return e.Sent && !e.Busy && e.Exit == scriptDone 
 // is proven, and look at what is kept.
 func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	if a.health == nil {
-		f.lacks("health-unchanged", noHostHealth)
+		f.lacks("health-unchanged", noFacts)
 	}
 	v, _ := volumeOf(req)
 	ended, err := ledgerOf(req).ended()
@@ -90,7 +90,11 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	if err := a.hostHealth(ctx, t, v, f); err != nil {
 		return err
 	}
-	return t.keep(ctx, v, m, atRest, f, r)
+	used, err := t.lastUsed(ctx, v, m, atRest)
+	if isUncertain(err) {
+		return err
+	}
+	return t.keep(ctx, v, m, atRest, used, err, f, r)
 }
 
 // hostHealth notes the health, if anything can tell it.
@@ -209,12 +213,14 @@ type keptOnDisk struct {
 	MaxBytes    int64     `json:"max_bytes"`
 	Files       uint64    `json:"files"`
 	DiskKiB     uint64    `json:"disk_kib"`
+	UsedBytes   *uint64   `json:"used_bytes,omitempty"` // as the daemon said before its stop
 	RetainUntil time.Time `json:"retain_until"`
 }
 
 // keep stops the daemon, unless it should have ended before, and looks that the volume is
-// whole enough to be opened again: the recorded one, at rest and free.
-func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, atRest bool, f findings, r *labrunner.SmokeReceipt) error {
+// whole enough to be opened again: the recorded one, at rest and free. unknown says why used
+// is not known.
+func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, atRest bool, used *uint64, unknown error, f findings, r *labrunner.SmokeReceipt) error {
 	config, pid := v.HostDir+"/config.json", pidFile(labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID))
 	if !atRest {
 		_, err := t.script(ctx, Host, script{name: "stop", body: stopBody, args: []string{config, pid, strconv.Itoa(m.DaemonPID)}, effects: true})
@@ -240,7 +246,12 @@ func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, a
 		_ = f.note("clients-stopped", v.Owner, map[string]string{"daemon": "ended"}, nil)
 		r.ClientsStopped = true
 	}
-	f.lacks("retained-inventory", noUsedBytes)
+	if used != nil {
+		k.UsedBytes = used
+		r.RetainedVolumes = []labrunner.RetainedSmokeVolume{{ID: v.ID, Guest: v.Guest, Owner: v.Owner, Exists: true, MaxBytes: v.MaxBytes, UsedBytes: int64(*used), RetainUntil: k.RetainUntil}}
+	} else {
+		f.lacks("retained-inventory", unknown.Error())
+	}
 	return f.note("retained-inventory", v.Owner, k, nil)
 }
 

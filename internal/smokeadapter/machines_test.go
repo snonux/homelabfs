@@ -335,7 +335,8 @@ func fakeDaemon(dir string, args []string) {
 		}
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
-		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, root, c.Bytes, connections, digest(string(program)))
+		facts, _ := os.ReadFile(filepath.Join(dir, "facts")) // what an earlier daemon does not say
+		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q%s}\n", c.Listen, root, c.Bytes, connections, digest(string(program)), facts)
 	}
 }
 

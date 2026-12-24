@@ -19,7 +19,8 @@ type adapter struct {
 	stage1 func(labrunner.Plan) error
 	pause  time.Duration // before a daemon is asked again
 	// health says of L10's health-unchanged and L09's health-after what it saw and why that
-	// is no proof. Nothing answers that yet: it is nil in Serve, so a real L10 unmounts and keeps the volume.
+	// is no proof. In Serve it is hostUnchanged if the plan sets live.daemon_facts, else nil:
+	// then a real L10 unmounts and keeps the volume.
 	health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 }
 
@@ -46,6 +47,9 @@ func Serve(in io.Reader, out io.Writer) error {
 func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrunner.SmokeReceipt, error) {
 	f := findings{needed: map[string][]string{}, observed: map[string]map[string]any{}, missing: map[string][]string{}}
 	receipt := labrunner.RefusedSmokeReceipt(req, "")
+	if a.health == nil && req.Plan.Live.DaemonFacts {
+		a.health = a.hostUnchanged
+	}
 	var perform func(context.Context, labrunner.SmokeRequest, findings, *labrunner.SmokeReceipt) error
 	switch req.Operation {
 	case "preflight":

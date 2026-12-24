@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // EndExpired ends every stored operation whose 120 s are over or whose start is later
@@ -18,6 +20,16 @@ import (
 // with it its 120 s. The error names each operation that it could not end; the others
 // are ended all the same.
 func (b *Broker) EndExpired(ctx context.Context) error {
+	return b.endOpen(ctx, func(stored) bool { return true })
+}
+
+// EndExpiredOf is EndExpired for the operations of one guest. It touches no operation of another one, so a caller that
+// knows of a recorded exit whose proof cannot be made now can leave that one alone.
+func (b *Broker) EndExpiredOf(ctx context.Context, vm record.UUID) error {
+	return b.endOpen(ctx, func(op stored) bool { return op.req.Target.VM == vm })
+}
+
+func (b *Broker) endOpen(ctx context.Context, which func(stored) bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ops, err := readOperations(b.cfg.Store)
@@ -26,7 +38,7 @@ func (b *Broker) EndExpired(ctx context.Context) error {
 	}
 	var failed error
 	for _, op := range ops {
-		if !op.open {
+		if !op.open || !which(op) {
 			continue
 		}
 		if err := b.endExpired(ctx, op); err != nil {
