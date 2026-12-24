@@ -180,7 +180,7 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	}
 	l.server = server
 	local.frontend = l.serving
-	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, server, auth)); err != nil {
+	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, server, auth, local.service)); err != nil {
 		return err
 	}
 	return l.serve(ctx, c, n, sigs, output, logger)
@@ -341,17 +341,21 @@ func nfsFrontConfig(local *localService, n *nfsSettings, auth *nfsfront.Authorit
 }
 
 // nfsObservation is the read-only "nfs" admin observation.
-func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority) func(context.Context) (admin.NFS, error) {
+func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority, v *fsservice.Service) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		if err := ctx.Err(); err != nil {
 			return admin.NFS{}, err
 		}
 		st := s.Stats()
 		epoch, serving := a.Serving()
+		var reserve *uint64
+		if n, known := v.DiskReserve(); known {
+			reserve = &n
+		}
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
 			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
 			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences(),
-			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256()}, nil
+			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256(), ReserveBytes: reserve}, nil
 	}
 }
 

@@ -42,6 +42,10 @@ type NFS struct {
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
 	// CSI is what nfs-supervise asks a daemon under nfs_csi; absent without that key.
 	CSI *NFSCSI `json:"csi,omitempty"`
+	// ReserveBytes is how much of the volume's disk must be free for a command that grows the
+	// volume, besides what the command itself takes; below it such a command gets NO_SPACE
+	// (fsservice.Service.DiskReserve). As of the last command; absent while it is not known.
+	ReserveBytes *uint64 `json:"reserve_bytes,omitempty"`
 }
 
 // NFSCSI is read without the volume's worker or a disk, so it is answered while they hang.
