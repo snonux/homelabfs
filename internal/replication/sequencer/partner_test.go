@@ -95,7 +95,7 @@ func (p *pair) makeB() {
 		func(k origintxn.OrderKnown) { p.told = append(p.told, k) }); err != nil {
 		p.t.Fatal(err)
 	}
-	p.real[launchB], p.mem[launchB] = p.b.Writes(), p.b.Phases()
+	p.real[launchB], p.mem[launchB], p.learn = p.b.Writes(), p.b.Phases(), p.b.Learn
 }
 
 func (p *pair) says(k origintxn.OrderKnown) {

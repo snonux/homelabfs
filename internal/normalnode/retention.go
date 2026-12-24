@@ -174,6 +174,10 @@ type retentionGC struct {
 	generation  uint64
 	checkpoints func(replica record.Launch, stream record.OriginStream) []byte
 	releases    func(ctx context.Context, release record.NormalRef) ([]byte, error)
+	// within is checkpoints for the newest one that ends at or below end, or nil.
+	within func(replica record.Launch, stream record.OriginStream, end uint64) []byte
+	// room runs write, which appends a release to o.Stream, if the disk has room for it. nil: always.
+	room func(target gcTarget, write func() error) error
 }
 
 // errTrimAndRetirement refuses both ways to a trim (startRetention, newCatchUp) beside
@@ -637,7 +641,11 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 
 func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gcDecision, replicas []record.Launch) retention.TrimConfig {
 	o := t.g.o
-	return retention.TrimConfig{Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
+	var room func(func() error) error
+	if t.g.room != nil {
+		room = func(write func() error) error { return t.g.room(t.target, write) }
+	}
+	return retention.TrimConfig{WriteRelease: room, Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
 		Intents: o.Intents, IntentDir: o.IntentDir, Through: d.through, OtherRelease: t.g.releases,
 		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{d.grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {

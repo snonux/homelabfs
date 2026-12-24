@@ -32,7 +32,7 @@ ended. Otherwise it waits, as it does when A's disk is lost.
 | `C1` to `C4`, `S1` to `S5`, `L1`, `L2` | interfaces `Closer`, `Surveyor`, `Selector` | only stand-ins of the simulation |
 | `M1` to `M4`, `I1` to `I5`, `V1` | `transition.Materialize`, `transition.Install`, `InstallLocal` | library, against interfaces |
 | A node's answers | `normalnode.TransitionParticipant` | answers `I3` and `V1`, from RAM; refuses `I2`, `I5`; no daemon path builds it |
-| Close machine, serving gate | `internal/recovery/fence`: `Closer`, `Participant`, `ServingGate` | library; its records have no form on disk |
+| Close machine, serving gate | `internal/recovery/fence`: `Closer`, `Participant`, `ServingGate` | library; its records have [bytes](../spec/Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5), but no log |
 | Promise floor | `internal/recovery/promise.Store` | **wired** with `all_origin_promises`, as a floor when an authority is installed |
 | Which history wins | `selection.Select` (pure) | used by simulations, `origintxn`, `emergency/activation`; not for a normal transition |
 | Pair, tail, fetch plan | `internal/recovery/promotion`: `Choose`, `PlanTail`, `PlanFetch`, `Serve` | not linked by the daemon |
@@ -127,6 +127,9 @@ Open after the review of T4 (`REVIEW-ad5-t4.md`; its own numbers, not those abov
 | F1 | `survey.Seal` takes a journal that the reader did not hand in for one that is empty. The reader must name every own journal, also an empty one; `Seal` then waits if a grant names an own journal that is not listed. An end that the reader leaves out as torn must come as a mark | before the first code that reads a disk for `Seal` (T8) |
 | F2 | Built on `ad5-origintxn`: each grant in `origintxn.Recover` goes through `Select`, next to the sealed disks and A's ledger ([rules](../spec/Transactions/03-sn20-schemas-sn23-phases.md), "The other disks"). Nobody makes these, or the fence of a node that was gone before, from a real disk yet; `Unledgered` has no reader | before anything outside of tests calls `RecoverTransactions` |
 | F3 | After a trim, a frame below the first one left that another disk names makes every restart wait. The last released frame must be handed in and compared there | before the first trim under an authority that may be recovered with this code |
+
+Found while building T5: `promise.Open` trusted names in a directory that it had not synced, so a promise answered as `DUPLICATE` could be lost with the next
+power cut (N2). Repaired in `main` since 2026-12-24 (`ad5-promise-sync`).
 
 ## Crashes and lost messages
 
@@ -247,7 +250,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T2 | Spec text for the ten points of the next section, F4 and F5 among them, and the rules of F2 (bytes of P first) and F6 (one nonce, one operation), with an independent safety review | nothing | now | review; simulation of F01 step 8 with the real `fencebroker` guard |
 | T3 | `takeover-plan`, read only: `Discoverer` for `D1`, and a list of what would block, the check of F3 and the slots that B and C know included | nothing | now | loopback, with each refusal; no file and no key changes |
 | T4 | Pure adapter: frames of real journals to sealed reports and `selection.Input`; `L1`, `L2`; **the check of F1, without which it is not done** | T2 for the report's promise and F1; `hb5` for a torn or lost end | now, as a library, the parts that need neither | O's synced end cut off, with a trace at each kind of place: waits; journals of three loopback daemons, killed in the six states of R10; same cut as the simulation. **Built as a library** (`recovery/survey`, 2026-12-24): reports, `L1`, `L2`, the check of F1. Open: reading a real disk and its marks (`hb5`), a journal that was trimmed, the loopback daemons |
-| T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code |
+| T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code. **Built as a library** (`recovery/participant`, 2026-12-24): [store, codecs and steps](../spec/Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5); F01 and F02 run through it. The conditions of both reviews are in. Open: the node's real stream and RAM behind `Ledger`; what completes a `C2` without any last frame, an ordinary case (T9); `C4` counts the rights of a later launch (T9) |
 | T6 | The messages on the carrier, offered by nobody without the key, and the recovery-only session | T5; after `r15`'s new kinds | after r15 | lost, doubled, late; mixed versions |
 | T7 | A view for another authority: baseline or slot 1, replay, ledger, answers, floor (`6e`, first half); **the setting of `all_origin_nameless_end` from the old authority, without which it is not done** | [conditions](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) 2, 3, 6 (built) and 7 | now, as a library | seeded model: kill at every step, then no ID twice and every acknowledged write there; claims of each setting with the other, and with none: refused, before and after the first checkpoint |
 | T8 | Start for a report only: seal and append at A, forward at B and C (`S1`, `S2`) | T4 to T6; `hb5` for torn ends | then | loopback; FreeBSD VM: power cut below the stream |

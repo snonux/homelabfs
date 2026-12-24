@@ -56,7 +56,15 @@ func writing(t *testing.T, more string) *machines {
 	m.realProbe(t, more)
 	m.file(t, "mirrors", "")
 	m.mustCreate(t)
+	// Steps can fail here and nobody writes that down, so the lab does not say that none did.
+	must(t, os.Remove(filepath.Join(m.req.Plan.StateDir, journalName)))
 	return m
+}
+
+// ranClean writes the journal of a runner that saw no step fail.
+func (m *machines) ranClean(t *testing.T) {
+	t.Helper()
+	m.stateFile(t, journalName, `{"plan_hash":"`+m.req.PlanHash+`","results":[{"id":"L10-0","phase":"cleanup","status":"started"}]}`)
 }
 
 func (m *machines) recorded(t *testing.T) operation {
@@ -289,6 +297,7 @@ func TestWorkloadsAndCleanup(t *testing.T) {
 			t.Fatalf("%s: %q, %v", operation, r.Message, err)
 		}
 	}
+	m.ranClean(t)
 	r, err := m.step(t, "L10")
 	if err != nil || !r.Success {
 		t.Fatalf("%q, %v", r.Message, err)

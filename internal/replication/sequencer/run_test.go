@@ -535,11 +535,15 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 	if err != nil || files < 100 {
 		t.Fatalf("%d files read: %v", files, err)
 	}
-	want := []string{"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
+	want := []string{"internal/journal/record/normal_order_control.go: return OrderKnown{}", // what B's word looks like
+		"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
 		"internal/origintxn/partner.go: type Partners struct {", // nobody has one, so nobody calls its New, where the rest is
 		"internal/origintxn/partner.go: p := &Partner{known: OrderKnown{Authority: hash, Launch: cfg.Self}}",
 		"internal/origintxn/partner.go: if p.order, err = memory.NewOneOrder(cfg.Self, cfg.Authority, cfg.Baseline, nil); err != nil {",
-		"internal/origintxn/partner.go: if err := p.phases.Share(p.order, cfg.Baseline); err != nil {"}
+		"internal/origintxn/partner.go: if err := p.phases.Share(p.order, cfg.Baseline); err != nil {",
+		// The wire of slice 4d-2; nobody makes an orderwire.End.
+		"internal/replication/orderwire/orderwire.go: return s.Control(ctx, record.OrderKnown{Order: k.Order, Last: k.Last, Lost: k.Lost})",
+		"internal/replication/orderwire/orderwire.go: return e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost})"}
 	if !slices.Equal(found, want) {
 		t.Fatalf("uses %q, want %q", found, want)
 	}

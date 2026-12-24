@@ -38,7 +38,8 @@ type LivePlan struct {
 	FailedRun bool `json:"failed_run,omitempty"`
 	// DaemonFacts lets the adapter hold what the daemon says of its use and its host to the
 	// plan and to what it said after create (docs/Live-smoke-tests.md). With it a clean L10
-	// can pass, and then it removes the volume.
+	// can pass, and then it removes the volume. It needs FailedRun: a clean L10 that refuses
+	// leaves mount and daemon to the preservation.
 	DaemonFacts bool `json:"daemon_facts,omitempty"`
 	// MinFreeBytes is what the owner's file system must still have free at the end of the run.
 	// With DaemonFacts and without this no health of the host is proven.
@@ -69,14 +70,19 @@ type SmokeVolume struct {
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
-// no I/O. Deadlines remain explicit inputs and must fit the approved budget.
+// no I/O. Deadlines remain explicit inputs and must fit the approved budget. Cleanup has two
+// attempts: after a clean one that failed or refused, the runner asks for preservation.
 func SmokeSteps(p Plan, seconds int) []Step {
 	if p.Live == nil {
 		return nil
 	}
 	var steps []Step
 	add := func(id, phase, test, op, volume, effects string, paired []string) {
-		steps = append(steps, Step{ID: id, Phase: phase, Test: test, Action: "driver", Artifact: p.Live.Driver, Args: []string{"--step", id}, Contract: "live-smoke-v1:" + op + ":" + volume, Effects: effects, TimeoutSeconds: seconds, MaxAttempts: 1, Idempotent: phase == "cleanup", AppliesAfter: paired})
+		attempts := 1
+		if phase == "cleanup" {
+			attempts = 2
+		}
+		steps = append(steps, Step{ID: id, Phase: phase, Test: test, Action: "driver", Artifact: p.Live.Driver, Args: []string{"--step", id}, Contract: "live-smoke-v1:" + op + ":" + volume, Effects: effects, TimeoutSeconds: seconds, MaxAttempts: attempts, Idempotent: phase == "cleanup", AppliesAfter: paired})
 	}
 	add("live-preflight", "setup", "", "preflight", "all", "read-only", nil)
 	for i, v := range p.Live.Volumes {
@@ -137,6 +143,9 @@ func (p Plan) validateLiveBudget() error {
 	}
 	if len(l.Volumes) == 0 || len(l.Volumes) > 3 || len(p.Targets) != len(l.Volumes) || len(p.Resources) != len(l.Volumes) || len(p.Steps) > 64 || len(p.Artifacts) > 32 {
 		return errors.New("live smoke requires one to three dedicated guest/volume/resource pairs")
+	}
+	if l.DaemonFacts && !l.FailedRun {
+		return errors.New("live.daemon_facts needs live.failed_run: without it nothing could preserve the volume after a refused clean cleanup")
 	}
 	return nil
 }
@@ -264,6 +273,9 @@ func (p Plan) validateLiveSchedule() error {
 		x.MaxAttempts = s.MaxAttempts
 		if s.TimeoutSeconds < 1 || s.TimeoutSeconds > 86400 || s.MaxAttempts < 1 || s.MaxAttempts > 3 || s.Phase != "cleanup" && s.MaxAttempts != 1 || !reflect.DeepEqual(s, x) {
 			return fmt.Errorf("live step %d differs from the supported non-disruptive schedule", i)
+		}
+		if s.Phase == "cleanup" && s.MaxAttempts < 2 && p.Live.FailedRun {
+			return fmt.Errorf("step %s needs max_attempts 2 with live.failed_run: one for preservation after a refused clean cleanup", s.ID)
 		}
 		if s.Phase == "cleanup" {
 			cleanup += s.TimeoutSeconds * s.MaxAttempts

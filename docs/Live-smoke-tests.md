@@ -120,11 +120,11 @@ Without `daemon_facts` (below) a real L10 fails even if all of this worked: `hea
 ## What the daemon says (`daemon_facts`)
 
 **Off** unless the plan's `live` object has `"daemon_facts": true`, which is part of the approved hash, as is `min_free_bytes`. **With it a clean L10 can
-pass, and then it removes the volume.** The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
+pass, and then it removes the volume.** A plan that sets it without `failed_run` is refused: after a refused clean L10 nothing could preserve the volume. The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
 
 | Check | Proven if |
 |---|---|
-| `health-unchanged`, `health-after` | Since `create`: the same boot, the same run of the daemon, which serves, and at most the plan's `disk_bytes` less free space; at least `live.min_free_bytes` are left, and without that key the check fails. The daemon must have looked at the file system again since; the adapter waits up to 24 s for it |
+| `health-unchanged`, `health-after` | Since `create`: the same boot, the same run of the daemon, which serves, and at most the plan's `disk_bytes` less free space; at least `live.min_free_bytes` are left, and without that key the check fails. The daemon must have looked at the file system again since; the adapter waits up to 24 s for it. Preflight says already if the host cannot keep that floor |
 | `bounded-resources` | Used bytes within the volume's limit, its disk space with the history within its share of `disk_bytes`, the daemon's peak memory within `host_headroom_bytes`. The look at the disk may be up to 3 minutes old, so older than the probe |
 | `retained-inventory` | The used bytes, asked after the last client is gone and before the stop, of a daemon that serves. A later L10 cannot ask |
 

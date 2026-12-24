@@ -133,9 +133,15 @@ func TestDaemonFactsKey(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), "daemon_facts") || strings.Contains(string(raw), "min_free_bytes") {
 		t.Fatalf("a key is in a plan that does not set it: %v", err)
 	}
-	before, live := mustHash(p), *p.Live
+	live := *p.Live
 	live.DaemonFacts = true
 	p.Live = &live
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "live.daemon_facts needs live.failed_run") {
+		t.Fatalf("daemon_facts without failed_run: %v", err)
+	}
+	live.DaemonFacts, live.FailedRun = false, true
+	before := mustHash(p)
+	live.DaemonFacts = true
 	if err := p.Validate(); err != nil || mustHash(p) == before {
 		t.Fatalf("the key is not part of the hash: %v", err)
 	}

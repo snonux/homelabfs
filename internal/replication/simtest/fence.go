@@ -433,21 +433,28 @@ func (fw *FenceWorld) resolve(pred record.Hash) (record.NormalAuthority, record.
 }
 
 // CloseRound sends the close request to every domain of the nodes. A cut,
-// down or paused node answers nothing: its domains become UNKNOWN.
+// down or paused node answers nothing: its domains become UNKNOWN. The rights
+// close by the steps D3, D4, C1 and C2 (fence_steps.go); a view, which C3
+// closes, asks its fence.Participant directly.
 func (fw *FenceWorld) CloseRound(nodes ...Node) {
 	for _, n := range nodes {
-		for _, d := range fw.domainsOf(n) {
+		domains := fw.domainsOf(n)
+		for _, d := range domains {
 			_ = fw.Closer.Request(d.Key)
 			if fw.cut[n] || fw.paused[n] || fw.machines[n].down {
 				_ = fw.Closer.Unknown(d.Key, "no reply")
+			}
+		}
+		if fw.cut[n] || fw.paused[n] || fw.machines[n].down || len(domains) == 0 {
+			continue
+		}
+		fw.closeRights(n)
+		for _, d := range domains {
+			if d.Kind != fence.View {
 				continue
 			}
 			pred, pr := fw.resolve(d.Predecessor)
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: fw.Stores[n], Grants: fw.reader})
-			if err != nil {
-				fw.fatal("participant %s: %v", d.Key, err)
-			}
-			r, err := p.Close(fw.Ctx, pr)
+			r, err := fw.participant(n, d, pred).Close(fw.Ctx, pr)
 			if err != nil {
 				_ = fw.Closer.Unknown(d.Key, err.Error())
 				continue
@@ -457,6 +464,14 @@ func (fw *FenceWorld) CloseRound(nodes ...Node) {
 			}
 		}
 	}
+}
+
+func (fw *FenceWorld) participant(n Node, d fence.Domain, pred record.NormalAuthority) *fence.Participant {
+	p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: fw.Stores[n], Grants: fw.reader})
+	if err != nil {
+		fw.fatal("participant %s: %v", d.Key, err)
+	}
+	return p
 }
 
 // AckWithoutPersist is the ack-without-persist bug: n's domains answer

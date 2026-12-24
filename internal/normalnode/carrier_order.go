@@ -1,0 +1,122 @@
+package normalnode
+
+import (
+	"context"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/orderwire"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// The carrier's part of the one order (r15 slice 4d-2). Without CarrierConfig.Order
+// nothing here runs, and OrderKnown or OrderCertificates ends its session.
+
+// orderSender sends to one peer on one session, all of it on the live connection.
+type orderSender struct {
+	s *SessionCarrier
+	l carrierLink
+}
+
+func (o orderSender) Control(ctx context.Context, payload any) error {
+	raw, err := record.EncodeControl(record.NormalControl{Header: o.l.header, Payload: payload})
+	if err != nil {
+		return err
+	}
+	return o.s.send(ctx, o.l, transport.NormalControl, controlClass(payload), raw)
+}
+
+func (o orderSender) Data(ctx context.Context, frame []byte) error {
+	return o.s.send(ctx, o.l, transport.Data, transport.Live, frame)
+}
+
+func (s *SessionCarrier) orderEnd() *orderwire.End {
+	if s.order == nil {
+		return nil
+	}
+	return s.order()
+}
+
+func (s *SessionCarrier) orderControl(ctx context.Context, l carrierLink, payload any) error {
+	e := s.orderEnd()
+	if e == nil {
+		return fmt.Errorf("normalnode: %T without the one order here: %w", payload, fsapi.Unsupported)
+	}
+	return e.Control(ctx, l.launch, payload, orderSender{s, l})
+}
+
+// orderReady gives B's word on a session that just became READY.
+func (s *SessionCarrier) orderReady(ctx context.Context, l carrierLink) error {
+	e := s.orderEnd()
+	if e == nil || !s.repl.SessionReady(l.header.Session) {
+		return nil
+	}
+	return e.Ready(ctx, l.launch, orderSender{s, l})
+}
+
+// phaseFrame takes a DATA about a phase grant; false: it is another one.
+func (s *SessionCarrier) phaseFrame(ctx context.Context, l carrierLink, frame []byte) (bool, error) {
+	e := s.orderEnd()
+	if e == nil || !orderwire.Phase(frame) {
+		return false, nil
+	}
+	return true, e.Frame(ctx, l.launch, frame, orderSender{s, l})
+}
+
+// SendPhase sends a message of this node's phase engine to m.To (orderwire.End.Send).
+func (s *SessionCarrier) SendPhase(ctx context.Context, m origintxn.Message) error {
+	l, err := s.link(m.To)
+	if err != nil {
+		return err
+	}
+	e := s.orderEnd()
+	if e == nil {
+		return fmt.Errorf("%w: no one order here", ErrNotReady)
+	}
+	return e.Send(ctx, m, orderSender{s, l})
+}
+
+// CertificatesAhead gives the partner b what is due of the certificates that it lacks.
+func (s *SessionCarrier) CertificatesAhead(ctx context.Context, b record.Launch) error {
+	l, err := s.link(b)
+	if err != nil {
+		return err
+	}
+	e := s.orderEnd()
+	if e == nil {
+		return fmt.Errorf("%w: no one order here", ErrNotReady)
+	}
+	return e.Ahead(ctx, orderSender{s, l})
+}
+
+// TellOrder lets the worker say B's word as soon as it can. It only takes a leaf lock, so
+// it may be called where the word is taken back (origintxn.Partners.New). Without a READY
+// session with A the next one says it.
+func (s *SessionCarrier) TellOrder() {
+	s.mu.Lock()
+	s.orderDue = true
+	s.mu.Unlock()
+	s.signal()
+}
+
+// sayOrder is the worker's part of TellOrder.
+func (s *SessionCarrier) sayOrder(ctx context.Context) {
+	s.mu.Lock()
+	due := s.orderDue
+	s.orderDue, s.busy = false, s.busy || due
+	s.mu.Unlock()
+	e := s.orderEnd()
+	if !due || e == nil {
+		return
+	}
+	for _, l := range s.readyLinks() {
+		if !e.IsSequencer(l.launch) {
+			continue
+		}
+		if err := e.Say(ctx, orderSender{s, l}); err != nil {
+			s.fail(l.header.Session, err)
+		}
+	}
+}

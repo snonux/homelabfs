@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // What one granted write may still put on the disk of a node. That is the same on each: the
@@ -52,8 +53,8 @@ func slotBytes(l logicalview.Limits) uint64 {
 }
 
 // kept is what must stay free for the writes that were granted. Whatever can wait stops there:
-// the copies of other nodes' frames and the receiver's checkpoints, but for those that a trim
-// waits for (sparesCheckpoint).
+// the copies of other nodes' frames and the receiver's checkpoints, but for what a trim
+// waits for (trimFrame).
 func (d *diskRoom) kept() uint64 { return floorSlots * d.slot }
 
 // floor is what must be free for a new write: what is kept, and as much again. So the copies of
@@ -90,16 +91,51 @@ func (d *diskRoom) spares(ctx context.Context, size int) bool {
 	return err == nil && s.Free >= d.kept()+uint64(size)+floorFrameDisk
 }
 
-// sparesCheckpoint is spares for a receiver checkpoint. One that a trim waits for may go below
-// what is kept, down to the room of one slot: trims are what frees the disk, and without it this
-// node ends those of every other node too. The open slot keeps its room; what this can take is
-// that of a second one in doubt.
-func (d *diskRoom) sparesCheckpoint(ctx context.Context, awaited bool) bool {
-	if d == nil || !awaited {
-		return d.spares(ctx, segment.CheckpointRoomBytes)
+// trimFrame is a frame that a trim waits for. It may go below what is kept, down to the room of
+// one slot: trims are what frees the disk, and without it this node ends those of every other node
+// too. The open slot keeps its room; what this can take is that of a second one in doubt.
+//
+// The value is how many small files must fit above the slot: the frame, and all that comes after it
+// on the way to an unlink. So none takes the room of what it makes way for, and a trim of this
+// node, which gives room back without any other, needs the least.
+type trimFrame uint64
+
+const (
+	// ownRelease has the intent and the anchor with it, which are not asked for again: they are
+	// written just before the unlinks, when waiting helps nobody.
+	ownRelease trimFrame = 3 + iota
+	awaitedCheckpoint
+	copiedRelease
+	copiedCheckpoint
+	// smallFile is one of them on the disk.
+	smallFile = segment.CheckpointRoomBytes + floorFrameDisk
+)
+
+func (d *diskRoom) sparesTrim(ctx context.Context, f trimFrame) bool {
+	if d == nil {
+		return true
 	}
 	s, err := d.ask(ctx)
-	return err == nil && s.Free >= d.slot+segment.CheckpointRoomBytes+floorFrameDisk
+	return err == nil && s.Free >= d.slot+uint64(f)*smallFile
+}
+
+// sparesCheckpoint is spares for a receiver checkpoint of this node. awaited: a trim waits for it.
+func (d *diskRoom) sparesCheckpoint(ctx context.Context, awaited bool) bool {
+	if awaited {
+		return d.sparesTrim(ctx, awaitedCheckpoint)
+	}
+	return d.spares(ctx, segment.CheckpointRoomBytes)
+}
+
+// sparesCopy is spares for a frame of size bytes in the copy of another node's stream.
+func (d *diskRoom) sparesCopy(ctx context.Context, size int, frame receiver.CopyFrame) bool {
+	switch {
+	case frame == receiver.CopiedCheckpoint && size <= segment.CheckpointRoomBytes:
+		return d.sparesTrim(ctx, copiedCheckpoint)
+	case frame == receiver.CopiedRelease && size <= segment.CheckpointRoomBytes:
+		return d.sparesTrim(ctx, copiedRelease)
+	}
+	return d.spares(ctx, size)
 }
 
 // sparesAgain is asked before the creators send again what found no room. It wants the room of a

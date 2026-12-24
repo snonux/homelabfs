@@ -1,13 +1,15 @@
 # Canary plan: the first canary on one host (task yr3)
 
 > **What:** the plan for the first HomelabFS canary: what it shows, what must be true first, the steps from
-> installation to evidence with their tools and gaps, how it stays apart from production, and its tasks CN1 to CN12.
+> installation to evidence with their tools and gaps, how it stays apart from production, and its tasks CN1 to CN12;
+> and where its built parts are described.
 > **When:** before starting a CN task, before a canary run, or to see which part of a canary has no tool yet.
 > **Sections:** The canary in short; What it shows; What must be true first; Steps; A person and the tools;
-> Time and what is down; Apart from production; Tasks; Where older documents disagree; Decisions; Not checked.
+> Time and what is down; Apart from production; Tasks; Parts: as built; Where older documents disagree; Decisions; Not checked.
 > This summary is not normative; the text below decides.
 
-2026-12-24, plan only: nothing in it has run, and no tool was written for it. Read from `main` at `fd984a34`.
+2026-12-24, plan only: nothing in it has run on the lab. Read from `main` at `fd984a34`. Written since, tested and
+reviewed off the lab only: the tools of CN2 and CN4 ([as built](#parts-as-built)).
 
 ## The canary in short
 
@@ -52,7 +54,7 @@ All of it is read again by the run's own `check` (CN5); a point that cannot be r
 | B8 | No other run holds the lab or owes an end | `tools/lab/fence-window.sh owed` names no run; `~/.hfs-fence.lock` is free | per run |
 | B9 | Rocky runs; the three lab guests, the iormesh VMs and any other VM on f3 are stopped | `vm list`, `rocky-iormesh-check.sh` (both only read) | per run |
 | B10 | Memory: swap 0 on f3, and 13 GiB would be available with Rocky stopped | the W0 arithmetic of `nfs7-window.sh` | per run |
-| B11 | Disk: the canary's dataset has its quota, and the pool keeps 20% free after all of it is used | `zfs get`, `zpool list`; the rule is in [Capacity-plan](../Capacity-plan.md) | **dataset missing: CN2** |
+| B11 | Disk: the canary's dataset has its quota, and the pool keeps 20% free after all of it is used | `zfs get`, `zpool list`; the rule is in [Capacity-plan](../Capacity-plan.md) | **tool written (CN2), never on real ZFS**: `canary-dataset.sh verify` reads it |
 | B12 | The switch, Rocky's second network card and `nfs-utils` are there | `nfs7-net.sh status`, `nfs7-rocky.sh status` | left in place by r8 |
 | B13 | Nothing is left of an earlier run: no jail `hfsnfs7`, table, connection, mount or pin | `guestgate.sh check` does it for a gate; the same reads in CN5 | per run |
 | B14 | The canary's own tools passed their rehearsal off the lab, and the run sheet its review | CN9, CN10 | **missing** |
@@ -72,7 +74,7 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 |---|---|
 | Done | W: `plan` copies all tools into the evidence directory with their hashes; `check` reads B1 to B13. f3: the dataset; `nfs7-jail.sh apply` (jail, epair); the program is staged and its hash compared; `nfs7-serve.sh volume-init`, `start`. R: `nfs7-rocky.sh prep-net`; the client tools are staged; mount with `nfs7-client.sh` |
 | Exists | All of the jail, network, volume and mount tools, run on f3 and Rocky in r8 and r9 |
-| Missing | The dataset with its quota (CN2). The tools accept only runs named `nfs7-YYYYMMDD-rN`, and the lock's rule knows no `canary` (CN3). The written configuration has no `metrics` key (CN3). The driver (CN5) |
+| Missing | The dataset tool is written and not yet called by a driver (CN2, CN5). The tools accept only runs named `nfs7-YYYYMMDD-rN`, and the lock's rule knows no `canary` (CN3). The written configuration has no `metrics` key (CN3). The driver (CN5) |
 | Good | One ready line of the daemon; `nfs-status` has `serving` true and the reviewed hash; `health --probe ready` is 0; Rocky's mount has exactly the options of the [profile](../NFS6-result.md); statfs shows 64 MiB |
 | Stops it | Any point of B1 to B13 not true; a name, address or port in use; a wrong hash. Nothing is started after a refusal |
 | Way back | The cleanup of step 5. A volume that failed is kept |
@@ -83,7 +85,7 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 |---|---|
 | Done | R, on the canary's own volume, at most 15 min: `nfs7-client.py` `basic`, `rename`, `locks`, `mmap`; `guestgate-client.py` `ids`, `sqlite-paced`, `sqlite-check`; then a clean stop and start of the daemon on f3 and all data read again with O_DIRECT |
 | Exists | Every workload, used in r8 and r9. The [Stage 2 adapter](../Live-smoke-runner.md) is **not** usable here, see below |
-| Missing | One fixed list with an operation budget, and its evaluation (CN4, CN6) |
+| Missing | Its call from the driver (CN5) and its place in the evidence (CN6). The fixed list with its budget and its verdict are `tools/lab/canary_smoke.py` (CN4, built) |
 | Good | Every workload ends with its one RESULT line that passes; what was written is read back with the same hashes after the restart; at most 2,000 history operations used |
 | Stops it | Any failed workload: no watching begins. A workload over its time: the watchdog ends the volume (SIGUSR1), I/O gets an error and Rocky can unmount |
 | Way back | Unmount, stop the daemon, keep the volume, cleanup of the rest, a new run name |
@@ -100,7 +102,7 @@ f3 there. These are gaps of `cw3` (A4 to A6), and of its use on f3; this plan do
 |---|---|
 | Done | R: a paced workload in a systemd unit with a time limit. Every 5 min it appends to a ledger file, writes a file of 4 KiB to a new name, fsyncs, renames it, removes the oldest, and reads one older file back with O_DIRECT. It notes each acknowledged write in a log **outside** the volume. f3: a watcher in the background looks every 10 s and records every minute |
 | Exists | `nfs7-serve.sh heartbeat` and `deadman`: with no heartbeat for 120 s f3 itself fails the volume. `homelabfs health`, `metrics --textfile`, `nfs-status`, `status` (memory, swap) |
-| Missing | The paced workload (CN4). The watcher (CN7): today the heartbeat comes from the driver, so a sleeping workstation would end the canary after 2 min |
+| Missing | The unit and its start (CN5). The paced workload is `tools/lab/canary-client.py` (CN4, built). The watcher (CN7): today the heartbeat comes from the driver, so a sleeping workstation would end the canary after 2 min |
 | Good | No ledger entry missing or changed; memory under 512 MiB and not rising from hour to hour after the first; swap 0; history under 80%; the longest wait of one operation under 60 s outside planned failures; no line in the guest's log that the server does not respond |
 | Stops it | A limit below. The watcher then stops giving the heartbeat, or ends the volume at once |
 | Way back | As in step 2. The driver on the workstation can come back at any time and read `status` |
@@ -116,9 +118,16 @@ fixed at the start, is not over. If it dies or hangs, the dead-man fails the vol
 | `nfs-status` without an answer | 30 s | no heartbeat; the dead-man acts at 120 s |
 | Ledger check on Rocky | one wrong or missing entry | end, keep everything, no second try on this volume |
 
-The history is the tight one: with trim off nothing is given back ([Trim-runbook](../Trim-runbook.md)). 288 rounds of at
-most 25 operations are 7,200; with smoke (2,000) and the failures (1,000) that is 10,200, 62%. CN4 measures the real number
-per round. If it is over 25, the pace is lowered, not the limit raised.
+The history is the tight one: with trim off nothing is given back ([Trim-runbook](../Trim-runbook.md)). CN4 measured
+**16 operations a round** at the pace of 5 minutes ([CN4 as built](Canary-plan/02-workload.md)); the plan had assumed at
+most 25. 288 rounds are 4,608. Every twelfth round also runs the full check, which reads the ledger and every kept
+file: **28 operations** for such a round in the review's sample, 12 more than a plain one, so the 24 checks of a day
+add about 290. With smoke (2,000) and the failures (1,000) that is about 7,900, 48% of 16,384 (before the measurement:
+7,200 and 10,200, 62%). The budgets are 25 for a plain round and 40 for a round with a check, and tests hold both. If
+a kernel client is seen to need more, the pace is lowered, not the limit raised.
+
+The volume itself refuses growing commands from 14,336 operations (87.5%, its `growth_limit`), so the 90% of the
+table is reached only by removals and releases; the workload reads only from 80% and never gets there by writing.
 
 ### 4. Planned failures
 
@@ -148,7 +157,7 @@ watching between two. The first one that fails ends the canary; the others are n
 |---|---|
 | Done | R: the workload ends, last full check, unmount, `pin-check`; `nfs7-rocky.sh rollback`. f3: daemon stopped cleanly; logs, metrics and the watcher's record are copied to W **first**; `mark` passed, `nfs7-serve.sh cleanup`; `nfs7-jail.sh rollback`; the dataset is destroyed only if it is the run's own and empty. W: a new read of everything |
 | Exists | All rollbacks, and the order of `guestgate.sh cleanup` |
-| Missing | The dataset's removal (CN2); cleanup by the canary driver and its comparison with the state before (CN5) |
+| Missing | The dataset's removal is written (CN2), and wants the run directory empty first; cleanup by the canary driver and its comparison with the state before (CN5) |
 | Good | No jail, epair, table, connection, mount, pin, process, unit or dataset of the run; the lists of VMs, datasets, listeners and pf rules are as in `check`; `fence-window.sh owed` names no run |
 | Stops it | A mount that is left or cannot be read: nothing on f3 is changed, exit 3. A volume without the mark "passed" is never removed |
 | Way back | Run it again. By hand: [Guest-gate-run](../lab/Guest-gate-run.md#unmount-by-hand) |
@@ -240,6 +249,13 @@ Covered by open tasks, so no new one:
 | Packaging; restore; isolated exercises | `tr3`; `nv3`, `or3`, `t15`; `ov3`, `pv3` |
 | Budget and places for more volumes | `fv3`, `gv3` |
 
+## Parts: as built
+
+| Part | What |
+|---|---|
+| [1](Canary-plan/01-dataset-tool.md) | CN2, `canary-dataset.sh`: the dataset with its quota; the run on real ZFS; **what a person does on f3 before the first apply** |
+| [2](Canary-plan/02-workload.md) | CN4, the smoke list and the paced workload: the round, its log, the verdicts, the cost, what CN5 and CN9 keep to |
+
 ## Where older documents disagree
 
 Done by CN12 (task `0l5`, 2026-12-24): the nine statements listed here were compared with the code and with r9, and
@@ -263,13 +279,25 @@ Open points, each with the safest default taken. A review may change them.
 | D9 | Alerts | none; the limits act by themselves, and metrics are only recorded |
 | D10 | A failed volume | kept with its dataset until a person has looked; no automatic repair |
 | D11 | CN1 finds more than 1 s | the canary waits; no exception |
+| D12 | A round that was cut off (CN4) | `unknown`, for this check and every later one of the volume; CN6 and CN8 decide what a canary with a cut round is. The clean stops of F3 and of the unit (SIGTERM) end after the round and cut nothing |
+| D13 | Rounds on one volume (CN4) | at most 300 that write; then, and while the watcher's flag file exists, a round only reads |
+| D14 | Smoke without a measured use of the history (CN4) | `unknown`: the estimates in the list are not a measurement |
+| D15 | A start with neither `--first` nor `--resume` (CN4) | the identity file beside the log decides; CN5 never relies on it |
+| D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
+| D17 | A log line that is damaged right before a `START` (CN4) | taken as torn while written: the round is cut, `unknown`; anywhere else it is `fail` |
+| D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
 
 - Nothing was read on f3, f2 or Rocky, and the task list was not read. The state of a task is what documents say.
-- Whether a snapshot job on f3 would cover `zroot/hfs-canary`: unknown from this repository. CN2 refuses if it does.
+- A snapshot job on f3 covers `zroot/hfs-canary` today (`"zroot<": true`, read on 2026-12-25); CN2 refuses until the line of L1 is in.
 - Whether the jail tool accepts a run directory that is already a mounted dataset: its code keeps an existing directory, not run.
-- Estimated times and the operations per round are not measured. No test of the code was run for this plan but the quick set.
+- CN2: the changes of the second look (L2 to L4) ran on the model only, and no real `zfs` was ever ended by the time
+  limit. On f3 only the reader ran, read-only; the crontabs are not read. Not measured: M10 (a power cut around
+  `zfs create` and `zfs destroy`) and `used` after very many small files.
+- Estimated times are not measured. The operations per round are measured with the test client, not with a kernel
+  client: which calls Rocky's client really sends for a round, and what the smoke uses, is first seen in CN9 or on the lab.
+  No test of the code was run for this plan but the quick set.
 - What `sr3` is: documents only refer to it.
 - An unexplained failure of a storage crash test on small cloud machines, seen twice ([Progress-report](../Progress-report.md)), is
   open. It counts as a possible fault: the full suite of B4 must pass without it.

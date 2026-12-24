@@ -135,7 +135,8 @@ type headroom struct {
 	FreeDiskBytes   int64  `json:"free_disk_bytes"`
 }
 
-func (t *Transport) headroom(ctx context.Context, want labrunner.Budget) (headroom, error) {
+// floor is what must be left when the run has used all that its budget allows, or 0.
+func (t *Transport) headroom(ctx context.Context, want labrunner.Budget, floor int64) (headroom, error) {
 	var h headroom
 	out, err := t.read(ctx, Host, "memory", "sysctl -n hw.pagesize vm.stats.vm.v_free_count")
 	if err != nil {
@@ -164,6 +165,9 @@ func (t *Transport) headroom(ctx context.Context, want labrunner.Budget) (headro
 	}
 	if h.FreeMemoryBytes < want.HostHeadroomBytes || h.FreeDiskBytes < want.DiskBytes {
 		return h, refused("the owner has %d bytes of memory and %d of disk free, the plan needs %d and %d", h.FreeMemoryBytes, h.FreeDiskBytes, want.HostHeadroomBytes, want.DiskBytes)
+	}
+	if h.FreeDiskBytes-want.DiskBytes < floor {
+		return h, refused("the owner has %d bytes of disk free; after the plan's %d it could not keep live.min_free_bytes, %d", h.FreeDiskBytes, want.DiskBytes, floor)
 	}
 	return h, nil
 }

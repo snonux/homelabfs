@@ -18,6 +18,8 @@ const (
 	noUsedBytes = "the plan does not set live.daemon_facts, so nobody asks for the used bytes of the volume"
 	noFacts     = "the plan does not set live.daemon_facts, so nobody compares what the daemon knows of its host"
 
+	noFloor = "the plan does not set live.min_free_bytes, the space that must be left"
+
 	// How old an answer of the disk may be. The daemon asks for its file system every 10 s
 	// and looks at the volume's directories every minute.
 	maxFSAge, maxDiskAge = 60, 180
@@ -120,7 +122,7 @@ func (c hostCompared) sameRun() error {
 // a second younger than the time between the answers, but not two.
 func (c hostCompared) space() error {
 	if c.MinFreeBytes <= 0 {
-		return refused("the plan does not set live.min_free_bytes, the space that must be left")
+		return refused("%s", noFloor)
 	}
 	if c.sameRun() != nil {
 		return nil // said already

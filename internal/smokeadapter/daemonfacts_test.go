@@ -47,6 +47,7 @@ func TestCleanupWithDaemonFacts(t *testing.T) {
 func TestDaemonFactsAreOff(t *testing.T) {
 	t.Parallel()
 	m := writing(t, "").asks(t)
+	m.ranClean(t)
 	m.req.Plan.Live.DaemonFacts = false
 	for operation, want := range map[string]string{"L09": noUsedBytes, "L10": noFacts} {
 		r, err := m.step(t, operation)

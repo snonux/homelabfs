@@ -78,16 +78,12 @@ func (o *OneOrder) Empty() bool {
 }
 
 // Reservation is one grant that a memory role is asked to retain, ordinary or phase.
-// Certificates are A's, oldest first and without a gap: of each slot after the last one
-// that this M knows, up to the predecessor. It skips older ones at the front. A itself
-// needs none.
 type Reservation struct {
-	Grant        record.NormalRef
-	Slot         record.OrderedSlot
-	Predecessor  *record.SelectedRef
-	Baseline     record.Hash
-	Cuts         []record.NormalCut
-	Certificates [][]byte
+	Grant       record.NormalRef
+	Slot        record.OrderedSlot
+	Predecessor *record.SelectedRef
+	Baseline    record.Hash
+	Cuts        []record.NormalCut
 }
 
 // Admit reserves the slot of r, or refuses: ErrConflict for a serial that either role
@@ -142,12 +138,8 @@ func (o *OneOrder) descends(r Reservation) error {
 		return fmt.Errorf("%w: the first slot names another baseline", ErrOrder)
 	}
 	if o.head == nil {
-		at, err := o.follow(r.Certificates)
-		if err != nil {
-			return err
-		}
-		if !sameCut(at, r.Predecessor) {
-			return fmt.Errorf("%w: the certificates do not lead to the predecessor", ErrOrder)
+		if !sameCut(o.last, r.Predecessor) {
+			return fmt.Errorf("%w: the certificates that B has do not lead to the predecessor", ErrOrder)
 		}
 		return nil
 	}
@@ -159,17 +151,14 @@ func (o *OneOrder) descends(r Reservation) error {
 
 // noFork refuses another certificate at the last slot itself. mu is held.
 func (o *OneOrder) noFork(r Reservation) error {
-	if o.descent && len(r.Certificates) != 0 {
-		return fmt.Errorf("%w: certificates that nobody asked for", ErrOrder)
-	}
 	if o.last != nil && (r.Predecessor == nil || r.Predecessor.Slot.Serial == o.last.Slot.Serial && *r.Predecessor != *o.last) {
 		return fmt.Errorf("%w: a fork of the last slot", ErrOrder)
 	}
 	return nil
 }
 
-// Learn takes certificates ahead of a grant, so that a long time without a slot for B
-// ends in no long proof: as in a Reservation, all of them or none. What B knows already
+// Learn takes A's certificates, oldest first and without a gap, all of them or none: those
+// of each slot after the last one that B knows, before B gets the grant behind them. What B knows already
 // may come again, for A cannot know that an answer (Taken) was lost. Beside an open slot
 // only that is taken: A cannot know either that the grant behind it came through.
 func (o *OneOrder) Learn(certificates [][]byte) error {

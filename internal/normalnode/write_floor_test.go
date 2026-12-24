@@ -46,7 +46,7 @@ func TestDiskRoom(t *testing.T) {
 	if space.Free = 3 * slot; d.sparesAgain(t.Context()) || !d.spares(t.Context(), 5) {
 		t.Error("the creators send again without the room of a slot")
 	}
-	for free, want := range map[uint64]bool{slot + segment.CheckpointRoomBytes + floorFrameDisk: true, slot + segment.CheckpointRoomBytes + floorFrameDisk - 1: false} {
+	for free, want := range map[uint64]bool{slot + 4*(2048+128<<10): true, slot + 4*(2048+128<<10) - 1: false} {
 		if space.Free = free; d.sparesCheckpoint(t.Context(), true) != want || d.sparesCheckpoint(t.Context(), false) {
 			t.Errorf("a checkpoint that a trim waits for with %d free: not %v", free, want)
 		}
@@ -135,17 +135,18 @@ func TestCatchUpWaitsForRoom(t *testing.T) {
 
 // C's disk has no more than what it keeps for granted writes while B trims a stream (review
 // F2). The checkpoint that this waits for is written all the same, down to its own limit, else one
-// such node ends the trims of all. A release that C does not have yet is a frame like others:
-// it waits for room, and the trim with it.
+// such node ends the trims of all. A release that C does not have yet, and B's checkpoints in front
+// of it, go down as far.
 func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 	for name, c := range map[string]struct {
 		has  bool
 		free func(*diskRoom) uint64
 		done bool
 	}{
-		"at what is kept":     {true, (*diskRoom).kept, true},
-		"at its own limit":    {true, func(d *diskRoom) uint64 { return d.slot }, false},
-		"without the release": {false, (*diskRoom).kept, false},
+		"at what is kept":                       {true, (*diskRoom).kept, true},
+		"at its own limit":                      {true, func(d *diskRoom) uint64 { return d.slot }, false},
+		"without the release":                   {false, (*diskRoom).kept, true},
+		"without the release, at its own limit": {false, func(d *diskRoom) uint64 { return d.slot }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -172,8 +173,138 @@ func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 			if w.trimmed(s.Stream()) != c.done {
 				t.Errorf("trimmed: %v, C: %+v", !c.done, node.current().receiver.Status(s.Stream()))
 			}
-			free.Store(1 << 40)
+			free.Store(node.roles.room.kept()) // no room for ordinary frames is needed to go on
 			w.finish(s.Stream())
 		})
+	}
+}
+
+// However many copied checkpoints come first, what follows them up to the unlink finds its room
+// (review T3): the release behind them, its checkpoint, and then a release of this node with its
+// intent and its anchor, which nobody asks for. The open slot loses nothing.
+func TestTrimFramesLeaveRoomForWhatFollows(t *testing.T) {
+	var free uint64
+	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)
+	const small = 2048
+	for _, start := range []uint64{d.kept(), d.slot + 6*smallFile, d.slot + 6*smallFile + 1, d.slot + 7*smallFile - 1} {
+		free = start
+		took := 0
+		for ; d.sparesCopy(t.Context(), small, receiver.CopiedCheckpoint); took++ {
+			free -= smallFile
+		}
+		if took == 0 || d.sparesCopy(t.Context(), small, receiver.Ordinary) {
+			t.Errorf("%d checkpoints from %d", took, start)
+		}
+		for i, spares := range []func() bool{
+			func() bool { return d.sparesCopy(t.Context(), small, receiver.CopiedRelease) },
+			func() bool { return d.sparesCheckpoint(t.Context(), true) },
+			func() bool { return d.sparesTrim(t.Context(), ownRelease) },
+		} {
+			if !spares() {
+				t.Errorf("from %d: step %d finds no room", start, i)
+			}
+			free -= smallFile
+		}
+		if free -= 2 * smallFile; free < d.slot {
+			t.Errorf("from %d: the open slot lost %d bytes", start, d.slot-free)
+		}
+	}
+	free = d.kept()
+	if d.sparesCopy(t.Context(), small+1, receiver.CopiedRelease) || d.sparesCopy(t.Context(), small+1, receiver.CopiedCheckpoint) {
+		t.Error("a large frame goes below what is kept")
+	}
+}
+
+// What another node confirmed before, for a copy that lags (review T2): the newest one within the
+// copy, however far that node is ahead, and never one beyond it. Few are kept, and none by a
+// node that trims nothing.
+func TestProgressTableKeepsOneWithinTheCopy(t *testing.T) {
+	n := newCatchUpNet(t, 58)
+	s, b, session := n.stream(roleC, "c"), n.w.nodes[roleB].launch, id(9)
+	table := newProgressTable()
+	take := func(through uint64) {
+		t.Helper()
+		ref, err := record.NormalReference(n.frame(s, roleC, through))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := table.take(b, session, n.checkpointOf(roleB, 10+through, s, ref).Frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	within := func(end uint64) uint64 {
+		t.Helper()
+		frame := table.within(b, s, end)
+		if frame == nil {
+			return 0
+		}
+		return durableOf(t, frame)
+	}
+	take(1)
+	take(2)
+	if within(1) != 0 || within(2) != 2 {
+		t.Error("an older one is kept without trims")
+	}
+	table.keepOlder()
+	// The copy is always two frames behind, and is looked at only now and then.
+	for through := uint64(3); through <= 40; through++ {
+		take(through)
+		end := through - 2
+		if through%7 == 0 {
+			table.reached(func(record.OriginStream) uint64 { return end })
+		}
+		if got := within(end); got > end || through > 14 && got+14 < end {
+			t.Errorf("%d with a copy to %d", got, end)
+		}
+		if kept := len(table.older[b][s]); kept > olderKept {
+			t.Fatalf("%d are kept", kept)
+		}
+	}
+	// The copy stands still at 38, and the other node goes on.
+	stands := within(38)
+	for through := uint64(41); through <= 60; through++ {
+		take(through)
+		table.reached(func(record.OriginStream) uint64 { return 38 })
+	}
+	if got := within(38); stands == 0 || got != stands || within(60) != 60 {
+		t.Errorf("%d, then %d", stands, got)
+	}
+	table.reached(func(record.OriginStream) uint64 { return 60 })
+	if len(table.older[b]) != 0 {
+		t.Error("older ones are kept for a copy that has all")
+	}
+	take(61)
+	table.keep(func(record.Launch) bool { return false })
+	if within(60) != 0 {
+		t.Error("a forgotten launch is still known")
+	}
+}
+
+// While frames come, the older checkpoints move on with the copy. So when B gets low it still has
+// one of A near the end of its copy, and not only one from the beginning.
+func TestOlderCheckpointsFollowTheCopy(t *testing.T) {
+	w := newTrimWorld(t, 7140)
+	b, a, s := w.svc[roleB], w.w.nodes[roleA].launch, w.own(roleC)
+	copied := func() uint64 { return b.current().receiver.Status(s.Stream()).Through }
+	const rounds = 8
+	for range rounds {
+		n := s.Next()
+		w.write(roleC, 1)
+		w.until("the frame at A and B", func() bool { return w.through(roleC, roleA) >= n && copied() >= n })
+	}
+	free, room := w.lowNode(roleB)
+	free.Store(room.kept())
+	end := copied()
+	for range rounds {
+		n := s.Next()
+		w.write(roleC, 1)
+		w.until("the frame at A", func() bool { return w.through(roleC, roleA) >= n })
+	}
+	if copied() != end {
+		t.Fatalf("B took frames up to %d", copied())
+	}
+	frame := b.transport.table.within(a, s.Stream(), end)
+	if frame == nil || durableOf(t, frame)+4 < end {
+		t.Errorf("no checkpoint of A near %d", end)
 	}
 }

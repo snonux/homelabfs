@@ -555,3 +555,31 @@ func TestDaemonPathComesOnlyFromASmokeVolume(t *testing.T) {
 		t.Error("ssh ran")
 	}
 }
+
+// Preflight says it before anything is made: the whole budget and the floor beyond it must be
+// free, and a plan that wants the daemon's facts must have a floor.
+func TestPreflightKnowsTheFloor(t *testing.T) {
+	const disk = 1 << 30 // of the plan
+	for name, tc := range map[string]struct {
+		free, floor int64
+		facts       bool
+		want        string
+	}{
+		"no floor":            {disk, 0, false, ""},
+		"just enough":         {disk + 1<<20, 1 << 20, true, ""},
+		"a KiB too few":       {disk + 1<<20 - 1024, 1 << 20, true, "could not keep live.min_free_bytes, 1048576"},
+		"only the floor":      {disk, disk, true, "could not keep live.min_free_bytes"},
+		"without the facts":   {disk, 1, false, "could not keep live.min_free_bytes"},
+		"the highest":         {disk * 5, 1<<63 - 1, true, "could not keep live.min_free_bytes"},
+		"facts and no floor":  {disk, 0, true, noFloor},
+		"not even the budget": {disk - 1024, 1, true, "the plan needs"},
+	} {
+		l := newLab(t, "preflight")
+		l.req.Plan.Live.MinFreeBytes, l.req.Plan.Live.DaemonFacts = tc.floor, tc.facts
+		l.answers["host df -Pk /var/db/homelabfs-smoke"] = answer{out: fmt.Sprintf("Filesystem 1024-blocks Used Available Capacity Mounted on\nzroot/var 9999999 1 %d 1%% /var\n", tc.free>>10)}
+		r, err := l.run(t)
+		if err != nil || slices.Contains(r.Checks, "headroom") != (tc.want == "") || !strings.Contains(r.Message, tc.want) {
+			t.Errorf("%s: %q, %q, %v", name, r.Checks, r.Message, err)
+		}
+	}
+}

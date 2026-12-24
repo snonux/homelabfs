@@ -406,8 +406,8 @@ func EncodeControl(c NormalControl) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if transactionControlKind(kind) && len(payload) > MaxTransactionControl {
-		return nil, failure("transaction control size")
+	if limit, what := controlLimit(kind); limit > 0 && len(payload) > limit {
+		return nil, failure(what)
 	}
 	if err := controlContext(c); err != nil {
 		return nil, err
@@ -430,8 +430,8 @@ func DecodeControl(data []byte) (NormalControl, error) {
 	if len(body) < controlHeaderBytes {
 		return c, failure("normal control header size")
 	}
-	if transactionControlKind(kind) && len(body)-controlHeaderBytes > MaxTransactionControl {
-		return c, failure("transaction control size") // before any field is allocated
+	if limit, what := controlLimit(kind); limit > 0 && len(body)-controlHeaderBytes > limit {
+		return c, failure(what) // before any field is allocated
 	}
 	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
 		return NormalControl{}, err
@@ -489,6 +489,9 @@ func controlPayload(kind uint16) any {
 	case ControlPlacementAckKind:
 		return PlacementAck{}
 	}
+	if p := orderPayload(kind); p != nil {
+		return p
+	}
 	return transactionPayload(kind)
 }
 
@@ -509,7 +512,7 @@ func controlKind(payload any) uint16 {
 	case PlacementAck:
 		return ControlPlacementAckKind
 	}
-	return 0
+	return orderControlKind(payload)
 }
 
 // controlContext checks the body against its own header: who may originate it.
@@ -523,6 +526,10 @@ func controlContext(c NormalControl) error {
 		valid = p.Stream.Origin == h.Sender.Node
 	case Published:
 		valid = p.Selected.Slot.Sequencer == h.Sender && p.Selected.Slot.Authority == h.Authority && p.Grant.Creator == h.Sender && p.Result.Stream.Origin == h.Receiver.Node
+	case OrderKnown:
+		valid = validOrderKnown(h, p)
+	case OrderCertificates:
+		valid = validOrderCertificates(h, p)
 	}
 	if !valid {
 		return failure("normal control sender/body binding")

@@ -222,6 +222,12 @@ each other, so a node that offers 7 has **no session** with one that offers 3.
 Before a key may offer it, every node must run a version that knows the bit, and
 all nodes then change together, as with any normal wire change.
 
+Feature bit 3 (r15 slice 4d-2, 2026-12-24) adds the two kinds of the one order, 47 and 48
+([Normal-format](Normal-format/02-control-async-release-transition.md#the-one-order-of-a-and-b-r15)),
+and phase grants (records 40 to 53) as live DATA. It needs bit 2, so the descriptor has
+`features` = 15, and all that is said here of 7 holds for it too: no key offers it, and it
+is never lowered, neither to 7 nor to 3.
+
 R02 fixes the carriage (decided 2026-12-12 under the owner's delegation; the
 owner may override). A runtime HELLO and HELLO_OK use the protocol 3.0 envelope
 on the control class with a 72-byte body: the 48-byte HELLO layout above with
@@ -239,7 +245,7 @@ The class is fixed by control kind, and any other class fails:
 | Class | Control kinds |
 |---|---|
 | Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45), `EarlierDataChecked` (kind 14, 9d5) |
-| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6), the transaction kinds 40 to 46 (r15) |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6), the transaction kinds 40 to 46 (r15), `OrderKnown` and `OrderCertificates` (kinds 47 and 48, r15) |
 
 Ordering:
 
@@ -252,6 +258,9 @@ Ordering:
   peer's READY. One more closes the session, with a security event; one that only
   waits gives none. What waits ends with its session, and a later session with
   the same ID does not get it.
+- `OrderCertificates` for a grant whose memory is B, and the frame that opens that slot at B,
+  go one after the other on the live connection; so do B's acceptances and an `OrderKnown`
+  that B says after them. A `DURABLE` is not sent for a phase choice or result (r15).
 - Bulk carries only historical forwarding and catch-up: with
   `all_origin_retention`, a creator's own frames
   ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
@@ -282,6 +291,11 @@ The future Authorizer checks each control kind against the roles that
   2: 40 to 43 from ORIGIN to SEQUENCER, 44 to 46 back. A sequencer without a
   transaction service answers each ask with `TransactionRefusal` and keeps the
   session;
+- `OrderKnown` goes only from the installed owner partner to its sequencer and
+  `OrderCertificates` only back, on a session that negotiated feature bit 3;
+- a phase grant (records 40 to 53, live DATA) needs bit 3 too. It goes from the installed
+  SEQUENCER to the ORIGIN that it names, or, if that is the sequencer itself, to the owner
+  partner as its MEMORY, and it names the right memory;
 - until both READYs arrive on the current session, only `SessionManifest`,
   `SessionReady`, `FormationVote`, `EarlierDataChecked` and historical-forwarding DATA are
   allowed. Every other
@@ -302,7 +316,7 @@ rule ("always assume the default": fail closed, smallest scope):
 
 - The control connection's HELLO and HELLO_OK use the 3.0 envelope with the
   72-byte runtime greeting, carrying the descriptor the Negotiator advertises.
-  Only features 3 is offered (7 after the switch that no daemon calls, r15); without an advertisement (for example no
+  Only features 3 is offered (7 or 15 after the switches that no daemon calls, r15); without an advertisement (for example no
   installed authority) nothing is offered and every control handshake fails.
   Each side requires the peer's descriptor to equal its own. A normal Endpoint
   refuses a 1.0 control greeting and a 1.0 Endpoint refuses the 3.0 one.
