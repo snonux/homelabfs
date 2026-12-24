@@ -18,6 +18,7 @@
 - **6c5c2 (`6132cadd`): PASS, may be merged.** B1 to B3 are closed; C1 and C2 are small. Without the key one thing changes, on purpose: a foreign pointer refuses a publication. See "6c5c2".
 - **6c5d (`ea010159`): PASS, may be merged (off by default).** No acknowledged write was lost in any attack. S1 (the status is too good in two cases) and S2 (two tests are gone that should be there) are small. See "6c5d".
 - **6c5e (`f1ff1dbc`): PASS, may be merged (off by default).** No frame goes that anything still needs. L1 (a full view can say "later" without an end, and the status is silent) is to be closed before a guest writes through this path. L2 is small. See "6c5e".
+- **6c6 (`00bc1fdc`): PASS, may be merged (off by default).** No volume without the key changes, no operation has a second effect, and image and claims stay joined. L1, L2 and `refuseBehind` are cured. P1 (a long pass counts as late) and P2 (one sentence of the design) block nothing. See "6c6".
 
 # Design 6c
 
@@ -999,3 +1000,38 @@ The questions:
 7. *Key off.* The same answers: C's messages again, in order, backwards and changed, after a loss at each of 14 messages, give the same 45 transcripts on main and here (kinds, errors, and whether the bytes were sent before; not the raw bytes). A full view is `NoSpace` at the same mutation. By reading, only two fields are kept in addition.
 
 Mine are green with `-race`, about 50 s. `go vet` is clean, for FreeBSD too. Not done: the full suite, the lab, a run with a real NFS client, a run on FreeBSD.
+
+# 6c6
+
+`00bc1fdc` against `9d5-6c5e` (`f1ff1dbc`). Tests: branch `9d5-review-6c6-tests` (`cf4b79df`): `internal/normalnode/r9d56c6_test.go`.
+
+**Verdict: PASS, may be merged (off by default).** I found no concrete failure. The cures of L1, L2 and `refuseBehind` hold. P1 and P2 block nothing.
+
+**P1 (before the key is offered). A healthy pass over a long history can count as late.** A pass that runs for more than 30 s (`clientPassLimit`) is reported as late, and from then until it ends a full view answers `NoSpace`, though this very pass will make room (`tellLate`, `makesRoom`).
+I measured 0.30 ms a slot (slots 400 to 1,200, small writes, disks in memory), so 10 s at 32,768: his number is right here. The margin is a factor of three. A slower machine or disk uses it up, and then every pass near the end of the ledger does this. Nothing is lost, and the answer ends with the pass.
+*Cure:* measure it on the lab with the 440 GB that the design already names; if it is near 30 s, let the limit grow with the history, or count a pass as late only when it makes no progress.
+
+**P2 (one sentence of the design).** "Neither publishes over it" is true of the older software, but not because it does not know version 3. I gave it (`f1ff1dbc`, without the key) a store of version 3 in a test where both have the same authority and the view has every claim from slot 1: it took the checkpoint for a damaged one and published version 1 over it. With the key it refused there.
+No daemon gets into this state. An authority names the incarnation of its sequencer, so a later process has another one, and `gather` refuses the store by its lineage (by reading). *Cure:* name that reason in the sentence, since whoever lets a view continue an earlier lineage loses the protection.
+
+The questions:
+
+1. *Volumes without the key, and single-server ones.* The same. One history of 45 operations on a local store, in both checkouts: the same image and the same 8 files, byte for byte, and the same answers to six bad catalogs. Each software reads the other's stores of versions 1 and 2, with and without the key, with the same result; client IDs are random, so I did not compare those bytes.
+   Shared functions: `uniqueJSON` now flattens embedded structs, and the only one is `flooredWire`. `catalogImage` now shows the floor of a trimmed local store, but `Export` refuses such a store before that, and the projection has the image's own floor. No decision differs.
+2. *Who can ask for a receipt that is gone.*
+   - A repeat, on the same session or a new one: every message that C ever sent, twice, and a CANCEL for each operation. A says word for word what it said before the retirement; no slot, no ledger entry, no byte changes.
+   - `Restore`: each operation up to K and after it, at its own position and at the next one, gets `Stale`.
+   - A restart of A starts empty under another authority, and no transition reads these images (by reading).
+   - The storage core's own replay never meets a floor: `Open`, `Restore` and `EncodeImage` refuse one before they write.
+   - The NFS client's retry becomes a new operation, as before; nothing here sends an old ID again. Not run with a real client.
+3. *Image and claims.* Always joined. With a volume filled up into the room of the receipts, A was killed at every step of the next pass, and in a second run each step failed alone. In 60 histories in which every disk of the cluster fails, and in 12 with random restarts and failed passes, the checkpoint left on the disk was restored and every later write replayed; where A had no slot open, the files are A's. Without `ForgetReceipts` this fails with `NO_SPACE`, so the test sees D3.
+   A checkpoint with a floor is healed to the same bytes. A slot without an effect has no position, and the check allows for it.
+4. *Versions.* One store with 1, 2 and 3: each is read, 2 and 3 are restored and replayed. Without the key nothing is written over version 3, whole or damaged, and the claims stay. With the key back a whole one goes on. A damaged one stops a new producer for good, without a loss: only the lifetime that published knows its list, as in 6c5c. For older software see P2.
+5. *The bounds.* At 63 claims "later", and one pass makes room, at three heights of the floor. At the last entry of the ledger `NoSpace`, also after a pass that retires everything: for good, and the checkpoint there can be restored. A volume with only the newest receipts in the way says `NoSpace`, and takes the write once they left. That is as he decided and wrote down.
+6. *The cures.* **L1:** the fifth kept pass over one slot gives `NoSpace`. Failed passes in between neither reset nor hasten the count, and one good turn clears the answer and the status. The status warns from the first one. **L2:** the older checks want exactly `Unavailable`. **`refuseBehind`:** 20 repeats of a finished operation among 40 writes of B and C each hear `Stale`, take no place, and hold up nobody. Without the key the order is as before.
+   *The two older tests:* the change is right in both. A turn that keeps claims is no longer `OK`; and in the model without copies the memory role always holds the slots, so `errKept` is the expected end there, and only that error is let through.
+7. *The cost.* This slice adds nothing that I can measure (297 ms before, 302 now, at slot 320 with the largest writes). A pass holds up neither writes nor answers: with a pass slowed to 0.7 s, 88 writes beside it took 9 ms, at most 15, against 9 and 12 alone. What a client feels is only a full view that waits for the pass, and P1.
+
+A correction to my 6c5d review: the simulated network drops a second REQUEST, so my repeats there never reached A with one. They do now, before and after the retirement, and the answers are the same.
+
+Mine are green, with `-race` too; there the kills at every step take about two minutes, and one count that asked for too many checkpoints with a floor was lowered. `go vet` is clean, for FreeBSD too. Not done: the full suite, the lab, a history near the full ledger, a real disk under the cost, a real NFS client, a run on FreeBSD.
