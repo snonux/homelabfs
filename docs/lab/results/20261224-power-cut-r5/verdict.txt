@@ -1,0 +1,44 @@
+PASS runs
+  power-cut-20261224-r5: rounds 1 to 10, FreeBSD binary 2e96abfa87ce
+  power-cut-20261224-r5: its state says that the window began, and no end: it runs yet, or its driver was killed
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS write
+  20 samples, 16 needed
+PASS checkpoint
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 672: IO: payload block checksum mismatch: block 0: block 0 of f000045 holds what command 176 gave it (a version since the checkpoint; checkpoint after 173)
+  round 10 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 747: IO: payload block checksum mismatch: block 1: block 1 of f000057 holds what command 197 gave it (a version since the checkpoint; checkpoint after 194)
+  10 samples, 8 needed
+  blocks behind the rebuilds: 0 at the checkpoint, 2 at a version since the checkpoint, 0 a mix
+PASS rotation
+  10 samples, 6 needed
+PASS start
+  round 4 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 1364: IO: payload block checksum mismatch: block 0
+  round 9 start: rebuilt, not reused: storage: kept store not reused: redo source sequence 1051: IO: payload block checksum mismatch: block 0: block 0 of f000071 stands at the checkpoint (after 276); command 277 was the first to rewrite it
+  8 samples, 6 needed
+  1 of 9 starts rebuilt and were not cut in their start
+  blocks behind the rebuilds: 2 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+PASS tear
+  120 samples, 96 needed
+PASS trim
+  round 10 trim: 1 blocks accepted by the redo merge rule
+  10 samples, 8 needed
+PASS pace
+  10 samples, 8 needed
+PASS pointer
+  10 samples, 8 needed
+  0 of 10 starts rebuilt and were not cut in their start
+COUNTED torn tails
+  tear4k: 0 of 40 streams end in half a frame
+  tear66k: 0 of 40 streams end in half a frame
+  tear1m: 0 of 40 streams end in half a frame
+  volumes: 0 of 80 starts were refused for half a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+INCONCLUSIVE full
+  0 of 4 attempts
+COUNTED full inside a frame
+  0 of 0 attempts with a write that failed inside a frame, at 0 different sizes
+INCONCLUSIVE all
+  10 of 10 rounds count, 8 needed
+  power-cut-20261224-r5: its state says that the window began, and no end: it runs yet, or its driver was killed
+  full is INCONCLUSIVE

@@ -1,0 +1,52 @@
+== 2026-12-24T10:12:25Z 15.1-RELEASE-p2
+OK uid: 0
+OK kern.boot_id bytes: 16
+OK commands missing in the helper PATH: 
+OK pwait wchan: kqread
+OK pwait command line: pwait -v 85878
+OK pwait -v output: 85878: exited with status 1.
+OK lockf: a detached child does not hold the lock
+OK /var type and owner: Directory 0
+OK /var/db type and owner: Directory 0
+OK /zroot type and owner: Directory 0
+OK /zroot/bhyve type and owner: Directory 0
+OK /zroot/bhyve/homelabfs-lab type and owner: Directory 0
+OK /zroot/bhyve/homelabfs-lab/hfs-test0 type and owner: Directory 0
+OK guest config type and owner: Regular File 0
+OK guest memory: 2G
+OK guest uuid is lower-case and complete
+OK guest disk0.img: Regular File
+OK guest disk1.img: Regular File
+OK guest vm list row: hfs-test0 hfslab No Stopped
+vm list run 1: 0.12 s
+vm list run 2: 0.11 s
+vm list run 3: 0.14 s
+vm list run 4: 0.16 s
+vm list run 5: 0.16 s
+OK slowest vm list 0.16 s (limit 1.5; arm fails at about 2)
+OK exit status of the last guest stop: 1
+OK bhyve title: bhyve: rocky (bhyve)
+OK procstat -b: /usr/sbin/bhyve
+OK ps lstart: Thu_Dec_24_10:07:32_2026
+OK no lifecycle call runs
+OK no lifecycle call runs
+OK vm list hfs-test0: Stopped
+OK no vmm context hfs-test0
+OK no process names hfs-test0
+OK vm list hfs-test1: Stopped
+OK no vmm context hfs-test1
+OK no process names hfs-test1
+OK vm list hfs-test2: Stopped
+OK no vmm context hfs-test2
+OK no process names hfs-test2
+OK no hfs-zq3 launch
+OK only bhyve and vm-bhyve name rocky
+memory: RSS of Rocky's bhyve 422412 KiB, its largest object 306527 pages, 960278 free pages of 4096, ARC 9391278208, its floor 527494912
+AFTER-STOP 14052616576
+OK /var/db/homelabfs-fence is absent
+OK authorized_keys type and owner: Regular File USER
+authorized_keys: 4 lines, sha256 f3a430576332f435ebf5e7225f5df1243bfd7c6cb5a13c219b05b2dfdb6a3d5c
+OK other AuthorizedKeysFile: 
+sshd_config: Match User f3sctl
+sshd_config:     ForceCommand /usr/local/bin/f3sctl agent
+/var/db is on zroot/ROOT/default, sync standard

@@ -1,0 +1,37 @@
+2026-12-24T10:26:27Z intent rocky-stopped
+2026-12-24T10:26:31Z result rocky-stopped rc=0
+2026-12-24T10:26:33Z intent guest-started
+2026-12-24T10:26:43Z intent clean power-cut-20261224-r4
+2026-12-24T10:28:57Z intent cut 01 of pid 93908
+2026-12-24T10:29:17Z result cut 01
+2026-12-24T10:29:19Z intent guest-started
+2026-12-24T10:29:51Z intent cut 02 of pid 97238
+2026-12-24T10:30:08Z result cut 02
+2026-12-24T10:30:09Z intent guest-started
+2026-12-24T10:30:38Z intent cut 03 of pid 402
+2026-12-24T10:30:59Z result cut 03
+2026-12-24T10:31:00Z intent guest-started
+2026-12-24T10:31:33Z intent cut 04 of pid 3519
+2026-12-24T10:31:57Z result cut 04
+2026-12-24T10:31:58Z intent guest-started
+2026-12-24T10:32:27Z intent cut 05 of pid 6668
+2026-12-24T10:32:48Z result cut 05
+2026-12-24T10:32:49Z intent guest-started
+2026-12-24T10:33:22Z intent cut 06 of pid 9717
+2026-12-24T10:33:40Z result cut 06
+2026-12-24T10:33:41Z intent guest-started
+2026-12-24T10:34:09Z intent cut 07 of pid 12842
+2026-12-24T10:34:31Z result cut 07
+2026-12-24T10:34:32Z intent guest-started
+2026-12-24T10:35:04Z intent cut 08 of pid 15959
+2026-12-24T10:35:24Z result cut 08
+2026-12-24T10:35:25Z intent guest-started
+2026-12-24T10:35:52Z intent cut 09 of pid 19098
+2026-12-24T10:36:10Z result cut 09
+2026-12-24T10:36:11Z intent guest-started
+2026-12-24T10:36:55Z intent cut 10 of pid 22289
+2026-12-24T10:37:14Z result cut 10
+2026-12-24T10:37:16Z intent guest-started
+2026-12-24T10:38:00Z intent rocky-started
+2026-12-24T10:43:10Z intent rocky-started
+2026-12-24T10:48:47Z intent rocky-started
