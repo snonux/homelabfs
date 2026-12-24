@@ -157,7 +157,8 @@ worked, or that a repeated REMOVE or RENAME can hit a name that was made anew.
 
 C1 to C4 are met, and so are the non-blocking items 1 to 5. No new condition: from this review nothing
 stands in the way of the merge, or of the key for the steps on Rocky. Three small things are left
-below. The branch contains `origin/main` `2be2a950`.
+below. `origin/main` is at `9bc27ec7` by now: the merge conflicts in `docs/Index.md` only, which
+`tools/docs/doc_index.py` generates. No other file was changed on both sides.
 
 ## C1. Configuration and program
 
