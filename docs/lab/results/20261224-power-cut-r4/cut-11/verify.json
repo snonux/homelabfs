@@ -1,0 +1,254 @@
+[
+ {
+  "job": "plain",
+  "outcome": "ok",
+  "error": "",
+  "logged": 211,
+  "at": 212,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "reuse",
+  "outcome": "ok",
+  "error": "",
+  "logged": 175,
+  "at": 176,
+  "reused": true,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "commit",
+  "outcome": "ok",
+  "error": "",
+  "logged": 142,
+  "at": 143,
+  "reused": true,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "rotate",
+  "outcome": "ok",
+  "error": "",
+  "logged": 469,
+  "at": 470,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "start",
+  "outcome": "ok",
+  "error": "",
+  "logged": 201,
+  "at": 202,
+  "reused": true,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "tear4k",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear4k.0",
+    "logged": 65,
+    "whole": 66,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.1",
+    "logged": 66,
+    "whole": 67,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.2",
+    "logged": 62,
+    "whole": 62,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.3",
+    "logged": 64,
+    "whole": 65,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "tear66k",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear66k.0",
+    "logged": 65,
+    "whole": 65,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.1",
+    "logged": 59,
+    "whole": 60,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.2",
+    "logged": 65,
+    "whole": 66,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.3",
+    "logged": 63,
+    "whole": 64,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "tear1m",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear1m.0",
+    "logged": 57,
+    "whole": 58,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.1",
+    "logged": 55,
+    "whole": 56,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.2",
+    "logged": 52,
+    "whole": 53,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.3",
+    "logged": 56,
+    "whole": 57,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 269,
+    "whole": 235,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

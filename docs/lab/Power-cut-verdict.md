@@ -62,8 +62,8 @@ job of a later round of the same run, or the case `left`
     does not say whether it was synced, or not decidable.
 
   **A start that was cut before this one excuses only what its redo had written again.** At
-  `index opened` that is nothing. At `redo write` it is one frame, the first command after the
-  checkpoint: its version under a later sync is `not decided`, by that name, and INCONCLUSIVE;
+  `index opened` that is nothing. At `redo write` it is one frame, the first after the
+  checkpoint (a `Reclaim` or an opening writes no file data, as in r4 and r5): its version under a later sync is `not decided`, by that name, and INCONCLUSIVE;
   every other is a FAIL. At `redo committed` and `serving` the redo was committed, so nothing is
   left to excuse; if the cut came before the start stood there, nobody knows how far it was, and
   a version since the checkpoint is `not decided`. A `pointer` volume was closed before its

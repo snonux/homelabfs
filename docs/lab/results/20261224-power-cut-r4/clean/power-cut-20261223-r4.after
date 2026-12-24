@@ -1,0 +1,44 @@
+NAME                                        USED  AVAIL  REFER  MOUNTPOINT
+hfsdata0/pc-power-cut-20261223-r4          2.25G  8.75G  2.01G  /pc-power-cut-20261223-r4
+hfsdata0/pc-power-cut-20261223-r4/full      247M  8.75G    96K  /pc-power-cut-20261223-r4/full
+hfsdata0/pc-power-cut-20261223-r4/full/a1  49.3M   207M  49.3M  /pc-power-cut-20261223-r4/full/a1
+hfsdata0/pc-power-cut-20261223-r4/full/a2  49.3M   207M  49.3M  /pc-power-cut-20261223-r4/full/a2
+hfsdata0/pc-power-cut-20261223-r4/full/a3  49.3M   207M  49.3M  /pc-power-cut-20261223-r4/full/a3
+hfsdata0/pc-power-cut-20261223-r4/full/a4  49.3M   207M  49.3M  /pc-power-cut-20261223-r4/full/a4
+hfsdata0/pc-power-cut-20261223-r4/full/a5  49.3M   207M  49.3M  /pc-power-cut-20261223-r4/full/a5
+OK hfsdata0/pc-power-cut-20261223-r4:        7 names, all below it, no clone elsewhere
+drwx------  2 root wheel 512 Dec 23 15:11 /pc-power-cut-20261223-r4
+OK the empty folder /pc-power-cut-20261223-r4 is removed
+NAME                                    USED  AVAIL  REFER  MOUNTPOINT
+hfsdata0                                131M  14.9G   104K  /var/db/homelabfs
+hfsdata0/control                        117M  14.9G    96K  /var/db/homelabfs/control
+hfsdata0/control/hfs-run-20261030-n10  16.4M   112M  16.4M  /var/tmp/hfs-run-20261030-n10/c
+hfsdata0/control/hfs-run-20261030-n12  1.73M   126M  1.73M  /var/tmp/hfs-run-20261030-n12/c
+hfsdata0/control/hfs-run-20261030-n13  1.73M   126M  1.73M  /var/tmp/hfs-run-20261030-n13/c
+hfsdata0/control/hfs-run-20261030-n16  16.4M   112M  16.4M  /var/tmp/hfs-run-20261030-n16/c
+hfsdata0/control/hfs-run-20261030-n17  29.2M  98.8M  29.2M  /var/tmp/hfs-run-20261030-n17/c
+hfsdata0/control/hfs-run-20261030-n18  32.8M  95.2M  32.8M  /var/tmp/hfs-run-20261030-n18/c
+hfsdata0/control/hfs-run-20261030-n6    168K   128M   168K  /var/tmp/hfs-run-20261030-n6/c
+hfsdata0/control/hfs-run-20261030-n7   1.68M   126M  1.68M  /var/tmp/hfs-run-20261030-n7/c
+hfsdata0/control/hfs-run-20261030-n9   16.4M   112M  16.4M  /var/tmp/hfs-run-20261030-n9/c
+hfsdata0/data                          5.22M  14.9G    96K  /var/db/homelabfs/data
+hfsdata0/data/hfs-run-20261030-n10      756K   127M   756K  /var/tmp/hfs-run-20261030-n10/d
+hfsdata0/data/hfs-run-20261030-n12      256K   128M   256K  /var/tmp/hfs-run-20261030-n12/d
+hfsdata0/data/hfs-run-20261030-n13      248K   128M   248K  /var/tmp/hfs-run-20261030-n13/d
+hfsdata0/data/hfs-run-20261030-n16      740K   127M   740K  /var/tmp/hfs-run-20261030-n16/d
+hfsdata0/data/hfs-run-20261030-n17     1.03M   127M  1.03M  /var/tmp/hfs-run-20261030-n17/d
+hfsdata0/data/hfs-run-20261030-n18     1.05M   127M  1.05M  /var/tmp/hfs-run-20261030-n18/d
+hfsdata0/data/hfs-run-20261030-n6       128K   128M   128K  /var/tmp/hfs-run-20261030-n6/d
+hfsdata0/data/hfs-run-20261030-n7       248K   128M   248K  /var/tmp/hfs-run-20261030-n7/d
+hfsdata0/data/hfs-run-20261030-n9       748K   127M   748K  /var/tmp/hfs-run-20261030-n9/d
+hfsdata0/journal                       2.81M  14.9G    96K  /var/db/homelabfs/journal
+hfsdata0/journal/hfs-run-20261030-n10   392K   128M   392K  /var/tmp/hfs-run-20261030-n10/j
+hfsdata0/journal/hfs-run-20261030-n12   192K   128M   192K  /var/tmp/hfs-run-20261030-n12/j
+hfsdata0/journal/hfs-run-20261030-n13   192K   128M   192K  /var/tmp/hfs-run-20261030-n13/j
+hfsdata0/journal/hfs-run-20261030-n16   392K   128M   392K  /var/tmp/hfs-run-20261030-n16/j
+hfsdata0/journal/hfs-run-20261030-n17   396K   128M   396K  /var/tmp/hfs-run-20261030-n17/j
+hfsdata0/journal/hfs-run-20261030-n18   524K   127M   524K  /var/tmp/hfs-run-20261030-n18/j
+hfsdata0/journal/hfs-run-20261030-n6    116K   128M   116K  /var/tmp/hfs-run-20261030-n6/j
+hfsdata0/journal/hfs-run-20261030-n7    188K   128M   188K  /var/tmp/hfs-run-20261030-n7/j
+hfsdata0/journal/hfs-run-20261030-n9    392K   128M   392K  /var/tmp/hfs-run-20261030-n9/j
+OK hfsdata0/pc-power-cut-20261223-r4 is gone
