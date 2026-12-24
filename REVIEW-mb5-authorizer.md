@@ -804,3 +804,105 @@ The quick set notes one renamed test, and the merge has to say so: `TestRecorded
 Its expectation was turned round on purpose: L2 was decided so. It still refuses before a stop of exactly that launch.
 
 What the rule before this branch did in M1 and M3 is read from the code, not run. Not run either: the full suite, the author's own runs, anything on f3 or on FreeBSD.
+
+# Eighth part: `mb5-step8-show` at `b31ae22b` (M1 to M4, `hfs-fence broker-show`)
+
+**Verdict: PASS with conditions.** M1 to M4 are cured. The command changes nothing. Four of its statements are
+wrong in rare states (N1 to N4). None of them is dangerous today, because nothing acts on the output yet.
+My tests are on `mb5-review-step8-show-tests` (`ed406db3`). No product code was changed.
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| N1 | Beside a working broker a right clock can be called BEHIND, with status 3 | before the first run beside a broker |
+| N2 | A proof that is already stored is called missing | before `broker-end -apply` takes over this rule |
+| N3 | Another allowlist than that of the open exit is not named | with N2 |
+| N4 | The records of a guest that is not enrolled are not checked, though its operation is shown | with N2 |
+
+**N1.** `brokerShow` takes the time and then reads the store. A read takes two passes, 10 ms apart, or more. Steps:
+the command takes the time; the broker writes a record; the read finds it. The record is newer than the time.
+Shown: `it is BEHIND the newest record`, `a run would refuse to start`, status 3, although nothing is open and the clock is right.
+The author's test beside a working broker cannot see it: its clock stands still, and it accepts status 3.
+Cure: take the time after the read. Test: `TestKnownGapAWorkingBrokerPutsTheClockBehind`.
+
+**N2.** Steps: the broker is killed after it stored the proof and before it stored COMPLETED. The command says
+that the proof is missing, that an Authorizer and the inventory are needed, and that a run would lose the proof.
+`EndExpired` completes it without a look, also when the inventory refuses; the plan is enough.
+The refusal to start is on the safe side. But the operator would wait for documents that nobody needs, and `broker-end`
+would refuse the one exit that it could end. Cure: say *the proof is stored, only the last step is missing; it needs the
+plan of run ...*. Decide for `broker-end` whether it may complete this one. Test: `TestKnownGapAStoredProofIsCalledMissing`.
+
+**N3.** Steps: an exit is open, and both allowlists are replaced by another one. `EndExpired` answers `ErrTarget` for good.
+The command names the plan, the Authorizer and the inventory, and not the reason. The runbook forbids such a
+replacement (a new allowlist needs a new store), so only a mistake leads there. Cure: compare the allowlist of the request with
+that of the store, and say it. Test: `TestKnownGapAnotherAllowlistIsNotNamed`.
+
+**N4.** `CheckRecords` is asked only for the guests of the allowlist. Steps: an operation is open for a guest that the
+allowlist does not name any more, and its tombstone is lost. The command says `ends it UNKNOWN at once`, status 3. With the
+guest enrolled the same store gives status 4 and `no run can end it`. Cure: check also each guest that has an open
+operation. Test: `TestKnownGapAGuestThatIsNotEnrolledIsNotChecked`.
+
+## What was attacked
+
+**Does it change anything?** No.
+
+- By the source, every open on its way is read-only. It takes no lock, creates nothing and never names the key file.
+- My tests: another user, a missing store, a missing copy and an empty directory give status 1, print nothing and create nothing.
+- Only access times can change. On ZFS with `atime=on` that is a write to the dataset, though not to a record.
+
+**Can a broker that is only working show status 4 or 5?** 5 yes, 4 not found.
+
+- 5 needs a broker that sits between the two writes of a tombstone while the last two reads are made
+  (`TestASlowCopyLooksLikeAnIncident`). The earlier tries only have to fail for any reason, so on a busy store the gap can be
+  much shorter than all 20 tries.
+- The output and the runbook both say that it counts only with the broker stopped. That is enough. No condition.
+- For 4, records would have to contradict each other between two writes. The author's kills at each write show that they do not.
+
+**What it says against `EndExpired`:** the same, apart from N1 to N4. An operation that is not over, one that is over, and one without
+a stored state were compared by the author at each write; I read that test and did not repeat it.
+
+**The refusal of a second grant.** An honest new launch cannot be refused for good.
+
+- Two new identities are always granted, after a kill at either write and after any refusal; the launch may start, and
+  its proof is good (`TestNewIdentitiesAreAlwaysGranted`).
+- One shared identity is refused also after a kill. The message names the way out.
+
+**The interrupted grant that another one replaced.** Its identities leave no trace, so they can be granted once more. That is
+harmless: the proof about that launch is good, and so is the one about the launch between, if that one is stopped first
+(`TestAReplacedInterruptedGrantCostsNoProof`).
+
+**`grantAgain`.** It is a second copy of the checks in `AuthorizeRecoveryLaunch`, so the tests that use it no longer guard the real
+function. I removed five checks from the real one, one at a time: revoked identity, missing proof, open operation, standing grant, incident record.
+Each time a test failed. So nothing is lost today. The helper is in a test file, so no program contains it.
+
+**M1 to M4.** M1 and M2: a repeat is refused, and my two gap tests are turned round correctly. M3: the text says that only starts through the
+guard are counted. M4: no plans file is needed, *not looked at* is printed, the statuses are defined, and step 4 repeats steps 1 and 2.
+No older test was weakened: those that repeat grants on purpose now use the helper.
+
+## What the first look at f3's real store needs
+
+By the runbook there is no store on f3 yet (*not run*). So the first look comes after steps 2 and 7 of its window, not before. I did not look at f3.
+
+1. **A review** of the exact commit, with N1 cured if a broker runs by then. Today none does, so N1 does not block this look.
+2. **A run sheet**, reviewed too, with:
+   - the commit and the SHA-256 of the FreeBSD build. It runs from a root-only folder **outside the store**, as `store-check` does in step 2.
+     The installed program is not replaced;
+   - the exact call: `hfs-fence broker-show -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy`, as root, nothing else;
+   - `store-check` before and after; each line must be `ok`, and both outputs must be equal;
+   - before and after: a list of names, sizes, modes, change times and SHA-256 of `allowlist.bin`, `ordinal`, `ops`, `guard`, `attest` and
+     `audit` in both places. **Never the attestation key**: name these paths, no wildcard over the store;
+   - the `atime` property of both datasets, noted and not changed;
+   - no guest start and no other fence command during the look;
+   - the output and the exit status kept in the run's evidence folder.
+3. **Expected** in a fresh store: three guests `ok`, `open  nothing`, no newest record, status 0.
+4. **Stop** at any other status, at any difference in the lists, and at any line that the sheet does not expect. Then preserve and change nothing:
+   no repair, no second try with other flags.
+5. **What it does not show:** whether the kernel calls the clock synchronized (the command says so itself), and anything about a run, a stop or a
+   working broker.
+
+## Checks
+
+- My eight tests pass, once also with `-race`. `go vet` for FreeBSD passes for the changed packages.
+- Quick set: see the last line.
+- Not run: the full suite, anything on FreeBSD or f3, the built command.
