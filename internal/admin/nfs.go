@@ -52,6 +52,9 @@ type NFSCSI struct {
 	// in an earlier lifetime, or 0. It is set too while that cannot be recorded; then the
 	// answer is NFS3ERR_JUKEBOX.
 	ClaimIOStage uint64 `json:"claim_io_stage,omitempty"`
+	// Answer is what the export answers now (csihostapi.Answer): serving, waiting or
+	// refusing. Absent without nfs_restart_after_kill.
+	Answer string `json:"answer,omitempty"`
 }
 
 // nfsResponse answers an authorized nfs read. A request with control

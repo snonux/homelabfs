@@ -129,6 +129,8 @@ change gets a quick set, and the full suite runs once per ten merges:
   committed worktree. Packages that take minutes by themselves are listed in it as
   `SLOW`: of those only the tests that the change adds or edits run. Its `NOTE`
   lines (code without a test, a removed test) are for the reviewer.
+  Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
+  keep that file and name it in the report, since a rare failure may not come again.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
 - A full run has no `-run` filter (splitting a package into parts

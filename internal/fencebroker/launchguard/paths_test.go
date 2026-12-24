@@ -5,11 +5,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 )
 
 const root = "../../.."
@@ -22,7 +25,8 @@ const (
 	theGuard              // the guard's own start
 	otherVM               // starts a VM that is no fence target, by its literal name
 	onlyText              // prints or matches the words
-	open                  // starts an enrolled guest without the guard
+	proof                 // a person types it once to see it fail
+	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
 )
 
 // inventory is every launch path in the repository: the file, the exact line
@@ -38,8 +42,11 @@ var inventory = map[string]kind{
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
 	`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`:                                                      onlyText,
-	// A reboot from inside: vm-bhyve starts bhyve again by itself.
-	`tools/lab/guest-vm-window.sh: watched again guest_ssh 'shutdown -r now' || return 1`: open,
+	// The person's proof that a typed start ends without a guest.
+	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
+	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
+	// guest's configuration on f3 is closed. The case then starts it by vms.sh.
+	`tools/lab/guest-vm-window.sh: watched "$end" guest_ssh 'shutdown -r now' || return 1`: open,
 }
 
 // guardBlock stands, byte for byte, in every script that starts a guest.
@@ -54,17 +61,21 @@ esac
 
 const sep = `["'` + "`" + `,\s\[\](){}]+` // between two words of a command, in sh, Go or Python
 
+// startVerbs are vm-bhyve's words that start a guest. It takes every clear
+// abbreviation: "vm rest NAME" is vm restart.
+const startVerbs = `(?:start(?:a|al|all)?|rest(?:a|ar|art)?|reset?|_r(?:u|un)?|ins(?:t|ta|tal|tall)?)`
+
 // launches are the ways to start a VM: vm-bhyve, its autostart, bhyve itself,
 // and a reboot from inside a guest.
 var launches = regexp.MustCompile(strings.Join([]string{
-	`(?i:\bvm(?:cmd|command|_?bin)?)\b["'}]*` + sep + `(?:-\w+` + sep + `)*(?:start|startall|restart|reset|_run|install)\b`,
+	`(?i:\bvm(?:cmd|command|_?bin)?)\b["'}]*` + sep + `(?:-\w+` + sep + `)*` + startVerbs + `\b`,
 	`\bvm_(?:list|enable)["']?\+?=`, `\brc\.d/vm\b`, `\bservice` + sep + `vm\b`,
 	`\bbhyve(?:load)?["',\s]+-\w`, `\bgrub-bhyve\b`, `\bbhyvectl\b`,
 	`\bshutdown` + sep + `-\w*r`, `\bsystemctl` + sep + `(?:-\S+` + sep + `)*(?:reboot|kexec)`, `\binit` + sep + `6\b`, `(?i:ssh)\b.*\breboot\b`,
 }, "|"))
 
 // inDocs are launches that a runbook must not tell a person to type.
-var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:startall\b|(?:start|restart|reset|_run|install)\s+\S*hfs-test)`)
+var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:starta(?:l|ll)?\b|` + startVerbs + `\s+\S*hfs-test)`)
 
 // skipped holds no live launch path: tests and their fakes, and frozen records. Nor
 // do two things that are in a checkout but not in the repository: what Python compiled
@@ -172,10 +183,74 @@ func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
 	}
 }
 
+// The guard, the helper and the runbook mean the same store and permit file.
+func TestThePermitIsOneFile(t *testing.T) {
+	for name, want := range map[string]string{
+		"internal/fencebroker/sshexec/hfs-fence-host.sh": "\nROOT=" + InstalledStore + "\n",
+		"docs/lab/Fence-store.md":                        `on_restart="shutdown" bhyve_options="-k ` + Guard{Store: InstalledStore}.permitPath("$g") + `"`,
+	} {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		must(t, err)
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s has no %q", name, want)
+		}
+	}
+}
+
+// Step 3 of the runbook, as it stands there: twice in a row, or after a stop half
+// way, it keeps the first backup and ends with the closed files.
+func TestTheRunbooksStepKeepsTheFirstBackup(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "docs/lab/Fence-store.md"))
+	must(t, err)
+	_, script, _ := strings.Cut(string(b), "   (set -eu\n   cd /zroot/bhyve/homelabfs-lab\n")
+	script, _, ok := strings.Cut(script, ")\n   ```\n")
+	if !ok {
+		t.Fatal("no script in the runbook")
+	}
+	dir := t.TempDir()
+	// sysrc -f FILE NAME=VALUE...: replaces a line or appends one.
+	must(t, os.WriteFile(filepath.Join(dir, "sysrc"), []byte(`#!/bin/sh
+[ ! -e fail ] || exit 1
+f=$2; shift 2
+for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; cat t >"$f"; done
+`), 0o700)) //nolint:gosec // a program
+	run := func(want bool) {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
+		cmd.Dir, cmd.Env = dir, []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); (err == nil) != want {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	const old = "uuid=\"x\"\n"
+	conf := func(g string) string { return filepath.Join(dir, g, g+".conf") }
+	for _, g := range codec.EnrolledNames {
+		must(t, os.Mkdir(filepath.Join(dir, g), 0o700))
+		must(t, os.WriteFile(conf(g), []byte(old), 0o600))
+	}
+	must(t, os.WriteFile(filepath.Join(dir, "fail"), nil, 0o600))
+	run(false) // stops after the first backup
+	must(t, os.Remove(filepath.Join(dir, "fail")))
+	for range 2 {
+		run(true)
+		for _, g := range codec.EnrolledNames {
+			kept, err := os.ReadFile(conf(g) + ".before-guard")
+			must(t, err)
+			now, err := os.ReadFile(conf(g))
+			must(t, err)
+			if want := old + "on_restart=\"shutdown\"\nbhyve_options=\"-k " + (Guard{Store: InstalledStore}).permitPath(g) + "\"\n"; string(kept) != old || string(now) != want {
+				t.Errorf("%s: backup %q, now %q", g, kept, now)
+			}
+		}
+	}
+	must(t, os.Remove(conf("hfs-test1")+".before-guard"))
+	run(false) // a closed file is never taken for the old one
+}
+
 // The scan itself: each planted launch is found, in every kind of file.
 func TestScanFindsPlantedLaunches(t *testing.T) {
 	planted := map[string][]string{
-		"tools/lab/x.sh": {"vm start hfs-test0", "doas vm -f start hfs-test0", "vm restart hfs-test1", "vm startall", `"$VM" start hfs-test0`,
+		"tools/lab/x.sh": {"vm start hfs-test0", "doas vm -f start hfs-test0", "vm restart hfs-test1", "vm rest hfs-test1", "vm inst hfs-test1 x.iso", "vm _r hfs-test1", "vm startall", "vm starta", `"$VM" start hfs-test0`,
 			`"${vm}" start hfs-test0`, "/usr/local/sbin/vm start hfs-test2", "/usr/local/sbin/vm _run hfs-test2", "service vm onestart", "/usr/local/etc/rc.d/vm start",
 			`sysrc vm_list="rocky hfs-test0"`, `sysrc vm_list+=" hfs-test0"`, "bhyve -c 2 -m 2G hfs-test0", "/usr/sbin/bhyve -AHP hfs-test0", "bhyveload -m 2G hfs-test0",
 			"grub-bhyve hfs-test0", "bhyvectl --vm=hfs-test0 --destroy", "guest_ssh 'shutdown -r now'", "guest_ssh reboot", "vm \\\n start hfs-test0", `if x; then vm start "$1"; fi`},
@@ -183,7 +258,7 @@ func TestScanFindsPlantedLaunches(t *testing.T) {
 		"tools/x.py":    {`subprocess.run(['vm', 'start', name])`, `run(["doas", "vm", "start"])`},
 		"deploy/x.yaml": {"command: [vm, start, hfs-test0]"},
 		"magefile":      {"vm start x"},
-		"docs/x.md":     {"run `doas vm start hfs-test0`", "    vm startall"},
+		"docs/x.md":     {"run `doas vm start hfs-test0`", "vm rest hfs-test0", "    vm startall"},
 	}
 	harmless := map[string][]string{
 		"tools/lab/x.sh": {"# vm start hfs-test0", "vm stop hfs-test0", "vm list", "start_guest hfs-test0", "shutdown -p now", "vm_starting=1"},

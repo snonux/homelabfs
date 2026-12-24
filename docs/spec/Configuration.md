@@ -258,8 +258,10 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
-  `nfs-serve`, `nfs-supervise` logs whether it
-  [would restart it](CSI-supervisor.md#would-it-restart-after-a-kill). It restarts nothing yet.
+  `nfs-serve` from outside, `nfs-supervise`
+  [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Not run on any host yet.
+  `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
+  a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
   below.
 
@@ -277,7 +279,8 @@ All fields but `read_only` and `guest_vm` are required:
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
-  the lock, `stop` (how the last server stopped) and `supervisor.lock`.
+  the lock, `stop` (how the last server stopped), `supervisor.lock` and, only with
+  `nfs_restart_after_kill`, `killed.json`.
 - `api_port` (1024-65535, not 2049 and not `nfs_listen`'s), on `nfs_listen`'s address; `api_cert`,
   `api_key`, `api_client_ca` (one PEM certificate).
 - `etcd_endpoints`, `etcd_ca`, `etcd_cert`, `etcd_key`: the claim store, with a

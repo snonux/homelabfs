@@ -271,3 +271,19 @@ func TestSetsOutliveATrimAndAreFoundAgain(t *testing.T) {
 		t.Fatalf("found from its CUT: %+v", got)
 	}
 }
+
+// A record of a set takes the set's room only up to the size that was counted for
+// it. A larger one would eat the room of the records behind it.
+func TestLargerSetRecordIsNotCounted(t *testing.T) {
+	_, s := setFixture(t, 4096, 4)
+	s.sets[id(1)] = setRequested.begins()
+	for step, size := range map[setStep]int64{setCut: setCutBytes, setAck: setAckBytes, setReleased: setEndBytes, setAborted: setEndBytes, setReplaced: setReleaseBytes, setDropped: setReleaseBytes} {
+		f := slotFrame{set: id(1), setStep: step, size: size}
+		if !s.countedSet(f) {
+			t.Errorf("step %d: a record of the counted size is not counted", step)
+		}
+		if f.size++; s.countedSet(f) {
+			t.Errorf("step %d: a record of %d bytes takes a room of %d", step, f.size, size)
+		}
+	}
+}

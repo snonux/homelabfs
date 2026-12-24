@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -39,6 +40,12 @@ const (
 	// pushTimeout bounds one PROGRESS send. A send that is cut closes its
 	// session.
 	pushTimeout = 10 * time.Second
+	// pushFrames bounds what one push sends to one peer. Nothing acknowledges a
+	// PROGRESS, and a full inbox there closes the session, role messages and all.
+	// With a push a second (defaultDeliveryInterval) and two peers that push, the
+	// peer's worker may be held for about 4 s before that happens, and maxStreams
+	// checkpoints are there after 32 s.
+	pushFrames = maxInbox / 8
 )
 
 // ingestFunc hands one exact frame of its creator from to the receiver.
@@ -51,6 +58,10 @@ type catchUpTransport struct {
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
+	// last is, by peer node, the stream that a push cut by pushFrames sent last.
+	// The next one goes on behind it, also on a new session. It is of push's
+	// goroutine too.
+	last map[record.UUID]record.OriginStream
 
 	ctx    context.Context // of every reader; ends in close
 	cancel context.CancelFunc
@@ -71,7 +82,7 @@ type catchUpTransport struct {
 // before the carrier's first session.
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
-		pushed: map[record.UUID]*pushedSession{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
+		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	carrier.progress = t.table.take
 	return t
@@ -317,8 +328,8 @@ type pushedSession struct {
 	sent   map[record.OriginStream]uint64
 }
 
-// push sends every checkpoint on the READY session of every node that takes it
-// and does not have it yet: a creator needs those of its streams to stop owing,
+// push sends the checkpoints on the READY session of every node that takes them
+// and does not have them yet, pushFrames at most: a creator needs those of its streams to stop owing,
 // and the trim of a copy needs every replica's. Only one goroutine may call it.
 func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Checkpoint) {
 	current := map[record.UUID]*pushedSession{}
@@ -328,6 +339,7 @@ func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Chec
 			s = &pushedSession{sent: map[record.OriginStream]uint64{}}
 		}
 		current[l.header.Session] = s
+		t.report("streams in PROGRESS", l.launch.Node, t.table.refused(l.launch))
 		if s.steady++; s.steady < progressSteady || !t.takesProgress(l.launch) {
 			continue
 		}
@@ -345,15 +357,22 @@ func (t *catchUpTransport) takesProgress(l record.Launch) bool {
 func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushedSession, checkpoints []receiver.Checkpoint) error {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	for _, c := range checkpoints {
+	node, frames := l.launch.Node, 0
+	first := 1 + slices.IndexFunc(checkpoints, func(c receiver.Checkpoint) bool { return c.Stream == t.last[node] })
+	for i := range checkpoints {
+		c := checkpoints[(first+i)%len(checkpoints)]
 		again := s.sent[c.Stream] >= c.Ref.Sequence
-		if again && !t.ask(l.launch.Node, c.Stream) {
+		if again && !t.ask(node, c.Stream) {
 			continue
 		}
 		if err := t.carrier.send(ctx, l, transport.Progress, transport.Control, c.Frame); err != nil {
 			return err
 		}
 		s.sent[c.Stream] = c.Ref.Sequence
+		if frames++; frames == pushFrames {
+			t.last[node] = c.Stream
+			return nil
+		}
 	}
 	return nil
 }
