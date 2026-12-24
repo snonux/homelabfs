@@ -220,8 +220,8 @@ func (s *replicationServe) report(op string, peer fsapi.UUID, err error) {
 	s.faults.report(op, peer, err)
 }
 
-// logFault logs one failure, or the end of a fault when err is nil; only faults
-// calls it.
+// logFault logs one failure, or the end of a fault when err is nil. Only
+// faults calls it, and checkpointReport for a hang.
 func (s *replicationServe) logFault(op string, peer fsapi.UUID, err error, suppressed int) {
 	attrs := []any{"operation", op}
 	if err != nil {

@@ -9,6 +9,7 @@ package daemoncli
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -37,9 +38,32 @@ func (s *replicationServe) clientCheckpoints(o *normalnode.ClientCheckpoints) {
 		return
 	}
 	o.Backend = s.store
-	o.Report = func(err error) { s.report("checkpoint producer", fsapi.UUID{}, err) }
+	o.Report = s.checkpointReport()
 	if s.opts.checkpoints != nil {
 		s.opts.checkpoints(o)
+	}
+}
+
+// checkpointReport logs what the producer tells. A pass that hangs has a line of its
+// own, past faultLog's limit: each new hang must be in the log, whatever filled it
+// before, since a full view and a stop that does not end follow from it. The bound is
+// the time a hang takes: a pass is told after 30 s, and then once an hour, so there
+// are at most 120 such lines an hour, on a disk that hangs in every pass, and as many
+// ends. The producer calls it from one goroutine at a time.
+func (s *replicationServe) checkpointReport() func(error) {
+	const hang = "checkpoint pass"
+	hung := false
+	return func(err error) {
+		if errors.Is(err, normalnode.ErrCheckpointLate) {
+			hung = true
+			s.logFault(hang, fsapi.UUID{}, err, 0)
+			return
+		}
+		if hung && err == nil {
+			hung = false
+			s.logFault(hang, fsapi.UUID{}, nil, 0)
+		}
+		s.report(checkpointProducer, fsapi.UUID{}, err)
 	}
 }
 

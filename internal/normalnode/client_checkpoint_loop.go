@@ -24,11 +24,19 @@ const (
 	clientPassLimit = 30 * time.Second
 	// roomPoll spaces the looks at A's memory during a pause.
 	roomPoll = time.Second
+	// roomRetry is the pause after a failed disk while the view's room is low.
+	roomRetry = 2 * time.Second
+	// lateAgain spaces the reports of one pass that goes on hanging.
+	lateAgain = time.Hour
 )
 
 var (
 	errPassLate  = errors.New("normalnode: the checkpoint pass still runs, probably on a disk that does not answer")
 	errNotProven = errors.New("normalnode: the current checkpoint cannot be read back")
+
+	// ErrCheckpointLate is what ClientCheckpoints.Report gets of a pass that hangs:
+	// once for each such pass, and again every hour that it lasts.
+	ErrCheckpointLate = errPassLate
 )
 
 // runBeside is the loop. A failure that began to write doubles the pause: each such
@@ -41,6 +49,7 @@ func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
 	for failures := 0; p.rest(ctx, p.o.Interval<<min(failures, checkpointBackoff)); {
 		p.wrote = false
 		err := p.timed(ctx)
+		p.diskFailed = err != nil && (p.wrote || errors.Is(err, errNotProven))
 		if ctx.Err() != nil {
 			return // stopped, which is no failure
 		}
@@ -51,8 +60,13 @@ func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
 }
 
 // rest waits for pause, or until the view's room runs low; false once ctx ended.
+// While it is low a failed disk is tried again after roomRetry: a full view makes
+// no new slot that would ask for it, and refuses every write until the disk works.
+// Other failures keep the interval. A pass that waits for a copy holds the
+// authority lease meanwhile, and in a quick row they would keep retention out.
 func (p *checkpointer) rest(ctx context.Context, pause time.Duration) bool {
-	for end := time.Now().Add(pause); ; {
+	start := time.Now()
+	for end := start.Add(pause); ; {
 		select {
 		case <-ctx.Done():
 			return false
@@ -61,27 +75,36 @@ func (p *checkpointer) rest(ctx context.Context, pause time.Duration) bool {
 		if !time.Now().Before(end) || p.roomLow() {
 			return ctx.Err() == nil
 		}
+		if _, low := p.unproven(); low && p.diskFailed && time.Since(start) >= roomRetry {
+			return ctx.Err() == nil
+		}
 	}
 }
 
-// roomLow reports whether A published twice the slots that make a checkpoint due
-// since the last proven one. The view keeps all of them, so its room depends on the
-// next checkpoint, whatever failed before. It says so once for each newest slot:
-// a disk that stays broken gets one more try per write, not one per look.
-func (p *checkpointer) roomLow() bool {
+// unproven returns A's newest published slot, and whether it is at least twice the
+// slots that make a checkpoint due above the last proven one. The view keeps all of
+// them, so its room depends on the next checkpoint, whatever failed before.
+func (p *checkpointer) unproven() (serial uint64, low bool) {
 	a, hash, _, ok := p.r.installedAt()
 	if !ok || a.Sequencer != p.r.local {
-		return false
+		return 0, false
 	}
 	cl, err := p.r.roles.closureFor(hash)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	k, _ := cl.published.Newest()
-	serial := k.Slot.Serial
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if serial < p.obs.ProvenCut+2*p.slots || serial == p.pressed {
+	return k.Slot.Serial, k.Slot.Serial >= p.obs.ProvenCut+2*p.slots
+}
+
+// roomLow says once for each newest slot that the room is low.
+func (p *checkpointer) roomLow() bool {
+	serial, low := p.unproven()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !low || serial == p.pressed {
 		return false
 	}
 	p.pressed = serial
@@ -89,25 +112,15 @@ func (p *checkpointer) roomLow() bool {
 }
 
 // timed runs one pass and reports its end. One that is still running after
-// p.limit is reported then as well: a pass on a disk that hangs has no end.
+// p.limit is reported then as well, and each lateAgain after it: a pass on a disk
+// that hangs has no end.
 func (p *checkpointer) timed(ctx context.Context) error {
 	p.mu.Lock()
 	p.obs.Since = time.Now()
 	p.mu.Unlock()
-	late := time.AfterFunc(p.limit, func() {
-		p.telling.Lock()
-		defer p.telling.Unlock()
-		p.mu.Lock()
-		running := !p.obs.Since.IsZero()
-		if running {
-			p.obs.Err = errPassLate
-		}
-		p.mu.Unlock()
-		if running {
-			p.tell(errPassLate)
-		}
-	})
-	defer late.Stop()
+	ended := make(chan struct{})
+	defer close(ended)
+	go p.watch(ended)
 	err := p.pass(ctx)
 	// Under telling, so that no late report follows that of the end.
 	p.telling.Lock()
@@ -120,6 +133,36 @@ func (p *checkpointer) timed(ctx context.Context) error {
 		p.tell(err)
 	}
 	return err
+}
+
+// watch reports the pass under way as late until ended is closed.
+func (p *checkpointer) watch(ended <-chan struct{}) {
+	for wait := p.limit; ; wait = lateAgain {
+		select {
+		case <-ended:
+			return
+		case <-time.After(wait):
+		}
+		if !p.tellLate() {
+			return
+		}
+	}
+}
+
+// tellLate reports the pass as late unless it ended meanwhile.
+func (p *checkpointer) tellLate() bool {
+	p.telling.Lock()
+	defer p.telling.Unlock()
+	p.mu.Lock()
+	running := !p.obs.Since.IsZero()
+	if running {
+		p.obs.Err = errPassLate
+	}
+	p.mu.Unlock()
+	if running {
+		p.tell(errPassLate)
+	}
+	return running
 }
 
 func (p *checkpointer) tell(err error) {
@@ -142,6 +185,9 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 	p.mu.Unlock()
 	serial := current.Manifest.Cut.Slot.Serial
 	if err := readBack(ctx, a, store, current.Digest); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err() // a stop, or another authority: no damage
+		}
 		return fmt.Errorf("%w, at slot %d: %w", errNotProven, serial, err)
 	}
 	p.mu.Lock()
@@ -153,7 +199,8 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 // readBack reads the manifest d, that of its predecessor and every byte of its
 // baseline from the disk, and verifies them. A manifest can only be verified beside
 // its predecessor's: one that follows a damaged manifest is not proven either, but
-// the one after it is.
+// the one after it is. The pointer comes last: d is known here from memory, and a
+// later lifetime knows it from there alone.
 func readBack(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash) error {
 	c, err := store.Checkpoint(ctx, d)
 	if err != nil {
@@ -175,8 +222,10 @@ func readBack(ctx context.Context, a record.NormalAuthority, store *closurestore
 	if err != nil {
 		return err
 	}
-	_, err = baseline.Decode(m, raw)
-	return err
+	if _, err = baseline.Decode(m, raw); err != nil {
+		return err
+	}
+	return store.Named(ctx)
 }
 
 // proven reports whether prove succeeded for d in this lifetime.

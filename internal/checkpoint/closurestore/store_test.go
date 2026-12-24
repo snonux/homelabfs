@@ -1,6 +1,7 @@
 package closurestore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -822,4 +823,46 @@ func TestDamageFailsClosed(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Named finds what the next Open would refuse, while this lifetime still knows its
+// checkpoint. The next publication cures it.
+func TestNamedReadsThePointer(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("nothing published: %v", err)
+	}
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Named(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.s.read(t.Context(), pointerName, pointerSize, pointerSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for at := range raw {
+		bad := bytes.Clone(raw)
+		bad[at] ^= 1
+		f.overwrite(pointerName, bad)
+		if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("byte %d: %v", at, err)
+		}
+	}
+	p, err := decodePointer(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.digest[0] ^= 1
+	f.overwrite(pointerName, p.encode())
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("another checkpoint: %v", err)
+	}
+	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+pointerName); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("no pointer: %v", err)
+	}
 }

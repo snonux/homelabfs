@@ -128,6 +128,10 @@ type checkpointer struct {
 	report  func(error)
 	telling sync.Mutex
 	wrote   bool
+	// diskFailed: the last pass failed on the store's disk. attempt is the last
+	// capture beside clients (checkpointID).
+	diskFailed bool
+	attempt    checkpointAttempt
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
@@ -588,17 +592,44 @@ func readCopyWhile(ctx context.Context, s CheckpointStream, limit int, belongs f
 	}
 }
 
+// checkpointAttempt is one capture: its cut, the checkpoint before and the ID.
+type checkpointAttempt struct {
+	cut    record.SelectedRef
+	before record.Hash
+	id     record.UUID
+}
+
+// checkpointID makes the ID of a checkpoint at cut. Beside clients a repeated try
+// for the same cut after the same checkpoint gets the same one: a broken disk is
+// tried every few seconds while the view is full, and with a new ID each try could
+// leave one more manifest.
+func (e *checkpointEvidence) checkpointID(cut record.SelectedRef) (id record.UUID, err error) {
+	now := checkpointAttempt{cut: cut}
+	if e.current != nil {
+		now.before = e.current.Digest
+	}
+	if last := e.p.attempt; e.p.slots > 0 && last.id != id && last.cut == now.cut && last.before == now.before {
+		return last.id, nil
+	}
+	if _, err := rand.Read(id[:]); err != nil {
+		return id, err
+	}
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	now.id = id
+	e.p.attempt = now
+	return id, nil
+}
+
 // Meta writes the baseline and names it, the archives and the chain's anchors.
 func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error) {
 	meta := ckpt.Meta{Archive: e.archive, Anchors: map[record.OriginStream]uint64{}}
-	if _, err := rand.Read(meta.Checkpoint[:]); err != nil {
+	var err error
+	if meta.Checkpoint, err = e.checkpointID(view.Cut); err != nil {
 		return meta, err
 	}
-	meta.Checkpoint[6], meta.Checkpoint[8] = meta.Checkpoint[6]&0x0f|0x40, meta.Checkpoint[8]&0x3f|0x80
 	if e.current != nil {
 		meta.Predecessor = &e.current.Manifest
 	}
-	var err error
 	if meta.Promise, err = e.p.o.Promise(ctx, e.a); err != nil {
 		return meta, err
 	}

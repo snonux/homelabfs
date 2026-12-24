@@ -326,3 +326,110 @@ func TestClientCheckpointCurrentAfterUncertainRename(t *testing.T) {
 	c.mustPass(p)
 	c.provenAt(p, disk, 2)
 }
+
+// CURRENT is read back too: with a damaged one the checkpoint is not proven, since the
+// next lifetime could not open the store. The next slot writes it again. A proof that
+// was stopped names no damage.
+func TestClientCheckpointProvesThePointer(t *testing.T) {
+	c := newClientWorld(t, 8760, time.Second)
+	disk := newStoreDisk(t, vfs.Config{})
+	p := c.producerAt(roleA, disk, 1)
+	defer stopProducer(t, p)
+	c.writes(roleC, "one")
+	c.mustPass(p)
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.prove(stopped, c.authority, p.store); !errors.Is(err, context.Canceled) || errors.Is(err, errNotProven) {
+		t.Fatalf("a stopped proof: %v", err)
+	}
+	if damage(t, disk.Simulator, "/CURRENT", nil) != 1 {
+		t.Fatal("no pointer")
+	}
+	if err := p.pass(t.Context()); !errors.Is(err, errNotProven) || !errors.Is(err, closurestore.ErrCorrupt) || p.observed().ProvenCut != 0 {
+		t.Fatalf("%v, %+v", err, p.observed())
+	}
+	c.writes(roleC, "two")
+	c.mustPass(p)
+	c.provenAt(p, disk, 2)
+}
+
+// While the room is low a failed disk gets its next try after roomRetry, without a new
+// slot. Another failure waits for the end of the pause.
+func TestClientCheckpointRetryWhileTheRoomIsLow(t *testing.T) {
+	c := newClientWorld(t, 8770, time.Second)
+	p := c.producerAt(roleA, untouchable{}, 1)
+	defer stopProducer(t, p)
+	c.writes(roleC, "one")
+	c.writes(roleC, "two")
+	if !p.roomLow() {
+		t.Fatal("the room is not low")
+	}
+	const pause = roomRetry + 2*roomPoll
+	for _, failed := range []bool{true, false} {
+		p.diskFailed = failed
+		start := time.Now()
+		if !p.rest(t.Context(), pause) {
+			t.Fatal("stopped")
+		}
+		if took := time.Since(start); took < roomRetry || (took < pause) != failed {
+			t.Errorf("a failed disk %v: the next try after %v", failed, took)
+		}
+	}
+}
+
+// Tries for the same cut do not pile up manifests and baselines in the store.
+func TestClientCheckpointRetriesLeaveOneManifest(t *testing.T) {
+	c := newClientWorld(t, 8780, time.Second)
+	disk := newStoreDisk(t, vfs.Config{})
+	p := c.producerAt(roleA, disk, 1)
+	defer stopProducer(t, p)
+	c.writes(roleC, "one")
+	c.mustPass(p)
+	c.writes(roleC, "two")
+	step := func(op string) error {
+		if strings.HasPrefix(op, "rename ") && strings.HasSuffix(op, "/CURRENT") {
+			return errInjected
+		}
+		return nil
+	}
+	disk.step.Store(&step)
+	for range 4 {
+		if err := p.pass(t.Context()); !errors.Is(err, errInjected) {
+			t.Fatal(err)
+		}
+	}
+	disk.step.Store(nil)
+	files := map[string]int{}
+	for name := range diskFiles(t, disk) {
+		for _, part := range []string{"/manifest-", "/artifact-"} {
+			if strings.Contains(name, part) {
+				files[part]++
+			}
+		}
+	}
+	if files["/manifest-"] != 2 || files["/artifact-"] != 2 {
+		t.Fatalf("after four tries for the second checkpoint: %v", files)
+	}
+	c.mustPass(p)
+	c.provenAt(p, disk, 2)
+}
+
+// A pass that goes on hanging is told again every hour.
+func TestClientCheckpointHangIsRepeated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}}, nil, noPromise)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.turn = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		var told reports
+		go p.runBeside(p.ctx, told.add)
+		time.Sleep(p.o.Interval + p.limit + 2*lateAgain + time.Minute)
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if all := told.list(); len(all) != 3 || !errors.Is(all[2], ErrCheckpointLate) {
+			t.Fatalf("told %v", all)
+		}
+	})
+}

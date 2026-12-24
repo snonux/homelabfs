@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"crypto/sha256"
+	"regexp"
 	"sync"
 	"time"
 
@@ -22,7 +23,23 @@ const (
 	// maxFaults bounds the memories. Beyond it a peer's failures go to one
 	// memory for each operation.
 	maxFaults = 64
+	// checkpointProducer is the operation whose errors name slots and files.
+	checkpointProducer = "checkpoint producer"
 )
+
+// changing are the slots, sizes and digests in an error of checkpointProducer.
+var changing = regexp.MustCompile(`\b(?:[0-9]+|[0-9a-f]{16,})\b`)
+
+// cause is what tells two errors of op apart. The checkpoint producer meets the
+// same damage at another slot and in another file each time: by the whole text
+// each would be a new cause, and four of them would silence every other one.
+func cause(op string, err error) [sha256.Size]byte {
+	text := err.Error()
+	if op == checkpointProducer {
+		text = changing.ReplaceAllString(text, "#")
+	}
+	return sha256.Sum256([]byte(text))
+}
 
 // faultLog logs the failures of operations that are retried without end. It
 // has one memory for each operation and peer. An error is logged when it is new
@@ -75,7 +92,7 @@ func (l *faultLog) report(op string, peer fsapi.UUID, err error) {
 	if err == nil {
 		suppressed, ok = l.succeeded(key)
 	} else {
-		suppressed, ok = l.failed(key, sha256.Sum256([]byte(err.Error())))
+		suppressed, ok = l.failed(key, cause(op, err))
 	}
 	if ok {
 		l.log(op, peer, err, suppressed)

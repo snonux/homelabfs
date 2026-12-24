@@ -482,16 +482,22 @@ waiting capture before each step: behind a full queue the next slot opens in the
 retirement; nothing is retired):
 
 - *Proven, not only published.* After each publication, and for what the first look finds, A
-  reads the manifest, its predecessor's and the whole baseline back and verifies them. If
+  reads the manifest, its predecessor's, the whole baseline and `CURRENT` back and verifies them. If
   that fails, A reports it, and any new slot makes a new checkpoint due: the view still has every
   claim. After a damaged manifest it takes two. A manifest damaged before the store is
   opened keeps it shut, as before. The machine's cache may answer such a read.
 - *The pause* doubles only after a failure that began to write. With 32 slots that no
-  proven checkpoint has, each new slot allows one more try within a second.
+  proven checkpoint has, each new slot allows one more try within a second, and after a
+  failure of the store's disk there is one every 2 s without a new slot: a full view makes none.
+  The same cut keeps its checkpoint ID, so these tries do not pile up files.
 - *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
   It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
-- *A hang* is in A's log while it lasts. The observation has `Since`, `Proven` and `ProvenCut`,
-  and takes `Current` from the store.
+  *Open, before 6c5:* a damaged checkpoint at the last slot of a full view. No new slot can replace
+  it, and the tries only read it again.
+- *A hang* of more than 30 s is in A's log, each one, whatever failed before, and again every hour
+  that it lasts: at most 120 lines an hour. The producer's errors that differ only in a slot or a
+  digest count as one. The observation has `Since`, `Proven` and `ProvenCut`, and takes `Current`
+  from the store.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
 holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with

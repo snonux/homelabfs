@@ -222,3 +222,35 @@ func TestCheckpointsKeyAbsentChangesNothing(t *testing.T) {
 		t.Fatalf("wiring without the key: %+v", r.Client)
 	}
 }
+
+// Each new hang is in the log, whatever used up the producer's lines before, and its
+// end is logged once. The same damage at other slots and files is one cause.
+func TestCheckpointsEachHangIsLogged(t *testing.T) {
+	r := newFaultRig()
+	report := r.s.checkpointReport()
+	for i := range 2 * maxFaultLines {
+		report(fmt.Errorf("cannot be read back, at slot %d: artifact-%064x", i, i))
+	}
+	r.want(t, "cannot be read back", 1)
+	for i := range maxFaultLines {
+		report(errors.New("cause " + string(rune('a'+i))))
+	}
+	for n := range 3 {
+		report(normalnode.ErrCheckpointLate)
+		r.want(t, "the checkpoint pass still runs", n+1)
+		report(errors.New("the end of the hang"))
+	}
+	r.want(t, "the end of the hang", 0) // beyond the limit
+	report(nil)
+	report(nil)
+	r.want(t, faultEnd+` operation="checkpoint pass"`, 1)
+}
+
+// Only the producer's errors are compared without their numbers: a peer's address
+// stays a part of the cause.
+func TestCauseOfOtherOperations(t *testing.T) {
+	one, two := errors.New("port 1"), errors.New("port 2")
+	if cause("dial", one) == cause("dial", two) || cause(checkpointProducer, one) != cause(checkpointProducer, two) {
+		t.Fatal("the causes")
+	}
+}
