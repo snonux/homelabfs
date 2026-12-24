@@ -82,14 +82,15 @@ A volume that `create` never sent anything for: paths, mounts and superblocks ar
 ## Tests
 
 - `preserve_attack_test.go`: green.
-- `preserve_red_test.go`, in the last commit, alone, **red on purpose**: `TestDeviceOfTheGoneMountIsUsedAgain` (S1),
+- `preserve_red_test.go`, a file of its own, **red on purpose**: `TestDeviceOfTheGoneMountIsUsedAgain` (S1),
   `TestSlowStopCanBeLookedAt` (S2), `TestServingDaemonIsNotWithoutClients` (S3).
-- QUICKSET
+- `python3 tools/quickset.py` with lint passed on this branch without the red file: 357 s in all, so over the
+  5 minutes of the rule, and 212 s of 280 s for this package.
 
 ## Not checked
 
 - FreeBSD: `kept`, `stop` and `lockf` there. A real NFS mount, a real guest, a real daemon's closing time.
-- That the cures turn the red tests green: I did not write them.
+- The cures of S2 and S3: I did not write them. The one of S1, tried in a copy, turns its test green.
 - The merge with `main`, the full suite, the race detector, the lab.
 
 Host: `vm`.
