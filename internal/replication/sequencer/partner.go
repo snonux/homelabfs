@@ -107,12 +107,10 @@ func (r *row) spill() {
 	}
 }
 
-// taken drops what B says it has. An answer that names a slot inside a part drops
+// taken drops what B says it has. A late answer names a slot that is no longer in the
+// row, and drops nothing. An answer that names a slot inside a part drops
 // nothing: the part goes to B again, and the next answer names its end.
 func (r *row) taken(last record.SelectedRef) {
-	if last.Slot.Serial <= serial(r.known) {
-		return // late
-	}
 	if i := slices.Index(r.parts, last); i >= 0 {
 		r.known, r.parts = &last, slices.Clone(r.parts[i+1:])
 		return // first may name more than B lacks now, which is safe
@@ -232,9 +230,10 @@ func (m *Machine) PartnerSays(k origintxn.OrderKnown) error {
 // restart builds the row again from what a new order of B knows, out of A's streams.
 func (m *Machine) restart(known *record.SelectedRef) error {
 	r := &m.runs.row
-	n := int(min(serial(r.end)-min(serial(known), serial(r.end)), maxReadBack+1))
-	if n > maxReadBack {
-		return fmt.Errorf("more than %d slots", maxReadBack)
+	limit := m.runs.readBack
+	n := int(min(serial(r.end)-min(serial(known), serial(r.end)), uint64(limit)+1))
+	if n > limit {
+		return fmt.Errorf("more than %d slots", limit)
 	}
 	if n == 0 && (known == nil) != (r.end == nil) || n == 0 && known != nil && *known != *r.end {
 		return errors.New("B knows another last slot")

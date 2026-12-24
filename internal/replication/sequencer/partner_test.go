@@ -79,7 +79,7 @@ func newPair(t *testing.T) *pair {
 }
 
 func (p *pair) config(l record.Launch) memory.Config {
-	r := admission.Resources{Bytes: 64 << 20, Operations: 8192, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
+	r := admission.Resources{Bytes: 64 << 20, Operations: 4096, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
 	return memory.Config{Self: l, Authority: p.authority, Baseline: sha256.Sum256([]byte("baseline")), Limits: admission.Limits{Global: r, PerPeer: r, PerVolume: r}, Stream: mStream{p.fixture, l}}
 }
 
@@ -393,15 +393,19 @@ func TestBMakesItsOrderAgain(t *testing.T) {
 
 // A new order that lacks more than A reads back at once ends the runs.
 func TestAReadsBackOnlySoMuch(t *testing.T) {
-	for _, n := range []int{sequencer.MaxReadBack, sequencer.MaxReadBack + 1} {
+	const most = sequencer.MaxUnseen + 50
+	for _, n := range []int{most, most + 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			t.Parallel()
 			p := newPair(t)
+			p.machine.ReadBackAtMost(most)
 			p.word()
 			p.writes(n)
+			p.catchUp()
+			p.reads = 0
 			p.makeB()
 			p.word()
-			if err := p.machine.RunsBlocked(); errors.Is(err, sequencer.ErrLost) != (n > sequencer.MaxReadBack) || n > sequencer.MaxReadBack && p.reads != 0 {
+			if err := p.machine.RunsBlocked(); errors.Is(err, sequencer.ErrLost) != (n > most) || n > most && p.reads != 0 {
 				t.Fatalf("%v after %d reads", err, p.reads)
 			}
 		})

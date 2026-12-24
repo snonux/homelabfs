@@ -62,10 +62,12 @@ func (m *Machine) InRAM() (int, int) { return len(m.runs.row.tail), len(m.runs.r
 // ReadFrom replaces the reader of A's streams.
 func (m *Machine) ReadFrom(r CertificateReader) { m.runs.inputs.Certificates = r }
 
+// ReadBackAtMost makes maxReadBack smaller.
+func (m *Machine) ReadBackAtMost(n int) { m.runs.readBack = n }
+
 const (
-	MaxUnseen   = maxUnseen
-	PartSlots   = partSlots
-	MaxReadBack = maxReadBack
+	MaxUnseen = maxUnseen
+	PartSlots = partSlots
 )
 
 var (

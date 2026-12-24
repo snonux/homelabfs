@@ -56,6 +56,7 @@ type runs struct {
 	inputs   RunInputs
 	waiting  record.UUID // the operation at the head that waits, and since when
 	since    time.Time
+	readBack int  // maxReadBack
 	refusing bool // one was overdue, and nothing was granted since
 }
 
@@ -119,7 +120,7 @@ func (m *Machine) allowRuns(ctx context.Context, in RunInputs) error {
 		}
 		all[v.Volume] = l
 	}
-	m.runs = &runs{ledgers: all, base: in.Base, inputs: in, queued: map[*admission.Lease]*turn{}}
+	m.runs = &runs{ledgers: all, base: in.Base, inputs: in, readBack: maxReadBack, queued: map[*admission.Lease]*turn{}}
 	return nil
 }
 

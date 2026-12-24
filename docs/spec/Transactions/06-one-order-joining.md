@@ -23,7 +23,7 @@ owner's delegation, and the owner may override.
      and `Last`, the last slot whose certificate B took. The first one is the word, each
      later one the answer to 48. B sends it after each READY, so a lost one comes again with
      the next session. An empty `Last` says "none, or a slot is open now": with the `Order`
-     that A knows it changes nothing.
+     that A knows, or beside an open slot of B at A, it changes nothing.
    - *48 `OrderCertificates`, A to B:* authority hash and 1 to 256 certificates, oldest first
      and without a gap. One is about 1 KiB. The encoder also ends a message at 1 MiB.
    - *With a grant:* A sends 48 on the same connection directly before the fragment or the
@@ -36,7 +36,8 @@ owner's delegation, and the owner may override.
      what is known, and B's role answers the repeated grant as before; a test over two
      sessions, with the first one lost before 48, between the two, and after both.
    - *Ahead:* A sends 48 at the latest when 128 certificates wait, so that the answer can be
-     back before 256. While B has a slot open, A sends none.
+     back before 256, and as soon as a write waits for room, so that a B that is well owes
+     nothing after 5 s. While B has a slot open, A sends none.
 3. **No word: runs stay off, and writes go on.** *Owner:* no write waits for the word. That
    holds for the writes of the others. A's own writes, whose M is B, are refused
    `UNAVAILABLE` by name before their grant while B lacks a slot, for B would refuse them
@@ -68,11 +69,12 @@ owner's delegation, and the owner may override.
 4. **B does not answer.** After 256 slots without an answer A gives out no further run. The run
    that holds the closure goes to its end. Queued runs are refused `BUSY`; the writes of others
    go on, and A's own are refused as in item 3. There is no "for good": the first answer that
-   brings the row to 256 or less lets runs and A's own writes begin again.
+   brings the row below 256 lets runs and A's own writes begin again.
    - *Reading back:* A keeps at most the newest certificates in RAM, and for each 128 older
      ones the name of the last. It reads such a part back from its own streams, from its last
      to its first, as each names the one before it, and sends the parts oldest first. No part
      is read twice for another one. A trim stops before the oldest certificate that B lacks.
+     An error of the reader counts as a lost certificate, with the end of item 5.
    - *The end, owner:* when A's stream is about to run out of room, A gives the row up, lets the
      trim go on and turns runs off for this authority. That is when a write finds no room and
      B owes 256 slots; or fewer, and the write has waited 5 s. Then a write that cannot go on
