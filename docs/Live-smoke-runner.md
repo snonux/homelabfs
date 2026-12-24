@@ -393,12 +393,19 @@ A5. With it, each step:
 3. writes `smoke-operation.VOLUME.STEP.json` in the state directory, once: directory, and name, size, SHA-256
    (for L02 and L04 also owner, L04 mode) of each file that the probe will leave, from the plan alone. For the
    two SQLite files of L06 only the names, because their bytes are not determined. It says what was to be written, not
-   that it was; if it exists, the step is not run again;
+   that it was; if it exists, the step is not run again. `only_if_cut` has the names that a killed or failed step
+   may leave besides, SQLite's and an NFS client's `.nfs*` among them; A5 must not take them for foreign ones;
 4. runs the probe once. Exit 0 or 10 with no child left certifies its end; everything else is
-   uncertain and stops all later commands with effects on the volume;
+   uncertain and stops all later commands with effects on the volume. Before it reads a file back the probe syncs it
+   and drops the guest's cached pages, or it would only see what it wrote itself;
 5. compares the report with the mount, the exact checks, the plan's share of bytes and operations and, in
-   L02, with the record: only there the probe reports what it read back;
-6. asks the daemon again: same volume, binary and generation, so it was not started again meanwhile.
+   L02, with the record;
+6. asks the daemon again: same volume, binary and generation, so it was not started again meanwhile;
+7. copies the last three segments of the owner's journal, replays all frames between the positions that `status`
+   gave before and after the probe, and compares names, sizes, digests, owners and modes in the step's directory
+   with the record. The journal is used because the volume's `source` directory has no files by name, and no command
+   of the daemon reads one. A frame that is missing, of another volume, without its commit or of a kind that the
+   adapter does not know fails the step. Of L06's files it looks only at names and SQLite's first bytes. A `.nfs*` name gets two more tries.
 
 L09 proves only `bounded-mix`. `bounded-lag` has no replicas, `bounded-resources` no used bytes, and
 `health-after` no health of a host; the receipt names all three.

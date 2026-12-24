@@ -141,7 +141,7 @@ func TestBegunRemovalStillLooks(t *testing.T) {
 	put := func(name string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) { m.file(t, strings.Replace(name, "CONTROL", m.control(), 1), "x") }
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before func(*testing.T, *machines)
 		want   string
 	}{
@@ -165,7 +165,7 @@ func TestBegunRemovalStillLooks(t *testing.T) {
 			must(t, os.RemoveAll(m.path(m.control())))
 			must(t, os.Remove(m.path(volumeAt, "run.json.removing")))
 		}, "own directory"},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := begun(t)
@@ -181,11 +181,11 @@ func TestBegunRemovalStillLooks(t *testing.T) {
 // F1: a flag that keeps a name is seen before anything goes, wherever it is.
 func TestFlagsStopTheRemoval(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
-	for name, want := range map[string]string{
+	for name, want := range sample(t, 3, map[string]string{
 		"db/run": "directory without flags", "run": "directory without flags",
 		volumeAt: "plain files", volumeAt + "/run.json": "plain files", volumeAt + "/volume/source": "plain files", volumeAt + "/volume/source/data": "plain files",
 		"CONTROL": "plain files", "CONTROL/node.json": "plain files",
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)

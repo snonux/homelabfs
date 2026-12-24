@@ -103,7 +103,7 @@ change gets a quick set, and the full suite runs once per ten merges:
 |---|---|
 | After every change, and before its merge | **The change's own tests** (small, isolated, covering what it changes) and the **quick set**, at most 5 minutes together: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
 | Review | The reviewer's own attacks and probes; no repeat of the author's runs |
-| After every 10 merges to `main` | **Full suite**: `go test -race ./...` with the long crash, random and simulation tests |
+| After every 10 merges to `main` | **Full suite**: `HFS_ALL_KILLS=1 go test -race ./...` with the long crash, random and simulation tests |
 | Before a lab window, and at the end of the project | The full suite on exactly the commit whose program goes to the lab, plus the lab drivers' own tests. It must pass |
 
 - **This holds for storage-critical changes too** (disk format, sync, journal, replay,
@@ -133,6 +133,8 @@ change gets a quick set, and the full suite runs once per ten merges:
   keep that file and name it in the report, since a rare failure may not come again.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
+- `HFS_ALL_KILLS=1` runs every case of `internal/smokeadapter`; without it, as in the quick set, its large
+  tables run a fixed sample and log `SAMPLE: N of M cases`. A full run without it does not count.
 - A full run has no `-run` filter (splitting a package into parts
   that together cover every test is fine), no `-short` and no early stop. Slow
   packages keep `-timeout 55m`. Record `GOMAXPROCS` and `-p` if you pin them.

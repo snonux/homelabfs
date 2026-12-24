@@ -1,11 +1,14 @@
 package smokeadapter
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"golang.org/x/sys/unix"
 )
 
@@ -65,5 +68,33 @@ func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
 			m.req.Plan.Artifacts[i].Version = string(version[:len(version)-1])
 		}
 	}
-	createAndCleanup(t, m)
+	createAndCleanup(t, m, func() { realJournal(t, m) })
+}
+
+// realJournal reads the journal of the built daemon with the script of the probe's steps. Its
+// first frames are not a step's, but they are of the volume that status names.
+func realJournal(t *testing.T, m *machines) {
+	t.Helper()
+	config := m.path(volumeAt, "config.json")
+	out, err := exec.Command(m.path("bin/homelabfs"), "status", "--config", config).Output()
+	must(t, err)
+	var status admin.Status
+	must(t, json.Unmarshal(out, &status))
+	to := status.Volumes[0].SourcePosition
+	if to == nil || to.Sequence < 2 {
+		t.Fatalf("position %+v", to)
+	}
+	c, err := script{name: "journal", body: journalBody, args: []string{m.req.Plan.Live.Volumes[0].HostDir, "100000"}}.command()
+	must(t, err)
+	calls, err := os.ReadFile(m.log) // of the adapter; this one is the test's
+	must(t, err)
+	out, err = exec.Command(m.adapter.ssh, "HostKeyAlias=f0", "timeout -k 5 20 "+c.line).Output()
+	must(t, err)
+	must(t, os.WriteFile(m.log, calls, 0o600))
+	said, last := lastLine(string(out))
+	from := *to
+	from.Sequence = 1
+	if _, err := replay([]byte(said), &from, to, "none"); last != "hfs-smoke journal done" || err == nil || !strings.Contains(err.Error(), "frame 2 is record.VolumeInit") {
+		t.Errorf("%q, %v", last, err)
+	}
 }

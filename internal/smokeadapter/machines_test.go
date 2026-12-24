@@ -254,11 +254,12 @@ func fakeDaemon(dir string, args []string) {
 			if err != nil {
 				start = []byte("at-start")
 			}
-			position := labStatus[strings.Index(labStatus, `{"volume":"v"`):strings.Index(labStatus, `,"backing_slots"`)]
-			if p, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
-				position = string(p)
+			status := labStatus
+			if at, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+				i, j := strings.Index(status, `{"volume":"v"`), strings.Index(status, `,"backing_slots"`)
+				status = status[:i] + string(at) + status[j:]
 			}
-			fmt.Println(strings.NewReplacer(labStatus[strings.Index(labStatus, `{"volume":"v"`):strings.Index(labStatus, `,"backing_slots"`)], position, "at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
+			fmt.Println(strings.NewReplacer("at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(status))
 			return
 		}
 		connections, err := os.ReadFile(filepath.Join(dir, "connections"))

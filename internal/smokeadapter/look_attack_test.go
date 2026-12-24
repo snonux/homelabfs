@@ -39,7 +39,7 @@ func ownersThatDiffer(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("NOT TESTED with other users: needs root")
 	}
-	for name, want := range map[string]string{
+	for name, want := range sample(t, 3, map[string]string{
 		"db/run":                         "own directory",
 		volumeAt:                         "own directory",
 		volumeAt + "/volume":             "own directory",
@@ -49,7 +49,7 @@ func ownersThatDiffer(t *testing.T) {
 		volumeAt + "/daemon.log":         "plain files",
 		volumeAt + "/volume/source/data": "plain files",
 		volumeAt + "/volume/source":      "plain files",
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)

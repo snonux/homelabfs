@@ -166,7 +166,7 @@ func TestWorkloadStopsBeforeTheProbe(t *testing.T) {
 			m.file(t, "mountinfo", strings.Replace(string(raw), from, to, 1))
 		}
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before func(*testing.T, *machines)
 		want   string
 	}{
@@ -181,7 +181,7 @@ func TestWorkloadStopsBeforeTheProbe(t *testing.T) {
 		"open end": {func(t *testing.T, m *machines) {
 			must(t, os.WriteFile(m.req.Plan.StateDir+"/smoke-sent.hfs-smoke-run-f0.L02-0.probe.json", []byte("{}"), 0o600))
 		}, "earlier command is unknown"},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := writing(t, "")
@@ -206,7 +206,7 @@ func TestWorkloadStopsBeforeTheProbe(t *testing.T) {
 func TestWorkloadJudgesTheProbe(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	const run = "\nplain = Probe.run\ndef run(self):\n    said = plain(self)\n    %s\n    return said\nProbe.run = run\n"
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		more, want string
 		uncertain  bool
 	}{
@@ -224,7 +224,7 @@ func TestWorkloadJudgesTheProbe(t *testing.T) {
 		"another device":      {fmt.Sprintf(run, `said["nfs"]["device"] = "0:53"`), "is now on", false},
 		"a child left":        {fmt.Sprintf(run, `said["uncertain_children"] = [42]`), "all its processes ended", true},
 		"it dies":             {"\ndef dies(*_):\n    os._exit(1)\nProbe.bytes_io = dies\n", "status 1", true},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := writing(t, tc.more)
