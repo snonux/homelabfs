@@ -133,9 +133,8 @@ func TestClientOperationErrors(t *testing.T) {
 		{"append", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("x"), Flags: fsapi.OpenFlags{Append: true}}, fsapi.Unsupported},
 		{"create that may find a file", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "new", Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true}}, fsapi.Unsupported},
 		{"create on another volume", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Create, Parent: foreign, Name: "new", Flags: clientFlags}, fsapi.Unsupported},
-		{"unlink", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "file"}, fsapi.Unsupported},
-		{"rmdir", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Rmdir, Parent: root, Name: "dir"}, fsapi.Unsupported},
-		{"rename", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "file", Destination: root, DestinationMount: volume, NewName: "new"}, fsapi.Unsupported},
+		{"readdir", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Readdir, Object: root, Limit: 1}, fsapi.Unsupported},
+		{"sync", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Sync, Object: file}, fsapi.Unsupported},
 	} {
 		before := c.net.requestsSent()
 		if got := c.callsAs(roleC, x.cred, x.command).Code; got != x.want {
@@ -236,6 +235,8 @@ type history struct {
 	trace   sim.ConcurrentTrace
 	objects map[string]fsapi.ObjectID
 	kinds   map[string]int // of the committed calls
+	byName  bool           // names move, so no object is read by ID
+	d       fsapi.ObjectID // the directory d of a name history
 }
 
 func (h *history) path(name string) sim.ConcurrentPath {
@@ -244,6 +245,14 @@ func (h *history) path(name string) sim.ConcurrentPath {
 
 func (h *history) origin(i int) sim.ConcurrentOrigin {
 	return sim.ConcurrentOrigin{Node: h.nodes[i].launch.Node, Incarnation: h.nodes[i].launch.Incarnation}
+}
+
+// at is the parent and the last part of a path: the root, or the directory d.
+func (h *history) at(name string) (fsapi.ObjectID, string) {
+	if base, inside := strings.CutPrefix(name, "d/"); inside {
+		return h.d, base
+	}
+	return h.rootOf(roleC), name
 }
 
 // calls runs command and records it as intent. A call that is Unavailable had no
@@ -255,6 +264,9 @@ func (h *history) calls(i int, intent sim.ConcurrentIntent, command fsapi.Comman
 	reply := sim.ConcurrentResult{Status: "rejected", Origin: call.Origin}
 	switch r.Code {
 	case fsapi.OK:
+		if r.Attr == nil && intent.Kind == "rename" {
+			return // both names were one object: nothing changed (TestClientRename)
+		}
 		reply.Status, reply.Code, reply.Object, reply.Count = "committed", "ok", r.Attr.Object, r.Count
 		if intent.Kind == "write" {
 			reply.Offset = intent.Offset
@@ -267,6 +279,12 @@ func (h *history) calls(i int, intent sim.ConcurrentIntent, command fsapi.Comman
 		reply.Code = "permission"
 	case fsapi.IsDirectory, fsapi.NotDirectory, fsapi.Unsupported:
 		reply.Code = "type"
+	case fsapi.NotFound:
+		reply.Code = "not_found"
+	case fsapi.NotEmpty:
+		reply.Code = "not_empty"
+	case fsapi.Invalid:
+		reply.Code = "cycle"
 	case fsapi.Unavailable:
 		return
 	default:
@@ -294,12 +312,13 @@ func (h *history) probes(i int, name string) {
 	const attributes = sim.ConcurrentIdentityField | sim.ConcurrentKindField | sim.ConcurrentModeField | sim.ConcurrentNlinkField | sim.ConcurrentSizeField
 	for _, kind := range []string{"lookup", "read"} {
 		p := sim.ConcurrentProbe{Kind: kind}
-		command := fsapi.Command{Operation: fsapi.Lookup, Parent: h.rootOf(i), Name: name, Unreferenced: true}
+		parent, base := h.at(name)
+		command := fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: base, Unreferenced: true}
 		if kind == "read" {
 			h.mu.Lock()
 			p.Object = h.objects[name]
 			h.mu.Unlock()
-			if !p.Object.Valid() {
+			if h.byName || !p.Object.Valid() {
 				return
 			}
 			p.Length = 64
@@ -410,7 +429,7 @@ func TestClientOperationHistories(t *testing.T) {
 }
 
 func newHistory(t *testing.T, seed uint64) *history {
-	h := &history{clientWorld: newLedgerWorld(t, seed, 64), objects: map[string]fsapi.ObjectID{}, kinds: map[string]int{}}
+	h := &history{clientWorld: newNamesWorld(t, seed, 64), objects: map[string]fsapi.ObjectID{}, kinds: map[string]int{}}
 	volume, root := h.authority.Volumes[0].Volume, h.rootOf(roleC)
 	generation := sim.UUID(seed, "history")
 	h.trace = sim.ConcurrentTrace{Version: 1, Seed: seed, Generation: generation, Members: []fsapi.UUID{volume},
@@ -420,7 +439,13 @@ func newHistory(t *testing.T, seed uint64) *history {
 }
 
 func runHistory(t *testing.T, seed uint64, loses bool) *history {
-	h := newHistory(t, seed)
+	return newHistory(t, seed).run(loses, (*history).step, slices.Concat(historyNames, historyLinks))
+}
+
+// run lets both nodes take random steps at once, reads names afterwards and asks the
+// oracle.
+func (h *history) run(loses bool, step func(*history, int, *rand.Rand), names []string) *history {
+	t, seed := h.t, h.seed
 	if loses {
 		k, n := int64(rand.New(rand.NewPCG(seed, 1)).IntN(40)+5), atomic.Int64{}
 		h.net.lose = func(f transport.Frame) bool {
@@ -435,14 +460,15 @@ func runHistory(t *testing.T, seed uint64, loses bool) *history {
 			return at >= k
 		}
 	}
+	before := len(h.trace.Calls)
 	var workers sync.WaitGroup
 	for _, i := range []int{roleB, roleC} {
 		workers.Go(func() {
 			rng := rand.New(rand.NewPCG(seed, uint64(i)+10))
-			for n := range 6 {
-				h.step(i, rng)
+			for n := range (16 - before) / 2 { // the oracle takes 16 calls
+				step(h, i, rng)
 				if n == 3 {
-					h.probes(i, historyNames[rng.IntN(len(historyNames))])
+					h.probes(i, names[rng.IntN(3)])
 				}
 			}
 		})
@@ -457,7 +483,7 @@ func runHistory(t *testing.T, seed uint64, loses bool) *history {
 	}
 	h.until("A has nothing open", h.quiescent)
 	h.net.settle()
-	for n, name := range slices.Concat(historyNames, historyLinks) {
+	for n, name := range names {
 		h.probes([]int{roleB, roleC}[n%2], name)
 	}
 	report := sim.CheckConcurrentHistory(t.Context(), h.trace, sim.ConcurrentLimits{States: 1_000_000})

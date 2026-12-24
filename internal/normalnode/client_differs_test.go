@@ -14,23 +14,6 @@ import (
 // Task tg5, slice 1: A plans something else than what O asked for. A denies it
 // before the grant. A grant would be refused by O, and nothing could close its slot.
 
-// resolves lets A plan the UNLINK that this path does not send yet: A resolves
-// the name, and what it finds may not be the object that the request names.
-func (c *clientWorld) resolves() {
-	served := c.net.carriers[roleA].planner
-	c.net.carriers[roleA].planner = func(ctx context.Context, m record.NormalControl) (Planning, error) {
-		q, ok := m.Payload.(record.Request)
-		if !ok || q.Document.Internal == nil {
-			return served(ctx, m)
-		}
-		u, ok := q.Document.Internal.Intent.Arguments.(record.Unlink)
-		if !ok {
-			return served(ctx, m)
-		}
-		return Planning{Command: fsapi.Command{Operation: fsapi.Unlink, Mount: c.authority.Volumes[0].Volume, Parent: u.Parent, Name: u.Name}, Cred: fsapi.Cred{UID: q.Credentials.UID, GID: q.Credentials.GID}}, nil
-	}
-}
-
 // unlinks is a REQUEST of node i that name of the root, which it saw to be
 // object, be removed.
 func (c *clientWorld) unlinks(i int, name string, object fsapi.ObjectID) record.Request {
@@ -38,7 +21,7 @@ func (c *clientWorld) unlinks(i int, name string, object fsapi.ObjectID) record.
 	k := c.clients[i]
 	stream := originStream(c.authority, c.nodes[i].launch.Node, k.repl.roles.cfg.Journal)
 	call := clientCall{fsapi.NewRequest(fsapi.Cred{}), fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: c.rootOf(i), Name: name, Flags: clientFlags}}
-	q, _, err := k.claim(call, stream)
+	q, _, err := k.claim(call, stream, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -100,7 +83,6 @@ func TestPlanOfAnotherObjectIsDenied(t *testing.T) {
 			} else {
 				c = newHolderWorld(t, 9900)
 			}
-			c.resolves()
 			a, b := c.file(roleC, "a"), c.file(roleC, "b")
 			c.net.settle()
 			slots, ofA, ofC := c.published(), c.frames(roleA), c.frames(roleC)
@@ -162,7 +144,6 @@ func TestPlanOfAnotherObjectIsDenied(t *testing.T) {
 func TestPlanOfAnotherObjectSessionLost(t *testing.T) {
 	run := func(seed uint64, k int64) (fsapi.Errno, int64) {
 		c := newLedgerWorld(t, seed, 64)
-		c.resolves()
 		a, b := c.file(roleC, "a"), c.file(roleC, "b")
 		c.net.settle()
 		seen := c.cutAt(k)

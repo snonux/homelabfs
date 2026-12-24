@@ -10,7 +10,7 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-24. **Slices 1, 2a, 6a, 6b and the first part of 2b are built**, off by default, and have run on loopback
+2026-12-24. **Slices 1, 2a, 6a, 6b and 2b without READDIR are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
 "What is lost when" on the state with 6a; "Who does each step today" is of
 2026-12-24, and "key" there is `all_origin_client_io`.
@@ -204,7 +204,7 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 
 ## The glue of slices 1 and 2a, file by file
 
-- `normalnode/client_intent.go`: **G-09**, class 2, both ways, for what carries only its arguments: exclusive CREATE, WRITE, MKDIR, SYMLINK, LINK, TRUNCATE, SETATTR. O compares the
+- `normalnode/client_intent.go`: **G-09**, class 2, both ways, for every mutation. `client_names.go`: UNLINK, RMDIR and RENAME name the objects that O found at A, which looks again after `Unavailable`. O compares the
   grant with its request byte for byte; since `tg5` A does so first (`sequencer/frames.go`, `sameIntent`), as a refused grant leaves the slot open for ever.
 - `client.go`, `client_calls.go`, `client_replies.go`: the `fsapi.Filesystem` of a node
   and A's replies to its calls. A reply must not cancel a Send: that ends the connection.
@@ -538,7 +538,7 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and
 
 | # | Content | Proof |
 |---|---|---|
-| 2b | UNLINK, RMDIR and RENAME, whose intent names what A finds under a name (after a durability review); READDIR with kind and revision | every operation; races on one name |
+| 2b | READDIR with kind and revision (UNLINK, RMDIR and RENAME are built, `client_names_test.go`) | every entry; a directory over one page |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
 | 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
@@ -588,9 +588,9 @@ published stops with `Busy` in its exit: its view still holds claims.
 
 - Key `all_origin_client_io`, only with `all_origin_retention` (the copies).
 - Slice 1 leaves out O = A: A's node refuses client calls by name.
-- One mutation at a time per node; more wait in a bounded queue, then `Busy`. Each
-  WRITE is checked against the file's mode: there is no handle.
-- READDIR, handles, `Sync`, locks, UNLINK, RMDIR, RENAME, an append, a CREATE that is not exclusive, SETATTR with "now", times in a TRUNCATE and objects of another volume answer `Unsupported` before anything is sent, never a false success.
+- One mutation at a time per node; more wait in a bounded queue, then `Busy`. Each WRITE is checked against the file's mode: there is no handle.
+- UNLINK, RMDIR, RENAME (`tg5`): O asks again only if a name has another object by then, at most 8 times, then `Unavailable`. An object without a name is still read and written by its ID and **keeps its space**: nobody tells A who has it open (slice 5); a TRUNCATE to 0 first frees it. A repeat after `IO` is a new operation: it can hit a new object of that name (open item 2). Others' links shrink a file's largest WRITE ([proposal](Core-client-ledger.md#proposal-other-users-links-shrink-a-files-largest-write-tg5-finding-1)).
+- READDIR, handles, `Sync`, locks, an append, a CREATE that is not exclusive, SETATTR with "now", times in a TRUNCATE and objects of another volume answer `Unsupported` before anything is sent, never a false success.
 - A read waits at most 5 s for A. A write waits at most about 5.5 s behind another node's
   slot, or 10.5 s if A's grant to that node hangs (above); beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
