@@ -17,6 +17,9 @@ import (
 type Adopter interface {
 	Planner
 	Adopt(id record.TxnID, plan Plan, commit bool) error
+	// Abandon gives up an adopted ABORT whose first run was taken back: nothing holds the
+	// closure for it any more, and the next Recover aborts it again.
+	Abandon(id record.TxnID)
 }
 
 // adopted is the outcome a predecessor chain fixed for a transaction.

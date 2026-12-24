@@ -63,7 +63,8 @@ holds. Each choice is
      no successor under its authority; only a new authority goes on.
    - *Restart of A, new authority:* order, queue and head were RAM. The successor
      starts at serial 1; its setup records and open transactions go first, and no
-     ordinary grant goes out before that run has ended. Queued writes had no effect.
+     ordinary grant goes out before that run has ended or, without B's word, was taken
+     back ([part 6](06-one-order-joining.md), item 3). Queued writes had no effect.
      Until slice 5, `Recover` refuses a chain with kind 3 (`UNSUPPORTED`), so
      nothing may be wired before it.
    - *Poisoned Machine:* an append of either path whose outcome is uncertain, or an
@@ -90,7 +91,8 @@ holds. Each choice is
      never calls back; after a step its caller calls `Advance`. `Config.Gate` stands
      for the room at O, M and the view and for the domains' word, and has no real
      implementation yet; neither has `Reserver` for A's own streams. A successor's
-     first run is never refused: without room it waits, and nobody goes before it.
+     first run is not refused for want of room: it waits, and nobody goes before it.
+     Without B's word it may be taken back ([part 6](06-one-order-joining.md), item 3).
      A close beside a floor under way is refused, as two runs could change places.
      Several setup records become one run through `Sequencer.Together`; the service
      must use it for a session and its affinity copies.
@@ -146,7 +148,7 @@ holds. Each choice is
      *Left to 4d:* the wire: a feature bit for B's word, and the certificates beside a
      grant and ahead of one. A sends them ahead at the latest after 256 slots, so that
      neither its RAM nor one message grows without a bound while B is the M of nothing.
-   - *4d, the joining:* the exported switch, `ClaimTransactionOrder` no longer shuts
+   - *4d, the joining* ([part 6](06-one-order-joining.md) decides the details): the exported switch, `ClaimTransactionOrder` no longer shuts
      out ordinary writes, and the engine's own serials go in the same merge; the
      simulation of mixed histories. The service names the session of each request, and
      4d says who keeps a successor's Machine from granting a write before its first run

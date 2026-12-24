@@ -168,8 +168,10 @@ func (s *Sequencer) enqueue(w work) error {
 
 // pump advances the reservation holder until a slot is outstanding, the
 // holder waits, or nothing is queued. While a holder exists, no grant of any
-// other operation is issued.
+// other operation is issued. First goes what the Order took back: whoever calls the engine
+// need not have called Advance before.
 func (s *Sequencer) pump() {
+	s.dropRefused()
 	for s.err == nil && s.cur == nil {
 		if s.holder == nil && !s.take() {
 			return

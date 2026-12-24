@@ -507,7 +507,7 @@ func TestRunsAreDisabled(t *testing.T) {
 // removes this test together with ClaimTransactionOrder and the engine's own serials.
 func TestNoProductionPathAllowsRuns(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerKnowsOrder\(`)
+	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{`)
 	files := 0
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -535,7 +535,11 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 	if err != nil || files < 100 {
 		t.Fatalf("%d files read: %v", files, err)
 	}
-	want := []string{"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)"}
+	want := []string{"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
+		"internal/origintxn/partner.go: type Partners struct {", // nobody has one, so nobody calls its New, where the rest is
+		"internal/origintxn/partner.go: p := &Partner{known: OrderKnown{Authority: hash, Launch: cfg.Self}}",
+		"internal/origintxn/partner.go: if p.order, err = memory.NewOneOrder(cfg.Self, cfg.Authority, cfg.Baseline, nil); err != nil {",
+		"internal/origintxn/partner.go: if err := p.phases.Share(p.order, cfg.Baseline); err != nil {"}
 	if !slices.Equal(found, want) {
 		t.Fatalf("uses %q, want %q", found, want)
 	}

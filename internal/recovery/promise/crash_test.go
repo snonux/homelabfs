@@ -14,11 +14,13 @@ var errCrash = errors.New("injected crash")
 
 // crashFS crashes the simulator at the armed mutating operation (Open, WriteAt,
 // Truncate, Sync, Rename, Unlink, Mkdir, SyncDir): that operation and every
-// later one fail, as if the process died there.
+// later one fail, as if the process died there. With endOnly only the process
+// dies: the disk keeps what a later power cut may still take.
 type crashFS struct {
 	*vfs.Simulator
-	at, n int
-	fired bool
+	at, n   int
+	fired   bool
+	endOnly bool
 }
 
 func (c *crashFS) step() error {
@@ -31,7 +33,9 @@ func (c *crashFS) step() error {
 	c.n++
 	if c.n == c.at {
 		c.fired = true
-		c.Crash()
+		if !c.endOnly {
+			c.Crash()
+		}
 		return errCrash
 	}
 	return nil

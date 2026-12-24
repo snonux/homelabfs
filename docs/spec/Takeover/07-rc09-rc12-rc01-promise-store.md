@@ -445,6 +445,15 @@ report or equivalent that embeds the promise is appended to the node's
 stream. So a crash between the two leaves the root ahead of the stream, never
 behind it, and the stream-above-root check in P3 fires only on real damage.
 
+**A name counts only when it is durable** (2026-12-24, task `ad5`). A process that ends
+between the rename of an entry and the sync of its directory leaves a name that the next
+process can read and a power cut can still take away. So opening the store syncs each
+directory before it reads the names in it, and a sync that fails refuses the whole store.
+Before this, a repeat could be answered `DUPLICATE` for a promise that the disk then lost.
+The controller's log keeps the same rule: its last record and its directory are synced
+before anything is read from it. So do the installed authority, a replica's root pointer
+and install root, and a tree that `L3` preserved.
+
 **Load before accept, and no rollback (P3).** At startup, before the
 recovery-only handshake or any session is admitted, the node loads every
 floor and computes the startup floor per volume from:

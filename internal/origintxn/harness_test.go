@@ -38,6 +38,7 @@ type fakePlanner struct {
 	installed []record.UUID
 	published []uint64
 	discarded int
+	abandoned []record.TxnID
 	// events orders installs ("i"), publications ("p") and discards ("d").
 	events []string
 	// visible is every published request in order. shut: a recovered COMMIT is
@@ -83,6 +84,7 @@ func (p *fakePlanner) Publish(id record.TxnID, generation uint64) {
 	p.events = append(p.events, "p")
 }
 
+func (p *fakePlanner) Abandon(id record.TxnID) { p.abandoned = append(p.abandoned, id) }
 func (p *fakePlanner) Discard(record.TxnID) {
 	p.discarded++
 	p.events = append(p.events, "d")
