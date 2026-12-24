@@ -578,8 +578,9 @@ func TestCSIKeyAbsentChangesNothing(t *testing.T) {
 	before := left()
 
 	ready, stop := startNFSServe(t, file)
-	// Run, the copy of its output, Serve and the front end's idle loop.
-	const own = 4
+	// Run, the copy of its output, Serve, the front end's idle loop and the one that asks
+	// the disk for nfs-status (selfreport.go).
+	const own = 5
 	if g := settledGoroutines(gParts + own); g != gParts+own {
 		t.Errorf("goroutines %d, want %d", g, gParts+own)
 	}

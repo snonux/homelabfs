@@ -471,7 +471,7 @@ closed), then revokes the authority; only once Revoke reports the front
 end's domain closed are the admin socket and the volume closed. Otherwise
 admission is blocked and both stay until process exit. `nfs-status --config
 FILE` prints the read-only `nfs` admin observation
-([Administration](Administration.md#nfs-855)).
+([Administration](Administration.md#nfs-855)), also [the volume's use and the host](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host).
 
 Hard-mount controls (task `865`, off until used; [NFS7 window
 plan](../lab/NFS7-window-plan.md) section 4): `nfs-serve` catches SIGUSR1
