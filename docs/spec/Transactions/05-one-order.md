@@ -114,7 +114,7 @@ holds. Each choice is
      view asks through `logicalview.Descender`. The proof (`record.VerifyTxnUnseen`)
      lists the phases without an effect; what it does not know counts as an effect.
      Where evidence is missing or a commit is not in the view, the write keeps its place
-     and each `Step` gives an error; nothing is granted or answered. If the view moved
+     and each `Step` gives an error; nothing is granted, and only `DenyWaiting` answers it (4d says when). If the view moved
      between plan and candidate, the write is answered `BUSY`. `Capture` refuses any
      phase grant, also below the cut. `errSpent` holds after a poisoned Machine too, and
      it is the one new rule that acts with runs disabled: it refuses a second Machine
@@ -128,7 +128,13 @@ holds. Each choice is
      out ordinary writes, and the engine's own serials go in the same merge; the
      simulation of mixed histories. The service names the session of each request, and
      4d says who keeps a successor's Machine from granting a write before its first run
-     is submitted. Needs 4b and 4c.
+     is submitted. A write at the head that gets an error at each `Step` (4b) is answered
+     by A's own look at the holder (`normalnode`, `checkHolder`), also when nothing drains:
+     `slotHolderWait` (5 s) after it first failed, plus at most a tenth, it gets `BUSY`
+     through `DenyWaiting`, and what is queued behind it `UNAVAILABLE`. None of them had a
+     grant. After that a new write is tried once and refused at once, until a proof
+     succeeds, and `SlotWait` names the reason. With runs disabled nothing of this acts,
+     and a write that waits for room waits as today. Needs 4b and 4c.
    - *Slice 5:* `Recover` reads a mixed chain, chooses its one `Baseline` and gives
      the successor's base. Until then a base below the recovered generation is
      refused.
