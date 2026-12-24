@@ -6,6 +6,21 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
+// A launch hands in its own node's disk only (F8).
+func TestContributeChecksWhoseDiskItIs(t *testing.T) {
+	f := newFixture(1, n0)
+	c := coordinator(t, f)
+	boot(t, c, f, n0)
+	mixed := f.contrib[n0]
+	mixed.Disk = f.contrib[n1].Disk
+	if err := c.Contribute(newLaunch(n0), mixed); err == nil {
+		t.Fatal("N0 handed in the disk of N1")
+	}
+	if c.contrib[newLaunch(n0)].Disk != f.contrib[n0].Disk {
+		t.Fatal("the refused contribution replaced the one before")
+	}
+}
+
 // Attack of the independent review of ad5 T4. N2's disk does not come back; another node
 // has all of its stream, and it has an accepted equivalent. W is there, sealed, and never
 // chose slot 4. Before T4 this restart decided. Now nothing that a node can still report

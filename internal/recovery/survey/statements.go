@@ -25,6 +25,14 @@ var (
 	streamType = reflect.TypeFor[record.OriginStream]()
 )
 
+// staying are the types whose number is the first frame that has to stay. It may not be
+// there yet, so they say only that the frames before it were.
+var staying = map[reflect.Type]bool{
+	reflect.TypeFor[record.SnapshotFloor](): true,
+	reflect.TypeFor[record.StreamStart]():   true,
+	reflect.TypeFor[record.RetentionPin]():  true,
+}
+
 // sayings collects what decoded records say of the authority's journals and slots.
 type sayings struct {
 	scope
@@ -95,7 +103,11 @@ func (c *sayings) counted(v reflect.Value, stream record.OriginStream) {
 		return
 	}
 	for _, name := range fields {
-		if n := v.FieldByName(name).Uint(); n > 0 {
+		n := v.FieldByName(name).Uint()
+		if n > 0 && staying[v.Type()] {
+			n--
+		}
+		if n > 0 {
 			c.statements = append(c.statements, selection.Statement{Stream: stream, Through: n})
 		}
 	}

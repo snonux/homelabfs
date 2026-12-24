@@ -157,6 +157,9 @@ func (c *Coordinator) Contribute(from record.Launch, e Contribution) error {
 	if c.booted[from.Node] != from {
 		return errors.New("fullrestart: contribution from a launch that is not booted")
 	}
+	if e.Disk != nil && e.Disk.Node != from.Node {
+		return fmt.Errorf("fullrestart: node %s hands in the disk of node %s", from.Node, e.Disk.Node)
+	}
 	c.contrib[from] = e
 	return nil
 }

@@ -1,6 +1,7 @@
 package survey
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -94,8 +95,9 @@ func TestReviewShowsATrimmedJournalWaitsForEver(t *testing.T) {
 }
 
 // F3. A snapshot's floor is the first frame that has to stay. For a journal that has none
-// yet, or that was released whole, that is the frame after the end.
-func TestReviewShowsAFloorAfterTheEndQuarantines(t *testing.T) {
+// yet, or that was released whole, that is the frame after the end. It says only that the
+// frames before it were there.
+func TestReviewAFloorAfterTheEndIsNoContradiction(t *testing.T) {
 	h := newHistory(t, 4)
 	h.write(nC, true, 5)
 	h.sync(nA)
@@ -108,9 +110,28 @@ func TestReviewShowsAFloorAfterTheEndQuarantines(t *testing.T) {
 	h.put(nA, b, frame{})
 	h.sync(nA)
 	h.crash()
-	d := decide(t, h.attempt(), sealAll(t, h, nil))
-	if len(d.Blocks) != 1 || !d.Quarantined() || d.Blocks[0].Origin.Node != launchOf(nO).Node {
-		t.Fatalf("closed: %+v", d)
+	if d := decide(t, h.attempt(), sealAll(t, h, nil)); !d.Ready() {
+		t.Fatalf("%+v", d.Blocks)
+	}
+}
+
+// The first frame that has to stay, for each type that names one: the frames before it were
+// there, so an end below them is still a contradiction.
+func TestFirstFrameToStay(t *testing.T) {
+	c, err := scopeOf(authority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []any{
+		record.SnapshotFloor{Stream: streamOf(nO), Floor: 4},
+		record.StreamStart{Stream: streamOf(nO), Start: 4},
+		record.RetentionPin{Category: 1, Stream: streamOf(nO), From: 4},
+	} {
+		s := sayings{scope: c}
+		s.walk(reflect.ValueOf(v))
+		if s.unknown != nil || len(s.statements) != 1 || s.statements[0].Through != 3 {
+			t.Errorf("%T: %+v %v", v, s.statements, s.unknown)
+		}
 	}
 }
 
@@ -128,12 +149,46 @@ func TestReviewShowsAMarkStopsACutWithoutAnyAbsence(t *testing.T) {
 	wantWait(t, decide(t, h.attempt(), h.reports()), selection.ReasonDoubtfulDisk)
 }
 
-// F5. The same report arrives twice, or a node reports again after a new boot.
-func TestReviewShowsARepeatedReportQuarantines(t *testing.T) {
+// F5. The same report arrives twice, also built again from the same disk: it counts once.
+// Two that differ do not agree on one sealed disk.
+func TestReviewARepeatedReportCountsOnce(t *testing.T) {
 	h := staged(t)
 	all := h.reports()
-	if d := decide(t, h.attempt(), append(all, all[nC])); !d.Quarantined() {
-		t.Fatalf("closed: %+v", d)
+	want := decide(t, h.attempt(), all)
+	got := decide(t, h.attempt(), append(slices.Clone(all), all[nC], h.reports()[nC]))
+	if !want.Ready() || !reflect.DeepEqual(got, want) {
+		t.Fatalf("twice: %+v\nonce: %+v", got, want)
+	}
+	other := h.disk(nC)
+	other.Selected = 1
+	r, err := Seal(h.auth, h.promise(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := decide(t, h.attempt(), append(all, r)); !d.Quarantined() {
+		t.Fatalf("two different reports of one node: %+v", d)
+	}
+}
+
+// The frontier needs the reports of both A and B. Behind an accepted equivalent for one of
+// them no other check asks for its disk, though every slot has its choice.
+func TestFrontierNeedsBothHolders(t *testing.T) {
+	h := newHistory(t, 7)
+	h.write(nO, true, 5)
+	h.sync(nA)
+	h.crash()
+	for _, n := range []int{nA, nB, nC} {
+		a := h.attempt()
+		a.Excluded = []record.Launch{launchOf(n)}
+		a.Equivalents = []selection.Equivalent{{Missing: launchOf(n), IssuedThrough: 1, Proof: selection.FrontierSurvey, Sources: h.reports()[n].sources}}
+		d := decide(t, a, slices.Delete(h.reports(), n, n+1))
+		if n == nC {
+			if !d.Ready() {
+				t.Fatalf("C is neither: %+v", d.Blocks)
+			}
+			continue
+		}
+		wantWait(t, d, selection.ReasonUnknownFrontier)
 	}
 }
 

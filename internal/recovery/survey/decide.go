@@ -29,7 +29,7 @@ func Decide(a Attempt, reports []Report) (selection.Decision, error) {
 }
 
 // InputOf joins the reports. One that does not count is left out as if it had not come,
-// but what its journals prove against others stays.
+// but what its journals prove against others stays. The same report twice counts once.
 func InputOf(a Attempt, reports []Report) (selection.Input, error) {
 	if _, err := scopeOf(a.Authority); err != nil {
 		return selection.Input{}, err
@@ -37,8 +37,8 @@ func InputOf(a Attempt, reports []Report) (selection.Input, error) {
 	in := selection.Input{Base: a.Base, Admitted: a.Authority.Admitted, Excluded: a.Excluded, Equivalents: a.Equivalents}
 	in.Frontier.Through = a.Base
 	reported := map[record.UUID]bool{}
-	for _, r := range reports {
-		if !slices.Contains(a.Authority.Admitted, r.Disk.Node) {
+	for i, r := range reports {
+		if !slices.Contains(a.Authority.Admitted, r.Disk.Node) || repeated(reports[:i], r) {
 			continue
 		}
 		in.Grants, in.Choices = append(in.Grants, r.grants...), append(in.Choices, r.choices...)
@@ -69,6 +69,11 @@ func InputOf(a Attempt, reports []Report) (selection.Input, error) {
 		in.Frontier.Basis = selection.FrontierSurvey
 	}
 	return in, nil
+}
+
+// repeated reports whether r came before, the same in everything.
+func repeated(before []Report, r Report) bool {
+	return slices.ContainsFunc(before, func(b Report) bool { return reflect.DeepEqual(b, r) })
 }
 
 // refuses says why r does not count as the report of its node.

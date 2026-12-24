@@ -110,6 +110,14 @@ So `Select`, with what the adapter (T4) hands it, holds each seal against every 
 `DurableThrough` in choices and results, the slots that A released. If the seal ends below one of them: `QUARANTINED`; if one answers "unknown" or LOST: wait.
 If every such trace is gone as well, nobody can notice.
 
+Open after the review of T4 (`REVIEW-ad5-t4.md`; its own numbers, not those above):
+
+| T4 review | What is missing | Due |
+|---|---|---|
+| F1 | `survey.Seal` takes a journal that the reader did not hand in for one that is empty. The reader must name every own journal, also an empty one; `Seal` then waits if a grant names an own journal that is not listed. An end that the reader leaves out as torn must come as a mark | before the first code that reads a disk for `Seal` (T8) |
+| F2 | `origintxn.Recover` leaves out each grant without a choice before `Select`, so an answered commit can be lost without an error. Such a grant must go through `Select` | before anything outside of tests calls `RecoverTransactions`; branch `ad5-origintxn` |
+| F3 | After a trim, a frame below the first one left that another disk names makes every restart wait. The last released frame must be handed in and compared there | before the first trim under an authority that may be recovered with this code |
+
 ## Crashes and lost messages
 
 The rules for all rows, so that the table only has what differs:

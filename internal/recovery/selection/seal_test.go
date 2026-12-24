@@ -37,6 +37,21 @@ func TestSealWithoutTheOtherDisksIsNoAbsence(t *testing.T) {
 	wantBlock(t, Select(s.in), ReasonUnknownChoice, 4)
 }
 
+// An accepted equivalent ends the wait for a report, but what else that disk said of O2 is
+// unknown: nothing is absent next to it.
+func TestNothingIsAbsentBehindAnEquivalent(t *testing.T) {
+	s := k4()
+	s.in.Admitted = append(s.in.Admitted, o3.Node)
+	s.in.Origins = append(s.in.Origins, o3)
+	s.in.Excluded = []record.Launch{o3}
+	s.in.Equivalents = []Equivalent{{Missing: o3, IssuedThrough: 4, Proof: FrontierSealedLedger}}
+	d := Select(s.in)
+	wantBlock(t, d, ReasonUnknownChoice, 4)
+	if len(d.Blocks) != 1 {
+		t.Fatalf("something else blocks too: %+v", d.Blocks)
+	}
+}
+
 // Each kind of statement on another disk, against an O2 that sealed up to 12.
 func TestStatementsAgainstASeal(t *testing.T) {
 	at := func(through uint64, frame *record.NormalRef) func(*scenario) {
