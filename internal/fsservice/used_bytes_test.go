@@ -1,7 +1,9 @@
 package fsservice
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
@@ -63,4 +65,33 @@ func TestUsedBytesIsCheap(t *testing.T) {
 	s.applied.Store = nil // a use would panic
 	s.publishUsed()
 	s.applied.Store = store
+}
+
+// A controlled run may journal too, and the worker copies the sum after it as well.
+func TestUsedBytesAfterAControlledRun(t *testing.T) {
+	f := setup(t, "sim")
+	permissions, err := NewUnixPermissions(uid(60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.c.Permissions = permissions
+	f.start()
+	s := f.service
+	want, _ := s.UsedBytes()
+	err = s.Controlled(t.Context(), *f.c.Validation, func(context.Context, *ControlledCut) error {
+		s.usedAt = 0 // as if it had journaled
+		s.used.Store(0)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+		if got, known := s.UsedBytes(); known && got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sum was not copied after a controlled run")
+		}
+	}
 }
