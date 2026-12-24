@@ -272,14 +272,18 @@ and the [120 s of a recorded exit](../spec/Fence-store.md#looks-and-ends) do not
 1. **Clock.** It must be synchronized by the kernel's own word, and not be earlier than the newest time in the records. Else it refuses.
    A clock that is behind makes one refusal final (`TestAClockThatIsBehindMakesOneRefusalFinal`). If the
    records are ahead because the clock was wrong when they were written, a flag says so; the operations begun then end at once. *To be shown on f3:* that FreeBSD's kernel says it reliably.
-2. **Store,** read without a lock: the record checks, store equal to copy, the plans of all open operations. Damage or a newer build's record: it refuses and names it.
+2. **Store,** read without a lock by `filestore.Read` and `CheckRecords`, never through a `Broker`, which would write an incident. Damage or a newer build's record: it refuses
+   and names it. Damage counts only if it is still there [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker). Required are the plans of the **recorded exits** only: every other operation ends
+   without its plan. `New` wants one plan at least, so the plans file must hold one, of any approved run.
 3. **Inventory and Authorizer,** only if a recorded exit is open or a request is to be submitted: both must answer, and the inventory must be of that run.
    It waits, says for what, and ends when the operator ends it. A readable document can still refuse the request; the 120 s are for that.
    To end an exit whose documents never come back, the operator says so with a flag of its own; it then ends UNKNOWN after its 120 s.
-4. **Lock, key, `New`,** then the store checks once more, because it may have changed since step 2. Then `EndExpired`, before anything else.
+   The flag does not help if the exit's **plan** is lost: nothing ends that exit, and its guest stays blocked until the same plan is back.
+4. **Lock,** then step 2 again under it, because the store may have changed, and **once more the look for a recorded exit**. If there is one that step 3 did not
+   wait for, it gives the lock back and begins again at step 3 (the first slice refuses): `New` would start its 120 s. Only then key, `New` and `EndExpired`, before anything else.
 
-After that it submits its one request, if it has one, and calls `EndExpired` every 10 s while an operation is open. On `ErrOpen` it sends the same bytes again, at the same pace.
-It ends when no operation is open, and releases the lock. If it is killed, the next run goes on; until then every launch of that guest stays refused.
+After that it submits its one request, if it has one, and calls `EndExpired` every 10 s while an operation is open that it can end. On `ErrOpen` it sends the same bytes again, at the same pace.
+It ends when nothing is open **that it can end**, releases the lock and names what stays: records that contradict each other never close, and holding the store beside them would keep all three guests down. If it is killed, the next run goes on; until then every launch of that guest stays refused.
 
 **Who may call it:** root on f3, by hand, on the command line. No socket, no network, no node, no daemon in a guest, no timer and no start script of f3. The
 request, the plan and the enrolment are files that the operator names; how they travel from the controller is step 7 and open. The command line must not name a
@@ -297,16 +301,21 @@ Recovery grants, `GiveUpProof` and `RecordedStop` are commands of their own, lat
 
 **First slice, without any power action:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE [-apply]`, off by default like every command here.
 
-- Without `-apply` it does steps 1 to 3 and prints each open operation, its step, the time left and what a run would do. It takes no lock and never opens the key.
-- With `-apply` it also does step 4 and calls `EndExpired` until nothing is open that it can end. It ends what is over without a recorded exit; **a recorded
-  exit it leaves as it is and refuses to start**, because no Authorizer exists that could say yes, and a run would lose its proof.
+- Without `-apply` it only shows: it looks at the points of steps 1 to 3 once, **never waits and never refuses for the clock**, and prints each open operation, its step, the time left, what
+  a run would do and what it would wait for or refuse. It takes no lock, makes no `Broker` and never opens the key.
+- With `-apply` it does steps 1, 2 and 4 and calls `EndExpired` until nothing is open that it can end. It ends what is over without a recorded exit. **At a recorded
+  exit it refuses to start**, before step 3 and again under the lock, because no Authorizer exists that could say yes, and a run would lose its proof. So it never waits.
+- That refusal is a dead end on purpose: the exit stays, and what is over for the other guests is not ended either. Nothing is lost, and without `Submit` no exit can arise.
+  **So the Authorizer and the flag of step 3 must be built before `Submit`.**
 - Its `Executor` answers an error to `Stop` and `Observe`, and the command never makes the one of the local helper. It has no `Submit`, no grant and no request file.
-- Tests, with fakes and real files: no call reaches the executor at any step of any operation; without `-apply` not one byte or time of the store changes; a clock not
-  synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit is still there afterwards.
-- It proves the start, the lock and the end of a run. It proves nothing about a stop. Next come the Authorizer, then `Submit` over a fake helper; a real stop only after 5c, in a lab window.
+- Tests, with fakes and real files: no call reaches the executor at any step of any operation; without `-apply` not one byte or time of the store changes, the access time apart; a clock not
+  synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit, also one that
+  comes between step 2 and the lock, is still there afterwards; a lost plan; records that contradict each other.
+- It proves the start, the lock and the end of a run. It proves nothing about a stop. Next come the Authorizer and the flag, then `Submit` over a fake helper; a real stop only after 5c, in a lab window.
 
 **Decided 2026-12-24 by the owner:** (a) no service and no start at boot, so after a reboot of f3 a person has to run it before a guest with an
-open operation starts; (b) how long to wait in step 3: without limit; (c) a clock that the kernel does not call synchronized: refuse, with no flag for that.
+open operation starts; (b) how long to wait in step 3: without limit; (c) a clock that the kernel does not call synchronized: refuse, with no flag for that. The price:
+without a time source on f3 a guest with an open operation stays down.
 
 ## Where the specs do not fit together
 
