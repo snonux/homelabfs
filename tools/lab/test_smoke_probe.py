@@ -28,6 +28,8 @@ class SmokeProbeTest(unittest.TestCase):
                    "plan": {"live": {"volumes": [{"id": "hfs-smoke-unit-fake"}],
                                      "max_operations": 1000, "uid": 21001, "gid": 21001, "denied_uid": 21002},
                             "budget": {"io_bytes": 16 << 20}}}
+        if os.geteuid() != 0:  # nobody else may give a file away; the guest probe runs as root
+            request["plan"]["live"].update(uid=os.getuid(), gid=os.getgid())
         self.probe = probe_module.Probe(request)
 
     def tearDown(self):
@@ -37,8 +39,17 @@ class SmokeProbeTest(unittest.TestCase):
 
     def test_write_sync_reopen(self):
         self.probe.bytes_io()
-        self.assertEqual(self.probe.checks, ["write-fsync-reopen-checksum"])
+        self.assertEqual(self.probe.checks, ["write-fsync-reopen-checksum", "numeric-identities"])
+        owner = os.stat("payload")
+        self.assertEqual((owner.st_uid, owner.st_gid), (self.probe.live["uid"], self.probe.live["gid"]))
         self.assertEqual(self.probe.history[0]["length"], 4096)
+
+    def test_squashed_owner_is_refused(self):
+        with mock.patch.object(probe_module.os, "fchown", lambda *_: None):  # a server that answers and maps
+            self.probe.live.update(uid=os.getuid() + 1)
+            with self.assertRaisesRegex(RuntimeError, "numeric-identities"):
+                self.probe.bytes_io()
+        self.assertEqual(self.probe.checks, ["write-fsync-reopen-checksum"])
 
     def test_metadata_semantics(self):
         self.probe.semantics()

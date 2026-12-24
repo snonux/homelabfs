@@ -15,7 +15,6 @@ import (
 // docs/Live-smoke-runner.md; none is filled in here.
 const (
 	noHostHealth = "no operation reports the health of a host before it has a volume"
-	noIdentities = "L01 writes nothing, so it cannot show that numeric users and groups pass unchanged; L04 does"
 	noReplicas   = "a volume served over NFS has no replicas"
 )
 

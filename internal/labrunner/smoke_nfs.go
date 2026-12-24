@@ -43,7 +43,7 @@ type SmokeNFSMount struct {
 	DaemonListen string `json:"daemon_listen"`
 }
 
-// checkSmokeServer holds a plan's server and port to what nfs-serve accepts
+// checkSmokeServer holds a plan's server, port, client and quota to what nfs-serve accepts
 // (internal/daemoncli, nfsSettingsOf): one private address and no standard port,
 // so a plan can name neither a host's own NFS server nor a public one. It refuses
 // IPv6, which nfs-serve accepts: the kernel lists such a mount with proto=tcp6, and
@@ -58,6 +58,14 @@ func checkSmokeServer(v SmokeVolume) error {
 	}
 	if v.NFSPort < 1024 || v.NFSPort > 65535 || v.NFSPort == 2049 {
 		return fmt.Errorf("live NFS port must be 1024-65535 and not 2049: %d", v.NFSPort)
+	}
+	c, err := netip.ParseAddr(v.NFSClient)
+	if err != nil || c.String() != v.NFSClient || !c.Is4() || !c.IsPrivate() || c == a {
+		return fmt.Errorf("live NFS client must be the guest's plain private IPv4 address, not the server's: %q", v.NFSClient)
+	}
+	// As internal/nfsbudget, which links the whole service.
+	if v.MaxBytes < 4<<20 || v.MaxBytes > 128<<20 || v.MaxBytes%(1<<20) != 0 {
+		return fmt.Errorf("live volume must have 4-128 whole MiB: %d bytes", v.MaxBytes)
 	}
 	return nil
 }
