@@ -416,23 +416,29 @@ a start does not reuse it.
 
 ## Small files on a full ZFS dataset (task el5)
 
-`TestZFSSmallFiles` (`internal/daemoncli`) measures the bounds of the
-[disk reserve](spec/Durability/05-full-dataset.md). Like the test above it needs an empty
-dataset, runs as its owner, touches nothing outside it, and is built the same way. Take a new
-dataset for each of the two sizes, and no compression, which would hide what a bound must cover:
+`TestZFSFullDatasets` (`internal/daemoncli`) measures the bounds of the
+[disk reserve](spec/Durability/05-full-dataset.md) in one call. It is built like the test above.
+It makes its datasets itself below the one it is given, so it needs that right, usually root,
+and 1 GiB free in the pool:
 
 ```text
-zfs create -o quota=96M -o recordsize=128K -o compression=off POOL/small
-HFS_ZFS_SMALL=/POOL/small HFS_ZFS_SMALL_BYTES=4096 ./daemoncli.test -test.run '^TestZFSSmallFiles$' -test.v
+zfs create POOL/el5
+HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
 ```
 
-and `HFS_ZFS_SMALL_BYTES=0` for empty files. It fills the volume until a file is refused, opens
-it again on the full dataset, reads all back and prints a table of used bytes and bounds. It
-waits a few times for 12 s, until ZFS has counted what was written. It fails if a file is
-not as it was acknowledged, if the start is refused, or if a line passes its bound. If only
-"for each object" or "for each frame" does, the reserve still held here, but the bound is
-wrong for a volume with more of these. "Another limit of the volume was met first" asks for a
-smaller quota.
+Nine cases run side by side, each with its own quota of 96 MiB (192 with `copies=2`), records of
+128 KiB and no compression: empty files, 4 KiB, both with names of 250 bytes, 4 MiB, two with
+`copies=2`, two with a snapshot. Each fills its volume until a file is refused, opens it again on
+the full dataset, reads all back and prints a table of used bytes and bounds. It took a minute and
+a half on tmpfs. It destroys nothing; its log names the one dataset to destroy afterwards.
+
+It fails if a file is not as it was acknowledged, if a start is refused, or if a line passes its
+bound: "sums are over" means that the reserve did not hold; "the sums hold here" that a single
+bound is wrong for a volume with more of that. With `copies=2` the bounds are doubled, and a start
+without room is only told. "Another limit of the volume was met first" asks for a smaller quota.
+
+`TestZFSSmallFiles` runs one case on a dataset that you made, with files of
+`HFS_ZFS_SMALL_BYTES` (0 to 64 MiB, 4096 without it): `HFS_ZFS_SMALL=/POOL/small`.
 
 ## Documentation checks
 

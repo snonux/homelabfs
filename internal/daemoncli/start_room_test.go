@@ -182,17 +182,34 @@ func TestPlentyIsEnough(t *testing.T) {
 // The program that measures the bounds on ZFS by hand (TestZFSSmallFiles), on a small tmpfs.
 func TestSmallFilesOnAFullDisk(t *testing.T) {
 	for _, tc := range []struct {
-		size int
+		smallCase
 		disk string
-	}{{0, "16m"}, {4096, "16m"}, {3<<20 + 5000, "40m"}} {
-		t.Run(fmt.Sprint(tc.size), func(t *testing.T) {
+	}{
+		{smallCase{name: "empty"}, "16m"}, {smallCase{name: "4k", size: 4096}, "16m"}, {smallCase{name: "large", size: 3<<20 + 5000}, "40m"},
+		{smallCase{name: "long names", nameLen: 250}, "16m"}, {smallCase{name: "removed", size: 4096, snapshot: true}, "16m"},
+		{smallCase{name: "no room", size: 4096, copies: 2}, "16m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size="+tc.disk); err != nil {
 				t.Skipf("no tmpfs: %v", err)
 			}
 			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
-			fillSmallFiles(t, dir, tc.size, 0)
+			if tc.copies > 1 { // as if the start took more than the reserve
+				ballast := filepath.Join(dir, "ballast")
+				tc.beforeStart = func() {
+					if err := os.WriteFile(ballast, make([]byte, freeOf(t, dir)-(1<<20)), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tc.moreRoom = func() {
+					if err := os.Remove(ballast); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			fillSmallFiles(t, dir, tc.smallCase, 0)
 		})
 	}
 }
