@@ -322,7 +322,8 @@ env HFS_ZFS_FULL=$PWD HFS_ZFS_FULL_ACKED=N /root/segment.test -test.run '^TestZF
 
 **What stays open:** a power loss within about 5 s of the failed write, before ZFS has written
 the cut's transaction group, can bring half a frame back. Every start then refuses the volume;
-nothing acknowledged is lost. That is task 9c5.
+nothing acknowledged is lost. That is task 9c5. A kill of the daemon alone does not cut a frame on
+FreeBSD with ZFS ([measured in a VM](results/20261224-kill-during-write-vm/about.txt)).
 
 ### 5.3 In a VM, outside the lab: `power-cut-vm.sh`
 

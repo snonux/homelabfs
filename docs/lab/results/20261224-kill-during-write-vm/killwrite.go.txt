@@ -1,0 +1,112 @@
+// killwrite: does SIGKILL cut a pwrite short? No HomelabFS code. A child appends records of one
+// size with pwrite; the parent kills it at a random moment and looks at the length of the file.
+// Usage: killwrite DIR SECONDS WORKERS SIZE...
+package main
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+func child(name string, size int) {
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		panic(err)
+	}
+	b := make([]byte, size)
+	for i := range b {
+		b[i] = byte(1 + i%251)
+	}
+	_, _ = os.Stdout.Write([]byte{1})
+	for off := int64(0); ; off += int64(size) {
+		if off > 48<<20 { // stay small: begin again
+			if f.Truncate(0) != nil {
+				panic("truncate")
+			}
+			off = 0
+		}
+		if n, err := syscall.Pwrite(int(f.Fd()), b, off); err != nil || n != size {
+			fmt.Fprintln(os.Stderr, "short or failed without a kill:", n, err)
+			os.Exit(3)
+		}
+	}
+}
+
+func once(name string, size int) (torn int64, odd bool) {
+	cmd := exec.Command(os.Args[0], "child", name, strconv.Itoa(size))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		panic(err)
+	}
+	if err := cmd.Start(); err != nil {
+		panic(err)
+	}
+	_, _ = out.Read(make([]byte, 1))
+	time.Sleep(time.Duration(rand.Int64N(int64(8 * time.Millisecond))))
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	fi, err := os.Stat(name)
+	if err != nil || !ok || !st.Signaled() {
+		return 0, true
+	}
+	return fi.Size() % int64(size), false
+}
+
+func main() {
+	if len(os.Args) == 4 && os.Args[1] == "child" {
+		n, _ := strconv.Atoi(os.Args[3])
+		child(os.Args[2], n)
+	}
+	secs, _ := strconv.Atoi(os.Args[2])
+	workers, _ := strconv.Atoi(os.Args[3])
+	for _, a := range os.Args[4:] {
+		size, _ := strconv.Atoi(a)
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		kills, torn, odd, page := 0, 0, 0, 0
+		at := map[int64]int{}
+		end := time.Now().Add(time.Duration(secs) * time.Second)
+		for w := range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				name := filepath.Join(os.Args[1], fmt.Sprintf("w%d-%d", size, w))
+				for time.Now().Before(end) {
+					rest, bad := once(name, size)
+					mu.Lock()
+					kills++
+					if bad {
+						odd++
+					} else if rest != 0 {
+						torn++
+						at[rest]++
+						if rest%4096 == 0 {
+							page++
+						}
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		few := at
+		if len(at) > 6 {
+			few = map[int64]int{}
+			for k, v := range at {
+				if len(few) < 6 {
+					few[k] = v
+				}
+			}
+		}
+		fmt.Printf("record %8d: %6d kills, %5d torn (%d with a rest of whole pages), %d odd; rests %v\n", size, kills, torn, page, odd, few)
+	}
+}
