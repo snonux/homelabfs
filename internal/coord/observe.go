@@ -9,8 +9,10 @@ import (
 // Observation is what one linearizable read finds for a volume: its latest
 // allocation and its activation, nil where the store has none. It was true
 // when the store answered and says nothing about any later moment; it admits,
-// fences and closes nothing.
+// fences and closes nothing. Store is etcd's own ID of the cluster that answered,
+// which an etcd set up anew does not share; the memory backend has none, 0.
 type Observation struct {
+	Store      uint64
 	Grant      *Allocation
 	Activation *ActivationRecord
 }
@@ -28,7 +30,7 @@ func (c *Client) Observe(ctx context.Context, volume fsapi.UUID) (Observation, e
 	if err != nil {
 		return Observation{}, err
 	}
-	var o Observation
+	o := Observation{Store: values[0].cluster}
 	if v := values[0]; v.revision != 0 {
 		a, err := c.allocation(v, volume)
 		if err != nil {

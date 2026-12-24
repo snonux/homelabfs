@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -44,6 +46,12 @@ type etcdReader interface {
 	Close() error
 }
 
+// installedHash is the installed authority, or none.
+type installedHash struct {
+	hash record.Hash
+	ok   bool
+}
+
 type etcdWatch struct {
 	volume    fsapi.UUID
 	endpoints int
@@ -53,6 +61,11 @@ type etcdWatch struct {
 	reopened  func(error) // the result of each open after the first
 	installed func() (record.NormalVolume, record.Hash, bool)
 	client    etcdReader // run's alone, and close's once run has ended
+
+	// Of the rounds, so run's alone.
+	compared installedHash // what authority was said of
+	refused  string        // the refused TLS that this outage's log has
+	stores   []uint64      // the etcd clusters that have answered, the first ones
 
 	mu     sync.Mutex
 	status admin.EtcdWatch
@@ -126,9 +139,16 @@ func (w *etcdWatch) round(ctx context.Context) {
 		return // the daemon ends; that says nothing about etcd
 	}
 	w.setState(state, err)
-	switch state {
-	case etcdAnswers:
+	now := installedHash{hash, installed}
+	if state == etcdAnswers {
+		w.sawStore(found.Store)
 		w.setAuthority(compareAuthority(found, volume, hash, installed))
+		w.compared = now
+	} else if w.compared != now {
+		// What etcd named was held against an authority that is not installed any more.
+		w.forgetAuthority()
+	}
+	switch state {
 	case etcdNoAnswer, etcdNoQuorum:
 		w.reopen(ctx)
 	}
@@ -207,7 +227,39 @@ func compareAuthority(found coord.Observation, volume record.NormalVolume, hash 
 	return n
 }
 
+// sawStore warns once of each etcd cluster that was not seen before. Members that
+// were set up anew, or endpoints that lead to another etcd, answer like the old
+// ones. The list is short, as nobody replaces a cluster often.
+func (w *etcdWatch) sawStore(id uint64) {
+	const most = 8
+	if id == 0 || slices.Contains(w.stores, id) || len(w.stores) == most {
+		return
+	}
+	if w.stores = append(w.stores, id); len(w.stores) > 1 {
+		w.log.Warn("etcd watch: another etcd cluster answers than before; what it says of authorities can be older, or of nothing",
+			"cluster", strconv.FormatUint(id, 16), "first_cluster", strconv.FormatUint(w.stores[0], 16))
+	}
+}
+
+func (w *etcdWatch) forgetAuthority() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.status.Authority != etcdUnknown {
+		w.status.Authority, w.status.AuthoritySince = etcdUnknown, stamp()
+		w.status.Named, w.status.Epoch = "", 0
+	}
+}
+
 func (w *etcdWatch) setState(state string, err error) {
+	var refused coord.RefusedTLS
+	errors.As(err, &refused)
+	told := w.refused != ""
+	switch {
+	case state == etcdAnswers:
+		w.refused = ""
+	case !told:
+		w.refused = string(refused)
+	}
 	now := stamp()
 	w.mu.Lock()
 	before := w.status.State
@@ -217,6 +269,9 @@ func (w *etcdWatch) setState(state string, err error) {
 	}
 	w.mu.Unlock()
 	switch {
+	case state == before && refused != "" && !told:
+		// It was away for another reason first, for example while etcd restarted.
+		w.log.Warn("etcd watch: etcd still cannot be read, now for this reason", "state", state, "error", string(refused))
 	case state == before || before == etcdUnknown && state == etcdAnswers:
 	case state == etcdAnswers:
 		w.log.Info("etcd watch: etcd answers again; this opens nothing that was closed", "state", state)
@@ -242,6 +297,8 @@ func (w *etcdWatch) setAuthority(n etcdNames) {
 		w.log.Warn("etcd watch: etcd names another authority for this volume than the one this node runs under; this node goes on as before", attrs...)
 	case n.authority == authorityAllocation:
 		w.log.Warn("etcd watch: etcd has an allocation for this volume that is not the configuration this node runs under; it proves no other authority", attrs...)
+	case n.authority == authorityNone && (before.authority == authoritySame || before.authority == authorityOther):
+		w.log.Warn("etcd watch: etcd named an authority for this volume and names none any more; nothing takes one away, so etcd lost data or is another one", append(attrs, "before", before.authority)...)
 	case before.authority == authorityOther || before.authority == authorityAllocation:
 		w.log.Info("etcd watch: etcd names no other authority for this volume any more", attrs...)
 	}

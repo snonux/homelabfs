@@ -109,8 +109,8 @@ func TestReviewAd5T1OnlyReads(t *testing.T) {
 }
 
 // Another, empty etcd behind the same endpoint, with a certificate of the same CA. Before, etcd
-// named the installed authority. The watch says ANSWERS, NONE, and the log says nothing of it.
-func TestReviewAd5T1AnotherEtcdLimit(t *testing.T) {
+// named the installed authority. The log tells both: another cluster, and the authority gone.
+func TestReviewAd5T1AnotherEtcd(t *testing.T) {
 	e := startEtcdMembers(t, 1)
 	revision := watchPolicy(t, e)
 	activate(t, e.client(coord.Controller), 40, revision, record.Hash{0xa})
@@ -141,8 +141,9 @@ func TestReviewAd5T1AnotherEtcdLimit(t *testing.T) {
 	w.round(t.Context())
 	s := w.observed()
 	t.Logf("%+v\n%s", s, log.String())
-	if s.State != etcdAnswers || s.Authority != authorityNone || strings.Contains(log.String(), "authority\"") {
-		t.Fatal("the change is told now; correct the review")
+	if s.State != etcdAnswers || s.Authority != authorityNone ||
+		strings.Count(log.String(), "another etcd cluster") != 1 || strings.Count(log.String(), "lost data") != 1 {
+		t.Fatal("the change is not told once")
 	}
 }
 
@@ -165,7 +166,7 @@ func TestReviewAd5T1TwoEtcdsLimit(t *testing.T) {
 		seen[s.State+" "+s.Authority]++
 	}
 	t.Logf("%v, %d lines in %d rounds", seen, lines(log), rounds)
-	if seen["ANSWERS OTHER"] == 0 || seen["ANSWERS NONE"] == 0 || lines(log) < rounds/2 {
+	if seen["ANSWERS OTHER"] == 0 || seen["ANSWERS NONE"] == 0 || lines(log) < rounds/2 || strings.Count(log.String(), "another etcd cluster") != 1 {
 		t.Fatal("two etcds are told apart, or the log is quieter; correct the review")
 	}
 }

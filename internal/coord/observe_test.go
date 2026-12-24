@@ -8,7 +8,7 @@ import (
 // One read sees the allocation and the activation, and neither where none is.
 func testObserve(t *testing.T, f fixture) {
 	ctx := t.Context()
-	if o, err := f.daemon.Observe(ctx, id(5)); err != nil || o != (Observation{}) {
+	if o, err := f.daemon.Observe(ctx, id(5)); err != nil || o != (Observation{Store: o.Store}) {
 		t.Fatalf("an empty store: %+v %v", o, err)
 	}
 	s, err := f.operator.PutPolicy(ctx, 0, closurePolicy(f.operator.cluster))
@@ -19,7 +19,7 @@ func testObserve(t *testing.T, f fixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o, err := f.daemon.Observe(ctx, id(5)); err != nil || o != (Observation{}) {
+	if o, err := f.daemon.Observe(ctx, id(5)); err != nil || o != (Observation{Store: o.Store}) {
 		t.Fatalf("a reservation alone: %+v %v", o, err)
 	}
 	done, err := f.controller.Activate(ctx, activateRequest(r))

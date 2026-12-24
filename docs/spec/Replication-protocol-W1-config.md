@@ -74,10 +74,17 @@ alone without). `since` is when a round first found the state, not when it began
 - **`state`:** `ANSWERS`; `NO_ANSWER`; `NO_QUORUM`: a member answers for itself, but
   none that this node reaches answers with a quorum, also while etcd starts or elects;
   `UNREADABLE`: refused or damaged. A refused certificate looks like `NO_ANSWER`; the
-  log has the error.
+  log says which side refused and why, in fixed words, once in each outage. It never has
+  a name, address or path of a certificate. `ANSWERS` does not mean that etcd takes
+  writes: with an alarm (`NOSPACE`, `CORRUPT`) it still answers reads.
 - **`authority`:** what `activations/<volume>` names against the installed one, as of
   `authority_read`: `SAME`, `OTHER`, `NONE` (normal today: no installer writes to etcd),
   `NOT_INSTALLED`, or `ALLOCATION`: only the grant differs, which proves no activation.
+  While etcd cannot be read, the last answer stays, but becomes `UNKNOWN` once another
+  authority or none is installed here.
+- **Another etcd:** the log warns once for each cluster ID that was not seen before (the
+  first eight), and when `SAME` or `OTHER` becomes `NONE`, as nothing takes an activation
+  away. An etcd restored from an old copy of its own can go unnoticed.
 - **Nobody may conclude** from `ANSWERS` or `SAME` that this node may serve, or that no
   other authority exists; from any other state, however long it lasts, that a node is
   dead, fenced or has stopped; from `OTHER` that this node or its predecessor has

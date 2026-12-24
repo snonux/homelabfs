@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"runtime"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -21,8 +22,8 @@ func namesAuthority(h record.Hash) *coord.ActivationRecord {
 }
 
 // Etcd named the installed authority and is gone since. Then another authority is installed
-// here, or none is any more. SAME was said of the authority before.
-func TestReviewAd5T1SameOfAnEarlierAuthorityLimit(t *testing.T) {
+// here, or none is any more. SAME was said of the authority before, so it ends.
+func TestReviewAd5T1SameOfAnEarlierAuthority(t *testing.T) {
 	for name, now := range map[string]func() (record.NormalVolume, record.Hash, bool){
 		"another is installed": func() (record.NormalVolume, record.Hash, bool) {
 			return record.NormalVolume{Volume: uuidN(7), Configuration: uuidN(16), Epoch: 5}, record.Hash{0xb}, true
@@ -39,14 +40,19 @@ func TestReviewAd5T1SameOfAnEarlierAuthorityLimit(t *testing.T) {
 			if s := w.observed(); s.Authority != authoritySame {
 				t.Fatalf("%+v", s)
 			}
-			fail, w.installed = coord.ErrUnavailable, now
+			fail = coord.ErrUnavailable
+			w.round(t.Context())
+			if s := w.observed(); s.Authority != authoritySame {
+				t.Fatalf("etcd is away and nothing else changed: %+v", s)
+			}
+			w.installed = now
 			for range 5 {
 				w.round(t.Context())
 			}
 			s := w.observed()
 			t.Logf("%+v", s)
-			if s.Authority != authoritySame || s.State != etcdNoAnswer {
-				t.Fatal("SAME ends with the authority that it was said of; correct the review")
+			if s.Authority != etcdUnknown || s.Named != "" || s.State != etcdNoAnswer {
+				t.Fatal("SAME outlives the authority that it was said of")
 			}
 		})
 	}
@@ -54,22 +60,22 @@ func TestReviewAd5T1SameOfAnEarlierAuthorityLimit(t *testing.T) {
 
 // Etcd named the installed authority and names none any more. Nothing takes an activation
 // away, so this etcd lost data or is another one. How many lines say so?
-func TestReviewAd5T1ActivationGoneLimit(t *testing.T) {
+func TestReviewAd5T1ActivationGone(t *testing.T) {
 	e := &scriptedEtcd{observe: always(nil), found: coord.Observation{Activation: namesAuthority(record.Hash{0xa})}}
 	w, log := watchOf(e, 1)
 	w.round(t.Context())
 	e.found = coord.Observation{}
 	w.round(t.Context())
-	if s := w.observed(); s.Authority != authorityNone || lines(log) != 0 {
-		t.Fatalf("it is told now; correct the review: %+v\n%s", s, log.String())
+	if s := w.observed(); s.Authority != authorityNone || lines(log) != 1 || !strings.Contains(log.String(), "lost data") {
+		t.Fatalf("not told: %+v\n%s", s, log.String())
 	}
-	// The other way round the log calms: another authority was named, now none.
+	// The same after another authority was named.
 	e.found = coord.Observation{Activation: namesAuthority(record.Hash{0xb})}
 	w.round(t.Context())
 	e.found = coord.Observation{}
 	w.round(t.Context())
 	t.Log(log.String())
-	if lines(log) != 2 {
+	if lines(log) != 3 || strings.Count(log.String(), "lost data") != 2 {
 		t.Fatal("not one line for each change")
 	}
 }

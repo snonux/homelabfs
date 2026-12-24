@@ -118,6 +118,7 @@ type value struct {
 	bytes    []byte
 	revision int64
 	observed int64
+	cluster  uint64 // etcd's ID of the cluster that answered, of read only
 }
 type condition struct {
 	key      string

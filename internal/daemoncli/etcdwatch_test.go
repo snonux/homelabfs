@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -172,6 +173,32 @@ func TestEtcdWatchLogsChanges(t *testing.T) {
 	rounds(4) // a third authority is a change too
 	e.found.Activation = nil
 	rounds(5)
+}
+
+// An etcd that is away and comes back refusing the certificate stays NO_ANSWER; the
+// log gets the new reason once in each outage.
+func TestEtcdWatchLateRefusal(t *testing.T) {
+	refusal := fmt.Errorf("%w: %w", coord.ErrUnavailable, coord.RefusedTLS("etcd refuses this node's certificate: tls: expired certificate"))
+	var fail error
+	e := &scriptedEtcd{local: func(int) error { return fail }, observe: func(int) error { return fail }}
+	w, log := watchOf(e, 1)
+	for n := range 2 {
+		for _, step := range []struct {
+			fail  error
+			lines int
+		}{{nil, 0}, {coord.ErrUnavailable, 1}, {refusal, 2}, {coord.ErrUnavailable, 2}, {refusal, 2}} {
+			fail = step.fail
+			for range 3 {
+				w.round(t.Context())
+			}
+			want := step.lines + 3*n // the lines of the first outage and its end
+			if n == 0 || step.fail != nil {
+				if lines(log) != want || strings.Count(log.String(), "expired") != n+step.lines/2 {
+					t.Fatalf("outage %d, %v: want %d lines:\n%s", n, step.fail, want, log.String())
+				}
+			}
+		}
+	}
 }
 
 // Hundreds of failed rounds leave one client: each round closes the one it
