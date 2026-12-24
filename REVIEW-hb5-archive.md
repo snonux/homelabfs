@@ -2,7 +2,8 @@
 
 > **What:** independent review of `hb5-archive` at `d3a83a05`: the text "The archive and its limit" and the free-space
 > limit of the gated checkpoint producer. **When:** before the merge, and before the write floor, a rule that drops
-> anything, or a lease holder. **Sections:** Verdict, The text, The code, Findings, Mutants, Not checked, Tests.
+> anything, or a lease holder. **Sections:** Verdict, The text, The code, Findings, Mutants, Not checked, Tests;
+> then the **second look** at `hb5-archive-2` 4e0e74a5, with a verdict of its own.
 
 ## Verdict
 
@@ -181,3 +182,112 @@ Four tests describe today's behaviour of F2, F4, F5 and the single question, and
 
 The branch merges with main `fd984a34` without a conflict. This file has no line in `docs/Index.md` on purpose: it is
 alone on its branch.
+
+# Second look: `hb5-archive-2` 4e0e74a5 — PASS with conditions
+
+## Verdict of the second look
+
+**PASS with conditions.** F1, F5 and F7 are cured, F2 is told honestly, and no way to lose an acknowledged write was found.
+
+Before the merge, text only:
+
+1. **G1:** `Configuration.md` must say that `all_origin_checkpoints` needs more than 4 GiB of free space, and that with
+   `all_origin_retirement` the volume otherwise ends in `NO_SPACE`. It still says that "clients do not notice" a failure.
+2. **G2:** the proposal for F2 must say that a frame that failed in the spool still ends the stream. As written it allows
+   two different frames at one number.
+
+Before a small volume runs with these keys: the limit of G1. Before the operator's command is built: G3.
+
+## Findings of the second look
+
+**G1 (medium): on a small disk the limit is never met (shown).** The limit is at least 4 GiB, whatever the size.
+
+| File system | Empty | Result |
+|---|---|---|
+| volume of 64 MiB | refused | no checkpoint, ever |
+| journal tree of the canary plan, 1152 MiB | refused | the same |
+| quota of 4 GiB | refused as soon as one block is in use | the same |
+| data disk of a lab guest, 16 GiB | has room | until about 12 GiB are in use |
+
+With retirement the view then fills after 63 slots, and every later write gets `NO_SPACE`, for good. Nothing acknowledged is lost, reads go on, and
+one answer above the limit cures it. But the proportion is wrong: the checkpoint that would have made room for those 63 slots
+took **0.9 MB**. A node with 3.9 GiB free stops all writes for it. The lab as it is today is not affected.
+
+*Must the limit follow the size?* Yes for this producer, but not by a share alone: on ZFS the total shrinks when others fill the
+pool, so a share of it protects nothing there. I propose:
+
+- **The gated producer with an archive** keeps 10 %, at least 4 GiB.
+- **The producer beside clients** archives nothing. Its limit is the smaller of that and a quarter of the total, but never less than a fixed multiple of the
+  largest checkpoint that this configuration can write, say 16 times. From 16 GiB up nothing changes. The largest size has to be
+  worked out from the configured bounds; I measured one case only.
+- **At the start** the daemon compares limit and total. If an empty disk would be refused, it says so in the log and refuses the key, instead of
+  running until the view is full.
+
+**G2 (medium, text): the spool proposal lets a number be used twice (shown for the journal, the rest by reading).** The direction is right: with the spool a
+full disk leaves the journal whole. But "it is no new state" is not true:
+
+1. An origin may send a frame while it is still being synced (`origin.place`). So another node can hold frame *n* on its disk although O's write failed.
+2. After a power cut O goes on in a *new* journal. After a failed direct append the source is poisoned. Either way *n* is never used again.
+3. After `ErrNotPublished` the source stays open, on purpose, for the trim. The origin role stops, but the receiver's checkpoints and the
+   trims write to the same own stream. The next one takes *n* with other bytes. Then two nodes hold different frames for one number: `ErrCorrupt`.
+
+**Wanted:** "A frame of the origin that fails there still ends the stream until a restart, as today. Only the journal stays whole."
+Two more reasons why `AppendSpooled` cannot be used as it is:
+
+- It is the class of the trim's own frames in the [reserve](docs/spec/Checkpoints-W3-cleanup.md). Client frames in that class would take the room that is kept for
+  release frames, and a stream without it cannot be trimmed. It needs a writer of its own with the normal class.
+- The price is more than one directory sync: the spool's parent, the stream and the spool are synced each time.
+
+The open question on seals: yes, the sentence holds for a seal. A seal is not sent to anybody, and one without a frame after it opens today.
+
+**G3 (medium, text): the operator's end of the S1 doubt names too little.** The command, the named replicas, the digest and the kept decision are right. Missing:
+
+- *What is lost.* The text says: sets "which only that one knew". But the doubt began because **this** node's book was healed or is new.
+  A set that this node had recorded and only the lost replica knew besides is lost as well, and so is one that this node alone knew. **Wanted:** "sets that no readable book knows".
+- *A replica that is only away.* Nothing keeps a person from naming a node that is just rebooting. **Wanted:** refuse while a named replica is
+  connected, and refuse once its book could be read after all.
+- *What the digest covers.* It must include the state of every book that was read. Otherwise a set recorded after the plan was printed loses its pin.
+- *When the node comes back.* "Reported" is not enough: its records must pin again what is still there, before the next trim. Only a set that already lost frames
+  is not whole.
+
+**G4 (low): the look for leftovers can be in vain (shown).** It runs after each `FULL`, also when less than the limit is free. Then no capture can be done
+whatever it finds, but it reads every sealed instance. **Wanted:** look only if at least the limit is free.
+
+**G5 (low, older): a damaged leftover stops every capture (shown).** With any amount of room, `Put` finds other bytes under the name and fails with `ErrCorrupt`, after every restart.
+The look rightly counts it as absent, but the write then fails. Nothing names that file, so nothing would be lost by keeping it as `damaged-` and
+writing again, as the healing store does. Only the gated producer without the retirement key is affected, and no daemon runs it.
+
+**G6 (low, text): the price of the operator's way out.** In the table "What may be dropped", stores of earlier closures are "never" dropped. On a small disk they alone can keep it below
+the limit for ever. The text should say that only more disk helps there too.
+
+## The attacks that were asked for
+
+- **The look on a large backlog.** It holds the authority lease all the time, but a change of the authority ends it within one instance (shown), so an install does not wait for the
+  backlog. What was found is kept, and the next look does not begin again (shown). It is done once in a daemon's life. Other retention passes wait meanwhile, which costs only
+  time. The time for many GiB was not measured. Each leftover is read twice, as journal and as artifact, up to 64 MiB of frames each.
+- **A disk that hangs at the question.** The pass hangs and keeps the lease. A change of the authority waits as long as its caller allows and then fails (shown); clients go on (shown).
+  A promise does not wait for the lease. A hung write has the same effect today, so the only new part is a disk that hangs for this question alone. It is F4 at one more
+  place, and F4 stays open. After 30 s the log says that the pass is late, and a full view answers `NO_SPACE`.
+- **The status.** `FULL` and `refused` are right after each pass. They stay until the next question, also if the disk has room again and a pass fails earlier for another reason. That is on the safe side.
+
+## The tests that were turned round
+
+| Old | New | As strong |
+|---|---|---|
+| `…LeftoversNeedTheRoomTwice` | `…LeftoversNeedNoRoomTwice` | yes, stronger: one byte below and exactly at the bound, and a journal is read once only |
+| `…RoomIsAskedOnce` | `…RoomIsAskedForEachArtifact` | yes, with one gap: it did not hold the *size* that is asked for |
+| `…OKThoughRefused` | `…NotOKWhileRefused` | yes: other install, unknown space and the way back to `OK` are in it |
+
+11 mutants of the new code. The branch's own tests kill 9. Two survived, and new tests kill them now: an artifact that asks for 0 bytes instead of
+its size, and a look that helps only the pass after it.
+
+## Not checked in the second look
+
+- The full suite, `-race`, FreeBSD, the lab, a real full or hung disk, ZFS with a quota.
+- The largest checkpoint that a daemon can write, and the time of a look over many GiB.
+- That a second node really stores the other frame of G2: the spool is not used for origin frames today, so there is no code to run.
+
+## Tests of the second look
+
+`internal/normalnode/archive_review2_test.go` on `hb5-review-archive-2-tests` (on 4e0e74a5): nine tests, all pass. The quick set passes at 5dbf4403.
+Those that say "Today" describe G1, G4, G5 and the hung question; the test of G2 shows what the proposal must rule out.
