@@ -71,7 +71,7 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	return fencebroker.Observation{Launch: c.Launch, Exited: true, NoDomain: true, NoReplacement: true, Continuous: true,
 		HostBoot: h.boot, Stopped: h.clock.Now()}, nil
 }
-func (h host) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, error) {
+func (h host) Roles(context.Context, codec.EnrolledTarget, codec.Request) ([]fencebroker.Role, error) {
 	return collateral(), nil
 }
 
