@@ -33,6 +33,9 @@ type LivePlan struct {
 	// GuestWrites switches on the steps in which the probe writes (L02 to L06, L09). Without
 	// it the adapter refuses them. Left out, it changes no plan's hash.
 	GuestWrites bool `json:"guest_writes,omitempty"`
+	// FailedRun switches on L10 after a failed run, which unmounts, stops the daemon and keeps
+	// the volume. Without it the adapter refuses that. Left out, it changes no plan's hash.
+	FailedRun bool `json:"failed_run,omitempty"`
 }
 
 // SmokeVolume describes one local-primary dedicated volume and its guest mount.

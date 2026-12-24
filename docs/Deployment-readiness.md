@@ -17,8 +17,8 @@ retention/recovery and transaction/home closure integration. Old fixed-owner or
 local-only passes do not satisfy these gates. Cooperative demand-based handoff
 is separately `kz3`, not a prerequisite for nonowner access or a crash fence.
 No executable operational schema/plan can be treated as supporting the new source
-roles until explicitly versioned and integrated. Every test/lab run retains its
-separate explicit approval requirement.
+roles until explicitly versioned and integrated. Test and lab runs need no per-run approval since 2026-12-13;
+reviewed fills and the hard rules of [AGENTS.md](../AGENTS.md) stay.
 
 [Architecture](Architecture.md) · [Kubernetes canaries](Kubernetes-and-migration.md) · [Deployment tests](Deployment-tests.md)
 
@@ -32,10 +32,10 @@ create production migration, cutover or NFS-removal tasks here.
 
 Existing workloads, PVs, NFS exports, stunnel, CARP, mount monitors and backup
 sinks remain in place. Canary installation on shared f3s hosts requires a separate
-approved plan; this document authorizes no deployment or test run. Canaries use
+reviewed plan; this document authorizes no deployment or test run. Canaries use
 unique identities and paths, no production data copies, explicit quotas and
 bounded CPU/RAM/I/O/network use. Disruptive host/guest experiments require
-isolated test infrastructure and separately approved runs.
+isolated test infrastructure.
 
 ## Observed baseline: 2026-10-28
 
@@ -123,7 +123,7 @@ Define numeric test-profile limits for latency, throughput, lag, catch-up,
 recovery stages and resources at a stated synthetic workload size/backlog.
 These are canary acceptance criteria, not production SLOs or production RPO/RTO
 commitments. Record durability guarantees and the accepted volatile-partner loss
-window; do not invent a bounded loss guarantee. Calibration runs need approval.
+window; do not invent a bounded loss guarantee. Calibration runs need a reviewed plan.
 
 Specify supported canary kernel/daemon artifacts, provenance, signatures/trust,
 pinning, update/revalidation and rollback. Until 2026-12-17 a missing 9p module blocked
@@ -139,7 +139,7 @@ production backup policy or migrate pkgrepo/registry/Forgejo storage.
 
 Native Stage 1 and non-disruptive Stage 2 provide separate evidence. Additional
 K01–K05, guest-cache fencing, physical-host loss, cold-start and independent
-restore exercises use isolated test infrastructure, separately approved. If
+restore exercises use isolated test infrastructure. If
 independent physical hosts are unavailable, report that case not run; do not
 require production shutdown as a condition of bounded live canary smoke success.
 Keep each profile's result separate and make no untested reliability claims.

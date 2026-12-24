@@ -14,7 +14,8 @@
 // every authority of the generation over that volume, whatever its epoch.
 // Other closures' volumes in the same generation are not affected.
 //
-// Open loads every floor before anything else may use the store. Startup then
+// Open makes durable and loads every floor before anything else may use the
+// store. Startup then
 // completes each volume's startup floor from the stream evidence copies and a
 // linearizable etcd grant (P3); until it has, the volume refuses every promise
 // and every authority (fail closed). Promise applies the P2 order and writes

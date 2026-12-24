@@ -83,6 +83,40 @@ func (m *machines) path(parts ...string) string {
 	return filepath.Join(append([]string{m.dir}, parts...)...)
 }
 
+// end stops the daemon whose PID is in the file. Many have ended long before, and their PIDs
+// are used again: a process that does not name this lab's directory gets no signal.
+func (m *machines) end(file string) {
+	raw, err := os.ReadFile(m.path(file))
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || perr != nil {
+		return
+	}
+	line, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err == nil && strings.Contains(string(line), m.dir+"/") {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+}
+
+// The PID of an ended daemon may be that of another test's program.
+func TestEndSparesAForeignProcess(t *testing.T) {
+	t.Parallel()
+	m := &machines{dir: t.TempDir()}
+	other, own := exec.Command("sleep", "60"), exec.Command("tail", "-f", m.dir+"/own")
+	m.file(t, "own", "")
+	for name, c := range map[string]*exec.Cmd{"foreign": bystander(t, other), "mine": bystander(t, own)} {
+		m.file(t, name, strconv.Itoa(c.Process.Pid)+"\n")
+		m.end(name)
+	}
+	if err := own.Wait(); err == nil || !strings.Contains(err.Error(), "terminated") {
+		t.Errorf("its own: %v", err)
+	}
+	// A signal to it would have come before the one that was waited for, or right after.
+	time.Sleep(100 * time.Millisecond)
+	if state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", other.Process.Pid)); err != nil || strings.Contains(string(state), ") Z") {
+		t.Errorf("the foreign one ended: %s, %v", state, err)
+	}
+}
+
 func (m *machines) file(t *testing.T, name, data string) {
 	t.Helper()
 	if err := os.WriteFile(m.path(name), []byte(data), 0o600); err != nil {
@@ -101,9 +135,7 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	m.adapter.health = func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) { return "the test says so", nil }
 	m.req.Plan.EvidenceDir = t.TempDir()
 	t.Cleanup(func() {
-		if pid, err := os.ReadFile(m.path("pid")); err == nil {
-			_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
-		}
+		m.end("pid")
 		_ = os.RemoveAll(dir)
 	})
 	for _, d := range []string{"db", "bin"} { // the operator makes the first, a boot leaves no "run"

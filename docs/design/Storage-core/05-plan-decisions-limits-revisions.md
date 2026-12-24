@@ -77,8 +77,12 @@ power-cut test.
 - **A truncate is committed in one piece**: the checkpoint that holds it reads
   `d / 64` records. Only reclaims are spread over commits. A write that waits
   at a hard limit can so wait for a time that grows with the size of a
-  truncated file. Test 8.6b measures it; over 1 s at canary size it becomes a
-  task that blocks `yr3` and `pv3`.
+  truncated file. Test 8.6b (`TestTruncateAtTheHardLimit`) measures it; over 1 s
+  at canary size it becomes a task that blocks `yr3` and `pv3`. **At 64 MiB it
+  is under 1 s** (2026-12-24, ZFS in a VM, five runs): the whole commit took 54
+  to 285 ms, without the truncate 58 to 171 ms
+  ([numbers](../../lab/results/20261224-truncate-wait-vm/about.txt)). A write to
+  a block group waits for a running index commit also below the hard limit.
 - **After an unclean stop the restart grows with the index**, about 1 s per
   32 GiB of stored data (D11).
 - **Under ZFS snapshots, freeing can use up the reserve** (5.3). The error is

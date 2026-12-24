@@ -22,6 +22,8 @@ type line struct {
 	broken  error // of each certificate
 	failed  error
 	ended   int
+	waits   bool // no run gets its turn
+	taken   bool // every run is taken back
 }
 
 type lineTurn struct {
@@ -56,11 +58,17 @@ func (t *lineTurn) State() TurnState {
 	switch {
 	case t.line.failed != nil:
 		return TurnFailed
+	case t.line.taken:
+		return TurnRefused
+	case t.line.waits:
+		return TurnQueued
 	case t.line.turns[t.line.ended] == t:
 		return TurnHeld
 	}
 	return TurnQueued
 }
+
+func (t *lineTurn) Err() error { return t.line.failed }
 
 func (t *lineTurn) Next() (record.OrderedSlot, *record.SelectedRef) {
 	last, serial := t.last, uint64(1)
@@ -140,6 +148,7 @@ func orderedWorld(t testing.TB) (*world, *line) {
 // sessions, then the affinity, then the open transactions, and no other run before
 // it ends. Outcomes, answers and generations are those of the engine's own order.
 func TestASuccessorProtectsEverythingAgainInItsFirstRun(t *testing.T) {
+	t.Parallel()
 	c := scenarios[0]
 	points := c.begin(t)
 	open := 0
