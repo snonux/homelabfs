@@ -1,0 +1,60 @@
+package fencebroker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// EndExpired ends every stored operation whose 120 s are over, so that a guest does not
+// stay blocked until somebody sends the same request again. The broker process calls it
+// at its start and regularly after it (docs/spec/Fence-store.md, "When an operation
+// ends"). It sends no stop and revokes nothing.
+//
+// An operation whose exit nobody recorded ends UNKNOWN, whatever plan is configured. One
+// with a recorded exit is completed as by its own request, which needs its plan for the
+// look; without it, it stays open. An operation whose state never landed gets one, and
+// with it its 120 s. The error names each operation that it could not end; the others
+// are ended all the same.
+func (b *Broker) EndExpired(ctx context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ops, err := readOperations(b.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, op := range ops {
+		if !op.open {
+			continue
+		}
+		if err := b.endExpired(ctx, op); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("operation %x: %w", op.digest[:8], err))
+		}
+	}
+	return failed
+}
+
+func (b *Broker) endExpired(ctx context.Context, op stored) error {
+	if _, err := b.checkStore(op.req.Target.VM); err != nil {
+		return err // no audit record: it would be one more with every call
+	}
+	st, err := b.loadState(op.digest)
+	if err != nil || !b.over(st) {
+		return err
+	}
+	if st.Step != StepObserved {
+		_, err := b.end(op.req, st)
+		return err
+	}
+	pt, err := b.bind(op.req)
+	if err != nil {
+		return err
+	}
+	raw, err := b.cfg.Store.Get(requestPath(op.digest))
+	if err != nil {
+		return err
+	}
+	_, err = b.sign(ctx, raw, op.req, pt, st)
+	return err
+}

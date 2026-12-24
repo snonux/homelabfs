@@ -34,17 +34,17 @@ func (b *Broker) putState(st opState) error {
 // resume drives one operation from its durable step to COMPLETED or
 // UNKNOWN. Every step is written before its effect is relied on, so a
 // restart at any point resumes the same operation.
-func (b *Broker) resume(ctx context.Context, raw []byte, d record.Hash, req codec.Request) (Result, error) {
+func (b *Broker) resume(ctx context.Context, raw []byte, d record.Hash, req codec.Request, pt PlanTarget) (Result, error) {
 	target, _ := b.enrolled(req.Target.VM)
 	st, err := b.loadState(d)
 	for err == nil {
 		switch st.Step {
 		case StepAccepted:
-			st, err = b.guard(req, st)
+			st, err = b.begin(ctx, req, pt, st)
 		case StepGuarded, StepStopping:
-			st, err = b.stop(ctx, req, target, st)
+			st, err = b.stop(ctx, req, target, pt, st)
 		case StepObserved:
-			st, err = b.sign(raw, req, st)
+			st, err = b.sign(ctx, raw, req, pt, st)
 		case StepCompleted:
 			return b.completed(st)
 		case StepUnknown:
@@ -54,6 +54,63 @@ func (b *Broker) resume(ctx context.Context, raw []byte, d record.Hash, req code
 		}
 	}
 	return Result{}, err
+}
+
+// begin looks again before the tombstone of a request whose record is there but
+// of which nothing was done yet: the broker may have been killed then, any time ago.
+// A refusal leaves the operation open, and its clock runs. After the total budget
+// nothing is asked and nothing revoked: the operation ends.
+func (b *Broker) begin(ctx context.Context, req codec.Request, pt PlanTarget, st opState) (opState, error) {
+	if !b.over(st) {
+		if _, refusal, err := b.lookAgain(ctx, req, pt, st); refusal != nil || err != nil {
+			return st, errors.Join(refusal, err)
+		}
+	}
+	if b.over(st) { // the look may have taken the rest
+		return b.end(req, st)
+	}
+	return b.guard(req, st)
+}
+
+// over reports whether the total budget of the operation has ended.
+func (b *Broker) over(st opState) bool {
+	return !b.cfg.Clock.Now().Before(goTime(st.Started).Add(TotalBudget))
+}
+
+// end ends an operation UNKNOWN whose budget is over and whose exit nobody saw. It
+// revokes nothing: a launch without a revocation keeps none, and the state then holds
+// revision 0. If the launch is revoked already, by a kill between tombstone and state or
+// by an earlier request, the state holds that revision.
+func (b *Broker) end(req codec.Request, st opState) (opState, error) {
+	if st.Step == StepAccepted {
+		t, _, _, err := readTombstone(b.cfg.Store, req.Target.VM)
+		if err != nil {
+			return st, err
+		}
+		if !t.revokes(req.Target.Launch) {
+			return b.unknown(req, st, "the 120 s budget ended before the launch was revoked")
+		}
+		if st, err = b.guard(req, st); err != nil { // writes no tombstone
+			return st, err
+		}
+	}
+	if _, err := b.checkGuard(req, st); err != nil {
+		return st, err
+	}
+	return b.unknown(req, st, "no positive completion within the 120 s budget")
+}
+
+// lookAgain is a look inside an operation. It audits a refusal. The end of the
+// context says nothing about the inventory: it is an error and no refusal.
+func (b *Broker) lookAgain(ctx context.Context, req codec.Request, pt PlanTarget, st opState) (evidence string, refusal, err error) {
+	evidence, refusal = b.look(ctx, req, pt)
+	if refusal == nil {
+		return evidence, nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	return "", refusal, b.audit(EventRefused, st.Request, req.Target.VM, st.Attempts, refusal.Error())
 }
 
 // guard makes the tombstone revoking the target launch durable before any
@@ -124,8 +181,11 @@ func minTime(a, b time.Time) time.Time {
 // until positive completion or the total budget, both on the injected
 // clock and counted from the durable start. Timeout is UNKNOWN, never an
 // escalation. After a restart the next observation comes first, and a
-// further stop is sent only while attempts remain.
-func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTarget, st opState) (opState, error) {
+// further stop is sent only while attempts remain. Directly before each signal the
+// inventory and the Authorizer are asked again. If they refuse the first one, the
+// operation stays as it is; if a later one, no more is sent, and what the earlier
+// did is still observed.
+func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTarget, pt PlanTarget, st opState) (opState, error) {
 	deadline := goTime(st.Started).Add(TotalBudget)
 	needSignal := true
 	for {
@@ -133,7 +193,7 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 			return st, err
 		}
 		if !b.cfg.Clock.Now().Before(deadline) {
-			return b.unknown(req, st, "no positive completion within the 120 s budget")
+			return b.end(req, st)
 		}
 		if st.Attempts > 0 {
 			if obs, ok := b.observe(ctx, req, t, st, deadline); ok {
@@ -146,7 +206,7 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 		}
 		if needSignal && st.Attempts < Attempts {
 			var err error
-			if st, needSignal, err = b.signal(ctx, req, t, st, deadline); err != nil {
+			if st, needSignal, err = b.signal(ctx, req, t, pt, st, deadline); err != nil {
 				return st, err
 			}
 			continue
@@ -157,18 +217,29 @@ func (b *Broker) stop(ctx context.Context, req codec.Request, t codec.EnrolledTa
 	}
 }
 
-// signal counts and records one stop attempt before sending it. A failed,
-// lost or late reply asks for another attempt.
-func (b *Broker) signal(ctx context.Context, req codec.Request, t codec.EnrolledTarget, st opState, deadline time.Time) (opState, bool, error) {
+// signal looks whether the guest may be stopped, counts and records one stop attempt
+// with the documents that allow it, and sends it. A failed, lost or late reply asks
+// for another attempt.
+func (b *Broker) signal(ctx context.Context, req codec.Request, t codec.EnrolledTarget, pt PlanTarget, st opState, deadline time.Time) (opState, bool, error) {
+	evidence, refusal, err := b.lookAgain(ctx, req, pt, st)
+	if err != nil || refusal != nil && st.Attempts == 0 {
+		return st, false, errors.Join(refusal, err)
+	}
+	if refusal != nil {
+		return st, false, nil
+	}
+	if !b.cfg.Clock.Now().Before(deadline) {
+		return st, true, nil // the look took the rest of the budget
+	}
 	st.Step, st.Attempts = StepStopping, st.Attempts+1
 	if err := b.putState(st); err != nil {
 		return st, true, err
 	}
-	if err := b.audit(EventStopSignalled, st.Request, req.Target.VM, st.Attempts, ""); err != nil {
+	if err := b.audit(EventStopSignalled, st.Request, req.Target.VM, st.Attempts, evidence); err != nil {
 		return st, true, err
 	}
 	c := b.call(req, t, st, deadline)
-	err := b.cfg.Executor.Stop(ctx, c)
+	err = b.cfg.Executor.Stop(ctx, c)
 	if err == nil && b.cfg.Clock.Now().After(c.Deadline) {
 		err = errors.New("reply after the RPC bound")
 	}
@@ -216,13 +287,50 @@ func (b *Broker) observed(st opState, o Observation) (opState, error) {
 	return st, b.putState(st)
 }
 
-// sign signs the attestation of a positive completion under the still
-// current guard. Ed25519 is deterministic, so re-signing after a restart
-// yields the same bytes.
-func (b *Broker) sign(raw []byte, req codec.Request, st opState) (opState, error) {
-	g, err := b.checkGuard(req, st)
+// sign signs the attestation of a positive completion under the still current guard,
+// after one more look: the proof closes every view of the request, so none of them may
+// have been found elsewhere meanwhile. A refusal ends the operation UNKNOWN. Ed25519 is
+// deterministic, so re-signing after a restart yields the same bytes. Bytes that are
+// stored already followed a look that said yes, and nothing can take them back: the
+// operation only completes then.
+func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt PlanTarget, st opState) (opState, error) {
+	signed, err := b.attest(raw, req, st)
 	if err != nil {
 		return st, err
+	}
+	ref, evidence := sha256.Sum256(signed), ""
+	switch _, err := b.cfg.Store.Get(attestPath(ref)); {
+	case errors.Is(err, ErrNotFound):
+		var refusal error
+		if evidence, refusal, err = b.lookAgain(ctx, req, pt, st); err != nil {
+			return st, err
+		}
+		if refusal != nil {
+			return b.unknown(req, unobserved(st), "the guest ended, but the look before the proof refused")
+		}
+		if err := b.cfg.Store.Put(attestPath(ref), signed); err != nil {
+			return st, err
+		}
+	case err != nil:
+		return st, err
+	}
+	st.Step, st.Attestation = StepCompleted, ref
+	if err := b.putState(st); err != nil {
+		return st, err
+	}
+	return st, b.audit(EventCompleted, st.Request, req.Target.VM, st.Attempts, evidence)
+}
+
+// unobserved drops the observation: UNKNOWN holds none. Its ordinal stays unused.
+func unobserved(st opState) opState {
+	return opState{Request: st.Request, Step: st.Step, Attempts: st.Attempts, Started: st.Started, GuardRevision: st.GuardRevision}
+}
+
+// attest returns the signed attestation of an observed operation.
+func (b *Broker) attest(raw []byte, req codec.Request, st opState) ([]byte, error) {
+	g, err := b.checkGuard(req, st)
+	if err != nil {
+		return nil, err
 	}
 	body := codec.AttestationBody{
 		Form: req.Form, Request: raw,
@@ -231,19 +339,7 @@ func (b *Broker) sign(raw []byte, req codec.Request, st opState) (opState, error
 		HostBoot:    st.HostBoot, BrokerBoot: st.BrokerBoot, Ordinal: st.Ordinal,
 		Requested: st.Started, Stopped: st.Stopped, Observed: st.Observed,
 	}
-	signed, err := codec.SignAttestation(body, b.cfg.Key)
-	if err != nil {
-		return st, err
-	}
-	ref := sha256.Sum256(signed)
-	if err := b.cfg.Store.Put(attestPath(ref), signed); err != nil {
-		return st, err
-	}
-	st.Step, st.Attestation = StepCompleted, ref
-	if err := b.putState(st); err != nil {
-		return st, err
-	}
-	return st, b.audit(EventCompleted, st.Request, req.Target.VM, st.Attempts, "")
+	return codec.SignAttestation(body, b.cfg.Key)
 }
 
 func (b *Broker) unknown(req codec.Request, st opState, reason string) (opState, error) {

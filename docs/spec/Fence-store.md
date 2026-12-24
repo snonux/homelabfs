@@ -3,11 +3,11 @@
 > **What:** how the `native-vm-stop-v1` broker keeps its records on the fence
 > host, how a lost or old store is noticed, how other processes read it, how the
 > launch guard uses it, what closes the other ways to start a guest, what an installation must look like
-> and how the broker learns what a guest hosts (8b5, lb5, mb5).
+> how the broker learns what a guest hosts, and what it signs about a stop long past (8b5, lb5, mb5).
 > **When:** before changing `internal/fencebroker/filestore`, `launchguard`, `collateral`,
 > `copy.go` or `check.go`, starting a lab guest in a new place, or installing the
 > store. **Sections:** File store; Record checks; External tombstone copy;
-> Reading beside the broker; Launch guard; Installation check; Collateral inventory. Record bytes, paths and the
+> Reading beside the broker; Launch guard; Installation check; Collateral inventory; Looks and ends; Recorded stop. Record bytes, paths and the
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
 
@@ -333,7 +333,7 @@ name every role there. `internal/fencebroker/collateral` tells it which roles th
 
 f3 cannot look into a guest, and a fence has to work while the guest, its network and
 etcd answer nothing. So the roles come from two files on f3 that were made **while the
-guests ran**. The broker reads them anew for each new request:
+guests ran**. The broker reads them anew at [each look](#looks-and-ends):
 
 - **The static cluster file of the daemons.** The guest counts as sequencer, partner **and**
   replica of each volume in it, whatever its configured role is: A and B move with every
@@ -341,18 +341,41 @@ guests ran**. The broker reads them anew for each new request:
   what the stop means for the quorum. A guest outside a volume is refused as a whole,
   because it could still be the origin of writes there, and no role says that.
 - **One inventory document,** `homelabfs.fence-collateral/1`: strict JSON, every field
-  once. It has `schema`, `run`, `allowlist_sha256` and for each guest `name`, `node`,
-  `incarnation`, `launch`, `cluster_sha256`, `etcd_members`, `mounts` (the views),
-  `workloads` and `complete`. An empty list is written as `[]`; a missing one is an error.
+  once. It has `schema`, `run`, `allowlist_sha256`, `stated_by` and for **every enrolled
+  guest** `name`, `node`, `incarnation`, `launch`, `cluster_sha256`,
+  `loaded_cluster_sha256`, `own_volumes`, `etcd_members`, `mounts` (the views), `workloads`
+  and `complete`. An empty list is written as `[]`; a missing one is an error.
+
+**Two things that no file says** are therefore written down by a person; without them the
+broker refuses:
+
+- `loaded_cluster_sha256`: the digest of the cluster file that every daemon of the guest
+  loaded. A daemon reads it once, at its start, so the file in the guest
+  (`cluster_sha256`) may be another by now. Whoever looks compares the start of the
+  daemon with the last change of the file. No daemon reports the digest yet; if one does,
+  its answer can replace the statement.
+- `own_volumes`: every volume that a daemon serves by its own configuration (`volume_id`,
+  as `nfs-serve` does), whether the cluster file names it or not. It counts as sequencer,
+  partner and replica too. A takeover of one that is not in the cluster file is refused.
+
+`stated_by` is the person who answers for this: a short name in lower case. The audit record
+of **each stop** names the SHA-256 of the inventory and of the cluster file, this person
+and the authorization. The document itself is not copied into the store: whoever writes
+it keeps it in the run's evidence folder, or the digest leads to nothing.
 
 **Refused,** with no role returned and nothing stopped:
 
 - a file that is missing, damaged, not root's or writable by others;
 - an inventory of another run, allowlist, node or launch. A daemon that started again has
   a new incarnation, so what was found before no longer counts;
-- a `cluster_sha256` that is not the digest of the cluster file: the guest runs with other
-  volumes than the broker knows;
-- `complete` that is not `true`, or an identity that is repeated or no UUID;
+- a `cluster_sha256` or `loaded_cluster_sha256` of **any** guest that is not the digest of
+  the cluster file: it runs with other volumes than the broker knows;
+- an enrolled guest that is missing, twice in it or not `complete`, or a guest that is not
+  enrolled or has another node than its enrolment;
+- one incarnation, launch, etcd member, view, workload or own volume in two guests, or
+  twice in one. The error names both guests and the identity. Only an own volume that the
+  cluster file names too may be in several guests;
+- an identity that is no UUID in its usual spelling, or no `stated_by`;
 - a request for a view that is not among the guest's mounts, or for a volume that is not in
   the cluster file. A proof about this guest would close a view that lives elsewhere.
 
@@ -360,10 +383,116 @@ guests ran**. The broker reads them anew for each new request:
 right. A member of etcd is named by a UUID that the run gives it, because etcd's own ID is
 none.
 
-**Limits.** `mounts`, `workloads`, `etcd_members` and `complete` are statements of whoever
-looked into the guest, like `clients_enclosed` of the preflight: f3 cannot check them.
+**Limits.** `mounts`, `workloads`, `etcd_members`, `own_volumes`, `loaded_cluster_sha256`
+and `complete` are statements of whoever looked into the guest, like `clients_enclosed` of the preflight: f3 cannot check them.
 Whatever starts in the same launch after the look is not seen, so the run starts nothing
-in between. A resumed operation is not checked again, for it may have been stopped already.
+in between. If an inventory is refused after a first stop was sent, no other is sent, but
+the guest may go down by the first.
 Neither the quorum nor whether the guest holds the only copy of unsynced history is
 computed: that stays with the plan. **Open:** the command that looks into the guest and
 writes the document, and where the two files lie on f3, come with the broker process.
+
+## Looks and ends
+
+Task mb5, conditions D1 to D3 of the review of 2026-12-24. A **look** asks the inventory
+and the Authorizer whether this request is allowed now. A yes that names no document is a
+refusal. The end of the caller's context is neither. The broker looks:
+
+| Before | A refusal |
+|---|---|
+| the request is accepted | writes an audit record only |
+| the tombstone | is returned and audited. The operation stays open and its 120 s run on: the same request may ask again in them |
+| the first stop | the same, but the tombstone is there, and the launch stays revoked for good |
+| the second and third stop | only prevents these. What the first did is still observed |
+| **the proof is signed** | the operation ends UNKNOWN without a proof. The guest is down and its launch revoked |
+
+**The look before the proof** is there because the proof closes every view of the request.
+If a view turned out to live in another guest, its clients go on there, and a proof would
+allow two writers. Nothing but the proof is lost: a new request with a new authorization, right
+this time, gets it for the guest that is already down, because the helper still shows the exit
+that its supervisor saw. That ends with the next start of f3. So an Authorizer must be able
+to say yes for a guest that is down. After a kill between exit and proof the broker looks again; only
+bytes that are in the store already, after a yes, are completed without a look.
+
+**When an operation ends.** Its 120 s run from the stored start, whether a broker runs or
+not. After them no stop is sent. If the launch was not revoked by then, it **stays
+unrevoked**: the state is UNKNOWN with guard revision 0, no tombstone is written, and the guest
+can start again. Nobody was allowed to stop it, and nobody did. A build from before
+this rule refuses such a state as damaged, so do not go back to one; a store of an earlier
+build opens, and what it revoked stays revoked.
+
+**Who ends it.** The same request, sent again, or the broker by itself: `EndExpired` ends every
+operation whose time is over, whatever plans are configured. The broker process
+(mb5 step 8, not built) must call it at its start and then at least every 10 s. Neither
+`CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch
+of the guest with them: an exit that is recorded but not yet proven, while its plan is not
+configured, because its look needs the plan; and records that contradict each other, which
+a person has to resolve.
+
+## Recorded stop
+
+Task mb5, 2026-12-24; code only, no command asks for it. A recovery launch changes the
+tombstone, so the first proof of a stop is no longer current, and a second attempt cannot
+stop the same launch again. For both the broker signs a **recorded stop**: *launch L
+ended, and its revocation still stood when you asked.* It is the evidence of the route
+[`guard-recorded-stop`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot).
+`Current` and the attestation verifier stay as strict as they are.
+
+**Bytes.** Kind 4, version 1.0, form 0 of the
+[envelope](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18), then
+`key_id || signature` as for an attestation, by the same key, over
+`HFS native-vm-stop-v1 recorded stop`, NUL and the body. The payload is
+`run:uuid || attempt:uuid || nonce:bytes[32] || target:Target || proof_sha256:bytes[32] ||
+allowlist_sha256:bytes[32] || guard:GuardBinding`. The first five are the question; the
+guard is the **present** revision and tombstone digest. No time and no ordinal is in it.
+
+**The broker answers** under its lock and only if all of this holds; else nothing is signed:
+
+- the run is one of its approved plans, and the plan names the VM;
+- the records agree, and the audit holds no incident of this VM. A person may have put the
+  store right after one, but then it is not known to be continuous;
+- no operation on the VM is open, and the tombstone revokes exactly L;
+- the first proof is the stored result of a COMPLETED operation on L under the present
+  allowlist, signed by the present key. An UNKNOWN stop never gets an answer.
+
+**No look** at the inventory or the Authorizer comes before the answer. The inventory names
+the guests' present launches, so after a recovery launch it could only refuse, and it says
+nothing about what L held. That was looked at before the first proof, whose views the
+answer repeats no more than its digest. An error in the inventory that is found *after* the first proof is
+not caught by either: the broker cannot take a proof back, and a person must stop the takeover.
+
+It asks no host, touches no guest and writes nothing. The same question over the same
+tombstone gives the same bytes. The broker does not know whether the attempt exists: it
+repeats the name only.
+
+**The node checks** ([its duties](../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)
+in one list) that answer and first proof are signed by the pinned key and of the
+pinned allowlist, that the answer repeats its own question, that the proof is of L, and that
+the guard is the proof's own, not at a lower revision, and at the same revision with
+the same digest. It draws a new random nonce each time, keeps it on disk with the question
+until it has decided, and accepts it once. It keeps the highest guard it ever accepted for
+the VM (the **floor**) and refuses an answer below it, or beside it at the same revision.
+
+**A node may conclude:**
+
+- L ended for good, with all that ran in it, and the first proof's views with it;
+- at some moment after it drew the nonce, no launch with L's identities was permitted.
+
+**It may not conclude:**
+
+- that the guest is down now. A recovery launch may run, may have ended or been stopped;
+  the answer says nothing about any launch but L;
+- that the tombstone is unchanged since. A later question needs a later answer;
+- anything about the plan, recovery or successors in the first proof: they belong to the
+  first attempt. It gives this attempt no authority, no pair and no right to serve;
+- that L's data is safe or was reported, or that the attempt is the only one: two attempts
+  that ask at once both get a true answer. etcd decides between them;
+- that nobody went around the broker: root on f3 can ([limits](#limits)).
+
+**A store and copy both put back** to an older moment that still has the stop agree with
+each other. The answer is then true about L but shows a lower revision, or another tombstone at
+the same one. Only the floor notices this, so a node without one, after the loss of its
+disk, cannot. Put back to before the stop, the broker knows no such proof and refuses.
+
+**Open:** how question and answer travel (step 7 of
+[mb5](Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19)).

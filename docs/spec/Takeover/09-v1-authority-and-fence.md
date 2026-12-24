@@ -250,7 +250,8 @@ FenceArtifact = magic:bytes[8] (=ASCII HFSFNC1 then NUL) || major:u16 ||
 The CRC covers the 36-byte prefix and the payload. Total length is at most
 1,048,576 bytes. The accepted `(kind, major, minor, form)` tuples are exactly:
 request `(1,1,0,1)` and `(1,2,0,2)`, attestation body `(2,1,0,1)` and
-`(2,2,0,2)`, allowlist `(3,1,0,0)`. Any other tuple, magic, reserved value or
+`(2,2,0,2)`, allowlist `(3,1,0,0)`, [recorded stop](../Fence-store.md#recorded-stop)
+`(4,1,0,0)`. Any other tuple, magic, reserved value or
 mechanism fails closed. Form 1 is the flat normal authority form
 (LaunchEvidence coverage_form=1, request 1.0, verifier_version=1); form 2 is the
 emergency form of [Emergency format](../Emergency-format.md) (coverage_form=2,
@@ -370,6 +371,11 @@ operation; and a new request for a launch a COMPLETED operation revoked. A
 refusal writes only an audit record. A request without a state record counts as
 open. An identical request (same bytes) resumes its operation.
 
+**Looks and ends.** Collateral and authorization are asked again before the tombstone,
+before each signal and before the proof is signed. When a refusal ends an operation, and who
+ends one that nobody asks for any more:
+[Looks and ends](../Fence-store.md#looks-and-ends).
+
 **Steps.** ACCEPTED (request stored; the state record carries the start time),
 GUARDED (tombstone durable), STOPPING (attempt counted and stored before each
 stop is sent), OBSERVED (positive completion seen; ordinal allocated and stored
@@ -381,7 +387,7 @@ broker clock is a lost reply. At most three stops are sent; after a restart the
 broker observes first and signals again only while attempts remain. Only an
 observation of the exact launch, on the pinned host boot, with supervisor
 continuity, process reaped, no domain and no replacement is positive; anything
-else ends UNKNOWN at the deadline with no attestation and the tombstone kept.
+else ends UNKNOWN at the deadline with no attestation and any tombstone kept.
 An UNKNOWN operation is terminal: resubmitting it answers UNKNOWN, and a fresh
 request (new nonce) for the same launch starts a new bounded action under the
 same tombstone. That new request needs a new controller authorization and counts
@@ -409,7 +415,7 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
   attestation_sha256:bytes[32] || reason:blob (<=256)`. Steps 1..6 are
   ACCEPTED, GUARDED, STOPPING, OBSERVED, COMPLETED, UNKNOWN. Fields not yet
   reached are zero; the attestation hash is nonzero only at COMPLETED and the
-  reason only at UNKNOWN.
+  reason only at UNKNOWN, where revision 0 (no attempt) means: no launch revoked.
 - Tombstone (`guard/<vm hex>`): `guard:uuid || vm:uuid || revision:u64 (>=1) ||
   revoked:array<Revocation> (1..1024) || recovery_present:u8 (0|1) ||
   [launch:NodeLaunch || authorization:Artifact (kind 6)]` with
@@ -422,7 +428,8 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
   `sequence:u64 (>=1) || event:u8 (1..9) || request_sha256:bytes[32] ||
   vm:uuid || attempts:u8 || time:Time || detail:blob (<=256)`. Events are
   accepted, refused, guarded, stop signalled, stop failed, completed, unknown,
-  incident and recovery launch.
+  incident and recovery launch. The detail of each stop signalled names the
+  [documents that allowed it](../Fence-store.md#collateral-inventory).
 - Ordinal (`ordinal`): `ordinal:u64 (>=1)`.
 
 **Rejoin inhibition.** Every launch path calls the launcher guard under the

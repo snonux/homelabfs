@@ -257,7 +257,7 @@ routes exclude a predecessor launch L after a cold reboot:
 | Route | Evidence | Scope |
 | --- | --- | --- |
 | `host-boot-succession` | The fence broker's durable launch guard records the host boot ID with every guarded VM launch. L's VM launch carries a host boot ID that differs from the current host boot ID, the guard registry is continuous (never restored from a copy) and the guarded launcher is the only launch path. A host reboot ends every guest of the earlier host boot. | Enrolled `hfs-test0`–`hfs-test2` only, the existing allowlist. |
-| `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. | Same allowlist. |
+| `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. The broker signs it as a [recorded stop](../Fence-store.md#recorded-stop). | Same allowlist. |
 | `native-vm-stop-v1` | The approved [fence](09-v1-authority-and-fence.md#approved-isolated-fence-policy-native-vm-stop-v1) stops a launch that is still running. | Same allowlist. |
 | `lifetime-exclusion` | The four facts of [Positive exclusion](01-recovery-unit-and-restart.md#positive-exclusion-excluding), when the guest kept running and only the daemon restarted. A changed guest boot identity satisfies fact 2 only together with facts 1, 3 and 4. | Any admitted node whose non-local client domains are covered (fact 3). |
 
