@@ -38,6 +38,8 @@ const (
 	// of a file before it frees the old record.
 	diskSlack = 4 << 20
 	freeSlack = 1 << 20
+	// startSlack: the directories and the format of a workspace, and the first frames.
+	startSlack = 256 << 10
 	// indexPerFrame bounds what the index takes for each frame of the journal: its pages, and
 	// writing all of them anew. Twice the most that was measured (503 bytes).
 	indexPerFrame = 1 << 10
@@ -209,8 +211,9 @@ func (s *Service) logDisk(ctx context.Context) {
 	s.logAtStart(fmt.Sprintf("disk reserve %d bytes, %d are free, %d are left to grow", need, free, max(free, need)-need))
 }
 
-// StartDisk is how much must be free for a start that builds a new workspace from the journal
-// of c, and to stop again. It reads the journal and writes nothing.
+// StartDisk bounds what a start takes that builds a new workspace from the journal of c. It
+// reads the journal and writes nothing. A small volume needs little: room to grow or to stop is
+// not in it, because no volume is refused at its start for being small (5.3).
 func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 	first := fsapi.Position{Volume: c.Stream.Volume, Generation: c.Stream.Generation, Configuration: c.Stream.Configuration, Epoch: c.Stream.Epoch, Sequence: 1}
 	r, err := segment.OpenReader(ctx, c.Source, c.Stream, c.Segment.Recovery, first)
@@ -229,7 +232,7 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return diskSlack + frames*indexPerFrame + startDisk(frames, int64(len(sizes)), peak), nil
+			return startSlack + startDisk(frames, int64(len(sizes)), peak), nil
 		}
 		if err != nil {
 			return 0, err
@@ -244,4 +247,10 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 			resize(p.Object, 0) // its directory stays, and so it still counts
 		}
 	}
+}
+
+// MostStartDisk bounds StartDisk for a volume within these limits. A payload can take twice
+// its size: a file of a little more than one record takes two.
+func MostStartDisk(frames, objects, logicalBytes int64) int64 {
+	return startSlack + startDisk(frames, objects, 2*logicalBytes)
 }
