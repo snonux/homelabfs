@@ -46,6 +46,38 @@ func DecodeArchive(stream record.OriginStream, data []byte) (segment.OriginInsta
 	return in, refs, nil
 }
 
+// IsArchive reports whether data begins like an archive artifact.
+func IsArchive(data []byte) bool { return bytes.HasPrefix(data, archiveMagic[:]) }
+
+// ArchiveFrames verifies an archive artifact of whatever stream its header names and
+// hands every frame to visit, in order.
+func ArchiveFrames(data []byte, visit func(record.NormalRef, []byte) error) (record.OriginStream, segment.OriginInstance, error) {
+	var s record.OriginStream
+	if len(data) < archivePrefix {
+		return s, segment.OriginInstance{}, fmt.Errorf("%w: archive: too short", ErrCorrupt)
+	}
+	at := data[len(archiveMagic)+4+4:]
+	for _, id := range []*record.UUID{&s.Cluster, &s.Volume, &s.Generation, &s.Configuration} {
+		at = at[copy(id[:], at):]
+	}
+	s.Epoch, at = binary.BigEndian.Uint64(at), at[8:]
+	copy(s.Journal[:], at[copy(s.Origin[:], at):])
+	in, refs, err := DecodeArchive(s, data)
+	if err != nil {
+		return s, in, err
+	}
+	const lengthAt = 16 // of the normal frame envelope; DecodeArchive checked it
+	frames := data[archivePrefix:]
+	for _, ref := range refs {
+		size := binary.BigEndian.Uint32(frames[lengthAt:])
+		if err := visit(ref, frames[:size]); err != nil {
+			return s, in, err
+		}
+		frames = frames[size:]
+	}
+	return s, in, nil
+}
+
 // Instances is the part of segment.OriginSource an archive reads.
 type Instances interface {
 	SealedInstance(ctx context.Context, index int) (segment.SealedInstance, error)

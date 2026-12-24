@@ -10,7 +10,7 @@
 > `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
 > loop into the daemon.
 > Sections: one pass, the authority lease, a promise and a pass, own-stream
-> evidence, files a trim writes, what retains, decisions, failures, default path, what a delivery
+> evidence, files a trim writes, a torn earlier journal, what retains, decisions, failures, default path, what a delivery
 > pass costs, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
@@ -234,14 +234,78 @@ Then the stream directory and the spool are both synced
 - `InspectOriginSource` stays read-only and syncs nothing. What it reports is
   not yet durable evidence, for in-place appends as before.
 - The creator's own appends still write in place, so a crash there can leave a
-  torn tail, which R17 releases. That is unchanged.
+  torn tail, which R17 releases, or an operator ([next section](#a-torn-earlier-journal)).
+
+## A torn earlier journal
+
+Every daemon lifetime writes a journal of its own. A kill or a power cut within its last
+write leaves half a frame, or half a seal, at its end. The next lifetime does not open
+such a journal, so it does not know all of its streams: no trim runs and no cut copy is
+set aside, for good. The way out is a command, and nothing does it by itself
+(`daemoncli/repair_journal.go`, `journal_witness.go`, `internal/recovery/tornwitness`,
+`segment/origin_source_cut_own.go`):
+
+1. Stop replication on **every** node, and leave it stopped until step 4 is done.
+2. On the node with the torn journal: `homelabfs journal-repair-tail --config FILE
+   --disposable-validation`. It names the cut end and prints the exact
+   `journal-witness` command. Run that on each other node and bring its output back.
+3. The first command again, with `--witness FILE` for each of them. It prints the plan,
+   what no check can rule out, and a digest. It has changed nothing.
+4. The same with `--confirm DIGEST`. It looks again, and moves the bytes unchanged into
+   `origin-v3/torn-evidence/`, with the plan in a `.json` file beside them. If it was
+   killed, or the power went, begin again at step 2; that is always safe.
+
+**Why others are asked.** `Append` returns after file and directory are synced, so this
+node never took the cut frame n for durable. But the origin sends a frame while its sync
+still runs, so another node can have it whole and can have accepted it. And a disk that
+lost synced bytes looks the same as a cut write. In both cases n can be acknowledged.
+
+**The rule.** The end is moved only if nothing on any node's disk names frame n of this
+journal or a later one. That is wider than R17's rule for a torn tail, which asks for
+durable assertions only ([R17](Takeover/02-r17-streams-reconciliation.md)). It counts as
+a name: the frame, or any part of it, in a copy or set aside; a reference, a frontier, a
+coverage, an acceptance, a floor, a release or a loss record in any whole frame; the
+manifests, baselines, claims and archives of closure checkpoints; the snapshot record
+book; the installed authority. Bytes of an unknown form that have the journal's ID in a
+place that is not understood count too, and so does a record type that the scan does not know.
+
+**Refused**, always with nothing changed: a finding, which is printed with node, file and
+kind; a node of the cluster file or of the installed authority without a witness,
+whatever its admission; a witness to another question, of another node, cut or changed; a
+running replication, here or where the witness is made; a file on any of the disks that
+cannot be read, decoded or placed, a last frame that is itself cut excepted; a trimmed
+journal whose frames are in no archive on the same disk; a node without the journal
+directory; several torn journals at once without `--journal`; every damage that is more
+than a cut end, as for a copy
+([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)). There
+is no option that skips one of these.
+
+**Defaults taken** (2026-12-24, not reviewed): both commands need `all_origin_retention`,
+so a default configuration knows neither. A finding is final: the command does not fetch
+frame n from the node that has it. It does not go through `ReleaseOriginTornTail`, whose
+caller must hold a sealed lifetime report; the place of the evidence is the same, so a
+restart driver finds it.
+
+**Limits.**
+
+- What was only in the memory of a daemon that has ended is on no disk. If all nodes fail
+  at once, a write that was acknowledged from memory alone can be the cut frame. The plan
+  prints the frame's operation, if the bytes reach that far, and says so.
+- Nothing signs a witness. A disk that was replaced or set back knows nothing and looks
+  clean; the plan prints how far each node's copy reaches.
+- A node that is gone for good cannot answer, so the torn journals of the others stay refused.
+- A cut frame of a memory acceptance that names the journal counts as a finding, though
+  it may be about an older frame: the part that says which is missing.
+- With `all_origin_checkpoints` a baseline that no manifest names, left by a publication
+  that was cut off, refuses if it has the journal's ID.
+- Bytes of full length that are wrong, zeros among them, stay refused.
 
 ## What retains
 
 Each of these keeps every byte, is reported and is retried: no installed
 authority; no lease; a checkpoint that does not verify; a stream it does not
 list; another frame at its cut; a replica of R(v) without a known launch; an
-offline or lagging replica; any `PinCategories` category, or Checkpoint,
+offline or lagging replica; a torn earlier journal; any `PinCategories` category, or Checkpoint,
 Membership or Replica (removed replicas), not surveyed; a pin or recovery hold;
 an unresolved grant or an open transaction in the checkpoint; an archive that
 starts after the first retained frame, or does not verify; the own-stream

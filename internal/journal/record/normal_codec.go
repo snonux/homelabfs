@@ -531,3 +531,12 @@ func (w *wire) request(v reflect.Value) {
 		w.err = validate(v.Interface())
 	}
 }
+
+// NormalPayloads returns an empty payload of every record kind, for a check that must
+// know all of them.
+func NormalPayloads() (out []any) {
+	for _, kind := range normalKinds() {
+		out = append(out, normalPayload(kind))
+	}
+	return out
+}
