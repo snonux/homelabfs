@@ -146,7 +146,7 @@ func (v vmRecords) seenInTime(vm record.UUID, l codec.NodeLaunch, g codec.GuardB
 			ErrHistory, g.Revision, l.Launch)
 	}
 	grants := g.Revision - revoked
-	own := slices.DeleteFunc(v.grantsOf(vm, l), func(n uint64) bool { return n > grants })
+	own := v.grantsOf(vm, l) // l is revoked in g, so none came after it
 	if len(own) == 0 && grants == 0 || len(own) > 0 && grants-own[0]+1 == uint64(len(own)) {
 		return nil
 	}

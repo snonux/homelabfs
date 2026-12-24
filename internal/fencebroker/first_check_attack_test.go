@@ -207,3 +207,40 @@ func TestAContradictionStaysOpenForGood(t *testing.T) {
 		t.Errorf("%+v %v", ops, err)
 	}
 }
+
+// A grant under the same identities on another guest is none of this launch.
+func TestAGrantOnAnotherGuestDoesNotCount(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	old, never := oldLaunch(0), codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}
+	r.exec.exitAfter = 0
+	mustComplete(t, r, encode(t, request(t, 1, 1)))
+	twin := codec.NodeLaunch{Node: oldLaunch(1).Node, Incarnation: old.Incarnation, Launch: old.Launch}
+	if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x11), twin, recovery); err != nil {
+		t.Fatal(err)
+	}
+	r.wrongStop(never, 2)
+	if err := errors.Join(r.giveUp(never), r.authorize(freshLaunch())); err != nil {
+		t.Fatal(err)
+	}
+	mustComplete(t, r, on(t, freshLaunch(), 3))
+	res := mustComplete(t, r, on(t, old, 4))
+	if err := r.firstCheck(res, old); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "a later launch may have run before") {
+		t.Error(err)
+	}
+}
+
+// The first check wants the present tombstone, also when only a revocation came after the attested one.
+func TestTheFirstCheckWantsThePresentTombstone(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.exec.exitAfter = 0
+	res := mustComplete(t, r, on(t, oldLaunch(0), 1))
+	if err := r.firstCheck(res, oldLaunch(0)); err != nil {
+		t.Fatal(err)
+	}
+	r.wrongStop(codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}, 2)
+	if err := r.firstCheck(res, oldLaunch(0)); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "is at revision 2, attested 1") {
+		t.Error(err)
+	}
+}
