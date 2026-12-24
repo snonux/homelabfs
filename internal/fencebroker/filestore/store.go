@@ -393,17 +393,48 @@ func (s *Store) read(dir *os.File, name string) (data []byte, retErr error) {
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	return readSafe(f, name, s.uid)
+}
+
+// ReadFile reads one file outside the store by the rules for a record: root's, of
+// one link, writable by nobody else, below directories of the same kind.
+func ReadFile(name string) ([]byte, error) {
+	if err := checkPath(name); err != nil {
+		return nil, err
+	}
+	if err := checkParents(name, 0); err != nil {
+		return nil, err
+	}
+	return readFile(name, 0)
+}
+
+// ReadFileUnprivileged is ReadFile for tests and simulations, as OpenUnprivileged
+// is Open: the caller's own files, and the directories above are not looked at.
+func ReadFileUnprivileged(name string) ([]byte, error) { return readFile(name, os.Getuid()) }
+
+func readFile(name string, uid int) (data []byte, retErr error) {
+	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	if err := checkStat(name, &st, unix.S_IFREG, s.uid); err != nil {
+	f := os.NewFile(uintptr(fd), name)
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	return readSafe(f, name, uid)
+}
+
+// readSafe reads an open file whose owner, mode, links and size are safe.
+func readSafe(f *os.File, name string, uid int) ([]byte, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if err := checkStat(name, &st, unix.S_IFREG, uid); err != nil {
 		return nil, err
 	}
 	if st.Nlink != 1 {
 		return nil, fmt.Errorf("%w: %s has %d links", ErrUnsafe, name, st.Nlink)
 	}
-	data, err = io.ReadAll(io.LimitReader(f, maxFile+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
 		return nil, err
 	}

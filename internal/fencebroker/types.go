@@ -138,10 +138,11 @@ type Executor interface {
 	Observe(context.Context, Call) (Observation, error)
 }
 
-// Collateral returns every role currently hosted on an enrolled VM. Any
-// error refuses the request.
+// Collateral returns every role hosted on an enrolled VM in the launch that the
+// request wants stopped. Any error refuses the request. The real one is
+// collateral.Source.
 type Collateral interface {
-	Roles(context.Context, codec.EnrolledTarget) ([]Role, error)
+	Roles(context.Context, codec.EnrolledTarget, codec.Request) ([]Role, error)
 }
 
 // Authorizer checks the request's controller authorization artifact.

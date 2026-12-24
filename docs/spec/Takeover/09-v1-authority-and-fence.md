@@ -552,7 +552,8 @@ procedure, external copy and reader (lb5) exist as code and documents only.
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
      Prepared on the branch `mb5-5c-on`; merged only in the
      [window](../../lab/Fence-store.md#one-window-for-all-of-it).
-6. **Collateral** inventory, then the controller **Authorizer**.
+6. **Collateral** inventory ([code](../Fence-store.md#collateral-inventory), used by
+   nothing), then the controller **Authorizer**, which is open.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
 8. **Broker process,** off by default, one operation per run, then the lab
    evidence: the exercise and management access under a guest partition.

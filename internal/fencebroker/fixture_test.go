@@ -239,7 +239,7 @@ func (f *fakeExecutor) Observe(_ context.Context, c Call) (Observation, error) {
 	}, nil
 }
 
-func (f *fakeExecutor) Roles(_ context.Context, _ codec.EnrolledTarget) ([]Role, error) {
+func (f *fakeExecutor) Roles(_ context.Context, _ codec.EnrolledTarget, _ codec.Request) ([]Role, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.inventory), f.inventoryErr

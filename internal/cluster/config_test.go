@@ -134,3 +134,21 @@ func writeTestFile(t *testing.T, name, raw string) {
 		t.Fatal(err)
 	}
 }
+
+// Another document by the same rules: every field once, by its exact name.
+func TestDecodeStrict(t *testing.T) {
+	type document struct {
+		Done  bool     `json:"done"`
+		Names []string `json:"names"`
+	}
+	var d document
+	if err := DecodeStrict([]byte(`{"done":true,"names":[]}`), &d); err != nil || !d.Done || d.Names == nil {
+		t.Errorf("%+v %v", d, err)
+	}
+	for _, raw := range []string{`{"done":"true","names":[]}`, `{"done":1,"names":[]}`, `{"done":null,"names":[]}`, `{"names":[]}`, `{"done":true}`,
+		`{"done":true,"names":null}`, `{"done":true,"names":["a"],"Names":[]}`, `{"done":false,"done":true,"names":[]}`, `{"done":true,"names":[]} 1`} {
+		if err := DecodeStrict([]byte(raw), &d); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
