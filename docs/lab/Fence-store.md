@@ -6,7 +6,7 @@
 > **When:** before installing, and when a check or a guest start says so.
 > **Sections:** One window for all of it; Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
-> is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
+> is open; What is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
@@ -170,6 +170,7 @@ intended. **No incident:** *record written by a newer build*. Nothing is damaged
 | copy unreadable, `no such file` at its root, not its own dataset | copy not mounted or its pool is missing | import or mount it, check again |
 | `the store is older` | the store was put back, for example by a boot environment | nothing: store is damaged |
 | `the copy is older`, `differ at revision` | the copy was put back or replaced | nothing: copy is damaged |
+| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded. If one guest alone says so, the proof is of its completed stop, and the others start | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
 | audit gap, missing request, state, tombstone or attestation, ordinal behind, corrupt record | a record was lost or changed | nothing: store is damaged |
 
 **Finish an interrupted write.** Only with the first line, for exactly one VM,
@@ -185,7 +186,8 @@ sync
 ```
 
 Run `store-check` again: every line must say `ok`. Then start the broker and send
-the same request again, or authorize the same recovery launch again.
+the same request again. An interrupted grant is not repeated: draw
+[new identities](#a-proof-that-the-first-check-refuses) and authorize those.
 
 **Damaged store or copy.** There is no repair. A new store beside the old
 guests would not know which launches were revoked. So:
@@ -391,6 +393,10 @@ ended. The way depends on the reason in the result:
    that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
    Then authorize the recovery launch.
 
+**A launch is granted once.** After an error, or after another launch, draw new identities, a new launch UUID **and** a new
+incarnation, and authorize those. If the broker says that the launch *has the standing grant already and may start*, the first
+try worked: start it. In any other refusal of a repeat nothing was granted.
+
 No command does step 3 or the authorization yet; they come with the broker process. Never help
 yourself by changing the store.
 
@@ -402,6 +408,32 @@ meanwhile.** Each enrolment pins the helper's digest and refuses every other one
 the open operation could not be finished with it. Look for open operations first. If
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
+
+## What is open
+
+`hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of `broker-end`
+would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
+and the kernel's word on the clock.
+
+| Exit | Meaning |
+|---|---|
+| 0 | nothing is open and nothing is wrong |
+| 1 | not looked: wrong call, store unreadable, or it changed during each try |
+| 3 | an operation is open, or this clock is behind the records |
+| 4 | records damaged, contradictory or of a newer build |
+| 5 | store and copy differ: only the incident is shown |
+
+*Accepted under ANOTHER allowlist* means that somebody replaced the allowlist, which needs a new store: only the old one, in both
+places, lets a recorded exit be completed. *ANOTHER policy* means that this program is not the build that accepted the operation: end it with that build.
+*The proof is stored* means that only the plan of the named run is needed.
+
+**To end it:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`, as root on f3. **Not run yet, and not without a reviewed run sheet.**
+It stops no guest and allows none. It ends what is over, waits up to 120 s for the rest and completes an exit whose proof is stored; meanwhile every start of the three guests is refused.
+Run `broker-show` first: where that says *would refuse to start*, this refuses too and changes nothing. An obstacle of one guest is named, and the others are ended. It prints each operation that ended, also beside an error:
+if the clock goes back in the wrong moment, one can end UNKNOWN before its 120 s. It exits with 0 if nothing is open and nothing is wrong, else with 1 and the reason. If it says that the clock *may be wrong by* more than the limit, look at `ntpd`: if it runs and has its servers, try again after its next sample, at most some 20 to 40 minutes. No path may
+contain the name of a guest. The [plans file](../spec/Takeover/11-broker-process.md#the-broker-process-before-it-is-built) must hold the plan of each recorded exit, and one plan in any case.
+
+`broker-show` can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
 
 ## A proof that the first check refuses
 

@@ -219,8 +219,8 @@ func adminLifetime(t *testing.T, file string) (goroutines, files int, listed []s
 
 // Default-path proof (task p15): without the key the daemon builds no
 // sampler and "metrics" stays an unrecognized operation, denied and
-// audited. The key adds exactly one goroutine and no file, socket or
-// listener. (TestNFSKeysAbsentChangeNothing and TestW1KeysAbsentChangeNothing
+// audited. The key adds exactly three goroutines, the sampler and the two that
+// ask the disk (selfreport.go), and no file, socket or listener. (TestNFSKeysAbsentChangeNothing and TestW1KeysAbsentChangeNothing
 // pin the rest of the default path.)
 func TestMetricsKeyAbsentChangesNothing(t *testing.T) {
 	if !ownProcess(t) {
@@ -248,8 +248,8 @@ func TestMetricsKeyAbsentChangesNothing(t *testing.T) {
 	if answer != nil {
 		t.Fatalf("metrics with the key: %v", answer)
 	}
-	if gOn != gOff+1 || fOn != fOff || !slices.Equal(listOn, listOff) {
-		t.Fatalf("goroutines %d -> %d (want +1), files %d -> %d, control directory %v -> %v", gOff, gOn, fOff, fOn, listOff, listOn)
+	if gOn != gOff+3 || fOn != fOff || !slices.Equal(listOn, listOff) {
+		t.Fatalf("goroutines %d -> %d (want +3), files %d -> %d, control directory %v -> %v", gOff, gOn, fOff, fOn, listOff, listOn)
 	}
 }
 

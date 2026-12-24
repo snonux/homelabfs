@@ -250,8 +250,15 @@ func (c *CatchUp) step(ctx context.Context) {
 		return
 	}
 	c.transport.roomAgain(func(s record.OriginStream) bool {
-		return r.receiver.Status(s).State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
+		st := r.receiver.Status(s)
+		if st.TrimWaits != receiver.Ordinary {
+			return c.roles.room.sparesCopy(ctx, 0, st.TrimWaits)
+		}
+		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
 	})
+	if r.trims != nil {
+		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
+	}
 	c.transport.push(ctx, checkpoints)
 }
 
@@ -328,7 +335,9 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
 		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
 		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
-		Room:    func(size int) bool { return c.roles.room.spares(context.Background(), size) }})
+		Room: func(size int, frame receiver.CopyFrame) bool {
+			return c.roles.room.sparesCopy(context.Background(), size, frame)
+		}})
 	if err != nil {
 		return err
 	}

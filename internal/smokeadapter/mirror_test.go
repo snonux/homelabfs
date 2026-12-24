@@ -101,6 +101,10 @@ func mirror(dir string) (err error) {
 			return err
 		}
 		for _, f := range files {
+			if f.IsDir() { // only a step that was cut leaves one, and it is empty
+				c.do(fsapi.Command{Operation: fsapi.Mkdir, Parent: made.Attr.Object, Name: f.Name(), Mode: 0o755})
+				continue
+			}
 			data, err := os.ReadFile(filepath.Join(dir, "export", e.Name(), f.Name()))
 			info, serr := f.Info()
 			if err != nil || serr != nil {

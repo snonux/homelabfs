@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
@@ -68,8 +69,46 @@ func (h *txHarness) recovery(a, b fsapi.UUID) (record.NormalAuthority, Transacti
 		}
 		evidence.Journals = append(evidence.Journals, j)
 	}
+	sealDisks(&evidence)
 	return next, TransactionRecovery{Evidence: evidence, Images: h.base.Baseline, MaxBytes: h.base.Limits.MaxSnapshotBytes,
 		Retain: func(context.Context, []origintxn.Equivalent) error { return nil }}
+}
+
+// sealDisks makes the sealed disks of the nodes whose journals in has, for each authority. A
+// test that takes a journal away takes its disk away.
+func sealDisks(in *origintxn.RecoverInput) {
+	in.Witnesses = nil
+	for _, a := range in.Predecessors {
+		for _, j := range in.Journals {
+			in.Witnesses = append(in.Witnesses, witness(a, j))
+		}
+	}
+}
+
+// witness is the sealed disk of j's node under authority a. It has the node's own journal
+// only: A's ledger was in its memory.
+func witness(a record.NormalAuthority, j origintxn.Journal) origintxn.Witness {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		panic(err)
+	}
+	w := origintxn.Witness{Authority: hash, Disk: selection.Disk{Node: j.Node}}
+	for _, frame := range j.Frames {
+		ref, err := record.NormalReference(frame)
+		if err != nil {
+			panic(err)
+		}
+		if ref.Stream.Epoch != a.Volumes[0].Epoch {
+			continue
+		}
+		i := slices.IndexFunc(w.Disk.Ends, func(e selection.End) bool { return e.Stream == ref.Stream })
+		if i < 0 {
+			i = len(w.Disk.Ends)
+			w.Disk.Ends = append(w.Disk.Ends, selection.End{Stream: ref.Stream, First: 1, Frames: map[uint64]record.NormalRef{}})
+		}
+		w.Disk.Ends[i].Through, w.Disk.Ends[i].Frames[ref.Sequence] = max(w.Disk.Ends[i].Through, ref.Sequence), ref
+	}
+	return w
 }
 
 // seal ends B's part in a, whose A is down, and keeps what B retained.
@@ -273,9 +312,15 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 		next, in := f.recovery(uid(8), uid(9))
 		lost := func(in *TransactionRecovery) {
 			in.Evidence.Journals = slices.DeleteFunc(in.Evidence.Journals, func(j origintxn.Journal) bool { return j.Node == uid(6) })
+			sealDisks(&in.Evidence)
 		}
 		lost(&in)
 		in.Retain = func(_ context.Context, e []origintxn.Equivalent) error { kept = e; return nil }
+		if n == end { // once: A's ledger went with its disk, and the result says so
+			if h, err := RecoverTransactions(t.Context(), in); err != nil || !slices.Equal(h.Unledgered(), []record.Hash{f.view.AuthorityHash()}) {
+				t.Fatalf("a lost ledger is not reported: %v", err)
+			}
+		}
 		if err := f.serve(next, in); err != nil {
 			t.Fatalf("message %d: %v", n, err)
 		}

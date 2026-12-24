@@ -50,6 +50,7 @@ func journalOf(t testing.TB, in RecoverInput, node record.UUID) *Journal {
 // would become an ABORT. Its memory holder may still know better, so recovery
 // waits for what it retained, or for the proof that it is gone.
 func TestRecoverWaitsForTheHoldersCopyOfALostTail(t *testing.T) {
+	t.Parallel()
 	c := scenarios[1] // through A, so that B is the holder
 	w := ended(t, c)
 	whole := w.logs[w.la].durable
@@ -265,7 +266,7 @@ func TestTheBaselineBindsTheWholeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := chains[0]
-	if err := c.resolve(in.Baseline); err != nil {
+	if err := c.resolve(in, in.Baseline); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[record.Hash]string{c.digest(in.Baseline): "unchanged"}
@@ -311,7 +312,7 @@ func TestFoldRefusesAResultThatReversesADecision(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := chains[0].resolve(in.Baseline); err != nil {
+			if err := chains[0].resolve(in, in.Baseline); err != nil {
 				t.Fatal(err)
 			}
 			r := &Recovered{frames: map[record.NormalRef][]byte{}}
@@ -367,6 +368,7 @@ func TestAHistoryStartsOneSuccessor(t *testing.T) {
 // A recovered claim is a claim from the successor's first moment, also when A
 // is still the same launch and only its partner changed.
 func TestASuccessorReportsRecoveredClaims(t *testing.T) {
+	t.Parallel()
 	for _, crash := range []bool{true, false} {
 		probe := scenarios[1].begin(t)
 		open := 0

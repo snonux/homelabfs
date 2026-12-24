@@ -14,6 +14,8 @@ import (
 // volume of the predecessor.
 type PromiseStore interface {
 	Promise(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, grants promise.GrantReader) (promise.Result, error)
+	// Closed is nil only while the floor lets the authority act. It never waits.
+	Closed(record.NormalAuthority) error
 }
 
 // Flusher serializes after work already handed to an asynchronous append
@@ -58,16 +60,43 @@ func NewParticipant(cfg ParticipantConfig) (*Participant, error) {
 }
 
 // Admit starts one append, sync or receipt under the predecessor. It is
-// refused once a close began. done must be called exactly once.
+// refused once a close began, and while the promise floor closes the
+// predecessor or cannot judge it: the promise may have come before a restart,
+// or for another authority over the same volume. done must be called exactly once.
 func (p *Participant) Admit() (done func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopped {
 		return nil, fmt.Errorf("%w: %s is closing", ErrGated, p.cfg.Domain.Key)
 	}
+	if err := p.cfg.Store.Closed(p.cfg.Predecessor); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrGated, p.cfg.Domain.Key, err)
+	}
 	p.inflight++
 	var once sync.Once
 	return func() { once.Do(p.release) }, nil
+}
+
+// Domain returns the domain this participant closes.
+func (p *Participant) Domain() Domain { return p.cfg.Domain }
+
+// Stop admits nothing more under the predecessor, for good. It waits for
+// nothing and writes nothing.
+func (p *Participant) Stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopped = true
+}
+
+// Promise is the first half of Close: it stops admissions and hands pr to the
+// promise store. It closes nothing; its result is no CLOSED(P).
+func (p *Participant) Promise(ctx context.Context, pr record.TransitionPromise) (promise.Result, error) {
+	p.Stop()
+	res, err := p.cfg.Store.Promise(ctx, p.cfg.Predecessor, pr, p.cfg.Grants)
+	if err != nil {
+		return promise.Result{}, fmt.Errorf("persist promise: %w", err)
+	}
+	return res, nil
 }
 
 func (p *Participant) release() {
@@ -88,12 +117,9 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 		r.Answer = AnswerUnknownPredecessor
 		return r, nil
 	}
-	p.mu.Lock()
-	p.stopped = true // no new admission under the predecessor from here on
-	p.mu.Unlock()
-	res, err := p.cfg.Store.Promise(ctx, p.cfg.Predecessor, pr, p.cfg.Grants)
+	res, err := p.Promise(ctx, pr) // no new admission under the predecessor from here on
 	if err != nil {
-		return Reply{}, fmt.Errorf("persist promise: %w", err)
+		return Reply{}, err
 	}
 	switch res.Outcome {
 	case promise.Accepted, promise.Duplicate:
@@ -106,7 +132,7 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	default:
 		return Reply{}, fmt.Errorf("persist promise: %v", res.Outcome)
 	}
-	if err := p.drain(ctx); err != nil {
+	if err := p.Drain(ctx); err != nil {
 		return Reply{}, err
 	}
 	if p.cfg.Domain.Kind == View && p.cfg.Domain.Mounted {
@@ -125,8 +151,8 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	return r, nil
 }
 
-// drain waits until every operation admitted before the close finished.
-func (p *Participant) drain(ctx context.Context) error {
+// Drain waits until every operation admitted before Stop finished.
+func (p *Participant) Drain(ctx context.Context) error {
 	p.mu.Lock()
 	if p.inflight == 0 {
 		p.mu.Unlock()

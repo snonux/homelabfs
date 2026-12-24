@@ -40,10 +40,15 @@ func checkVM(s Reader, vm record.UUID) (v vmRecords, err error) {
 	if v.audits, err = readAudits(s); err != nil {
 		return v, err
 	}
-	if v.signed, err = readSigned(s); err != nil {
+	signed, damaged, err := readSigned(s)
+	if err != nil {
 		return v, err
 	}
+	v.signed = signed
 	if v.ops, err = readOperations(s); err != nil {
+		return v, err
+	}
+	if err := v.checkDamaged(vm, damaged); err != nil {
 		return v, err
 	}
 	if v.guard, v.raw, v.exists, err = readTombstone(s, vm); err != nil {
@@ -53,6 +58,24 @@ func checkVM(s Reader, vm record.UUID) (v vmRecords, err error) {
 		return v, err
 	}
 	return v, v.checkGuarded(s, vm)
+}
+
+// checkDamaged refuses vm for a damaged proof that may be about it. If a COMPLETED operation names the file, it is about the
+// guest of that one, whose state cannot be behind it: no other guest depends on these bytes. If none does, or those of two
+// guests do, so that one state is wrong, it may be the proof of any guest whose state is behind, and all are refused.
+func (v vmRecords) checkDamaged(vm record.UUID, damaged []string) error {
+	for _, name := range damaged {
+		guests := map[record.UUID]bool{}
+		for _, op := range v.ops {
+			if op.state.Step == StepCompleted && attestPath(op.state.Attestation) == name {
+				guests[op.req.Target.VM] = true
+			}
+		}
+		if len(guests) != 1 || guests[vm] {
+			return damagedProof(name)
+		}
+	}
+	return nil
 }
 
 // checkAudited proves that no state and no tombstone is behind the audit.
@@ -170,6 +193,11 @@ func (t tombstone) grantDetail() string {
 
 func grantedLaunchDetail(l codec.NodeLaunch) string {
 	return fmt.Sprintf(" launch %v incarnation %v", l.Launch, l.Incarnation)
+}
+
+// sharesGrantedIdentity reports whether the detail of a grant names the launch UUID or the incarnation of l.
+func sharesGrantedIdentity(detail string, l codec.NodeLaunch) bool {
+	return strings.Contains(detail, fmt.Sprintf(" launch %v incarnation ", l.Launch)) || strings.HasSuffix(detail, fmt.Sprintf(" incarnation %v", l.Incarnation))
 }
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it
@@ -312,20 +340,23 @@ func readOrdinal(s Reader, ops []stored) (n uint64, err error) {
 	return n, nil
 }
 
-// readSigned returns the requests that have a stored attestation. A kill can
-// leave one whose completion never reached the audit. Other bytes stored
-// there (an attestation set of the takeover side) say nothing here: whoever
-// uses an attestation checks its digest and signature.
-func readSigned(s Reader) (map[record.Hash]bool, error) {
+// readSigned returns the requests that have a stored attestation, and the names of the damaged ones. A kill can
+// leave one whose completion never reached the audit. Bytes that are not those of their name are
+// damaged. Other whole bytes stored there (an attestation set of the takeover side) say nothing here.
+func readSigned(s Reader) (out map[record.Hash]bool, damaged []string, err error) {
 	names, err := s.List("attest/")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[record.Hash]bool{}
+	out = map[record.Hash]bool{}
 	for _, n := range names {
 		raw, err := s.Get(n)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if n != attestPath(sha256.Sum256(raw)) {
+			damaged = append(damaged, n)
+			continue
 		}
 		for _, form := range []uint8{codec.Form1, codec.Form2} {
 			if a, err := codec.DecodeAttestation(raw, form); err == nil {
@@ -333,8 +364,20 @@ func readSigned(s Reader) (map[record.Hash]bool, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, damaged, nil
 }
+
+// ErrDamagedProof: the bytes of a stored proof do not match its name. It is an ErrCorrupt that
+// is never recorded: the name says which bytes were there, so the same file can be put back, and an incident beside it
+// would cost the answers about a guest for good.
+const ErrDamagedProof = constError("damaged proof")
+
+type damagedProof string // the name of the file
+
+func (d damagedProof) Error() string {
+	return fmt.Sprintf("%v: the bytes of the proof %s are damaged", ErrCorrupt, string(d))
+}
+func (d damagedProof) Unwrap() []error { return []error{ErrCorrupt, ErrDamagedProof} }
 
 // readAttestation returns the exact bytes a completed operation refers to.
 func readAttestation(s Reader, d, ref record.Hash) ([]byte, error) {

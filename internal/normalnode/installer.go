@@ -29,6 +29,10 @@ import (
 //   - The written file is read back through LoadAuthorityFile; a mismatch
 //     is reported and the file is kept for inspection.
 func InstallAuthorityFile(name string, authority record.NormalAuthority) error {
+	return installAuthorityFile(name, authority, syncDirectory)
+}
+
+func installAuthorityFile(name string, authority record.NormalAuthority, syncDir func(string) error) error {
 	raw, err := record.EncodeNormalAuthority(authority)
 	if err != nil {
 		return err
@@ -50,7 +54,7 @@ func InstallAuthorityFile(name string, authority record.NormalAuthority) error {
 	if err := os.Remove(temp); err != nil {
 		return fmt.Errorf("installed authority: remove %s: %w", temp, err)
 	}
-	if err := syncDirectory(filepath.Dir(name)); err != nil {
+	if err := syncDir(filepath.Dir(name)); err != nil {
 		return err
 	}
 	return verifyInstalled(name, raw)

@@ -160,7 +160,7 @@ func longerHistory(t *testing.T, byProof bool) {
 	a.refused("at once", old, fencebroker.ErrHistory)
 	a.grant(a.Fresh(2)) // revision 3, another history
 	a.refused("as long as the floor", old, fencebroker.ErrHistory)
-	a.grant(one) // revision 4: longer than the floor
+	a.grantAgain(one) // revision 4: longer than the floor
 	a.refused("longer than the floor", old, fencebroker.ErrHistory)
 	a.stop(one, 3) // the same launch ends again, by another request
 	a.refused("with as many revocations", old, fencebroker.ErrHistory)

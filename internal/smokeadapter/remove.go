@@ -96,14 +96,8 @@ func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m
 	if err != nil {
 		return f.note(check, v.Owner, nil, err)
 	}
-	out, err := t.read(ctx, Host, "inspect", daemonBinary+" inspect --config "+config)
-	if err != nil {
+	if err := t.sameVolume(ctx, v, m); err != nil {
 		return f.note(check, v.Owner, nil, err)
-	}
-	volume, verr := identity(out, "volume_id")
-	node, nerr := identity(out, "node_id")
-	if verr != nil || nerr != nil || volume != m.VolumeID || node != m.NodeID {
-		return f.note(check, v.Owner, nil, refused("the directory holds another volume: %.300q", out))
 	}
 	copied, err := t.keepLog(ctx, v)
 	if err := f.note(check, v.Owner+" daemon log", copied, err); err != nil || f.open(check) {
@@ -119,6 +113,21 @@ func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m
 	}
 	r.VolumeDeleted = true
 	return f.note(check, v.Owner, m, nil)
+}
+
+// sameVolume asks the volume's directory, with the daemon stopped, whether it holds the
+// recorded volume.
+func (t *Transport) sameVolume(ctx context.Context, v labrunner.SmokeVolume, m made) error {
+	out, err := t.read(ctx, Host, "inspect", daemonBinary+" inspect --config "+v.HostDir+"/config.json")
+	if err != nil {
+		return err
+	}
+	volume, verr := identity(out, "volume_id")
+	node, nerr := identity(out, "node_id")
+	if verr != nil || nerr != nil || volume != m.VolumeID || node != m.NodeID {
+		return refused("the directory holds another volume: %.300q", out)
+	}
+	return nil
 }
 
 // keptLog says where the copy of a daemon's log is and how it ends.

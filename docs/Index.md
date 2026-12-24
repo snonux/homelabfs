@@ -27,7 +27,7 @@
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
 - [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (S): Building once and distributing kernel, module and daemon artifacts.
-- [docs/Live-smoke-tests.md](Live-smoke-tests.md) (S): Stage 2: live end-to-end smoke tests from real Rocky guests.
+- [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
 
 ## Understand: design
 
@@ -83,7 +83,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (5 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -92,7 +92,7 @@
   - [docs/spec/Checkpoints/](spec/Checkpoints/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Checkpoints-W3-cleanup.md](spec/Checkpoints-W3-cleanup.md) (M): W3 bounds and cleanup: room for release frames, retired intents and spool files.
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
-- [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
+- [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (L): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
 - [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.

@@ -121,7 +121,7 @@ release frame always goes into the current own stream.
 - **A copy** also keeps the frame that this node's own durable checkpoint of it
   names, and all after it: without that frame the next lifetime reads the copy
   as LOST. It needs a checkpoint of this lifetime, and one from every other
-  replica. The archive may end behind the copy's tail: a copy can lag, and
+  replica [within the copy](#the-write-floor). The archive may end behind the copy's tail: a copy can lag, and
   nobody owes it trailing checkpoint frames.
 - **Order of locks:** the sender (`Maintain`), the own stream (`Exclusive`), the
   receiver. A trim holds them until its reopen has ended.
@@ -381,7 +381,8 @@ any more, for good. So the disk is asked before there is a grant:
 |---|---|---|
 | the origin, B or C | before it sends the request | `NO_SPACE`; nothing was sent, and the other nodes go on |
 | A | before it plans a grant | it denies the request: `NO_SPACE` on every node; reads go on |
-| any node, for a copy of another node's frame, or a receiver checkpoint | before it writes it | it waits. The creator still owes the frame and sends it again once there is room. No granted write waits for it |
+| any node, for a copy of another node's frame, or a receiver checkpoint | before it writes it | it waits; with trims on, what a trim waits for goes further down (below). The creator still owes the frame and sends it again once there is room. No granted write waits for it |
+| the node that trims, for its own release | before it appends it | the release waits for a later pass, and the trim with it; no writing ends |
 
 If the disk does not say how much is free, a new write gets `UNAVAILABLE` and a copy waits.
 
@@ -392,9 +393,11 @@ If the disk does not say how much is free, a new write gets `UNAVAILABLE` and a 
 - *A slot:* eight frames, three of the origin and five of A. In the end every node has all eight, its own or as copies: 2.0 MiB.
 - *Kept:* two slots, the open one and one that a lost session left in doubt: 4.1 MiB. Copies and receiver checkpoints stop there,
   so they never take the room of a granted write.
-- *A receiver checkpoint that a trim waits for* (it confirms a release this node has, or moves the pin of an old one) goes on
-  down to **one slot**, 2.0 MiB. Otherwise one node at the mark would end the trims of all, its own too, and only those free room.
-  The open slot keeps its room; the second one, in doubt, may lose some of it.
+- *What a trim waits for*, only with trims on, goes further down, else one node at the mark would end the trims of all, its own too,
+  and only those free room. The open slot keeps its 2.0 MiB; the second one, in doubt, may lose some of it. Each file is asked
+  for with the room of all that follows it up to the unlink, as so many files of 130 KiB above the slot: a release of this node 3 (with its intent and
+  anchor, not asked for again); a receiver checkpoint that confirms a release, moves an old pin or is the first of its stream
+  after a start 4; the copy of a release 5; the copy of a checkpoint in front of one 6, since a copy takes frames in order.
 - *The floor:* twice that, **8.1 MiB**, so that the copies of what was granted before do not stop as soon as new writes do. Each further
   request of this node that is still in doubt adds a slot.
 
@@ -426,8 +429,10 @@ add up its own writes (decided 2026-12-24). This holds for what was measured: an
 that others write to at the same time was not.
 
 A node that stays below the floor falls behind. Nothing trims yet, so the others keep every frame for it, and only more disk helps.
-**Open, before the first trim:** below what is kept a node also takes no copy of a *release*, so a trim whose release it does not have
-yet waits until it has room (`TestTrimPassesANodeWithoutRoom`).
+With trims, **a low node trims for itself first**, which needs nothing that it lacks while it is the only low one: the others take the releases of its own streams, and
+for a copy that lags it keeps the newest checkpoint of each replica that lies within the copy, beside the newest one. With that room it takes
+the ordinary frames it lacks and the others' releases behind them; until then their trims wait. **Two low nodes wait for each other**, each for the other's copy of its release, until one gets room (nothing is lost; to be cured before the first trim). **A node with nothing sealed that a
+checkpoint covers needs more disk.** So may one that was restarted while low: those older checkpoints are in memory only.
 
 ## Before any lease holder
 
@@ -576,19 +581,16 @@ fields that are absent.
 
 - `normalnode/shared_journals_test.go`, `earlier_streams_test.go`,
   `catchup_transport_test.go`: one writer, earlier streams, the transport.
-- `normalnode/catchup_test.go`: three nodes; one failed step at every point of a
-  checkpoint, with a crash.
+- `normalnode/catchup_test.go`: three nodes; one failed step at every point of a checkpoint.
 - `normalnode/retention_streams_test.go`: `TestTrimEachKind`;
   `TestTrimFailedStepEachKind`, one failed step at every point of a trim of each
   kind, live and with a crash, then the next lifetime; the service's own loop;
   the refusals.
-- `retention/trim_other_test.go`, `receiver/trim_test.go`: the parts alone.
-- `normalnode/retention_streams_room_test.go`: the peers follow every install;
-  anchors go under the own lock.
+- `retention/trim_other_test.go`, `receiver/trim_test.go`: the parts alone;
+  `normalnode/retention_streams_room_test.go`: peers and anchors.
 - `receiver/budget_test.go`, `normalnode/retention_loan_test.go`: the loan alone; three
   nodes for eleven minutes of simulated time; trims give it back; random work.
-- `daemoncli/retentionserve_test.go`: three daemons over loopback converge,
-  restart and catch up; the key alone keeps every file.
+- `daemoncli/retentionserve_test.go`: three daemons over loopback; the key alone keeps every file.
 - `normalnode/catchup_review_test.go`, `receiver/earlier_test.go`,
   `daemoncli/retentionserve_mixed_test.go`: the review's findings F1 to F3, its
   seven high rules, every mix of nodes with and without the key.

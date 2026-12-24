@@ -17,9 +17,9 @@
 This is a proposed small synthetic profile, prepared on 2026-10-28. It neither
 installs limits nor establishes current spare capacity. HomelabFS, its full
 runner and resource enforcement remain implementation work. **No profile is
-admitted by this document.** Installation and each run need their own explicit
-approval under [Test automation](Test-automation.md). Disruptive tests require
-approved isolated targets.
+admitted by this document.** Installation and each run need a reviewed plan, no per-run
+approval ([Test automation](Test-automation.md), since 2026-12-13). Disruptive
+tests require isolated targets.
 
 Use fresh run-owned identities, datasets and paths. Preserve production PVs,
 consumers, NFS, Garage, backups, received sinks and existing power automation.

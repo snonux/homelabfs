@@ -64,13 +64,14 @@ func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunne
 	return daemon, f.note("owner-ready", v.Owner, daemon, err)
 }
 
-// askDaemon asks again while the daemon answers but does not know its program yet, and
+// askDaemon asks again while the daemon answers but does not know its program or, if that is asked, its
+// file system yet, and
 // after an error that enough does not take. All answers are taken again, so that they are
 // of one daemon.
 func (a adapter) askDaemon(ctx context.Context, t *Transport, v labrunner.SmokeVolume, enough func(error) bool) (daemonFacts, error) {
 	daemon, err := t.daemon(ctx, v)
 	for range maxAsks {
-		if isUncertain(err) || err != nil && enough(err) || err == nil && daemon.NFS.BinarySHA256 != "" || !pauseFor(ctx, a.pause) {
+		if isUncertain(err) || err != nil && enough(err) || err == nil && daemon.NFS.BinarySHA256 != "" && (!t.req.Plan.Live.DaemonFacts || hostKnown(daemon.NFS.Host) == nil) || !pauseFor(ctx, a.pause) {
 			break
 		}
 		daemon, err = t.daemon(ctx, v)

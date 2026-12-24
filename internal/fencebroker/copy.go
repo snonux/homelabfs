@@ -34,6 +34,14 @@ func ReadWithCopy(store, copy Reader) (Reader, error) {
 	return c, c.sameAllowlist()
 }
 
+// ErrCopyDiffers marks each error that says that the store and its tombstone copy are not equal. It
+// adds nothing to the text.
+const ErrCopyDiffers = constError("store and tombstone copy differ")
+
+type copyDiffers struct{ error }
+
+func (e copyDiffers) Unwrap() []error { return []error{e.error, ErrCopyDiffers} }
+
 func (c copied) sameAllowlist() error {
 	a, err := c.store.Get(AllowlistPath)
 	if err != nil {
@@ -44,7 +52,7 @@ func (c copied) sameAllowlist() error {
 		return fmt.Errorf("%w: allowlist of the tombstone copy: %v", ErrConfig, err)
 	}
 	if !bytes.Equal(a, b) {
-		return fmt.Errorf("%w: the tombstone copy belongs to another allowlist", ErrConfig)
+		return copyDiffers{fmt.Errorf("%w: the tombstone copy belongs to another allowlist", ErrConfig)}
 	}
 	return nil
 }
@@ -65,11 +73,11 @@ func (c copied) Get(name string) ([]byte, error) {
 	case err != nil && copyErr != nil:
 		return nil, err // never fenced
 	case err != nil:
-		return nil, fmt.Errorf("%w: %s is only in the tombstone copy", ErrIncident, name)
+		return nil, copyDiffers{fmt.Errorf("%w: %s is only in the tombstone copy", ErrIncident, name)}
 	case copyErr != nil:
-		return nil, fmt.Errorf("%w: %s is missing in the tombstone copy", ErrIncident, name)
+		return nil, copyDiffers{fmt.Errorf("%w: %s is missing in the tombstone copy", ErrIncident, name)}
 	case !bytes.Equal(a, b):
-		return nil, fmt.Errorf("%w: %s differs from the tombstone copy", ErrIncident, name)
+		return nil, copyDiffers{fmt.Errorf("%w: %s differs from the tombstone copy", ErrIncident, name)}
 	}
 	return a, nil
 }
@@ -88,7 +96,7 @@ func (c copied) List(prefix string) ([]string, error) {
 		return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !strings.HasPrefix(n, guardPrefix) })
 	}
 	if !slices.Equal(guards(names), guards(other)) {
-		return nil, fmt.Errorf("%w: the store and the tombstone copy name different VMs", ErrIncident)
+		return nil, copyDiffers{fmt.Errorf("%w: the store and the tombstone copy name different VMs", ErrIncident)}
 	}
 	return names, nil
 }

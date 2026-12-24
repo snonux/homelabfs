@@ -118,6 +118,31 @@ func (m modelRun) run(t *testing.T) (all []RoundEvidence) {
 	return all
 }
 
+// voice is the output of a model's writer until its machine falls silent. The writer looks at
+// its output without a lock (gone, in listen), as nothing changes it in the real tool; so a
+// test must not put another one in its place while the writer runs.
+type voice struct {
+	mu    sync.Mutex
+	out   io.Writer
+	quiet bool
+}
+
+func (v *voice) Write(p []byte) (int, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.quiet {
+		return len(p), nil
+	}
+	return v.out.Write(p)
+}
+
+// silence returns when a line under way is out; nothing is heard after it.
+func (v *voice) silence() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.quiet = true
+}
+
 // round runs the writers and the recorder of one round, takes the power when the recorder
 // asks for it, and leaves in each directory what the disk still had.
 func (m modelRun) round(t *testing.T, r Round, rng *rand.Rand) *Acks {
@@ -126,7 +151,8 @@ func (m modelRun) round(t *testing.T, r Round, rng *rand.Rand) *Acks {
 	disks := map[string]*modelDisk{}
 	fromWriter, toRecorder := io.Pipe()
 	fromRecorder, toWriter := io.Pipe()
-	w := &writer{out: toRecorder, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
+	said := &voice{out: toRecorder}
+	w := &writer{out: said, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
 	w.disk = func(j Job, o *nfsdev.GateOptions) {
 		mu.Lock()
@@ -161,9 +187,7 @@ func (m modelRun) round(t *testing.T, r Round, rng *rand.Rand) *Acks {
 		mu.Lock()
 		defer mu.Unlock()
 		// The machine is silent from here on; what is still under way may reach its disk.
-		w.mu.Lock()
-		w.out = io.Discard
-		w.mu.Unlock()
+		said.silence()
 		for _, d := range disks {
 			d.cut()
 		}

@@ -435,7 +435,7 @@ func noRemovalIfL10Fails(t *testing.T) {
 		health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 		want   string
 	}{
-		"nobody can say": {nil, "health-unchanged (" + noHostHealth + ")"},
+		"nobody can say": {nil, "health-unchanged (" + noFacts + ")"},
 		"it changed": {func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) {
 			return "worse", refused("worse")
 		}, "health-unchanged (f0: worse)"},
@@ -471,7 +471,7 @@ func daemonStartedByHand(t *testing.T) {
 			must(t, err)
 			start := `case "$remote" in *'echo "$0 log done"'*) "$T/bin/homelabfs" nfs-serve --config "$T/` + tc.config + `" --disposable-validation </dev/null >/dev/null 2>&1 & echo $! >"$T/byhand"; sleep 1;; esac` + "\nline="
 			must(t, writeProgram(m.adapter.ssh, strings.Replace(string(ssh), "\nline=", "\n"+start, 1)))
-			t.Cleanup(func() { _ = exec.Command("sh", "-c", "kill $(cat "+m.path("byhand")+")").Run() })
+			t.Cleanup(func() { m.end("byhand") })
 			r, err := m.step(t, "L10")
 			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) || !m.exists("serving") || !m.exists(volumeAt+"/volume/source/data") {
 				t.Errorf("%q, %v", r.Message, err)

@@ -19,13 +19,14 @@ type adapter struct {
 	stage1 func(labrunner.Plan) error
 	pause  time.Duration // before a daemon is asked again
 	// health says of L10's health-unchanged and L09's health-after what it saw and why that
-	// is no proof. Nothing answers that yet: it is nil in Serve, so a real L10 unmounts and keeps the volume.
+	// is no proof. In Serve it is hostUnchanged if the plan sets live.daemon_facts, else nil:
+	// then a real L10 unmounts and keeps the volume.
 	health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 }
 
 // Serve answers the one request on in with one receipt on out. Built are preflight and L01,
 // which only read, create, the steps in which the probe writes, if the plan switches them on,
-// and L10 after a clean run; every other valid request gets a terminal failure and nothing
+// L10 after a clean run and, if the plan switches it on, after a failed one; every other valid request gets a terminal failure and nothing
 // is sent. An invalid request, and a remote command whose end is unknown, get
 // no receipt but an error.
 func Serve(in io.Reader, out io.Writer) error {
@@ -46,6 +47,9 @@ func Serve(in io.Reader, out io.Writer) error {
 func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrunner.SmokeReceipt, error) {
 	f := findings{needed: map[string][]string{}, observed: map[string]map[string]any{}, missing: map[string][]string{}}
 	receipt := labrunner.RefusedSmokeReceipt(req, "")
+	if a.health == nil && req.Plan.Live.DaemonFacts {
+		a.health = a.hostUnchanged
+	}
 	var perform func(context.Context, labrunner.SmokeRequest, findings, *labrunner.SmokeReceipt) error
 	switch req.Operation {
 	case "preflight":
@@ -56,8 +60,12 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 		perform = a.inventory
 	case "L10":
 		if req.PreserveFailedData {
-			receipt.Message = "L10 after a failed run is not built (cw3 A5, docs/Live-smoke-runner.md); nothing was sent"
-			return receipt, nil
+			if !req.Plan.Live.FailedRun {
+				receipt.Message = "L10 after a failed run is off: the plan does not set live.failed_run (docs/Live-smoke-tests.md); nothing was sent"
+				return receipt, nil
+			}
+			perform = a.preserve
+			break
 		}
 		perform = a.cleanup
 	case "L02", "L03", "L04", "L05", "L06", "L09":

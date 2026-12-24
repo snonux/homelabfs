@@ -7,7 +7,6 @@ package smokeadapter
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,11 +98,7 @@ func afterTheLook(t *testing.T) {
 }
 
 func (m *machines) endByHand() {
-	if pid, err := os.ReadFile(m.path("byhand")); err == nil {
-		if p := strings.TrimSpace(string(pid)); p != "" {
-			_ = exec.Command("kill", p).Run()
-		}
-	}
+	m.end("byhand")
 }
 
 // F3: a name of blanks alone is a name like any other.
