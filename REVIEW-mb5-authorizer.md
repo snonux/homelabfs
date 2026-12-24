@@ -791,3 +791,16 @@ For `-apply` and later:
 
 4. **Step 1 is not repeated under the lock.** Step 3 may wait for hours. If the clock loses its source or is set back meanwhile, `New` starts with a clock that step 1
    would refuse, and one refusal ends the recorded exit. *Say:* step 4 repeats steps 1 **and** 2.
+
+## Checks of the seventh part
+
+| Check | Result |
+|---|---|
+| My 7 new tests, with `-race` | pass; two gap tests show M1 and M2, two others the limits |
+| `python3 tools/quickset.py` on `3e1898b4`, which holds `7ea0f14c` | PASS, 200 s, lint included |
+| Trial merge with `main` at `471c1164` | no conflict |
+
+The quick set notes one renamed test, and the merge has to say so: `TestRecordedStopNeedsItsOwnRevocation` is now `TestARecordedStopTakesASharedRevocation`.
+Its expectation was turned round on purpose: L2 was decided so. It still refuses before a stop of exactly that launch.
+
+What the rule before this branch did in M1 and M3 is read from the code, not run. Not run either: the full suite, the author's own runs, anything on f3 or on FreeBSD.
