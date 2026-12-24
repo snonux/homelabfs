@@ -25,6 +25,12 @@ import (
 // The plan's sum for 24 hours rests on it; a round over it lowers the pace.
 const canaryRoundBudget = 25
 
+// canaryIdleSurcharge is what a round costs more at the real pace: between two
+// rounds the front end releases the handles it kept (300 s idle), and the next
+// round pays for that and opens them again. TestCanaryRoundAfterIdleRelease
+// measured 16 operations a round against 10 without a wait (2026-12-24).
+const canaryIdleSurcharge = 6
+
 // canaryKeep is how many data files the workload keeps (KEEP in canary-client.py).
 const canaryKeep = 8
 
@@ -222,8 +228,8 @@ func (r *canaryRig) measureRounds(first, last int, fileSync, reopen bool) (worst
 	return worst, float64(sum) / float64(last-first+1)
 }
 
-// TestCanaryRoundHistoryCost measures the round and holds it to the plan's
-// budget. It logs the cost of every call by itself and of the round in its
+// TestCanaryRoundHistoryCost measures the round without a wait between rounds
+// and holds it, with the surcharge of the real pace, to the plan's budget. It logs the cost of every call by itself and of the round in its
 // variants; docs/design/Canary-plan.md (step 3) carries the numbers.
 func TestCanaryRoundHistoryCost(t *testing.T) {
 	r := newCanaryRig(t)
@@ -272,8 +278,9 @@ func TestCanaryRoundHistoryCost(t *testing.T) {
 		worst, mean := r.measureRounds(n+1, n+20, v.fileSync, v.reopen)
 		n += 20
 		t.Logf("round, %s: at most %d, mean %.2f operations (20 rounds)", v.name, worst, mean)
-		if worst > canaryRoundBudget {
-			t.Errorf("round, %s: %d operations, the plan's budget is %d: lower the pace or change the plan", v.name, worst, canaryRoundBudget)
+		if worst+canaryIdleSurcharge > canaryRoundBudget {
+			t.Errorf("round, %s: %d operations and %d for idle handles, the plan's budget is %d: lower the pace or change the plan",
+				v.name, worst, canaryIdleSurcharge, canaryRoundBudget)
 		}
 	}
 	after := r.operations()
@@ -297,8 +304,8 @@ func TestCanaryRoundAfterIdleRelease(t *testing.T) {
 		idle := r.cost(func() { time.Sleep(335 * time.Second) })
 		c := r.cost(func() { r.round(n, n%2 == 0, false) })
 		t.Logf("round %d (file_sync %v) after 335 s without a call (%d operations): %d operations", n, n%2 == 0, idle, c)
-		if c+idle > canaryRoundBudget {
-			t.Errorf("round %d: %d operations, budget %d", n, c+idle, canaryRoundBudget)
+		if c+idle > canaryRoundBudget || c+idle > 10+canaryIdleSurcharge {
+			t.Errorf("round %d: %d operations, budget %d, and the quick test counts with %d", n, c+idle, canaryRoundBudget, 10+canaryIdleSurcharge)
 		}
 	}
 }
