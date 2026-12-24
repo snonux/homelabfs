@@ -29,14 +29,18 @@ func TestExactDeniesAnotherPlan(t *testing.T) {
 			f.exact = true
 			f.rebuildMachine(f.ledger)
 			f.intent = &asked
+			want := fsapi.Unavailable
+			if name == "kind and type" {
+				want = fsapi.Invalid // no canonical form: a new look cures nothing
+			}
 			f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
 			f.intent = &set
 			f.submit(launchO2, 2, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
 			next := f.ledger.Next()
-			if e := f.step(sequencer.Denied); e.Code != fsapi.Unavailable {
+			if e := f.step(sequencer.Denied); e.Code != want {
 				t.Fatalf("denied with %v", e.Code)
 			}
-			if r := f.net.last(t, "reply"); r.to != launchO1 || r.reply.Code != uint16(fsapi.Unavailable) || r.reply.Grant != nil {
+			if r := f.net.last(t, "reply"); r.to != launchO1 || r.reply.Code != uint16(want) || r.reply.Grant != nil {
 				t.Fatalf("reply %+v", r)
 			}
 			if f.net.count("grant") != 0 || f.ledger.Next() != next {
