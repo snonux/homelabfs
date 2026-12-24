@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c5a are built, the rest of 6c5 (the first that gives frames up) is a
+> and the sub-slices with their tests. 6c0 to 6c5c are built, 6c5d and 6c5e (they give memory up) are a
 > design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
@@ -137,9 +137,9 @@ who asks later how far a copy goes, and nobody does. They stand, with their text
   install: with the client path no node installs a new authority over data. No daemon wires a transition today. 6a lets the *same* authority pass.
 - **7. Trimmed frames (U3; built, 6c5a).** There are two ways to a trim: `StartCatchUp` with `Retention`, and `ReplicationConfig.Retention`. Each is
   an error together with `Retirement`, until a trim waits for memory role and view. The daemon's key `all_origin_retention` alone supplies no trim.
-- **8. A damaged newest checkpoint of a full view (D7).** *Cure:* the right bytes under the name, see "When the view is full".
+- **8. A damaged newest checkpoint of a full view (D7; built, 6c5c).** *Cure:* the right bytes under the name, see "When the view is full".
 - **9. Only a proven checkpoint (6c4),** and only what D itself has. The "last whole" one is good for building the next, never for retiring.
-- **10. A damaged newest baseline after a full retirement (new).** The list of claim artifacts is in the baseline. If one bit of it goes bad when the
+- **10. A damaged newest baseline after a full retirement (built, 6c5c).** The list of claim artifacts is in the baseline. If one bit of it goes bad when the
   view has no claim left, 6c4 can never publish again, though every claim is whole: tried, three new slots, three refusals. *Cure:*
   A keeps the list of the proven checkpoint in memory, *with its cut*, to which the first new claim is held. The next checkpoint takes both
   from there and still reads each artifact.
@@ -408,40 +408,27 @@ short. The producer looks once a minute, too seldom for that:
   again every 2 s, with or without a new slot, so a full view opens soon after the disk works.
 - *A damaged checkpoint at the last slot of a full view* is not cured by that: nothing newer can replace it,
   and the producer only reads it again. Then the writes stop, and nothing is lost: the view has every
-  claim. **6c5c cures it, before anything retires** (D7), see below. Until then it is reported.
+  claim. 6c5c cures it (D7), see below.
 
-**The cure (D7): the store puts the right bytes back under the name.** A second checkpoint at the same cut with
+**The cure (D7; built, 6c5c): the store puts the right bytes back under the name.** A second checkpoint at the same cut with
 a new ID does not help. The ID is in the manifest alone; the baseline and the claim artifact of the same
-cut have the same bytes and so the same name, and `Put` finds the damaged file there and refuses. Nor
-could it follow the last proven one, since `Publish` takes only a successor of the current checkpoint.
-Instead:
+cut have the same bytes and so the same name. Nor could it follow the last proven one, since `Publish` takes only a
+successor of the current checkpoint. The rules, the steps and what a failure leaves are in
+[the producer's spec](../spec/Checkpoints-W3-producer.md#healing). Why it is safe, and what was decided:
 
-- `Put`, and `Publish` for a manifest, compare an existing file. If its bytes do **not** match its name, the store writes the
-  caller's bytes to a temporary file, syncs it, renames it over the name and syncs the directory. If they match, nothing is written.
-- It is safe because the name fixes the content: the caller's bytes are hashed first and are the only
-  ones that may stand there. A reader finds the damaged file or the right one, never a mixture.
-- **A failed rename of a healing is not uncertain (Z2):** the name has the damaged file or the right one, and both are allowed. It fails the
-  pass and leaves the store open. `ErrUncertain` would open the store anew, and `Open` refuses a damaged manifest, `CURRENT` or a wrong length
-  for good (`TestR9D56C5DamagedStoreDoesNotReopen`). Only the rename to a *new* `CURRENT` is uncertain. For that case the producer keeps the last
-  known current checkpoint and hands it to the next `Open` of its lifetime, which puts right what differs from it.
-- Only bytes that were *read* and differ (also a wrong length) allow it. A read error is no proof: the
-  file stays, and the pass fails. A wrong mode, a second link or another kind of file also stays refused: that is
-  not the disk's damage.
-- **Both manifests are healed (Z3),** the current one and the one before it, without which nobody can verify the current one
-  (`TestR9D56C5DamagedPredecessor`). The producer keeps the bytes of both in memory, a few KB, and puts each back under its name.
-  Nothing is made again for them, and the current checkpoint keeps its ID and predecessor.
-- Baseline and claim artifact are made from the view again, put, and the checkpoint is proven anew. So they must encode to the same bytes at
-  a cut each time. **The marks break that (Z4):** the baseline has the view's `Installed` and `Durable`, and `MarkBacking(K)` changes them
-  (`TestR9D56C5MarksChangeTheBaseline`). `WithRanges` leaves both out, as it evens out the states of the IDs. That changes bytes of version 2,
-  so it comes before anybody uses the key. If the bytes come out with another name all the same, nothing is replaced and the producer reports it.
-- A damaged `CURRENT` has no such name. It is written again from the current checkpoint that the open
-  store knows, once its files are proven. After a restart that knowledge is gone: the store stays shut, as today.
-- *Only while the view still has every claim that the file holds.* The producer never asks for it for an
-  artifact from before the last proven checkpoint. An old artifact stays as decided under "Restore". A baseline holds no claims;
-  if the ledger has grown since, its bytes come out with another name, and the next slot heals it (condition 10).
-- The damaged bytes are gone then. The log first names the file, its length and the hash that it had.
-  Today's rule "never replaced" in Checkpoints-W3-producer.md changes with this, for this one case, and so does the
-  test that holds it.
+- The name fixes the content, so only the right bytes may ever stand there. A reader finds the damaged file or the right
+  one, never a mixture. Only with the key: without it nothing is written over.
+- **A failed healing is not uncertain (Z2):** both files are allowed under the name, so the pass fails and the store stays open.
+  Only a *new* name is uncertain. For that case the producer keeps what the store knew and hands it to the next open of its lifetime,
+  which puts right what differs from it. After a restart that knowledge is gone: the store stays shut, as before.
+- **Both manifests are healed (Z3),** the current one and the one before it, without which nobody can verify the current one.
+  The store keeps the bytes of both in memory; the current checkpoint keeps its ID and predecessor.
+- Baseline and claim artifact are made from the view again. **Marks stay out of the bytes (Z4):** `WithRanges` leaves out the view's `Installed`
+  and `Durable`, as it evens out the states of the IDs. Otherwise `MarkBacking(K)` would change the name. If the bytes come out with another name
+  all the same, nothing is written and the producer says so; the next slot cures it.
+- *Only while the view has every claim that the file holds.* An older claim artifact is not made again. A baseline holds no claims, so it is
+  healed also after a retirement; with a newer slot its list comes from memory (condition 10).
+- A missing file is not healed, except that `Put` makes an artifact as ever: a disk that goes bad does not remove names.
 
 - If the view is full while a pass is running or due, a new request gets `Unavailable`
   **before any grant**: it had no effect and may be tried again. `Machine.DenyQueued` does that.
@@ -506,12 +493,9 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e must come b
 - **6c5a, the refusals** (conditions 1 and 7). **Built.** Nothing retires.
   `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a
   transition: each refused; the exit is clean. `TestTransitionOverEarlierData`: a node that never published. `TestRetirementRefusesTheTrim`: both ways.
-- **6c5c, the store heals the newest checkpoint** (8, 10, with Z2 to Z4).
-  `TestPutReplacesDamagedBytes`: only other bytes than the name says; a read error, a wrong mode, a second link and whole bytes change
-  nothing; a kill at each step leaves the damaged file or the right one. `TestClientCheckpointAgainAtTheSameCut`: baseline, claim artifact, both manifests, `CURRENT`.
-  `TestHealingRenameFails`: once at each file, the store stays open; after an `ErrUncertain` it opens over the damage.
-  `TestCheckpointBytesAreTheSameAgain`, also after a mark. `TestRangesFromMemory`: no claim in the view, the newest baseline damaged, the next slot publishes.
-  `TestOldClaimArtifactDamaged`: publishing stops, file and range are named, nothing is written again.
+- **6c5c, the store heals the newest checkpoint** (8, 10, with Z2 to Z4). **Built.** Nothing retires. `closurestore/heal.go`, `client_checkpoint_heal.go`.
+  Tests beside them; new ones: `TestHealedFileIsDurableBeforeItIsUsed` (a healed name whose directory was not synced may be damaged again after a
+  power cut, so nobody rests on it before) and `TestWholePointerToAnotherCheckpoint`.
 - **6c5d, the view retires** (9, 11, 12, with Z1 and Z5). **63 falls here.** Without 6c5e a full view answers `NoSpace` until the pass is done.
   `TestRetireOnlyProven`: written but not current, `ErrUncertain`, not read in this pass, another D, another cut. `TestRetireComparesTheWholeClaim` (D4): another
   result, certificate, evidence, source or image. `TestRetireWaitsForTheMemoryRole`, `TestRetireBesideAnOpenSlot`, `TestRetireContradictionStops`,

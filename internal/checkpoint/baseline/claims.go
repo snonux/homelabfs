@@ -170,17 +170,32 @@ func (b Baseline) Ranged() bool { return len(b.Ranges) > 0 }
 
 // WithRanges returns b as version 2, with its claims in ranges. Every claim up to the cut
 // is published, so its ID counts as retired whether the view still holds the claim or not:
-// the bytes do not depend on what the view has given up.
+// the bytes do not depend on what the view has given up. For the same reason the marks of
+// the view's backing stay out: they are set at a retirement, and a damaged baseline can
+// only be made again if the same cut always gives the same bytes. A view that is restored
+// has no backing yet, so it needs none.
 func (b Baseline) WithRanges(ranges []Range) (Baseline, error) {
 	b.Ranges, b.State.Claims = ranges, nil
-	ids := make([]logicalview.RecoveryIdentity, len(b.State.Identities))
-	for i, id := range b.State.Identities {
+	b.State.Identities = allRetired(b.State.Identities)
+	b.State.Frontiers.Installed, b.State.Frontiers.Durable = nil, nil
+	return b, b.check()
+}
+
+func allRetired(of []logicalview.RecoveryIdentity) []logicalview.RecoveryIdentity {
+	ids := make([]logicalview.RecoveryIdentity, len(of))
+	for i, id := range of {
 		if ids[i] = id; id.State == claimLive {
 			ids[i].State = claimRetired
 		}
 	}
-	b.State.Identities = ids
-	return b, b.check()
+	return ids
+}
+
+// Listed is what is needed of a baseline of version 2 at cut to read its claims, from
+// ranges that somebody remembers. It has no files and cannot be encoded. ids are a ledger
+// of that cut or a later one, which has every ID of the earlier.
+func Listed(cluster, closure record.UUID, cut record.SelectedRef, ranges []Range, ids []logicalview.RecoveryIdentity) Baseline {
+	return Baseline{Cluster: cluster, Closure: closure, Cut: cut, Ranges: ranges, State: logicalview.RecoveryState{Identities: allRetired(ids)}}
 }
 
 // The states of an ID in a view's ledger (logicalview) that matter here.

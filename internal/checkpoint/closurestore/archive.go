@@ -118,8 +118,8 @@ func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src 
 func (s *Store) Archived(ctx context.Context, stream record.OriginStream, through uint64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil || s.current == nil {
-		return false, s.err
+	if err := s.ready(ctx); err != nil || s.current == nil {
+		return false, err
 	}
 	cut, ok := sourceCut(s.current.Manifest, stream)
 	if !ok {
@@ -137,8 +137,8 @@ func (s *Store) Archived(ctx context.Context, stream record.OriginStream, throug
 func (s *Store) VerifyArchive(ctx context.Context, stream record.OriginStream, from, through uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return s.err
+	if err := s.ready(ctx); err != nil {
+		return err
 	}
 	if s.current == nil {
 		return fmt.Errorf("%w: no published checkpoint", ErrRefused)

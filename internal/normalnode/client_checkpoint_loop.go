@@ -37,6 +37,8 @@ var (
 	// ErrCheckpointLate is what ClientCheckpoints.Report gets of a pass that hangs:
 	// once for each such pass, and again every hour that it lasts.
 	ErrCheckpointLate = errPassLate
+	// ErrCheckpointHealing is what it gets for each damaged file before it is replaced.
+	ErrCheckpointHealing = closurestore.ErrHealing
 )
 
 // runBeside is the loop. A failure that began to write doubles the pause: each such
@@ -192,8 +194,11 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 			return err
 		}
 	}
+	if b.Ranged() {
+		p.list = claimList{of: current.Digest, cut: b.Cut, ranges: b.Ranges}
+	}
 	if err == nil {
-		err = store.Named(ctx)
+		err = store.Point(ctx) // last: a damaged pointer is written only to what is proven
 	}
 	if err != nil {
 		if ctx.Err() != nil {

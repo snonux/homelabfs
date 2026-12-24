@@ -116,7 +116,8 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 	}
 }
 
-// The marks are in the baseline's bytes: at the same cut it has another name after them.
+// The marks were in the baseline's bytes: at the same cut it had another name after them.
+// Since 6c5c they stay out (finding Z4), and the name is the same.
 func TestR9D56C5MarksChangeTheBaseline(t *testing.T) {
 	w := newClaimWorld(t, 9951, 256)
 	w.more(3)
@@ -157,14 +158,15 @@ func TestR9D56C5MarksChangeTheBaseline(t *testing.T) {
 	if err := w.r9Turn(w.r9Cut(3)); err != nil { // no claim at all
 		t.Fatal(err)
 	}
-	if after := name(); after == before {
-		t.Fatal("the marks do not count")
+	if after := name(); after != before {
+		t.Fatal("the marks count")
 	}
 }
 
-// Damage that the healing of 6c5c is for keeps the store shut once it is opened again, and
-// an uncertain rename, also one of the healing itself, asks for exactly that. The view has
-// every claim, and nothing is published any more, with new slots or without.
+// Damage that the healing of 6c5c is for kept the store shut once it was opened again, and
+// an uncertain rename asks for exactly that. Since 6c5c the producer knows its checkpoint
+// and the store opens (finding Z2). A new lifetime knows nothing: there it stays shut, and
+// nothing is published any more, with new slots or without.
 func TestR9D56C5DamagedStoreDoesNotReopen(t *testing.T) {
 	for _, file := range []string{"manifest", "CURRENT"} {
 		t.Run(file, func(t *testing.T) {
@@ -180,6 +182,16 @@ func TestR9D56C5DamagedStoreDoesNotReopen(t *testing.T) {
 			if err := w.p.closeStore(); err != nil { // as p.open does after ErrUncertain
 				t.Fatal(err)
 			}
+			w.more(1)
+			w.mustPass(w.p)
+			w.provenAt(w.p, w.disk, 3)
+			if file != "CURRENT" {
+				file = fmt.Sprintf("manifest-%x", w.p.observed().Current)
+			}
+			if damage(t, w.disk.Simulator, "/"+file, nil) != 1 {
+				t.Fatal("no such file")
+			}
+			w.restart()
 			for range 2 {
 				w.more(1)
 				if err := w.p.pass(t.Context()); !errors.Is(err, closurestore.ErrCorrupt) {
@@ -190,7 +202,8 @@ func TestR9D56C5DamagedStoreDoesNotReopen(t *testing.T) {
 	}
 }
 
-// The manifest before the current one is part of the proof, and 6c5c does not heal it.
+// The manifest before the current one is part of the proof. A new lifetime never read it, so
+// there it stays damaged; TestClientCheckpointAgainAtTheSameCut has the healing.
 func TestR9D56C5DamagedPredecessor(t *testing.T) {
 	w := newClaimWorld(t, 9953, 256)
 	w.more(2)

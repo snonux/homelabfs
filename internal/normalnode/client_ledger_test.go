@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
@@ -397,7 +398,10 @@ func TestAnswerBytes(t *testing.T) {
 		t.Logf("%d entries: %d bytes each", n, per)
 		most = max(most, per)
 	}
-	if most+baseline.SlotBytes > answerBytes || most < answerBytes/2 {
+	if one := uint64(unsafe.Sizeof(baseline.Range{})) + 64; one > 16*listBytes { // with the name
+		t.Fatalf("%d bytes for a range", one)
+	}
+	if most+baseline.SlotBytes+listBytes > answerBytes || most < answerBytes/2 {
 		t.Fatalf("%d bytes for an entry, %d are counted", most, answerBytes)
 	}
 }

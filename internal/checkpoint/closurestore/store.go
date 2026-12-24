@@ -27,7 +27,8 @@ type Backend interface {
 
 var (
 	// ErrCorrupt marks a present file that does not verify, or one that a
-	// durable file names and that is missing. Nothing is repaired.
+	// durable file names and that is missing. Nothing is repaired, except by a store
+	// that OpenHealing opened.
 	ErrCorrupt = errors.New("closure store: corrupt")
 	// ErrUncertain marks a rename whose durability is unknown: every later
 	// call fails until the store is opened again.
@@ -61,6 +62,7 @@ type Store struct {
 	durable          map[record.ArtifactRef]bool // known durable in this lifetime
 	archived         map[archiveKey]record.ArchiveRef
 	err              error
+	heal             *healer // nil unless OpenHealing opened it
 }
 
 // Close gives the directory back to a later Open; every other call fails from
@@ -89,7 +91,11 @@ type Checkpoint struct {
 // another store of the directory is open it fails with vfs.ErrLocked. Once the
 // store is verified, Open removes the temporary files of earlier lifetimes; a
 // store that it refuses keeps every file.
-func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Store, retErr error) {
+func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (*Store, error) {
+	return open(ctx, b, cluster, closure, nil)
+}
+
+func open(ctx context.Context, b Backend, cluster, closure record.UUID, heal *healer) (_ *Store, retErr error) {
 	if b == nil || cluster == (record.UUID{}) || closure == (record.UUID{}) {
 		return nil, errors.New("closure store: incomplete identity")
 	}
@@ -109,7 +115,7 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Stor
 	if err := b.SyncDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
+	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}, heal: heal}
 	if err := s.recover(ctx); err != nil {
 		return nil, err
 	}
@@ -120,24 +126,21 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Stor
 // recover finds the checkpoint that the pointer names and verifies it. A new
 // directory gets its first pointer.
 func (s *Store) recover(ctx context.Context) error {
-	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.create(ctx)
 	}
+	again := s.heal != nil && s.heal.opened
+	if again {
+		p, err = s.rightPointer(ctx, p, err)
+	}
 	if err != nil {
 		return err
-	}
-	p, err := decodePointer(raw)
-	if err != nil {
-		return err
-	}
-	if p.cluster != s.cluster || p.closure != s.closure {
-		return fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
 	}
 	if p.digest == (record.Hash{}) && p.length == 0 {
 		return nil // nothing published yet
 	}
-	c, err := s.load(ctx, p.digest)
+	c, err := s.loadKnown(ctx, p.digest)
 	if err != nil {
 		return err
 	}
@@ -145,16 +148,40 @@ func (s *Store) recover(ctx context.Context) error {
 		return fmt.Errorf("%w: the pointer gives another manifest length", ErrCorrupt)
 	}
 	for _, ref := range artifacts(c.Manifest) {
-		if err := s.present(ctx, ref); err != nil {
+		switch err := s.present(ctx, ref); {
+		case err == nil:
+			s.durable[ref] = true
+		case !again || !errors.Is(err, errLength): // the producer heals that one
 			return err
 		}
-		s.durable[ref] = true
 	}
 	for _, a := range c.Manifest.Archive {
 		s.archived[archiveKey{a.Stream, a.FirstIndex}] = a
 	}
-	s.current = &c
+	s.advance(&c)
 	return nil
+}
+
+// pointed reads the pointer, which must be of this closure.
+func (s *Store) pointed(ctx context.Context) (pointer, error) {
+	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	if err != nil {
+		return pointer{}, err
+	}
+	p, err := decodePointer(raw)
+	if err == nil && (p.cluster != s.cluster || p.closure != s.closure) {
+		err = fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
+	}
+	return p, err
+}
+
+// pointerTo is the pointer to c, or that of an empty store.
+func (s *Store) pointerTo(c *Checkpoint) pointer {
+	p := pointer{cluster: s.cluster, closure: s.closure}
+	if c != nil {
+		p.digest, p.length = c.Digest, uint64(len(c.Object))
+	}
+	return p
 }
 
 // ReadCurrent returns the current manifest of a closure and the verified bytes of its
@@ -212,7 +239,7 @@ func (s *Store) create(ctx context.Context) (retErr error) {
 			return err
 		}
 	}
-	temp, err := s.spool(ctx, pointer{cluster: s.cluster, closure: s.closure}.encode())
+	temp, err := s.spool(ctx, s.pointerTo(nil).encode())
 	if err != nil {
 		return err
 	}
@@ -222,8 +249,11 @@ func (s *Store) create(ctx context.Context) (retErr error) {
 // present checks an artifact's metadata only; Get verifies its bytes.
 func (s *Store) present(ctx context.Context, ref record.ArtifactRef) error {
 	i, err := s.b.Stat(ctx, s.dir+"/"+artifactName(ref.SHA256))
-	if errors.Is(err, fs.ErrNotExist) || err == nil && (!private(i) || uint64(i.Size) != ref.Length) {
-		return fmt.Errorf("%w: artifact %s is missing or has a wrong size", ErrCorrupt, ref.Name)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !private(i) {
+		return fmt.Errorf("%w: artifact %s is missing, or not a private file", ErrCorrupt, ref.Name)
+	}
+	if err == nil && uint64(i.Size) != ref.Length {
+		return fmt.Errorf("%w: artifact %s: %w", ErrCorrupt, ref.Name, errLength)
 	}
 	return err
 }
@@ -263,24 +293,24 @@ func (s *Store) Current() (c Checkpoint, ok bool, err error) {
 func (s *Store) Named(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return s.err
+	if err := s.ready(ctx); err != nil {
+		return err
 	}
+	return s.named(ctx)
+}
+
+func (s *Store) named(ctx context.Context) error {
 	if s.current == nil {
 		return fmt.Errorf("%w: nothing is published", ErrRefused)
 	}
-	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s is missing", ErrCorrupt, pointerName)
 	}
 	if err != nil {
 		return err
 	}
-	p, err := decodePointer(raw)
-	if err != nil {
-		return err
-	}
-	if p != (pointer{s.cluster, s.closure, s.current.Digest, uint64(len(s.current.Object))}) {
+	if p != s.pointerTo(s.current) {
 		return fmt.Errorf("%w: the pointer names another checkpoint", ErrCorrupt)
 	}
 	return nil
@@ -291,10 +321,14 @@ func (s *Store) Named(ctx context.Context) error {
 func (s *Store) Checkpoint(ctx context.Context, d record.Hash) (Checkpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return Checkpoint{}, s.err
+	if err := s.ready(ctx); err != nil {
+		return Checkpoint{}, err
 	}
-	return s.load(ctx, d)
+	c, err := s.load(ctx, d)
+	if err == nil && s.heal != nil && s.current != nil && s.current.Manifest.Predecessor != nil && *s.current.Manifest.Predecessor == d {
+		s.heal.previous = &c // of an earlier lifetime: from now on Mend can heal it
+	}
+	return c, err
 }
 
 // Reference returns the reference of data: named by its digest.
@@ -317,8 +351,8 @@ func Reference(data []byte) record.ArtifactRef {
 func (s *Store) Put(ctx context.Context, data []byte) (record.ArtifactRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return record.ArtifactRef{}, s.err
+	if err := s.ready(ctx); err != nil {
+		return record.ArtifactRef{}, err
 	}
 	if len(data) == 0 || len(data) > MaxArtifact {
 		return record.ArtifactRef{}, fmt.Errorf("%w: an artifact of %d bytes", ErrRefused, len(data))
@@ -335,8 +369,8 @@ func (s *Store) Put(ctx context.Context, data []byte) (record.ArtifactRef, error
 func (s *Store) Get(ctx context.Context, ref record.ArtifactRef) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return nil, s.err
+	if err := s.ready(ctx); err != nil {
+		return nil, err
 	}
 	data, err := s.get(ctx, ref)
 	if err == nil {
@@ -375,8 +409,8 @@ func (s *Store) get(ctx context.Context, ref record.ArtifactRef) ([]byte, error)
 func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() error, beside ...record.ArtifactRef) (Checkpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
-		return Checkpoint{}, s.err
+	if err := s.ready(ctx); err != nil {
+		return Checkpoint{}, err
 	}
 	d, err := record.ClosureCheckpointDigest(m)
 	if err != nil {
@@ -395,7 +429,11 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 	if err := s.publish(ctx, manifestName(d), raw); err != nil {
 		return Checkpoint{}, err
 	}
-	temp, err := s.spool(ctx, pointer{cluster: s.cluster, closure: s.closure, digest: d, length: uint64(len(raw))}.encode())
+	c := &Checkpoint{Digest: d, Manifest: m, Object: raw}
+	if s.heal != nil {
+		s.heal.next = c // whatever becomes of the rename below
+	}
+	temp, err := s.spool(ctx, s.pointerTo(c).encode())
 	if err != nil {
 		return Checkpoint{}, err
 	}
@@ -408,8 +446,8 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 	if err := s.expose(ctx, temp, s.dir+"/"+pointerName); err != nil {
 		return Checkpoint{}, err
 	}
-	s.current = &Checkpoint{Digest: d, Manifest: m, Object: raw}
-	return *s.current, nil
+	s.advance(c)
+	return *c, nil
 }
 
 func (s *Store) admissible(m record.ClosureCheckpoint, beside []record.ArtifactRef) error {

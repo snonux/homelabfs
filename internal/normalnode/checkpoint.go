@@ -140,6 +140,10 @@ type checkpointer struct {
 	// They outlive the store: their names are the hashes of their bytes. The memory is
 	// counted with the answers table (answerBytes).
 	decoded baseline.Decoded
+	// known is what the last store knew, for the next one; list are the claim artifacts of
+	// the current checkpoint (client_checkpoint_heal.go).
+	known closurestore.Known
+	list  claimList
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
@@ -395,13 +399,13 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 	if err := p.closeStore(); err != nil {
 		return nil, err
 	}
-	s, err := closurestore.Open(ctx, p.o.Backend, a.Cluster, a.Closure)
+	if p.of != of {
+		p.decoded, p.known, p.list = baseline.Decoded{}, closurestore.Known{}, claimList{}
+	}
+	s, err := p.openStore(ctx, a)
 	if err != nil {
 		p.wrote = true // it may have been making the store
 		return nil, err
-	}
-	if p.of != of {
-		p.decoded = baseline.Decoded{}
 	}
 	p.store, p.of = s, of
 	return s, nil
@@ -414,7 +418,7 @@ func (p *checkpointer) closeStore() error {
 		return nil
 	}
 	s := p.store
-	p.store = nil
+	p.store, p.known = nil, s.Known()
 	return s.Close()
 }
 
@@ -714,6 +718,9 @@ func (e *checkpointEvidence) Publish(ctx context.Context, digest record.Hash, ma
 	}
 	if c.Digest != digest {
 		return errors.New("normalnode: the published checkpoint has another digest")
+	}
+	if len(e.ranges) > 0 {
+		e.p.list = claimList{of: digest, cut: m.Cut, ranges: e.ranges}
 	}
 	e.p.mu.Lock()
 	defer e.p.mu.Unlock()

@@ -17,7 +17,8 @@ import (
 )
 
 // publish makes data durable as name, a content-addressed file. An existing
-// file must hold exactly data and is never replaced. It is durable: a file
+// file must hold exactly data and is never replaced, unless the store heals
+// (mend). It is durable: a file
 // gets its name only once its bytes are synced, and Open or this lifetime's
 // own publication synced the name. Before the rename a failure leaves name
 // absent and the store usable. From the rename on the outcome is unknown, and
@@ -26,6 +27,9 @@ func (s *Store) publish(ctx context.Context, name string, data []byte) error {
 	target := s.dir + "/" + name
 	switch _, err := s.b.Stat(ctx, target); {
 	case err == nil:
+		if s.heal != nil {
+			return s.mend(ctx, name, data)
+		}
 		return s.confirm(ctx, name, data)
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
@@ -51,7 +55,20 @@ func (s *Store) confirm(ctx context.Context, name string, data []byte) error {
 
 // spool writes data to a fresh private file and syncs it. The file is removed
 // again when that fails; one a crash leaves behind is never read.
-func (s *Store) spool(ctx context.Context, data []byte) (_ string, retErr error) {
+func (s *Store) spool(ctx context.Context, data []byte) (string, error) {
+	return s.spoolFrom(ctx, func(f vfs.File) error { return writeAll(ctx, f, data, 0) })
+}
+
+func writeAll(ctx context.Context, f vfs.File, p []byte, at int64) error {
+	n, err := f.WriteAt(ctx, p, at)
+	if err == nil && n != len(p) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+// spoolFrom is spool with the bytes that fill writes.
+func (s *Store) spoolFrom(ctx context.Context, fill func(vfs.File) error) (_ string, retErr error) {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", err
@@ -66,12 +83,8 @@ func (s *Store) spool(ctx context.Context, data []byte) (_ string, retErr error)
 			_ = s.b.Unlink(context.WithoutCancel(ctx), name)
 		}
 	}()
-	n, err := f.WriteAt(ctx, data, 0)
-	if err != nil {
+	if err := fill(f); err != nil {
 		return "", err
-	}
-	if n != len(data) {
-		return "", io.ErrShortWrite
 	}
 	return name, f.Sync(ctx)
 }
@@ -137,27 +150,45 @@ func (s *Store) sweep(ctx context.Context) {
 
 // read returns the whole private file name, whose size lies in [lo, hi].
 func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, retErr error) {
-	f, err := s.b.Open(ctx, s.dir+"/"+name, os.O_RDONLY, 0)
+	f, size, err := s.openPrivate(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	st, ok := f.(vfs.Statter)
-	if !ok {
-		return nil, errors.New("closure store: the backend has no descriptor metadata")
+	if size < lo || size > hi {
+		return nil, fmt.Errorf("%w: %s has a wrong size", ErrCorrupt, name)
 	}
-	info, err := st.Stat(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !private(info) || info.Size < lo || info.Size > hi {
-		return nil, fmt.Errorf("%w: %s has a wrong mode, link count or size", ErrCorrupt, name)
-	}
-	data := make([]byte, info.Size)
+	data := make([]byte, size)
 	if n, err := f.ReadAt(ctx, data, 0); n != len(data) {
 		return nil, errors.Join(io.ErrUnexpectedEOF, err)
 	}
 	return data, nil
+}
+
+// openPrivate opens the file name to read and returns its size. One that is not the
+// store's kind of file is refused.
+func (s *Store) openPrivate(ctx context.Context, name string) (_ vfs.File, size int64, retErr error) {
+	f, err := s.b.Open(ctx, s.dir+"/"+name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, f.Close())
+		}
+	}()
+	st, ok := f.(vfs.Statter)
+	if !ok {
+		return nil, 0, errors.New("closure store: the backend has no descriptor metadata")
+	}
+	info, err := st.Stat(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !private(info) {
+		return nil, 0, fmt.Errorf("%w: %s has a wrong mode or link count", ErrCorrupt, name)
+	}
+	return f, info.Size, nil
 }
 
 func private(i vfs.Info) bool { return i.Mode == 0o600 && i.Links == 1 }

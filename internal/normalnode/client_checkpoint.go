@@ -168,9 +168,14 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	}
 	serial := current.Manifest.Cut.Slot.Serial
 	if !p.proven(current.Digest) {
-		if err := p.prove(ctx, a, store); errors.Is(err, errRetirementKey) {
+		err := p.prove(ctx, a, store)
+		if errors.Is(err, errRetirementKey) {
 			return false, err
-		} else if err != nil {
+		}
+		if err != nil {
+			err = p.heal(ctx, a, cl, store, err)
+		}
+		if err != nil {
 			return p.replaces(ctx, serial, k.Slot.Serial, err)
 		}
 	}
