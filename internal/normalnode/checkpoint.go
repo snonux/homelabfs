@@ -544,19 +544,13 @@ func (e *checkpointEvidence) uncovered() error {
 }
 
 // archiveAll writes what is sealed and not archived yet. Before the first byte it asks whether
-// there is room for all of it, also when nothing is new: the baseline takes room too.
+// there is room for all of it, also when nothing is new: the baseline takes room too. It asks
+// again before each artifact, since the journals grow meanwhile.
 func (e *checkpointEvidence) archiveAll(ctx context.Context) error {
-	var need uint64
-	for _, s := range e.streams() {
-		n, err := e.store.ToArchive(s.Stream, s.Source)
-		if err != nil {
-			return err
-		}
-		need += n
-	}
-	if err := archiveRoom(ctx, e.p.o.Space, need); err != nil {
+	if err := e.roomForAll(ctx); err != nil {
 		return err
 	}
+	e.store.LimitRoom(e.p.askRoom)
 	for _, s := range e.streams() {
 		refs, err := e.store.Archive(ctx, s.Stream, s.Source)
 		if err != nil {

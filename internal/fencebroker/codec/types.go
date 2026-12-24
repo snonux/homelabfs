@@ -12,6 +12,8 @@ const (
 	KindRequest     uint8 = 1
 	KindAttestation uint8 = 2
 	KindAllowlist   uint8 = 3
+	// KindRecordedStop is defined in docs/spec/Fence-store.md, "Recorded stop".
+	KindRecordedStop uint8 = 4
 
 	// Form1 is the flat normal authority form (request and verifier 1.0).
 	Form1 uint8 = 1

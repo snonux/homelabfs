@@ -128,7 +128,8 @@ func NewMaterialize(cfg MaterializeConfig) (*Materialize, error) {
 	return &Materialize{cfg: cfg}, nil
 }
 
-// Pair is the prospective A and distinct B chosen at M1.
+// Pair is the prospective A and distinct B. The spec chooses it at D1 and lets M1
+// only confirm it (Takeover, part 3, T2); this code still chooses at M1.
 type Pair struct{ A, B record.Launch }
 
 // errPartnerScope refuses a PARTNER request: the RC12 actions implement the
@@ -290,7 +291,7 @@ func (m *Materialize) target(r Request) (record.Launch, error) {
 }
 
 // receiptCovers is the M2/M3 evidence rule: the receipt comes from the exact
-// incarnation chosen at M1 and lists every graph ref and its own kind-10
+// incarnation of the pair and lists every graph ref and its own kind-10
 // recovery frame as durable. Applied maxima are never consulted.
 func receiptCovers(rc Receipt, to record.Launch, g Graph) bool {
 	if rc.Holder != to || rc.Recovery == nil || rc.Recovery.Kind != record.NormalRecoveryKind || rc.Recovery.Creator != to ||

@@ -367,11 +367,13 @@ a proof while the file is changed, but it cannot take back one that was given.
 
 ## Plans while an operation is open
 
-An open operation blocks every launch of its VM, also of one never guarded. Only
-the same request can finish it, and only while its plan is configured. **Keep a
-plan configured until its operations are COMPLETED or UNKNOWN.** If it was
-removed, put the same plan back and send the same request; nothing else unblocks
-the VM.
+An open operation blocks every launch of its VM, also of one never guarded. In its
+120 s only the same request can finish it, and only while its plan is configured. After
+them the broker process ends it
+[by itself](../spec/Fence-store.md#looks-and-ends), so start that process if none runs; or
+send the same request once more. **Keep a plan configured until its operations are COMPLETED or
+UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
+the same plan back and send the same request.
 
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
@@ -455,4 +457,5 @@ done
 sync)
 ```
 
-Then begin again with step 1.
+If this script is interrupted, run it again with `e` set to **another, new evidence folder**,
+because it stops at what the first run has moved there. Then begin again with step 1.

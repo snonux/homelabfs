@@ -83,7 +83,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (4 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (5 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -112,7 +112,7 @@
 - [docs/spec/Handles-and-locks.md](spec/Handles-and-locks.md) (M): Handles and local advisory locks.
 - [docs/spec/Admission.md](spec/Admission.md) (M): Bounded admission and owned resources.
 - [docs/spec/FUSE-adapter.md](spec/FUSE-adapter.md) (M): Restricted local FUSE adapter.
-- [docs/spec/Configuration.md](spec/Configuration.md) (M): Local daemon configuration and lifecycle CLI.
+- [docs/spec/Configuration.md](spec/Configuration.md) (L): Local daemon configuration and lifecycle CLI.
 - [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.

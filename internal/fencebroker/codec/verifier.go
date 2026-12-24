@@ -29,7 +29,8 @@ type Resolver interface {
 }
 
 // GuardState proves that the attested restart-inhibition guard of vm is
-// still current. Any error refuses the attestation.
+// still current. Any error refuses the attestation. This is the first check; after a
+// recovery launch the broker's recorded stop takes its place (Takeover, part 8, T2).
 type GuardState interface {
 	Current(vm record.UUID, guard GuardBinding) error
 }

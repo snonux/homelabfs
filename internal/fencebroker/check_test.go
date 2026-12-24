@@ -96,13 +96,19 @@ func TestStateReachesItsAudit(t *testing.T) {
 		EventUnknown:       {StepUnknown},
 	} {
 		for _, step := range steps {
-			if got := (opState{Step: step, Attempts: 1}).reached(AuditRecord{Event: ev, Attempts: 1}); got != slices.Contains(want, step) {
+			if got := (opState{Step: step, Attempts: 1, GuardRevision: 1}).reached(AuditRecord{Event: ev, Attempts: 1}); got != slices.Contains(want, step) {
 				t.Errorf("step %d after event %d: %v", step, ev, got)
 			}
 		}
 	}
 	if (opState{Step: StepStopping, Attempts: 1}).reached(AuditRecord{Event: EventStopSignalled, Attempts: 2}) {
 		t.Error("one attempt reached an audit of two")
+	}
+	unrevoked := opState{Step: StepUnknown}
+	for ev, want := range map[AuditEvent]bool{EventAccepted: true, EventGuarded: false, EventUnknown: true, EventCompleted: false} {
+		if got := unrevoked.reached(AuditRecord{Event: ev}); got != want {
+			t.Errorf("ended without a tombstone, event %d: %v", ev, got)
+		}
 	}
 }
 

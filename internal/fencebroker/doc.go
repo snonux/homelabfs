@@ -18,9 +18,11 @@
 // stop attempts, all on the injected Clock; a restart never renews them.
 // Only an observation of the exact launch, on the pinned host boot, with
 // supervisor continuity and every exclusion fact set is positive
-// completion. Anything else ends UNKNOWN: no attestation is signed, the
-// tombstone stays, and the recovery/fence close machine therefore keeps the
-// domain unclosed and the successor ServingGate shut.
+// completion. Anything else ends UNKNOWN: no attestation is signed, a
+// tombstone that was written stays, and the recovery/fence close machine therefore
+// keeps the domain unclosed and the successor ServingGate shut. The inventory and the
+// authorization are looked at again before the tombstone, each stop and the proof.
+// An operation that nobody asks for any more is ended by EndExpired.
 //
 // Only ProfileNative is accepted; the shared canary, Rocky/9p probe and
 // guest-plus-host profiles are refused. The Executor (ACPI stop and

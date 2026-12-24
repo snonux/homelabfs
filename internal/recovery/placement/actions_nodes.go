@@ -179,8 +179,8 @@ func checkBoundary(q Quiesced, pred record.NormalAuthority, hash record.Hash) er
 }
 
 // promise is the attempt's TransitionPromise (I8): the reserved epoch and
-// term over the predecessor, excluding everything past the boundary, which
-// its selection certificates name.
+// term over the predecessor. Exclusions lists the selection certificates of the
+// boundary and proves no close (Takeover, part 7, P1e).
 func (a *Actions) promise(ctx context.Context, pred record.NormalAuthority) (record.TransitionPromise, error) {
 	rec, _, err := a.reserved(ctx)
 	if err != nil {

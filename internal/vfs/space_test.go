@@ -40,7 +40,7 @@ func TestOSSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Space(t.Context())
-	if err != nil || got.Total != uint64(stat.Blocks)*uint64(stat.Bsize) || got.Free > got.Total {
+	if err != nil || got.Total != uint64(stat.Blocks)*blockSize(&stat) || got.Free > got.Total {
 		t.Errorf("%+v %v, want a total of %d blocks", got, err, stat.Blocks)
 	}
 	ended, cancel := context.WithCancel(t.Context())

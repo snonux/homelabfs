@@ -171,6 +171,7 @@ type fakeExecutor struct {
 	hostBoot                record.UUID
 	inventory               []Role
 	inventoryErr            error
+	onLook                  func() // called at each look, with the lock held
 }
 
 func newExecutor(t testing.TB, clock *fakeClock, store Reader) *fakeExecutor {
@@ -239,15 +240,20 @@ func (f *fakeExecutor) Observe(_ context.Context, c Call) (Observation, error) {
 	}, nil
 }
 
-func (f *fakeExecutor) Roles(_ context.Context, _ codec.EnrolledTarget, _ codec.Request) ([]Role, error) {
+func (f *fakeExecutor) Roles(_ context.Context, _ codec.Allowlist, _ codec.EnrolledTarget, _ codec.Request) (Found, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.inventory), f.inventoryErr
+	if f.onLook != nil {
+		f.onLook()
+	}
+	return Found{Roles: slices.Clone(f.inventory), Evidence: "inventory"}, f.inventoryErr
 }
 
 type authorizer struct{ err error }
 
-func (a authorizer) Authorize(context.Context, codec.Request) error { return a.err }
+func (a authorizer) Authorize(context.Context, codec.Request) (string, error) {
+	return "authorization", a.err
+}
 
 type rig struct {
 	t     testing.TB
