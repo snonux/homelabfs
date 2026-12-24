@@ -1,9 +1,11 @@
 // Package smokeadapter is the deployment adapter of the Stage 2 smoke runner
 // (docs/Live-smoke-runner.md). So far it is slice A1, the transport: bounded
 // SSH to the two machines of a volume, with nothing taken from the operator's own
-// SSH configuration, and slice A2, the reads of preflight and L01. Neither can pass
-// yet, because the daemon does not answer all they must prove; the receipt names what
-// is missing. Serve refuses every other operation before anything is sent.
+// SSH configuration, slice A2, the reads of preflight and L01, and slice A3, create and
+// L10 after a clean run. Preflight, L01 and L10 cannot pass yet, because the daemon does
+// not answer all they must prove; the receipt names what is missing. L10 therefore unmounts
+// and then keeps daemon and volume. Serve refuses every other operation before anything is
+// sent.
 //
 // Rules it keeps:
 //
@@ -14,6 +16,10 @@
 //   - The end of a remote command is known only if ssh reports an exit status that
 //     this command uses to certify its end. Everything else (a lost connection, a
 //     deadline, too much output, any other status) is uncertain.
+//   - Every command with effects says in its output that it did its work, or that it
+//     failed and where; its status alone proves nothing. A script's last words begin with a
+//     tag that only this one sending has.
+//   - Nothing is removed that create did not make: one doubt, and all of it stays.
 //   - A command with effects goes only to a machine whose system was looked at.
 //   - Nothing here sends a command again whose end is unknown or that did its work. A
 //     command that ended without changing anything, because something was in use, may

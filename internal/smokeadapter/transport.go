@@ -60,6 +60,10 @@ type command struct {
 	// busy, if set, reads from a proven end that the command found something in use
 	// and changed nothing, so that a new attempt, with its own number, may follow.
 	busy func(Result) bool
+	// daemon is true if the command starts a program that is to outlive it. FreeBSD's
+	// timeout(1) otherwise waits for every descendant, a detached one too, and ends all of
+	// them at the limit; with --foreground it knows only the command itself.
+	daemon bool
 }
 
 // Transport sends commands to the machines of one step's volume. It is used by one
@@ -130,7 +134,7 @@ func open(ssh, agent string, known, probe []byte, machines map[Machine]labrunner
 		return nil, refused("%w", err)
 	}
 	t := &Transport{ssh: ssh, agent: agent, dir: dir, machines: machines, req: req, probe: probe, checked: map[Machine]bool{},
-		ledger: ledger{dir: req.Plan.StateDir, volume: req.Volume, step: req.Step.ID, planHash: req.PlanHash}}
+		ledger: ledgerOf(req)}
 	if !plainPath.MatchString(dir) {
 		err = fmt.Errorf("temporary directory %q cannot be named in an ssh option", dir)
 	}
@@ -202,7 +206,11 @@ func (t *Transport) run(ctx context.Context, m Machine, c command, stdin []byte)
 		}
 		defer record.release()
 	}
-	line := fmt.Sprintf("timeout -k %d %d %s", killSeconds, seconds, c.line)
+	limit := "timeout"
+	if c.daemon {
+		limit += " --foreground"
+	}
+	line := fmt.Sprintf("%s -k %d %d %s", limit, killSeconds, seconds, c.line)
 	r, started, err := t.exec(ctx, t.argv(t.machines[m], line), stdin)
 	switch {
 	case !started:

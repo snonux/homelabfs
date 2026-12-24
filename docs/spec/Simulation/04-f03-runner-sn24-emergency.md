@@ -330,7 +330,7 @@ hashed with SHA-256 before the first step.
 6. *Unknown, newer and mislabelled versions.* A store marker with major 2,
    a normal3 frame labelled with a minor no kind of the reader defines, a
    kind-1 frame labelled 3.1, a kind-19 frame labelled 3.0, and an `HFSNCAP`
-   with features 7 each classify as `UNSUPPORTED_VERSION` (normal3 binds each
+   with features 15 each classify as `UNSUPPORTED_VERSION` (normal3 binds each
    kind to exactly one minor, [Versioning](../Versioning.md) S3); a truncated
    marker classifies as `CORRUPT`.
 7. *Crash.* A crash of each node at each step above, then restart: the same

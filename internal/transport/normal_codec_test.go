@@ -40,7 +40,7 @@ func TestNormalRepresentationKeepsCreatorAndForwarderDistinct(t *testing.T) {
 	if !bytes.Equal(got.Body, b) {
 		t.Fatal("decoder retained caller storage")
 	}
-	for _, bad := range []NormalCapability{{1, 3, 3, 3, 1}, {3, 2, 3, 3, 1}, {3, 3, 3, 3, 0}, {3, 3, 3, 3, 2}, {3, 3, 3, 3, 7}} {
+	for _, bad := range []NormalCapability{{1, 3, 3, 3, 1}, {3, 2, 3, 3, 1}, {3, 3, 3, 3, 0}, {3, 3, 3, 3, 2}, {3, 3, 3, 3, 15}} {
 		if _, err := EncodeNormalFrame(f, 4096, bad); err == nil {
 			t.Fatal("unsupported component/feature accepted", bad)
 		}

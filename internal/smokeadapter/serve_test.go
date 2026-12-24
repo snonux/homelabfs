@@ -343,12 +343,7 @@ func TestInventoryProvesWhatTheDaemonAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantChecks(t, r, "not proven: replicas-ready ("+noReplicas+"), numeric-identities (", "live-mount-chain", "nfs-mount-options", "owner-ready", "versions")
-	for _, why := range []string{noReplicas, noIdentities} {
-		if !strings.Contains(r.Message, why) {
-			t.Errorf("the message does not name %q", why)
-		}
-	}
+	wantChecks(t, r, "not proven: replicas-ready ("+noReplicas+")", "live-mount-chain", "nfs-mount-options", "owner-ready", "versions")
 	if r.Epoch != 1 || r.Filesystem != "nfs" || r.HostFilesystem != "homelabfs-nfs" || r.NFS == nil || r.NFS.DaemonListen != "172.31.254.1:32049" || labrunner.CheckSmokeMount(l.req.Plan.Live.Volumes[0], r.NFS) != nil {
 		t.Errorf("%+v, %+v", r, r.NFS)
 	}
@@ -519,8 +514,9 @@ func TestNoTimeAndNoAgentAreKnownFailures(t *testing.T) {
 }
 
 func TestOtherOperationsAreNotBuilt(t *testing.T) {
-	for _, operation := range []string{"create", "L02", "L07", "L09", "collect", "L10"} {
+	for _, operation := range []string{"L02", "L03", "L07", "L09", "collect", "L10"} {
 		l := newLab(t, operation)
+		l.req.PreserveFailedData = true // only for L10
 		r, err := l.run(t)
 		if err != nil || !r.Terminal || r.Success || len(r.Checks) != 0 || !strings.Contains(r.Message, "is not built") || len(l.calls(t)) != 0 {
 			t.Errorf("%s: %+v, %v", operation, r, err)

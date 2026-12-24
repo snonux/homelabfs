@@ -357,7 +357,9 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
 *decided 2026-12-22 under the owner's delegation; the owner may override.*
 
 1. **Roles.** The service runs on A for requests A receives (O = A, M = B). A
-   request from another origin needs the request wire, a later slice.
+   request from another origin needs the request wire: its
+   [control bodies](../Normal-format/02-control-async-release-transition.md#transaction-request-bodies-r15)
+   exist, but nothing offers them and A refuses each ask by name.
 2. **Planning.** The claimed request resolves once against the visible images
    of every member, with the redo planner and Unix policy of the ordinary
    paths. Rename needs write and search on both parents and the sticky rule;

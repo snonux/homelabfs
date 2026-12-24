@@ -406,6 +406,9 @@ func EncodeControl(c NormalControl) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if transactionControlKind(kind) && len(payload) > MaxTransactionControl {
+		return nil, failure("transaction control size")
+	}
 	if err := controlContext(c); err != nil {
 		return nil, err
 	}
@@ -426,6 +429,9 @@ func DecodeControl(data []byte) (NormalControl, error) {
 	}
 	if len(body) < controlHeaderBytes {
 		return c, failure("normal control header size")
+	}
+	if transactionControlKind(kind) && len(body)-controlHeaderBytes > MaxTransactionControl {
+		return c, failure("transaction control size") // before any field is allocated
 	}
 	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
 		return NormalControl{}, err
@@ -483,12 +489,17 @@ func controlPayload(kind uint16) any {
 	case ControlPlacementAckKind:
 		return PlacementAck{}
 	}
-	return nil
+	return transactionPayload(kind)
 }
 
 func controlKind(payload any) uint16 {
 	for kind := ControlManifestKind; kind <= ControlEarlierCheckedKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
+			return kind
+		}
+	}
+	for kind := ControlTransactionExecuteKind; kind <= ControlTransactionRefusalKind; kind++ {
+		if reflect.TypeOf(payload) == reflect.TypeOf(transactionPayload(kind)) {
 			return kind
 		}
 	}

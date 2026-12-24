@@ -36,18 +36,20 @@ type Descriptor struct {
 
 // supported lists every descriptor this build can bind. Emergency 2.0 has
 // feature 1 (emergency-2); 2.1 has features 3 (adds normal3-composition,
-// Emergency-format D1). Normal3 has features 1 (records) or 3 (records plus
-// tag 22 control, Normal-format "Transport and observation seams").
+// Emergency-format D1). Normal3 has features 1 (records), 3 (records plus
+// tag 22 control, Normal-format "Transport and observation seams") or 7 (its
+// transaction kinds too).
 var supported = map[Descriptor]bool{
 	{FamilyLegacy, 1, 0, 0}:    true,
 	{FamilyEmergency, 2, 0, 1}: true,
 	{FamilyEmergency, 2, 1, 3}: true,
 	{FamilyNormal, 3, 0, 1}:    true,
 	{FamilyNormal, 3, 0, 3}:    true,
+	{FamilyNormal, 3, 0, 7}:    true,
 }
 
 // knownFeatures is the union of feature bits each family defines.
-var knownFeatures = map[Family]uint64{FamilyLegacy: 0, FamilyEmergency: 3, FamilyNormal: 3}
+var knownFeatures = map[Family]uint64{FamilyLegacy: 0, FamilyEmergency: 3, FamilyNormal: 7}
 
 // Supported reports whether d is one exact descriptor this build binds.
 func Supported(d Descriptor) bool { return supported[d] }
