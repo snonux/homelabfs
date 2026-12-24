@@ -103,6 +103,7 @@ func keeps(r *Recovered, rid record.RequestID) bool {
 // also where the lost end took the grant with it. With them it is a contradiction, as A's
 // ledger names what is gone.
 func TestAnsweredTransactionIsNeverLostSilently(t *testing.T) {
+	t.Parallel()
 	cases := 0
 	for scenario := range 2 {
 		for lost := 1; lost < 5; lost++ {
@@ -131,6 +132,7 @@ func TestAnsweredTransactionIsNeverLostSilently(t *testing.T) {
 // A had synced only the beginning of its ledger. Recover may miss the transaction only where
 // nothing on any disk is left of what the origin lost.
 func TestPartOfTheLedgerStillShowsTheLoss(t *testing.T) {
+	t.Parallel()
 	w, rid, ok := answeredThenCut(t, 0, 3)
 	if !ok {
 		t.Fatal("no such case")
@@ -184,6 +186,7 @@ func TestPartOfTheLedgerStillShowsTheLoss(t *testing.T) {
 // Each disk is needed, each mark and each unread part waits, for a grant without a choice
 // as for a history that has none.
 func TestRecoverNeedsEveryDisk(t *testing.T) {
+	t.Parallel()
 	w := decided(t, scenarios[0])
 	w.crash(w.la)
 	in := w.input(w.next(w.la, w.lb))
@@ -221,6 +224,7 @@ func TestRecoverNeedsEveryDisk(t *testing.T) {
 
 // A journal that is shorter than the disk that was sealed is not what the disk has.
 func TestJournalShorterThanItsSealedDiskWaits(t *testing.T) {
+	t.Parallel()
 	w := ended(t, scenarios[0])
 	in := w.input(w.next(w.la, w.lb))
 	j := journalOf(t, in, w.lw.Node)
@@ -233,6 +237,7 @@ func TestJournalShorterThanItsSealedDiskWaits(t *testing.T) {
 // A grant that A had on its disk and that no origin chose has no effect, but only next to
 // every disk. If a node's disk is gone behind a copy, it waits.
 func TestUnchosenGrantOfTheLedger(t *testing.T) {
+	t.Parallel()
 	staged := func() (*world, record.NormalRef) {
 		w := scenarios[0].begin(t)
 		for {
