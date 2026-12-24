@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -131,10 +132,9 @@ func noteWithFault(t *testing.T, what string, loss vfs.LossMode, disk *stepDisk,
 	return trim
 }
 
-// The price of B's refusal: the sequencer b has every record, and yet no service opens
-// beside a, whose book was lost, however often it tries. What b would send to a after
-// the fetch, or would send first, is all that a lacks. A change that lets b do so should
-// turn the first half of this test around.
+// B's refusal once had a price (F1): the sequencer b has every record, and yet no
+// service opened beside a, whose book was lost, however often it tried. Now b sends what
+// it has first, and the first join is enough.
 func TestReviewPartnerWithoutItsBookClosesAHealthyOne(t *testing.T) {
 	a, b := newNode(t, 1), newNode(t, 2)
 	r, _ := join(t, a, b)
@@ -146,40 +146,64 @@ func TestReviewPartnerWithoutItsBookClosesAHealthyOne(t *testing.T) {
 	unlinkStream(t, a, a.stream)
 	harmBook(t, a, "gone", nil)
 	a.crash()
+	if es, err := a.book.Entries(t.Context()); !errors.Is(err, ErrMissing) {
+		t.Fatalf("a does not miss its record: %d, %v", len(es), err)
+	}
 
 	l := &link{a: b, b: a}
-	for range 3 {
-		if _, err := l.join(t.Context()); err == nil {
-			t.Fatal("the partner answers now: change this test")
-		}
+	if records, err := l.join(t.Context()); err != nil || len(records.Entries()) != 1 || records.Entries()[0].Ref != first {
+		t.Fatalf("the healthy sequencer stays closed: %v", err)
 	}
-	if es, err := b.book.Entries(t.Context()); err != nil || len(es) != 1 {
-		t.Fatalf("the sequencer is not healthy: %d, %v", len(es), err)
-	}
-
-	for _, i := range b.book.items {
-		answer, err := l.Ask(t.Context(), record.SnapshotAsk{Op: record.SnapshotStore, Index: uint64(len(b.book.items)), Item: i.kind, Body: i.body})
-		if err != nil || answer.State != record.SnapshotOK {
-			t.Fatalf("%+v, %v", answer, err)
-		}
-	}
-	if records, err := l.join(t.Context()); err != nil || len(records.Entries()) != 1 {
-		t.Fatalf("a has the record back: %v", err)
+	a.crash()
+	if es, err := a.book.Entries(t.Context()); err != nil || len(es) != 1 || es[0].Ref != first {
+		t.Fatalf("a has the record back for good: %d, %v", len(es), err)
 	}
 }
 
-// What the note does not cover: it is damaged first, while the book is sound, and the
-// book is lost later. The damaged last entry goes as a torn one, nobody says so, and
-// nothing writes it again.
+// What the note did not cover (F3): it is damaged first, while the book is sound, and
+// the book is lost later. The start between the two says so and writes it again.
 func TestReviewDamagedNoteIsNotRepaired(t *testing.T) {
-	a, b := newNode(t, 1), newNode(t, 2)
-	r, _ := join(t, a, b)
-	first := write(t, r, requested())
-	if a.book.Durable(t.Context(), []record.NormalRef{first}) != 1 {
-		t.Fatal("not durable")
+	for _, harm := range []string{"last entry", "gone"} {
+		t.Run(harm, func(t *testing.T) {
+			a, b := newNode(t, 1), newNode(t, 2)
+			r, _ := join(t, a, b)
+			first := write(t, r, requested())
+			if a.book.Durable(t.Context(), []record.NormalRef{first}) != 1 {
+				t.Fatal("not durable")
+			}
+			unlinkStream(t, a, a.stream)
+			harmNote(t, a, harm)
+			a.crash()
+			if es, err := a.book.Entries(t.Context()); err != nil || len(es) != 1 {
+				t.Fatalf("%d, %v", len(es), err)
+			}
+			if err := a.book.NoteFault(); err == nil || !strings.Contains(err.Error(), "lacked 1") || !strings.Contains(err.Error(), "noted again") {
+				t.Fatalf("not told: %v", err)
+			} else if strings.Contains(err.Error(), "incomplete or damaged") != (harm == "last entry") {
+				t.Fatalf("the damage is not told: %v", err)
+			}
+			harmBook(t, a, "gone", nil)
+			a.crash()
+			if es, err := a.book.Entries(t.Context()); !errors.Is(err, ErrMissing) {
+				t.Fatalf("the loss is not noticed: %d, %v", len(es), err)
+			}
+			if err := a.book.NoteFault(); err != nil {
+				t.Fatalf("the note is sound now: %v", err)
+			}
+		})
 	}
-	unlinkStream(t, a, a.stream)
+}
+
+// harmNote damages the last byte of a's note, or removes the file.
+func harmNote(t *testing.T, a *node, harm string) {
+	t.Helper()
 	name := a.book.letGoName()
+	if harm == "gone" {
+		if err := errors.Join(a.sim.Unlink(t.Context(), name), a.sim.SyncDir(t.Context(), ".")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	f, err := a.sim.Open(t.Context(), name, 2, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -189,15 +213,6 @@ func TestReviewDamagedNoteIsNotRepaired(t *testing.T) {
 	}
 	if err := errors.Join(f.Sync(t.Context()), f.Close()); err != nil {
 		t.Fatal(err)
-	}
-	a.crash() // a sound start as far as anyone can see
-	if es, err := a.book.Entries(t.Context()); err != nil || len(es) != 1 {
-		t.Fatalf("%d, %v", len(es), err)
-	}
-	harmBook(t, a, "gone", nil)
-	a.crash()
-	if es, err := a.book.Entries(t.Context()); err != nil || len(es) != 0 {
-		t.Fatalf("the loss is noticed now, so change this test: %d, %v", len(es), err)
 	}
 }
 
@@ -220,7 +235,7 @@ func TestReviewNoteNotLookedForRefusesTheStart(t *testing.T) {
 	}
 }
 
-// Every fetch looks through all records once a single one was let go.
+// A fetch once looked through all records when a single one was let go (F4).
 func BenchmarkReviewFetchAfterLetGo(b *testing.B) {
 	for _, n := range []int{100, 1000, 10000} {
 		b.Run(fmt.Sprint(n, " records"), func(b *testing.B) {
