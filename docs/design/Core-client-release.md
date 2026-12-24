@@ -381,30 +381,44 @@ trims one fault of A's disk is enough, since the origin lets frames go on A's wo
 
 - Only a proof ends a loss: frame n with the confirmed hash, or a checkpoint that covers n, or the word of *every* node that it has none of the frames t+1 to n.
   Never a time, a number of tries, a restart, or a node that does not answer.
+- **The confirmed hash proves frame n and no other** (P1, `TestReview2R45ConfirmedHashProvesOneFrame`). Frames have no link to the one before. A frame that
+  its origin does not send itself needs a proof of its own: its hash in some receiver checkpoint, or the same bytes from a second node. Else it waits for the origin.
+- **A disk that lost frames of a journal once is no clean witness for its later frames, also after the loss ended** (P3, `TestReview2R45RepairForgetsTheLoss`). See below.
 - **Nothing sets aside, gives up or numbers anew a frame that any node has whole.** It is fetched. This holds for P's copy and for the origin's own journal.
 - Until one way is through, everything stays as it is now: refused, named in the status, nothing deleted.
 
 | | Way | Who decides, by which proof | Cost |
 |---|---|---|---|
 | 1 | The origin sends t+1 to n, *also from an earlier journal whose end is cut off*. That journal is opened for reading up to its last whole frame, as `OpenHeldCopy` does for a copy, and nothing is written to it | nobody; the confirmed hash | small: today a journal that does not open is not delivered |
-| 2 | A third node sends them from its copy, which must itself be usable. `Ingest` takes a forwarder already | nobody; the confirmed hash | a question "who has t+1 to n", and a sender from copies. No new format |
+| 2 | A third node sends them from its copy, also from a lost one the whole frames that it has (P6). They are collected aside and checked up to n before the first goes to `Ingest`: one wrong frame would close the copy for good (P2). A wrong one is reported and dropped, and is no conflict | nobody; for each frame its own proof (P1) | a question "who has t+1 to n", a sender from copies, a side file. No new format |
 | 3 | A resync: a closure checkpoint that covers n | the sequencer's `ReplicaPolicy`, with the checks of `AdvanceResync` | the driver, the policy chain and an fsync ([F7](../spec/Checkpoints-W3-daemon-wiring.md)). Only for a node other than A: A makes the checkpoints |
 | 4 | The frames are given up, if no node has any of them | an operator, on stopped nodes, by a command that names the journal, t+1 to n and the hash | a command and a new durable record; the frames are gone |
 
 The daemon tries 1, then 2, then 3. It never comes to 4 by itself.
 
 **Way 3 and a cut frame.** If the base lies at or above the cut frame that waits, the checkpoint covers it. Its bytes then go to the evidence, by the same move as
-now, after all copies were looked at and before the first anchor. If the base lies below it, the resync stays refused. Until this is built every resync beside a waiting
+now, after all copies were looked at and before the first anchor (a kill between the two is the known limit of F5). If the base lies below it, the resync stays refused. Until this is built every resync beside a waiting
 frame is refused, before it changes any copy.
 
-**Way 4, the proof.** Every node that any disk knows of gives a witness, made for this question while all nodes stand still: it has none of the frames t+1 to n whole.
-A node that is gone for good cannot, so then the way is shut. And nothing durable on any node rests on one of these frames: no acceptance, claim,
-closure checkpoint, promise or release. If something does, an acknowledged write may be in them. That is no repair but the
-[acceptance of a loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md), with its own rules. The record goes into P's own stream: journal, t, n, the hash, the digests of the witnesses. From then on
-the copy *ends* at t for good. It is whole again up to there, `CopyExtent` stays unknown, and the journal gets no frame any more, from nobody. The origin writes another journal at each start anyway.
+**After a loss: no clean witness (P3).** A lost frame 5 and gets it back by way 1. Its disk had lost its end, so frame 6 with an acknowledged COMMIT can have been on it too.
+Before, the repair of the origin's cut frame 6 refuses, because A has less than it confirmed; after, nothing would say so any more, and 6 would be set aside. So the
+node keeps a durable note of each journal of which it lost confirmed frames, *before* its copy takes the first frame again. Its witness for that journal is never clean from then on, whatever the
+copy has. The journal then stays torn: that stops the trims of its node, not the writes. Or a person decides, as in way 4. A lower checkpoint after a higher one shows a loss too, but is no
+substitute for the note: a frame can come back before it is written, and the journals of several starts have no order.
+
+**Way 4 is always the acceptance of a loss**, never a repair (P4), by the rules of [accept-loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md). An acknowledged write needs only O's synced COMMIT and A's memory, so
+it can be in t+1 to n though nothing durable rests on them. The command says so, and asks first for old disks and snapshots. Every node that any disk knows of gives a witness, made for this question while all
+nodes stand still: it has none of the frames t+1 to n whole. A node that is gone for good cannot, and a book that was healed and says LOST or "unknown" is no witness for "none"; then the way is shut. So it is if a claim,
+closure checkpoint, promise or release rests on one of the frames.
+
+- *The record* goes into P's own stream: journal, t, n, every confirmed hash, the digest of each witness, the starts of each node, and the operator's statement about acknowledged writes.
+  From then on the copy *ends* at t for good, `CopyExtent` stays unknown, and a frame that still arrives is refused and reported.
+- *It settles exactly t+1 to n for the repair too* (P5, `TestReview2R45ConfirmationNamesTheCutFrame`). The confirmations of A and B and the record itself name those frames, and today the repair
+  would refuse for that for ever. After a kill the plan is made anew from the record, not continued.
+- *It must outlive the word that it settles* (P7), so it has a pin of its own. If it is lost, the copy is LOST again, which is the safe side.
 
 **A cut seal** behind which confirmed frames are missing: no frame is cut, so the copy opens as LOST without the seal, takes frames by 1 or 2 into memory
-or a side file, and sets the seal aside once n is there with its hash. Until then it stays closed.
+or a side file, and sets the seal aside once n is there with its hash (from a third node by P1 and P2). Until then it stays closed.
 
 **The origin's journal is cut off too, and both wait for each other** (N5 of the review of `hb5`, the repair of a torn own journal with
 `journal-repair-tail`). A lost frame 5, which it confirmed. The origin has 1 to 5 whole and half of 6. The repair refuses, because A has less than it confirmed and may
@@ -412,14 +426,18 @@ have had 6. A stays LOST, because a torn journal is not opened and sends nothing
 
 | A lost frame n, the origin's frame k is cut | What happens, in this order |
 |---|---|
-| n < k: the origin has n whole | Way 1. A compares the hash and the loss ends. Then the witnesses are made anew and the repair decides about k as always. No person decides about n |
-| n ≥ k, some node has k to n whole | Way 2 for A. The repair *never* sets k aside: A's word proves that k was whole and may have been used. The origin gets k back from that node, by the proof of `ReleaseHeldFrame`: the cut bytes are its beginning, and the hash is the confirmed one where one is known. This needs a step of its own in `hb5` |
-| n ≥ k, no node has k | Way 4, one decision for both: the operator names A's frames and the origin's cut end in one plan, with one set of witnesses. A's record is durable first, then the origin's bytes are set aside. A kill in between leaves the origin torn, and the same plan goes on |
+| n < k: the origin has n whole | Way 1. A compares the hash and the loss ends: A's checkpoints and the writes go on. The repair still refuses about k, by A's note (P3); the origin's journal stays torn, or a person decides |
+| n ≥ k, some node has k to n whole | Way 2 for A. The repair *never* sets k aside: A's word proves that k was whole and may have been used. The origin gets k to n back from that node, each frame by the proof of P1; for k its cut bytes must also be the beginning. This needs a step of its own in `hb5` |
+| n ≥ k, no node has k | Way 4, one decision for both: the operator names A's frames and the origin's cut end in one plan, with one set of witnesses. If A and B both lost frames, each writes a record. Only when all are durable are the origin's bytes set aside. After a kill in between the plan is made anew (P5) |
+
+All other cases (P6): **first fetch every whole frame that any node has, then look at the table again.** Two different confirmed frames of one number have no way at all: one disk or one
+origin is wrong, nothing here can tell which, and the copy stays closed.
 
 So the loss ends first, and the repair comes after it. The repair itself is never the proof that ends a loss, and "A is LOST" is never the proof that nobody has the frame. If A still has
 k whole and is not LOST, it is the second row without way 2. Until way 1 is built the first row has no way out either, and an operator keeps both disks as they are.
 
-**Open for the review of this proposal:** whether A itself may rest on its own published checkpoint that covers n (way 3 for A), and the format of the record of way 4.
+**May A rest on its own checkpoint that covers n (way 3 for A)?** To publish the next checkpoint: yes, if the store was read whole just then and the covered frame n has the confirmed hash.
+For `Holds`, `CopyExtent` and the release of a slot: no. It needs a small review of its own.
 
 ### Tests
 
