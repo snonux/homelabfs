@@ -86,7 +86,9 @@ type Checkpoint struct {
 // Open opens or creates the store of one closure. It syncs the directory
 // before it reads a name: one it finds may come from a rename that an earlier
 // lifetime never made durable. The bytes behind a name always were. While
-// another store of the directory is open it fails with vfs.ErrLocked.
+// another store of the directory is open it fails with vfs.ErrLocked. Once the
+// store is verified, Open removes the temporary files of earlier lifetimes; a
+// store that it refuses keeps every file.
 func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Store, retErr error) {
 	if b == nil || cluster == (record.UUID{}) || closure == (record.UUID{}) {
 		return nil, errors.New("closure store: incomplete identity")
@@ -108,36 +110,43 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Stor
 		return nil, err
 	}
 	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}}
+	if err := s.recover(ctx); err != nil {
+		return nil, err
+	}
+	s.sweep(ctx)
+	return s, nil
+}
+
+// recover finds the checkpoint that the pointer names and verifies it. A new
+// directory gets its first pointer.
+func (s *Store) recover(ctx context.Context) error {
 	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := s.create(ctx); err != nil {
-			return nil, err
-		}
-		return s, nil
+		return s.create(ctx)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p, err := decodePointer(raw)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if p.cluster != cluster || p.closure != closure {
-		return nil, fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
+	if p.cluster != s.cluster || p.closure != s.closure {
+		return fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
 	}
 	if p.digest == (record.Hash{}) && p.length == 0 {
-		return s, nil // nothing published yet
+		return nil // nothing published yet
 	}
 	c, err := s.load(ctx, p.digest)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if p.length != uint64(len(c.Object)) {
-		return nil, fmt.Errorf("%w: the pointer gives another manifest length", ErrCorrupt)
+		return fmt.Errorf("%w: the pointer gives another manifest length", ErrCorrupt)
 	}
 	for _, ref := range artifacts(c.Manifest) {
 		if err := s.present(ctx, ref); err != nil {
-			return nil, err
+			return err
 		}
 		s.durable[ref] = true
 	}
@@ -145,7 +154,7 @@ func Open(ctx context.Context, b Backend, cluster, closure record.UUID) (_ *Stor
 		s.archived[archiveKey{a.Stream, a.FirstIndex}] = a
 	}
 	s.current = &c
-	return s, nil
+	return nil
 }
 
 // create makes the pointer of an empty store, which names nothing. It comes

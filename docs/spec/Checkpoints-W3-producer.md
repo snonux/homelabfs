@@ -34,7 +34,7 @@ cluster's, the closure's) that group or others can write is refused with
 | `artifact-<sha256>` | one artifact, exactly its bytes |
 | `manifest-<D>` | the closure checkpoint object (E6) with digest D |
 | `CURRENT` | the pointer to the published manifest |
-| `tmp-<random>` | a file being written; never read |
+| `tmp-<32 hex digits>` | a file being written; never read, and removed by the next open |
 
 An `ArtifactRef` names its artifact by the hexadecimal SHA-256 of its bytes,
 which fits the 64 bytes of `[a-z0-9-]` that E6 allows. The same content is
@@ -68,9 +68,13 @@ The rule: **a published pointer never names bytes that are not durable.**
   before anything is exposed or reused. No ordering property of ZFS is relied
   on.
 - Before a rename, a failure leaves the store usable and the old checkpoint
-  current; the temporary file is removed when possible. From a rename on, the
+  current; the temporary file is removed when possible, also after a failed
+  rename. From a rename on, the
   outcome is unknown (`ErrUncertain`): every call fails until the store is
   opened again, which finds the old or the new checkpoint, whole.
+- An open that has verified the store removes the temporary files that are left,
+  under the lock: private regular files with exactly that name form. If this fails,
+  the open goes on. A store that is refused keeps every file.
 - Cancellation is honored up to the rename and not between it and its sync.
 - An existing file must hold exactly the same bytes; one that differs is
   `ErrCorrupt` and never replaced. A missing file that a durable one names is
@@ -251,8 +255,8 @@ Safest defaults, taken without a question (AGENTS.md):
   authority; a closure of more is refused (`Unsupported`), not half written.
 - **An unknown baseline version is refused**, never skipped or converted. A new
   field means version 2.
-- **Nothing is deleted**: superseded manifests, artifacts of failed attempts and
-  temporary files stay. The store grows with every checkpoint.
+- **No checkpoint is deleted**: superseded manifests and artifacts of failed attempts
+  stay. The store grows with every checkpoint. Temporary files are removed.
 
 ## The survey
 
@@ -415,7 +419,7 @@ new install. For the gated producer they stay as written.
 3. The way of a checkpoint to the other creators, which trim against it.
 4. The first checkpoint after a transition. `closure.Capture` also starts at the
    predecessor's K + 1 there, where the verifier wants 1: it refuses today.
-5. Removing superseded checkpoints and temporary files.
+5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
 7. **Where a guest's write waits during a capture (required before wiring; review
