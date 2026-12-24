@@ -2,11 +2,12 @@
 
 > **What:** how the `native-vm-stop-v1` broker keeps its records on the fence
 > host, how a lost or old store is noticed, how other processes read it, how the
-> launch guard uses it, what closes the other ways to start a guest and what an installation must look like (8b5, lb5, mb5).
-> **When:** before changing `internal/fencebroker/filestore`, `launchguard`,
+> launch guard uses it, what closes the other ways to start a guest, what an installation must look like
+> and how the broker learns what a guest hosts (8b5, lb5, mb5).
+> **When:** before changing `internal/fencebroker/filestore`, `launchguard`, `collateral`,
 > `copy.go` or `check.go`, starting a lab guest in a new place, or installing the
 > store. **Sections:** File store; Record checks; External tombstone copy;
-> Reading beside the broker; Launch guard; Installation check. Record bytes, paths and the
+> Reading beside the broker; Launch guard; Installation check; Collateral inventory. Record bytes, paths and the
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
 
@@ -182,7 +183,8 @@ also after a failed `vm start`, or if the permit file cannot be removed, the
 guard keeps both locks and says so every minute or so. Until then no stop, grant
 or other launch is possible. It catches every signal that it can, `Ctrl-\`
 (SIGQUIT) included: SIGKILL ends it, and on FreeBSD a signal from 33 on, which
-only a `kill` by hand sends. The
+only a `kill` by hand sends. The guest gets no descriptor above 2 that the guard got from
+its parent, for example a shell's lock; if they cannot be marked, nothing starts. The
 [runbook](../lab/Fence-store.md#a-launch-that-does-not-end) has the way out.
 
 **The switch.** `launch_guard=off` stands with the same lines in each script that
@@ -313,8 +315,55 @@ demands:
   container of the running root dataset (`pool/ROOT`), with `sync=standard`,
   `canmount=on` and `readonly=off`; and two different pools;
 - a readable store and copy with the same valid allowlist; for each enrolled VM
-  records that agree and an equal copy; no tombstone of another VM.
+  records that agree and an equal copy; no tombstone of another VM;
+- the installed helper, if there is one, is the one of the running `hfs-fence`.
+
+It also prints the SHA-256 of both installed programs. Nothing else compares them after
+the installation, so [compare them](../lab/Fence-store.md#replace-the-programs) by hand.
 
 It never opens the attestation key. The broker compares the key with the
 allowlist when it starts. The check cannot see whether the store's dataset, and
 so the key, is replicated to another host; the runbook has that step.
+
+## Collateral inventory
+
+Task mb5, slice 6, first half, 2026-12-24; code and fakes only, nothing imports it.
+A stop interrupts everything in the guest, so the broker refuses a plan that does not
+name every role there. `internal/fencebroker/collateral` tells it which roles these are.
+
+f3 cannot look into a guest, and a fence has to work while the guest, its network and
+etcd answer nothing. So the roles come from two files on f3 that were made **while the
+guests ran**. The broker reads them anew for each new request:
+
+- **The static cluster file of the daemons.** The guest counts as sequencer, partner **and**
+  replica of each volume in it, whatever its configured role is: A and B move with every
+  takeover, and nobody can be asked then. The plan has to name all three, with
+  what the stop means for the quorum. A guest outside a volume is refused as a whole,
+  because it could still be the origin of writes there, and no role says that.
+- **One inventory document,** `homelabfs.fence-collateral/1`: strict JSON, every field
+  once. It has `schema`, `run`, `allowlist_sha256` and for each guest `name`, `node`,
+  `incarnation`, `launch`, `cluster_sha256`, `etcd_members`, `mounts` (the views),
+  `workloads` and `complete`. An empty list is written as `[]`; a missing one is an error.
+
+**Refused,** with no role returned and nothing stopped:
+
+- a file that is missing, damaged, not root's or writable by others;
+- an inventory of another run, allowlist, node or launch. A daemon that started again has
+  a new incarnation, so what was found before no longer counts;
+- a `cluster_sha256` that is not the digest of the cluster file: the guest runs with other
+  volumes than the broker knows;
+- `complete` that is not `true`, or an identity that is repeated or no UUID;
+- a request for a view that is not among the guest's mounts, or for a volume that is not in
+  the cluster file. A proof about this guest would close a view that lives elsewhere.
+
+**Decided:** all of this is the narrow choice, and it can refuse a plan that would have been
+right. A member of etcd is named by a UUID that the run gives it, because etcd's own ID is
+none.
+
+**Limits.** `mounts`, `workloads`, `etcd_members` and `complete` are statements of whoever
+looked into the guest, like `clients_enclosed` of the preflight: f3 cannot check them.
+Whatever starts in the same launch after the look is not seen, so the run starts nothing
+in between. A resumed operation is not checked again, for it may have been stopped already.
+Neither the quorum nor whether the guest holds the only copy of unsynced history is
+computed: that stays with the plan. **Open:** the command that looks into the guest and
+writes the document, and where the two files lie on f3, come with the broker process.

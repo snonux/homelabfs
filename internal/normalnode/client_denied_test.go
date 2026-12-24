@@ -3,12 +3,14 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -170,4 +172,65 @@ func TestClientDenialFromTheOrigin(t *testing.T) {
 	} else if _, known := o.Status(ids[0]); known {
 		t.Error("the origin still has the denied operation")
 	}
+}
+
+// A says that its admission is full: a count that misses none, and a line until a request gets
+// room. A request that is wrong in itself, or one that A has already, says nothing about room.
+func TestClientAdmissionFullIsTold(t *testing.T) {
+	c := newClientWorld(t, 9704, time.Second)
+	a, other := c.nodes[roleA].r, c.nodes[roleC].r
+	want := func(when string, denied uint64, waits bool) {
+		t.Helper()
+		err := a.AdmissionWait()
+		if got := a.AdmissionDenied(); got != denied || (err != nil) != waits {
+			t.Errorf("%s: %d denied, %v", when, got, err)
+		}
+		if err != nil && !strings.HasPrefix(err.Error(), "WAITING(admission-full): ") {
+			t.Errorf("%s: %v", when, err)
+		}
+		if other.AdmissionDenied() != 0 || other.AdmissionWait() != nil {
+			t.Errorf("%s: a node that is not A tells of its admission", when)
+		}
+	}
+	want("at first", 0, false)
+	if code := c.creates(roleC, "one"); code != fsapi.OK {
+		t.Fatal(code)
+	}
+	want("with room", 0, false)
+	free := c.fill()
+	for range 2 {
+		if code := c.creates(roleC, "two"); code != fsapi.Busy {
+			t.Fatal(code)
+		}
+	}
+	want("full", 2, true)
+	if _, _, err := c.closureOfA().submit(t.Context(), sequencer.Request{}); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("an empty request: %v", err)
+	}
+	want("after a wrong request", 2, true)
+	free()
+	if code := c.creates(roleC, "two"); code != fsapi.OK {
+		t.Fatal(code)
+	}
+	want("with room again", 2, false)
+}
+
+// replication-lag of A has the count.
+func TestAdminCountsAFullAdmission(t *testing.T) {
+	w := newRetireWorld(t, 9705, 3).copies
+	w.writes(roleC, "one")
+	w.net.settle()
+	c := w.lifetime(145)
+	want := func(n uint64) {
+		t.Helper()
+		if lag, err := c.AdminReplicationLag(t.Context()); err != nil || lag.AdmissionFull != n {
+			t.Errorf("%d denied, %v, want %d", lag.AdmissionFull, err, n)
+		}
+	}
+	want(0)
+	defer w.fill()()
+	if code := w.creates(roleC, "two"); code != fsapi.Busy {
+		t.Fatal(code)
+	}
+	want(1)
 }

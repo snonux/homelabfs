@@ -40,9 +40,7 @@ func TestTheHostTestsHoldLocally(t *testing.T) {
 func fakeHelper(t *testing.T, body string) localHelper {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "hfs-fence-host")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeProgram(t, path, body, 0o600)
 	sum := sha256.Sum256([]byte(body))
 	return localHelper{path: path, digest: hex.EncodeToString(sum[:])}
 }

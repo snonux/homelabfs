@@ -57,6 +57,7 @@ LIVE = [
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
         ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
         ("docs/Canary-volumes.md", "Synthetic canary volumes, their placement and isolation."),
+        ("docs/design/Canary-plan.md", "Plan for the first canary on f3 (yr3): conditions, steps, limits, separation, tasks CN1 to CN12."),
         ("docs/Capacity-plan.md", "Bounded canary capacity and resource budgets."),
         ("docs/Deployment-readiness.md", "Prerequisites before any canary deployment."),
         ("docs/Deployment-tests.md", "Guest-path and Kubernetes lifecycle compatibility tests."),
@@ -252,12 +253,11 @@ HISTORY = [
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 (live) passed.
     # The first four NFS slices are finished; what still holds is in NFS-guest-path.md
-    # and the specs. One line for all four keeps the index under INDEX_MAX_LINES.
-    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
-     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
-    # The PoC used the 9p guest path, removed on 2026-12-17.
+    # and the specs. The PoC used the 9p guest path, removed on 2026-12-17.
     # The lab was set up once and must not be again (AGENTS.md).
-    ("docs/", ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+    # One line for all of them keeps the index under INDEX_MAX_LINES.
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). "
      "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),

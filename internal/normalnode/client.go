@@ -236,9 +236,10 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 	return *r.authority, r.hash, nil
 }
 
-// Dispatch admits CREATE (exclusive, without a handle), WRITE, LOOKUP (without
-// a reference), GETATTR, READ and READLINK by object ID. Everything else is
-// Unsupported, and so is every call on A. Cancelling ctx later changes nothing.
+// Dispatch admits CREATE (exclusive, without a handle), MKDIR, SYMLINK, LINK,
+// WRITE, TRUNCATE, SETATTR (with explicit times), LOOKUP (without a reference),
+// GETATTR, READ and READLINK by object ID. Everything else is Unsupported, UNLINK,
+// RMDIR and RENAME among them, and so is every call on A. Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
@@ -284,7 +285,7 @@ func (c *Client) admits(command fsapi.Command) (read bool, err error) {
 		read = true
 	case fsapi.Getattr, fsapi.Read, fsapi.Readlink:
 		read = true
-	case fsapi.Create, fsapi.Write:
+	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.LinkOp, fsapi.Write, fsapi.Truncate, fsapi.Setattr:
 		if _, err := intentOf(command, fsapi.ObjectID{}); err != nil {
 			return false, err
 		}

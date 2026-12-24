@@ -1,0 +1,18 @@
+Rehearsal of the trim window's power cuts in a FreeBSD VM on a workstation, 2026-12-24.
+NOT the lab: it says nothing about f3 or its disks.
+
+Tool and binaries: fd984a34 (tag rc5-window-freeze-2); sums in plan.sha256sums, built there
+with CGO_ENABLED=0, those of the guest with GOOS=freebsd. The commit frozen for the window is
+8853cefe (tag rc5-window-freeze-3); it differs from fd984a34 only in two _test.go files of
+internal/normalnode.
+Command: power-cut-vm.sh --trimmed --daemon --last 5 cuts; it ended by itself with exit 0
+after 19 minutes and 37 seconds, on a busy workstation.
+
+verdict.txt  5 of 5 rounds without a finding. INCONCLUSIVE is only for the number of
+             samples: 8 rounds are needed. It was written before the driver recorded its
+             end; the state file has it (window passed).
+cut-NN       each round's record; acks.log and writer.err are not kept here.
+
+There was an r97 on the same binaries: it was stopped from outside in its round 2 (a signal
+of unknown origin; the recorder says "the recorder was stopped"). Its one finished round had
+no finding. It does not count and is not kept here.

@@ -219,12 +219,7 @@ func fakeSSH(t *testing.T, body string) SSH {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ssh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeProgram(t, path, "#!/bin/sh\n"+body+"\n", 0o700)
 	return SSH{Address: "10.20.0.133", User: "fence", IdentityFile: "/k/id", KnownHosts: "/k/hosts", path: path}
 }
 
@@ -337,7 +332,7 @@ func TestClaimedLaunchGuardMustBeTheHostsOwn(t *testing.T) {
 type allow struct{}
 
 func (allow) Authorize(context.Context, codec.Request) error { return nil }
-func (allow) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, error) {
+func (allow) Roles(context.Context, codec.EnrolledTarget, codec.Request) ([]fencebroker.Role, error) {
 	return []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: record.UUID{1}}}, nil
 }
 
@@ -373,7 +368,7 @@ func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
 	}
 	id := func(b byte) record.UUID { return record.UUID{b} }
 	plan := record.Hash{9}
-	roles, _ := allow{}.Roles(t.Context(), target)
+	roles, _ := allow{}.Roles(t.Context(), target, codec.Request{})
 	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: store, Executor: x, Collateral: allow{},
 		Authorizer: allow{}, Clock: c, Key: key, HostBoot: boot, Boot: id(7),
 		Plans: []fencebroker.Plan{{Run: id(2), Recovery: id(3), Form: codec.Form1, PlanSHA256: plan,
