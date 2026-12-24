@@ -375,9 +375,21 @@ send the same request once more. **Keep a plan configured until its operations a
 UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
 the same plan back and send the same request.
 
-Grant no recovery launch while the stop of the launch before ended UNKNOWN, and install no new
-allowlist while a takeover attempt is open: either ends the
-[recorded stop](../spec/Fence-store.md#recorded-stop) of that launch, and no command here brings it back.
+**After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
+([`ErrUnproven`](../spec/Fence-store.md#looks-and-ends)) while there is no proof that the launch before
+ended. The way depends on the reason in the result:
+
+1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
+   right and send a **new** request about the old launch, before f3 starts again. The guest is
+   down already; the helper still shows its exit.
+2. *no positive completion within the 120 s budget*: see why the guest did not end, then the same. If f3 has
+   started again since, no request can bring the proof any more.
+3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
+   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
+   Then authorize the recovery launch.
+
+No command does step 3 or the authorization yet; they come with the broker process. Never help
+yourself by changing the store.
 
 Install no new allowlist while a takeover attempt is open: it ends the
 [recorded stop](../spec/Fence-store.md#recorded-stop) of the launches before, and no command here brings it back.
