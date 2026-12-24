@@ -33,6 +33,8 @@ type world struct {
 	closed  bool
 	// lineage is what the control root knows: every authority installed so far.
 	lineage []record.NormalAuthority
+	// ledgers is A's own chain of each authority, as its disk has it.
+	ledgers map[uint64]map[record.NormalRef][]byte
 	// then is the clients' script. It waits for an open session.
 	then func()
 	// configure changes the configuration of the next successor.
@@ -225,6 +227,10 @@ func (w *world) input(next record.NormalAuthority) RecoverInput {
 		if !w.gone[l.Node] {
 			in.Journals = append(in.Journals, Journal{Node: l.Node, Frames: w.logs[l].durable})
 		}
+	}
+	w.remember()
+	for _, a := range w.lineage {
+		in.Witnesses = append(in.Witnesses, w.witness(a, w.ledgers[a.RegistryRevision])...)
 	}
 	return in
 }

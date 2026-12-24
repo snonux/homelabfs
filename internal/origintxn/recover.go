@@ -77,6 +77,16 @@ type RecoverInput struct {
 	Journals     []Journal
 	Equivalents  []Equivalent
 	Gone         []record.Launch
+	Witnesses    []Witness
+}
+
+// Witness is what the sealed disk of one admitted node says of every journal of one
+// authority, its own included (survey.Seal makes the Disk). Ledger has the grants of the
+// authority that are on the disk of its sequencer's node.
+type Witness struct {
+	Authority record.Hash
+	Disk      selection.Disk
+	Ledger    [][]byte
 }
 
 // RecoveredTransaction is one claimed transaction as every authority up to now
