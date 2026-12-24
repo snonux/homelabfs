@@ -5,6 +5,7 @@
   before 6c5 retires anything; see "6c0" at the end.
 - **6c1: PASS, may be merged (off by default)**, also after the second look at `a9785cda`. T4 is for 6c2.
 - **R4 (`15b1a291`): PASS, may be merged.**
+- **6c2 (`3d78f0ad`): PASS, may be merged (off by default).** U1 and U2 before 6c5 lets the frame store go; see "6c2".
 
 # Design 6c
 
@@ -344,3 +345,77 @@ envelope before that was sent. It waits now; 8 of 8 runs pass with `-race`.
 - My test of round 2 (`TestR9d56c0RetriesLeaveNoSpools`) is green, and so are the tests of the store's package.
 
 It merges with `a9785cda` without a conflict. Not done: the full suite, the lab.
+
+# 6c2
+
+Branch `9d5-6c2`, `3d78f0ad`, against main `1d566165`. **PASS: it may be merged, off by default.** I found no way to release a frame
+that is not synced on A's own disk, and no write that is lost because of a release. Three findings (U1 to U3), none blocks: with the key on, A's
+frame store still has every frame in RAM until 6c5. U1 and U2 must be settled before 6c5 takes that away. Tests: `9d5-review-6c2-tests`; two are red on
+purpose (U1, U2).
+
+## The questions
+
+**1. "On A's disk".** By reading, except where a test is named.
+- *Synced:* the copy moves its end only after the file and its directory are synced. A failed sync ends the copy until it is opened again, and the open syncs
+  the frames of the open instance anew. `Holds` also reads each file and compares the whole reference with the SHA-256.
+- *Another lifetime or launch:* the stream names O's journal, and the reference names its creator. A copy of another journal is "not yet". A gated, lost,
+  failed, full or conflicting copy refuses.
+- *Rotation:* 43 slots released over two instances are all there after a power loss (`TestR9d56c2ReleaseAcrossARotation`).
+- *Trim:* no daemon trims, as it has no lease holder. The design's `TestReleaseKeepsTheCopy` is not in the slice; it is needed before one gets it.
+- *Torn tail:* the bytes stay, but the copy closes: U1.
+
+**2. Losses after the release.** By reading, with the tests above for the disk.
+
+| Lost | Left | Against before |
+|---|---|---|
+| O's disk | A's copy, and A's RAM until 6c5 | the same |
+| A's process or power | O's disk and A's copy | the same: the role's memory was gone too |
+| both processes, with power | both disks | the same |
+| O's disk, then A's power | A's copy alone | the same; see U1 |
+
+A checkpoint changes none of these rows, since nothing reads one yet. B is not asked and its absence does not matter. If O's disk is lost *before* the release, A releases all the
+same, and then only node A has the data. That is no worse than A's RAM and disk, which are one node too, and it is open item 5 of the
+design. After any restart, nothing yet serves the data (6e).
+
+**3. Who asked the memory role.** Its only users in the product are `Prepare`, `Choose`, `Result` and the release.
+- *Repeats:* the table answers first. C's result sent again while A reads the disk for that very slot, on the same and on a new session, gets the first bytes
+  each time (`TestR9d56c2RepeatWithinARelease`).
+- *The same authority again:* closure, table and released slots stay, and the next slot follows (`TestR9d56c2TheSameAuthorityAgain`). *Another authority:* a new
+  closure, as before.
+- *CANCEL, the holder's stop, the producer, transition:* they ask the Machine, the view and the journals, never the role. A slot with a grant but no result is
+  not a candidate.
+- *Close:* the end of a round waits for a running look at the disk; afterwards the answer is "not ready", and nothing is released.
+
+**4. Order and locks.** The disk is read outside A's stream lock and the role's lock, and the role then checks that it still has the same holding. The new
+locks are the round (shared) and then the receiver; nothing that holds those waits for the role, so I see no cycle. A publication
+that fails late has no complete entry and is never released. But the worker of the sessions waits: U2.
+
+**5. T4 is closed**, and the claim holds: `Forget` is called only by `dropRefused`, which has two callers, and both ask first. `isEvidence` says
+yes whenever it cannot tell. A's own frames (grants, selections, acceptances) are never dropped.
+
+**6. The key.** *Off:* no verifier, so the role refuses every release. What runs without the key is `isEvidence`, which only keeps more, and a status
+line that is always empty. *On alone:* the configuration refuses it. *Taken away at a restart:* the role starts empty in any case, and the release
+writes nothing to a disk, so nothing is left that would need the key.
+
+## Findings
+
+**U1 (before 6c5). A half-written later frame closes the whole copy, with all the released frames in it.** Steps
+(`TestR9d56c2TornTailAfterARelease`): slot 1 is released; A is killed while its copy writes the next frame; A starts. The receiver does not open the
+copy ("normal incomplete bounded frame"), so `Holds` refuses slot 1, and the copy takes no frame any more. The three frames are whole on the disk. The
+read-only scan that the recovery uses finds them after the kill, and after a power loss that keeps only the name. It finds none if the power loss leaves the full length with
+wrong bytes, which the simulator can do and ZFS is not expected to. The copy behaves like this without 6c2 as well, but until now it was a third place;
+after 6c5 it is one of two. *Cure:* the frame at the copy's end that was never confirmed can be set aside at the open, since O
+still has it, or the copy is written through the spool and a rename, as A's own stream can be. The author's kill test does not show it: its disk
+loses every unsynced name.
+
+**U2 (before the key is used). A slow file of A's copy holds up every node.** The text says "a slow disk holds up no other slot". But `data` looks at
+the disk before each fragment, and it runs on the one worker that handles all sessions of A. Steps (`TestR9d56c2SlowCopyHoldsUpNobody`): the look takes 3 s;
+C writes, and meanwhile B's getattr fails with `UNAVAILABLE` at its read limit of 1 s (5 s in the daemon). Without the key no write reads a copy. The look has no
+time limit either. *Cure:* leave the call in `data` out. The catch-up makes the same look at each step, and until 6c5 the role
+has room for every claim of the view. If 6c5 needs it, only when the role is short of room.
+
+**U3 (for 6c5, by reading). A slot whose frames were trimmed from A's copy stays for ever.** `Holds` then gives a plain error, so the slot is held and
+reported at each step. Nothing trims today, and holding is the safe side. Once trims run and the limits fall, such slots fill the role.
+*Cure:* accept the checkpoint that covered the trim, or trim only after the release.
+
+It merges with main without a conflict. My tests ran with `-race`; the author's release tests ran once and are green. Not done: the seeded model with other seeds, the full suite, the lab.
