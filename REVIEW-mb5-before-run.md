@@ -134,3 +134,5 @@ to enforce that**, because nothing in this code can see it.
 
 **Remark, no condition:** the runbook gives a person 120 s to put an inventory or an authorization right. That is short. It could say that a new
 start of the broker process, before they are over, gives another 120 s.
+
+Checks: the quick set on `d2cb6259` passes in 249 s, lint included. Not run: the full suite, anything on f3 or on FreeBSD.
