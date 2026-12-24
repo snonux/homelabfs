@@ -41,6 +41,7 @@ const (
 	cycleWrites = 3
 
 	daemonReady = 2 * time.Minute
+	endWait     = 10 * time.Second
 	// daemonBudget: the journal may hold four times this, and the daemon trims at a
 	// part of that. The script's file has 4 MiB.
 	daemonBudget = 8 << 20
@@ -248,12 +249,22 @@ func (l *lastBytes) Write(p []byte) (int, error) {
 func (l *lastBytes) String() string { return strings.TrimSpace(string(l.b)) }
 
 // endDaemons kills what still runs: the recorder is gone, and a daemon that outlives this
-// process would hold its volume.
+// process would hold its volume. It holds that until it is dead, so this waits for it.
 func (w *writer) endDaemons() {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	var ending []*served
 	for d := range w.served {
 		_ = d.cmd.Process.Kill()
+		ending = append(ending, d)
+	}
+	w.mu.Unlock()
+	late := time.After(endWait)
+	for _, d := range ending {
+		select {
+		case <-d.exited:
+		case <-late:
+			return // a process that a kill does not end waits for its disk
+		}
 	}
 }
 
