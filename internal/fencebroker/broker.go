@@ -171,13 +171,24 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 	return b.resume(ctx, raw, d, req, pt)
 }
 
-// refused audits a refusal; contradictory records are an incident.
+// refused audits a refusal; contradictory records are an incident, unless eventOf says so.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
-	ev := EventRefused
-	if errors.Is(err, ErrIncident) || errors.Is(err, ErrCorrupt) {
-		ev = EventIncident
+	return errors.Join(err, b.audit(b.eventOf(vm, err), d, vm, 0, err.Error()))
+}
+
+// eventOf is the audit event of an error that was met while asking about vm. A tombstone
+// write that a kill interrupted before its copy blocks the guest like every incident, until the
+// write is finished by hand. But no record relies on it and none was lost, so
+// it is recorded as a refusal and says nothing against the launches that ended before.
+func (b *Broker) eventOf(vm record.UUID, err error) AuditEvent {
+	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) {
+		return EventRefused
 	}
-	return errors.Join(err, b.audit(ev, d, vm, 0, err.Error()))
+	s, ok := b.cfg.Store.(interface{ InspectCopy(record.UUID) error })
+	if ok && errors.Is(s.InspectCopy(vm), ErrInterrupted) {
+		return EventRefused
+	}
+	return EventIncident
 }
 
 // checkStore cross-checks the records before a stop request relies on them,

@@ -20,11 +20,11 @@ func (a *asker) unknownStop(l codec.NodeLaunch, nonce byte) {
 	}
 }
 
-// Finding H1: L's stop is COMPLETED. The broker is killed between store and copy of a later
-// grant, somebody repeats the grant or asks anything, and the runbook settles it: nothing
-// relied on the write. L gets no answer ever again, because that incident is recorded after
-// its end. When this fails the gap is closed: turn it round.
-func TestKnownGapAnInterruptedGrantEndsTheAnswers(t *testing.T) {
+// Finding H1, closed: L's stop is COMPLETED. The broker is killed between store and copy of a
+// later grant, somebody repeats the grant or asks anything, and the runbook settles it: nothing
+// relied on the write, so it is recorded as a refusal, once, and L's answers go on. The
+// guest is blocked until then all the same.
+func TestAnInterruptedGrantEndsNoAnswer(t *testing.T) {
 	t.Parallel()
 	met := 0
 	for kill := range 6 {
@@ -41,35 +41,86 @@ func TestKnownGapAnInterruptedGrantEndsTheAnswers(t *testing.T) {
 			continue
 		}
 		met++
-		if err := a.Authorize(a.Fresh(1)); !errors.Is(err, fencebroker.ErrInterrupted) && !errors.Is(err, fencebroker.ErrIncident) {
+		audits := a.audits()
+		for range 3 {
+			if err := a.Authorize(a.Fresh(1)); !errors.Is(err, fencebroker.ErrIncident) {
+				t.Fatal(err)
+			}
+			if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); !errors.Is(err, fencebroker.ErrIncident) {
+				t.Fatal(err)
+			}
+			a.refused("not settled", a.Old(0), fencebroker.ErrIncident)
+		}
+		if _, err := a.b.Submit(t.Context(), a.RequestOn(0, a.Fresh(1), 9)); !errors.Is(err, fencebroker.ErrIncident) {
 			t.Fatal(err)
+		}
+		if n := a.audits() - audits; n != 2 || a.incidents() != 0 {
+			t.Errorf("%d records, %d incidents", n, a.incidents())
 		}
 		a.settle()
 		a.grant(a.Fresh(1))
 		if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); err != nil {
 			t.Fatalf("not settled: %v", err)
 		}
-		a.refused("settled (else the gap is closed)", a.Old(0), fencebroker.ErrIncident)
+		a.accepted("settled", a.Old(0), first, 3)
 	}
 	if met != 1 {
 		t.Errorf("%d kills between store and copy", met)
 	}
 }
 
-// Finding H2: a later launch was granted and ran while L's stop was UNKNOWN, and is the first
-// to be stopped. Its revocation takes the grant out of the tombstone, so the end of L, seen
-// after all this, passes for one that was seen before any later launch. When
-// this fails the gap is closed: turn it round.
-func TestKnownGapAStoppedGrantIsForgotten(t *testing.T) {
+// The other side of H1: a copy that was put back, or a difference that a record relies on,
+// stays an incident and ends the answers, although a runbook step makes the two equal.
+func TestACopyThatWasPutBackStaysAnIncident(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	a.stop(a.Old(0), 1)
+	copied := stored(t, a.copy)
+	a.grant(a.Fresh(1)) // confirmed: its audit record relies on the copy
+	a.copy = memStore(t, copied)
+	a.start(&lifeline{left: -1})
+	if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); !errors.Is(err, fencebroker.ErrIncident) {
+		t.Fatal(err)
+	}
+	if a.incidents() != 1 {
+		t.Errorf("%d incidents", a.incidents())
+	}
+	a.settle()
+	a.refused("put back", a.Old(0), fencebroker.ErrIncident)
+}
+
+func (a *asker) audits() int {
+	a.t.Helper()
+	recs, err := a.b.Audit()
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return len(recs)
+}
+
+func (a *asker) giveUp(l codec.NodeLaunch) {
+	a.t.Helper()
+	if err := a.b.GiveUpProof(a.t.Context(), a.VM(0), l, "a person"); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// Finding H2, closed: a later launch was granted and ran while L's stop was UNKNOWN, and is
+// the first to be stopped. Its revocation takes the grant out of the tombstone, but the
+// revisions tell that something came between L's revocation and the end that was seen.
+func TestAStoppedGrantIsNotForgotten(t *testing.T) {
 	t.Parallel()
 	a := newAsker(t)
 	a.unknownStop(a.Old(0), 1)
+	a.giveUp(a.Old(0))
 	a.grant(a.Fresh(1))
 	if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); err != nil {
 		t.Fatal(err)
 	}
-	a.stop(a.Fresh(1), 2)
-	a.accepted("the gap is closed if this is refused", a.Old(0), a.stop(a.Old(0), 3), 3)
+	second := a.stop(a.Fresh(1), 2)
+	a.stop(a.Old(0), 3)
+	a.refused("seen too late", a.Old(0), fencebroker.ErrHistory)
+	a.accepted("the later launch itself", a.Fresh(1), second, 3)
 }
 
 // Finding H3: the guard of a first proof together with the history of an older answer is the
@@ -199,7 +250,10 @@ func TestOnlyAnUnrecordedRevocationEscapesTheFloor(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				b.grant(b.Fresh(2))
+				if err := b.Authorize(b.Fresh(2)); errors.Is(err, fencebroker.ErrUnproven) {
+					b.giveUp(b.Fresh(1))
+					b.grant(b.Fresh(2))
+				}
 				b.grant(b.Fresh(3))
 				b.floor = codec.Floor{Guard: s.Guard, History: s.History}
 				b.Present(b.Old(0), b.Views()...)

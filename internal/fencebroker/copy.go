@@ -114,6 +114,13 @@ func WithCopy(store, copy Store) (Store, error) {
 // HasCopy says that every tombstone it returns was compared with an external copy.
 func (c *copiedStore) HasCopy() bool { return true }
 
+// InspectCopy is InspectCopy between the store and its copy.
+func (c *copiedStore) InspectCopy(vm record.UUID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return InspectCopy(c.store, c.copy, vm)
+}
+
 func (c *copiedStore) Get(name string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

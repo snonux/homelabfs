@@ -27,6 +27,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 var (
@@ -164,6 +165,11 @@ func openCopied(dir, copyDir string, uid int) (*Copied, error) {
 
 // HasCopy says that every tombstone it returns was compared with the copy.
 func (c *Copied) HasCopy() bool { return true }
+
+// InspectCopy says how the copy of vm's tombstone relates to the store.
+func (c *Copied) InspectCopy(vm record.UUID) error {
+	return fencebroker.InspectCopy(c.store, c.copy, vm)
+}
 
 // Close releases the store and the copy.
 func (c *Copied) Close() error { return errors.Join(c.store.Close(), c.copy.Close()) }

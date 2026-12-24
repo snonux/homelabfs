@@ -178,7 +178,7 @@ func (b *Broker) checkGuard(req codec.Request, st opState) ([]byte, error) {
 	default:
 		return raw, nil
 	}
-	return nil, errors.Join(err, b.audit(EventIncident, st.Request, req.Target.VM, st.Attempts, err.Error()))
+	return nil, errors.Join(err, b.audit(b.eventOf(req.Target.VM, err), st.Request, req.Target.VM, st.Attempts, err.Error()))
 }
 
 func (b *Broker) call(req codec.Request, t codec.EnrolledTarget, st opState, deadline time.Time) Call {

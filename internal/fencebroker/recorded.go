@@ -31,7 +31,7 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 	if op, ok := v.open(vm); ok {
 		return nil, fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
 	}
-	if !v.exists || !v.guard.revokedExactly(q.Target.Launch) {
+	if !v.exists || v.guard.revocation(q.Target.Launch) == (revocation{}) {
 		return nil, fmt.Errorf("%w: launch %v on VM %v is not revoked", ErrNotFound, q.Target.Launch.Launch, vm)
 	}
 	op, err := b.completedStop(v, q.Target)
@@ -81,7 +81,8 @@ func (b *Broker) mayAsk(q codec.StopQuestion) error {
 }
 
 // met records an incident that was met outside a stop request, so that it is known after
-// somebody has put the records right. A caller that meets the same one again adds nothing.
+// somebody has put the records right. The same one again adds nothing, also after others, as long
+// as only refusals and incidents of the VM were recorded since.
 func (b *Broker) met(vm record.UUID, err error) error {
 	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) {
 		return err
@@ -92,20 +93,26 @@ func (b *Broker) met(vm record.UUID, err error) error {
 	}
 	detail := err.Error()
 	detail = detail[:min(len(detail), maxReason)]
+	ev := b.eventOf(vm, err)
 	for _, a := range slices.Backward(audits) {
-		if a.VM == vm {
-			if a.Event == EventIncident && a.Detail == detail {
-				return err
-			}
+		switch {
+		case a.VM != vm:
+			continue
+		case a.Event == ev && a.Detail == detail:
+			return err
+		}
+		if a.Event != EventIncident && a.Event != EventRefused {
 			break
 		}
 	}
-	return errors.Join(err, b.audit(EventIncident, record.Hash{}, vm, 0, detail))
+	return errors.Join(err, b.audit(ev, record.Hash{}, vm, 0, detail))
 }
 
 // completedStop returns the completed operation on exactly t, after a check of its stored
 // attestation. The tombstone may name an earlier request for the launch, one that ended
-// UNKNOWN.
+// UNKNOWN. But every revision is a grant or a revocation of another launch, so the end must have
+// been seen at the revision at which the launch was revoked: a grant that was
+// stopped since is not in the tombstone any more, but it was counted.
 func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	i := slices.IndexFunc(v.ops, func(op stored) bool { return op.state.Step == StepCompleted && op.req.Target == t })
 	if i < 0 {
@@ -118,6 +125,14 @@ func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	}
 	if op.req.AllowlistSHA256 != b.allowDigest {
 		return stored{}, fmt.Errorf("%w: launch %v was stopped under another allowlist", ErrTarget, t.Launch.Launch)
+	}
+	first, err := readState(b.cfg.Store, v.guard.revocation(t.Launch).Request)
+	if err != nil {
+		return stored{}, err
+	}
+	if g.Revision != first.GuardRevision {
+		return stored{}, fmt.Errorf("%w: the end of launch %v was seen at guard revision %d, but it was revoked at %d: a later launch may have run before",
+			ErrHistory, t.Launch.Launch, g.Revision, first.GuardRevision)
 	}
 	if !v.guard.without(g) {
 		return stored{}, fmt.Errorf("%w: the tombstone of revision %d, at which the end of launch %v was seen, held a grant for a later launch",
@@ -221,7 +236,12 @@ func (b *Broker) holds(v vmRecords, vm record.UUID, f codec.Floor) error {
 	return lost
 }
 
-// revokedExactly reports whether l itself is revoked, not only one of its identities.
-func (t tombstone) revokedExactly(l codec.NodeLaunch) bool {
-	return slices.ContainsFunc(t.Revoked, func(r revocation) bool { return r.Launch == l })
+// revocation returns that of exactly l, or a zero one.
+func (t tombstone) revocation(l codec.NodeLaunch) revocation {
+	for _, r := range t.Revoked {
+		if r.Launch == l {
+			return r
+		}
+	}
+	return revocation{}
 }

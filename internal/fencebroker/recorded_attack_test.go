@@ -73,7 +73,7 @@ func TestASettledIncidentEndsNoLaterAnswer(t *testing.T) {
 		if err := a.Verify(first); err != nil {
 			t.Fatalf("the first proof: %v", err)
 		}
-		if (a.incidents() > 0) != asked {
+		if a.incidents() > 0 {
 			t.Errorf("asked %v: %d incidents", asked, a.incidents())
 		}
 		a.accepted("settled before the stop", a.Old(0), first, 1)
