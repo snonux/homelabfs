@@ -225,10 +225,15 @@ Baseline and manifest are not counted: they may go below the limit once, and the
 | What | Dropped |
 |---|---|
 | archive artifacts, and every manifest of the chain (the proof walks back through them) | never |
-| what the current checkpoint names; what a release, a snapshot set or a running transfer names | never |
+| all that a **kept** checkpoint needs: what its manifest names, *and* the claim artifacts, which only its baseline names. Kept are the current one and each that a release, a snapshot set or a running transfer names | never |
+| the stores of earlier closures, each in a directory of its own, which nobody opens any more: they may hold the only copy of trimmed frames | never, until a rule of their own |
 | `damaged-` files | never by the daemon: they are evidence |
-| `tmp-` files | at every open, as today |
-| artifacts that no manifest names; baselines of superseded checkpoints | later, by a rule of its own; not while a book is in doubt (S1) |
+| `tmp-` files | at every open of their store, as today; only A opens one, so on a former A they stay |
+| **the rest**: baselines and claim artifacts of superseded checkpoints that no kept baseline names, and what an attempt left that neither a manifest nor a kept baseline names | later, by the dropping rule (step 5 below) |
+
+A baseline that cannot be read names nothing, so while one of a kept checkpoint cannot be read, no claim artifact
+goes. Each checkpoint has a copy of the volume in its baseline, up to 1 GiB, so on a small disk superseded
+baselines fill the archive long before the frames do.
 
 **What a full archive does to writes.** At first nothing: they go on while the archive stands still. Without new
 checkpoints nothing more is trimmed, so the streams grow, and one of two bounds ends it, both before a write is
@@ -258,12 +263,19 @@ The archive never says that a frame is *not needed*, nor who needs it.
 A reader takes the journal first. Two different frames for one sequence are `ErrCorrupt`, never a choice, and a
 frame in neither is a named gap, never skipped. *No such reader is built.*
 
-**Order from here, and S1.** (1) this limit; (2) the archive on every replica; (3) the write floor; (4) **the
-cure of S1**; (5) the lease and the first trim. S1 of the
+**Order from here, and S1.** (1) this limit; (2) the archive on every replica, where one that is *full* stops the
+trims of all nodes, like one that is away; (3) the write floor; (4) **the cure of S1**; (5) the dropping rule;
+(6) the lease and the first trim. Nothing is dropped while a book is in doubt: a forgotten set may name it. S1 of the
 [review](https://github.com/snonux/homelabfs/blob/hb5-review-h1h4/REVIEW-hb5-h1-h4.md): a record book that was
 healed, or is new on a node that has written before, stays in doubt until every replica's book was read; in
 doubt its pins are an error, so no lease is given. It must come before any lease holder with `Records`. The
 archive is no substitute: it keeps the frames of a forgotten snapshot set, but not that they belong to one.
+
+A replica that is gone for good would leave the doubt for ever. So an **operator** can end it, by a command and never
+the daemon by itself: it names each replica whose book was not read, says that snapshot sets which only that one
+knew lose their pins, and needs the digest of this plan to go on, like
+[journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal). The decision stays in the book. If
+such a node comes back, its book is read all the same, and a set that it knew is reported, not taken for whole.
 
 ## Before any lease holder
 
