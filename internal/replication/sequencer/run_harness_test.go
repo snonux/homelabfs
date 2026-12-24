@@ -1,6 +1,7 @@
 package sequencer_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -62,19 +63,31 @@ func (headView) Publish(context.Context, logicalview.Evidence) error { return ni
 type renames struct {
 	published []uint64
 	extra     int
+	full      bool // as much as the service's planner can say: see Plan
 }
 
-func (p *renames) Plan(record.TxnID, record.OriginalRequest, record.Credentials) (origintxn.Plan, fsapi.TransactionCode) {
+func (p *renames) Plan(_ record.TxnID, _ record.OriginalRequest, credentials record.Credentials) (origintxn.Plan, fsapi.TransactionCode) {
 	object := record.ObjectID{Home: volume, Allocation: uid(71)}
 	from, to := record.ObjectID{Home: volume, Allocation: uid(72)}, record.ObjectID{Home: second, Allocation: uid(73)}
 	plan := origintxn.Plan{Participants: []record.UUID{volume, second}, Source: object,
-		Intent: record.Intent{Kind: 7, Arguments: record.Rename{SourceParent: from, SourceName: "a", Source: object, DestinationParent: to, DestinationName: "b", Policy: 1, Noop: true}},
+		Intent: record.Intent{Kind: 7, Arguments: record.Rename{SourceParent: from, SourceName: "a", Source: object, DestinationParent: to, DestinationName: "b", Policy: 1, Noop: !p.full}},
 		Redo: map[record.UUID]record.Redo{
 			volume: {Entries: []record.EntryEdit{{Parent: from, Name: "a", Before: record.EntryState{Revision: 1, Target: &object}, After: record.EntryState{Revision: 2}}}},
 			second: {Entries: []record.EntryEdit{{Parent: to, Name: "b", Before: record.EntryState{}, After: record.EntryState{Revision: 1, Target: &object}}}}}}
 	redo := plan.Redo[volume]
 	for i := 1; i < p.extra; i++ {
 		redo.Entries = append(redo.Entries, record.EntryEdit{Parent: from, Name: fmt.Sprintf("b%0200d", i), Before: record.EntryState{}, After: record.EntryState{Revision: 1, Target: &object}})
+	}
+	if p.full { // four authorizations with the credentials, and a symlink that replaces another
+		replaced := record.ObjectID{Home: volume, Allocation: uid(74)}
+		for _, o := range []record.ObjectID{object, from, replaced, to} {
+			plan.Authorizations = append(plan.Authorizations, record.Authorization{Object: o, ObjectRevision: 1, View: uid(55), PolicyRevision: 1, Credentials: credentials})
+		}
+		for _, o := range []record.ObjectID{object, replaced} {
+			edit := record.ObjectEdit{Object: o, ExpectedRevision: 1, After: record.Metadata{Revision: 2, Type: 3, Size: 4096, Nlink: 1, SymlinkText: bytes.Repeat([]byte("s"), 4096)}}
+			redo.Objects = append(redo.Objects, edit)
+			plan.Intent.SelectedMetadata = append(plan.Intent.SelectedMetadata, edit)
+		}
 	}
 	plan.Redo[volume] = redo
 	return plan, 0

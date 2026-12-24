@@ -43,7 +43,8 @@ func TestARunAsksForWhatItsFramesNeed(t *testing.T) {
 		limit  int
 	}{
 		"small":   {nil, []string{"a"}, 4 << 20},
-		"largest": {groups, path, 32 << 20},
+		"groups":  {groups, []string{"a"}, 8 << 20},
+		"largest": {groups, path, 8 << 20},
 	} {
 		for who, o := range map[string]record.Launch{"remote": launchO1, "owner": launchA} {
 			t.Run(name+" "+who, func(t *testing.T) {
@@ -58,6 +59,7 @@ func TestARunAsksForWhatItsFramesNeed(t *testing.T) {
 					t.Fatal(err)
 				}
 				x.settle()
+				x.plans.full = c.groups != nil
 				declined := map[uint16]bool{}
 				x.intercept = func(m origintxn.Message) bool {
 					if m.Kind == origintxn.MsgGrant && !m.Memory && !declined[m.Grant.Kind] {
@@ -114,7 +116,7 @@ func TestATurnRefusesFramesBeyondItsRoom(t *testing.T) {
 	x.step(sequencer.RunStarted)
 	slot, _ := turn.Next()
 	err = turn.Grant(slot, volume, func(uint64) ([]byte, record.NormalRef, error) { return make([]byte, 11), record.NormalRef{}, nil })
-	if !errors.Is(err, fsapi.Invalid) || len(x.ledgers[volume].refs) != 0 || x.machine.Spent() {
+	if !errors.Is(err, fsapi.Invalid) || !strings.Contains(err.Error(), "beyond the run's room") || len(x.ledgers[volume].refs) != 0 || x.machine.Spent() {
 		t.Fatalf("grant: %v, %d frames", err, len(x.ledgers[volume].refs))
 	}
 }
@@ -192,5 +194,46 @@ func TestAHeldRunIsTakenBackOnlyWithoutAGrant(t *testing.T) {
 				t.Fatalf("a run with a grant was taken back: %+v", x.replies)
 			}
 		})
+	}
+}
+
+// Only the runs of the session that ended go, also from the queue.
+func TestAnEndedSessionTakesOnlyItsRuns(t *testing.T) {
+	x := newMixed(t)
+	x.setup(launchO1)
+	x.settle()
+	x.rename(launchO1, 1)
+	x.rename(launchO2, 2)
+	if err := x.machine.Withdraw(uid(launchO1.Node[15] + 208)); err != nil {
+		t.Fatal(err)
+	}
+	x.settle()
+	if len(x.replies) != 2 || x.replies[0].State != origintxn.Unknown || x.replies[1].State != origintxn.Committed || x.replies[1].ID.Request.Number != 2 {
+		t.Fatalf("replies %+v", x.replies)
+	}
+}
+
+// A successor's first run waits for room and keeps its place: it is not taken back, and
+// a write goes only after it.
+func TestTheFirstRunIsNotTakenBack(t *testing.T) {
+	x := newMixed(t)
+	x.ledgers[second].room = 0
+	first, err := x.machine.SubmitRun(origintxn.RunRequest{Origin: launchA, Volume: volume, Operations: []record.UUID{uid(90)}, Slots: 1, First: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.write(launchO1, 1)
+	for range 2 {
+		if _, err := x.advance(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if denied, err := x.machine.DenyWaiting(t.Context()); denied || err != nil || first.State() == origintxn.TurnRefused || !x.machine.Between() {
+		t.Fatalf("denied %v, %v, state %v", denied, err, first.State())
+	}
+	x.ledgers[second].room = 1 << 30
+	x.step(sequencer.RunStarted)
+	if first.State() != origintxn.TurnHeld || x.net.count("grant") != 0 {
+		t.Fatal("the first run lost its place")
 	}
 }

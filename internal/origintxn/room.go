@@ -27,13 +27,14 @@ func (s *Sequencer) grantBytes(content int) int {
 }
 
 // content bounds what the request and its plan add to a grant. The claim has the whole
-// request; the bind and the prepares have the plan.
+// request; the bind and the prepares have the plan. The bind names the credentials five
+// times: its own, and with source, both parents and the object that is replaced.
 func (t *txn) content() int {
 	b, err := record.EncodeOriginal(t.req.Original)
 	if err != nil {
 		return planContent // Execute has encoded it before
 	}
-	return planContent + len(b) + 4*len(t.req.Credentials.Groups)
+	return planContent + len(b) + 5*4*len(t.req.Credentials.Groups)
 }
 
 // fits says whether each grant that carries the plan stays in the run's room. It encodes

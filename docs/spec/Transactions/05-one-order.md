@@ -94,8 +94,8 @@ holds. Each choice is
      and by the end of its session (`RunRequest.Session`); one of several sessions
      belongs to none. A run that is taken back is answered at once, also behind a
      stuck one, and `Gate.Leave` then ends a wait too. The room is counted in bytes
-     by what the frames say (`origintxn/room.go`), not by `MaxFrame`: about 2 MiB in
-     each stream for a small rename over two volumes. A plan that needs more is
+     by what the frames say (`origintxn/room.go`), not by `MaxFrame`: 2.2 MiB in
+     each stream for a small rename over two volumes, 6.6 MiB for the largest. A plan that needs more is
      rejected with `ResourceLimit` before it is bound, and the Machine refuses a frame
      beyond the room.
      *Whoever builds `Reserver`* counts these bytes, with the largest frame of each
