@@ -2,7 +2,60 @@
 
 > **What:** independent review of the write floor, the cure of H1 (a full disk after the grant ends all writing for
 > good). **When:** before the merge, and before a node with `all_origin_client_io` runs on a disk that can fill.
-> **Sections:** Last look before the merge (this decides); then the first look: Verdict; Conditions; Findings; The attacks; Not checked; What ran.
+> **Sections:** `hb5-floor-trim` (a change of its own, with its own verdict); Last look at `hb5-floor` before the merge (this decides for it); then the first look: Verdict; Conditions; Findings; The attacks; Not checked; What ran.
+
+## hb5-floor-trim, 35e123a4
+
+**PASS with conditions.** D1 is done: a release asks for room, for all three kinds of streams, and without room it writes nothing.
+
+| | Condition | Due |
+| --- | --- | --- |
+| T1 | with trims off a copy takes no checkpoint below what is kept | with the merge of `hb5-floor-trim` |
+| T2 | a low node can trim its copies too: it keeps the newest checkpoint of a replica that it can compare with its own frames | before the first trim |
+| T3 | the question before a release covers the checkpoints in front of it, the intent and the anchor as well (below) | before the first trim |
+
+**T1. The addition acts with trims off (test).** `trimWaits` goes by the kind of the frame alone. In a world without a lease holder and without a
+reserve, B at the kept mark took 10 checkpoints of A. They come only in front of an ordinary frame, so they are few, and they stop at one slot;
+but nothing ever gives that room back. A release needs no switch, there is none without trims. *Cure:* a checkpoint counts only if this node's own
+stream has its reserve on (`trimmed(Own.Reserve())`, as `flushTurn` does); ask that only after the ordinary question said no, since `Reserve` is slow
+with many streams. `TestReviewShowsCopiesGoDownWithTrimsOff`.
+
+**What the open write can lose: nothing (test).** 60 small checkpoints one after the other, each taking 130 KiB: 16 are taken, then one whole slot is
+left. The question and the write are one step under the receiver's lock, for copies, own checkpoints and releases alike. The second slot in doubt can lose all
+of its room, as before. But the checkpoints can also take the room of what they make way for: **the release behind those 16 found none**, and then nothing
+frees any. With real files of some KiB it takes far more of them. `TestReviewManyCopiedCheckpointsBeforeARelease`.
+
+**Lock order: right (test, also with the race detector).** Own stream, then receiver, everywhere: flush, a copy's trim and `releaseRoom`; `Ingest` takes only the
+receiver's lock and never the own stream's (read). Trims of all kinds, flushes, copies, writes, looks at the state and a disk that comes and goes,
+for 3 s: nothing hung, no race, and all trims ended. A stop while the question hangs ends once the disk answers. New: the receiver is held
+during the question, so with a hanging disk its status waits too (F3 again). `TestReviewReleaseRoomLockOrder`.
+
+**A release that fails (test).** Each step from the spool on failed once with a full disk. Before the rename: no frame, no file left in the spool, the stream
+goes on, and the trim ends later. The rename itself and the directory syncs after it close the own stream until a restart, as for any append, and the trims
+stop with it. The question makes that rare; it cannot rule it out. `TestReviewAReleaseFailsAtEachStep`.
+
+### A simple rule for what stays open
+
+**Not "only when every node reports room".** A low node gets room only from trims, so one such node would end all trims for good, its own too. A report is
+also old by the time it is used. The rule is the other way round: **a low node trims for itself first, and that needs nothing that it lacks.**
+
+1. *Its own streams: works today (test).* B at the kept mark, without the last ordinary frames of A and C, trimmed its own and its earlier stream: the others
+   take B's release. Then it has room, takes the ordinary frames, and the others' releases behind them.
+2. *Its copies: does not work (test), and they are most of its disk.* A has confirmed more of C's stream than B holds. B cannot compare that checkpoint
+   with a frame, so A counts as "UNKNOWN: no durable receiver checkpoint". If B's own stream has nothing sealed either, B is stuck. *Cure (T2):* B keeps, beside
+   the newest checkpoint of each replica, the newest one within its own copy. It stays true, since what a launch has confirmed only grows. With that
+   fed in by the test, B trimmed its copy with no more room. `TestReviewALowNodeFreesItself`.
+3. *Intent and anchor (T3):* ask once, before the release, for all three files, and leave some room for a release when checkpoints are copied (one more frame
+   is enough). Do not ask again before the intent: at that point waiting helps nobody, both are small, and the unlinks that free the room follow at once (read).
+
+With 1 to 3 the ordinary frame needs no rule of its own. What is left is a node whose streams have nothing sealed that a checkpoint covers: only more disk helps there, and
+the text should say so. `TestReviewShowsAnOrdinaryFrameHoldsUpTheOthersTrims` shows today's state.
+
+**Text:** right against the code, but "What a trim waits for goes on down to one slot" must say "only with trims on" once T1 is in.
+
+**Not checked:** real ZFS, a real small disk with trims, the size of real releases on disk, two low nodes at once. **D3** is not in this branch; it comes with my tests.
+**Ran:** tests on `hb5-review-floor-tests` (`internal/normalnode/review_floor_trim_test.go`, `internal/replication/receiver/review_floor_test.go`), which has 35e123a4
+merged in: for `hb5-floor` alone take 662cd261. Quick set: still running. Full race suite: not run, by the rule.
 
 ## Last look before the merge, 28917bd5
 
