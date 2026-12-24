@@ -307,3 +307,74 @@ func (a *asker) proofOf(l codec.NodeLaunch) (jr.Hash, bool) {
 	}
 	return s.Proof, true
 }
+
+// Two contradictions that are met in turn are recorded once each. But one that comes again after a
+// later stop has COMPLETED is a new one, also with the same words, and ends that launch's answers.
+func TestAnIncidentIsRecordedAgainAfterALaterStop(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	a.stop(a.Old(0), 1)
+	guard := fencebroker.TombstonePath(a.VM(0))
+	meet := func(raw []byte) {
+		t.Helper()
+		s := stored(t, a.store)
+		delete(s, guard)
+		a.store = memStore(t, s)
+		if raw != nil {
+			put(t, a.store, guard, raw)
+		}
+		a.start(&lifeline{left: -1})
+		if err := a.b.CheckLaunch(a.VM(0), a.Old(0)); !errors.Is(err, fencebroker.ErrIncident) {
+			t.Fatal(err)
+		}
+	}
+	settle := func() {
+		put(t, a.store, guard, get(t, a.copy, guard))
+		a.start(&lifeline{left: -1})
+	}
+	for range 3 {
+		meet(nil)
+		meet([]byte("torn"))
+	}
+	if n := a.incidents(); n != 2 {
+		t.Errorf("%d incidents for two that alternate", n)
+	}
+	settle()
+	a.grant(a.Fresh(1))
+	second := a.stop(a.Fresh(1), 2)
+	a.accepted("ended after them", a.Fresh(1), second, 3)
+	meet(nil)
+	settle()
+	if n := a.incidents(); n != 3 {
+		t.Errorf("%d incidents after the first came again", n)
+	}
+	a.refused("the first came again", a.Fresh(1), fencebroker.ErrIncident)
+}
+
+// H4: a grant from before L's end, or one of another guest, makes no name right.
+func TestOnlyALaterGrantOfThisGuestNamesALaunch(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	a.stop(a.Old(0), 1)
+	a.grant(a.Fresh(1)) // never stopped, and replaced
+	a.grant(a.Fresh(2))
+	a.stop(a.Fresh(2), 2)
+	a.Present(a.Fresh(1))
+	if _, err := a.b.RecordedStop(t.Context(), a.question(a.Fresh(2))); !errors.Is(err, fencebroker.ErrCollateral) {
+		t.Errorf("granted before the end: %v", err)
+	}
+
+	a.Host(false, 0)
+	if err := completed(a.b.Submit(t.Context(), a.RequestOn(1, a.Old(1), 3))); err != nil {
+		t.Fatal(err)
+	}
+	other := a.Fresh(3)
+	other.Node = a.Old(1).Node
+	if err := a.b.AuthorizeRecoveryLaunch(t.Context(), a.VM(1), other, jr.Artifact{Kind: 6, ID: jr.UUID{7}, Length: 1, SHA256: jr.Hash{7}}); err != nil {
+		t.Fatal(err)
+	}
+	a.Present(a.Fresh(3))
+	if _, err := a.b.RecordedStop(t.Context(), a.question(a.Fresh(2))); !errors.Is(err, fencebroker.ErrCollateral) {
+		t.Errorf("granted to another guest: %v", err)
+	}
+}
