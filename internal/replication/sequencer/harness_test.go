@@ -162,6 +162,15 @@ type fixture struct {
 	shared    *sequencer.StreamAllocator          // A's stream when the shared allocator is configured
 	grantRaw  []byte                              // one real grant frame, for allocator tests
 	real      map[record.Launch]*memory.Recipient // nil: M's acceptances are made up
+	learn     func([][]byte) error                // B's order; nil: it checks none
+}
+
+// toB gives B, before a grant whose M it is, the certificates that it lacks, as the wire does.
+func (f *fixture) toB(m record.Launch) error {
+	if m != launchB || f.learn == nil {
+		return nil
+	}
+	return f.learn(f.machine.Unseen())
 }
 
 func newAuthority() record.NormalAuthority {

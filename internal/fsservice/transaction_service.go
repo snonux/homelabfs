@@ -87,6 +87,9 @@ type TransactionConfig struct {
 	Caches       []TransactionCache
 	FreshHistory bool
 	Gate         TransactionGate
+	// Stuck says why the closure's holder may never end, or nil: with one order for all
+	// grants the Machine's (sequencer.Machine.Stuck). Nil: nothing is ever stuck.
+	Stuck func() error
 
 	Clock         fsapi.Clock
 	Random        io.Reader
@@ -319,6 +322,11 @@ func (s *TransactionService) fail(err error) {
 
 func (s *TransactionService) abandon() {
 	s.cancel()
+	s.unsure()
+}
+
+// unsure answers every waiter INDETERMINATE. It resolves nothing.
+func (s *TransactionService) unsure() {
 	for id, r := range s.open {
 		finish(uncertain(id, fsapi.MissingAuthority), append(r.waiters, r.conflicts...))
 		r.waiters, r.conflicts = nil, nil
@@ -540,6 +548,9 @@ func (s *TransactionService) status(id fsapi.TransactionID) fsapi.TransactionOut
 	}
 	if r.terminal != nil {
 		return *r.terminal
+	}
+	if s.stuck() {
+		return uncertain(id, fsapi.MissingAuthority)
 	}
 	p, ok := s.seq.Progress(id)
 	if !ok || !p.Claimed {
@@ -779,6 +790,23 @@ func (s *TransactionService) settle() {
 	}
 	s.settleRetirements()
 	s.settleResumption()
+	if s.stuck() {
+		s.unsure() // what is proved got its answer above
+	}
+}
+
+// stuck is no outcome: B is lost and may still have retained the last phase, so what the
+// holder did stays open, and is answered as proved if the proof comes after all.
+func (s *TransactionService) stuck() bool { return s.config.Stuck != nil && s.config.Stuck() != nil }
+
+// Recheck answers whoever waits for a holder that is Stuck now. The caller asks when B's
+// word was taken back, for then no message may come any more.
+func (s *TransactionService) Recheck() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.down() {
+		s.pump()
+	}
 }
 
 // outcome translates a protected TxnResult. Every position and the decision

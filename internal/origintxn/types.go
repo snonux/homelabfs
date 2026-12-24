@@ -105,7 +105,9 @@ type Planner interface {
 	Discard(id record.TxnID)
 }
 
-// Log is O's journal: an appended frame is durable only after Sync.
+// Log is O's journal: an appended frame is durable only after Sync. After a Sync that
+// failed, a later one gives no error only if it covers every frame appended before; a log
+// that cannot know that keeps its error, as the service's does.
 type Log interface {
 	Append(frame []byte) error
 	Sync() error
