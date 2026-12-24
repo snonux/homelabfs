@@ -280,7 +280,7 @@ func TestRequestQueuedAfterItsSessionClosed(t *testing.T) {
 	}
 	command := fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: root, Name: "late", Mode: 0o644, Flags: clientFlags}
 	late := func(session fsapi.UUID) record.UUID {
-		wire, _, err := c.clients[roleC].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, stream)
+		wire, _, err := c.clients[roleC].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, stream, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
