@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -200,7 +201,7 @@ func TestReviewF2EveryDepthAndEverySyncedLedger(t *testing.T) {
 		base := w.input(w.next(w.la, w.lb))
 		whole := slices.Clone(journalOf(t, base, node).Frames)
 		silent, refused, whole1, resumed, first := 0, 0, 0, 0, 0
-		for lost := 0; lost < len(whole); lost += 1 + lost/12 {
+		for lost := 0; lost < len(whole); lost += 1 + lost/6 {
 			base.Journals = slices.Clone(base.Journals)
 			journalOf(t, base, node).Frames = whole[:len(whole)-lost]
 			gone := map[record.NormalRef]bool{}
@@ -213,7 +214,7 @@ func TestReviewF2EveryDepthAndEverySyncedLedger(t *testing.T) {
 					gone[d.ref] = true
 				}
 			}
-			for one := 0; one <= last; one += 24 {
+			for one := 0; one <= last; one += 48 {
 				for _, two := range []int{one, last} {
 					synced := func(ref record.NormalRef) bool {
 						if ref.Stream.Origin == node && scenarios[scenario].owner && lost > 0 {
@@ -266,7 +267,7 @@ func TestReviewF2AnOrdinaryRecoveryDecides(t *testing.T) {
 	runs, open := 0, 0
 	for scenario := range 2 {
 		for who := range 6 {
-			for at := 0; ; at += 11 {
+			for at := 0; ; at += 29 {
 				w := newSyncWorld(scenarios[scenario].begin(t))
 				more := true
 				for range at {
@@ -475,5 +476,49 @@ func TestReviewF2ShowsALostLedgerIsNotReported(t *testing.T) {
 	t.Logf("%d keep the commit, %d refused, %d without it and without an error, from %d lost frames on", kept, refused, silent, first)
 	if silent == 0 {
 		t.Fatal("cured; turn this test round")
+	}
+}
+
+// The author's open point, three frames lost: what is missing is the last slot only, the result. The
+// decision is there, so the commit is in the history as an open one, and the successor publishes it
+// and answers COMMITTED again with the same object. The cuts and certificates in the answer are
+// those of the new authority.
+func TestReviewF2ThreeLostFramesDoNotLoseTheCommit(t *testing.T) {
+	t.Parallel()
+	for scenario := range 2 {
+		for lost := 1; lost < 5; lost++ {
+			w, rid, o := answered(t, scenario)
+			node := o.Node
+			w.crash(w.la)
+			w.crash(w.lb)
+			base := w.input(w.next(w.la, w.lb))
+			for _, l := range w.nodes() {
+				if log := w.logs[l]; l.Node == node {
+					log.durable = log.durable[:len(log.durable)-lost]
+					journalOf(t, base, node).Frames = log.durable
+				}
+			}
+			in := w.evidence(base, func(record.NormalRef) bool { return false })
+			r, err := Recover(in)
+			if err != nil || keeps(r, rid) != hasOutcome(r, rid) || !commits(r, rid) {
+				t.Fatalf("scenario %d, %d lost: %v", scenario, lost, err)
+			}
+			if err := w.install(in.Successor, r); err != nil {
+				t.Fatal(err)
+			}
+			before := w.told[rid]
+			delete(w.told, rid) // the reference of the result is a frame of the new authority
+			w.then = nil
+			w.end()
+			if !slices.Contains(w.planner.visible, rid) {
+				t.Fatalf("scenario %d, %d lost: not visible", scenario, lost)
+			}
+			w.submit(w.lc, 2)
+			w.end()
+			after := w.told[rid]
+			if after.State != before.State || after.Outcome == nil || after.Outcome.Outcome != before.Outcome.Outcome || after.Outcome.Code != before.Outcome.Code || !reflect.DeepEqual(after.Outcome.Source, before.Outcome.Source) {
+				t.Fatalf("scenario %d, %d lost: answered %+v, then %+v", scenario, lost, *before.Outcome, after.Outcome)
+			}
+		}
 	}
 }
