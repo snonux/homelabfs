@@ -107,7 +107,9 @@ func New(c Config) (*Machine, error) {
 }
 
 // Submit queues one origin request fairly by origin peer. A duplicate
-// operation identity, queued or outstanding, is refused with fsapi.Exists.
+// operation identity, queued or outstanding, is refused with fsapi.Exists. A
+// request for which the budget has no room is admission.ErrCapacity and leaves
+// nothing behind; its caller may answer it with Busy.
 func (m *Machine) Submit(r Request) error {
 	if !r.Wire.Operation.Valid() || r.Launch.Node != r.Wire.Origin.Origin || !r.Launch.Incarnation.Valid() {
 		return reject(fsapi.Invalid, "request without operation or origin launch")
