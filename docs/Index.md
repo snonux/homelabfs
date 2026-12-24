@@ -49,10 +49,10 @@
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, built, off by default, not run on the lab): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (L): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
-- [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over.
+- [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over; last, a proposal on links and the largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
-- [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (S): 9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs.
+- [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs; last (tg5), the space of files without a name.
 - [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, not built): a new sequencer after A is lost, in the real daemon: what exists, the steps with their crashes, safety, restarts, slices, open decisions.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
@@ -66,7 +66,7 @@
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
-  - [docs/spec/Takeover/](spec/Takeover/) (10 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Takeover/](spec/Takeover/) (11 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
   - [docs/spec/Durability/](spec/Durability/) (4 parts, M): pick one part from the doc's Parts table; never load the folder whole.

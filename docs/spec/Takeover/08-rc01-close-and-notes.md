@@ -315,6 +315,8 @@ NO_EFFECT because time passed. The status names the reason and the node.
 | the close of a launch that died after its answer | a person who authorizes the broker's stop of that guest. It is then out of the pair until it lives as a recovery launch; without another partner only `COLD` is left |
 | a stop that ended UNKNOWN | a person who authorizes another one. No force stop; a guest that hangs is ended by a reboot of f3, then `COLD` |
 | an own stream with a mark of loss, or a statement that cannot be read | a person who brings back the bytes or the disk; else the separate [accept-loss command](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
+| a cut that a mark on any admitted disk stops, also if every grant has its choice | a named person who clears that mark, on record. A repair alone does not |
+| a grant without a choice while a node is lost behind an accepted equivalent | a named person: by bringing back that node's disk, else by the accept-loss command. Never time |
 | a later launch that was granted before the end was seen | a person, by `COLD`: no recorded stop comes any more |
 | a broker with an incident after the end, a missing guard, or records without the floor | nobody by a proof: `COLD` by `host-boot-succession` wants a continuous guard too. The owner gives the volume up ([who ends it](../Fence-store.md#recorded-stop)) |
 

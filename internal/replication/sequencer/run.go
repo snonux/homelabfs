@@ -1,6 +1,7 @@
 package sequencer
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -17,9 +18,9 @@ import (
 // This file makes the Machine the one order of ordinary and phase grants
 // (docs/spec/Transactions/05-one-order.md, r15 slice 4a). Its third holder, beside
 // a slot and a barrier, is a run of the phase engine (origintxn). Runs are
-// disabled unless allowRuns was called, and only tests call it: the view, the
-// verifier, checkpoints and M do not know a slot above the visible cut before 4b
-// and 4c.
+// disabled unless allowRuns was called, and only tests call it. The view and the
+// verifier know a slot above the visible cut (4b), and M does (4c, memory.OneOrder); a
+// checkpoint refuses.
 //
 // The Machine never calls the engine. A Step that gives a run its turn says so,
 // and the caller then calls origintxn.Sequencer.Advance.
@@ -39,6 +40,9 @@ type Reserver interface {
 // run is one cannot go on, and Step says so each time.
 var ErrNeverFits = fmt.Errorf("%s: a run that no stream of A can hold: %w", errPrefix, fsapi.NoSpace)
 
+// errPartner makes a run wait or be refused as one without room.
+var errPartner = fmt.Errorf("%s: B has not said that it knows the rule for M: %w", errPrefix, fsapi.Busy)
+
 // runs is the part of a Machine that exists only when runs are allowed.
 type runs struct {
 	ledgers map[record.UUID]Ledger // A's stream of each member volume
@@ -47,6 +51,14 @@ type runs struct {
 	held    *turn
 	head    *record.SelectedRef // the last protected slot, ordinary or phase
 	given   bool                // a phase grant went out
+	partner bool                // B said that it knows the rule for M (PartnerKnowsOrder)
+	unseen  []certificate       // those that B has not got yet, oldest first
+}
+
+// certificate is A's selection of one slot.
+type certificate struct {
+	cut record.SelectedRef
+	raw []byte
 }
 
 // turn is one run at the Machine. It implements origintxn.Turn.
@@ -60,6 +72,7 @@ type turn struct {
 	last     *record.SelectedRef // of its last certificate, before that the head
 	slot     record.OrderedSlot  // of its last grant
 	open     bool                // that grant has no certificate yet
+	toB      bool                // and its M is B
 	granted  int
 	written  map[record.UUID]int // bytes in A's stream of each volume
 }
@@ -136,6 +149,11 @@ func (r *runs) inUse(operation record.UUID) bool {
 // serial 1 again. Only a new authority goes on.
 func (m *Machine) Spent() bool { return m.gave || m.poisoned }
 
+// GaveRun reports that a phase grant went out. The visible cut alone then no longer
+// says what this Machine did, and a checkpoint, a snapshot cut and an export, which
+// cannot carry phase slots yet, must refuse.
+func (m *Machine) GaveRun() bool { return m.runs.gave() }
+
 // Head implements origintxn.Order.
 func (m *Machine) Head() *record.SelectedRef {
 	if m.runs == nil {
@@ -161,12 +179,90 @@ func (m *Machine) previous(cut *record.SelectedRef) *record.SelectedRef {
 	return m.runs.head
 }
 
+// planStands reports whether the view still shows the cut that the request was planned
+// on. A request may wait between its plan and its candidate, and only the cut below the
+// phase slots ties the plan to an image. It cannot be planned again: its identity is
+// reserved.
+func (m *Machine) planStands(ctx context.Context) (bool, error) {
+	o, err := m.config.View.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	cut, err := o.Cut()
+	if err := errors.Join(err, o.Close()); err != nil {
+		return false, err
+	}
+	planned := m.slot.plan.Cut
+	return cut == nil && planned == nil || cut != nil && planned != nil && *cut == *planned, nil
+}
+
 // advanceHead records a published ordinary slot.
 func (m *Machine) advanceHead(selected record.SelectedRef) {
 	if m.runs != nil {
 		head := selected // so that a write allocates nothing more without runs
 		m.runs.head = &head
+		m.runs.protected(m.slot.stage.Recipient == m.config.Authority.OwnerPartner, certificate{selected, m.slot.selRaw})
 	}
+}
+
+// protected keeps the certificate of one slot for B, or forgets all if B was its M. It
+// is one small frame for each slot in between; PartnerLearned ends a long row of them.
+func (r *runs) protected(toB bool, c certificate) {
+	if toB {
+		r.unseen = nil
+		return
+	}
+	r.unseen = append(r.unseen, c)
+}
+
+// Last is the last slot of the order, also in the middle of a run: the predecessor of
+// the slot that is open now. It is the head of A's memory.OneOrder.
+func (m *Machine) Last() *record.SelectedRef {
+	switch {
+	case m.runs == nil:
+		return nil
+	case m.runs.held != nil && m.runs.held.ready:
+		return m.runs.held.last
+	}
+	return m.runs.head
+}
+
+// PartnerKnowsOrder records B's word that it checks A's grants by memory.OneOrder in
+// both of its roles; a B whose roles do not share one must not give it. Before it no run gets its turn: a B without the rule refuses only
+// after the grant is installed, and such a slot stays open for ever. The word holds for
+// the life of B's launch.
+func (m *Machine) PartnerKnowsOrder(b record.Launch) error {
+	if m.runs == nil || b != m.config.Authority.OwnerPartner {
+		return reject(fsapi.Permission, "not the word of the installed partner")
+	}
+	m.runs.partner = true
+	return nil
+}
+
+// Unseen returns the certificates of the slots that B does not know, oldest first: they
+// go to B with the fragment of an ordinary slot of A's, or ahead of it
+// (memory.OneOrder.Learn, then PartnerLearned).
+func (m *Machine) Unseen() [][]byte {
+	if m.runs == nil {
+		return nil
+	}
+	raws := make([][]byte, 0, len(m.runs.unseen))
+	for _, c := range m.runs.unseen {
+		raws = append(raws, c.raw)
+	}
+	return raws
+}
+
+// PartnerLearned records B's answer to Learn: the last slot whose certificate it took
+// (memory.OneOrder.Taken). An answer that comes twice or late names one that is no longer
+// in the row, and changes nothing.
+func (m *Machine) PartnerLearned(last record.SelectedRef) error {
+	if m.runs == nil {
+		return reject(fsapi.Unsupported, "runs are disabled")
+	}
+	i := slices.IndexFunc(m.runs.unseen, func(c certificate) bool { return c.cut == last })
+	m.runs.unseen = slices.Clone(m.runs.unseen[i+1:])
+	return nil
 }
 
 // SubmitRun implements origintxn.Order: it queues a run in the same fair queue as
@@ -260,6 +356,9 @@ func (t *turn) reserve() error {
 	if t.request.Slots == 0 {
 		return nil
 	}
+	if !t.m.runs.partner {
+		return errPartner
+	}
 	for _, v := range t.m.config.Authority.Volumes {
 		release, err := t.m.runs.ledgers[v.Volume].(Reserver).Reserve(t.request.Bytes)
 		if err != nil {
@@ -341,7 +440,7 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 		return err
 	}
 	t.m.gave, t.m.runs.given = true, true
-	t.slot, t.open = slot, true
+	t.slot, t.open, t.toB = slot, true, false
 	t.granted++
 	return nil
 }
@@ -354,12 +453,24 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 	if !t.open || slot != t.slot {
 		return reject(fsapi.Invalid, "certificate without its grant")
 	}
-	ref, err := t.m.place(volume, encode)
+	var raw []byte
+	ref, err := t.m.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
+		frame, ref, err := encode(n)
+		raw = frame
+		return frame, ref, err
+	})
 	if err != nil {
 		return err
 	}
 	t.last, t.open = &record.SelectedRef{Slot: slot, Certificate: ref}, false
+	t.m.runs.protected(t.toB, certificate{*t.last, bytes.Clone(raw)}) // no grant follows before M has it
 	return nil
+}
+
+// Unseen implements origintxn.Turn.
+func (t *turn) Unseen() [][]byte {
+	t.toB = t.open
+	return t.m.Unseen()
 }
 
 // End implements origintxn.Turn. The run's last slot becomes the head, and what its

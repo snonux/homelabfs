@@ -408,7 +408,6 @@ func (c *retireWorld) rtg5Extends(file fsapi.ObjectID, from int64) {
 // The denied ID is then done exactly once, and once it is done it is never denied as new.
 func TestRtg5DeniedIDLater(t *testing.T) {
 	c := newLedgerWorld(t, 20600, 64)
-	c.resolves()
 	a, b := c.file(roleC, "a"), c.file(roleC, "b")
 	q := c.unlinks(roleC, "a", b)
 	if code := c.asks(roleC, q, b); code != fsapi.Unavailable {
@@ -449,7 +448,7 @@ func TestRtg5DeniedIDLater(t *testing.T) {
 }
 
 // Differences by the thousand, as a client that is told "try again" makes them: with the
-// permanent ledger they use up nothing. Without it each reserves an ID in A's RAM.
+// permanent ledger they use up nothing, and without it neither: A compares first.
 func TestRtg5ManyDenials(t *testing.T) {
 	for _, ledger := range []bool{true, false} {
 		t.Run(fmt.Sprint(ledger), func(t *testing.T) {
@@ -457,7 +456,6 @@ func TestRtg5ManyDenials(t *testing.T) {
 			if ledger {
 				c = newLedgerWorld(t, 20701, 64)
 			}
-			c.resolves()
 			c.file(roleC, "a")
 			b := c.file(roleC, "b")
 			var codes []fsapi.Errno
@@ -473,7 +471,7 @@ func TestRtg5ManyDenials(t *testing.T) {
 			}
 			code := c.code(r)
 			t.Logf("ledger %v: denials %v, a CREATE afterwards: %v", ledger, codes, code)
-			if ledger && (code != fsapi.OK || !slices.Equal(codes, []fsapi.Errno{fsapi.Unavailable})) {
+			if code != fsapi.OK || !slices.Equal(codes, []fsapi.Errno{fsapi.Unavailable}) {
 				t.Fatal("the denials left something")
 			}
 			if !c.quiescent() {
@@ -497,7 +495,6 @@ func TestRtg5RepeatOfADoneOperation(t *testing.T) {
 		if ledger {
 			c = newLedgerWorld(t, 20801, 64)
 		}
-		c.resolves()
 		a, b := c.file(roleC, "a"), c.file(roleC, "b")
 		volume, root := c.authority.Volumes[0].Volume, c.rootOf(roleC)
 		for _, x := range []fsapi.Command{

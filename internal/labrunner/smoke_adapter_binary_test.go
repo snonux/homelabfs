@@ -3,6 +3,7 @@ package labrunner
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,36 @@ import (
 // plan with a terminal receipt: nothing is sent and nothing passes.
 func TestBuiltAdapterRefusesEveryStep(t *testing.T) {
 	p, _, _ := liveFixture(t)
+	path := buildAdapter(t, p)
+	// An agent that must not be used: the file is no socket.
+	t.Setenv("SSH_AUTH_SOCK", path)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, s := range p.Steps {
+		// Not smokeRequest: it wants the checkpoint that an earlier step left.
+		parts := strings.Split(s.Contract, ":")
+		req := SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]}
+		want := "is not built"
+		if contains([]string{"preflight", "create", "L01", "L10"}, req.Operation) {
+			want = "not proven" // the fixture has no authorization, and there is no agent
+		} else if contains([]string{"L02", "L03", "L04", "L05", "L06", "L09"}, req.Operation) {
+			want = "is off: the plan does not set live.guest_writes" // built; TestGuestWritesKey has it on
+		}
+		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, req)
+		if err != nil || !r.Terminal || r.Success || r.Protocol != req.Protocol || r.PlanHash != req.PlanHash || r.Step != s.ID || r.Volume != req.Volume || !strings.Contains(r.Message, want) {
+			t.Errorf("%s: %+v, %v", s.ID, r, err)
+		}
+	}
+	cmd := exec.CommandContext(ctx, path)
+	cmd.Stdin = strings.NewReader("{}")
+	if out, err := cmd.Output(); err == nil || len(out) != 0 {
+		t.Errorf("an invalid request got %q, %v", out, err)
+	}
+}
+
+// buildAdapter builds the adapter and pins it in p.
+func buildAdapter(t *testing.T, p Plan) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "adapter")
 	if out, err := exec.Command("go", "build", "-o", path, "../../cmd/hfs-smoke-adapter").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -29,26 +60,36 @@ func TestBuiltAdapterRefusesEveryStep(t *testing.T) {
 			p.Artifacts[i].Path, p.Artifacts[i].SHA256 = path, fmt.Sprintf("%x", sha256.Sum256(raw))
 		}
 	}
-	// An agent that must not be used: the file is no socket.
+	return path
+}
+
+// A plan that leaves guest_writes out, or says false, is the plan of before; one that sets it
+// is valid and has another hash. Also then the adapter wants the authorization first.
+func TestGuestWritesKey(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	path := buildAdapter(t, p)
 	t.Setenv("SSH_AUTH_SOCK", path)
+	raw, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(raw), "guest_writes") {
+		t.Fatalf("the key is in a plan that does not set it: %v", err)
+	}
+	before := mustHash(p)
+	live := *p.Live
+	live.GuestWrites = true
+	p.Live = &live
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("not another valid plan: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, s := range p.Steps {
-		// Not smokeRequest: it wants the checkpoint that an earlier step left.
 		parts := strings.Split(s.Contract, ":")
-		req := SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]}
-		want := "is not built"
-		if contains([]string{"preflight", "create", "L01", "L10"}, req.Operation) {
-			want = "not proven" // the fixture has no authorization, and there is no agent
+		if !contains([]string{"L02", "L03", "L04", "L05", "L06", "L09"}, parts[1]) {
+			continue
 		}
-		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, req)
-		if err != nil || !r.Terminal || r.Success || r.Protocol != req.Protocol || r.PlanHash != req.PlanHash || r.Step != s.ID || r.Volume != req.Volume || !strings.Contains(r.Message, want) {
+		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]})
+		if err != nil || !r.Terminal || r.Success || !strings.Contains(r.Message, "not proven") {
 			t.Errorf("%s: %+v, %v", s.ID, r, err)
 		}
-	}
-	cmd := exec.CommandContext(ctx, path)
-	cmd.Stdin = strings.NewReader("{}")
-	if out, err := cmd.Output(); err == nil || len(out) != 0 {
-		t.Errorf("an invalid request got %q, %v", out, err)
 	}
 }

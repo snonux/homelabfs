@@ -67,6 +67,7 @@ const (
 
 var (
 	errCutSlotOpen = errors.New("a slot is under way")
+	errCutRuns     = fmt.Errorf("the closure had transaction slots, which no checkpoint can carry yet: %w", fsapi.Unsupported)
 	errCutHandle   = fmt.Errorf("a read is under way: %w", fsapi.Busy)
 	errLedger      = errors.New("normalnode: the claims do not name every slot up to the cut exactly once")
 	errPromised    = errors.New("normalnode: a promise was made in this lineage, and its frame is not known here")
@@ -246,7 +247,7 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	due, left = k.Slot.Serial >= serial+enough, p.leaving(cl, current.Manifest.Cut) != nil
 	if !p.proven(current.Digest) || left && !due {
 		err := p.prove(ctx, a, store)
-		if errors.Is(err, errRetirementKey) {
+		if errors.Is(err, errRetirementKey) || errors.Is(err, errNamelessKey) {
 			return false, false, err
 		}
 		if err != nil {
@@ -293,6 +294,9 @@ func (w *cutWish) take(ctx context.Context, c *closure) error {
 	}
 	if !c.machine.Between() {
 		return errCutSlotOpen
+	}
+	if c.gaveRun() {
+		return errCutRuns
 	}
 	k, ok := c.published.Newest()
 	if !ok {

@@ -9,7 +9,7 @@
 > `retention_streams.go` or `internal/daemoncli/retentionserve.go`, or before
 > giving the daemon a lease holder. Sections: what the key does, one writer,
 > earlier streams, transport, a round, trims, observation, a denied request,
-> the archive and its limit, before any lease holder, limits, operation, default path, tests, not done.
+> the archive and its limit, the write floor, before any lease holder, limits, operation, default path, tests, not done.
 
 2026-12-23. Slice 3 of W3, after the
 [retention GC](Checkpoints-W3-daemon-retention.md), its
@@ -104,8 +104,8 @@ that has the missing frames sends them again. It stays LOST until the confirmed
 frame is there with its hash: no reader, no trim, no `Holds`
 ([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
 One that cannot send them any more does not end it, and no daemon resyncs yet: until then such a copy stays LOST, and on A the volume stops
-taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-proposal-nothing-of-it-is-built)
-says how it may end. A stream that does not open is not read ("Earlier streams").
+taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal)
+says how it may end. A stream that does not open is read only if nothing but its last write is cut off ("Earlier streams").
 
 ## Trims
 
@@ -184,7 +184,7 @@ REQUEST_REPLY. No other node hears of it and no journal has it.
 
 | State | When | O takes it as |
 |---|---|---|
-| `DENIED` with a code | (without a hold) the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`) | final |
+| `DENIED` with a code | (without a hold) the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`), the plan is not what was asked (`Unavailable`: look again, then ask again) | final |
 | `BUSY` | a hold of a capture or an install, asked before the ledger: under it an ID that the ledger knows hears `BUSY` too, not `Stale`; no room for the request in A's admission budget | final |
 | `UNSUPPORTED` | the plan does not know the operation | final |
 | `QUEUED`, `BOUND`, `ID_CONFLICT`, `RETIRED_ID` | A never sends them today | nothing: the operation stays in doubt |
@@ -199,7 +199,7 @@ the session. So does an ID that A has queued or granted: a denial would deny wha
 
 - that a frame is gone, durable, covered or not needed. A denial names no frame, and no trim, checkpoint,
   release or survey may read one;
-- that the *ID* never had an effect: `Stale` says the opposite. Only this submission had none;
+- that the *ID* never had an effect: `Stale` says the opposite with the permanent ledger, and without it also of an ID that was refused after its plan. Only this submission had none;
 - anything about another operation, or that A has room, now or later.
 
 A grant that comes all the same is a fault of A: O refuses it, which ends the session. The slot stays open, so **the
@@ -237,7 +237,7 @@ node can write**. The numbers and their reasons stand in one place, `archiveLimi
 
 - *10 %* is room for the journals to grow while somebody sees to the disk.
 - *Four checkpoints*, for a small disk: one because its own bytes are not asked for and may go below the limit, one
-  for the frames of what a full view still took meanwhile, and half of the limit stays for the write floor. The largest is
+  for the frames of what a full view still took meanwhile, and half of the limit stays for the write floor, which takes less. The largest is
   worked out from the bounds of the view: 8.8 MB in a daemon, 14.9 MB with `all_origin_retirement`.
 - *16 GiB*, because a tenth of 10 TiB would stop checkpoints with 1 TiB free.
 
@@ -251,7 +251,8 @@ node can write**. The numbers and their reasons stand in one place, `archiveLimi
 
 `replication-lag` has `limit`, `free` and `total` under `archive`, and a `state`: `OK`, `FULL` (less than the limit is
 free, or this node's last checkpoint was refused), `UNKNOWN` (the disk does not answer), or `TOO_SMALL`: the whole file
-system has no more than the limit, so not even an empty one gets a checkpoint, and only a larger one helps.
+system has no more than the limit, so not even an empty one gets a checkpoint. A larger one helps or, on ZFS, room that
+others in the pool give back: the total there is what the dataset holds plus what is free.
 
 A capture that would leave less than the limit, counting all it still has to archive, is refused **before it writes
 a byte or closes the gate** (the snapshot barrier holds its own gate already). So is one that cannot learn the free
@@ -266,7 +267,7 @@ is still made whole below it. Without checkpoints a view that retires claims fil
 *On ZFS* free is what this dataset may still get, quotas and reservations counted. The total is not the disk's: it
 is what the dataset holds plus what is free, and shrinks when others fill the pool. So the limit shrinks with it, in the end
 to the four checkpoints, and only those really protect. That is enough for the checkpoints, not for journals that go on
-growing: a pool that others can fill needs a reservation for this dataset.
+growing: a pool that others can fill **must** have a reservation for this dataset, on all three nodes.
 
 **What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
 
@@ -296,8 +297,8 @@ checkpoints nothing more is trimmed, so the streams grow, and one of two bounds 
 acknowledged:
 
 - a stream at its own bound refuses new work unwritten, as today;
-- **the write floor**, half the limit: a node with less free space takes no new write from its guests, and A
-  grants none. The answer is "no space"; what was granted ends. *Not built.*
+- [the write floor](#the-write-floor): a node with less free space takes no new write from its guests, and A
+  grants none. The answer is "no space"; what was granted ends.
 
 The way out is more disk. Trims against a checkpoint that every replica holds already go on and need little room.
 But on ZFS a trim gives nothing back while a snapshot has the files, and a snapshot set takes that of the journals
@@ -309,12 +310,12 @@ new journal, but it cannot open the torn one, so it does not know all its stream
 not cure that: it takes [journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal), with
 replication stopped on every node.
 
-*Does the write floor prevent it? Mostly, not surely (proposal, not built).* It keeps HomelabFS itself from filling the
-disk only if it also holds back the copies of other nodes' frames. Even then another dataset, a lower quota or an
-answer that is a moment old can take the last bytes in the middle of an append. So two lines are proposed:
+*Does the write floor prevent it? Mostly, not surely.* It keeps HomelabFS itself from filling the disk, copies of other
+nodes' frames included. But another dataset, a lower quota or, not on ZFS as measured, [an answer that is
+late](#the-write-floor) can still take the last bytes in the middle of an append. So there are two lines:
 
-1. The write floor, copies included, before any trim. It makes the full disk rare.
-2. While less than the *limit* is free, or the free space is unknown, a node appends its own frames through a
+1. The write floor. It makes the full disk rare.
+2. *Proposal, not built.* While less than the *limit* is free, or the free space is unknown, a node appends its own frames through a
    spool: written and synced beside the stream, then renamed into it. A full disk then fails before the rename and the
    journal stays whole, so after a restart it opens and its trims go on.
 
@@ -351,7 +352,7 @@ A reader takes the journal first. Two different frames for one sequence are `Err
 frame in neither is a named gap, never skipped. *No such reader is built.*
 
 **Order from here, and S1.** (1) this limit; (2) the archive on every replica, where one that is *full* stops the
-trims of all nodes, like one that is away; (3) the write floor; (4) **the cure of S1**; (5) the dropping rule;
+trims of all nodes, like one that is away; (3) the write floor (built); (4) **the cure of S1**; (5) the dropping rule;
 (6) the lease and the first trim. Nothing is dropped while a book is in doubt: a forgotten set may name it. S1 of the
 [review](https://github.com/snonux/homelabfs/blob/hb5-review-h1h4/REVIEW-hb5-h1-h4.md): a record book that was
 healed, or is new on a node that has written before, stays in doubt until every replica's book was read; in
@@ -369,6 +370,64 @@ one that already lost frames is reported, not taken for whole. *Not built.* Two 
    rebooting is not gone for good.
 2. The digest covers the state of every book that was read. A set recorded after the plan was printed changes it, so
    the command stops instead of taking that set's pins.
+
+## The write floor
+
+Built, on every node with `all_origin_client_io` (`write_floor.go`); without the key nothing asks. **A node begins nothing that
+its journal disk may not have the room to finish.** If a disk fills after the grant, the slot stays open and nobody can write
+any more, for good. So the disk is asked before there is a grant:
+
+| Who | When it asks | With too little room |
+|---|---|---|
+| the origin, B or C | before it sends the request | `NO_SPACE`; nothing was sent, and the other nodes go on |
+| A | before it plans a grant | it denies the request: `NO_SPACE` on every node; reads go on |
+| any node, for a copy of another node's frame, or a receiver checkpoint | before it writes it | it waits. The creator still owes the frame and sends it again once there is room. No granted write waits for it |
+
+If the disk does not say how much is free, a new write gets `UNAVAILABLE` and a copy waits.
+
+**How it is computed**, from the bounds of the view and not from the size of the disk, since a write needs no more on a large one:
+
+- *A frame:* 128 KiB for the claim in its grant (twice `MaxClaimBytes`), 4 KiB for what a later frame adds, and 128 KiB for the
+  file system, since ZFS writes the last record of a file anew before it frees the old one: 260 KiB.
+- *A slot:* eight frames, three of the origin and five of A. In the end every node has all eight, its own or as copies: 2.0 MiB.
+- *Kept:* two slots, the open one and one that a lost session left in doubt: 4.1 MiB. Copies and receiver checkpoints stop there,
+  so they never take the room of a granted write.
+- *A receiver checkpoint that a trim waits for* (it confirms a release this node has, or moves the pin of an old one) goes on
+  down to **one slot**, 2.0 MiB. Otherwise one node at the mark would end the trims of all, its own too, and only those free room.
+  The open slot keeps its room; the second one, in doubt, may lose some of it.
+- *The floor:* twice that, **8.1 MiB**, so that the copies of what was granted before do not stop as soon as new writes do. Each further
+  request of this node that is still in doubt adds a slot.
+
+It is less than half of the smallest [limit](#the-archive-and-its-limit), so A stops its checkpoints long before.
+`replication-lag` names it as `floor` beside `free`.
+
+**What still gets past it:**
+
+- *Another user of the pool*, a snapshot or a lower quota that takes the last 8 MiB between the look and the last frame of that
+  write. Then it is as before: the slot stays open for good. Only a reservation for this dataset, on all three nodes, rules it out.
+- Two daemons on one file system: neither knows what the other has granted.
+- *This node's own writes, if the disk answers late.* The floor believes each answer. On a file system that counts new blocks only
+  seconds later, some 75 writes of 16 KiB pass it, and the slot stays open with nobody else on the disk
+  (`TestReviewShowsAnOldAnswerPassesTheFloor`, an answer 5 s old). ZFS does not do that near its limit, see below.
+- A disk that fails or hangs. A question that hangs holds the origin, or A's stream, as a hanging append does. At B or C the
+  other nodes go on; at A reads stop everywhere too. No slot stays open. **A stop of that daemon waits for the disk as well**, and
+  **its status socket may not answer**, so the reason may not be seen there.
+
+**How late ZFS answers**, measured on FreeBSD 15.1 with synced appends of 4, 32 and 130 KiB, one and two writers, and `df` after each:
+
+| Really left | Limit | The answer is late by at most |
+|---|---|---|
+| 4 to 8 MiB | a quota on the dataset | 0.12 MiB |
+| 4 to 8 MiB | a small pool that fills up | 0.02 MiB |
+| far from the end | either | 39 MiB |
+
+So ZFS counts exactly when the limit is near, and the 4.1 MiB that are kept are far more than it is late. Hence the node does not
+add up its own writes (decided 2026-12-24). This holds for what was measured: another file system, another release or a pool
+that others write to at the same time was not.
+
+A node that stays below the floor falls behind. Nothing trims yet, so the others keep every frame for it, and only more disk helps.
+**Open, before the first trim:** below what is kept a node also takes no copy of a *release*, so a trim whose release it does not have
+yet waits until it has room (`TestTrimPassesANodeWithoutRoom`).
 
 ## Before any lease holder
 

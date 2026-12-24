@@ -38,6 +38,9 @@ func (r *Receiver) Ingest(ctx context.Context, forwarder record.UUID, frame []by
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.streams[ref.Stream] == nil && !r.roomFor(frame) {
+		return Reply{Stream: ref.Stream, Action: Blocked}, nil // a new copy has files of its own
+	}
 	c, err := r.load(ctx, ref.Stream)
 	if err != nil {
 		return Reply{}, err
@@ -75,6 +78,8 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		return Blocked, nil
 	case c.isAnother(ref):
 		return r.conflict(ctx, c, n, frame)
+	case !r.roomFor(frame):
+		return Blocked, nil
 	}
 	if c.held != nil { // the cut beginning of this very frame
 		if err := r.releaseHeld(ctx, c, frame); errors.Is(err, segment.ErrOtherFrame) {
@@ -105,6 +110,8 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	}
 	return Appended, nil
 }
+
+func (r *Receiver) roomFor(frame []byte) bool { return r.cfg.Room == nil || r.cfg.Room(len(frame)) }
 
 // base is the first sequence a copy still holds or would take.
 func base(src *segment.OriginSource) uint64 {

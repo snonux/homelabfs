@@ -46,6 +46,9 @@ import (
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
 	Journal                 segment.Backend
+	// Space asks the disk of Journal for its free space, before this node sends a request,
+	// grants one or stores a copy (write_floor.go). nil, as in most tests, asks nothing.
+	Space SpaceSource
 	// Checkpoints, nil by default, runs the checkpoint producer beside the
 	// clients (client_checkpoint.go).
 	Checkpoints *ClientCheckpoints
@@ -123,7 +126,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
-	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p} }
+	roles.room = newDiskRoom(c.Client.Space, l)
+	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
 		roles.holds = n.holds
 	}
@@ -237,9 +241,9 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 }
 
 // Dispatch admits CREATE (exclusive, without a handle), MKDIR, SYMLINK, LINK,
-// WRITE, TRUNCATE, SETATTR (with explicit times), LOOKUP (without a reference),
-// GETATTR, READ and READLINK by object ID. Everything else is Unsupported, UNLINK,
-// RMDIR and RENAME among them, and so is every call on A. Cancelling ctx later changes nothing.
+// UNLINK, RMDIR, RENAME, WRITE, TRUNCATE, SETATTR (with explicit times), LOOKUP
+// (without a reference), GETATTR, READ and READLINK by object ID. Everything else is
+// Unsupported, and so is every call on A. Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
@@ -285,8 +289,8 @@ func (c *Client) admits(command fsapi.Command) (read bool, err error) {
 		read = true
 	case fsapi.Getattr, fsapi.Read, fsapi.Readlink:
 		read = true
-	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.LinkOp, fsapi.Write, fsapi.Truncate, fsapi.Setattr:
-		if _, err := intentOf(command, fsapi.ObjectID{}); err != nil {
+	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp, fsapi.LinkOp, fsapi.Unlink, fsapi.Rmdir, fsapi.RenameOp, fsapi.Write, fsapi.Truncate, fsapi.Setattr:
+		if _, err := intentOf(command, fsapi.ObjectID{}, nil); err != nil {
 			return false, err
 		}
 		if len(command.Data) > c.limit {
@@ -321,7 +325,11 @@ func (c *Client) run() {
 				finish(call.request, fsapi.Result{Code: fsapi.Unavailable})
 				continue
 			}
-			result := c.mutate(call)
+			run := c.mutate
+			if finds(call.command.Operation) {
+				run = c.mutateNames
+			}
+			result := run(call)
 			c.forget()
 			finish(call.request, result)
 		case <-c.halted.Done():

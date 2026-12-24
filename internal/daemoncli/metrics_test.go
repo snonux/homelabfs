@@ -223,6 +223,9 @@ func adminLifetime(t *testing.T, file string) (goroutines, files int, listed []s
 // listener. (TestNFSKeysAbsentChangeNothing and TestW1KeysAbsentChangeNothing
 // pin the rest of the default path.)
 func TestMetricsKeyAbsentChangesNothing(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	c, file := nfsFixture(t, func(*Config) {})
 	raw, err := os.ReadFile(file)
 	if err != nil || strings.Contains(string(raw), "metrics") {

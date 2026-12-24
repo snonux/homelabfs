@@ -107,9 +107,14 @@ type Verifier struct {
 	// when set, is the cut this verifier accepted on trusted; it is also an
 	// allowed predecessor, and the only certificate a retry at its slot may use.
 	trusted, selected *record.SelectedRef
+	// proved is the last pair for which descends found no effect between, or nil.
+	proved *descent
 }
 
-var _ logicalview.Verifier = (*Verifier)(nil)
+var (
+	_ logicalview.Verifier  = (*Verifier)(nil)
+	_ logicalview.Descender = (*Verifier)(nil)
+)
 
 // New validates the installed authority encoding and returns a verifier.
 func New(c Config) (*Verifier, error) {
@@ -145,7 +150,7 @@ func (v *Verifier) Trust(cut record.SelectedRef) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.trusted, v.selected = &cut, nil
+	v.trusted, v.selected, v.proved = &cut, nil, nil
 	return nil
 }
 
@@ -153,7 +158,7 @@ func (v *Verifier) Trust(cut record.SelectedRef) error {
 // on the trusted cut whose slot this verifier already selected may only
 // present that same certificate (certificate is nil for Candidate).
 func (v *Verifier) admit(g logicalview.Stage, certificate *record.SelectedRef) error {
-	if v.selected != nil && samePredecessor(v.selected, g.Previous) {
+	if v.selected != nil && samePredecessor(v.selected, g.Previous) || v.provedAbove(g.Previous) {
 		return nil
 	}
 	if !samePredecessor(v.trusted, g.Previous) {

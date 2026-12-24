@@ -130,7 +130,7 @@ func readEntries(ctx context.Context, root segment.Backend, dir string) (out []v
 }
 
 // streamTrees are the trees whose names go <tree>/<cluster>/<volume>/....
-var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3"}
+var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "replica-lost-v3"}
 
 // foreign reports whether name is the directory of a volume that the authority
 // does not name. A name that is no volume ID, and every tree that is not one of
@@ -304,7 +304,7 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 	if err := n.lookForEarlierData(ctx, a); err != nil {
 		return err
 	}
-	n.repl.keyMissing.Store(false)
+	n.repl.wrongKey.Store(nil)
 	n.repl.selfChecked(hash)
 	return nil
 }
@@ -326,9 +326,11 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 	if err != nil && !errors.Is(err, ErrEarlierData) {
 		return err // the scan did not end
 	}
-	if err != nil && n.keyMissingFor(ctx, a) {
-		n.repl.keyMissing.Store(true)
-		err = fmt.Errorf("%w. And: %w", err, errRetirementKey)
+	if err != nil {
+		if wrong := n.wrongKeyFor(ctx, a); wrong != nil {
+			n.repl.wrongKey.Store(wrong)
+			err = fmt.Errorf("%w. And: %w", err, wrong.err)
+		}
 	}
 	n.earlierMu.Lock()
 	defer n.earlierMu.Unlock()

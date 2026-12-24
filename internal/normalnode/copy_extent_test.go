@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -24,7 +25,7 @@ import (
 func (w *releaseWorld) lifetime(journal byte) *CatchUp {
 	w.t.Helper()
 	a := w.nodes[roleA]
-	c := &CatchUp{o: CatchUpOptions{Report: func(string, record.UUID, error) {}}, repl: a.r, roles: a.r.roles.cfg,
+	c := &CatchUp{o: CatchUpOptions{storeWait: time.Millisecond, Report: func(string, record.UUID, error) {}}, repl: a.r, roles: a.r.roles.cfg,
 		self: record.Launch{Node: a.launch.Node, Incarnation: id(journal)}, journals: NewSharedJournals(w.disk, trimLimits)}
 	c.roles.Journal = id(journal)
 	w.opens(c)

@@ -115,7 +115,7 @@ func (w *claimWorld) newest() publishedCheckpoint {
 
 func (w *claimWorld) restore(b baseline.Baseline) (*logicalview.Store, error) {
 	return b.Restore(w.t.Context(), logicalview.Config{Authority: w.authority, Baseline: []storage.Snapshot{b.Snapshot}, Budget: viewBudget(w.t), Verifier: allowChecks{},
-		Limits: w.nodes[roleA].r.roles.cfg.Limits}, nil)
+		Limits: w.nodes[roleA].r.roles.cfg.Limits, NamelessEnd: w.namelessEnds()}, nil)
 }
 
 // lose damages or deletes the claim artifact of the current checkpoint that ends at last,
@@ -664,7 +664,7 @@ func (w *claimWorld) answersAgain(b baseline.Baseline) {
 		}
 		first, err1 := want.acceptance()
 		again, err2 := got.acceptance()
-		if err1 != nil || err2 != nil || !bytes.Equal(first, again) || !reflect.DeepEqual(want.published(), got.published()) {
+		if err1 != nil || err2 != nil || !bytes.Equal(first, again) || !reflect.DeepEqual(want.published(0), got.published(0)) {
 			w.t.Fatalf("slot %d: another answer: %v, %v", serial, err1, err2)
 		}
 	}

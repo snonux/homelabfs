@@ -66,6 +66,9 @@ type RecoveryState struct {
 	Frontiers         Frontiers
 	// TransactionOrder keeps ordinary candidates out of the restored view too.
 	TransactionOrder bool `json:",omitempty"`
+	// NamelessEnd is Config.NamelessEnd of the view, for all its versions. It stands here
+	// alone: the images have it in memory, and their catalogs do not.
+	NamelessEnd bool `json:",omitempty"`
 }
 
 // WriteRecovery writes the complete retained component state while its gates
@@ -188,7 +191,7 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 }
 
 func (s *Store) recoveryState() RecoveryState {
-	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle, TransactionOrder: s.chained}
+	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle, TransactionOrder: s.chained, NamelessEnd: s.config.NamelessEnd}
 	for i, v := range s.versions {
 		if v == s.selected {
 			state.Selected = i
@@ -223,6 +226,12 @@ func (s *Store) recoveryLimit() int64 {
 
 func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	l := s.config.Limits
+	if state.NamelessEnd != s.config.NamelessEnd {
+		return ErrNamelessEnd
+	}
+	if state.NamelessEnd && state.TransactionOrder {
+		return errNamelessTransactions
+	}
 	if state.Version != 1 || state.Authority != s.hash || len(state.Versions) < 1 || len(state.Versions) > l.Versions || state.Selected < 0 || state.Selected >= len(state.Versions) || state.Visible < 0 || state.Visible >= len(state.Versions) || len(state.Claims) > l.Claims || len(state.Identities) > l.ledger() || len(state.Used) > l.ledger() || len(state.Allocations) > l.ledger() || len(state.Handles) > l.Handles || len(state.Sources) > l.Dependencies || len(state.Frontiers.Sources) > l.Dependencies {
 		return fsapi.Invalid
 	}
@@ -407,6 +416,9 @@ func (s *Store) restoreVersion(ctx context.Context, input RecoveryVersion) (*ver
 			return nil, fsapi.NoSpace
 		}
 		total += n
+		if image, err = s.config.marked(image); err != nil {
+			return nil, err
+		}
 		owned, err := storage.Project(ctx, image, nil, s.config.Limits.Storage, s.config.Limits.MaxSnapshotBytes)
 		if err != nil {
 			return nil, err

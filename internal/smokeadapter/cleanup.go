@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"git.buetow.org/homelabfs/internal/guestmount"
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
@@ -157,14 +158,7 @@ func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.Smok
 	if err != nil {
 		return f.note("normal-unpublish", v.Owner, nil, err)
 	}
-	table, err := t.read(ctx, Guest, "mounts", "cat /proc/self/mountinfo")
-	if err != nil {
-		return f.note("normal-unpublish", v.Guest, nil, err)
-	}
-	g, err := oneMount(table, v)
-	if err == nil && (g.ID != m.MountID || g.Device != m.Device || g.Source != m.Source) {
-		err = refused("the mount %d of %s on device %s is not the one that create made: %d, %s, %s", g.ID, g.Source, g.Device, m.MountID, m.Source, m.Device)
-	}
+	g, err := t.recordedMount(ctx, v, m)
 	if err != nil {
 		return f.note("normal-unpublish", v.Guest, g, err)
 	}
@@ -178,6 +172,19 @@ func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.Smok
 		err = views.only()
 	}
 	return f.note("normal-unpublish", v.Guest+" views before", views, err)
+}
+
+// recordedMount is the one mount at v's guest mount, if it is the one that create made.
+func (t *Transport) recordedMount(ctx context.Context, v labrunner.SmokeVolume, m made) (guestmount.GuestMount, error) {
+	table, err := t.read(ctx, Guest, "mounts", "cat /proc/self/mountinfo")
+	if err != nil {
+		return guestmount.GuestMount{}, err
+	}
+	g, err := oneMount(table, v)
+	if err == nil && (g.ID != m.MountID || g.Device != m.Device || g.Source != m.Source) {
+		err = refused("the mount %d of %s on device %s is not the one that create made: %d, %s, %s", g.ID, g.Source, g.Device, m.MountID, m.Source, m.Device)
+	}
+	return g, err
 }
 
 // unpublish unmounts once. The rule allows more attempts only after a restart of the server,

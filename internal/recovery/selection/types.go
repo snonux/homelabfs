@@ -167,6 +167,10 @@ type Input struct {
 	Reports     []Report
 	Equivalents []Equivalent
 	Sources     []record.SourceCoverage // durable prefixes the survey preserved
+	// Admitted is the authority's whole set S, Disks what the sealed disk of each of them
+	// says. Without them no missing choice counts as absent.
+	Admitted []record.UUID
+	Disks    []Disk
 }
 
 // Outcome is a slot's selected outcome.
@@ -209,6 +213,7 @@ const (
 	ReasonUnknownChoice     Reason = "unknown-choice"
 	ReasonUnknownSource     Reason = "unknown-source"
 	ReasonUnknownDependency Reason = "unknown-dependency"
+	ReasonDoubtfulDisk      Reason = "doubtful-disk" // not read whole, or a mark of loss
 	ReasonContradiction     Reason = "contradiction"
 )
 

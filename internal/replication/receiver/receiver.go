@@ -39,7 +39,8 @@ const (
 	Hole
 	// Conflict: n <= t with different bytes, or ingest already stopped by one.
 	Conflict
-	// Blocked: the copy is at its storage cap; ingest stops without skipping.
+	// Blocked: the copy is at its storage cap, or Config.Room has no room for the frame;
+	// ingest stops without skipping.
 	Blocked
 	// Progress: a need reply that carries only the current checkpoint.
 	Progress
@@ -85,6 +86,14 @@ type Config struct {
 	// Permitted is asked before each frame that r appends to Own; nil means always.
 	// It must not call r.
 	Permitted func() bool
+	// OwnRoom is asked before each checkpoint; nil means always. awaited: a trim waits for it
+	// (keep.go). One without room stays pending as CHECKPOINT_BLOCKED, and the pass goes on to
+	// the others. It must not call r.
+	OwnRoom func(awaited bool) bool
+	// Room is asked before a new frame of size bytes goes into a copy; nil means always.
+	// Without room the frame is not taken (Blocked), and nothing is written or lost: its
+	// creator still owes it. It must not call r.
+	Room func(size int) bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -173,6 +182,8 @@ type Receiver struct {
 	strays    []string
 	aside     []SetAside
 	kept      []KeptAside
+	noted     map[record.OriginStream]bool // the note of a loss is durable (lostnote.go)
+	doubt     bool                         // see NoteDoubt
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -182,7 +193,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, noted: map[record.OriginStream]bool{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -313,6 +324,9 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	c.src = src
 	if err := r.reconcile(ctx, c); err != nil {
 		c.state, c.err = StateFailed, err
+		return c, err
+	}
+	if err := r.noteOpened(ctx, c); err != nil {
 		return c, err
 	}
 	q, err := listNames(ctx, r.cfg.Backend, quarantineRoot+"/"+streamSuffix(s))

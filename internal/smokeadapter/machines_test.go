@@ -3,18 +3,24 @@ package smokeadapter
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -33,7 +39,30 @@ func TestMain(m *testing.M) {
 		fakeDaemon(dir, os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(sideBySide(m))
+}
+
+// atOnce is how many tests and cases run side by side, whatever the number of processors:
+// they wait for the scripts' sleeps for most of their time.
+const atOnce = 12
+
+// sideBySide gives all tests one agent, so that those with machines can be parallel, which
+// t.Setenv forbids, and runs them. -parallel still decides if it is given.
+func sideBySide(m *testing.M) int {
+	flag.Parse()
+	given := false
+	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+	dir, err := os.MkdirTemp("", "hfs-agent-")
+	fail(err)
+	defer func() { _ = os.RemoveAll(dir) }()
+	agent, err := net.Listen("unix", filepath.Join(dir, "s"))
+	fail(err)
+	defer func() { _ = agent.Close() }()
+	fail(os.Setenv("SSH_AUTH_SOCK", agent.Addr().String()))
+	if !given {
+		fail(flag.Set("test.parallel", strconv.Itoa(max(atOnce, runtime.GOMAXPROCS(0)))))
+	}
+	return m.Run()
 }
 
 // superblocks is an empty /proc/fs/nfsfs/volumes, and superblock the row of the mount in "line".
@@ -123,8 +152,8 @@ func (m *machines) programs(t *testing.T, start string) {
 		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
 		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/copy" ] && unlink "$T/mountinfo.copy"; [ -e "$T/superblock-stays" ] || head -n 1 "$T/nfsfs" >"$T/new" && mv "$T/new" "$T/nfsfs"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
 		"lockf":  `[ "$*" = "-s -t 0 9" ] || exit 64; flock -n 9 || exit 75`,
-		// The one use is rootQuery.
-		"python3": `id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
+		// Beside the loader, which runs the real one, the one use is rootQuery.
+		"python3": `case "$3" in *hashlib*) exec env PATH=/usr/local/bin:/usr/bin:/bin python3 "$@";; esac; id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
 	} {
 		if err := writeProgram(m.path("bin", name), "#!/bin/sh\n"+body+"\n"); err != nil {
 			t.Fatal(err)
@@ -139,11 +168,15 @@ func (m *machines) programs(t *testing.T, start string) {
 for remote; do :; done
 case "$*" in *HostKeyAlias=r0*) M=guest;; *) M=host;; esac
 export M T='%s' %s='%s'
+# With -race the fake daemon is this test program, which would sleep a second at each exit.
+export GORACE=atexit_sleep_ms=0
 export PATH="$T/bin:$PATH"
 printf '%%s\n' "$M $remote" >>'%s'
 line=$(printf '%%s\n' "$remote" | %s)
-%s | sh -c "$line" >"$T/out" 2>"$T/err"
+case "$remote" in *hashlib*) cat;; *) %s;; esac | sh -c "$line" >"$T/out" 2>"$T/err"
 s=$?
+# What the probe left goes into a real volume, whose journal the owner has.
+case "$remote" in *hashlib*) if [ -e "$T/mirrors" ]; then "$T/bin/homelabfs" mirror 2>>"$T/mirror.err" || exit 99; fi;; esac
 %s "$T/err" >&2
 %s "$T/out"
 exit $s
@@ -207,6 +240,10 @@ func fakeDaemon(dir string, args []string) {
 	if args[0] == "with-address" {
 		fail(withAddress(args[1:]))
 	}
+	if args[0] == "mirror" {
+		fail(mirror(dir))
+		return
+	}
 	if args[0] == "-version" {
 		fmt.Println("v1")
 		return
@@ -222,26 +259,51 @@ func fakeDaemon(dir string, args []string) {
 			fail(os.Mkdir(filepath.Join(c.Volume, d), 0o700))
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
+		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
+			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
+			fail(publishMirror(dir, c))
+			v, err := nfsdev.Open(context.Background(), filepath.Join(dir, "mirror"))
+			fail(err)
+			fail(os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600))
+			fail(v.Close())
+		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
 	case "inspect":
-		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":\"g\"}\n", c.NodeID, c.VolumeID)
+		at := admin.Position{Generation: "g"}
+		if raw, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+			fail(json.Unmarshal(raw, &at))
+		}
+		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":%q}\n", c.NodeID, c.VolumeID, at.Generation)
 	case "nfs-serve":
 		c.serve(dir, ready)
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
 		if args[0] == "status" {
-			fmt.Println(strings.NewReplacer(`"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
+			start, err := os.ReadFile(filepath.Join(dir, "restarted"))
+			if err != nil {
+				start = []byte("at-start")
+			}
+			status := labStatus
+			if at, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+				i, j := strings.Index(status, `{"volume":"v"`), strings.Index(status, `,"backing_slots"`)
+				status = status[:i] + string(at) + status[j:]
+			}
+			fmt.Println(strings.NewReplacer("at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(status))
 			return
 		}
 		connections, err := os.ReadFile(filepath.Join(dir, "connections"))
 		if err != nil {
 			connections = []byte("0")
 		}
+		root, err := os.ReadFile(filepath.Join(dir, "root"))
+		if err != nil {
+			root = []byte("1")
+		}
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
-		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, connections, digest(string(program)))
+		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, root, c.Bytes, connections, digest(string(program)))
 	}
 }
 

@@ -17,6 +17,9 @@ func intentCommands() map[string]fsapi.Command {
 	}
 	mode, uid, gid := uint16(0o640), uint32(1), uint32(2)
 	return map[string]fsapi.Command{
+		"unlink":   {Operation: fsapi.Unlink, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name"},
+		"rmdir":    {Operation: fsapi.Rmdir, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name"},
+		"rename":   {Operation: fsapi.RenameOp, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Destination: id("other"), DestinationMount: sim.UUID(1, "v"), NewName: "new", NoReplace: true},
 		"mkdir":    {Operation: fsapi.Mkdir, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Mode: 0o750, Umask: 0o022},
 		"symlink":  {Operation: fsapi.SymlinkOp, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Data: []byte("text")},
 		"link":     {Operation: fsapi.LinkOp, Mount: sim.UUID(1, "v"), Object: id("object"), Destination: id("parent"), DestinationMount: sim.UUID(1, "v"), NewName: "name"},
@@ -33,7 +36,7 @@ func intentCommands() map[string]fsapi.Command {
 func TestIntentRoundTrip(t *testing.T) {
 	allocation := fsapi.ObjectID{Home: sim.UUID(1, "v"), Allocation: sim.UUID(1, "new")}
 	for name, c := range intentCommands() {
-		intent, err := intentOf(c, allocation)
+		intent, err := intentOf(c, allocation, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -44,11 +47,38 @@ func TestIntentRoundTrip(t *testing.T) {
 	}
 }
 
+// A RENAME names both objects that O saw, says so if they are one, and never drops the
+// flag. An UNLINK and an RMDIR name what goes away.
+func TestIntentNamesWhatOSaw(t *testing.T) {
+	object, other := fsapi.ObjectID{Home: sim.UUID(1, "v"), Allocation: sim.UUID(1, "x")}, fsapi.ObjectID{Home: sim.UUID(1, "v"), Allocation: sim.UUID(1, "y")}
+	of := func(name string, replaced *fsapi.ObjectID, noReplace bool) any {
+		c := intentCommands()[name]
+		c.NoReplace = noReplace
+		intent, err := intentOf(c, object, replaced)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return intent.Arguments
+	}
+	if of("unlink", nil, false).(record.Unlink).Removed != object || of("rmdir", nil, false).(record.Rmdir).Removed != object {
+		t.Fatal("what is removed")
+	}
+	if a := of("rename", nil, true).(record.Rename); a.Source != object || a.Replaced != nil || a.Noop || a.Policy != renameNoReplace {
+		t.Fatalf("free name: %+v", a)
+	}
+	if a := of("rename", &other, false).(record.Rename); a.Source != object || *a.Replaced != other || a.Noop || a.Policy != renameReplace {
+		t.Fatalf("another object: %+v", a)
+	}
+	if a := of("rename", &object, false).(record.Rename); *a.Replaced != object || !a.Noop {
+		t.Fatalf("the same object: %+v", a)
+	}
+}
+
 // Every field of a command is either in the intent or refused when it is set:
 // a field that fsapi gets later is refused by the same rule.
 func TestIntentDropsNoField(t *testing.T) {
 	for name, c := range intentCommands() {
-		plain, err := intentOf(c, fsapi.ObjectID{})
+		plain, err := intentOf(c, fsapi.ObjectID{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +88,7 @@ func TestIntentDropsNoField(t *testing.T) {
 			if !perturb(field) {
 				t.Fatalf("no other value for %s", reflect.TypeFor[fsapi.Command]().Field(i).Name)
 			}
-			intent, err := intentOf(changed, fsapi.ObjectID{})
+			intent, err := intentOf(changed, fsapi.ObjectID{}, nil)
 			// The volume is the document's, not the intent's; the operation chooses it.
 			switch f := reflect.TypeFor[fsapi.Command]().Field(i).Name; {
 			case f == "Mount" || f == "Operation" || err != nil:
@@ -102,7 +132,7 @@ func perturb(v reflect.Value) bool {
 // A refuses every REQUEST outside the path before it plans anything.
 func TestPlanningRefuses(t *testing.T) {
 	volume, view := sim.UUID(1, "v"), sim.UUID(1, "view")
-	intent, err := intentOf(intentCommands()["write"], fsapi.ObjectID{})
+	intent, err := intentOf(intentCommands()["write"], fsapi.ObjectID{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,14 +159,17 @@ func TestPlanningRefuses(t *testing.T) {
 		"setattr with now": func(q *record.Request) {
 			q.Document.Internal.Intent = record.Intent{Kind: intentSetattr, Arguments: record.Setattr{Mask: maskMtime, Mtime: &record.TimeSelection{Source: 2}}}
 		},
-		"unlink": func(q *record.Request) {
-			q.Document.Internal.Intent = record.Intent{Kind: 5, Arguments: record.Unlink{Name: "n"}}
+		"unlink as rmdir": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentRmdir, Arguments: record.Unlink{Name: "n"}}
 		},
-		"rmdir": func(q *record.Request) {
-			q.Document.Internal.Intent = record.Intent{Kind: 6, Arguments: record.Rmdir{Name: "n"}}
+		"rmdir as unlink": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentUnlink, Arguments: record.Rmdir{Name: "n"}}
 		},
-		"rename": func(q *record.Request) {
-			q.Document.Internal.Intent = record.Intent{Kind: 7, Arguments: record.Rename{SourceName: "n", DestinationName: "m"}}
+		"rename without a policy": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentRename, Arguments: record.Rename{SourceName: "n", DestinationName: "m"}}
+		},
+		"rename with another policy": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentRename, Arguments: record.Rename{SourceName: "n", DestinationName: "m", Policy: 3}}
 		},
 		"huge offset": func(q *record.Request) {
 			q.Document.Internal.Intent = record.Intent{Kind: intentWrite, Arguments: record.Write{Offset: 1 << 63}}

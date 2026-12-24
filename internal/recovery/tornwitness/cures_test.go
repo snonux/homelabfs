@@ -3,12 +3,14 @@ package tornwitness
 import (
 	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs/vfstest"
 )
 
 // ownEnd leaves half of the question's frame on the origin's disk.
@@ -231,6 +233,115 @@ func TestCopyThatEndsInAnOlderCutFrame(t *testing.T) {
 		d.put(fileOf("replica-v3", torn, frameName(asked-2)), raw[:size])
 		if r := d.want("cut", true, nil); r.Journals[StreamText(torn)] != asked-3 || len(r.Cut) != 1 {
 			t.Fatalf("%d bytes: %+v", size, r)
+		}
+	}
+}
+
+// The note of a loss counts for its journal only, also one that was never finished.
+func TestNoteOfALoss(t *testing.T) {
+	for name, c := range map[string]struct {
+		stream record.OriginStream
+		file   string
+		lost   bool
+	}{
+		"this journal":      {torn, "lost", true},
+		"unfinished":        {torn, "tmp-0123456789abcdef", true},
+		"another journal":   {streamBy(10, 21), "lost", false},
+		"of another origin": {streamBy(12, 20), "lost", false},
+	} {
+		d := newDisk(t)
+		d.copyOf("replica-v3", torn, asked-1)
+		file := fileOf(lostTree, c.stream, c.file)
+		d.put(file, nil)
+		if r := d.want(name, true, nil); r.Lost != "" != c.lost || c.lost && r.Lost != file {
+			t.Errorf("%s: %q", name, r.Lost)
+		}
+	}
+	d := newDisk(t)
+	d.put(lostTree+"/lost", nil)
+	if _, err := d.scan(nil); !errors.Is(err, ErrUnread) {
+		t.Errorf("a note of no journal: %v", err)
+	}
+}
+
+// A disk is short of a journal, whichever it is, by the word of its own node alone. What
+// another node confirmed, in the copy of its journal, says nothing about this disk.
+func TestShortByTheOwnWordOnly(t *testing.T) {
+	self, peer, third := streamBy(11, 30), streamBy(12, 31), streamBy(12, 32)
+	word := func(by record.OriginStream) []byte {
+		return encode(t, by, 1, record.NormalFrontier{Stream: third, Received: 3, Durable: 3})
+	}
+	d := newDisk(t)
+	d.copyOf("replica-v3", torn, asked-1)
+	d.copyOf("replica-v3", third, 2)
+	d.put(fileOf("origin-v3", self, frameName(1)), plainFrame(t, self, 1))
+	d.put(fileOf("replica-v3", peer, frameName(1)), word(streamBy(12, 31)))
+	d.put(fileOf("replica-v3", torn, frameName(1)), encode(t, torn, 1, record.NormalFrontier{Stream: third, Received: 3, Durable: 3}))
+	if r := d.want("the word of others", true, nil); len(r.Short) != 0 {
+		t.Errorf("%+v", r.Short)
+	}
+	d.put(fileOf("origin-v3", self, frameName(1)), word(self))
+	r := d.want("the own word", true, nil)
+	if want := (ShortCopy{StreamText(third), 2, 3}); len(r.Short) != 1 || r.Short[0] != want {
+		t.Errorf("%+v, want %+v", r.Short, want)
+	}
+}
+
+// An honest origin never has less of a journal than another node can have. The power goes at
+// every step of its writes, with seals between them; or its process is killed there, the next
+// one reads the journal, and the power goes then. What the delivery could send before the cut,
+// or that next process, is on the disk after it.
+func TestAnHonestOriginIsNeverShort(t *testing.T) {
+	const frames = 5
+	by := streamBy(10, 21)
+	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 2, Bytes: 1 << 20}}
+	sent := func(src *segment.OriginSource) uint64 { return src.Next() - 1 }
+	for _, killed := range []bool{false, true} {
+		for part := range 3 {
+			for n, hit := 0, true; hit; n++ {
+				d := newDisk(t)
+				d.put(fileOf("origin-v3", by, "x"), nil) // makes the directory
+				if err := d.Unlink(t.Context(), fileOf("origin-v3", by, "x")); err != nil {
+					t.Fatal(err)
+				}
+				for dir := segment.OriginDirectory(by); ; dir = path.Dir(dir) { // durable, as the daemon makes them
+					if err := d.SyncDir(t.Context(), dir); err != nil {
+						t.Fatal(err)
+					}
+					if dir == "." {
+						break
+					}
+				}
+				c := &vfstest.Cut{Simulator: d.Simulator, Left: n, Part: part}
+				var others uint64
+				if src, err := segment.OpenRollingOriginSource(t.Context(), c, by, limit); err == nil {
+					for i := uint64(1); i <= frames && err == nil; i++ {
+						_, err = src.Append(t.Context(), plainFrame(t, by, i))
+						others = max(others, sent(src))
+					}
+				}
+				hit = c.Hit
+				if !hit && others != frames {
+					t.Fatalf("without a cut the others can have %d frames", others)
+				}
+				if killed {
+					src, err := segment.OpenRollingOriginSource(t.Context(), d.Simulator, by, limit)
+					if err != nil {
+						src, _, err = segment.OpenCutOwn(t.Context(), d.Simulator, by, limit)
+					}
+					if err == nil && src != nil {
+						others = max(others, sent(src))
+					}
+				}
+				d.Crash()
+				r, err := Scan(t.Context(), d.Simulator, question(), nil)
+				if err != nil {
+					t.Fatalf("step %d: %v", n, err)
+				}
+				if has := r.Journals[StreamText(by)]; has < others {
+					t.Fatalf("killed %v, part %d, step %d: the origin has %d frames, others can have %d", killed, part, n, has, others)
+				}
+			}
 		}
 	}
 }

@@ -422,6 +422,9 @@ and the kernel's word on the clock.
 | 4 | records damaged, contradictory or of a newer build |
 | 5 | store and copy differ: only the incident is shown |
 
+*Accepted under ANOTHER allowlist* means that somebody replaced the allowlist, which needs a new store: only the old one, in both
+places, lets a recorded exit be completed. *The proof is stored* means that only the plan of the named run is needed.
+
 It can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
 
 ## A proof that the first check refuses

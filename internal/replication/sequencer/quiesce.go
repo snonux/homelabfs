@@ -33,7 +33,7 @@ func (m *Machine) InUse(operation record.UUID) bool { return m.inUse(operation) 
 func (m *Machine) Coverage() []record.SourceCoverage { return m.coverage() }
 
 // DenyWaiting answers BUSY the dispatched request that waits for room in the
-// ledger, and reports whether there was one. Nothing of it was granted or
+// ledger, or for the proof of its predecessor above a run, and reports whether there was one. Nothing of it was granted or
 // staged; its identity stays reserved, so it comes again as a new operation, as
 // after any BUSY. A closed closure needs this: room comes only from a trim, a
 // trim needs a checkpoint, and a checkpoint needs a Quiescent Machine. A run that has

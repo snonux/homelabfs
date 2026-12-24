@@ -60,6 +60,13 @@ type Planner interface {
 	Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (fsservice.Planned, error)
 }
 
+// ExactPlanner is a Planner that lets Config.Exact compare the planned intent before
+// the plan reserves the operation's ID. *fsservice.LogicalPlanner implements it.
+type ExactPlanner interface {
+	Planner
+	PlanExact(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, same func(record.Intent) error) (fsservice.Planned, error)
+}
+
 // View is the committed logical view of the closure. *logicalview.Store
 // implements it. The machine is its only mutator.
 type View interface {

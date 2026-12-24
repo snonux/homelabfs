@@ -100,6 +100,8 @@ func (t *lineTurn) End(last *record.SelectedRef, _ []record.SourceCoverage) erro
 	return nil
 }
 
+func (*lineTurn) Unseen() [][]byte { return nil }
+
 func (t *lineTurn) Fail(err error) { t.line.failed = err }
 
 type openGate struct{ inside int }

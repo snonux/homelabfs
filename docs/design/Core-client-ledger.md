@@ -92,3 +92,21 @@ and a full view, a full ledger beside readers, the session lost at every message
 publication, the seeded model, the answers table), `r9d56c3_test.go` (the review's: the key off as before, a queue at the
 bound, one ID one effect, a hung copy), `ledgerlog_test.go` (levels, three real daemons, the
 daemon's budget with a full ledger).
+
+## Proposal: other users' links shrink a file's largest write (tg5, finding 1)
+
+Not built; default off, client path only. Whoever can reach a file and write any directory can LINK it, and the owner's WRITE is then `NoSpace`.
+
+**Why.** A stages each mutation as JSON of at most `MaxClaimBytes` (64 KiB, `logicalview/store.go`, `Stage`). It has the data twice, each base64 in base64: 3.56 bytes per byte. So 16 KiB
+take 58.2 KiB, the rest 6.3 KiB, and each link about 235 bytes: 871 bytes are left, three links. From about 95 links the estimate of 512 bytes per link (`validation.go`) is the tighter bound.
+
+| Links | 0 to 3 | 4 | 20 | 50 | 100 |
+|---|---|---|---|---|---|
+| Largest WRITE now, KiB | 16 | 15 | 14 | 12 | 4 |
+| with `MaxClaimBytes` 96 KiB | 16 | 16 | 16 | 16 | volume full (its 64 KiB) |
+
+**Proposed:** `serveViewLimits.MaxClaimBytes` 96 KiB, and the client's limit stays 16 KiB (today it is a quarter of it). By the arithmetic there is room for about 140 links; the names fill the volume before.
+It costs per volume about 4.4 MiB of memory arena, 16.3 MiB of recovery arena and 4 MiB of a pass. No format changes, but older software refuses a checkpoint with a claim over 64 KiB: so no way back over such data.
+That, and the pools, want a review of their own: **not in this slice**. When the 64 KiB per volume grow, a limit on links has to come with it (`TooManyLinks` at 128), or the same comes back.
+
+**Not proposed:** a lower WRITE limit (8 KiB for everybody, for a rare case); a short write (`NoSpace` does not say which limit it was); links as a delta or the data once (a change of the claim's format; right for later).

@@ -44,10 +44,10 @@ func needKeygen(t *testing.T) {
 	}
 }
 
-// smuggled is a file that names f0 once for checkKnownHosts. ssh ends a name only at a
+// smuggled is a file that has name once for checkKnownHosts. ssh ends a name only at a
 // space or a tab, so with another white space at gap its name list is longer.
-func smuggled(gap, good, second string) string {
-	return "r0 " + hostKey(0) + "\nf0 " + good + "\nx" + gap + strings.ReplaceAll(hostKey(2), " ", gap) + gap + ",f0 " + second + "\n"
+func smuggled(name, gap, good, second string) string {
+	return "r0 " + hostKey(0) + "\n" + name + " " + good + "\nx" + gap + strings.ReplaceAll(hostKey(2), " ", gap) + gap + "," + name + " " + second + "\n"
 }
 
 // Review 1 of A1, finding C1, cured: ssh takes a second host key for f0, so the check
@@ -55,7 +55,7 @@ func smuggled(gap, good, second string) string {
 func TestKnownHostsOddSpaceIsRefused(t *testing.T) {
 	needKeygen(t)
 	for _, gap := range []string{"\v", "\f", "\r", "\u0085", "\u00a0", "\u2003"} {
-		file := smuggled(gap, hostKey(1), hostKey(3))
+		file := smuggled("f0", gap, hostKey(1), hostKey(3))
 		if err := checkKnownHosts([]byte(file), "r0", "f0"); err == nil || !strings.Contains(err.Error(), "line 3") {
 			t.Errorf("%q: %v", gap, err)
 		}
@@ -109,7 +109,7 @@ func TestHiddenKeyOfAnotherServerIsRefused(t *testing.T) {
 	tr := s.transport(t, s.port, s.known)
 	pinned, server := strings.TrimSpace(s.read(t, "other.pub")), strings.TrimSpace(s.known)
 	honest := "r0 " + hostKey(0) + "\nlab " + pinned + "\n"
-	hidden := strings.ReplaceAll(smuggled("\v", pinned, server), "f0", "lab")
+	hidden := smuggled("lab", "\v", pinned, server) // no replacing: a key may have any two letters
 	for file, runs := range map[string]bool{honest: false, hidden: true} {
 		if err := checkKnownHosts([]byte(file), "r0", "lab"); (err != nil) != runs {
 			t.Errorf("hidden key %v: the check says %v", runs, err)
