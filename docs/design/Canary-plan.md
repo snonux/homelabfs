@@ -242,19 +242,9 @@ Covered by open tasks, so no new one:
 
 ## Where older documents disagree
 
-The code or a later result says otherwise. CN12 corrects them.
-
-| Document | Says | True today |
-|---|---|---|
-| [Lab-operations](../Lab-operations.md), [Architecture](../Architecture.md), [Platform-interfaces](../Platform-interfaces.md) | the guest gate has not run | r9 passed |
-| Lab-operations | the common lock of the lab drivers is written, but paused | Guest-gate-run and `fence-owed.sh`: the gate and the NFS window take it |
-| [Packaging-and-rollout](../Packaging-and-rollout.md), [Acceptance-profiles](../spec/Acceptance-profiles.md), [Kernel-policy](../spec/Kernel-policy.md) | nothing on the NFS path is implemented | `nfs-serve` passed its window and gate; 9p is removed |
-| [Kubernetes-and-migration](../Kubernetes-and-migration.md) | guest mount and CSI are not implemented | both are in the code, off by default; CSI never ran on the lab |
-| [Observability-daemon-wiring](../spec/Observability-daemon-wiring.md) | no configuration trims the journal | the key `trim` exists, off by default |
-| [Live-smoke-runner](../Live-smoke-runner.md) | deployment, export and observation interfaces are not implemented | partly built: create, clean removal, `nfs-status`, `metrics`, `health` |
-| [Code-tour](../Code-tour.md) | two different states of the distributed core | partly wired, off, never on the lab ([Direction](../Direction.md)) |
-| [Canary-volumes](../Canary-volumes.md), [Canary-patterns](../Canary-patterns.md) | seven volumes on several hosts as the canary | a later one; those hosts are not admitted |
-| [Deployment-readiness](../Deployment-readiness.md), Capacity-plan, Packaging, Canary-patterns | each run needs an approval | standing approval of 2026-12-13; the limits of AGENTS.md stay |
+Done by CN12 (task `0l5`, 2026-12-24): the nine statements listed here were compared with the code and with r9, and
+corrected in their documents. Two rows of the list were too strong: Canary-volumes already called its volumes
+planned and not admitted, and the smoke adapter, not the daemon, holds create and removal.
 
 ## Decisions
 

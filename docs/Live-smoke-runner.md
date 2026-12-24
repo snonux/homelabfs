@@ -143,8 +143,10 @@ Stage 1. Critical live operations retain their per-run approval boundary.
 
 ## Deployment adapter protocol
 
-The deployment management/export/observability APIs are not implemented yet.
-An actual deployment must provide the pinned local adapter executable before
+The adapter is `cmd/hfs-smoke-adapter`, built in part
+([slices](#remaining-slices-of-the-adapter-cw3)) and never used on a real host; the daemon
+answers it with `status`, `nfs-status`, `inspect`, `metrics` and `health`, and has no
+operation for replicas or for deleting a volume. A plan must pin the adapter executable before
 this runner can execute. There is no successful stub or SSH-to-arbitrary-shell
 fallback. The adapter receives one strict JSON `SmokeRequest` on stdin and
 returns exactly one `SmokeReceipt` on stdout; stderr must not be used for
