@@ -446,7 +446,8 @@ func (c closureCatalog) walk(e record.Endpoint, cred fsapi.Cred) (endpoint, fsap
 // revision counts every change of that name, and is zero for a virgin one.
 func staleExpectation(r record.OriginalRequest, object storage.Object, source, destination endpoint) bool {
 	differs := func(want *uint64, got uint64) bool { return want != nil && *want != got }
-	return r.ExpectedSource != nil && *r.ExpectedSource != object.Attr.Object ||
+	other := func(want *fsapi.ObjectID, got storage.Object) bool { return want != nil && *want != got.Attr.Object }
+	return other(r.ExpectedSource, object) || other(r.SourceParentObject, source.parent) || other(r.DestinationParentObject, destination.parent) ||
 		differs(r.SourceParent, source.parent.Attr.Revision) || differs(r.SourceName, source.entry.Revision) ||
 		differs(r.DestinationParent, destination.parent.Attr.Revision) || differs(r.DestinationName, destination.entry.Revision)
 }

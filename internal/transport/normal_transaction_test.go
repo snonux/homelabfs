@@ -17,10 +17,10 @@ func transactionPayloads() []any {
 	id := record.RequestID{Session: fsapi.SessionID{Principal: record.Principal{Realm: uid(60), Subject: "u"}, Anchor: uid(61), Nonce: uid(62)}, Number: 1}
 	end := record.Endpoint{Volume: uid(61), View: uid(63), Components: []string{"a"}}
 	return []any{
-		record.TransactionExecute{Ask: uid(64), Original: record.OriginalRequest{Version: 1, ID: id, Operation: 1, Source: end, Destination: end, Replacement: 1}},
+		record.TransactionExecute{Ask: uid(64), Operation: uid(65), Original: record.OriginalRequest{Version: 1, ID: id, Operation: 1, Source: end, Destination: end, Replacement: 1}},
 		record.TransactionCancel{Ask: uid(64), ID: id},
 		record.TransactionStatus{Ask: uid(64), ID: id},
-		record.TransactionSession{Ask: uid(64), Op: record.TransactionRegister, Session: id.Session},
+		record.TransactionSession{Ask: uid(64), Op: record.TransactionRegister, Operations: []record.UUID{uid(65), uid(66)}, Session: id.Session},
 		record.TransactionAnswer{Ask: uid(64), ID: id, State: uint8(fsapi.RetiredID)},
 		record.TransactionSessionAnswer{Ask: uid(64), Session: id.Session, State: uint8(fsapi.SessionReady)},
 		record.TransactionRefusal{Ask: uid(64), Kind: record.ControlTransactionStatusKind, Reason: record.TransactionNoService},
