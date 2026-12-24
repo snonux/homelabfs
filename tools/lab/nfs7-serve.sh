@@ -173,7 +173,7 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s' "$RUN" | tr '\n' '/' | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage # tr: grep reads each line by itself
 	# What a canary's configuration has more than a window's, and how a dry run names it.
 	case $RUN in canary-*) MORE_KEYS=',"metrics":true' MORE_SAID=', metrics on' ;; *) MORE_KEYS='' MORE_SAID='' ;; esac
 	case $ACTION in pin) ;; *) printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$' || usage ;; esac

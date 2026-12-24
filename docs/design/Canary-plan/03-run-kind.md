@@ -3,7 +3,7 @@
 > **What:** how the lab tools and the lab's lock take a run named `canary-YYYYMMDD-rN`: where its directories lie,
 > what each tool does with it, what a canary owes, the defaults taken, and what is left for the driver (CN5).
 > **When:** before changing a tool under `tools/lab/` that reads a run name or the lock, and before writing CN5.
-> **Sections:** places and tools; what a canary owes; an old checkout; not done here; decisions.
+> **Sections:** places and tools; What a canary owes; An old checkout; Not done here; Decisions.
 > This summary is not normative; the text below decides. The plan itself: [Canary-plan](../Canary-plan.md).
 
 
@@ -25,20 +25,49 @@ written file of these tools is as before: recorded from `main` before the change
 | `nfs7-rocky.sh`, and `guestgate-rocky.sh` on the client tool | `prep-net`, `rollback`, `status`, `pin-check`, `lan-check`, `boot-check`. Refused: packages, the LAN pin and the NetworkManager drop-in (they are the window's and stay), and `rollback --packages` |
 | `nfs7-net.sh` | `status` only: the canary makes and removes no switch and no card |
 | `fence-owed.sh` (the lock `~/.hfs-fence.lock`, `fence-window.sh owed`) | a canary's line is read and written. A driver takes the lock as the gate's `one_lock` does, with the canary's name. A canary, a gate, a window, a fence run and a power cut run keep each other out, while one runs and while one owes its end |
-| `nfs7-window.sh` | only `close-line`, for a journal line of a canary that a full disk cut. `guestgate.sh` takes no canary: its driver is CN5 |
+| `nfs7-window.sh` | only `close-line`, for a journal line of a canary that a full disk cut, under the folder's own run name. `guestgate.sh` takes no canary: its driver is CN5 |
 
-**What a canary owes.** From the first step in its journal (`intent NAME`, any name but `W0`) until its cleanup writes
-`undone`, it owes that cleanup, also between two steps and after a passed one. `owed` then says `OWES CLEANUP RUN`
-with the command `EVIDENCE/reviewed/tools/lab/canary-window.sh cleanup --run RUN --evidence EVIDENCE --apply`, and no
-other run starts. So CN5 writes `undone` last, only after it saw everything gone, and journals nothing after it. A stop
-of Rocky (F3) is journaled as the window does (`intent rocky-stopped`, `intent rocky-started`), so `owed` says it.
+## What a canary owes
 
-Not done here, so open for CN5 or later:
+From the first step in its journal (`intent NAME`, any name but `W0`) until its cleanup writes `undone`, it owes that
+cleanup, also between two steps and after a passed one. `owed` then says `OWES CLEANUP RUN` with the command
+`EVIDENCE/reviewed/tools/lab/canary-window.sh cleanup --run RUN --evidence EVIDENCE --apply`, and no other run starts.
+So CN5 writes `undone` last, only after it saw everything gone, and journals nothing after it. A stop of Rocky (F3) is
+journaled as the window does (`intent rocky-stopped`, `intent rocky-started`), so `owed` says it.
 
-- `nfs7-window.sh` W0 judges `/var/tmp/hfs-nfs7-keep` and the run directories on f3 by window names. A later NFS window
-  would refuse there ("not a run name") as long as a canary's keep directory exists. It fails closed.
-- A checkout from before this change reads a canary's line in the lock as damaged and says `OWES FINISH ?`. It also
-  fails closed, but a run from an old reviewed copy cannot start while a canary's line is in the file.
+Settled after the review of `rk5` (its report: branch `rk5-review-1`; its tests: `tools/lab/test_rk5_review.py`):
+
+- **Only `undone` settles a canary (R1).** A window's journal is also settled by a passed `W9` or `undo-w3`, and it
+  follows `guest0-started` and `rocky-conf-w0` by themselves. In a canary's journal these are steps like any other.
+- **An empty journal (R2).** A journal with no bytes beside a `state.json` that names a step other than `W0` is a debt,
+  as a missing one is: a crash of the workstation can leave it. This holds for a window and a gate too.
+- **`close-line` takes the folder's own run (R3).** The run of `--run` must be the one that the folder's `plan.json`
+  names and that every line of the lock for that folder names. Another name, a plan that cannot be read, and a folder
+  that neither names are refused before anything is written: the name decides how the journal is read.
+- **A name is one line (R4).** The jail, serve and net tools refuse a run name with any character outside its form
+  first, a line end too; `grep` alone would take a name of which one line fits.
+
+## An old checkout
+
+A checkout from before `rk5` (and a reviewed copy made from one) does not know a canary's line in the lock:
+
+- Its gate, window, fence and power cut runs read the line as damaged, say `OWES FINISH ?`, start nothing and leave the
+  file as it is. So no run from an old copy starts while a canary's line is in the file. It fails closed.
+- Its steps that only undo (a rollback, a cleanup) do get in, as they must. They write the file anew and **drop the
+  canary's name and folder from it**. What they keep is the mark that something could not be read, so everything stays
+  refused, by old and new checkouts alike. The canary's own cleanup still gets in and names the canary again.
+- That mark **stays after the canary's cleanup** (`OWES FINISH ?`), until a person has looked and clears it. So: while a
+  canary lives, run no rollback or cleanup from an old checkout unless Rocky is down by that run. CN5's `check` does not
+  rely on the lock's line alone: it reads the journals of the canaries it finds itself.
+
+## Not done here
+
+Open for CN5 or later:
+
+- **The keep directories (C3 of the review).** `nfs7-window.sh` W0 judges `/var/tmp/hfs-nfs7-keep` and the run
+  directories on f3 and on Rocky by window names. A canary's directory there makes W0 of every later NFS window refuse
+  ("not a run name"). It fails closed, but for good: CN5 says who takes a canary's keep directories away on both hosts,
+  and when.
 - After a passed cleanup the run directory still holds `bin/`, `bin.sha256`, `serve.journal` and `watchdog.log`. CN2
   destroys only an empty dataset, so CN5 copies these to the evidence and removes them first.
 

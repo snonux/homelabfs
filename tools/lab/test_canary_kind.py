@@ -414,7 +414,7 @@ class Lock(World):
         self.assertIn('OWES CLEANUP %s (' % CR, self.owed())
         self.canary('canary_lock cleanup; journal undone; canary_end cleanup')
         self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s canary-cleanup since \S+, owes nothing, log ' % CR)
-        self.assertNotIn(CR, self.owed())
+        self.assertNotIn(CR, self.owed(0))
         self.assertNotIn('owes a cleanup: %s' % CR, self.lock.read_text())
 
     def test_an_unfinished_window_or_gate_keeps_a_canary_out(self):
@@ -563,6 +563,99 @@ class Owed(World):
             with self.subTest(text):
                 self.lock.write_text(text % self.t)
                 self.assertIn('OWES FINISH ? (', self.owed())
+
+
+class Cures(World):
+    """What the review of rk5 asked for (R1 to R4), beside its own tests in test_rk5_review.py."""
+    W = 'nfs7-20261224-r9'
+
+    def line(self, run, d):
+        self.lock.write_text('pid 1, %s %s since x, log %s/%s/x.log\n' % (run, 'canary-watch' if run == CR else 'W4', self.t, d))
+
+    def test_only_undone_settles_a_canary(self):
+        """R1: the steps that end a window's debt are steps like any other in a canary's journal."""
+        self.line(CR, 'c')
+        for last in (('intent guest0-started', 'result guest0-started rc=0'), ('intent rocky-conf-w0', 'result rocky-conf-w0 rc=0'),
+                     ('intent W9', 'result W9 rc=0')):
+            with self.subTest(last):
+                self.journal('intent prepare', 'result prepare rc=0', *last)
+                self.assertIn('OWES CLEANUP ' + CR, self.owed())
+        self.journal('intent prepare', 'result prepare rc=0', 'intent W9', 'result W9 rc=0', 'undone')
+        self.assertNotIn(CR, self.owed(0))
+
+    def test_a_window_is_still_settled_by_its_w9(self):
+        self.line(self.W, 'n')
+        self.journal('intent W4', 'result W4 rc=0', d='n')
+        self.assertIn('OWES ROLLBACK ' + self.W, self.owed())
+        self.journal('intent W4', 'result W4 rc=0', 'intent W9', 'result W9 rc=0', d='n')
+        self.assertNotIn(self.W, self.owed(0))
+
+    def test_an_empty_journal_of_a_window_whose_state_names_a_step(self):
+        """R2, for a window: it reads as a missing one. With no step in the state it did nothing."""
+        self.line(self.W, 'n')
+        (self.t / 'n/journal').write_text('')
+        (self.t / 'n/state.json').write_text(json.dumps({'W0': {'outcome': 'passed'}}))
+        self.assertNotIn(self.W, self.owed(0))
+        (self.t / 'n/state.json').write_text(json.dumps({'W0': {'outcome': 'passed'}, 'W1': {'outcome': 'passed'}}))
+        said = self.owed()
+        self.assertIn('OWES ROLLBACK ' + self.W, said)
+        self.assertIn('journal is empty, but a step ran', said)
+
+    def close(self, run, d, line=3):
+        return self.sh('tools/lab/nfs7-window.sh close-line --line %d --run %s --evidence %s/%s --apply' % (line, run, self.t, d), None)
+
+    def sh(self, text, rc=0):
+        if rc is not None:
+            return super().sh(text, rc)
+        return subprocess.run(['bash', '-c', text], env=self.env, cwd=REPO, text=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120).stdout
+
+    def test_close_line_wants_the_folders_own_run(self):
+        """R3: the plan's run and the lock's line for the folder; one that disagrees, a plan
+        that cannot be read and a folder that nothing names are refused, and nothing is written."""
+        cut = dict(end='\n2026-12-24T10:0')
+        self.journal('intent prepare', 'result prepare rc=0', **cut)
+        before = (self.t / 'c/journal').read_text()
+        cases = (('nothing names it', None, None, 'nothing says whose folder'),
+                 ('the lock names another', None, self.W, 'is the folder of %s, not of %s' % (self.W, CR)),
+                 ('the plan names another', {'run': self.W}, CR, 'is the folder of'),
+                 ('the plan is no JSON', '{', CR, 'is the folder of'),
+                 ('the plan has no run', {}, CR, 'is the folder of'),
+                 ('the plan names two lines', {'run': CR + '\n'}, CR, 'is the folder of'))
+        for what, plan, locked, why in cases:
+            with self.subTest(what):
+                (self.t / 'c/plan.json').unlink(missing_ok=True)
+                if plan is not None:
+                    (self.t / 'c/plan.json').write_text(plan if isinstance(plan, str) else json.dumps(plan))
+                self.lock.write_text('no run yet\n')
+                if locked:
+                    self.line(locked, 'c')
+                lock = self.lock.read_text()
+                out = self.close(CR, 'c')
+                self.assertIn('REFUSED', out)
+                self.assertIn(why, out)
+                self.assertEqual((self.t / 'c/journal').read_text(), before)
+                self.assertEqual(self.lock.read_text(), lock)
+        # Plan and lock agree: it is closed.
+        (self.t / 'c/plan.json').write_text(json.dumps({'run': CR}))
+        self.line(CR, 'c')
+        self.assertIn('RESULT PASS close-line', self.close(CR, 'c'))
+        self.assertIn('closed-by-hand line 3', (self.t / 'c/journal').read_text())
+
+
+class LineNames(unittest.TestCase):
+    """R4: grep reads each line by itself, so the whole name is made one line first."""
+
+    def test_the_three_sh_tools_check_the_whole_name(self):
+        for tool in ('nfs7-jail.sh', 'nfs7-serve.sh', 'nfs7-net.sh'):
+            text = (HERE / tool).read_text()
+            check = [l for l in text.splitlines() if 'nfs7|canary' in l and 'grep' in l]
+            self.assertEqual(len(check), 1, tool)
+            for name, want in (('nfs7-20261218-r1', 0), ('canary-20261218-r1', 0), ('canary-20261218-r1\n', 1), ('nfs7-x\ncanary-20261218-r1', 1),
+                               ('canary-20261218-r1\nx', 1), ('\ncanary-20261218-r1', 1), ('canary-20261218-r1/', 1)):
+                with self.subTest(tool=tool, name=name):
+                    p = subprocess.run(['sh', '-c', 'usage() { exit 1; }\nRUN=$1\n' + check[0], 'sh', name], capture_output=True, text=True)
+                    self.assertEqual(p.returncode, want, p.stderr)
 
 
 if __name__ == '__main__':

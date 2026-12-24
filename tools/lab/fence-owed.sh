@@ -123,7 +123,9 @@ line_kind() {
 CHANGES='^(W1a|W3|W4|W5c|W6|W7|W8|undo-w3|vol .+|stage-f3|jail|net|stage-rocky|stage-gate)$'
 # A canary's: every step. Its driver is not written yet (CN5), so no list of its
 # steps can be right, and a step that this file does not know must not read as
-# "nothing owed". Its preflight (W0) changes nothing, as a window's.
+# "nothing owed". Its preflight (W0) changes nothing, as a window's. Only
+# "undone" settles a canary (review of rk5, R1): a step of its own that is
+# called W9, undo-w3, guest0-started or rocky-conf-w0 is a step like any other.
 CANARY_CHANGES='.'
 # rocky: 2 stopped by this run, 1 its start began and nothing proved it, 0 up:
 # its start ended, or the driver saw it running (rocky-seen-running), or a
@@ -142,14 +144,14 @@ function settle() { split("", cut); split("", open); guest = 0; conf = 0 }
 { k = ($3 == "vol" || $3 == "attempt") ? $3 " " $4 : $3; ok = $4 == "rc=0" }
 $2 == "closed-by-hand" && $3 == "line" { delete bad[$4]; next }
 $2 == "undone" { settle(); rocky = 0; next }
-$2 == "result" && (k == "W9" || k == "undo-w3") && ok { settle(); undo = 0; next }
+$2 == "result" && (k == "W9" || k == "undo-w3") && ok && !canary { settle(); undo = 0; next }
 $2 == "rocky-seen-running" { rocky = 0; next }
 $2 == "intent" && k == "rocky-stopped" { rocky = 2; next }
 $2 == "intent" && k == "rocky-started" { rocky = 1; next }
 $2 == "result" && k == "rocky-started" && ok { rocky = 0; next }
-$2 == "intent" && k == "guest0-started" { guest = 1; next }
-$2 == "result" && k == "guest0-started" { guest = 0; next }
-$2 == "result" && k == "rocky-conf-w0" && ok { conf = 0; next }
+$2 == "intent" && k == "guest0-started" && !canary { guest = 1; next }
+$2 == "result" && k == "guest0-started" && !canary { guest = 0; next }
+$2 == "result" && k == "rocky-conf-w0" && ok && !canary { conf = 0; next }
 $2 == "intent" && k != "W0" { if (k !~ /^vol /) cut[k] = 1; if (k ~ changes) open[k] = 1; if (k == "W3") conf = 1; if (k == "undo-w3") undo = 1; next }
 $2 == "result" { delete cut[k] }
 END {
@@ -168,18 +170,22 @@ END {
 # "way KIND" (JOURNAL_AWK). Nothing: it owes nothing. What cannot be read is a
 # debt; with no journal to read, the way is "look": a person finds the folder or
 # the journal (no command can run without it). A folder without a journal did
-# nothing (the first intent makes it), as long as its state names no step but W0.
+# nothing (the first intent makes it), as long as its state names no step but W0;
+# with such a step a missing journal, and an empty one (R2), is a debt.
 journal_debt() {
-	local j=$1/journal changes=$CHANGES
-	[[ ${2-} != canary-* ]] || changes=$CANARY_CHANGES
+	local j=$1/journal changes=$CHANGES canary=0
+	[[ ${2-} != canary-* ]] || changes=$CANARY_CHANGES canary=1
 	if ! { [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ]; }; then
 		printf '%s\n' "unread its folder $1 is not there or cannot be read" 'way look'
 	elif [ ! -e "$j" ] && [ ! -L "$j" ]; then
 		no_step_ran "$1" || printf '%s\n' "unread $j is missing, but a step ran" 'way look'
 	elif [ ! -f "$j" ] || [ ! -r "$j" ]; then
 		printf '%s\n' "unread $j cannot be read" 'way look'
+	elif [ ! -s "$j" ] && ! no_step_ran "$1"; then
+		# What a crash of this machine leaves before the first lines are on its disk.
+		printf '%s\n' "unread $j is empty, but a step ran" 'way look'
 	else
-		tr '\0' '?' <"$j" | awk -v changes="$changes" "$JOURNAL_AWK" | LC_ALL=C sort
+		tr '\0' '?' <"$j" | awk -v changes="$changes" -v canary="$canary" "$JOURNAL_AWK" | LC_ALL=C sort
 	fi
 }
 no_step_ran() {

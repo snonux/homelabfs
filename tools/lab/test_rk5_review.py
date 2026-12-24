@@ -90,7 +90,23 @@ class Journal(ck.World):
         self.journal('intent W1b', 'intent rocky-stopped', 'result rocky-stopped rc=0', d='n', end='\n2026-12-24T10:0')
         self.lock.write_text('pid 1, %s W1b since x, log %s/n/W1b.log\n' % (W, self.t))
         self.assertIn('CLOSE-LINE ' + W, self.owed())
-        self.sh('tools/lab/nfs7-window.sh close-line --line 4 --run %s --evidence %s/n --apply' % (CR, self.t), None)
+        lock = self.lock.read_text()
+        out = self.sh('tools/lab/nfs7-window.sh close-line --line 4 --run %s --evidence %s/n --apply' % (CR, self.t), None)
+        said = self.owed()
+        self.assertIn('Rocky is stopped', said)
+        # The cure refuses (C1), so line 4 stays unread and the window's way out is still
+        # its own close-line first: the rollback cannot be named before that (the author
+        # of the cure changed this assertion and said so). What must hold: the window is
+        # named with its own tool and name, never as a canary, and nothing was written.
+        self.assertIn('REFUSED', out)
+        self.assertIn('is the folder of %s, not of %s' % (W, CR), out)
+        self.assertEqual(self.lock.read_text(), lock)
+        self.assertNotIn('closed-by-hand', (self.t / 'n/journal').read_text())
+        self.assertIn('nfs7-window.sh close-line --line 4 --run %s ' % W, said, 'the way out of the window is not named any more')
+        self.assertNotIn('canary-window.sh', said)
+        self.assertNotIn(CR, said)
+        # Closed under its own name, the way out that starts Rocky is named.
+        self.sh('tools/lab/nfs7-window.sh close-line --line 4 --run %s --evidence %s/n --apply' % (W, self.t), None)
         said = self.owed()
         self.assertIn('Rocky is stopped', said)
         self.assertIn('nfs7-window.sh rollback', said, 'the way out that starts Rocky is not named any more')
