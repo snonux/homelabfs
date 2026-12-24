@@ -99,6 +99,10 @@ func TestNoteOfAnotherRepair(t *testing.T) {
 		return raw
 	}
 	name := segment.TornEvidenceDirectory(other) + "/s00000000000000000004.ab.0123.json"
+	itself, err := json.Marshal(repairNote{Node: id(11).String(), Question: Question{Stream: other, Sequence: 4}, Own: Result{Cut: []CutRecord{{StreamText(torn), asked, "OriginSeal"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		why   string
 		note  []byte
@@ -108,6 +112,7 @@ func TestNoteOfAnotherRepair(t *testing.T) {
 		{"the origin had a later one", plan(10, asked+1), false},
 		{"another node had it", plan(11, asked), false},
 		{"another node had an older one", plan(11, asked-1), true},
+		{"the node that repaired had it", itself, false},
 		{"no plan", []byte(StreamText(torn)), false},
 	} {
 		d := newDisk(t)
@@ -116,6 +121,12 @@ func TestNoteOfAnotherRepair(t *testing.T) {
 		d.want(c.why+", on the origin", c.clear, d.ownEnd())
 	}
 	d := newDisk(t)
+	d.put(segment.TornEvidenceDirectory(streamBy(10, 24))+"/s00000000000000000004.ab.0123.json", plan(10, asked))
+	d.want("a plan beside another journal's evidence", false, nil)
+	d = newDisk(t)
+	d.put(segment.TornEvidenceDirectory(torn)+"/s00000000000000000003.ab.0123.json", []byte(StreamText(torn)))
+	d.want("an earlier repair of this journal, on another node than its own", false, nil)
+	d = newDisk(t)
 	d.put("replica-v3/"+strings.TrimPrefix(name, "origin-v3/"), plan(10, asked))
 	d.want("a note where the command writes none", false, nil)
 }

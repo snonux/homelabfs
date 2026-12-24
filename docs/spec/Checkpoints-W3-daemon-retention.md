@@ -242,7 +242,7 @@ Every daemon lifetime writes a journal of its own. A kill or a power cut within 
 write leaves half a frame, or half a seal, at its end. The next lifetime does not open
 such a journal, so it does not know all of its streams: no trim runs and no cut copy is
 set aside, for good. The way out is a command, and nothing does it by itself
-(`daemoncli/repair_journal.go`, `journal_witness.go`, `internal/recovery/tornwitness`,
+(`daemoncli/repair_journal.go`, `journal_witness.go`, `journal_control.go`, `internal/recovery/tornwitness`,
 `segment/origin_source_cut_own.go`):
 
 1. Stop replication on **every** node, and leave it stopped until step 4 is done.
@@ -266,21 +266,40 @@ durable assertions only ([R17](Takeover/02-r17-streams-reconciliation.md)). It c
 a name: the frame, or any part of it, in a copy or set aside; a reference, a frontier, a
 coverage, an acceptance, a floor, a release or a loss record in any whole frame; the
 manifests, baselines, claims and archives of closure checkpoints; the snapshot record
-book; the installed authority. Bytes of an unknown form that have the journal's ID in a
-place that is not understood count too, and so does a record type that the scan does not know.
+book; the promise store; the installed authority; a copy whose anchor starts behind n.
+Bytes of an unknown form that have the journal's ID in a place that is not understood count too, and so does a record type that the scan does not know.
+
+**Who is asked.** Every other node of the cluster file, whatever its admission, and of the
+installed authority; every origin of a journal that lies, or is named beside this journal,
+on this disk or on that of a witness; every node that such a disk shows to have confirmed
+the journal. So a node that was replaced in the cluster file is asked too. The plan says
+if no authority is installed.
+
+**What an answer is bound to.** The question has the length and the hash of the cut end
+and the *starts* of the origin: the number and the hash of the incarnations in
+`control_dir`, one for each start. (They have no order that shows the latest.) After
+another cut, or a start of the origin, every older witness is out of date. A witness has the starts of its own node and the time, and the
+plan prints both.
 
 **Refused**, always with nothing changed: a finding, which is printed with node, file and
-kind; a node of the cluster file or of the installed authority without a witness,
-whatever its admission; a witness to another question, of another node, cut or changed; a
+kind; a node that has to be asked without a witness; a witness to another question, out
+of date, of another node, cut or changed; a witness that has less of the journal than some
+disk shows its node to have confirmed, unless the copy was trimmed; a
 running replication, here or where the witness is made; a file on any of the disks that
-cannot be read, decoded or placed, a last frame that is itself cut excepted; a trimmed
+cannot be read, decoded or placed, a last frame that is itself cut excepted; a name in
+`control_dir` that is on no list of the command; a checkpoint store without the manifest
+that `CURRENT` names, or without `CURRENT`; a trimmed
 journal whose frames are in no archive on the same disk; a node without the journal
 directory; several torn journals at once without `--journal`; every damage that is more
 than a cut end, as for a copy
 ([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)). There
 is no option that skips one of these.
 
-**Defaults taken** (2026-12-24, not reviewed): both commands need `all_origin_retention`,
+**A cut last frame of another journal** is no finding, since it was never durable, but for
+what its bytes name. Two torn nodes would else refuse each other for good. The witness and the plan list each
+with its journal, sequence and record kind.
+
+**Defaults taken** (2026-12-24, reviewed once, the cures of F1 to F9 not yet): both commands need `all_origin_retention`,
 so a default configuration knows neither. A finding is final: the command does not fetch
 frame n from the node that has it. It does not go through `ReleaseOriginTornTail`, whose
 caller must hold a sealed lifetime report; the place of the evidence is the same, so a
@@ -292,8 +311,18 @@ restart driver finds it.
   at once, a write that was acknowledged from memory alone can be the cut frame. The plan
   prints the frame's operation, if the bytes reach that far, and says so.
 - Nothing signs a witness. A disk that was replaced or set back knows nothing and looks
-  clean; the plan prints how far each node's copy reaches.
-- A node that is gone for good cannot answer, so the torn journals of the others stay refused.
+  clean, unless another disk has that node's word on more; the plan prints how far each copy reaches.
+- **A peer that ran alone after its witness is not seen.** It can get frame n only from a
+  node that has it, and that node's own witness finds it if it is on the disk. The plan
+  prints when and after how many starts each was asked.
+- A node that is gone for good cannot answer, so the torn journals of the others stay
+  refused. One that only an earlier authority named, and of which no disk has anything, is not known.
+- **A witness needs the archives of what was trimmed.** A node whose own or copied journals
+  were trimmed, and that has no archives of them, gives none. Once trims run, that can be most nodes.
+- What a checkpoint left unpublished refuses if it has the journal's ID, but for a whole
+  manifest, which is read. One start and stop of replication with `all_origin_checkpoints` clears it.
+- A file moved within `control_dir`, an old authority for example, refuses until it is
+  moved out. Files that the configuration names there are never opened: they can be keys.
 - A cut frame of a memory acceptance that names the journal counts as a finding, though
   it may be about an older frame: the part that says which is missing.
 - With `all_origin_checkpoints` a baseline that no manifest names, left by a publication

@@ -527,6 +527,7 @@ takes the volume's lock, refuses replication, and starts nothing. If
 ([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). For half a
 frame at the end of a *replication* journal of an earlier start there are
 `journal-repair-tail` and `journal-witness`, which need `all_origin_retention`
+and a `control_dir` without foreign names
 ([steps](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
 The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream by hand**; only

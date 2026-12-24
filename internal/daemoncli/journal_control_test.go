@@ -34,17 +34,20 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 		s.configs[m].AllOriginAdmin, s.configs[m].AllOriginAdminPolicy = true, filepath.Join(s.configs[m].ControlDir, "policy")
 		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
 	}
-	names := []byte(tornwitness.StreamText(stream)) // as text it counts wherever it is read
-	const pass, find, refuse = "", "names the journal as text", "does not know the name"
+	names := tornwitness.StreamText(stream) // as text it counts wherever it is read
+	const pass, find, refuse, damaged = "", "names the journal as text", "does not know the name", "promise store entry"
 	for name, want := range map[string]string{
 		"node.json.tmp": pass, "cluster.json": pass, "admin-x.sock": pass, "admin-x.audit.jsonl": pass, serveAdminAudit: pass, "policy": pass,
 		snapshotBookName: find, snapshotOldLogName: find, "snapshot-let-go-x.log": find, ".authority-install-00": find,
 		"promise-v2": refuse, "authority.old": refuse, "snapshot-records.log.old": refuse, "policy2": refuse,
-		"promise-v1/x": "no 5 parts, or no whole file",
+		"promise-v1/x": damaged,
 	} {
 		for _, m := range []int{0, 1} {
-			file := filepath.Join(s.configs[m].ControlDir, name)
-			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, names, 0o600)); err != nil {
+			file, data := filepath.Join(s.configs[m].ControlDir, name), names
+			if want == damaged {
+				data = "nothing about any journal"
+			}
+			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(data), 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			var out string
@@ -58,7 +61,7 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 			}
 			switch {
 			case want == pass && err != nil, want != pass && err == nil,
-				(want == find || want == refuse) && err != nil && !strings.Contains(err.Error(), want):
+				err != nil && !strings.Contains(err.Error(), want):
 				t.Errorf("%s on node %d: %v, want %q", name, m, err, want)
 			}
 			if err := os.Remove(file); err != nil {
@@ -119,5 +122,25 @@ func TestJournalPlanSaysWhatItRestsOn(t *testing.T) {
 	}
 	if got := kindShown(9999); !strings.Contains(got, "a client's write can depend on it") {
 		t.Error(got)
+	}
+}
+
+// One disk that still has a journal of a node which nothing names any more is enough to
+// ask for that node: the origin's, or that of a witness.
+func TestJournalRepairAsksWhomOneDiskKnows(t *testing.T) {
+	for _, m := range []int{0, 1} {
+		s, stream := tornAlone(t)
+		gone := stream
+		gone.Origin, gone.Journal = uuidN(211), uuidN(212)
+		name := s.framePath(m, "replica-v3", gone, 1)
+		raw, err := record.EncodeNormal(record.NormalRecord{Stream: gone, Sequence: 1, Operation: uuidN(123), Creator: record.Launch{Node: gone.Origin, Incarnation: uuidN(99)},
+			Payload: record.OriginOpen{Segment: uuidN(70), MaximumBytes: 1024}})
+		if err := errors.Join(err, os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, raw, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.command(1, "journal-repair-tail", s.witnesses(stream, 6)...)
+		if !errors.Is(err, ErrJournalRefused) || strings.Count(out, "missing: node ") != 1 || !strings.Contains(out, "missing: node "+gone.Origin.String()+", which only a disk still knows") {
+			t.Errorf("on the disk of node %d: %v\n%s", m, err, out)
+		}
 	}
 }
