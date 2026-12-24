@@ -41,6 +41,8 @@ import (
 //     read server refuses stays unanswered (as before) and keeps the
 //     session, since a read carries no protocol state.
 //   - A REQUEST is refused unless a Planner is configured (G-09).
+//   - A transaction ask is answered with a TransactionRefusal and keeps the
+//     session: there is no transaction service here (r15).
 //   - A message to the local launch is refused: an O = A loopback is not a
 //     transport session and is not carried.
 //   - RequestReply and ReadReply go to Observe; nil drops them. Barriers are not
@@ -102,8 +104,10 @@ type CarrierConfig struct {
 // maxInbox bounds the queued inbound messages of one carrier.
 const maxInbox = 1024
 
-// runtimeCapability is the normal capability every carried envelope uses.
-var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 3}
+// runtimeCapability is the widest normal capability of a carried envelope; its
+// bytes do not name it. What a session negotiated is checked per message, by
+// the Authorizer in both directions and by a socket's Conn.
+var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 7}
 
 type carrierLink struct {
 	peer   cluster.Identity

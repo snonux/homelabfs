@@ -13,6 +13,7 @@ var (
 	legacy   = Descriptor{FamilyLegacy, 1, 0, 0}
 	normalR  = Descriptor{FamilyNormal, 3, 0, 1}
 	normalRT = Descriptor{FamilyNormal, 3, 0, 3}
+	normalTX = Descriptor{FamilyNormal, 3, 0, 7}
 	e20      = Descriptor{FamilyEmergency, 2, 0, 1}
 	e21      = Descriptor{FamilyEmergency, 2, 1, 3}
 )
@@ -33,6 +34,9 @@ func TestIntersectTable(t *testing.T) {
 		{"disjoint e2 vs legacy", e20, legacy, Disjoint},
 		{"feature mismatch normal 3 vs 1", normalRT, normalR, FeatureMismatch},
 		{"feature mismatch normal 1 vs 3", normalR, normalRT, FeatureMismatch},
+		{"equal normal transactions", normalTX, normalTX, 0},
+		{"feature mismatch normal 7 vs 3", normalTX, normalRT, FeatureMismatch},
+		{"feature mismatch normal 3 vs 7", normalRT, normalTX, FeatureMismatch},
 		{"e2.1 with features 1", e21, Descriptor{FamilyEmergency, 2, 1, 1}, FeatureMismatch},
 		{"downgrade e2.1 to e2.0", e21, e20, Downgrade},
 		{"newer minor e2.0 vs e2.1", e20, e21, NewerMinor},
@@ -76,6 +80,7 @@ func TestDescriptorBytes(t *testing.T) {
 		legacy:   "\x00\x01\x00\x00",
 		normalR:  "HFSNCAP\x00\x00\x03\x00\x03\x00\x03\x00\x03\x00\x00\x00\x00\x00\x00\x00\x01",
 		normalRT: "HFSNCAP\x00\x00\x03\x00\x03\x00\x03\x00\x03\x00\x00\x00\x00\x00\x00\x00\x03",
+		normalTX: "HFSNCAP\x00\x00\x03\x00\x03\x00\x03\x00\x03\x00\x00\x00\x00\x00\x00\x00\x07",
 		e20:      "HFSWIRE2\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01",
 		e21:      "HFSWIRE2\x00\x02\x00\x01\x00\x00\x00\x00\x00\x00\x00\x03",
 	}

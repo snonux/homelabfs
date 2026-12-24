@@ -212,6 +212,16 @@ requires `features` = 3 exactly (bit 0 is normal records, bit 1 is normal
 control). Any other value, or a peer without bit 1, fails before stream traffic.
 `SessionManifest` repeats the exact negotiated bytes so that READY binds them.
 
+Feature bit 2 (r15, 2026-12-24) adds the transaction request kinds 40 to 46
+([Normal-format](Normal-format/02-control-async-release-transition.md#transaction-request-bodies-r15)).
+It says that a node knows the kinds, not that it serves them. With it the
+descriptor has `features` = 7, and everything below that names 3 holds for 7
+too. No key offers it: every daemon offers 3 with the bytes of before.
+[Versioning](Versioning.md) rules 3 and 4 hold: 7 and 3 are never lowered to
+each other, so a node that offers 7 has **no session** with one that offers 3.
+Before a key may offer it, every node must run a version that knows the bit, and
+all nodes then change together, as with any normal wire change.
+
 R02 fixes the carriage (decided 2026-12-12 under the owner's delegation; the
 owner may override). A runtime HELLO and HELLO_OK use the protocol 3.0 envelope
 on the control class with a 72-byte body: the 48-byte HELLO layout above with
@@ -229,7 +239,7 @@ The class is fixed by control kind, and any other class fails:
 | Class | Control kinds |
 |---|---|
 | Control | `SessionManifest`, `SessionReady`, `Durable`, `Published`, `FormationVote` (kind 11, z45), `EarlierDataChecked` (kind 14, 9d5) |
-| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6) |
+| Live | `Request`, `RequestReply`, `Cancel`, `CancelReply`, `ReadRequest`, `ReadReply`, `SnapshotAsk` and `SnapshotAnswer` (kinds 12 and 13, bb5), `PlacementSummary` (kind 20, W6), `PlacementAck` (kind 23, W6), the transaction kinds 40 to 46 (r15) |
 
 Ordering:
 
@@ -268,6 +278,10 @@ The future Authorizer checks each control kind against the roles that
   incoming summary and keeps the session. The codec carries the summary's body
   opaquely, up to 16 KiB; the collector checks it
   ([W6 wiring](Preferred-owner-W6-wiring.md));
+- the transaction kinds (r15) pass only on a session that negotiated feature bit
+  2: 40 to 43 from ORIGIN to SEQUENCER, 44 to 46 back. A sequencer without a
+  transaction service answers each ask with `TransactionRefusal` and keeps the
+  session;
 - until both READYs arrive on the current session, only `SessionManifest`,
   `SessionReady`, `FormationVote`, `EarlierDataChecked` and historical-forwarding DATA are
   allowed. Every other
@@ -288,7 +302,7 @@ rule ("always assume the default": fail closed, smallest scope):
 
 - The control connection's HELLO and HELLO_OK use the 3.0 envelope with the
   72-byte runtime greeting, carrying the descriptor the Negotiator advertises.
-  Only features 3 is offered; without an advertisement (for example no
+  Only features 3 is offered (7 after the switch that no daemon calls, r15); without an advertisement (for example no
   installed authority) nothing is offered and every control handshake fails.
   Each side requires the peer's descriptor to equal its own. A normal Endpoint
   refuses a 1.0 control greeting and a 1.0 Endpoint refuses the 3.0 one.
