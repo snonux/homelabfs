@@ -68,7 +68,7 @@ func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64
 		} else if !open {
 			err = errors.New("no copy of it is open")
 		} else {
-			err = c.holdsCovered(ctx, r, a, s)
+			err = c.holdsCovered(ctx, r, a, s, through)
 		}
 	}
 	if err != nil {
@@ -77,12 +77,16 @@ func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64
 	return through, nil
 }
 
-// holdsCovered wants the copy of s to have the last frame that the current closure
-// checkpoint covers.
-func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream) error {
+// holdsCovered wants the copy of s, which goes to through for the caller, to have the last
+// frame that the current closure checkpoint covers. That frame may arrive while this asks, so
+// it must also lie within through: else the caller would give a number below it.
+func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream, through uint64) error {
 	covered, err := coveredBy(ctx, c.journals.backend, a, s)
 	if err != nil || covered == nil {
 		return err
+	}
+	if covered.Sequence > through {
+		return fmt.Errorf("a closure checkpoint covers it up to frame %d, and it went to %d when it was asked", covered.Sequence, through)
 	}
 	if err := r.receiver.Holds(ctx, *covered); err != nil {
 		return fmt.Errorf("a closure checkpoint covers it up to frame %d: %w", covered.Sequence, err)

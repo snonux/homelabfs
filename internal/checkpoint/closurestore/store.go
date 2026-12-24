@@ -40,7 +40,14 @@ var (
 	// errForeign is a whole pointer that is not this closure's. It belongs to somebody, so
 	// nothing is ever written over it.
 	errForeign = errors.New("the pointer is of another closure")
+	// errMeanwhile is what a reader without the lock also finds in a sound store, when the
+	// producer gives a name to another file between two of its steps.
+	errMeanwhile = errors.New("the store may have been written meanwhile")
 )
+
+// readLooks is how often ReadCurrent looks before errMeanwhile counts as damage. The producer
+// renames once in a while, so already a second look at a sound store hardly meets another one.
+const readLooks = 5
 
 // Root holds every closure's directory, beside origin-v3 and replica-v3.
 const Root = "closure-v3"
@@ -194,8 +201,21 @@ func (s *Store) pointerTo(c *Checkpoint) pointer {
 // baseline, or no bytes if nothing is published. It needs no lock and writes nothing, not
 // even the directory: Open makes, syncs and sweeps. So it says what the files say now, not
 // what is durable. A store that lost its pointer is ErrCorrupt, as for Open.
+//
+// The producer may write meanwhile. What only looks like damage because of that is looked at
+// again; everything else is returned at once.
 func ReadCurrent(ctx context.Context, b segment.Backend, cluster, closure record.UUID) (m record.ClosureCheckpoint, raw []byte, err error) {
 	s := &Store{b: readOnly{b}, dir: Root + "/" + cluster.String() + "/" + closure.String(), cluster: cluster, closure: closure}
+	for range readLooks {
+		if m, raw, err = s.look(ctx); !errors.Is(err, errMeanwhile) {
+			break
+		}
+	}
+	return m, raw, err
+}
+
+// look is one look of ReadCurrent.
+func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byte, err error) {
 	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
@@ -246,7 +266,7 @@ func (s *Store) pointerLost(ctx context.Context) (retErr error) {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name, tempPrefix) {
-				return fmt.Errorf("%w: %s is missing beside %s", ErrCorrupt, pointerName, e.Name)
+				return fmt.Errorf("%w: %s is missing beside %s: %w", ErrCorrupt, pointerName, e.Name, errMeanwhile)
 			}
 		}
 		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {

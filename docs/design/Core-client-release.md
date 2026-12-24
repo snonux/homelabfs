@@ -321,6 +321,8 @@ so the receiver needs a read without all that (`closurestore.ReadCurrent`). `Tes
   frames, and writes its lower checkpoint. A's log has no line for it yet, only the status.
 - *What cannot be read:* a bad or foreign `CURRENT`, a bad manifest or baseline, and a store that lost its `CURRENT`. `ReadCurrent` took the last one for "nothing published";
   now it is an error, as for `Open`. A directory that is gone as a whole cannot be told from no store.
+- *The producer may write while the store is read.* A `CURRENT` that is replaced or first made in between looks like damage once, so `ReadCurrent` looks again, five times at most.
+  Wrong bytes or a wrong mode are damage at the first look.
 - *`CopyExtent` asks it too, for every copy.* A copy that does not have the last covered frame, with its hash, is unknown, and so is each copy beside a store that cannot be read.
   A copy that was made anew within a lifetime counts again as soon as it has that frame. The status does not ask: it would read the store at each question. So it
   does not show a store that cannot be read.
