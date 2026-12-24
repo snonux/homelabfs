@@ -3,6 +3,7 @@ package normalnode
 import (
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -47,13 +48,29 @@ func TestCheckpointOfTheOtherNamelessEnd(t *testing.T) {
 		}
 		w.restart()
 		before := diskFiles(t, w.disk)
-		if err := w.p.pass(t.Context()); !errors.Is(err, errNamelessKey) {
+		if err := w.p.pass(t.Context()); !errors.Is(err, errNamelessKey) || !strings.Contains(err.Error(), "all_origin_nameless_end") {
 			t.Errorf("a pass with the other setting: %v", err)
+		}
+		state := func() string { return w.nodes[roleA].r.adminLedger().State }
+		if want := namelessState(on); state() != want {
+			t.Errorf("the status says %q, want %q", state(), want)
 		}
 		if !maps.Equal(before, diskFiles(t, w.disk)) {
 			t.Error("something was written")
 		}
 		cfg.NamelessEnd = on
 		w.mustPass(w.p)
+		if state() != "OK" {
+			t.Errorf("with the setting of the store the status says %q", state())
+		}
 	})
+}
+
+// namelessState is the status of a node over a store that was made with the key, or without
+// it, when the node has the other setting.
+func namelessState(made bool) string {
+	if made {
+		return "MISSING(all_origin_nameless_end)"
+	}
+	return "REFUSED(all_origin_nameless_end)"
 }

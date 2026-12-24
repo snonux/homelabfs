@@ -218,3 +218,47 @@ func TestNamelessEndOffLeavesNoTrace(t *testing.T) {
 		t.Fatal("the setting is there")
 	}
 }
+
+// A file with two names loses one: the file, its bytes and the other name stay, and only the
+// trace of the removed name goes. The file ends with the second name.
+func TestNamelessKeepsAFileWithANameLeft(t *testing.T) {
+	c, root, file := viewConfig(t)
+	c.Limits.Ledger, c.NamelessEnd = 32, true
+	image := &c.Baseline[0].Image
+	for i := range image.Objects {
+		if o := &image.Objects[i]; o.Attr.Object == file {
+			o.Attr.Nlink, o.References = 2, append(o.References, storage.Reference{Parent: root, Name: "other", Revision: 1})
+		}
+	}
+	image.Entries = append(image.Entries, storage.Entry{Parent: root, Name: "other", Revision: 1, Target: &file})
+	view, err := logicalview.New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &viewFixture{config: c, view: view, root: root, file: file}
+	// unlink is the redo that takes name and leaves the file with these names.
+	unlink := func(id byte, name string, left ...storage.Reference) {
+		t.Helper()
+		s := f.snapshot(t)
+		dir, object := objectIn(t, s, root), objectIn(t, s, file)
+		hadDir, had := dir.Attr.Revision, object.Attr.Revision
+		dir.Attr.Revision++
+		object.Attr.Revision, object.LedgerRevision = had+1, object.LedgerRevision+1
+		object.Attr.Nlink, object.References = uint64(len(left)), left
+		f.publishes(t, f.staged(t, id, storage.Operation{ID: uid(id), Position: nextAt(s), Kind: storage.Unlink, Object: file, Participants: []fsapi.UUID{file.Home},
+			Objects: []storage.ObjectChange{{Before: hadDir, After: dir}, {Before: had, After: object}},
+			Entries: []storage.EntryChange{{Before: storage.Entry{Parent: root, Name: name, Revision: 1, Target: &file}, After: storage.Entry{Parent: root, Name: name, Revision: 2}}}}))
+	}
+	unlink(50, "base", storage.Reference{Parent: root, Name: "other", Revision: 1})
+	left := f.image(t)
+	if len(left.Objects) != 2 || len(left.Payloads) != 1 || len(left.Entries) != 1 || left.Entries[0].Name != "other" {
+		t.Fatalf("one name left: %d objects, %d payloads, names %+v", len(left.Objects), len(left.Payloads), left.Entries)
+	}
+	if got := readFile(t, f.view, file); got != "base" {
+		t.Fatalf("the file with one name left reads %q", got)
+	}
+	unlink(51, "other")
+	if left := f.image(t); len(left.Objects) != 1 || len(left.Payloads)+len(left.Entries) != 0 {
+		t.Fatalf("no name left: %+v", left)
+	}
+}

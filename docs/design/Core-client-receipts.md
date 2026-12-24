@@ -183,7 +183,7 @@ slot and an ID for good with every save, could be lost between the two, and woul
 *The rule, for each candidate of A's view, after the redo is applied and before the bytes are counted:*
 1. An object of this volume with link count 0 goes, with its bytes. The root never has 0.
 2. A name without a target goes. A new entry of that name starts at revision 1, as one that never was.
-3. Nothing else. No clock, no message, no setting that could differ: the outcome follows from the redo alone.
+3. Nothing else, no clock and no message: the outcome follows from the redo and the setting of the view. The setting is fixed when the authority begins, and whoever replays has to know it ([takeover](Takeover-in-the-daemon.md#one-takeover)).
 
 - **The ID never comes back:** the ledger refuses it for a new object. So the rule needs `all_origin_retirement`, and a switch of its own (below); without either all stays as it is.
 - **Why both, and at once:** see the table under "The slice". A name must not go later by a decision of A's own: the next redo of that name says which

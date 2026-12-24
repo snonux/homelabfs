@@ -2,6 +2,8 @@ package daemoncli
 
 import (
 	"fmt"
+	"maps"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -42,6 +44,50 @@ func TestNamelessEndInDaemons(t *testing.T) {
 			s.stop()
 			if _, b := s.latest(0); b.NamelessEnd() != on {
 				t.Fatalf("the checkpoint says %v", b.NamelessEnd())
+			}
+		})
+	}
+}
+
+// A daemon reads the key only when it starts, and a restarted A refuses its authority for the
+// data on its disk. If the key was changed meanwhile, the log and the status of A say so;
+// with the key as it was, neither names it. No file changes.
+func TestNamelessKeyChangedOverARestart(t *testing.T) {
+	const key = "all_origin_nameless_end"
+	for on, state := range map[bool]string{true: "MISSING(" + key + ")", false: "REFUSED(" + key + ")"} {
+		t.Run(fmt.Sprint("made with ", on), func(t *testing.T) {
+			s := newCheckpointCluster(t)
+			set := func(on bool) {
+				for m := range s.configs {
+					s.configs[m].AllOriginRetirement, s.configs[m].AllOriginNamelessEnd = true, on
+					writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+				}
+			}
+			set(on)
+			s.run(everyFourSlots())
+			for n := range 6 {
+				s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
+			}
+			s.await("a checkpoint", func() bool { o := s.checkpoints(0); return o.Published > 0 && o.Err == nil })
+			s.stop()
+			s.reboot(func(int, string) {})
+			before := s.journalFiles(0)
+			for _, now := range []bool{!on, on} {
+				set(now)
+				s.start(everyFourSlots())
+				s.install(0, 1)
+				s.refuses(0, "origin-v3", "closure-v3")
+				said, l := strings.Contains(s.logs[0].String(), key), s.ledger(0)
+				if now != on && (!said || l == nil || l.State != state) {
+					t.Errorf("the key changed: the log names it %v, the status is %+v, want %s", said, l, state)
+				}
+				if now == on && (said || l != nil) {
+					t.Errorf("the key as it was: the log names it %v, the status is %+v", said, l)
+				}
+				s.stop()
+			}
+			if !maps.Equal(before, s.journalFiles(0)) {
+				t.Fatal("the restarted A changed its files")
 			}
 		})
 	}
