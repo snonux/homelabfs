@@ -265,7 +265,7 @@ func TestTheBaselineBindsTheWholeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := chains[0]
-	if err := c.resolve(in.Baseline); err != nil {
+	if err := c.resolve(in, in.Baseline); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[record.Hash]string{c.digest(in.Baseline): "unchanged"}
@@ -311,7 +311,7 @@ func TestFoldRefusesAResultThatReversesADecision(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := chains[0].resolve(in.Baseline); err != nil {
+			if err := chains[0].resolve(in, in.Baseline); err != nil {
 				t.Fatal(err)
 			}
 			r := &Recovered{frames: map[record.NormalRef][]byte{}}

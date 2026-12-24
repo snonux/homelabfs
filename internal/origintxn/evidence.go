@@ -108,6 +108,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
 	}
+	if err := e.witnesses(in); err != nil {
+		return nil, nil, err
+	}
 	for i, x := range in.Equivalents {
 		x, err := e.complete(x, held[i])
 		if err != nil {
@@ -181,6 +184,7 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			continue
 		}
 		e.seen[sum] = authority
+		e.chains[authority].end(d.ref)
 		if _, ok := d.rec.Payload.(record.OriginFragment); !ok {
 			e.later = append(e.later, d)
 			continue

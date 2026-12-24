@@ -381,7 +381,7 @@ func TestFoldRefusesASecondDifferentDecision(t *testing.T) {
 			if err != nil || len(chains) != 1 {
 				t.Fatal(err)
 			}
-			if err := chains[0].resolve(in.Baseline); err != nil {
+			if err := chains[0].resolve(in, in.Baseline); err != nil {
 				t.Fatal(err)
 			}
 			r := &Recovered{frames: map[record.NormalRef][]byte{}}

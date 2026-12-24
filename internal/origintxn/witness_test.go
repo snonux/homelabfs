@@ -128,6 +128,59 @@ func TestAnsweredTransactionIsNeverLostSilently(t *testing.T) {
 	}
 }
 
+// A had synced only the beginning of its ledger. Recover may miss the transaction only where
+// nothing on any disk is left of what the origin lost.
+func TestPartOfTheLedgerStillShowsTheLoss(t *testing.T) {
+	w, rid, ok := answeredThenCut(t, 0, 3)
+	if !ok {
+		t.Fatal("no such case")
+	}
+	whole := w.chain()
+	var highest uint64
+	for ref := range whole {
+		highest = max(highest, ref.Sequence)
+	}
+	in := w.input(w.next(w.la, w.lb))
+	var end uint64
+	for _, x := range in.Witnesses {
+		for _, e := range x.Disk.Ends {
+			if x.Disk.Node == w.lw.Node {
+				end = max(end, e.Through)
+			}
+		}
+	}
+	silent, refused := 0, 0
+	for synced := uint64(0); synced <= highest; synced++ {
+		part := map[record.NormalRef][]byte{}
+		for ref, raw := range whole {
+			if ref.Sequence <= synced {
+				part[ref] = raw
+			}
+		}
+		in.Witnesses = w.witness(w.a, part)
+		r, err := Recover(in)
+		if err != nil {
+			refused++
+			continue
+		}
+		if keeps(r, rid) {
+			continue
+		}
+		silent++
+		for _, x := range in.Witnesses {
+			for _, st := range x.Disk.Statements {
+				if st.Stream.Origin == w.lw.Node && st.Through > end {
+					t.Fatalf("%d frames of the ledger: frame %d is named and the loss is not seen", synced, st.Through)
+				}
+			}
+		}
+	}
+	t.Logf("%d lengths of the ledger: %d refused, %d without any trace", highest+1, refused, silent)
+	if refused == 0 || silent == 0 {
+		t.Fatal("the ledger's lengths do not reach both")
+	}
+}
+
 // Each disk is needed, each mark and each unread part waits, for a grant without a choice
 // as for a history that has none.
 func TestRecoverNeedsEveryDisk(t *testing.T) {
