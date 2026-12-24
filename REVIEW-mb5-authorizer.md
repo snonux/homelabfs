@@ -253,7 +253,7 @@ says that a recorded attestation "still verifies" after a recovery launch, while
 | Check | Result |
 |---|---|
 | My 5 tests, with `-race`, twice | pass |
-| `python3 tools/quickset.py` on `6903b4f7` | running when this was pushed |
+| `python3 tools/quickset.py` on `6903b4f7` | PASS, 268 s, lint included |
 
 Four tests hold gaps (`TestKnownGap…`: two for E1, one each for E2 and E3). `TestAnswersThatTheTakeoverSpecsRefuse`
 holds differences and no gap.
