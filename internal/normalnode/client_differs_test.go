@@ -89,9 +89,8 @@ func (c *clientWorld) looksUp(i int, name string) (fsapi.ObjectID, fsapi.Errno) 
 
 // An UNLINK whose name has another object by now: Unavailable, and nothing is
 // left of it anywhere. The same request again hears the same, one that names
-// the right object is done. With the permanent ledger the denied ID is free;
-// without it A has reserved the ID in RAM, as for every request that was refused
-// after its plan, and the same ID is Stale: never done, and never done twice.
+// the right object is done. The denied ID is free, with the permanent ledger and
+// without it: A compares before it reserves an ID.
 func TestPlanOfAnotherObjectIsDenied(t *testing.T) {
 	for _, ledger := range []bool{true, false} {
 		t.Run(fmt.Sprint(ledger), func(t *testing.T) {
@@ -130,12 +129,10 @@ func TestPlanOfAnotherObjectIsDenied(t *testing.T) {
 				}
 			}
 			nothing("denied")
-			again := fsapi.Stale
 			if ledger {
-				again = fsapi.Unavailable
 				c.enters()
 			}
-			if code := c.asks(roleC, q, b); code != again {
+			if code := c.asks(roleC, q, b); code != fsapi.Unavailable {
 				t.Fatalf("the same ID: %v", code)
 			}
 			nothing("the same ID")

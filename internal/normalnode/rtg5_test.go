@@ -449,7 +449,7 @@ func TestRtg5DeniedIDLater(t *testing.T) {
 }
 
 // Differences by the thousand, as a client that is told "try again" makes them: with the
-// permanent ledger they use up nothing. Without it each reserves an ID in A's RAM.
+// permanent ledger they use up nothing, and without it neither: A compares first.
 func TestRtg5ManyDenials(t *testing.T) {
 	for _, ledger := range []bool{true, false} {
 		t.Run(fmt.Sprint(ledger), func(t *testing.T) {
@@ -473,7 +473,7 @@ func TestRtg5ManyDenials(t *testing.T) {
 			}
 			code := c.code(r)
 			t.Logf("ledger %v: denials %v, a CREATE afterwards: %v", ledger, codes, code)
-			if ledger && (code != fsapi.OK || !slices.Equal(codes, []fsapi.Errno{fsapi.Unavailable})) {
+			if code != fsapi.OK || !slices.Equal(codes, []fsapi.Errno{fsapi.Unavailable}) {
 				t.Fatal("the denials left something")
 			}
 			if !c.quiescent() {
