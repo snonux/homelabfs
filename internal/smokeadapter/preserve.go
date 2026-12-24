@@ -83,13 +83,14 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	if err := f.note("versions", v.Owner, host, err); err != nil || f.open("versions") {
 		return err
 	}
-	if err := a.withdraw(ctx, t, v, m, commands, f, r); err != nil || f.open("normal-unpublish", "clients-stopped") {
+	atRest, err := a.withdraw(ctx, t, v, m, commands, f, r)
+	if err != nil || f.open("normal-unpublish", "clients-stopped") {
 		return err
 	}
 	if err := a.hostHealth(ctx, t, v, f); err != nil {
 		return err
 	}
-	return t.keep(ctx, v, m, commands, f, r)
+	return t.keep(ctx, v, m, atRest, f, r)
 }
 
 // hostHealth notes the health, if anything can tell it.
@@ -139,32 +140,33 @@ func retainUntil(p labrunner.Plan) time.Time {
 }
 
 // withdraw unmounts the recorded mount, unless an earlier L10 did, and proves that no view
-// and no connection is left.
-func (a adapter) withdraw(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, commands commandEnds, f findings, r *labrunner.SmokeReceipt) error {
+// and no connection is left. It reports whether the daemon should have ended before; then
+// only keep can prove that, and that no client is left.
+func (a adapter) withdraw(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, commands commandEnds, f findings, r *labrunner.SmokeReceipt) (atRest bool, err error) {
+	f.needs("clients-stopped", v.Owner) // the records of the commands alone prove nothing
 	if commands.any("unmount", did) {
 		f.lacks("mount-identity", "an earlier L10 unmounted, so this one cannot show the mount")
-		if err := t.withdrawn(ctx, v, m, f); err != nil {
-			return err
-		}
+		err = t.withdrawn(ctx, v, m, f)
 	} else {
 		if err := a.published(ctx, t, v, m, commands, f, r); err != nil || f.open("normal-unpublish") {
-			return err
+			return false, err
 		}
-		if err := t.unpublish(ctx, v, m, f); err != nil {
-			return err
-		}
+		err = t.unpublish(ctx, v, m, f)
 	}
-	if f.open("normal-unpublish") {
-		return nil
+	if err != nil || f.open("normal-unpublish") {
+		return false, err
 	}
 	_ = f.note("clients-stopped", "commands", commands, nil)
-	if !commands.any("stop", did) {
-		if err := a.disconnected(ctx, t, v, f); err != nil || f.open("clients-stopped") {
-			return err
-		}
+	if commands.any("stop", did) {
+		return true, nil
 	}
-	r.ClientsStopped = true
-	return nil
+	open, err := a.openConnections(ctx, t, v)
+	if err != nil && !isUncertain(err) && commands.any("stop", wasSent) {
+		return true, nil // it had its signal, and may have ended after the script's limit
+	}
+	err = noteConnections(f, v, open, err)
+	r.ClientsStopped = err == nil && !f.open("clients-stopped")
+	return false, err
 }
 
 // published looks at the daemon, the mount, the names in it and every other view of the
@@ -210,11 +212,11 @@ type keptOnDisk struct {
 	RetainUntil time.Time `json:"retain_until"`
 }
 
-// keep stops the daemon, unless an earlier L10 did, and looks that the volume is whole
-// enough to be opened again: the recorded one, at rest and free.
-func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, commands commandEnds, f findings, r *labrunner.SmokeReceipt) error {
+// keep stops the daemon, unless it should have ended before, and looks that the volume is
+// whole enough to be opened again: the recorded one, at rest and free.
+func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, atRest bool, f findings, r *labrunner.SmokeReceipt) error {
 	config, pid := v.HostDir+"/config.json", pidFile(labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID))
-	if !commands.any("stop", did) {
+	if !atRest {
 		_, err := t.script(ctx, Host, script{name: "stop", body: stopBody, args: []string{config, pid, strconv.Itoa(m.DaemonPID)}, effects: true})
 		if err := f.note("normal-unpublish", v.Owner+" stop", map[string]int{"daemon_pid": m.DaemonPID}, err); err != nil || f.open("normal-unpublish") {
 			return err
@@ -234,6 +236,10 @@ func (t *Transport) keep(ctx context.Context, v labrunner.SmokeVolume, m made, c
 		return err
 	}
 	r.PreservedFailedData = true
+	if atRest { // nobody was asked for connections, but a daemon that is not there has none
+		_ = f.note("clients-stopped", v.Owner, map[string]string{"daemon": "ended"}, nil)
+		r.ClientsStopped = true
+	}
 	f.lacks("retained-inventory", noUsedBytes)
 	return f.note("retained-inventory", v.Owner, k, nil)
 }

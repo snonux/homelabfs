@@ -101,12 +101,12 @@ func TestWronglyRecordedEnds(t *testing.T) {
 		ran               bool
 	}{
 		"unmount, not run, as done":        {"unmount", itDid, "still has views", false},
-		"unmount, not run, half a record":  {"unmount", `{"sent": true}`, "still has views", false},
+		"unmount, not run, half a record":  {"unmount", `{"sent": true}`, "", false},
 		"unmount, done, as failed":         {"unmount", itFailed, "0 mounts", true},
 		"unmount, done, as not sent":       {"unmount", itDidNot, "0 mounts", true},
-		"unmount, done, an empty record":   {"unmount", `{}`, "0 mounts", true},
+		"unmount, done, an empty record":   {"unmount", `{}`, "", true},
 		"stop, not run, as done":           {"stop", itDid, "stopped daemon", false},
-		"stop, not run, half a record":     {"stop", `{"sent": true}`, "stopped daemon", false},
+		"stop, not run, half a record":     {"stop", `{"sent": true}`, "", false},
 		"stop, done, as not sent":          {"stop", itDidNot, "nfs-status", true},
 		"stop, not run, an unknown member": {"stop", `{"sent": true, "status": 0}`, "", false},
 	} {
@@ -126,7 +126,7 @@ func TestWronglyRecordedEnds(t *testing.T) {
 			m.recordEnd(t, "L10-0."+tc.script, tc.end)
 			unmounts, stops, before := m.effects(t, "unmount"), m.effects(t, "stop"), m.tree(t)
 			r, err := m.step(t, "L10")
-			if r.Success || r.PreservedFailedData || !strings.Contains(r.Message, tc.want) || isUncertain(err) != (tc.want == "") {
+			if r.Success || r.ClientsStopped && tc.script == "stop" || r.PreservedFailedData || !strings.Contains(r.Message, tc.want) || isUncertain(err) != (tc.want == "") {
 				t.Errorf("%q, %v", r.Message, err)
 			}
 			if m.effects(t, "unmount") != unmounts || m.effects(t, "stop") != stops || m.tree(t) != before {

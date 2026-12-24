@@ -199,8 +199,8 @@ failed receipt that says so, and sends nothing. Its transport is
   never sent, may be followed by a new attempt with its own number
   (`….COMMAND.2.json`), at most 20 in a step. `hfs-lab` reconciliation does not change these records:
   the operator, having seen that the remote command ended, writes the missing
-  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1}`; this command
-  is then not tried again in its step.
+  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1, "busy": false, "at": "TIME"}`,
+  with all four members, or nothing more is sent; this command is then not tried again in its step.
 
 `TestRealSSHD` tries this against a real `sshd` on loopback, with its own keys, as an
 ordinary user and on a free port. Without OpenSSH, or as root, it is skipped with
@@ -286,7 +286,7 @@ stays as it is, and the runner then asks for preservation, which is [slice A5](L
 1. No command on the volume has an open end; the daemon serves the recorded volume; the one
    mount has the recorded ID, device and source and passes the mount check.
 2. `views-before` reads the mount tables of all tasks in the guest and the kernel's list of
-   NFS superblocks. A mount counts if it has the recorded device, whatever its root, or
+   NFS superblocks. An NFS mount counts if it has the recorded device, whatever its root, or
    comes from the server's address without showing another port. Beside the recorded mount
    only its copies may be there: same device, root `/`, source and path. The guest's
    services with a mount namespace of their own get one, and it goes with the mount.

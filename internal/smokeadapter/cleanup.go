@@ -110,6 +110,19 @@ func (f findings) provenBut(req labrunner.SmokeRequest, except ...string) bool {
 // disconnected waits a little until the daemon has no connection left: one that stays is a
 // client that no mount table of this guest shows.
 func (a adapter) disconnected(ctx context.Context, t *Transport, v labrunner.SmokeVolume, f findings) error {
+	open, err := a.openConnections(ctx, t, v)
+	return noteConnections(f, v, open, err)
+}
+
+func noteConnections(f findings, v labrunner.SmokeVolume, open uint64, err error) error {
+	if err == nil && open != 0 {
+		err = refused("the daemon still has %d connections", open)
+	}
+	return f.note("clients-stopped", v.Owner, map[string]uint64{"open_connections": open}, err)
+}
+
+// openConnections is the last answer of the daemon, asked again while there is one.
+func (a adapter) openConnections(ctx context.Context, t *Transport, v labrunner.SmokeVolume) (uint64, error) {
 	open, err := t.connections(ctx, v)
 	for range maxAsks {
 		if err != nil || open == 0 || !pauseFor(ctx, a.pause) {
@@ -117,10 +130,7 @@ func (a adapter) disconnected(ctx context.Context, t *Transport, v labrunner.Smo
 		}
 		open, err = t.connections(ctx, v)
 	}
-	if err == nil && open != 0 {
-		err = refused("the daemon still has %d connections", open)
-	}
-	return f.note("clients-stopped", v.Owner, map[string]uint64{"open_connections": open}, err)
+	return open, err
 }
 
 // connections is the daemon's open_connections, which it must say.

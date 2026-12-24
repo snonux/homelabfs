@@ -105,10 +105,13 @@ root that is no step's directory, or a step's directory without a record, is for
 | `unmount`, end recorded | No mount, an empty mount point, a serving daemon | Does not unmount again; looks for views, goes on at 4 |
 | `stop`, no end recorded | A daemon that ends or has ended; the data whole, as after any clean stop | Open end: nothing is sent |
 | `stop`, end recorded; `kept` | No daemon; the volume at rest | Only looks (5) |
+| `stop` that ended with "no end after 15 s" | A daemon that ends later, or not | If it gives no answer: only looks (5), which refuses while it is there. If it answers: no second SIGTERM, a person ends it |
 
 To record an end, a person writes `smoke-ended.KEY.json` beside `smoke-sent.KEY.json`, with what they saw:
 `{"sent": true, "exit": 0, "busy": false, "at": "TIME"}` if the command did its work. Any other exit means that it did
 not, and the adapter does not send it again; `"sent": false` allows one new try.
+All four members must be there. If one is missing, L10 names it and sends nothing. That the clients are stopped is said only
+after a look in the same L10: no connection, or by `kept` no daemon.
 
 **What a real L10 cannot prove yet**, so it fails even if all of this worked, and says why: `health-unchanged` (nothing
 reports a host's health) and `retained-inventory` (the daemon does not name a volume's used bytes; disk space is
