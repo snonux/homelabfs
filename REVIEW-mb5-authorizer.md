@@ -698,3 +698,96 @@ Remark, no condition: the test "not one byte or time of the store changes" shoul
 | Trial merge with `main` at `471c1164` | no conflict |
 
 Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
+
+# Seventh part: L1 to L4
+
+Under review: `mb5-l1l4` at `7ea0f14c`. Tests: branch `mb5-review-l1l4-tests` at `3e1898b4`, file `internal/fencebroker/grants_attack_test.go`. No
+product code was changed.
+
+**Verdict: PASS with conditions.** It may be merged. L1, L2 and L3 are cured, and so are the five points of L4. No proof passed that the rule
+forbids. Two ways remain in which an honest proof is refused for good, and the text of step 8 has four small gaps.
+
+| | Condition | Due |
+|---|---|---|
+| M1 | The same launch, granted again after a kill, does not lose its proof; or the runbook forbids the repeat | before a command authorizes recovery launches |
+| M2 | The same for a launch that is granted again after another one | the same |
+| M3 | `Fence-store.md` says what the count cannot see | before a node relies on a first proof |
+| M4 | The four gaps in the text of step 8 | points 1 to 3 before the first slice is built, point 4 before step 3 is built with a wait |
+
+## The count: can it come out too low?
+
+**Not by a cut, a repeat or damage alone.** The number of all grants does not come from the audit. It comes from the tombstone, whose exact bytes the proof
+names. The audit gives only L's own grants, and a missing one makes the rule stricter, not weaker.
+
+`TestNoHistoryOfGrantsLetsALateEndPass` drives a broker through random stops, wrong requests, grants and kills, and keeps a list of its own of what was
+granted. I ran 1500 histories once; 300 stay in the test.
+
+| | 1500 histories |
+|---|---|
+| proofs that passed | 2228, none of them after a grant to another launch |
+| proofs refused | 841, of them 106 only because of a grant that a kill had interrupted |
+| refused proofs that pass after the last 1 to 11 audit records are cut off | none |
+
+**One limit, no condition.** M is granted, M2, and M again. If the record of M's first grant is lost while it is the newest one, the rest looks like an honest M2, M, and M's
+proof passes (`TestALostNewestRecordIsNotCounted`). A kill alone does no harm here: without its record that grant permitted nothing. It takes a store that was put back by one
+record. The spec already says that a lost newest record cannot be noticed.
+
+## The wider `RecordedStop`
+
+**A shared identity speaks for nobody else.** The answer still needs a COMPLETED operation on exactly the launch in question, and that launch's own count. I tried a
+revocation with L's incarnation and M's launch UUID. It is COMPLETED itself, and gives no answer about L or M (`TestAHalfRevocationSpeaksForNobody`).
+
+## `FirstCheck` against `Current`
+
+**The same answer in every state I made:** both are one function now. I compared the words for six launches in each history, and with each record missing or torn
+(`TestTheTwoFirstChecksAgreeBesideDamage`). The only difference is wanted: `Current` also records an incident. A torn proof is not noticed by either; whoever verifies reads the proof itself.
+`FirstCheck` sees a store that was put back only if its reader compares the copy, so `launchverify` must get a `filestore.Read` result. The comment says so.
+
+## M1. A killed repeat ends an honest proof
+
+1. M is granted and confirmed. Somebody grants M again, for example because the answer was lost.
+2. A kill falls between the tombstone and its audit record. A third try succeeds. M runs and is stopped, COMPLETED.
+3. The audit holds M's grants 1 and 3. Grant 2 counts as another launch's. M's proof is refused for good, though nothing but M was ever granted
+   (`TestKnownGapAKilledRepeatEndsAnHonestProof`).
+
+The rule before this branch accepted it. If the **first** grant is the one that was killed, nothing is lost.
+
+## M2. M, M2, M
+
+**The refusal is right.** M may have run before M2, and nobody can tell which end was seen. But the broker grants M the second time without a word, and from then on no proof about
+M is accepted (`TestKnownGapAGrantThatEndsItsOwnProof`). A person finds out only when a takeover waits.
+
+**Fix for both.** The smallest is one sentence in the runbook: *a launch is granted once; after an error or after another launch draw new
+identities.* Better is that `AuthorizeRecoveryLaunch` refuses a launch with a recorded grant. I tried a change like that as an overlay. It closes both gaps, but at
+least nine existing tests repeat a grant on purpose and would have to change. So I would take the sentence now, and the refusal together with the command.
+
+## M3. What the count cannot see
+
+It counts what was granted, not what ran. Two cases, both safe only by something else:
+
+- **A guest started by hand,** past the launch guard. L's stop ended UNKNOWN, a launch that nobody granted ran and was stopped, and then L's late end passes
+  (`TestALaunchByHandIsNotCounted`). The rule before refused it, because the revision had moved. The runbook forbids such a start, and
+  5c closes it.
+- **Two launches from before the first tombstone.** Nothing orders them. The text says that a launch without a grant "is older than the first tombstone", which is right, but
+  not that two such launches may be asked about in the wrong order. The host's helper stands before this.
+
+*Say in `Fence-store.md`:* the count holds only while every start goes through the launch guard.
+
+## M4. Step 8
+
+**Step 4 of the start order is right:** lock, step 2 again, the look for a recorded exit, and only then `New`. Opening the store already syncs it, which changes no record. The order in the first
+slice, a refusal before step 3 and again under the lock, is right too.
+
+**Can the first slice, which only shows, be built from the text? Yes, after three additions:**
+
+1. **The plans file has no format.** Nothing in the code reads one, and no text describes it. Either define it now, or let the showing command work without `-plans` and
+   print which run each recorded exit needs. I would do the second.
+2. **It cannot look at the inventory.** Step 3 is to be "looked at once", but the command line names no inventory, and no Authorizer exists. *Say:* it prints "not looked at" for both.
+3. **If the store and its copy differ, it has nothing to list.** `filestore.Read` then returns an error and no records. That is
+   the interrupted write, the very case in which a person looks. *Say:* it then prints the incident and points to `store-check`. Say also what the exit status is: 0 only if nothing is
+   open and nothing is wrong.
+
+For `-apply` and later:
+
+4. **Step 1 is not repeated under the lock.** Step 3 may wait for hours. If the clock loses its source or is set back meanwhile, `New` starts with a clock that step 1
+   would refuse, and one refusal ends the recorded exit. *Say:* step 4 repeats steps 1 **and** 2.
