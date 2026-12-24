@@ -38,8 +38,10 @@ func (r *Receiver) Ingest(ctx context.Context, forwarder record.UUID, frame []by
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.streams[ref.Stream] == nil && !r.roomFor(frame) {
-		return Reply{Stream: ref.Stream, Action: Blocked}, nil // a new copy has files of its own
+	if r.streams[ref.Stream] == nil {
+		if room, _ := r.roomFor(ref, frame); !room {
+			return Reply{Stream: ref.Stream, Action: Blocked}, nil // a new copy has files of its own
+		}
 	}
 	c, err := r.load(ctx, ref.Stream)
 	if err != nil {
@@ -78,7 +80,9 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		return Blocked, nil
 	case c.isAnother(ref):
 		return r.conflict(ctx, c, n, frame)
-	case !r.roomFor(frame):
+	}
+	var room bool
+	if room, c.trimWaits = r.roomFor(ref, frame); !room {
 		return Blocked, nil
 	}
 	if c.held != nil { // the cut beginning of this very frame
@@ -111,7 +115,51 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	return Appended, nil
 }
 
-func (r *Receiver) roomFor(frame []byte) bool { return r.cfg.Room == nil || r.cfg.Room(len(frame)) }
+// CopyFrame is what a frame of another node is to the trims.
+type CopyFrame uint8
+
+const (
+	Ordinary CopyFrame = iota
+	// CopiedCheckpoint is one of the creator's own receiver checkpoints. They stand between its
+	// last owed frame and its release, and a copy takes no frame before those in front of it.
+	CopiedCheckpoint
+	// CopiedRelease is a release: a trim waits until every replica has confirmed it.
+	CopiedRelease
+)
+
+// roomFor asks Config.Room for a frame that a copy would take next. waits is what the frame is to
+// a trim that may wait for it, if there is no room.
+func (r *Receiver) roomFor(ref record.NormalRef, frame []byte) (room bool, waits CopyFrame) {
+	if r.cfg.Room == nil || r.cfg.Room(len(frame), Ordinary) {
+		return true, Ordinary
+	}
+	kind := r.copyFrame(ref)
+	if kind != Ordinary && r.cfg.Room(len(frame), kind) {
+		return true, Ordinary
+	}
+	return false, kind
+}
+
+// copyFrame: a checkpoint counts only while r's own stream is trimmed: without trims nothing gives
+// its room back. A release needs no such rule, since only trims write one. Reserve is slow with
+// many streams, so it is asked last.
+func (r *Receiver) copyFrame(ref record.NormalRef) CopyFrame {
+	switch {
+	case ref.Kind == record.NormalSourceReleaseKind:
+		return CopiedRelease
+	case ref.Kind == record.NormalFrontierKind && trimmed(r.cfg.Own.Reserve()):
+		return CopiedCheckpoint
+	}
+	return Ordinary
+}
+
+// Exclusive runs write while the receiver takes no frame and writes no checkpoint. write must
+// not call r. The caller holds the own stream's lock, as for Flush.
+func (r *Receiver) Exclusive(write func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return write()
+}
 
 // base is the first sequence a copy still holds or would take.
 func base(src *segment.OriginSource) uint64 {
@@ -135,7 +183,7 @@ func (r *Receiver) conflict(ctx context.Context, c *copyState, n uint64, frame [
 
 // advance moves the end of the verified copy to ref.
 func (c *copyState) advance(ref record.NormalRef) {
-	c.through, c.last = ref.Sequence, ref
+	c.through, c.last, c.trimWaits = ref.Sequence, ref, Ordinary
 	if ref.Kind == record.NormalSourceReleaseKind {
 		c.released = ref.Sequence
 	}
@@ -221,7 +269,7 @@ func (r *Receiver) Status(s record.OriginStream) Status {
 			return Status{}
 		}
 	}
-	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked}
+	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked, TrimWaits: c.trimWaits}
 }
 
 // Quarantined returns the preserved conflicting byte sets for s. It skips the

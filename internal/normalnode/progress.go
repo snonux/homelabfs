@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -23,7 +24,21 @@ type progressTable struct {
 	mu     sync.Mutex
 	latest map[record.Launch]map[record.OriginStream]progressEntry
 	over   map[record.Launch]bool // reported more than maxStreams; see refused
+	// older are the checkpoints before the latest one, ascending, at most olderKept of a stream. nil:
+	// this node trims nothing and keeps none (keepOlder).
+	older map[record.Launch]map[record.OriginStream][]olderCheckpoint
 }
+
+// olderCheckpoint is one that a later one of the same lifetime replaced. It stays true: what a
+// lifetime has confirmed only grows.
+type olderCheckpoint struct {
+	durable uint64
+	frame   []byte
+}
+
+// olderKept is enough to never lose the way: one that lies within the own copy, and two beyond
+// it, of which the lower one stays until the copy has reached it.
+const olderKept = 3
 
 type progressEntry struct {
 	session  record.UUID // the last one that reported it
@@ -83,6 +98,88 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 		}
 	}
 	streams[f.Stream] = e
+	if known && old.durable < e.durable {
+		t.replaced(from, f.Stream, olderCheckpoint{old.durable, old.frame})
+	}
+	return nil
+}
+
+// keepOlder turns the older checkpoints on, for a node that trims its copies.
+func (t *progressTable) keepOlder() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.older == nil {
+		t.older = map[record.Launch]map[record.OriginStream][]olderCheckpoint{}
+	}
+}
+
+// replaced keeps c. If there are too many the one before c goes: the lower ones are those that
+// the own copy reaches first.
+func (t *progressTable) replaced(from record.Launch, s record.OriginStream, c olderCheckpoint) {
+	if t.older == nil || c.durable == 0 {
+		return
+	}
+	if t.older[from] == nil {
+		t.older[from] = map[record.OriginStream][]olderCheckpoint{}
+	}
+	kept := t.older[from][s]
+	if len(kept) == olderKept {
+		kept = kept[:olderKept-1]
+	}
+	t.older[from][s] = append(kept, c)
+}
+
+// reached is told how far the own copy of each stream goes, and forgets the older checkpoints
+// that a higher one within the copy makes useless.
+func (t *progressTable) reached(through func(record.OriginStream) uint64) {
+	for _, s := range t.withOlder() {
+		end := through(s) // may wait, so without the lock
+		t.mu.Lock()
+		for from, streams := range t.older {
+			if t.latest[from][s].durable <= end {
+				delete(streams, s)
+			} else if n := lastWithin(streams[s], end); n > 0 {
+				streams[s] = slices.Clone(streams[s][n:])
+			}
+		}
+		t.mu.Unlock()
+	}
+}
+
+func (t *progressTable) withOlder() []record.OriginStream {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[record.OriginStream]bool{}
+	for _, streams := range t.older {
+		for s := range streams {
+			seen[s] = true
+		}
+	}
+	return slices.Collect(maps.Keys(seen))
+}
+
+// lastWithin is the index of the highest one of kept that ends at or below end, or -1.
+func lastWithin(kept []olderCheckpoint, end uint64) int {
+	n := -1
+	for i, c := range kept {
+		if c.durable <= end {
+			n = i
+		}
+	}
+	return n
+}
+
+// within returns the highest checkpoint of from for stream that ends at or below end, nil when
+// none is known.
+func (t *progressTable) within(from record.Launch, stream record.OriginStream, end uint64) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.latest[from][stream]; ok && e.durable <= end {
+		return slices.Clone(e.frame)
+	}
+	if n := lastWithin(t.older[from][stream], end); n >= 0 {
+		return slices.Clone(t.older[from][stream][n].frame)
+	}
 	return nil
 }
 
@@ -148,6 +245,7 @@ func (t *progressTable) keep(wanted func(record.Launch) bool) {
 		if !wanted(l) {
 			delete(t.latest, l)
 			delete(t.over, l)
+			delete(t.older, l)
 		}
 	}
 }
