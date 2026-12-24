@@ -315,11 +315,15 @@ so the receiver needs a read without all that (`closurestore.ReadCurrent`). `Tes
 *Built,* for every node whose journal root has a store, whatever its keys are now. Decided while building:
 
 - *Both words must hold.* The receiver checkpoint and the closure checkpoint are each compared with the copy: their last frame lies before the cut, and is there with its hash.
-- *The store is read only for a copy whose end looks cut off in every other way.* A whole copy opens beside a store that cannot be read, and costs nothing more.
+- *When a copy is opened, the store is read only if its end looks cut off in every other way.* A whole copy opens beside a store that cannot be read.
+- *A last file that is gone altogether is no cut frame,* and the copy just ends earlier. So each round compares the end of every copy with the manifest, which it reads once. A
+  shorter copy counts as lost, in the answer of 3 and in the status, until the next start finds the covered frame. As in 3 the receiver itself knows nothing of it: it takes
+  frames, and writes its lower checkpoint. A's log has no line for it yet, only the status.
 - *What cannot be read:* a bad or foreign `CURRENT`, a bad manifest or baseline, and a store that lost its `CURRENT`. `ReadCurrent` took the last one for "nothing published";
   now it is an error, as for `Open`. A directory that is gone as a whole cannot be told from no store.
 - *`CopyExtent` asks it too, for every copy.* A copy that does not have the last covered frame, with its hash, is unknown, and so is each copy beside a store that cannot be read.
-  The status does not ask: it would read the store at each question.
+  A copy that was made anew within a lifetime counts again as soon as it has that frame. The status does not ask: it would read the store at each question. So it
+  does not show a store that cannot be read.
 - *A refused copy stays closed,* also the frames before the cut, as with a receiver checkpoint. No power loss leads there, only a fault of the disk after the sync, or a power loss
   within a write beside a bad store. An operator sees `this node confirmed it` or `cannot be read` as the reason. 4 opens such a copy as lost.
 - *After a trim* the last covered frame may lie below the base of the copy. Then a cut end is refused, and the extent unknown. With `all_origin_retirement` nothing is trimmed (U3).

@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -104,9 +105,31 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 		if st := w.copies.rcv.Status(w.copies.streamOfC()); st.State != receiver.StateOK {
 			t.Fatalf("%+v", st)
 		}
-		w.copies.unknown("a copy that ends before it", w.c, "a closure checkpoint covers it up to frame")
+		reason := fmt.Sprintf("ended at %d when it was opened, and this node had confirmed %d", w.covered.Sequence-1, w.covered.Sequence)
+		w.copies.unknown("a copy that ends before it", w.c, reason)
+		if refused := w.c.refusedCopies(w.c.round); len(refused) != 1 || !strings.Contains(refused[0].Err.Error(), reason) {
+			t.Fatalf("the status has %+v", refused)
+		}
 		w.copies.feedAll()
-		w.copies.knows("it came again", w.c, w.covered.Sequence)
+		w.copies.unknown("it came again, unproven", w.c, reason)
+		w.copies.knows("the next lifetime", w.copies.lifetime(153), w.covered.Sequence)
+	})
+	t.Run("a copy that was made again", func(t *testing.T) {
+		w := newCoveredWorld(t, 9987)
+		w.copies.drops(1, w.covered.Sequence)
+		dir := strings.TrimSuffix(w.copies.copyFile(1), "/s00000000000000000001.hfsn")
+		if err := w.disk.Simulator.Rename(t.Context(), dir, dir+"-gone"); err != nil {
+			t.Fatal(err)
+		}
+		w.nodes[roleA].r.retired = retiredState{} // it is in RAM
+		c := w.copies.lifetime(152)
+		w.copies.unknown("no copy", c, "no copy of it is open")
+		if _, err := w.copies.rcv.Need(t.Context(), w.copies.streamOfC()); err != nil {
+			t.Fatal(err)
+		}
+		w.copies.unknown("an empty copy", c, "a closure checkpoint covers it up to frame")
+		w.copies.feedAll()
+		w.copies.knows("the covered frame, with its hash", c, w.covered.Sequence)
 	})
 	for i, k := range []struct {
 		name string

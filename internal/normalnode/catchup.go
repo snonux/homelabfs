@@ -291,7 +291,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(r, rcv)
+	c.noteLost(ctx, a, r, rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))

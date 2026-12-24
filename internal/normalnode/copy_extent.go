@@ -91,10 +91,20 @@ func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.No
 }
 
 // coveredBy returns the last frame of s that the current checkpoint of a's closure covers,
-// as it is on the disk of root, a journal root. nil: there is no store, nothing is published
-// in it, or it covers nothing of s. A store that cannot be read whole is an error. A store
-// may be open beside it: its checkpoints only advance, and only over synced frames.
+// nil if it covers none.
 func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthority, s record.OriginStream) (*record.NormalRef, error) {
+	cuts, err := closureCuts(ctx, root, a)
+	if at := slices.IndexFunc(cuts, func(c record.SourceCut) bool { return c.Stream == s }); at >= 0 {
+		return cuts[at].Last, nil
+	}
+	return nil, err
+}
+
+// closureCuts returns what the current checkpoint of a's closure covers of each stream, as
+// it is on the disk of root, a journal root: nothing if there is no store or nothing is
+// published in it. A store that cannot be read whole is an error. A store may be open beside
+// it: its checkpoints only advance, and only over synced frames.
+func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
 	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
 	if err != nil {
 		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
@@ -102,10 +112,7 @@ func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthori
 	if raw == nil {
 		return nil, nil
 	}
-	if at := slices.IndexFunc(m.Sources, func(c record.SourceCut) bool { return c.Stream == s }); at >= 0 {
-		return m.Sources[at].Last, nil
-	}
-	return nil, nil
+	return m.Sources, nil
 }
 
 // refusedCopies are the copies on which this node may not rest, with the reason: those of
@@ -130,23 +137,32 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 
 // noteLost keeps for this whole lifetime which copies lost confirmed frames, and whether a
 // round could not tell. It looks at every copy that ends before its checkpoint, not only at
-// those that the receiver calls lost: one in conflict gets the lower checkpoint too. The
+// those that the receiver calls lost: one in conflict gets the lower checkpoint too. It also
+// looks at what this node's closure checkpoint covers, which the receiver asks only about a
+// cut end: if the file of the last frame is gone, nothing is cut. A closure checkpoint that
+// cannot be read is no matter here, since CopyExtent reads it again each time. The
 // mark is not one per copy, since a copy can be made after the round began. The receiver
 // forgets that with its next checkpoint, which is a lower one, and so does a later round,
 // which finds that one. The next lifetime looks at the checkpoints of all earlier ones: it
 // either finds the confirmed frame, with its hash, or the loss again.
-func (c *CatchUp) noteLost(r *catchUpRound, rcv *receiver.Receiver) {
+func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver) {
+	covered := map[record.OriginStream]uint64{}
+	cuts, _ := closureCuts(ctx, c.journals.backend, a)
+	for _, cut := range cuts {
+		covered[cut.Stream] = cut.Through
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.wasUnknown = c.wasUnknown || r.unknown != nil
 	for _, s := range rcv.Copies() {
 		st := rcv.Status(s)
-		if st.Through >= st.CheckpointThrough || st.CheckpointThrough <= c.lost[s].Confirmed {
+		confirmed := max(st.CheckpointThrough, covered[s])
+		if st.Through >= confirmed || confirmed <= c.lost[s].Confirmed {
 			continue
 		}
 		if c.lost == nil {
 			c.lost = map[record.OriginStream]receiver.LostCopy{}
 		}
-		c.lost[s] = receiver.LostCopy{Stream: s, Through: st.Through, Confirmed: st.CheckpointThrough}
+		c.lost[s] = receiver.LostCopy{Stream: s, Through: st.Through, Confirmed: confirmed}
 	}
 }
