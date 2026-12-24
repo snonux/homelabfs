@@ -475,6 +475,6 @@ label like that of `hfsdata0`, `store-check` stays at `FAIL`.
 |---|---|
 | My 2 parser tests, with `-race`, three times | pass |
 | The turned F1 test, the local-call test and `TestStartRunsVMStartOnce`, the same way | pass |
-| `python3 tools/quickset.py` on the tests branch | running when this was pushed |
+| `python3 tools/quickset.py` on `475a5ac0` | PASS, 242 s, lint included; it notes two of my gap tests that the author turned round |
 
 Not run: the full suite, anything on f3, the author's other runs.
