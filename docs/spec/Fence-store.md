@@ -178,7 +178,8 @@ tombstone never permits: a recovery launch must be named.
 comes up late must not come up after a broker was let in. If no bhyve appears,
 also after a failed `vm start`, the guard keeps both locks and says so every
 minute or so. Until then no stop, grant or other launch is possible. It catches
-the signals of a lost session. The [runbook](../lab/Fence-store.md#a-launch-that-does-not-end)
+every signal that it can, `Ctrl-\` (SIGQUIT) included: SIGKILL ends it, and on
+FreeBSD a signal from 33 on, which only a `kill` by hand sends. The [runbook](../lab/Fence-store.md#a-launch-that-does-not-end)
 has the way out.
 
 **The switch.** `launch_guard=off` stands with the same lines in each script that

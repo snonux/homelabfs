@@ -150,7 +150,7 @@ func TestTheRealLaunchTakesOnlyTheInstalledStore(t *testing.T) {
 // inherit that.
 func TestSignalsDoNotEndTheGuard(t *testing.T) {
 	catching(func() {
-		for _, s := range []syscall.Signal{syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGINT, syscall.SIGTERM} {
+		for _, s := range []syscall.Signal{syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGUSR1} {
 			if err := syscall.Kill(os.Getpid(), s); err != nil {
 				t.Fatal(err)
 			}

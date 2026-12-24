@@ -110,52 +110,54 @@ func TestTheLookSeesALateStart(t *testing.T) {
 	}
 }
 
-// Of the signals that a terminal sends, ^\ (SIGQUIT) is not caught: it ends the
-// guard and frees its locks. KNOWN GAP (REVIEW-mb5-1.md, N3).
-func TestKnownGapSIGQUITEndsTheGuard(t *testing.T) {
+// N3 of REVIEW-mb5-1.md. No signal but SIGKILL ends the guard, which would free
+// its locks; ^\ (SIGQUIT) did. SIGSTOP and the signals 32 to 34 are left out: the
+// first keeps the locks, the others belong to Linux's C libraries.
+func TestNoSignalEndsTheGuard(t *testing.T) {
 	if os.Getenv("HFS_GUARD_CHILD") != "" {
 		catching(func() {
 			_, _ = os.Stdout.WriteString("ready\n")
-			time.Sleep(20 * time.Second)
+			time.Sleep(time.Minute)
 		})
 		return
 	}
-	for _, c := range []struct {
-		signal syscall.Signal
-		ends   bool
-	}{{syscall.SIGINT, false}, {syscall.SIGTERM, false}, {syscall.SIGHUP, false}, {syscall.SIGQUIT, true}} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestKnownGapSIGQUITEndsTheGuard$") //nolint:gosec // this test
-		cmd.Env = append(os.Environ(), "HFS_GUARD_CHILD=1")
-		out, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNoSignalEndsTheGuard$") //nolint:gosec // this test
+	cmd.Env = append(os.Environ(), "HFS_GUARD_CHILD=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 6)
+	if n, err := out.Read(b); err != nil || !strings.HasPrefix(string(b[:n]), "ready") {
+		t.Fatalf("child: %q %v", b[:n], err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	sent := 0
+	for s := syscall.Signal(1); s < 65; s++ {
+		if s == syscall.SIGKILL || s == syscall.SIGSTOP || s >= 32 && s <= 34 {
+			continue
 		}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
+		if err := cmd.Process.Signal(s); err != nil {
+			t.Fatalf("%v: %v", s, err)
 		}
-		b := make([]byte, 6)
-		if n, err := out.Read(b); err != nil || !strings.HasPrefix(string(b[:n]), "ready") {
-			t.Fatalf("child: %q %v", b[:n], err)
+		sent++
+		wait := 30 * time.Millisecond
+		if s == syscall.SIGQUIT || s == 64 {
+			wait = time.Second // a dump of all goroutines takes its time
 		}
-		ended := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(ended) }()
-		if err := cmd.Process.Signal(c.signal); err != nil {
-			t.Fatal(err)
-		}
-		wait := time.Second
-		if c.ends {
-			wait = 15 * time.Second
-		}
-		got := false
 		select {
 		case <-ended:
-			got = true
+			t.Fatalf("%v (%d) ended the guard: %v", s, s, cmd.ProcessState)
 		case <-time.After(wait):
-			_ = cmd.Process.Kill()
-			<-ended
 		}
-		if got != c.ends {
-			t.Errorf("%v ended the guard: %v, want %v", c.signal, got, c.ends)
-		}
+	}
+	_ = cmd.Process.Kill()
+	<-ended
+	if w := cmd.ProcessState.Sys().(syscall.WaitStatus); sent != 59 || w.Signal() != syscall.SIGKILL {
+		t.Errorf("%d signals, then %v", sent, cmd.ProcessState)
 	}
 }

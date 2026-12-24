@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
@@ -101,13 +100,14 @@ func launchAsRoot(ctx context.Context, g launchguard.Guard, name string, id laun
 	return s, err
 }
 
-// catching runs f while the signals that would end the guard, and with it its
-// locks, do nothing: a lost ssh session or a terminal's ^C. They are caught and
-// not ignored, because bhyve would inherit that. Before the start main's
-// context still ends the launch; afterwards only SIGKILL does.
+// catching runs f while no signal that Go can catch ends the guard, and with it
+// its locks: a lost ssh session, a terminal's ^C or ^\, or any other. They are
+// caught and not ignored, because bhyve would inherit that. Before the start
+// main's context still ends the launch; afterwards only SIGKILL does, and on
+// FreeBSD the signals from 33 on, which no terminal or system tool sends.
 func catching(f func()) {
 	caught := make(chan os.Signal, 1)
-	signal.Notify(caught, syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(caught) // no list: every signal
 	defer signal.Stop(caught)
 	f()
 }
