@@ -58,8 +58,11 @@ func TestAnInterruptedGrantEndsNoAnswer(t *testing.T) {
 			t.Errorf("%d records, %d incidents", n, a.incidents())
 		}
 		a.settle()
-		a.grant(a.Fresh(1))
-		if err := a.b.CheckLaunch(a.VM(0), a.Fresh(1)); err != nil {
+		if err := a.Authorize(a.Fresh(1)); !errors.Is(err, fencebroker.ErrConflict) {
+			t.Fatalf("the interrupted one once more: %v", err)
+		}
+		a.grant(a.Fresh(2))
+		if err := a.b.CheckLaunch(a.VM(0), a.Fresh(2)); err != nil {
 			t.Fatalf("not settled: %v", err)
 		}
 		a.accepted("settled", a.Old(0), first, 3)
@@ -141,7 +144,7 @@ func TestAFloorIsNeverMixed(t *testing.T) {
 	a.store, a.copy = memStore(t, store), memStore(t, copied)
 	a.start(&lifeline{left: -1})
 	for _, l := range []codec.NodeLaunch{a.Fresh(2), one} {
-		a.grant(l)
+		a.grantAgain(l)
 		a.refused("the proven stop is lost", old, fencebroker.ErrHistory)
 	}
 }
@@ -422,7 +425,7 @@ func TestWhichGrantsRefuseAnEnd(t *testing.T) {
 		a := newAsker(t)
 		a.stop(a.Old(0), 1)
 		for _, n := range c.grants {
-			a.grant(a.Fresh(n))
+			a.grantAgain(a.Fresh(n))
 		}
 		first := a.stop(a.Fresh(1), 2)
 		if err := a.VerifyOn(first, a.Fresh(1)); (err == nil) != (c.want == nil) {

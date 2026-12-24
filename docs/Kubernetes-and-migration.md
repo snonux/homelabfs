@@ -8,7 +8,7 @@ Canary persistent-volume placement and the selected f3s guest access path. The f
 
 The validation use case is disposable Kubernetes test pods mounting dedicated canary persistent volumes on one worker, then being recreated on another worker after failure. Map each independent HomelabFS volume to a managed workload directory and replication group. HomelabFS is all-origin: every admitted host may serve every volume once it is ServingReady. Whether a volume may be published on several workers at once depends on the access mode and on guest cache-domain fencing: by default only read-only publication spans workers, and only while no staged guest mount anywhere, including another view in the same guest, holds the volume RW. Several pods on the same worker share one staged guest mount and its lock domain. Which CSI access modes are offered, including writers on several workers (RWX) independent of the preferred owner, is defined in the [CSI spec](spec/CSI.md#access-modes).
 
-In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 over the host-only NFS connection, with Rocky's stock kernel client ([plan](NFS-guest-path.md); the guest mount is not implemented, the front end's first slices are tested off the lab). Publication never moves ownership: f1 originates the pod's operations itself, and the preferred owner A is only a locality choice ([Preferred owner](spec/Preferred-owner.md)). No permanent node pinning is required.
+In f3s, worker r0 is colocated with storage host f0, r1 with f1, and r2 with f2. A pod scheduled on r1 must use the HomelabFS copy on f1 over the host-only NFS connection, with Rocky's stock kernel client ([plan](NFS-guest-path.md); the daemon's `nfs-serve` passed the [guest gate](lab/results/20261223-guest-gate-r9/README.md) on f3 with a mount made by the gate's tools; the CSI node's mount code, `internal/nodemount`, is not in use). Publication never moves ownership: f1 originates the pod's operations itself, and the preferred owner A is only a locality choice ([Preferred owner](spec/Preferred-owner.md)). No permanent node pinning is required.
 
 Desired recovery flow:
 
@@ -18,7 +18,7 @@ Desired recovery flow:
 4. Only then does publication complete, generation-scoped and idempotent, and the replacement pod gain access to the same volume identity and contents at its normal mount path.
 5. A returning former owner rejoins RECOVERING and catches up without reclaiming the workload or preferred ownership.
 
-Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The [CSI spec](spec/CSI.md) (draft, unimplemented; its decisions D1–D8 are defaults in force) defines the controller and node roles, access modes, the colocated-host publication API, generation-scoped publish/unpublish, multi-volume pods and K01–K05 restart handling. The node component runs in the Linux worker, while data stays on its colocated FreeBSD host; the guest filesystem transport is the [local NFS mount](NFS-guest-path.md), one export and one staged mount per (volume, view). Existing hostPath-backed PVs alone provide neither readiness gating nor fencing.
+Recommended integration target: a CSI driver coordinating volume publication with the HomelabFS daemons. The [CSI spec](spec/CSI.md) (its decisions D1–D8 are defaults in force; the host side is in the daemon, off by default, and the driver `homelabfs-csi` is built and [not in use](spec/CSI-deployment.md#state-of-the-command); neither ran on the lab) defines the controller and node roles, access modes, the colocated-host publication API, generation-scoped publish/unpublish, multi-volume pods and K01–K05 restart handling. The node component runs in the Linux worker, while data stays on its colocated FreeBSD host; the guest filesystem transport is the [local NFS mount](NFS-guest-path.md), one export and one staged mount per (volume, view). Existing hostPath-backed PVs alone provide neither readiness gating nor fencing.
 
 Failover means automatic workload restart with the same persistent data, not migration of a running process, its memory, or its open file descriptors. Kubernetes detection/rescheduling, storage recovery, and application startup all contribute to interruption.
 
@@ -32,7 +32,7 @@ Partner roles (memory recipient M and replica partner B) are relative to A and t
 
 The f3s workloads run in Rocky Linux bhyve guests r0/r1/r2 on FreeBSD f0/f1/f2. Existing persistent paths are predominantly hostPath PVs below `/data/nfs/k3svolumes`, backed by NFS. A FreeBSD FUSE mount alone is not visible inside the guests.
 
-Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes each view from its own staged mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. Pass the NFS guest gate before deploying workloads.
+Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes each view from its own staged mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. Pass the NFS guest gate on a host pair before deploying workloads there: it passed on f3 on 2026-12-23; f0 to f2 with r0 to r2 have not run it.
 
 Compatibility testing must cover the full path from a Linux pod through the guest transport to HomelabFS and ZFS, including credentials, locks, caching, sync, and workload rescheduling. Existing ReadWriteOnce hostPath declarations are not a replacement for storage-level fencing. Keep k3s and HomelabFS coordination storage independently bootstrappable.
 
@@ -60,7 +60,7 @@ data only. Cleanup acts on a durable run-owned manifest and checks identities.
 Keep existing NFS, stunnel, CARP, mount monitors and workload mappings unchanged.
 Canary installation on shared hosts needs a separately reviewed plan that
 accounts for resources and possible effects on existing services, and waits for
-the NFS guest gate (`b55`). The guest keeps its stock kernel.
+the NFS guest gate on that host. The guest keeps its stock kernel.
 
 ## Canary acceptance
 
@@ -70,8 +70,8 @@ separately reviewed plan and run the [Stage 2 smoke tests](Live-smoke-tests.md)
 The baseline is bounded I/O on fresh canary volumes through the real Rocky path.
 Exercise CSI with disposable pods/PVCs when that profile is selected. Record
 versions, data integrity, replication progress, limits and cleanup results.
-Disruptive guest/host fencing, power and restore exercises belong to separately
-approved isolated infrastructure, not the live production workload hosts.
+Disruptive guest/host fencing, power and restore exercises belong to
+isolated infrastructure, not the live production workload hosts.
 Document untested properties honestly; a canary pass is not production readiness.
 
 ## Possible future project

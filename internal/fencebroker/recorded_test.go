@@ -89,6 +89,13 @@ func (a *asker) stop(l codec.NodeLaunch, nonce byte) fencebroker.Result {
 	return res
 }
 
+func (a *asker) grantAgain(l codec.NodeLaunch) {
+	a.t.Helper()
+	if err := a.AuthorizeAgain(l); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
 func (a *asker) grant(l codec.NodeLaunch) {
 	a.t.Helper()
 	if err := a.Authorize(l); err != nil {
