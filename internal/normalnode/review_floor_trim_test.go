@@ -130,13 +130,19 @@ func TestReviewReleaseRoomLockOrder(t *testing.T) {
 	w := newTrimWorld(t, 7130)
 	free, room := w.lowNode(roleB)
 	limit := room.slot + uint64(ownRelease)*smallFile
+	trims := room.slot + uint64(copiedCheckpoint)*smallFile // here all goes that a trim waits for, else few new releases fall due
 	b := w.svc[roleB]
-	end := time.Now().Add(3 * time.Second)
+	begun := time.Now()
 	var all sync.WaitGroup
 	var refused, passes atomic.Int64
+	// For 3 s, and on until a release met a low disk: when that is depends on the machine.
+	going := func() bool {
+		took := time.Since(begun)
+		return took < 3*time.Second || refused.Load() == 0 && took < gcWait/2
+	}
 	loop := func(do func(n int)) {
 		all.Go(func() {
-			for n := 0; time.Now().Before(end); n++ {
+			for n := 0; going(); n++ {
 				do(n)
 			}
 		})
@@ -173,7 +179,7 @@ func TestReviewReleaseRoomLockOrder(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	})
 	loop(func(n int) {
-		free.Store([]uint64{limit - 1, limit - 1, limit, 1 << 40}[n%4])
+		free.Store([]uint64{limit - 1, limit - 1, trims, 1 << 40}[n%4])
 		time.Sleep(3 * time.Millisecond)
 	})
 	done := make(chan struct{})
