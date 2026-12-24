@@ -30,9 +30,9 @@ func (c *catchUpWorld) lowNode(m int) (free *atomic.Uint64, room *diskRoom) {
 	return free, room
 }
 
-// With trims off nothing may go below what is kept: no trim ever gives the room back. But B
-// takes the checkpoints that A writes about C's frames, which it knows by their kind alone.
-func TestReviewShowsCopiesGoDownWithTrimsOff(t *testing.T) {
+// With trims off nothing may go below what is kept: no trim ever gives the room back. B took the
+// checkpoints that A writes about C's frames, which it knew by their kind alone (T1, closed).
+func TestReviewCopiesStayUpWithTrimsOff(t *testing.T) {
 	c := newCatchUpWorld(t, 7100)
 	free, room := c.lowNode(roleB)
 	c.openAll()
@@ -58,9 +58,11 @@ func TestReviewShowsCopiesGoDownWithTrimsOff(t *testing.T) {
 	}
 	took := copied() - before
 	t.Logf("B took %d frames of A below what it keeps, with trims off", took)
-	if took == 0 {
-		t.Error("closed: turn this test round")
+	if took != 0 {
+		t.Error("nothing gives that room back")
 	}
+	free.Store(1 << 40)
+	c.until("the rest with room", func() bool { return copied() >= before+writes })
 }
 
 // B is low and lacks ordinary frames of A and C. It can take no release of theirs, but it trims

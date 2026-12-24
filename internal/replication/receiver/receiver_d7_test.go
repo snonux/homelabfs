@@ -241,7 +241,7 @@ func TestCopyWaitsForRoomOnTheDisk(t *testing.T) {
 // trim waits for, an ordinary frame does not, nor one behind it. The status says which one waits.
 func TestCopyTakesAReleaseWithoutRoomForOthers(t *testing.T) {
 	l := newLab(t, segment.OriginLimits{})
-	l.open()
+	l.mustKeep(l.sim, true)
 	f := newForeign(t, origins[0])
 	l.ingest(f.next())
 	low := false
@@ -263,6 +263,18 @@ func TestCopyTakesAReleaseWithoutRoomForOthers(t *testing.T) {
 	release = f.release()
 	if rep := l.ingest(release); rep.Action != Hole {
 		t.Fatalf("a release behind an ordinary frame: %+v", rep)
+	}
+}
+
+// With trims off nothing gives room back, so a checkpoint is a frame like others.
+func TestCopyTakesNoCheckpointWithTrimsOff(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	l.mustKeep(l.sim, false)
+	f := newForeign(t, origins[0])
+	l.ingest(f.next())
+	l.rcv.cfg.Room = func(_ int, trims bool) bool { return trims }
+	if rep := l.ingest(f.nextCheckpoint()); rep.Action != Blocked || l.rcv.Status(f.stream).TrimWaits {
+		t.Fatalf("%+v, %+v", rep, l.rcv.Status(f.stream))
 	}
 }
 
