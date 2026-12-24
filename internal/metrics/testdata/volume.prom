@@ -201,6 +201,18 @@ homelabfs_journal_dataset_bytes{field="used",volume="01010101-0101-0101-0101-010
 # TYPE homelabfs_journals_left gauge
 homelabfs_journals_left{limit="checkpoint_room",volume="01010101-0101-0101-0101-010101010101"} 12
 homelabfs_journals_left{limit="streams",volume="01010101-0101-0101-0101-010101010101"} 4000
+# HELP homelabfs_used_bytes Logical bytes of the volume that count against its budget.
+# TYPE homelabfs_used_bytes gauge
+homelabfs_used_bytes{volume="01010101-0101-0101-0101-010101010101"} 5000
+# HELP homelabfs_disk_bytes Disk space of the volume's directories at the last look, without the journal's history.
+# TYPE homelabfs_disk_bytes gauge
+homelabfs_disk_bytes{volume="01010101-0101-0101-0101-010101010101"} 12288
+# HELP homelabfs_history_disk_bytes Disk space of the journal's history at the last look.
+# TYPE homelabfs_history_disk_bytes gauge
+homelabfs_history_disk_bytes{volume="01010101-0101-0101-0101-010101010101"} 66048
+# HELP homelabfs_disk_age_seconds Age of the last look at the disk space, when the snapshot was taken.
+# TYPE homelabfs_disk_age_seconds gauge
+homelabfs_disk_age_seconds{volume="01010101-0101-0101-0101-010101010101"} 17
 # HELP homelabfs_original_requests_total Original requests counted at this daemon's frontend.
 # TYPE homelabfs_original_requests_total counter
 homelabfs_original_requests_total{kind="mutation",origin="41414141-4141-4141-4141-414141414141",volume="01010101-0101-0101-0101-010101010101"} 7
