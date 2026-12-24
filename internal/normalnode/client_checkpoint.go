@@ -67,6 +67,7 @@ const (
 
 var (
 	errCutSlotOpen = errors.New("a slot is under way")
+	errCutRuns     = fmt.Errorf("the closure had transaction slots, which no checkpoint can carry yet: %w", fsapi.Unsupported)
 	errCutHandle   = fmt.Errorf("a read is under way: %w", fsapi.Busy)
 	errLedger      = errors.New("normalnode: the claims do not name every slot up to the cut exactly once")
 	errPromised    = errors.New("normalnode: a promise was made in this lineage, and its frame is not known here")
@@ -293,6 +294,9 @@ func (w *cutWish) take(ctx context.Context, c *closure) error {
 	}
 	if !c.machine.Between() {
 		return errCutSlotOpen
+	}
+	if c.gaveRun() {
+		return errCutRuns
 	}
 	k, ok := c.published.Newest()
 	if !ok {

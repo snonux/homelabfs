@@ -328,10 +328,13 @@ func (p journalPlan) named() error {
 // lost refuses if a node has less of the journal than some disk shows it to have confirmed:
 // its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
 // that was trimmed has the confirmed frames behind it (Held counts them). The same goes for
-// a journal of the node itself, of which another disk has more than the node.
+// a journal of the node itself, of which another disk has more than the node, and for the origin
+// too: what it lost can be the rest of the cut frame. A loss
+// in any other journal of a disk counts as well (faulty).
 func (p journalPlan) lost() error {
-	var all []error
+	all := append(faulty(p.Node, p.Own), p.shorter(p.Node, p.Own)...)
 	for _, w := range p.Witnesses {
+		all = append(all, faulty(w.Node, w.Disk)...)
 		var confirmed uint64
 		for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
 			confirmed = max(confirmed, r.Confirmed[w.Node])
@@ -339,7 +342,7 @@ func (p journalPlan) lost() error {
 		if confirmed > w.Disk.Held {
 			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
 		}
-		all = append(all, p.shorter(w)...)
+		all = append(all, p.shorter(w.Node, w.Disk)...)
 	}
 	if len(all) == 0 {
 		return nil
@@ -347,15 +350,31 @@ func (p journalPlan) lost() error {
 	return fmt.Errorf("%w: a disk lost data, so its witness cannot say what it was told. Keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
 }
 
-// shorter names each journal of w's node of which another disk has more than w's.
-func (p journalPlan) shorter(w tornwitness.Witness) (all []error) {
+// faulty says what shows that node's disk r lost frames that it had synced, of whichever
+// journal. The same fault can have taken the frame in question: on another node the copy of it,
+// which no checkpoint named yet, and on the origin the rest of the cut frame itself. It is
+// refused for good once it was noted, since frames that came back hide the loss.
+func faulty(node string, r tornwitness.Result) (all []error) {
+	if r.Lost != "" {
+		all = append(all, fmt.Errorf("node %s once lost frames that it had confirmed, also if it has them again (%s)", node, r.Lost))
+	}
+	for _, c := range r.Short {
+		all = append(all, fmt.Errorf("node %s has journal %s up to frame %d, and confirmed it up to frame %d", node, c.Journal, c.Held, c.Confirmed))
+	}
+	return all
+}
+
+// shorter names each journal of node of which another disk has more than its own disk. A copy
+// is made of frames alone that their origin had synced (delivery reads them from its journal),
+// so that disk lost data.
+func (p journalPlan) shorter(node string, disk tornwitness.Result) (all []error) {
 	for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
 		for _, journal := range slices.Sorted(maps.Keys(r.Journals)) {
 			stream, err := tornwitness.ParseStream(journal)
 			if err != nil {
 				all = append(all, err)
-			} else if has := w.Disk.Journals[journal]; stream.Origin.String() == w.Node && r.Journals[journal] > has {
-				all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d", w.Node, stream.Journal, has, r.Journals[journal]))
+			} else if has := disk.Journals[journal]; stream.Origin.String() == node && r.Journals[journal] > has {
+				all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d", node, stream.Journal, has, r.Journals[journal]))
 			}
 		}
 	}

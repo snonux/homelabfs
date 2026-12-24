@@ -58,6 +58,10 @@ These are manual incidents, with no stop, no result and no launch:
   has fewer recovery grants than the audit;
 - the stored ordinal is below that of an operation (checked for requests).
 
+An audit record whose frame and checksum are right but whose kind this build does not know gives
+`ErrNewer`, "written by a newer build" (J2). It refuses the same, for it may forbid a launch, but it is neither
+damage nor an incident, and nothing is written beside it. Builds from before this rule call it corrupt.
+
 While an operation is open no launch of its VM starts, and a recovery grant
 counts only with its own audit record. That is the newest grant record of the VM,
 and its detail reads `grant N launch UUID incarnation UUID` with the values of
@@ -408,95 +412,163 @@ refusal. The end of the caller's context is neither. The broker looks:
 | the tombstone | is returned and audited. The operation stays open and its 120 s run on: the same request may ask again in them |
 | the first stop | the same, but the tombstone is there, and the launch stays revoked for good |
 | the second and third stop | only prevents these. What the first did is still observed |
-| **the proof is signed** | the operation ends UNKNOWN without a proof. The guest is down and its launch revoked |
+| **the proof is signed** | is returned and audited. The recorded exit stays open: each further request or `EndExpired` looks again. The first refusal after its [longer 120 s](#looks-and-ends) ends it UNKNOWN without a proof. The guest is down and its launch revoked |
 
 **The look before the proof** is there because the proof closes every view of the request.
 If a view turned out to live in another guest, its clients go on there, and a proof would
 allow two writers. Nothing but the proof is lost: a new request with a new authorization, right
 this time, gets it for the guest that is already down, because the helper still shows the exit
-that its supervisor saw. That ends with the next start of f3. So an Authorizer must be able
+that its supervisor saw. That ends with the next start of f3, and with the next launch of this
+guest: the inventory then names that one. So an Authorizer must be able
 to say yes for a guest that is down. After a kill between exit and proof the broker looks again; only
 bytes that are in the store already, after a yes, are completed without a look.
 
 **When an operation ends.** Its 120 s run from the stored start, whether a broker runs or
-not. After them no stop is sent. If the launch was not revoked by then, it **stays
+not; only a refused proof gets longer (below). **A clock that went back ends them at once** (F2): when it shows less than the start, or
+less than this broker saw while it worked on the operation, nobody knows how much is left. The result names the clock. No answer
+of the host that came meanwhile counts. A broker that started again knows only the start: it can miss
+a jump that ends after the start, which lengthens the 120 s by that jump. After them no stop is sent. If the launch was not revoked by then, it **stays
 unrevoked**: the state is UNKNOWN with guard revision 0, no tombstone is written, and the guest
 can start again. Nobody was allowed to stop it, and nobody did. A build from before
 this rule refuses such a state as damaged, so do not go back to one; a store of an earlier
 build opens, and what it revoked stays revoked.
 
 **Who ends it.** The same request, sent again, or the broker by itself: `EndExpired` ends every
-operation whose time is over, whatever plans are configured. The broker process
-(mb5 step 8, not built) must call it at its start and then at least every 10 s. Neither
+operation whose time is over, whatever plans are configured. A recorded exit does not wait for that:
+its proof is looked at and signed at once, before the authorization runs out. A refusal ends it only after 120 s (J1),
+because after a new start of f3 nobody can observe that exit again. **For a recorded exit these count from the
+later of the operation's start and the start of the broker process** (decided 2026-12-24), so a long
+reboot of f3 does not lose the proof. This only keeps the guest blocked for longer: no stop is sent after an
+exit, and everything without a recorded exit keeps the bound from the stored start. Each new start of the
+broker gives a refused exit another 120 s. A clock that went back ends it all the same, and a broker
+start that is later than now does not count. The broker process (mb5 step 8, not built) may start only
+when the clock is set, and should wait for the inventory and the Authorizer to be readable. It must
+call `EndExpired` at its start and then at least every 10 s. Neither
 `CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch
 of the guest with them: an exit that is recorded but not yet proven, while its plan is not
 configured, because its look needs the plan; and records that contradict each other, which
 a person has to resolve.
 
+**A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
+is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
+grant would lose that proof for good. Two things end this:
+
+- a new request about that launch, with the right documents, that ends COMPLETED;
+- `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
+  the request that revoked the launch and the name. It counts for this launch only, until a new request
+  about it is accepted; a grant that was given before that stays valid. It permits no launch by itself, and a takeover that needs the proof then never gets
+  it. The broker cannot check the name; the caller has to know the person. No command calls it yet.
+
+It is decided from the stored states and not from the reason of the UNKNOWN: a kill can lose that. A grant
+that an earlier build recorded stays valid. A build from before this rule refuses a store with
+a *proof given up* as corrupt.
+
 ## Recorded stop
 
-Task mb5, 2026-12-24; code only, no command asks for it. A recovery launch changes the
-tombstone, so the first proof of a stop is no longer current, and a second attempt cannot
-stop the same launch again. For both the broker signs a **recorded stop**: *launch L
-ended, and its revocation still stood when you asked.* It is the evidence of the route
+Task mb5, 2026-12-24, with E1 to E4 and H1 to H4 of its reviews; code only, no command asks for it. A
+second attempt cannot stop a launch again, and it takes over no attestation of the first
+one. For it the broker signs a **recorded stop**: *guest launch L ended, and its
+revocation still stood when you asked.* It is the evidence of the route
 [`guard-recorded-stop`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot).
-`Current` and the attestation verifier stay as strict as they are.
+`Current` and the attestation verifier stay as strict as they are: the first check of a
+proof wants the guard exactly as attested.
+
+**L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's
+launch is another thing with an incarnation of its own. Without a join record of the two, which
+does not exist yet, **the answer says nothing about any daemon launch**.
 
 **Bytes.** Kind 4, version 1.0, form 0 of the
 [envelope](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18), then
 `key_id || signature` as for an attestation, by the same key, over
 `HFS native-vm-stop-v1 recorded stop`, NUL and the body. The payload is
-`run:uuid || attempt:uuid || nonce:bytes[32] || target:Target || proof_sha256:bytes[32] ||
-allowlist_sha256:bytes[32] || guard:GuardBinding`. The first five are the question; the
-guard is the **present** revision and tombstone digest. No time and no ordinal is in it.
+
+- the question: `run:uuid || attempt:uuid || promise_sha256:bytes[32] || nonce:bytes[32] ||
+  target:Target || views:array<uuid> || floor_guard:GuardBinding || floor_history:History`;
+- the answer: `allowlist_sha256:bytes[32] || guard:GuardBinding || history:History ||
+  proof_sha256:bytes[32] || requested:array<uuid> || present:array<Target || array<uuid>> ||
+  evidence:blob (1..256)`.
+
+`History = length:u64 || sha256:bytes[32]` stands for the audit records 1 to `length`: it starts
+at zero, and each record makes it SHA-256 of `HFS native-vm-stop-v1 history`, NUL, the value
+before and the SHA-256 of the record. `guard` and `history` are the present ones. The first
+proof is named for the evidence only; nobody has to have it. No time is in it.
 
 **The broker answers** under its lock and only if all of this holds; else nothing is signed:
 
+- its store has the [external copy](#external-tombstone-copy), and both are readable and equal;
 - the run is one of its approved plans, and the plan names the VM;
-- the records agree, and the audit holds no incident of this VM. A person may have put the
-  store right after one, but then it is not known to be continuous;
-- no operation on the VM is open, and the tombstone revokes exactly L;
-- the first proof is the stored result of a COMPLETED operation on L under the present
-  allowlist, signed by the present key. An UNKNOWN stop never gets an answer.
+- the records agree, and no incident of this VM was recorded **after** the end of L's stop. One
+  before it was settled by then, because the end was seen under records that agreed;
+- no operation on the VM is open, and the tombstone revokes exactly L. A later stop of another launch
+  is no obstacle;
+- an operation on L is COMPLETED, under the present allowlist and key. L may have been revoked by an
+  earlier one that ended UNKNOWN; such a one by itself never gets an answer;
+- **no later launch was allowed before that end was seen**: the attested guard revision is the one
+  at which L was revoked, since each grant and each other revocation is one more, and that tombstone
+  held no grant. A grant that a kill interrupted counts too, although it allowed nothing;
+- the records contain the node's floor: the history up to its length, or, if it has none, the
+  attestation with that guard;
+- the views agree, and the inventory looked at L or at a later launch (next paragraph).
 
-**No look** at the inventory or the Authorizer comes before the answer. The inventory names
-the guests' present launches, so after a recovery launch it could only refuse, and it says
-nothing about what L held. That was looked at before the first proof, whose views the
-answer repeats no more than its digest. An error in the inventory that is found *after* the first proof is
-not caught by either: the broker cannot take a proof back, and a person must stop the takeover.
+It asks no host and no Authorizer, stops nothing and does not know whether the attempt or its
+promise exists: it repeats them only. Whichever method of the broker meets an incident records it,
+once. `hfs-fence launch` only reads and records none. A tombstone write that a kill
+[interrupted](#external-tombstone-copy) before its copy blocks the guest like an incident until somebody finishes it, but is
+recorded as a refusal: nothing relied on it, so L's answers go on afterwards.
 
-It asks no host, touches no guest and writes nothing. The same question over the same
-tombstone gives the same bytes. The broker does not know whether the attempt exists: it
-repeats the name only.
+**The floor** is the **one** last thing that the node accepted about this guest, as a whole: an answer with its guard and
+history, or a first proof with its guard and no history. The guard of one with the history of the other
+would hide that the proven stop was lost. Only the two `Floor` methods in `codec` make one.
+
+**Views.** The node says which views it means to close. They must be exactly those of the
+stop's request. The broker reads the [present inventory](#collateral-inventory) of the asking run
+anew and names for each enrolled guest the launch it was looked at in and its views. If that is still L, the views must
+be the same; in any other guest or launch none of them may be. The first difference is refused
+by the name of the view: a view that was registered elsewhere or in a later launch has not ended.
+Both sides check this. The broker also refuses an inventory that looked at this guest in any launch but L or one that was
+granted after L's end: a slip in the name would pass for a later launch, which says little about L.
+**An old inventory is believed:** one that still describes L although a later launch has run. So the operator
+looks anew after each grant. The views stay the word of a person: the broker compares two statements.
 
 **The node checks** ([its duties](../design/Takeover-in-the-daemon.md#what-the-node-owes-the-brokers-answers)
-in one list) that answer and first proof are signed by the pinned key and of the
-pinned allowlist, that the answer repeats its own question, that the proof is of L, and that
-the guard is the proof's own, not at a lower revision, and at the same revision with
-the same digest. It draws a new random nonce each time, keeps it on disk with the question
-until it has decided, and accepts it once. It keeps the highest guard it ever accepted for
-the VM (the **floor**) and refuses an answer below it, or beside it at the same revision.
+in one list) key, signature and pinned allowlist, that the whole question is its own, that the guard is the
+VM's, that neither revision nor history is below its floor or beside it at the same number, that every
+enrolled guest is named, and the views.
 
 **A node may conclude:**
 
-- L ended for good, with all that ran in it, and the first proof's views with it;
-- at some moment after it drew the nonce, no launch with L's identities was permitted.
+- L ended for good, and the named views with it;
+- at some moment after it drew the nonce, no launch with L's identities was permitted, and
+  the store still held every answer and proof that the node had accepted before. One thing it named can be
+  lost unseen: the revocation of a launch whose stop ended UNKNOWN, if two kills lost both of its audit
+  records before the store and copy were put back.
 
 **It may not conclude:**
 
-- that the guest is down now. A recovery launch may run, may have ended or been stopped;
-  the answer says nothing about any launch but L;
-- that the tombstone is unchanged since. A later question needs a later answer;
-- anything about the plan, recovery or successors in the first proof: they belong to the
-  first attempt. It gives this attempt no authority, no pair and no right to serve;
-- that L's data is safe or was reported, or that the attempt is the only one: two attempts
-  that ask at once both get a true answer. etcd decides between them;
+- that a daemon launch ended (above), or a view that is not named;
+- that the guest is down now. A recovery launch may run; the answer is about L only;
+- that the tombstone or the views are unchanged since. A later question needs a later answer;
+- anything about authority, the pair or the right to serve, or that the attempt is the only one: two
+  that ask at once both get a true answer, and etcd decides;
+- that L's data is safe or was reported;
 - that nobody went around the broker: root on f3 can ([limits](#limits)).
 
-**A store and copy both put back** to an older moment that still has the stop agree with
-each other. The answer is then true about L but shows a lower revision, or another tombstone at
-the same one. Only the floor notices this, so a node without one, after the loss of its
-disk, cannot. Put back to before the stop, the broker knows no such proof and refuses.
+**A store and copy both put back** agree with each other. The floor notices it however long the new
+history is, because the lost records are not in it. A node without a floor cannot notice it.
+
+**When there is never an answer,** the attempt is `WAITING(close:<node>)`, and nothing in
+the broker ends that. Who does:
+
+| Why | Who ends it |
+|---|---|
+| a stop still open, no plan, a wrong or old inventory | the operator puts it right, and the attempt asks again |
+| the views differ although the inventory is right | the operator starts an attempt whose inventory names the views of the stop. A view that lives on elsewhere needs its own close |
+| L's stop ended UNKNOWN and L is down | the operator lets the attempt ask for a new stop; the supervisor may still show the exit |
+| a grant before the end was seen; a new allowlist | the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only the simulator has today |
+| an incident after the end, other than an interrupted write; the floor is not in the records | nobody by a proof: that route wants a continuous guard too. The owner gives the volume up, and the lab starts with a new store, key and guests |
+
+The broker refuses a grant while the stop of the launch before is UNKNOWN, unless a person
+[gives the proof up](#looks-and-ends). Nobody installs a new allowlist while an attempt is open.
 
 **Open:** how question and answer travel (step 7 of
 [mb5](Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19)).

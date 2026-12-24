@@ -68,6 +68,8 @@ var (
 	ErrGuard = errors.New("fencecodec: guard continuity not proven")
 	// ErrUnresolved: the attestation bytes are missing or differ from Ref.
 	ErrUnresolved = errors.New("fencecodec: attestation bytes unresolved")
+	// ErrViews: question, stop request and present inventory name different views.
+	ErrViews = errors.New("fencecodec: views differ")
 )
 
 // NodeLaunch is the Emergency-format launch identity.

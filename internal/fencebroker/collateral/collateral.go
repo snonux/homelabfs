@@ -9,6 +9,7 @@
 package collateral
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -96,26 +97,8 @@ func New(inventory, clusterFile string) Source {
 // reported as sequencer, partner and replica of each volume. The plan has to name
 // all three: one that has thought of less is refused.
 func (s Source) Roles(ctx context.Context, allow codec.Allowlist, target codec.EnrolledTarget, req codec.Request) (fencebroker.Found, error) {
-	if err := ctx.Err(); err != nil {
-		return fencebroker.Found{}, err
-	}
-	raw, err := s.read(s.inventory)
+	v, roles, evidence, err := s.look(ctx, allow, target, req.Run, req.AllowlistSHA256)
 	if err != nil {
-		return fencebroker.Found{}, fmt.Errorf("%w: %w", ErrInventory, err)
-	}
-	clusterRaw, err := s.read(s.clusterFile)
-	if err != nil {
-		return fencebroker.Found{}, fmt.Errorf("%w: cluster file: %w", ErrInventory, err)
-	}
-	v, err := decode(raw, req)
-	if err != nil {
-		return fencebroker.Found{}, err
-	}
-	roles, err := volumeRoles(clusterRaw, target)
-	if err != nil {
-		return fencebroker.Found{}, err
-	}
-	if err := v.consistent(allow, digest(clusterRaw), roles); err != nil {
 		return fencebroker.Found{}, err
 	}
 	g, err := v.find(target, req)
@@ -131,7 +114,60 @@ func (s Source) Roles(ctx context.Context, allow codec.Allowlist, target codec.E
 			roles = append(roles, r)
 		}
 	}
-	return fencebroker.Found{Roles: roles, Evidence: "inventory=" + digest(raw) + " cluster=" + digest(clusterRaw) + " by=" + v.StatedBy}, nil
+	return fencebroker.Found{Roles: roles, Evidence: evidence}, nil
+}
+
+// look reads both files anew and returns the inventory, if it is whole and consistent,
+// the target's roles in the cluster file, and the evidence.
+func (s Source) look(ctx context.Context, allow codec.Allowlist, target codec.EnrolledTarget, run record.UUID, allowlist record.Hash) (Inventory, []fencebroker.Role, string, error) {
+	fail := func(err error) (Inventory, []fencebroker.Role, string, error) { return Inventory{}, nil, "", err }
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	raw, err := s.read(s.inventory)
+	if err != nil {
+		return fail(fmt.Errorf("%w: %w", ErrInventory, err))
+	}
+	clusterRaw, err := s.read(s.clusterFile)
+	if err != nil {
+		return fail(fmt.Errorf("%w: cluster file: %w", ErrInventory, err))
+	}
+	v, err := decode(raw, run, allowlist)
+	if err != nil {
+		return fail(err)
+	}
+	roles, err := volumeRoles(clusterRaw, target)
+	if err != nil {
+		return fail(err)
+	}
+	if err := v.consistent(allow, digest(clusterRaw), roles); err != nil {
+		return fail(err)
+	}
+	return v, roles, "inventory=" + digest(raw) + " cluster=" + digest(clusterRaw) + " by=" + v.StatedBy, nil
+}
+
+// Present returns where each view is now, by the inventory of this run: every enrolled
+// guest in the launch in which it was looked at.
+func (s Source) Present(ctx context.Context, allow codec.Allowlist, target codec.EnrolledTarget, run record.UUID) ([]codec.GuestViews, string, error) {
+	raw, err := codec.EncodeAllowlist(allow)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: allowlist: %w", ErrInventory, err)
+	}
+	v, _, evidence, err := s.look(ctx, allow, target, run, sha256.Sum256(raw))
+	if err != nil {
+		return nil, "", err
+	}
+	var out []codec.GuestViews
+	for _, t := range allow.Targets {
+		g := v.Guests[slices.IndexFunc(v.Guests, func(g Guest) bool { return g.Name == t.Name })] // look found each one
+		at := codec.GuestViews{Target: codec.Target{VM: t.VM, Launch: codec.NodeLaunch{Node: t.Node, Incarnation: identity(g.Incarnation), Launch: identity(g.Launch)}}}
+		for _, id := range g.Mounts {
+			at.Views = append(at.Views, identity(id))
+		}
+		slices.SortFunc(at.Views, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+		out = append(out, at)
+	}
+	return out, evidence, nil
 }
 
 func digest(b []byte) string {
@@ -143,14 +179,14 @@ func text(u record.UUID) string { return fsapi.UUID(u).String() }
 
 // decode returns the inventory, if it is of this run and this allowlist and a person
 // stands for it.
-func decode(raw []byte, req codec.Request) (v Inventory, err error) {
+func decode(raw []byte, run record.UUID, allowlist record.Hash) (v Inventory, err error) {
 	if len(raw) > maxInventory {
 		return Inventory{}, fmt.Errorf("%w: oversized", ErrInventory)
 	}
 	if err := cluster.DecodeStrict(raw, &v); err != nil {
 		return Inventory{}, fmt.Errorf("%w: %w", ErrInventory, err)
 	}
-	if v.Schema != Schema || v.Run != text(req.Run) || v.AllowlistSHA256 != hex.EncodeToString(req.AllowlistSHA256[:]) {
+	if v.Schema != Schema || v.Run != text(run) || v.AllowlistSHA256 != hex.EncodeToString(allowlist[:]) {
 		return Inventory{}, fmt.Errorf("%w: of another schema, run or allowlist", ErrInventory)
 	}
 	if !person.MatchString(v.StatedBy) {

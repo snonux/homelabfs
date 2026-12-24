@@ -150,7 +150,8 @@ create it again.
 Any `ErrIncident` or `ErrCorrupt` of the broker, or a `records:` line with
 `FAIL`, is an incident. One damaged record, such as a gap in the audit numbers,
 can refuse the launches of all three guests, also of one never fenced. That is
-intended.
+intended. **No incident:** *record written by a newer build*. Nothing is damaged; put the
+[newest build](#replace-the-programs) in.
 
 1. Start no guest and send no stop. Leave the guests as they are: one that runs
    keeps running, one that is stopped stays stopped.
@@ -372,8 +373,29 @@ An open operation blocks every launch of its VM, also of one never guarded. In i
 them the broker process ends it
 [by itself](../spec/Fence-store.md#looks-and-ends), so start that process if none runs; or
 send the same request once more. **Keep a plan configured until its operations are COMPLETED or
-UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
+UNKNOWN**: an exit that is recorded but not proven waits for it. After a start of f3 you have 120 s from
+the start of the broker process to put a refused inventory or authorization right for such an exit. If it was removed, put
 the same plan back and send the same request.
+
+**After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
+([`ErrUnproven`](../spec/Fence-store.md#looks-and-ends)) while there is no proof that the launch before
+ended. The way depends on the reason in the result:
+
+1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
+   right and send a **new** request about the old launch, before f3 starts again. The guest is
+   down already; the helper still shows its exit.
+2. *the 120 s budget ended without a positive completion*: see why the guest did not end, then the same. If f3 has
+   started again since, no request can bring the proof any more.
+   *the clock of the host went back*: nothing is wrong with the guest. See that the clock is right, then the same.
+3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
+   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
+   Then authorize the recovery launch.
+
+No command does step 3 or the authorization yet; they come with the broker process. Never help
+yourself by changing the store.
+
+Install no new allowlist while a takeover attempt is open: it ends the
+[recorded stop](../spec/Fence-store.md#recorded-stop) of the launches before, and no command here brings it back.
 
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
@@ -384,7 +406,13 @@ enrolment names, and send the same request.
 ## Replace the programs
 
 Needed when the helper or a package below `hfs-fence` has changed since the
-installation, also before a second attempt with a rebased ON. As root on f3:
+installation, also before a second attempt with a rebased ON.
+
+Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
+know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
+[damaged](#incident), run `store-check` with the newest build.
+
+As root on f3:
 
 1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
    `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.
@@ -413,6 +441,12 @@ installation, also before a second attempt with a rebased ON. As root on f3:
 5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
    match. The allowlist does not name the helper and stays.
 
+**The way back closes** as soon as a broker of the new build wrote a record that the old one does not know, for
+example *proof given up*, or an UNKNOWN of a launch that was never revoked. If you do not know whether one
+did, run `store-check` directly after the way back: if the old program then says that the store is corrupt or that a
+record is of a newer build, nothing is lost. Move the `.old` files to the evidence folder and put the **new** programs in again, from step 1 on. Only `store-check` of
+the newest build decides whether a store is damaged.
+
 **Way back,** only if at least one `mv` of step 3 ran; before that the old programs still
 stand. Step 1 holds here too. Compare `sha256 -q` of both `.old` files with the digests of
 step 2: a copy that was cut short must not be installed. Then, as root on f3:
@@ -430,7 +464,7 @@ sync)
 ```
 
 It may be run again after a break. `store-check` then shows the two old digests and every
-line `ok`. Enrolments made with the new helper no longer match. Older ones do, unless f3
+line `ok`, unless the way back was closed already (above). Enrolments made with the new helper no longer match. Older ones do, unless f3
 or the guest has started again since: then a new `preflight` of all three guests.
 
 After either way move the `.old` files to the run's evidence folder before the next

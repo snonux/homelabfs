@@ -664,7 +664,7 @@ func (w *claimWorld) answersAgain(b baseline.Baseline) {
 		}
 		first, err1 := want.acceptance()
 		again, err2 := got.acceptance()
-		if err1 != nil || err2 != nil || !bytes.Equal(first, again) || !reflect.DeepEqual(want.published(), got.published()) {
+		if err1 != nil || err2 != nil || !bytes.Equal(first, again) || !reflect.DeepEqual(want.published(0), got.published(0)) {
 			w.t.Fatalf("slot %d: another answer: %v, %v", serial, err1, err2)
 		}
 	}

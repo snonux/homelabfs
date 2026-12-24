@@ -498,3 +498,7 @@ func FuzzDecodeSet(f *testing.F) {
 		}
 	})
 }
+
+func (host) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
+}

@@ -58,7 +58,7 @@ type outstanding struct {
 	digest    record.Hash
 	staged    bool
 	plan      fsservice.Planned
-	waited    bool // the ledger had no room for the grant; encode it again
+	waited    bool // no room for the grant, or no proof of its predecessor: encode it again
 	grantRaw  []byte
 	grant     record.NormalRef
 	choice    Choice
@@ -355,6 +355,14 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.waited = true
 		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot}, nil
 	}
+	if !s.staged && m.runs != nil {
+		if stands, err := m.planStands(ctx); err != nil {
+			s.waited = true // as below
+			return Event{}, err
+		} else if !stands {
+			return m.deny(ctx, fsapi.Busy)
+		}
+	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
 		if errors.Is(err, fsapi.NoSpace) || errors.Is(err, ErrLater) {
@@ -364,6 +372,9 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 			return m.deny(ctx, err)
 		}
 		if err != nil {
+			// Above a run the proof may be missing for good. Nothing was granted or
+			// staged, so DenyWaiting may answer the request.
+			s.waited = m.runs != nil
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}
 		s.digest, s.staged = digest, true

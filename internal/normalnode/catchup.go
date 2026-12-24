@@ -51,6 +51,9 @@ type CatchUpOptions struct {
 	Space     SpaceSource
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
+	// storeWait is the pause between two reads of a closure store that cannot be read; zero is
+	// defaultStoreWait. Only tests set it.
+	storeWait time.Duration
 }
 
 // CatchUp is the running service. The node closes it.
@@ -96,7 +99,10 @@ type catchUpRound struct {
 	earlier    []*SharedJournal
 	// unknown is why not every earlier stream of this node is known; nil when
 	// all are.
-	unknown  error
+	unknown error
+	// torn are the earlier journals with a cut end. Their whole frames are sent and their
+	// checkpoints read. For everything else they are among the unknown ones.
+	torn     []delivery.Held
 	receiver *receiver.Receiver // nil on a node outside R(v)
 	delivery *asyncDelivery
 	trims    *retentionGC    // nil without a lease holder, or when refused
@@ -263,6 +269,9 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown != nil {
 		c.o.Report("earlier journals", record.UUID{}, r.unknown)
+		if r.torn, err = c.journals.Torn(ctx, a, c.self.Node, c.roles.Journal); err != nil {
+			return err
+		}
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
 		if err = c.openReceiver(ctx, a, r); err != nil {
@@ -293,9 +302,16 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // only. The copy goes on from what it has, and gets the frames again when the
 // creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	cuts, unread := c.cutsAtOpen(ctx, a)
+	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
+		return err
+	}
 	var earlier []*segment.OriginSource
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
+	}
+	for _, h := range r.torn { // what it confirmed there counts, though it may not be all
+		earlier = append(earlier, h.Source)
 	}
 	covered := func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
 		return coveredBy(ctx, c.journals.backend, a, s)
@@ -310,7 +326,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(ctx, a, r, rcv)
+	c.noteLost(ctx, a, r, rcv, cuts, unread)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		held := ""
@@ -399,7 +415,7 @@ func (r *catchUpRound) held() []delivery.Held {
 	for _, j := range r.earlier {
 		out = append(out, delivery.Held{Stream: j.Stream(), Source: j.OriginSource})
 	}
-	return out
+	return append(out, r.torn...)
 }
 
 // flush writes the due checkpoints while no role appends. Roles get their turn

@@ -130,7 +130,7 @@ func readEntries(ctx context.Context, root segment.Backend, dir string) (out []v
 }
 
 // streamTrees are the trees whose names go <tree>/<cluster>/<volume>/....
-var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3"}
+var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "replica-lost-v3"}
 
 // foreign reports whether name is the directory of a volume that the authority
 // does not name. A name that is no volume ID, and every tree that is not one of
