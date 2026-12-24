@@ -18,10 +18,8 @@ const productionMounts = "70 22 0:61 / /data/nfs rw,relatime shared:9 - nfs 192.
 // just runs a shell command on the fake machines right before the named script starts.
 func (m *machines) just(t *testing.T, script, command string) {
 	t.Helper()
-	raw, err := os.ReadFile(m.adapter.ssh)
-	must(t, err)
 	hook := "\ncase \"$remote\" in *'echo \"$0 " + script + " done\"'*) " + command + ";; esac\nline="
-	must(t, writeProgram(m.adapter.ssh, strings.Replace(string(raw), "\nline=", hook, 1)))
+	must(t, writeProgram(m.adapter.ssh, strings.Replace(m.program(t), "\nline=", hook, 1)))
 }
 
 func (m *machines) table(t *testing.T) string {
@@ -115,8 +113,7 @@ func TestWronglyRecordedEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := failedRun(t)
-			whole, err := os.ReadFile(m.adapter.ssh)
-			must(t, err)
+			whole := m.program(t)
 			if tc.ran {
 				m.losing(t, tc.script)
 			} else {
@@ -125,7 +122,7 @@ func TestWronglyRecordedEnds(t *testing.T) {
 			if _, err := m.step(t, "L10"); !isUncertain(err) {
 				t.Fatal(err)
 			}
-			must(t, writeProgram(m.adapter.ssh, string(whole)))
+			must(t, writeProgram(m.adapter.ssh, whole))
 			m.recordEnd(t, "L10-0."+tc.script, tc.end)
 			unmounts, stops, before := m.effects(t, "unmount"), m.effects(t, "stop"), m.tree(t)
 			r, err := m.step(t, "L10")
