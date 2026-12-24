@@ -70,7 +70,7 @@ func submitCall(name string, vm byte, launch func(*fencebroker.StoreRig) codec.N
 
 func authorizeCall(name string, n byte) call {
 	return call{name, func(r *fencebroker.StoreRig) { r.Host(false, 0) }, func(r *fencebroker.StoreRig, _ *fencebroker.Broker) (fencebroker.Result, error) {
-		return fencebroker.Result{}, r.Authorize(r.Fresh(n))
+		return fencebroker.Result{}, r.AuthorizeAgain(r.Fresh(n))
 	}}
 }
 

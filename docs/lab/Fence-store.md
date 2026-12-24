@@ -391,6 +391,10 @@ ended. The way depends on the reason in the result:
    that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
    Then authorize the recovery launch.
 
+**A launch is granted once.** After an error, or after another launch, draw new identities, a new launch UUID **and** a new
+incarnation, and authorize those. If the broker says that the launch *has the standing grant already and may start*, the first
+try worked: start it. In any other refusal of a repeat nothing was granted.
+
 No command does step 3 or the authorization yet; they come with the broker process. Never help
 yourself by changing the store.
 

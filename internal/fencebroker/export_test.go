@@ -72,6 +72,34 @@ func (s *StoreRig) Authorize(l codec.NodeLaunch) error {
 	return s.r.b.AuthorizeRecoveryLaunch(s.r.t.Context(), uid(0x10), l, recovery)
 }
 
+// AuthorizeAgain is Authorize as builds before M1 and M2 did it: also for a launch that was
+// granted before. Their stores have such grants, and every rule has to hold there too.
+func (s *StoreRig) AuthorizeAgain(l codec.NodeLaunch) error {
+	return s.r.b.grantAgain(uid(0x10), l, recovery)
+}
+
+func (b *Broker) grantAgain(vm record.UUID, l codec.NodeLaunch, auth record.Artifact) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v, err := checkVM(b.cfg.Store, vm)
+	if err != nil {
+		return b.met(vm, err)
+	}
+	if _, ok := v.open(vm); ok {
+		return ErrConflict
+	}
+	if !v.exists {
+		return ErrNotFound
+	}
+	if v.guard.revokes(l) {
+		return ErrInhibited
+	}
+	if err := v.checkProof(); err != nil {
+		return err
+	}
+	return b.writeGrant(vm, v.guard, l, auth)
+}
+
 // VerifyOn checks a completed result that stopped launch l.
 func (s *StoreRig) VerifyOn(res Result, l codec.NodeLaunch) error {
 	return verifier(s.r.t, s.r).Verify(fenceAtt(res, l))

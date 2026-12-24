@@ -65,7 +65,7 @@ func (w *walk) grantOne(l codec.NodeLaunch, kill bool) {
 	if kill {
 		w.store.CrashAfter(1 + w.rnd.IntN(2))
 	}
-	err := w.authorize(l)
+	err := w.b.grantAgain(uid(0x10), l, recovery) // also what the broker refuses now
 	w.restart()
 	if w.revision() != before {
 		w.log = append(w.log, given{l, err == nil})
@@ -224,11 +224,9 @@ func TestTheTwoFirstChecksAgreeBesideDamage(t *testing.T) {
 	}
 }
 
-// Finding M1: a launch was granted, and somebody grants the same one again, for example because an answer
-// was lost. A kill between that tombstone and its audit record, and a third try, end the proof
-// about the launch for good, though nothing else was ever granted. When this fails the gap is
-// closed: turn it round.
-func TestKnownGapAKilledRepeatEndsAnHonestProof(t *testing.T) {
+// Finding M1, closed: a launch was granted, and somebody grants the same one again, for example because an answer
+// was lost. It is refused by name, so no kill can fall into the repeat, and the proof about the launch is good.
+func TestARepeatedGrantIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.exec.exitAfter = 0
@@ -236,39 +234,78 @@ func TestKnownGapAKilledRepeatEndsAnHonestProof(t *testing.T) {
 	if err := r.authorize(freshLaunch()); err != nil {
 		t.Fatal(err)
 	}
-	r.store.CrashAfter(1)
-	if err := r.authorize(freshLaunch()); err == nil {
-		t.Fatal("not killed")
+	revision, audits := r.guardRevision(), len(r.audit())
+	half := []codec.NodeLaunch{freshLaunch(), freshLaunch(), freshLaunch()}
+	half[1].Launch, half[2].Incarnation = uid(0xf3), uid(0xf4)
+	for _, l := range half { // one shared identity is enough
+		if err := r.authorize(l); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), freshLaunch().Launch.String()) && l.Launch == freshLaunch().Launch || !strings.Contains(err.Error(), "draw new identities") {
+			t.Errorf("%v: %v", l, err)
+		}
 	}
-	r.restart()
-	if err := errors.Join(r.authorize(freshLaunch()), r.b.CheckLaunch(uid(0x10), freshLaunch())); err != nil {
-		t.Fatal(err)
+	if r.guardRevision() != revision || len(r.audit()) != audits {
+		t.Error("a refused grant was written")
+	}
+	if err := r.b.CheckLaunch(uid(0x10), freshLaunch()); err != nil {
+		t.Errorf("the grant does not stand: %v", err)
 	}
 	r.exec.vms = map[record.UUID]*vmState{}
-	res := mustComplete(t, r, on(t, freshLaunch(), 2))
-	if err := r.firstCheck(res, freshLaunch()); !errors.Is(err, codec.ErrGuard) {
-		t.Errorf("%v: the gap is closed", err)
-	}
-	if n := countEvents(r, EventRecoveryLaunch); n != 2 {
-		t.Errorf("%d grants", n)
+	if err := r.firstCheck(mustComplete(t, r, on(t, freshLaunch(), 2)), freshLaunch()); err != nil {
+		t.Error(err)
 	}
 }
 
-// Finding M2: the broker grants M again after M2 without a word, although no proof about M is
-// accepted from then on. When this fails the gap is closed: turn it round.
-func TestKnownGapAGrantThatEndsItsOwnProof(t *testing.T) {
+func (r *rig) guardRevision() uint64 {
+	r.t.Helper()
+	v, err := checkVM(r.store, uid(0x10))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return v.guard.Revision
+}
+
+// A grant that a kill interrupted is not repeated either. Another launch gets the grant, and the proof about it is good.
+func TestAnInterruptedGrantIsNotRepeated(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.exec.exitAfter = 0
 	mustComplete(t, r, on(t, oldLaunch(0), 1))
-	for _, l := range []codec.NodeLaunch{grantedLaunch(1), grantedLaunch(2), grantedLaunch(1)} {
-		if err := r.authorize(l); err != nil {
-			t.Fatalf("%v: the gap is closed", err)
-		}
+	r.store.CrashAfter(1)
+	if err := r.authorize(grantedLaunch(1)); !errors.Is(err, ErrCrashed) {
+		t.Fatal(err)
+	}
+	r.restart()
+	if err := r.authorize(grantedLaunch(1)); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "interrupted") {
+		t.Errorf("%v", err)
+	}
+	if err := errors.Join(r.authorize(grantedLaunch(2)), r.b.CheckLaunch(uid(0x10), grantedLaunch(2))); err != nil {
+		t.Fatal(err)
 	}
 	r.exec.vms = map[record.UUID]*vmState{}
-	if err := r.firstCheck(mustComplete(t, r, on(t, grantedLaunch(1), 2)), grantedLaunch(1)); !errors.Is(err, codec.ErrGuard) {
-		t.Errorf("%v: the gap is closed", err)
+	if err := r.firstCheck(mustComplete(t, r, on(t, grantedLaunch(2), 2)), grantedLaunch(2)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Finding M2, closed: the broker does not grant M again after M2. In the store of an older build that did, no
+// proof about M is accepted.
+func TestAGrantAfterAnotherLaunchIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.exec.exitAfter = 0
+	mustComplete(t, r, on(t, oldLaunch(0), 1))
+	m, m2 := grantedLaunch(1), grantedLaunch(2)
+	if err := errors.Join(r.authorize(m), r.authorize(m2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.authorize(m); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "recorded grant") {
+		t.Errorf("%v", err)
+	}
+	if err := r.b.grantAgain(uid(0x10), m, recovery); err != nil {
+		t.Fatal(err)
+	}
+	r.exec.vms = map[record.UUID]*vmState{}
+	if err := r.firstCheck(mustComplete(t, r, on(t, m, 2)), m); !errors.Is(err, codec.ErrGuard) {
+		t.Errorf("%v", err)
 	}
 }
 

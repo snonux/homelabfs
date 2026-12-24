@@ -467,6 +467,12 @@ It is decided from the stored states and not from the reason of the UNKNOWN: a k
 that an earlier build recorded stays valid. A build from before this rule refuses a store with
 a *proof given up* as corrupt.
 
+**A launch is granted once** (M1, M2). The broker refuses by name (`ErrConflict`) a grant for a launch that shares its
+launch UUID or its incarnation with the standing grant, also with one that a kill interrupted, or with any recorded one. A repeat
+could end the proof about that launch for good: a kill in it, or another launch between the two, looks in the
+[count](#recorded-stop) as if a later launch had been allowed. An interrupted grant that another one replaced leaves no trace;
+it never allowed anything. Earlier builds did repeat grants, and the count stays strict in their stores.
+
 ## Recorded stop
 
 Task mb5, 2026-12-24, with E1 to E4 and H1 to H4 of its reviews; code only, no command asks for it. A
@@ -481,7 +487,9 @@ tombstone that holds a recovery grant, and it counts the grants before (L2, L3).
 **The count:** each revision of a tombstone is a grant or a revocation, so the grants up to the attested one are its revision less its revocations. From L's own first grant on, all
 of them must be grants of L, by the audit. If L was never granted, it is older than the first tombstone, and there
 must be none. So a wrong request before L's stop costs no proof, whatever it revoked, and a later launch counts also if L
-was revoked only after it. The recorded stop asks the same, and `launchverify`, which has only a reader,
+was revoked only after it. **What it cannot see** (M3): it counts what was granted, not what ran. So it holds only while every start goes through the
+[launch guard](#launch-guard): a guest that was started by hand is not counted. And nothing orders two launches from before the
+first tombstone; there only the helper's supervision tells whose end was seen. The recorded stop asks the same, and `launchverify`, which has only a reader,
 asks `FirstCheck`, the same function as `Current` (L1).
 
 **L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's

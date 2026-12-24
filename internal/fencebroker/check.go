@@ -172,6 +172,11 @@ func grantedLaunchDetail(l codec.NodeLaunch) string {
 	return fmt.Sprintf(" launch %v incarnation %v", l.Launch, l.Incarnation)
 }
 
+// sharesGrantedIdentity reports whether the detail of a grant names the launch UUID or the incarnation of l.
+func sharesGrantedIdentity(detail string, l codec.NodeLaunch) bool {
+	return strings.Contains(detail, fmt.Sprintf(" launch %v incarnation ", l.Launch)) || strings.HasSuffix(detail, fmt.Sprintf(" incarnation %v", l.Incarnation))
+}
+
 // readTombstone returns the VM's tombstone, its exact bytes and whether it
 // exists. A corrupt one, or one of another VM, is also an incident.
 func readTombstone(s Reader, vm record.UUID) (tombstone, []byte, bool, error) {

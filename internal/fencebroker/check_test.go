@@ -256,14 +256,17 @@ func TestUnconfirmedGrantBorrowsNoConfirmation(t *testing.T) {
 			}
 			r.store.CrashAfter(1)
 			vm := uid(0x10 + second.vm)
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); !errors.Is(err, ErrCrashed) {
+			if err := r.b.grantAgain(vm, second.launch, second.auth); !errors.Is(err, ErrCrashed) {
 				t.Fatal(err)
 			}
 			r.restart()
 			if err := r.b.CheckLaunch(vm, second.launch); !errors.Is(err, ErrInhibited) {
 				t.Errorf("unconfirmed: %v", err)
 			}
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); err != nil {
+			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); !errors.Is(err, ErrConflict) {
+				t.Errorf("granted once more: %v", err)
+			}
+			if err := r.b.grantAgain(vm, second.launch, second.auth); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.b.CheckLaunch(vm, second.launch); err != nil {
@@ -307,7 +310,7 @@ func TestEarlierConfirmationIsNotReused(t *testing.T) {
 			if c.killed[i] {
 				r.store.CrashAfter(1)
 			}
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), l, auth); (err != nil) != c.killed[i] {
+			if err := r.b.grantAgain(uid(0x10), l, auth); (err != nil) != c.killed[i] {
 				t.Fatal(err)
 			}
 			if c.killed[i] {
@@ -317,7 +320,7 @@ func TestEarlierConfirmationIsNotReused(t *testing.T) {
 		if err := r.b.CheckLaunch(uid(0x10), grants[last]); !errors.Is(err, ErrInhibited) {
 			t.Errorf("%s, unconfirmed: %v", name, err)
 		}
-		if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), grants[last], auth); err != nil {
+		if err := r.b.grantAgain(uid(0x10), grants[last], auth); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.b.CheckLaunch(uid(0x10), grants[last]); err != nil {
