@@ -2,7 +2,7 @@
 
 > **What:** an independent look at the evidence in `docs/lab/results/20261224-power-cut-r1`, `-r3`, `-r4`, `-r5`.
 > **When:** before the result is quoted. **Sections:** verdict, findings, 1 evidence, 2 plan, 3 wording,
-> 4 numbers, 5 before r5, what was run, 6 r5 (the run with trim, and what it means for rc5), 7 merged rc5 (`624f452c`).
+> 4 numbers, 5 before r5, what was run, 6 r5 (the run with trim, and what it means for rc5), 7 merged rc5 (`624f452c`; its two changed tests in 7.7).
 
 ## Verdict
 
@@ -302,7 +302,8 @@ power cut. The tests were temporary and are not pushed. rc5 was read, not run. N
 
 **The merge may go to `main`, with the key off. Nothing in it needs a change first.** Reviewed: `624f452c` on
 `rc5-merge`, that is `main` `3084484e` with `cbdf4ace`; the code is that of `5dfebd00`. The key itself stays
-forbidden, as the runbook now says. Two low findings are about documents:
+forbidden, as the runbook now says. Two low findings are about documents; a third, M3, is about a test that `25ba0b01`
+changed later ([7.7](#77-the-two-changed-tests-25ba0b01)):
 
 | | Weight | What |
 |---|---|---|
@@ -384,3 +385,53 @@ that twice served wrong content simulated the cut; "after a power cut" reads as 
 
 What stands above. The temporary tests are not pushed. Not run: the race detector, FreeBSD or ZFS (only `go vet` for
 FreeBSD), the rest of the suite. The race run on `5dfebd00` still has to pass; I have not seen its result.
+
+### 7.7 The two changed tests (`25ba0b01`)
+
+**Both changes are right, and the verdict above stands.** The tests that use them check what they checked before. One
+low finding:
+
+| | Weight | What |
+|---|---|---|
+| M3 | low | `lostCommit` now takes every trim beyond `next_floor` for a later trim that ran first, and makes the volume again, up to five times. Before, that failed at once. So a trim that goes too far only now and then can hide |
+
+**`lostCommit`.** The volume it hands out must still meet the same condition: the trim reached exactly `next_floor` of
+record P, whose index is put back. All assertions behind it are unchanged. Under the same kind of load (12 processes on 4
+cores, a third of them with `-race`) the old fixture failed 5 of 396 times, each time with a trim that had not come;
+the new one failed 0 of 504 times and never had to make a volume again.
+
+**`TestReviewTrimmedFurther`** is stricter than before. It needed one volume of five with a wrong beginning; now the
+second volume must have one. Its kill comes while the service works, so it could in theory hit a half-written frame,
+which the helper `halfFrame` does not expect. That did not happen in 258 runs under load, 44 of them with `-race`.
+
+**Can a real fault hide?** I planted four faults, one at a time:
+
+| Fault | `lostCommit` and its tests | `TestReviewTrimmedFurther` |
+|---|---|---|
+| no trim ever runs | fails, after 20 s | fails: "nothing was trimmed" |
+| a start accepts any beginning | `TestLostCommitInterruptedTrim` fails: "it started" | fails |
+| every trim goes to the record's `next_floor`, one step too far | fails, but says "a later trim ran first, five times" | passes; not its subject |
+| every third commit's trim does so | fails here, on the first trim of a volume; only because the same commit is hit each time | passes |
+
+M3 matters because `lostCommit` is a good detector of the last two: the `TestTrim*` tests of `storagecrash` and the
+tests of `fsservice` with `Trim` in their name all pass with every trim one step too far. I did not try the rest of
+the suite. A cure would be to make the volume again only if the committed floor has reached the anchor, read while the trim is
+held; a later trim has such a floor, one that went too far has not. A test that compares each trim with the floor of its
+record would be better still.
+
+**The claim about the lock is right.** The commit that `waitLayer` waits for never needs the source lock:
+
+- `runCommit` syncs payload files, chooses the floor, updates and rereads the index, takes the store's own mutex, and
+  then closes `done`. Only after that does it start the trim, and in the product only the trim takes the source lock.
+- The one floor holder of the product (`preparedHolder`) takes a small mutex of its own. The index reads and the
+  holders of the store's mutex do not wait for the source lock either.
+- A clean stop shows it in practice: `Close` holds the source lock while the last commit runs, also with trim on.
+
+What would hang is to wait for the *trim* under that lock, as the fixture did in effect. The product waits for a trim in
+two places, `WaitTrimmed` and `StopTrim`, and both run before the lock is taken. Two things could break this later: a
+floor holder that takes the source lock, and a failpoint that holds a commit, which only tests and the power-cut tool
+set.
+
+Run for this part: all 13 tests that use `lostCommit`, or stand beside it in the files `rc5_review2_test.go` and
+`rc5_review3_test.go`, and `TestReviewTrimmedFurther` with `-race`; all passed. The planted faults are not pushed. The
+lock was judged by reading. No full suite, nothing fixed.
