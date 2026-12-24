@@ -96,11 +96,11 @@ func TestProbeReadsBackFromTheServer(t *testing.T) {
 			said, _, err := runProbe(t, at, tc.operation, -1)
 			raw, rerr := os.ReadFile(back + "/hfs-smoke-run-" + tc.operation + "/" + tc.file)
 			must(t, rerr)
-			if len(raw) == 0 || slices.ContainsFunc(raw, func(b byte) bool { return b != 0 }) {
-				t.Fatalf("the server kept %d bytes, not zeros: this tests nothing", len(raw))
+			if len(raw) <= int(tc.good) || slices.ContainsFunc(raw[tc.good:], func(b byte) bool { return b != 0 }) {
+				t.Fatalf("the server kept %d bytes, not zeros where it should: this tests nothing", len(raw))
 			}
 			if err == nil {
-				t.Errorf("the server has %d zeros, the probe proved %q", len(raw), said.Checks)
+				t.Errorf("the server has zeros in %d bytes, the probe proved %q", len(raw)-int(tc.good), said.Checks)
 			}
 		})
 	}
