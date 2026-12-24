@@ -24,6 +24,11 @@ type lossyFile struct {
 	good int64
 }
 
+// WrapChild makes every file of the filesystem a lossy one.
+func (n *lossy) WrapChild(context.Context, fs.InodeEmbedder) fs.InodeEmbedder {
+	return &lossy{fs.LoopbackNode{RootData: n.RootData}, n.good}
+}
+
 func (n *lossy) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
 	i, f, _, errno := n.LoopbackNode.Create(ctx, name, flags, mode, out)
 	return i, &lossyFile{f, n.good}, fuse.FOPEN_KEEP_CACHE, errno
@@ -82,10 +87,7 @@ func TestProbeReadsBackFromTheServer(t *testing.T) {
 			var st syscall.Stat_t
 			must(t, syscall.Stat(back, &st))
 			root.Dev = uint64(st.Dev)
-			root.NewNode = func(r *fs.LoopbackRoot, _ *fs.Inode, _ string, _ *syscall.Stat_t) fs.InodeEmbedder {
-				return &lossy{fs.LoopbackNode{RootData: r}, tc.good}
-			}
-			root.RootNode = root.NewNode(root, nil, "", &st)
+			root.RootNode = &lossy{fs.LoopbackNode{RootData: root}, tc.good}
 			server, err := fs.Mount(at, root.RootNode, &fs.Options{MountOptions: fuse.MountOptions{DirectMount: true, ExplicitDataCacheControl: true, Options: []string{"default_permissions"}, AllowOther: true}})
 			if err != nil {
 				t.Skipf("NOT TESTED: no FUSE: %v", err)
