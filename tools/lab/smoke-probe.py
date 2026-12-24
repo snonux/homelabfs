@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Bounded L02-L06/L09 probe, invoked INSIDE an approved Rocky guest.
+"""Bounded L01-L06/L09 probe, invoked INSIDE an approved Rocky guest.
 
-The pinned deployment adapter supplies one hfs-live-v1 request on stdin and
+The pinned deployment adapter supplies one hfs-live-v2 request on stdin, with
+root_file_id set to the inode number that the daemon gives its export's root, and
 wraps this probe's evidence in its end-to-end terminal receipt. This program
 does not provision, mount, unmount, delete volumes, SSH, or touch other paths.
 Run as root for the bounded numeric-identity permission checks. Never invoke
 directly as a substitute for the separately approved Stage 2 runner.
+L01 only looks at the mount. Every other operation looks at it first and writes
+nothing unless it is exactly the approved NFS mount.
 """
 import fcntl
 from contextlib import contextmanager
@@ -23,6 +26,71 @@ import time
 
 CHILD_SIGNALS = {signal.SIGALRM, signal.SIGTERM, signal.SIGINT}
 CHILD_CLEANUP_SECONDS = 1.5
+
+# The deployed guest mount in the form the kernel lists it (docs/spec/CSI.md,
+# "Mount options"). This file is staged alone in the guest, so it repeats the rule
+# of internal/nodemount/options.go; testdata/smoke-nfs-mounts.json tests both.
+MOUNT_OPTIONS = ("rw", "nosuid", "nodev")
+CACHE_OPTIONS = ("acregmin=1", "acregmax=1", "acdirmin=1", "acdirmax=1", "lookupcache=pos")
+SUPER_OPTIONS = ("rw", "vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard",
+                 "timeo=600", "retrans=2") + CACHE_OPTIONS
+# Shown only if set, and each changes what the mount promises.
+UNWANTED = {"soft", "softerr", "softreval", "noac", "nocto", "noresvport", "fsc", "nosharecache"}
+
+
+def open_mountinfo(path="/proc/self/mountinfo"):
+    """Open a mount table so that one line is one mount, whatever its names hold.
+
+    The kernel escapes a line feed in a name, but neither a carriage return nor a
+    byte that is not UTF-8. Such a mount elsewhere in the guest is none of ours.
+    """
+    return open(path, encoding="utf-8", errors="surrogateescape", newline="\n")
+
+
+def mounts_at(target, lines):
+    """Every mount that mountinfo lists at target, the lowest first."""
+    found = []
+    for line in lines:
+        left, right = line.rstrip("\n").split(" - ", 1)
+        fields, fs = left.split(" "), right.split(" ")
+        if fields[4] == target:
+            found.append({"id": fields[0], "device": fields[2], "root": fields[3],
+                          "options": fields[5].split(","), "type": fs[0], "source": fs[1],
+                          "super_options": fs[2].split(",")})
+    return found
+
+
+def export_fault(mount, server, port):
+    """Why mountinfo does not show the approved export, or None. Touches no mount."""
+    source = ("[%s]:/" if ":" in server else "%s:/") % server
+    if (mount["type"], mount["source"], mount["root"]) != ("nfs", source, "/"):
+        return "type %(type)s, source %(source)s, root %(root)s" % mount
+    for option in MOUNT_OPTIONS:
+        if option not in mount["options"]:
+            return "mounted without " + option
+    shown = mount["super_options"]
+    names = [option.split("=", 1)[0] for option in shown]
+    if len(set(names)) != len(names):
+        return "an option is listed twice"
+    addresses = ("port=%d" % port, "mountport=%d" % port, "addr=" + server, "mountaddr=" + server)
+    for option in SUPER_OPTIONS + addresses:
+        if option not in shown:
+            return "mounted without " + option
+    unwanted = sorted(UNWANTED.intersection(names))
+    return "mounted with " + ", ".join(unwanted) if unwanted else None
+
+
+def root_fault(mount):
+    """Why the opened root is not the root that the daemon exports, or None."""
+    if mount["root_device"] != mount["device"] or mount["parent_device"] == mount["device"]:
+        return "root device %(root_device)s, mountinfo %(device)s, parent %(parent_device)s" % mount
+    if mount["root_file_id"] <= 0 or mount["root_inode"] != mount["root_file_id"]:
+        return "root inode %(root_inode)d, the daemon says %(root_file_id)d" % mount
+    return None
+
+
+def device_of(status):
+    return "%d:%d" % (os.major(status.st_dev), os.minor(status.st_dev))
 
 
 @contextmanager
@@ -114,10 +182,12 @@ class Probe:
         self.checks = []
         self.children = []
         self.child_cleanup = []
+        self.nfs = None  # the observed mount, also evidence of a refusal
 
     def child_evidence(self):
         return {"child_cleanup": self.child_cleanup,
-                "uncertain_children": [child.pid for child in self.children if not child.reaped]}
+                "uncertain_children": [child.pid for child in self.children if not child.reaped],
+                "nfs": self.nfs}
 
     def reserve(self, count, size=0):
         self.operations += count
@@ -130,34 +200,59 @@ class Probe:
             raise RuntimeError(name)
         self.checks.append(name)
 
-    def enter(self):
+    def open_mount(self):
+        """Open the root of the approved NFS mount, or refuse before any write.
+
+        mountinfo is judged before anything touches the mount: a wrong or dead
+        server could block a hard mount without end.
+        """
         v = self.volume
         run_id = self.plan["run_id"]
-        if (self.request["protocol"] != "hfs-live-v1" or self.plan["stage"] != "stage2"
+        if (self.request["protocol"] != "hfs-live-v2" or self.plan["stage"] != "stage2"
                 or self.plan["profile"] != "live-smoke" or self.plan["disruptions"]
                 or not v["id"].startswith("hfs-smoke-" + run_id + "-")
                 or v["guest_mount"] != "/mnt/hfs-smoke/" + v["id"]
-                or v["export"] != v["id"]):
+                or v["export"] != "/"):
             raise RuntimeError("invalid Stage 2 smoke namespace")
         mount = v["guest_mount"]
-        if os.path.realpath(mount) != mount:
+        parent = os.path.dirname(mount)
+        if os.path.realpath(parent) != parent:
             raise RuntimeError("smoke mount contains a symlink")
-        candidates = []
-        with open("/proc/self/mountinfo", encoding="utf-8") as source:
-            for line in source:
-                left, right = line.rstrip().split(" - ", 1)
-                fields, fs = left.split(), right.split()
-                if fields[4] == mount and fs[0] == "9p" and fs[1] == v["export"]:
-                    candidates.append(fields[0])
-        if len(candidates) != 1:
-            raise RuntimeError("expected exact deployed 9p mount/export is unavailable")
+        with open_mountinfo() as source:
+            found = mounts_at(mount, source)
+        if len(found) != 1:
+            raise RuntimeError("expected exact deployed NFS mount/export is unavailable: %d mounts" % len(found))
+        self.nfs = {**found[0], "root_file_id": self.request["root_file_id"]}
+        mount_id = self.nfs.pop("id")
+        fault = export_fault(self.nfs, v["nfs_server"], v["nfs_port"])
+        if fault:
+            raise RuntimeError("expected exact deployed NFS mount/export is unavailable: " + fault)
         fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             with open("/proc/self/fdinfo/" + str(fd), encoding="ascii") as source:
                 mounted_id = next(line.split()[1] for line in source if line.startswith("mnt_id:"))
-            if mounted_id != candidates[0]:
+            if mounted_id != mount_id:
                 raise RuntimeError("mount changed during verification")
-            leaf = "hfs-smoke-" + run_id + "-" + self.op
+            root = os.fstat(fd)
+            self.nfs.update(root_device=device_of(root), root_inode=root.st_ino,
+                            parent_device=device_of(os.stat(parent)))
+            fault = root_fault(self.nfs)
+            if fault:
+                raise RuntimeError("mounted root is not the daemon's export: " + fault)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def inspect(self):
+        os.close(self.open_mount())
+        self.check("nfs-mount-options", True)
+
+    def enter(self):
+        v = self.volume
+        fd = self.open_mount()
+        try:
+            leaf = "hfs-smoke-" + self.plan["run_id"] + "-" + self.op
             # Exclusive creation makes retries fail closed and preserves failure
             # evidence. Existing directories are never adopted or removed.
             os.mkdir(leaf, 0o700, dir_fd=fd)
@@ -329,11 +424,14 @@ class Probe:
     def run(self):
         operations = {"L02": self.bytes_io, "L03": self.semantics, "L04": self.permissions,
                       "L05": self.locking, "L06": self.databases, "L09": self.mix}
-        action = operations[self.op]
-        self.enter()
-        action()
+        if self.op == "L01":
+            self.inspect()
+        else:
+            action = operations[self.op]
+            self.enter()
+            action()
         return {"checks": self.checks, "io_bytes": self.bytes, "operations": self.operations,
-                "history": self.history, "probe": "hfs-rocky-smoke-v1", **self.child_evidence()}
+                "history": self.history, "probe": "hfs-rocky-smoke-v2", **self.child_evidence()}
 
 
 def main():
@@ -345,7 +443,7 @@ def main():
     try:
         result = probe.run()
     except BaseException as error:
-        result = {"probe": "hfs-rocky-smoke-v1", "error": str(error), **probe.child_evidence()}
+        result = {"probe": "hfs-rocky-smoke-v2", "error": str(error), **probe.child_evidence()}
         print(json.dumps(result, sort_keys=True))
         # Exit 10 certifies a completed failure only after every owned child
         # was reaped. Other exits require the adapter to retain uncertainty.
@@ -358,7 +456,7 @@ if __name__ == "__main__":
     try:
         code = main()
     except BaseException as error:
-        print(json.dumps({"probe": "hfs-rocky-smoke-v1", "error": str(error)}))
+        print(json.dumps({"probe": "hfs-rocky-smoke-v2", "error": str(error)}))
         # main() certifies completed failures itself. If reporting or any
         # other outer operation failed, completion is unknown here.
         sys.exit(1)

@@ -1,0 +1,224 @@
+package launchguard
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const root = "../../.."
+
+// kind says why a launch of the inventory may stand where it is.
+type kind int
+
+const (
+	viaSwitch kind = iota // the line inside guardBlock: guarded once the switch is on
+	theGuard              // the guard's own start
+	otherVM               // starts a VM that is no fence target, by its literal name
+	onlyText              // prints or matches the words
+	open                  // starts an enrolled guest without the guard
+)
+
+// inventory is every launch path in the repository: the file, the exact line
+// and its kind. A launch that is not here fails TestEveryLaunchPathIsKnown, and
+// so does an entry that is gone. docs/spec/Fence-store.md, "Launch paths", has
+// the same list and what lies outside the repository.
+var inventory = map[string]kind{
+	`tools/lab/vms.sh: off) vm start "$1" ;;`:                                                                                                   viaSwitch, // start-lab, start-guest0
+	`tools/lab/guest-vm-host.sh: off) vm start "$1" ;;`:                                                                                         viaSwitch, // start-lab: hfs-test1
+	`internal/fencebroker/sshexec/launch.go: cmd := exec.Command(h.vm, "start", name)`:                                                          theGuard,
+	`tools/lab/vms.sh: if stopped rocky; then vm start rocky; fi`:                                                                               otherVM,
+	`tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`:                                                                                    onlyText,
+	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
+	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
+	`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`:                                                      onlyText,
+	// A reboot from inside: vm-bhyve starts bhyve again by itself.
+	`tools/lab/guest-vm-window.sh: watched again guest_ssh 'shutdown -r now' || return 1`: open,
+}
+
+// guardBlock stands, byte for byte, in every script that starts a guest.
+var guardBlock = regexp.MustCompile(`(?m)^launch_guard=(\w*)
+start_guest\(\) \{
+case \$launch_guard in
+off\) vm start "\$1" ;;
+on\) /var/db/homelabfs-fence/bin/hfs-fence launch -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy -name "\$1" ;;
+\*\) echo "launch guard: \$launch_guard" >&2; exit 1 ;;
+esac
+\}$`)
+
+const sep = `["'` + "`" + `,\s\[\](){}]+` // between two words of a command, in sh, Go or Python
+
+// launches are the ways to start a VM: vm-bhyve, its autostart, bhyve itself,
+// and a reboot from inside a guest.
+var launches = regexp.MustCompile(strings.Join([]string{
+	`(?i:\bvm(?:cmd|command|_?bin)?)\b["'}]*` + sep + `(?:-\w+` + sep + `)*(?:start|startall|restart|reset|_run|install)\b`,
+	`\bvm_(?:list|enable)["']?\+?=`, `\brc\.d/vm\b`, `\bservice` + sep + `vm\b`,
+	`\bbhyve(?:load)?["',\s]+-\w`, `\bgrub-bhyve\b`, `\bbhyvectl\b`,
+	`\bshutdown` + sep + `-\w*r`, `\bsystemctl` + sep + `(?:-\S+` + sep + `)*(?:reboot|kexec)`, `\binit` + sep + `6\b`, `(?i:ssh)\b.*\breboot\b`,
+}, "|"))
+
+// inDocs are launches that a runbook must not tell a person to type.
+var inDocs = regexp.MustCompile(`\bvm\s+(?:-\w+\s+)*(?:startall\b|(?:start|restart|reset|_run|install)\s+\S*hfs-test)`)
+
+// skipped holds no live launch path: tests and their fakes, and frozen records. Nor
+// do two things that are in a checkout but not in the repository: what Python compiled
+// from sources that are scanned themselves, and other worktrees.
+var skipped = regexp.MustCompile(`(^|/)(\.git|testdata|__pycache__)(/|$)|^\.claude/worktrees(/|$)|_test\.go$|(^|/)test_[^/]*\.py$|^(evidence|docs/status-log|docs/reviews|docs/lab/results)(/|$)`)
+
+// scan returns each line below dir that can start a VM, as "file: line", with
+// its count. Comment lines do not count, except in documents.
+func scan(t *testing.T, dir string) (found map[string]int, files int) {
+	t.Helper()
+	found = map[string]int{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if skipped.MatchString(name) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files++
+		doc := strings.HasSuffix(name, ".md")
+		for line := range strings.SplitSeq(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
+			line = strings.TrimSpace(line)
+			if doc && inDocs.MatchString(line) || !doc && launches.MatchString(line) && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "//") {
+				found[name+": "+line]++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found, files
+}
+
+func TestEveryLaunchPathIsKnown(t *testing.T) {
+	found, files := scan(t, root)
+	if files < 1000 {
+		t.Fatalf("only %d files scanned", files)
+	}
+	for _, line := range slices.Sorted(maps.Keys(found)) {
+		k, known := inventory[line]
+		_, text, _ := strings.Cut(line, ": ")
+		switch {
+		case !known:
+			t.Errorf("a launch outside the guard, or a new one that inventory does not have:\n%s", line)
+		case found[line] != 1:
+			t.Errorf("%d times:\n%s", found[line], line)
+		case k == otherVM && !strings.Contains(text, "vm start rocky;"):
+			t.Errorf("not the literal name of another VM:\n%s", line)
+		}
+	}
+	for _, line := range slices.Sorted(maps.Keys(inventory)) {
+		if found[line] == 0 {
+			t.Errorf("gone, drop it here and in the spec:\n%s", line)
+		}
+	}
+}
+
+// Every script that starts a guest has the same block and calls it. The switch
+// is off everywhere. It, and the helper's GUARD, may be turned on only together
+// and only once no open path is left: then this test wants the change.
+func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
+	helper, err := os.ReadFile(filepath.Join(root, "internal/fencebroker/sshexec/hfs-fence-host.sh"))
+	must(t, err)
+	if !strings.Contains(string(helper), "\nGUARD=none\n") {
+		t.Error("the helper claims a launch guard while guests start without it")
+	}
+	scripts := 0
+	for line, k := range inventory {
+		if k != viaSwitch {
+			continue
+		}
+		scripts++
+		name, _, _ := strings.Cut(line, ": ")
+		b, err := os.ReadFile(filepath.Join(root, name))
+		must(t, err)
+		m := guardBlock.FindAllStringSubmatch(string(b), -1)
+		if len(m) != 1 || strings.Count(string(b), "launch_guard=") != 1 {
+			t.Errorf("%s: %d guard blocks, want exactly one", name, len(m))
+			continue
+		}
+		if m[0][1] != "off" {
+			t.Errorf("%s: the launch guard is %q", name, m[0][1])
+		}
+		if n := strings.Count(string(b), "start_guest "); n == 0 {
+			t.Errorf("%s: start_guest is never called", name)
+		}
+	}
+	if scripts != 2 {
+		t.Errorf("%d scripts start guests", scripts)
+	}
+}
+
+// The scan itself: each planted launch is found, in every kind of file.
+func TestScanFindsPlantedLaunches(t *testing.T) {
+	planted := map[string][]string{
+		"tools/lab/x.sh": {"vm start hfs-test0", "doas vm -f start hfs-test0", "vm restart hfs-test1", "vm startall", `"$VM" start hfs-test0`,
+			`"${vm}" start hfs-test0`, "/usr/local/sbin/vm start hfs-test2", "/usr/local/sbin/vm _run hfs-test2", "service vm onestart", "/usr/local/etc/rc.d/vm start",
+			`sysrc vm_list="rocky hfs-test0"`, `sysrc vm_list+=" hfs-test0"`, "bhyve -c 2 -m 2G hfs-test0", "/usr/sbin/bhyve -AHP hfs-test0", "bhyveload -m 2G hfs-test0",
+			"grub-bhyve hfs-test0", "bhyvectl --vm=hfs-test0 --destroy", "guest_ssh 'shutdown -r now'", "guest_ssh reboot", "vm \\\n start hfs-test0", `if x; then vm start "$1"; fi`},
+		"cmd/x/main.go": {`exec.Command("vm", "start", name)`, `exec.Command(vmCommand, "start", name)`, `[]string{"vm", "-f", "start"}`, `exec.Command("/usr/sbin/bhyve", "-c", "2")`},
+		"tools/x.py":    {`subprocess.run(['vm', 'start', name])`, `run(["doas", "vm", "start"])`},
+		"deploy/x.yaml": {"command: [vm, start, hfs-test0]"},
+		"magefile":      {"vm start x"},
+		"docs/x.md":     {"run `doas vm start hfs-test0`", "    vm startall"},
+	}
+	harmless := map[string][]string{
+		"tools/lab/x.sh": {"# vm start hfs-test0", "vm stop hfs-test0", "vm list", "start_guest hfs-test0", "shutdown -p now", "vm_starting=1"},
+		"docs/x.md":      {"`vm start` returns at once", "vm start rocky"},
+		"x_test.go":      {"vm start hfs-test0"},
+		"tools/lab/__pycache__/x.cpython-314.pyc": {"vm start hfs-test0"},
+		".claude/worktrees/x/tools/lab/vms.sh":    {"vm start hfs-test0"},
+	}
+	for want, set := range []map[string][]string{harmless, planted} {
+		for name, lines := range set {
+			for i, line := range lines {
+				dir := t.TempDir()
+				p := filepath.Join(dir, name)
+				must(t, os.MkdirAll(filepath.Dir(p), 0o700))
+				must(t, os.WriteFile(p, fmt.Appendf(nil, "first\n%s\nlast\n", line), 0o600))
+				if found, _ := scan(t, dir); len(found) != want {
+					t.Errorf("%s line %d %q: found %v", name, i, line, found)
+				}
+			}
+		}
+	}
+}
+
+// The spec names every file of the inventory and says that the guard is off.
+func TestTheSpecListsTheLaunchPaths(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "docs/spec/Fence-store.md"))
+	must(t, err)
+	_, section, ok := strings.Cut(string(b), "\n### Launch paths\n")
+	if !ok {
+		t.Fatal("no section Launch paths")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for line := range inventory {
+		if name, _, _ := strings.Cut(line, ": "); !strings.Contains(section, "`"+filepath.Base(name)+"`") {
+			t.Errorf("the spec does not list %s", name)
+		}
+	}
+}

@@ -3,7 +3,8 @@
 // docs/spec/CSI.md "Staging: the NFS mount" (steps 2, 4 and 5), "Unmounting:
 // bounded retry, never forced" and the K04 identity rule. It contains no CSI
 // or Kubernetes code, nothing in the daemon imports it, and it does nothing
-// until a caller opens a Manager. It builds on Linux only.
+// until a caller opens a Manager. Only the option rule (options.go) builds on
+// other systems than Linux.
 //
 // Rules it keeps:
 //
