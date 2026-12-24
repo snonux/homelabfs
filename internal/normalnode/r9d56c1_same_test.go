@@ -126,6 +126,17 @@ func TestR9d56c1SameAnswersAsBefore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The k-th envelope is lost, or the call ends without one: settle alone
+			// can return before the envelope is sent.
+			ended := make(chan struct{})
+			go func() {
+				defer close(ended)
+				_, _ = r.Completion().Wait(t.Context())
+			}()
+			select {
+			case <-at:
+			case <-ended:
+			}
 			c.net.settle()
 			select {
 			case <-at:
