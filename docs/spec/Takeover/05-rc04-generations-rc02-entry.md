@@ -215,8 +215,8 @@ wired into the daemon or the serving path (W1). Each decision below is
   and each sequencer launch once in `issued`. A sequencer launch's
   `issued_through` and `continuous` come only from a frontier its own ledger
   proved; every other sequencer launch stays `null`.
-- **Wait reasons.** RC11 blocks map as `unknown-frontier` and
-  `missing-report` → `missing-report`, `unknown-source` → `missing-source`,
+- **Wait reasons.** RC11 blocks map as `unknown-frontier`,
+  `missing-report` and `doubtful-disk` → `missing-report`, `unknown-source` → `missing-source`,
   `unknown-dependency` → `missing-dependency`, `unknown-choice` →
   `uncertain-result`, `contradiction` → `contradiction`. The report names the
   most significant one, in this order: `contradiction`, `registry-rollback`,
