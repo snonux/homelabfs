@@ -64,7 +64,12 @@ New, and to be looked at in the review:
 
 ## 3. Steps
 
-**1. Before the day.** The fill has passed its review. Look at f2's free space by hand
+**1. Before the day.** The cuts have run in a FreeBSD VM with the commit that is built, or with one
+from which it differs only in what the review found to need no repeat (section 8 names it):
+`power-cut-vm.sh --trimmed --daemon --last 5 cuts`
+([how](Power-cut.md#53-in-a-vm-outside-the-lab-power-cut-vmsh)); round 5 is the first that stops
+a start at `recover.l0-committed`. No FAIL and no FINDING there, and all 5 rounds count. For
+this fill that is run r92 (section 8). The fill has passed its review. Look at f2's free space by hand
 ([Power-cut.md, section 2](Power-cut.md#2-rules-and-defaults)). The full suite has passed on
 exactly the commit that is built (AGENTS.md).
 
@@ -77,7 +82,7 @@ GOOS=freebsd go build -o /tmp/hfs-powercut.freebsd ./cmd/hfs-powercut
 GOOS=freebsd go build -o /tmp/homelabfs.freebsd ./cmd/homelabfs
 ```
 
-**3. Plan, facts, dry run.** `--clean` names an older, finished run if `facts` notes that the
+**3. Plan, facts, dry run.** Work in `tmux`, from `bash`. `--clean` names an older, finished run if `facts` notes that the
 guest's pool has no room.
 
 ```sh
@@ -90,13 +95,32 @@ $W facts  --run "$RUN" $OPTS          # read-only; asks f3 for 23 GiB
 $W window --run "$RUN" $OPTS          # RESULT DRY RUN, exit 3
 ```
 
-Go on only if `facts` has no `BAD`, `disk1_type` is `virtio-blk`, and `plan.sha256sums` names
+In a new terminal set `RUN`, `W` and `OPTS` again, in the same checkout. `facts` are good for one
+hour; after that repeat them. Go on only if `facts` has no `BAD`, `disk1_type` is `virtio-blk`, and `plan.sha256sums` names
 `homelabfs.freebsd`. A window without the planned binary is refused while Rocky runs.
 
 **4. Window.** `$W window --run "$RUN" $OPTS --apply`. The order is: Rocky stops, `flush`, 12
 rounds, `left`, Rocky starts. A loss ends the window at once.
 
-**5. Judge** this run alone, after `finish`. `verdict.txt` was written while the window ran and still
+**If anything stops, at any step** (a `STOP`, a `REFUSED`, a prompt without a `RESULT` line, a closed
+terminal, a workstation that died): Rocky may be down. Do not start another window. In the same
+checkout:
+
+```sh
+W=tools/lab/power-cut-window.sh
+$W owed                                       # read-only: names each run that owes its finish
+$W finish --run power-cut-YYYYMMDD-rN --apply # the run that owed names; repeat it until RESULT PASS finish
+$W owed                                       # now names none
+```
+
+Steps 1 to 3 stop nothing on f3, so `owed` then names no run and there is nothing to finish. If
+`finish` itself stops, **take Rocky as down** until `finish` has passed: its last lines say why, and
+[Power-cut.md, section 6](Power-cut.md#6-if-something-stops) says what to do (replication that is
+busy, memory, a guest that does not stop, a folder that is gone). Rocky is never forced. Then
+judge what is there (step 5). The run is over: it never gets a second window, and what comes next is
+at the end of section 4.
+
+**5. Judge** this run alone, after `RESULT PASS finish` or the window's last line. `verdict.txt` was written while the window ran and still
 misses its end:
 
 ```sh
@@ -107,9 +131,23 @@ With the two options the judge asks for the new cases also if the window was run
 Not together with r4 and r5: runs of different builds are INCONCLUSIVE together, as they should be.
 The plain start, which this run does not have, has its verdict from those two and their build.
 
-**6. Look by hand** at what no verdict says: `cut-NN/acks.log` of the even rounds, for how long the
-daemon had been starting at the cut (the last `D daemon starts` against the last lines of the other
-jobs), and the evidence before it is committed (Power-cut.md, section 7).
+**6. Look by hand** at what no verdict says, and write it into the result:
+
+- **how long the daemon's starts take on f3.** `acks.log` of the even rounds has the milliseconds of
+  every `D daemon starts` and `D daemon ready`. This gives the number, the median and the longest
+  start of each round, and how much of the time a start was open, the chance of a cut to meet one:
+
+  ```sh
+  for f in docs/lab/results/YYYYMMDD-power-cut-rN/cut-*[02468]/acks.log; do
+    awk '$2 == "P" && $3 == "daemon" {p = $1} $2 != "D" || !p {next}
+         $4 == "starts" {s = $1} $4 == "ready" && s {print $1 - s; all += $1 - s; end = $1; s = 0}
+         END {if (end > p) print "open", int(100 * all / (end - p)) "%"}' "$f" | sort -n |
+      awk -v f="$f" '/open/ {o = $0; next} {a[++n] = $1} END {print f, n, "starts, median", a[int((n + 1) / 2)], "ms, longest", a[n], "ms,", o}'
+  done
+  ```
+
+  These are starts over a short journal; over a long one the time stays unknown (section 1);
+- the evidence before it is committed (Power-cut.md, section 7).
 
 ## 4. PASS, FAIL and INCONCLUSIVE
 
@@ -128,11 +166,13 @@ the new cases:
   INCONCLUSIVE`, because `--short` leaves `full` out, as in r5. Any other reason there is one.
 - **FAIL**, and one is enough: a volume that does not open; a state that is none of the script's
   from the last acknowledged command on; a start refused under the recorder, also one of the
-  daemon after a kill; a daemon that dies or refuses a command behind its point, while the
-  machine still runs; a second start that shows something else than the first; a daemon that
-  does not stop cleanly after the recovery.
+  daemon after a kill; a daemon that dies or refuses a command while the machine still runs, at
+  any time, also in a round that was never cut; a second start that shows something else than the first; a daemon that
+  does not stop cleanly after the recovery. Two of them go by the clock, a command over 60 s and a
+  start over 2 min: if the text says so, look at the disk first. It stays a FAIL.
 - **INCONCLUSIVE**: too few samples at a point, a round that does not count, a start that
-  rebuilt for a reason that is not explained, fewer than 2 cuts in a start of the daemon.
+  rebuilt for a reason that is not explained, fewer than 2 cuts in a start of the daemon, a
+  daemon whose first start failed (it can be the set-up: read the text).
 
 No sample, and no failure:
 
@@ -145,9 +185,11 @@ No sample, and no failure:
 - a first trim whose next start found no second segment to remove;
 - a daemon volume whose journal still has its beginning.
 
-**After INCONCLUSIVE** for want of samples: a new run with `--first 13 --last 24`, which has every
-point as often as this one (rounds 14 to 20 have each once), the same binaries and otherwise the same options, judged together with this one. **After FAIL:** stop, keep
-everything, no second window. The key stays off either way until the result is reviewed.
+**After INCONCLUSIVE** for want of samples, or after a STOP whose cause is known and that `judge` does
+not call a FAIL: a new run with a new name, from step 3 on, with `--first 13 --last 24`, which has every
+point as often as this one (rounds 14 to 20 have each once), the same binaries and otherwise the
+same options, judged together with this one. A FAIL of the first stays one in both. **After FAIL:**
+stop, keep everything, no second window. The key stays off either way until the result is reviewed.
 
 ## 5. Time
 
@@ -232,5 +274,10 @@ the real `homelabfs` and both tests of `bound` work there. `TestRepeatedRedoBoun
 `TestRestartBoundedByHistory` 460 s, which is why `bound` left the window. It says nothing about f3,
 bhyve or its disk.
 
-**Before the window** the cuts are repeated there with the final commit and `--last 5`: round 5 is the first
-that stops a start at `recover.l0-committed`. That evidence is judged after the run, by itself.
+**The VM run of step 1** is r92, with the binaries of `21c7c9f7`: `--last 5 cuts`. 5 of 5 rounds count, no
+FAIL, no finding, 0 of 35 starts refused, INCONCLUSIVE only for the number of samples. Round 5
+stopped its start at `recover.l0-committed`; one of the two cuts of `daemon.starts` met a start. Its
+evidence is `docs/lab/results/20261224-power-cut-r92-vm`. After that commit, in the tool only the judge
+and the writer's end when nobody reads it any more have changed. The second does run in the guest,
+but not in a round that is cut; so the review asked for no repeat. If anything else in the tool or
+the daemon's volume code changes before the build, repeat them.

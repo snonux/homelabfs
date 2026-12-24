@@ -399,6 +399,15 @@ func TestWhatADaemonRoundSays(t *testing.T) {
 		}, Fail, "round 5 daemon: the daemon failed while the machine ran: command 9: EOF"},
 		"an error before its point": {func(e []RoundEvidence) {
 			e[4].Acks.Ended, e[4].Acks.Errors = "an error", []string{"E daemon command 9: EOF"}
+		}, Fail, "round 5 daemon: the daemon failed while the machine ran: command 9: EOF"},
+		"a first start that failed": {func(e []RoundEvidence) {
+			e[4].Acks.Ended, e[4].Acks.Errors = "an error", []string{"E daemon the daemon did not start: exit status 1"}
+		}, Inconclusive, "round 5 daemon: the daemon or its set-up failed: the daemon did not start"},
+		"no cut in time": {func(e []RoundEvidence) {
+			e[4].Acks.Ended, e[4].Acks.Errors = "an error", []string{"E daemon no cut within 5000 commands"}
+		}, Pass, "round 5 does not count"},
+		"another job's error": {func(e []RoundEvidence) {
+			e[4].Acks.Ended, e[4].Acks.Errors = "an error", []string{"E plain command 9: EOF"}
 		}, Pass, "round 5 does not count"},
 	} {
 		e := madeUp(12, Options{Daemon: true})
@@ -463,8 +472,15 @@ func TestOnlyADeadSocketGoes(t *testing.T) {
 	}
 }
 
-// TestDaemonEndsWithItsWriter: no daemon outlives a round whose recorder is gone.
+// TestDaemonEndsWithItsWriter: no daemon outlives a round whose recorder is gone, whichever
+// of the two pipes ends first. The other one stays open.
 func TestDaemonEndsWithItsWriter(t *testing.T) {
+	for _, first := range []string{"input", "output"} {
+		t.Run(first, func(t *testing.T) { endOfAPipe(t, first == "output") })
+	}
+}
+
+func endOfAPipe(t *testing.T, output bool) {
 	useStandIn(t)
 	r := only(PlanRound("rehearsal", t.TempDir(), 1, 0, Options{Daemon: true}), CaseDaemon)
 	if err := Init(t.Context(), r); err != nil {
@@ -480,15 +496,30 @@ func TestDaemonEndsWithItsWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := start(cmd); err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = in.Close() }()
 	var kids []int
 	for end := time.Now().Add(20 * time.Second); len(kids) == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
 		kids = children(cmd.Process.Pid)
 	}
-	_ = in.Close()
-	_ = cmd.Wait()
+	if output {
+		_ = out.Close() // the job still has a line to say: D daemon ready
+	} else {
+		_ = in.Close()
+		go func() { _, _ = io.Copy(io.Discard, out) }()
+	}
+	over := time.AfterFunc(30*time.Second, func() {
+		t.Error("the writer goes on")
+		_ = cmd.Process.Kill()
+	})
+	_, _ = cmd.Process.Wait()
+	over.Stop()
 	if len(kids) == 0 {
 		t.Fatal("the writer started no daemon")
 	}

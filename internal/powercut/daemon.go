@@ -309,7 +309,7 @@ func (w *writer) daemon(_ context.Context, j Job) error {
 		}
 		began := time.Now()
 		if err := d.client.run(s.Next()); err != nil {
-			err = fmt.Errorf("command %d: %w", n, err)
+			err = fmt.Errorf(commandFailed+"%d: %w", n, err)
 			if held {
 				err = fmt.Errorf("%s: %w", behindPoint, err)
 			}
@@ -340,25 +340,37 @@ func (w *writer) daemon(_ context.Context, j Job) error {
 			w.say("P %s %s", j.Name, j.Point)
 		}
 	}
-	return fmt.Errorf("no cut within %d commands", maxOps)
+	return fmt.Errorf(neverCut+" %d commands", maxOps)
 }
 
-// behindPoint begins the error of a daemon that died or refused a command once the job
-// stood at its point. The machine still ran, for a cut ends the writer without a word: so
-// the fault is the daemon's, and no other rule would see it, as the volume may open later.
-const behindPoint = "behind its point"
+// How the errors of a daemon job begin. A cut ends the writer without a word, so a
+// command that failed did so while the machine ran, and the fault is the daemon's; no other
+// rule would see it, as the volume may open later. That holds before the job's point too,
+// where the first trim runs.
+const (
+	commandFailed = "command "
+	behindPoint   = "behind its point" // then the command
+	neverCut      = "no cut within"    // says nothing of the daemon
+)
 
-// diedByItself is that error among those of the writer ("" if there is none).
-func (e RoundEvidence) diedByItself(job Job) string {
+// diedByItself reads the errors of the job's daemon. fault is a command that failed. unknown
+// is any other one, as that of its first start: it can be the set-up, or the daemon.
+func (e RoundEvidence) diedByItself(job Job) (fault, unknown string) {
 	if e.Acks == nil || job.Kind != KindDaemon {
-		return ""
+		return "", ""
 	}
 	for _, text := range e.Acks.Errors {
-		if why, ok := strings.CutPrefix(text, "E "+job.Name+" "+behindPoint+": "); ok {
-			return why
+		why, ok := strings.CutPrefix(text, "E "+job.Name+" ")
+		why = strings.TrimPrefix(why, behindPoint+": ")
+		switch {
+		case !ok || strings.HasPrefix(why, neverCut):
+		case strings.HasPrefix(why, commandFailed):
+			return why, ""
+		default:
+			unknown = why
 		}
 	}
-	return ""
+	return "", unknown
 }
 
 // What a D line says of the daemon.

@@ -8,11 +8,13 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
@@ -51,6 +53,8 @@ type writer struct {
 	// running is closed when the held jobs stand at their points.
 	running chan struct{}
 	ended   bool
+	// deaf is closed when a line could not be written: nobody reads them any more.
+	deaf chan struct{}
 	// more and under stand in for the filler and the disk of an undo job in tests.
 	more  func() (bool, error)
 	under func(storage.Filesystem) storage.Filesystem
@@ -88,14 +92,17 @@ func Init(ctx context.Context, r Round) error {
 }
 
 // Write runs all jobs of a round until the machine is cut. It returns only if
-// in ends: the recorder is gone, so nothing would count any more. The caller
+// in ends or out is closed: the recorder is gone, so nothing would count any more. The caller
 // must then exit, for jobs that stand at their points never return.
 func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
+	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{}), deaf: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
+	// Go ends a program that writes to a closed standard output, and then nobody would end
+	// the daemon. Not signal.Ignore: the daemon would inherit that.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	for _, j := range r.Jobs {
 		go func() {
 			if err := w.job(ctx, j); err != nil {
@@ -111,14 +118,22 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 func (w *writer) say(format string, args ...any) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, _ = fmt.Fprintf(w.out, format+"\n", args...)
+	if _, err := fmt.Fprintf(w.out, format+"\n", args...); err != nil && w.deaf != nil {
+		once(w.deaf)
+	}
 }
 
-// listen reads the recorder's lines until they end.
+// listen reads the recorder's lines until they end, or until it hears none of ours.
 func (w *writer) listen(in io.Reader) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	for line := range lines(ctx, in) {
+	for ch, open := lines(ctx, in), true; open; {
+		var line string
+		select {
+		case line, open = <-ch:
+		case <-w.deaf:
+			open = false
+		}
 		f := strings.Fields(line)
 		w.mu.Lock()
 		switch {

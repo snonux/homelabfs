@@ -222,9 +222,13 @@ func (j *judge) absent(e RoundEvidence) {
 // volume all the same: this one did not.
 func (j *judge) refusals(e RoundEvidence) {
 	for _, job := range e.Round.Jobs {
-		if why := e.diedByItself(job); why != "" {
+		fault, unknown := e.diedByItself(job)
+		if fault != "" {
 			t := j.of(job.Case)
-			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the daemon failed while the machine ran: %s", e.Round.Number, job.Name, why))
+			t.failures = append(t.failures, fmt.Sprintf("round %d %s: the daemon failed while the machine ran: %s", e.Round.Number, job.Name, fault))
+		}
+		if unknown != "" {
+			j.holes = append(j.holes, fmt.Sprintf("round %d %s: the daemon or its set-up failed: %s", e.Round.Number, job.Name, unknown))
 		}
 		m, missed := e.missed(job)
 		switch {
