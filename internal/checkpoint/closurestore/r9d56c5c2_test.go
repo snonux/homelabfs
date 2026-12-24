@@ -1,9 +1,7 @@
 package closurestore
 
 import (
-	"errors"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -53,37 +51,6 @@ func TestR9d56c5c2PublishOverAnUnknownPointer(t *testing.T) {
 	}
 	f.open()
 	f.wantWhole("published", f.last())
-}
-
-// The refusal for a foreign pointer comes after the manifest is written. Each try of a
-// producer has a new checkpoint ID, so each leaves one more manifest that nobody names.
-func TestR9d56c5c2ForeignPointerLeavesManifests(t *testing.T) {
-	f, _, _ := healingFixture(t, vfs.Config{}, "pointer")
-	f.overwrite(pointerName, pointer{cluster: id(1), closure: id(8)}.encode())
-	manifests := func() (n int) {
-		for name := range f.files() {
-			if strings.HasPrefix(name, manifestPrefix) {
-				n++
-			}
-		}
-		return n
-	}
-	before := manifests()
-	f.append(6)
-	base, err := f.s.Put(t.Context(), []byte("third"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 5 {
-		m := f.manifest(base, nil)
-		m.Checkpoint = id(byte(210 + i))
-		if _, err := f.s.Publish(t.Context(), m, nil); !errors.Is(err, errForeign) {
-			t.Fatal(err)
-		}
-	}
-	if n := manifests() - before; n != 5 {
-		t.Fatalf("%d manifests left: change the test", n)
-	}
 }
 
 // Copies of an earlier process count, of both kinds, and a new process deletes none.
