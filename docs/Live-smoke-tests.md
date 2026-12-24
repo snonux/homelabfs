@@ -61,7 +61,7 @@ The Stage 2 baseline profile targets real Rocky guests through adapter-managed p
 
 ## After a failed run (slice A5)
 
-Design of 2026-12-24 for L10 with `preserve_failed_data` in the [adapter](Live-smoke-runner.md). **Off** unless
+Design of 2026-12-24 for L10 with `preserve_failed_data` in the [adapter](Live-smoke-runner.md). Built, and **off** unless
 the plan's `live` object has `"failed_run": true`; the key is part of the approved hash and, left out, changes none.
 It deletes nothing, on no machine: its only two effects are one normal unmount and one SIGTERM.
 

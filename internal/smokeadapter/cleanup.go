@@ -78,11 +78,8 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 		return err
 	}
 	r.ClientsStopped = true
-	if a.health != nil {
-		seen, err := a.health(ctx, t, v)
-		if err := f.note("health-unchanged", v.Owner, seen, err); err != nil {
-			return err
-		}
+	if err := a.hostHealth(ctx, t, v, f); err != nil {
+		return err
 	}
 	if !f.provenBut(req, "volume-deleted", "no-residue") {
 		f.lacks("volume-deleted", "kept with its daemon, because another check is not proven")
@@ -194,14 +191,7 @@ func (t *Transport) unpublish(ctx context.Context, v labrunner.SmokeVolume, m ma
 	if err != nil {
 		return f.note("normal-unpublish", v.Guest+" unmount", nil, err)
 	}
-	views, err := t.views(ctx, "views-after", v, m)
-	if err == nil {
-		err = views.gone()
-	}
-	if err == nil {
-		err = t.unmounted(ctx, v)
-	}
-	return f.note("normal-unpublish", v.Guest+" views after", views, err)
+	return t.withdrawn(ctx, v, m, f)
 }
 
 func (t *Transport) unmounted(ctx context.Context, v labrunner.SmokeVolume) error {
