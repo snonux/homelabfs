@@ -1,6 +1,6 @@
-# PASS with conditions: durability review of hb5, H1 to H4, Q1 and F1
+# PASS with conditions: durability review of hb5, H1 to H4, Q1 and F1, and of its cures
 
-> **What:** independent review of `hb5-h1-h4` (54901b8b, five commits on 013e9005); report only. **When:** before merging it, and before a daemon passes `CatchUpRetention.Records`. **Sections:** Verdict, Questions 1 to 5, Findings, Mutants, Default path, Not checked, Tests.
+> **What:** independent review of `hb5-h1-h4` (54901b8b, five commits on 013e9005); report only. The [second look](#second-look-the-cures-of-f1-to-f5) at the end is on `hb5-h1-h4-fix` (af605a5d) and replaces the first verdict's two conditions. **When:** before merging it, and before a daemon passes `CatchUpRetention.Records`. **Sections:** Verdict, Questions 1 to 5, Findings, Mutants, Default path, Not checked, Tests, Second look (its own verdict, F1 to F5, points 1 to 5, both files lost, findings, mutants, not checked).
 
 ## Verdict
 
@@ -173,3 +173,148 @@ Three tests describe today's behaviour of F1, F2 and F3 and say so. The cure sho
 them around.
 
 This file has no line in `docs/Index.md` on purpose: it is alone on its branch.
+
+## Second look: the cures of F1 to F5
+
+On `hb5-h1-h4-fix`, af605a5d, against main 16747a5d.
+
+**PASS with conditions. The branch can be merged now.** One condition binds a later step:
+
+1. **Before a lease holder trims with `Records` where a snapshot set is to be relied on:**
+   S1, a set that nobody in the pair knows any more, without a word about it.
+
+I found no way for a partly healed B to confirm a snapshot, to decide or to let a frame go,
+and none by which an acknowledged write is lost.
+
+| Finding | Met | By |
+| --- | --- | --- |
+| F1, B without its book closes a healthy A | **yes** | LOST; A sends its items first and fetches again. If some stay missing, both say so |
+| F2, a flush after a promise | **yes** | asked before each frame; at most the one write under way still lands |
+| F3, a damaged note | **yes** | noted again at the next start, and the log says so |
+| F4, each FETCH compares all | **yes** | compared once, when the note is read |
+| F5, order after a new session | **yes** | the peer's present journal goes first, one per push |
+
+### 1. LOST and the healing
+
+**Partly healed (shown).** `TestLookHealingAgainstAModel` lets any pair of three nodes join,
+with trims, cut exchanges, power cuts and books that are lost or set back. In 150 seeds
+2806 joins opened, 119 beside a partner that had lost records, and 944 stayed closed (the
+test in the branch runs 50 seeds). B never said OK or END while it lacked a record. No service opened while a record
+that either had let go was missing, and afterwards both had all that either had.
+
+- **Healing by exact hash:** a wrong or other record never makes B whole.
+- **Written first:** the record counts only after its sync
+  (`TestLookHealingWriteFails`: each disk step fails, with and without effect).
+- **Cut after B has its own records, but not all of A's:** B stays closed for every node,
+  because each STORE names how many there are (`TestLookPartlyHealedPartnerStaysClosed`).
+- **A lost something too:** two nodes that each have what the other lacks heal each other
+  (shown). If both lack the same, both stay closed (the author's test, read).
+- **An old A after a change of authority:** a STORE carries only exact records and
+  decisions with their epoch. A decision that comes late, after a later sequencer read the
+  book, does not give the set two ends: B refuses the other one
+  (`TestLookLateDecisionOfAnEarlierSequencer`). Decide and FETCH ask for the authority.
+- **An older node:** an older A cannot decode LOST, so it never takes it for a
+  confirmation; it ends the session (by reading, and shown with the next unknown value). The
+  next session ends the same way, so replication between the two stops until A is updated.
+  It needs a book lost after a trim, and the text says that both must know LOST. An older B
+  never sends it.
+
+### 2. What can stay missing
+
+Decisions, the pair last served, and records of other nodes. What rests on them:
+
+- **The pins of a set: yes, see S1.** Not reachable from there: an acknowledged write or a
+  frame that a replica still needs. Those rest on the checkpoints, not on this book.
+- **The end of a set: yes, see S1.**
+- **The pair last served:** a second pair of the same epoch would need a second authority
+  of that epoch, which the promise floor refuses (by reading).
+
+### 3. The flush
+
+- **The one write under way** still lands. Limit 11 of Checkpoints-W3-daemon-wiring says so
+  now, and what a recovery must not conclude from it.
+- **A promise that comes and goes (shown):** no frame without a yes just before it, what is
+  left stays pending, no fault is reported, and later steps confirm everything, also over
+  power cuts (`TestLookPermissionComesAndGoes`, `TestLookPromiseThatGoesAgain`).
+- **No deadlock (by reading):** the question waits for no write of the promise floor.
+- **Starvation: none (shown).** With the present journal due in every push and all others
+  moving on, no stream waited longer than one round (`TestLookNoneStarvesBehindTheOneAhead`).
+
+### 4. The damaged note
+
+**The proof:** the book holds the record synced, and no stream has it. The note then asks
+for no more than the book has. It holds even if the premise is wrong: with the streams away
+for one start, records are noted that no trim took, and later a stream gives them back
+(`TestLookNoteMendedWithoutTheStreams`).
+
+**A kill in between: safe (shown).** `TestLookMendingCutAtEachStep` fails each step of the
+mending, with and without effect, in three loss modes, and then cuts the power. If the
+start goes on without the note, it says so. The next start notes the record, and a
+book lost after that is missed. The book does not depend on the message about the damaged
+tail, which only the first start gives.
+
+### 5. The turned tests
+
+They still examine the same, and more:
+
+- `TestReviewPartnerWithoutItsBookClosesAHealthyOne`: the same loss, now healed by the
+  first join, and kept over a power cut.
+- `TestReviewDamagedNoteIsNotRepaired`: the same two faults, plus the note that is gone.
+- `TestReviewFlushGoesOnAfterAPromise`: the promise now falls into write 1, 2, 6, 18 or 40,
+  and exactly that write may land.
+- The names of the last two now say the opposite of what they show. That is cosmetic.
+- The benchmark of F4 measures little now; `TestFetchDoesNotCompareEveryRecord` does it.
+- The bound of the starvation test was not loosened.
+
+### Book and note both lost before a start
+
+**That case alone need not be cured first.** For acknowledged writes it does not matter. For
+snapshot sets it is one of several ways to the same silence, S1, and a cure for it alone
+would leave the others. S1 has to be cured before a lease holder trims where a set is to be
+relied on. `all_origin_retention` as it is today may be used: no daemon passes a lease
+holder, so nothing is trimmed.
+
+### Findings
+
+**S1 (medium; older, but the healing opens one more way): a set disappears without a word.**
+A and B hold a pinned set. A goes away and B loses its book. C was never beside A in that
+time, but has B's own old records. C makes B "whole", and the service opens. On both the
+set is unknown and **its pins are gone**, so a trim may take frames that the set needs
+(`TestLookHealedByOneWhoNeverKnewTheSet`). When A comes back as the third replica, nobody
+asks its book. Only a pair with A brings the set back.
+
+- The same happens when B had let nothing go, and when book and note are both lost (both
+  shown). Before the healing the first case stayed closed, by luck and at the price of F1.
+- If C knows the set but not its end, C and B can also **decide the other end**
+  (`TestLookHealedPairDecidesOtherwise`). By the spec a set with both ends opens no
+  service, so admission would close when A's records come back.
+- The spec names the loss of both nodes' records. It does not say that one lost book beside
+  an absent A is enough, nor that the pins go.
+- **Wanted:** a book that was lost, or that is new on a node which has written before, is
+  durably in doubt, and whoever joins with it takes the doubt over. While in doubt, `Pins`
+  is an error, so no trim runs; admission may open. Every replica's book, read once, or an
+  operator ends it. That covers both files lost as well.
+
+**S2 (low, no condition):** B's log says that its book "may lack" more, but A, which goes
+on, does not say that it healed anybody. One line at A would name the time from which S1 is
+possible.
+
+### Mutants of the cures
+
+25 mutants, against the author's tests and mine.
+
+- **23 killed.** One of them, a record that counts before it is written, only after I
+  added `TestLookHealingWriteFails`. The stream ahead sent twice makes
+  `TestCatchUpFullCopyStartsAgain` hang until its time is up; without the mutant it passes.
+- **2 not killed, both harmless by reading:** the present journal noted too (a start has no
+  records of it yet), and the stream ahead moving the turn (it shows only when a session
+  breaks in the middle of a push).
+
+### Not checked in the second look
+
+- The full suite, the author's own runs, a real disk, a real network and the lab.
+- Two real daemons of different versions: the older A is read, not run.
+- S1 up to a trim: the missing pins are shown, the trim itself is read.
+
+Tests: branch `hb5-review-h1h4-tests2` on af605a5d. Three of them describe S1 as it is
+today and say so.
