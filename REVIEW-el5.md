@@ -7,7 +7,8 @@ PASS with conditions
 changed. **Tests:** branch `el5-review-tests`, afd1934e: `internal/fsservice/el5_review_test.go`
 and `internal/daemoncli/el5_review_test.go`. `TestReviewEl5F<N>_*` are the findings and red;
 the others are guards and green. Run on tmpfs and on ext4 in a loop device. **There was no
-ZFS here:** what this report says about ZFS is worked out, not measured.
+ZFS here:** what this report says about ZFS is worked out, except "Measured on ZFS
+afterwards", whose numbers were reported to this review and not made by it.
 
 The core holds. Growth stops with `NO_SPACE` before anything is written, the sum does not
 drift, nothing acknowledged was lost, and a full disk no longer stops the volume in the
@@ -21,7 +22,7 @@ middle of a write. The findings are about the start after that.
 | C2 (F1, F2, F4) | Three sentences of the text are not true and are corrected (below) | before the merge |
 | C3 (F1) | A truncate may not use up the part for the next start without giving room back | before a lab window that fills a dataset |
 | C4 (F2) | Old workspaces are removed, or a dataset with a tight quota is used only with `trim` | before a lab window that fills a dataset without `trim` |
-| C5 | The bounds measured on ZFS: 128 KiB records, `compression=off`, small files, files over one record, `copies=2`, a snapshot. Until then `copies` over 1 is named as not covered | before the reserve counts as proven for the lab |
+| C5 | The payload's bound is corrected: on ZFS it is too low (below). Then measured on ZFS, as the small files were: a few large files, long names, `copies=2`, a snapshot. The text says that the frame's bound has 7 % to spare on ZFS, not twice the most measured, and names `copies` over 1 as not covered until it is | the bound and the text before the merge; the rest before the reserve counts as proven for the lab |
 
 ## Findings
 
@@ -90,7 +91,7 @@ It was never too low there. On ZFS with 4 KiB sectors, worked out:
 - *An object:* a directory (one block, metadata twice) 8 KiB, the identity 4 KiB, up to three
   dnodes twice 3 KiB: about 15 of the 16 KiB. A file over one record has an indirect block as
   well, 8 KiB, so about 23 KiB; the frames' 1 KiB and the rounding to whole records must
-  carry the rest. It is tight, not wrong.
+  carry the rest. (Measured afterwards: far less, see below.)
 - *8 KiB sectors* roughly double the small blocks: over the bound for many small files.
 - *`copies=2` or 3* takes everything twice or three times, the payload too, while `statfs`
   gives the space before the copies. The reserve is then too small by that factor. The text
@@ -100,6 +101,29 @@ It was never too low there. On ZFS with 4 KiB sectors, worked out:
   within one transaction group can hold old and new records at once; a command is charged
   256 KiB, which covers it. The author's measurement has no unsynced writes beside, and the
   payload is written so.
+
+**Measured on ZFS afterwards** (reported to this review for f9c5d472, `TestZFSSmallFiles`;
+FreeBSD 15.1, quota 96 MiB, 128 KiB records, `compression=off`; not repeated here, and that
+commit was not reviewed):
+
+| Files until `NO_SPACE` | Object, of 16,384 | Frame, of 1,024 | Payload used, bound | Start took, bound |
+|---|---:|---:|---:|---:|
+| 1,574 of 4 KiB | 772 | 956 | 7,252,992, **6,447,104** | 17.5 MB, 42.2 MB |
+| 2,457 empty | 588 | 533 | 1,257,984, **0** | 8.0 MB, 50.6 MB |
+
+Both volumes opened again on the full dataset with every file as acknowledged. What follows:
+
+- *The payload's bound is too low*, by exactly 512 bytes for each file in both rows. That is
+  the size of a dnode, so probably that of the payload file, which nothing counts. It
+  belongs to the object, not to the size.
+- *The whole still holds for small files*, because an object takes under 1 KiB of its 16.
+  My estimate of 15 KiB above was far too high.
+- *The frame is the thin one:* 956 of 1,024. The text's "twice the most that was measured"
+  is true of tmpfs only. Longer names were not measured on ZFS.
+- *A few large files have no such cushion.* There the 512 bytes hardly matter, but the
+  indirect blocks do: about 128 bytes for each record, perhaps twice, so up to 256 KiB for
+  128 MiB of payload. That is all of a start's fixed slack of 256 KiB. Worked out; it needs
+  the measurement in C5.
 
 **Drift.** None found. 900 random commands each for three seeds, with and without `trim`:
 create, truncating open, rename over, unlink with an open handle, truncate up and down, writes
