@@ -133,6 +133,9 @@ type change struct {
 }
 type backend interface {
 	get(context.Context, string) (value, error)
+	// read reads keys at one revision; a missing one is a zero value. A local
+	// read is answered by one member without a quorum and may be stale.
+	read(ctx context.Context, local bool, keys ...string) ([]value, error)
 	commit(context.Context, []condition, []update) (int64, error)
 	watch(context.Context, string, int64) (<-chan change, error)
 }
