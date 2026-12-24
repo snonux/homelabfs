@@ -114,9 +114,9 @@ type retireWorld struct {
 	every  uint64 // slots until a checkpoint is due
 }
 
-func newRetireWorld(t *testing.T, seed, every uint64) *retireWorld {
+func newRetireWorld(t *testing.T, seed, every uint64, edit ...func(*RoleConfig)) *retireWorld {
 	t.Helper()
-	w := &retireWorld{claimWorld: newClaimWorld(t, seed, 1000), every: every}
+	w := &retireWorld{claimWorld: newClaimWorld(t, seed, 1000, edit...), every: every}
 	w.copies = copiesFor(w.clientWorld)
 	w.copies.asInventory()
 	w.again()

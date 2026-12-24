@@ -2,7 +2,9 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,9 +19,10 @@ import (
 
 // L1 of the review. A's copy of B has every frame of B's slots, and a gap after them: B sent a
 // later frame and went away for good. The memory role takes no word of a copy with a gap, so it
-// keeps B's slot, and the turn keeps every claim. Each pass is a good one. This test holds what
-// a client and the operator hear today: "later" for as long as B is away, and nothing else.
-// Whoever gives "later" an end turns the marked lines around.
+// keeps B's slot, and the turn keeps every claim. Each pass is a good one. A client hears
+// "later" for keptLimit passes and then NoSpace, and the operator hears why from the first
+// one on. (Until 6c6 it was "later" for as long as B is away, and nobody was told. The marked
+// lines are turned around.)
 func TestR9d56c5eLaterWithoutEnd(t *testing.T) {
 	w := newRetireWorld(t, 53000, 16)
 	file, code := w.full()
@@ -42,25 +45,36 @@ func TestR9d56c5eLaterWithoutEnd(t *testing.T) {
 	}
 	claims := len(w.live())
 	for n := range 10 { // ten minutes with the daemon's interval
-		if err := w.p.timed(t.Context()); err != nil {
-			t.Fatal(err)
+		err, last := w.p.timed(t.Context()), n+1 >= keptLimit
+		if (err != nil) != last || last && !errors.Is(err, errKept) {
+			t.Fatal(n, err)
 		}
 		if len(w.live()) != claims {
 			t.Fatalf("pass %d made room", n)
 		}
-		w.refuses(fmt.Sprint("pass ", n), file, fsapi.Unavailable) // L1: never NoSpace
+		want := fsapi.Unavailable
+		if last { // L1
+			want = fsapi.NoSpace
+		}
+		w.refuses(fmt.Sprint("pass ", n), file, want)
+		if s := w.nodes[roleA].r.adminRetirement(nil); s.State != "WARNING(claims-kept)" || !strings.Contains(s.Kept, "still holds slot 2") || (s.LastPass != "") != last {
+			t.Fatalf("pass %d: the status says %+v", n, s) // L1
+		}
 	}
 	state, _, refused := w.status()
 	why := w.nodes[roleA].r.adminRetirement(nil).LastPass
-	if state != "OK" || len(refused) != 0 || why != "" || told != 0 { // L1: nobody is told
+	if state != "WARNING(claims-kept)" || len(refused) != 0 || !strings.Contains(why, "still holds slot 2") || told != 10-keptLimit+1 { // L1
 		t.Fatalf("%s, refused %q, last pass %q, %d reports", state, refused, why, told)
 	}
-	t.Logf("only the observation says it: %v", w.p.observed().Kept)
-
 	if reply, err := w.copies.rcv.Ingest(t.Context(), b, missing); err != nil || reply.Action != receiver.Appended {
 		t.Fatal(reply, err)
 	}
-	w.mustPass(w.p)
+	if err := w.p.timed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.nodes[roleA].r.adminRetirement(nil); s.State != "OK" || s.Kept != "" || s.LastPass != "" {
+		t.Fatalf("without the gap the status says %+v", s)
+	}
 	if code := w.write(file); code != fsapi.OK {
 		t.Fatalf("without the gap: %v", code)
 	}
@@ -204,8 +218,8 @@ func TestR9d56c5eRepeatedCreate(t *testing.T) {
 }
 
 // The reason to answer where the view refuses is that a repeated operation must hear Stale.
-// Behind a slot that is open for too long it hears "later" all the same (slice 2a, not this
-// one). No client of today sends an operation twice; whoever adds that needs both places.
+// So it does behind a slot that is open for too long as well. (Until 6c6 it heard "later"
+// there, from slice 2a on.)
 func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	w := newRetireWorld(t, 53300, 16)
 	w.writes(roleC, "file")
@@ -239,7 +253,7 @@ func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	}
 	err = cl.serial.Sequence(t.Context(), func(ctx context.Context) error {
 		e, refused, err := cl.refuseBehind(ctx, sequencer.Request{Wire: wire, Launch: w.nodes[roleC].launch, Session: id(1)})
-		if !refused || e.Code != fsapi.Unavailable {
+		if !refused || e.Code != fsapi.Stale {
 			t.Errorf("refused %v: %v", refused, e.Code)
 		}
 		return err

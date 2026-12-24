@@ -190,7 +190,7 @@ func (p *checkpointer) retire(ctx context.Context, generation uint64, r *retirem
 	case damage != nil:
 		return fmt.Errorf("%w: %w", err, damage)
 	case errors.Is(err, errKept):
-		p.kept = true
+		p.kept = err
 		return nil
 	}
 	return err
@@ -317,7 +317,7 @@ func (r *retirement) forgetFrames() {
 //
 //   - without a producer, or once it is closed;
 //   - after a pass that failed, not even while the next try runs. A pass that hangs counts
-//     as failed once it is late;
+//     as failed once it is late, and one that kept the claims after a few more of them;
 //   - after a pass that began with this very newest slot and left nothing to try: the view
 //     is full all the same.
 //
@@ -478,6 +478,12 @@ func (r *Replication) adminRetirement(copies []receiver.RefusedCopy) *admin.Reti
 	if p := r.roles.producer.Load(); p != nil {
 		if err := p.failure(); err != nil {
 			out.LastPass = cutText(err.Error())
+		}
+		p.mu.Lock()
+		err := p.obs.Kept
+		p.mu.Unlock()
+		if errors.Is(err, errKept) {
+			out.State, out.Kept = "WARNING(claims-kept)", cutText(err.Error())
 		}
 	}
 	if !s.read.IsZero() {

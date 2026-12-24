@@ -543,7 +543,7 @@ func TestStatusNamesACopyThatTheCheckpointHas(t *testing.T) {
 	})
 	w.keeps("a memory role that releases nothing", 1, 2, 3, 4)
 	w.copies.rcv = copiesFor(w.clientWorld).rcv
-	if state, _, _ := w.status(); state != "OK" {
+	if state, _, _ := w.status(); state != "WARNING(claims-kept)" {
 		t.Fatal(state)
 	}
 	if err := w.p.pass(t.Context()); err == nil {

@@ -266,6 +266,35 @@ func TestClientFullViewIsUnavailable(t *testing.T) {
 	}
 }
 
+// Only passes in a row over the same newest slot end the "later": a slot that is published
+// meanwhile starts the count again, also after a turn that took the claims.
+func TestKeptPassesAreCountedOverOneSlot(t *testing.T) {
+	w := newRetireWorld(t, 10333, 1)
+	w.fed(2)
+	keep := func(passes int, fails bool) {
+		t.Helper()
+		w.without(func() {
+			for n := range passes {
+				if err := w.p.timed(t.Context()); (err != nil) != (fails && n == passes-1) || !errors.Is(w.p.observed().Kept, errKept) {
+					t.Fatalf("pass %d: %v; the turn: %v", n, err, w.p.observed().Kept)
+				}
+			}
+		})
+	}
+	keep(keptLimit-1, false)
+	w.fed(1)
+	keep(keptLimit-1, false)
+	if err := w.p.timed(t.Context()); err != nil || len(w.live()) != 0 {
+		t.Fatal(err, w.live())
+	}
+	w.fed(1)
+	keep(keptLimit, true)
+	keep(1, true) // and it goes on failing
+	if err := w.p.timed(t.Context()); err != nil || len(w.live()) != 0 {
+		t.Fatal(err, w.live())
+	}
+}
+
 // A full volume gets NoSpace as ever, however the passes go: a retirement makes no room there.
 func TestClientFullVolumeIsNotLater(t *testing.T) {
 	w := newRetireWorld(t, 10335, 16)

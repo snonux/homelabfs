@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c5e are built, 6c6 and 6c7 are a
+> and the sub-slices with their tests. 6c0 to 6c6 are built, 6c7 is a
 > design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
@@ -36,7 +36,7 @@ Measured on 2026-12-24 with throwaway tests in memory, not in the repository.
    mutation, for ever (`storage/image.go`: as many receipts as the position's sequence).
    They count as bytes of the volume, and those are 64 KiB. With one small file and every
    claim retired at once, write 461 gets `NoSpace`. Retirement alone therefore moves
-   the limit from 63 to about 460. Sub-slice 6c6 removes it.
+   the limit from 63 to about 460. Sub-slice 6c6 removed it.
 2. **Carried claims make the store grow with the square of the history.** A claim takes
    about 13 KB in the baseline for a tiny write and 70 KB for one of 16 KiB, and 6b
    writes all of them again at each checkpoint. At one checkpoint per 16 slots, 3,800 writes
@@ -221,7 +221,7 @@ a part of the artifacts per pass, since "proven" would then rest on an old read.
 ### 6. The limit of 63
 
 The view takes 63 claims. Retired claims count no more, so **63 becomes the bound of the unretired ones**, and stays, on purpose.
-The bound of the total is then about **460 mutations** with one small file, less with more: the receipts fill the 64 KiB image. With 6c6 it is
+The bound of the total was then about **460 mutations** with one small file, less with more: the receipts filled the 64 KiB image. Since 6c6 it is
 **32,768 IDs and 32,768 objects**, or before that 256 MiB of A's own stream (about 7,000 writes of 16 KiB). All of it holds for one
 authority in one lifetime of A.
 
@@ -321,7 +321,7 @@ A checkpoint at K must carry:
 | Every ID and object of the ledger, also the refused ones | ledgers section, compact |
 | Every claim from 1 to K with redo, result and evidence | **claim artifacts**, each written once |
 | The list of claim artifacts: name, length, hash, and the range **(authority, first slot, last slot)** | ledgers section |
-| The receipt floor of the image, zero before 6c6 | ledgers section |
+| The receipt floor of the image, zero before the first retirement | ledgers section |
 | Coverage, predecessor | manifest, as today |
 
 **Claims written once (D6).** Each checkpoint writes one artifact with the claims after the K of its **base** and names it together with the
@@ -347,7 +347,7 @@ names, so 6c4 hands it the claim artifacts as well. Until resync copies them too
 version 2 must not be offered to another node (nobody does today; `hb5`).
 
 **The format.** Baseline version 2. Version 1 stays readable. Software before 6c4 refuses
-version 2 by name. A store may hold a chain of both; the first new checkpoint after a
+version 2 by name. Version 3 is version 2 with a receipt floor (6c6). A store may hold a chain of all; the first new checkpoint after a
 version 1 writes that one's claims into its first artifact.
 
 **Restore** (`logicalview.Restore`; nobody but tests calls it until 6e):
@@ -359,8 +359,8 @@ version 1 writes that one's claims into its first artifact.
   not in it, an allocation of an unknown claim, a gap in the ranges, a missing artifact
   or one with another hash, a ledger over its limit.
 - It reads the artifacts one at a time to check them; they never count against the view's arena.
-- **It drops the receipts up to K before it replays** (the rule of the format from 6c4 on; it acts from
-  6c6). The image *at* K still has the floor of the retirement before, while A raised its own to K for the
+- **It drops the receipts up to K before it replays** (the rule of the format from 6c4 on; it acts
+  since 6c6). The image *at* K still has the floor of the retirement before, while A raised its own to K for the
   slots after it, and clients then used that room. A replay on the image as it is would carry more
   receipts than A did and refuse an acknowledged write with `NoSpace`. K is proven and A's own floor was
   never higher, so the replayed image is never larger than A's was.
@@ -450,7 +450,6 @@ under someone else's slot.
 | Limit | Value | Falls with |
 |---|---|---|
 | Volume; one write | 64 KiB; 16 KiB | not in slice 6 |
-| Mutations between 6c5d and 6c6 | about 460, less with more files | 6c6 |
 | **IDs; objects, deleted ones too** | 32,768 each, then **every write and delete is refused for ever, without a way out, not even `ad5`**; about nine hours at one write a second ("The ledger") | IDs: a floor per session, open. Objects: nothing yet |
 | Objects that exist | 4,096 per volume | stays |
 | A named node without a copy of its stream at A | all writes stop at 63, also if it never wrote | its frames, or `ad5` |
@@ -487,7 +486,7 @@ The findings of the reviews: D1 is in 6c2, D2 in 6c3, D3, D5 and D6 in 6c4, Y1 t
   - *A checkpoint that goes bad after its proof* loses the proof at the next pass that builds on it, and the log says so once.
   - *The claims in Restore* are checked as the view would check them, and only those of K's own authority: the limits and rules of an
     earlier one are not known there. The answers table is built by `restoreAnswers`; nobody but tests calls it.
-  - *The receipt floor* is in the format and must be zero. The rule of D3 is `Baseline.ReplayFloor`.
+  - *The receipt floor* is in the format and was zero until 6c6. The rule of D3 is `Baseline.ReplayFloor`.
   - *Without the key* the producer refuses a store of version 2 by name and writes nothing.
 
 **6c4b, built:** Y1 and Y2 (13, 14), with Y3 (log and status name the missing key also after a restart) and Y4 (a lease does not take a
@@ -510,16 +509,9 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before
 - **6c5e, the frames go and a full view says "later".** **Built** ([what was decided](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)). `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
   `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
 
-**6c6: receipts leave the volume's bytes.** An image gets a receipt floor: receipts up to the
-floor are left out, and their number is sequence minus floor. The floor is at most the K of the last
-retirement. It moves only between two slots, and only the *next* candidate gets it: a
-version that exists is never changed. An operation at or below the floor is refused; the
-ledger knows its ID. The field is left out at zero, so local storage does not change. Needs 6c5.
-- `TestReceiptFloorRefusesOldOperation`, `TestReceiptFloorZeroKeepsTheBytes`.
-- `TestReceiptFloorSameForPlanAndStage`, `TestReceiptFloorInBaselineAndRestore`.
-- `TestReceiptFloorReplayFits` (D3): checkpoint, retirement, the volume filled up, A gone before the next
-  checkpoint: the replay takes every acknowledged write.
-- `TestClientBeyond460`: 1,000 mutations; the time of one no longer grows with the history.
+**6c6: receipts leave the volume's bytes.** **Built. 460 falls here.** An image gets a receipt floor, at most the K of the last retirement; only the *next* candidate gets
+it, and the ledger knows the IDs below. Design, format (left out at zero, so local storage does not change), bounds, cost and tests:
+[Core-client-receipts.md](Core-client-receipts.md).
 
 **6c7: O's memory.** `origin.go` keeps request, grant and grant frame of each operation for
 ever. After PUBLISHED it keeps only the newest cut; a late message for an older slot is

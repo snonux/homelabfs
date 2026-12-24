@@ -427,14 +427,7 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 			return fmt.Errorf("unexpected object")
 		}
 		fields := map[string]reflect.Type{}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			name := f.Tag.Get("json")
-			if name == "" {
-				name = f.Name
-			}
-			fields[name] = f.Type
-		}
+		jsonFields(typ, fields)
 		seen := map[string]bool{}
 		for d.More() {
 			key, e := d.Token()
@@ -468,6 +461,23 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// jsonFields enters the fields of typ by their JSON names, those of an embedded struct as
+// its own, as encoding/json does.
+func jsonFields(typ reflect.Type, fields map[string]reflect.Type) {
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.Anonymous {
+			jsonFields(f.Type, fields)
+			continue
+		}
+		name := f.Tag.Get("json")
+		if name == "" {
+			name = f.Name
+		}
+		fields[name] = f.Type
+	}
 }
 
 func jsonBytes(v any) ([]byte, error) { raw, err := json.Marshal(v); return append(raw, '\n'), err }

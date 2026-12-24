@@ -49,6 +49,9 @@ func (s *Store) Capture(ctx context.Context, maxBytes int64) (Snapshot, error) {
 // Later payload writes cannot modify the source snapshot. Interrupted roots are
 // preserved and must never be reused as a fresh recovery destination.
 func Restore(ctx context.Context, data, journal Filesystem, config Config, snapshot Snapshot, maxBytes int64) (*Store, error) {
+	if snapshot.Image.ReceiptFloor != 0 {
+		return nil, errReceiptFloor // before anything is written
+	}
 	if err := ValidateSnapshot(snapshot, config.Limits, maxBytes); err != nil {
 		return nil, err
 	}

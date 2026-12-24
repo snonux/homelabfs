@@ -165,7 +165,7 @@ func (b Baseline) decodeClaims(r Range, data []byte, visit func(logicalview.Clai
 	return wholeRange(r, n)
 }
 
-// Ranged reports whether b is of version 2, with its claims in artifacts of their own.
+// Ranged reports whether b is of version 2 or 3, with its claims in artifacts of their own.
 func (b Baseline) Ranged() bool { return len(b.Ranges) > 0 }
 
 // WithRanges returns b as version 2, with its claims in ranges. Every claim up to the cut
@@ -214,7 +214,8 @@ func (b Baseline) ClaimsFrom(read ReadArtifact) Baseline {
 // EachClaim reads the claim artifacts one after the other and hands every claim to visit,
 // in the order of the slots. It refuses a missing artifact, other bytes, a claim that does
 // not follow the one before, one whose ID is not in the ledger, and a last one that is not
-// the cut's.
+// the cut's. The operations must also follow each other up to the position of the image
+// (positions.go), so that the claims say all that a missing receipt said.
 func (b Baseline) EachClaim(ctx context.Context, visit func(logicalview.Claim) error) error {
 	return b.eachRange(ctx, func(r Range, at *joint) error {
 		data, err := b.read(ctx, r.Artifact)
@@ -242,9 +243,13 @@ func (b Baseline) eachRange(ctx context.Context, do func(Range, *joint) error) e
 	for _, id := range b.State.Identities {
 		at.retired[id.ID] = id.State == claimRetired
 	}
+	var of record.Hash
 	for _, r := range b.Ranges {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if r.Authority != of { // what its positions follow, only it can say
+			of, at.done = r.Authority, positions{}
 		}
 		if err := do(r, at); err != nil {
 			return fmt.Errorf("baseline: %v: %w", r, err)
@@ -253,7 +258,7 @@ func (b Baseline) eachRange(ctx context.Context, do func(Range, *joint) error) e
 	if at.last != b.Cut {
 		return fmt.Errorf("%w: the last claim is of another cut", ErrInvalid)
 	}
-	return nil
+	return b.endsAtImage(at.done)
 }
 
 // joint holds the claims to what is outside their artifact: the cut before them and the
@@ -261,6 +266,7 @@ func (b Baseline) eachRange(ctx context.Context, do func(Range, *joint) error) e
 type joint struct {
 	last    record.SelectedRef
 	retired map[fsapi.UUID]bool
+	done    positions // of the operations so far, of one authority
 }
 
 // claim wants c to build on the cut before it and its ID to be a retired one.
@@ -272,7 +278,7 @@ func (j *joint) claim(c logicalview.Claim) error {
 		return err
 	}
 	j.last = c.Evidence.Selected
-	return nil
+	return j.done.claim(c)
 }
 
 func (j *joint) known(serial uint64, id fsapi.UUID) error {

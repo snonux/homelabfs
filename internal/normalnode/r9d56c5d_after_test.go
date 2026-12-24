@@ -86,6 +86,13 @@ func (w *retireWorld) r9Old() (old []transport.Frame) {
 	return old
 }
 
+// r9Forget lets the network deliver a REQUEST that it has seen: memNet drops a second one.
+func (w *retireWorld) r9Forget() {
+	w.net.mu.Lock()
+	defer w.net.mu.Unlock()
+	clear(w.net.requested)
+}
+
 // r9Repeat sends old again, each on a session that lives, and returns what A says to each.
 func (w *retireWorld) r9Repeat(old []transport.Frame) (said []string) {
 	w.t.Helper()
@@ -97,6 +104,7 @@ func (w *retireWorld) r9Repeat(old []transport.Frame) (said []string) {
 		}
 		from := len(w.r9Sent(roleA, roleC))
 		if c, err := record.DecodeControl(f.Body); err == nil {
+			w.r9Forget()
 			_ = w.net.send(roleC, roleA, c.Payload)
 		} else {
 			_ = w.net.carriers[roleC].Data(w.t.Context(), w.nodes[roleA].launch, f.Body)

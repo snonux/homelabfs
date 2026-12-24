@@ -66,7 +66,7 @@ func (s *Stage) UnmarshalJSON(raw []byte) error {
 func (v RecoveryVersion) MarshalJSON() ([]byte, error) {
 	wire := versionWire{Cut: v.Cut, Pins: v.Pins}
 	for _, image := range v.Images {
-		raw, err := storage.EncodeImage(image.Image, transferLimits())
+		raw, err := storage.EncodeFloored(image.Image, transferLimits())
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func (v *RecoveryVersion) UnmarshalJSON(raw []byte) error {
 	}
 	version := RecoveryVersion{Cut: wire.Cut, Pins: wire.Pins}
 	for _, image := range wire.Images {
-		catalog, err := storage.DecodeImage(image.Catalog, transferLimits())
+		catalog, err := storage.DecodeFloored(image.Catalog, transferLimits())
 		if err != nil {
 			return err
 		}

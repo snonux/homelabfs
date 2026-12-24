@@ -44,6 +44,7 @@ type facts struct {
 	last             record.SelectedRef
 	ids              []fsapi.UUID           // by slot
 	whole            map[uint64]record.Hash // ClaimHash of the held slots, or nil
+	done             positions
 }
 
 // Pass begins a new pass: every artifact is read again, once, the next time it is named.
@@ -95,7 +96,7 @@ func ClaimHash(c logicalview.Claim) (record.Hash, error) {
 
 // FilesHash is the hash of the files of a snapshot, names, attributes and contents.
 func FilesHash(s storage.Snapshot) (hash record.Hash, err error) {
-	catalog, err := storage.EncodeImage(s.Image, limits())
+	catalog, err := storage.EncodeFloored(s.Image, limits())
 	if err != nil {
 		return hash, err
 	}
@@ -131,7 +132,7 @@ func (b Baseline) CheckClaims(ctx context.Context, d *Decoded) error {
 			}
 		}
 		at.last = f.last
-		return nil
+		return at.done.join(f.done)
 	})
 }
 
@@ -177,6 +178,9 @@ func (b Baseline) newFacts(r Range, data []byte, held map[uint64]bool) (facts, e
 			return err
 		}
 		f.ids, f.last = append(f.ids, c.Stage.Claim), c.Evidence.Selected
+		if err := f.done.claim(c); err != nil {
+			return err
+		}
 		if !held[c.Stage.Slot.Serial] {
 			return nil
 		}
