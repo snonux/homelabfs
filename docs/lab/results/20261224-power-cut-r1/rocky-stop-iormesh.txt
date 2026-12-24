@@ -1,0 +1,10 @@
+== time
+Thu 24 Dec 09:16:24 UTC 2026
+== directories (recorded only)
+no-iormesh-directory
+== processes by command line
+no-iormesh-process
+== processes by cwd and exe
+no-process-in-an-iormesh-directory (153 processes read)
+== network namespaces
+named=0 run-netns-entries=0

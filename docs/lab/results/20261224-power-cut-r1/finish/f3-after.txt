@@ -1,0 +1,880 @@
+== uname
+FreeBSD HOST 15.1-RELEASE-p2 FreeBSD 15.1-RELEASE-p2 releng/15.1-n283596-aadd58dddcbc GENERIC amd64
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     ADDR:5900  Yes [1]  Running (6378)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== switch list
+NAME    TYPE      IFACE      ADDRESS          PRIVATE  MTU  VLAN  PORTS
+public  manual    vm-public  n/a              no       n/a  n/a   n/a
+hfslab  standard  vm-hfslab  ADDR/24  no       -    -     -
+hfsnfs  standard  vm-hfsnfs  -                no       -    -     -
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152        0  2097152     0%
+== sysctl
+hw.physmem: 16879837184
+hw.pagesize: 4096
+vm.stats.vm.v_free_count: 2192794
+vm.stats.vm.v_inactive_count: 15584
+kstat.zfs.misc.arcstats.size: 5003490144
+kstat.zfs.misc.arcstats.c_min: 527494912
+net.inet.ip.forwarding: 0
+== ifconfig
+re0: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=82099<RXCSUM,VLAN_MTU,VLAN_HWTAGGING,VLAN_HWCSUM,WOL_MAGIC,LINKSTATE>
+	ether MAC
+	media: Ethernet autoselect (1000baseT <full-duplex>)
+	status: active
+	nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384
+	options=680003<RXCSUM,TXCSUM,LINKSTATE,RXCSUM_IPV6,TXCSUM_IPV6>
+	inet ADDR netmask 0xff000000
+	inet6 ::1 prefixlen 128
+	inet6 ADDR6%lo0 prefixlen 64 scopeid 0x2
+	groups: lo
+	nd6 options=21<PERFORMNUD,AUTO_LINKLOCAL>
+vm-public: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether MAC
+	inet ADDR netmask 0xffffff00 broadcast ADDR
+	inet6 ADDR6%vm-public prefixlen 64 scopeid 0x3
+	inet6 ADDR6 prefixlen 64
+	id MAC priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id MAC priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	member: tap0 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+	        port 7 priority 128 path cost 2000000 vlan protocol 802.1q
+	member: re0 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+	        port 1 priority 128 path cost 55 vlan protocol 802.1q
+	groups: bridge vm-switch viid-4c918@
+	nd6 options=21<PERFORMNUD,AUTO_LINKLOCAL>
+pflog0: flags=1000141<UP,RUNNING,PROMISC,LOWER_UP> metric 0 mtu 33152
+	options=0
+	groups: pflog
+vm-hfslab: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether MAC
+	inet ADDR netmask 0xffffff00 broadcast ADDR
+	id MAC priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id MAC priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	groups: bridge vm-switch viid-abfbe@
+	nd6 options=9<PERFORMNUD,IFDISABLED>
+wg0: flags=10080c1<UP,RUNNING,NOARP,MULTICAST,LOWER_UP> metric 0 mtu 1420
+	options=80000<LINKSTATE>
+	inet ADDR netmask 0xffffffff
+	inet6 ADDR6 prefixlen 64
+	groups: wg
+	nd6 options=101<PERFORMNUD,NO_DAD>
+vm-hfsnfs: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether MAC
+	id MAC priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id MAC priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	member: tap1 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+	        port 9 priority 128 path cost 2000000 vlan protocol 802.1q
+	groups: bridge vm-switch viid-cd64f@
+	nd6 options=9<PERFORMNUD,IFDISABLED>
+tap0: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	description: vmnet/rocky/0/public
+	options=80000<LINKSTATE>
+	ether MAC
+	groups: tap vm-port
+	media: Ethernet 1000baseT <full-duplex>
+	status: active
+	nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+	Opened by PID 6378
+tap1: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	description: vmnet/rocky/1/hfsnfs
+	options=4080000<LINKSTATE,MEXTPG>
+	ether MAC
+	groups: tap vm-port
+	media: Ethernet 1000baseT <full-duplex>
+	status: active
+	nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+	Opened by PID 6378
+== routes
+Routing tables
+
+Internet:
+Destination        Gateway            Flags         Netif Expire
+default            ADDR          UGS       vm-public
+ADDR/24       link#3             U         vm-public
+ADDR        link#2             UHS             lo0
+ADDR          link#2             UH              lo0
+ADDR/24    link#5             U         vm-hfslab
+ADDR       link#2             UHS             lo0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#2             UH              lo0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+ADDR      link#6             UHS             wg0
+== listen
+USER    COMMAND     PID FD PROTO LOCAL ADDRESS         FOREIGN ADDRESS      
+root    bhyve      6378  9 tcp4  ADDR:5900        *:*                  
+dserver dserver    6489  4 tcp4  ADDR:2222      *:*                  
+root    sshd       6390  7 tcp4  *:22                  *:*                  
+nobody  node_expor 6109  3 tcp4  ADDR:9100    *:*                  
+ntpd    ntpd       5956 21 udp4  *:123                 *:*                  
+ntpd    ntpd       5956 24 udp4  ADDR:123         *:*                  
+ntpd    ntpd       5956 25 udp4  ADDR:123       *:*                  
+ntpd    ntpd       5956 28 udp4  ADDR:123      *:*                  
+ntpd    ntpd       5956 29 udp4  ADDR:123     *:*                  
+root    apcupsd    5886  5 tcp4  ADDR:3551        *:*                  
+root    syslogd    5835  7 udp4  *:514                 *:*                  
+??      ??           ?? ?? udp4  *:56709               *:*                  
+== sockstat
+== pf
+Status: Enabled for 1 days 15:34:13           Debug: Urgent
+
+State Table                          Total             Rate
+  current entries                       17               
+  searches                        39686190          278.6/s
+  inserts                            51323            0.4/s
+  removals                           51306            0.4/s
+Counters
+  match                             193832            1.4/s
+  bad-offset                             0            0.0/s
+  fragment                               0            0.0/s
+  short                                  0            0.0/s
+  normalize                              0            0.0/s
+  memory                                 0            0.0/s
+  bad-timestamp                          0            0.0/s
+  congestion                             0            0.0/s
+  ip-option                             61            0.0/s
+  proto-cksum                            0            0.0/s
+  state-mismatch                        18            0.0/s
+  state-insert                           0            0.0/s
+  state-limit                            0            0.0/s
+  src-limit                              0            0.0/s
+  synproxy                               0            0.0/s
+  map-failed                             0            0.0/s
+  translate                              0            0.0/s
+block drop in log all
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = http flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = 2323 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (re0) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (re0) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (vm-public) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = http flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = 2323 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (re0) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (re0) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (vm-public) port = ssh flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on re0 inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = http flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = 2323 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (re0) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (re0) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (vm-public) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = http flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = 2323 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (re0) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (re0) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (vm-public) port = ssh flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to (vm-public) port = 2222 flags S/SA keep state
+pass in quick on vm-public inet proto tcp from ADDR to ADDR port = https flags S/SA keep state
+pass in quick on tap inet proto udp from <wg_guests> to (re0) port = 56709 keep state
+pass in quick on tap inet proto udp from <wg_guests> to (vm-public) port = 56709 keep state
+pass in quick on vm-public proto udp from any to (re0) port = 56709 keep state
+pass in quick on vm-public proto udp from any to (vm-public) port = 56709 keep state
+pass in quick on vm-public from <trusted_lan> to (re0) flags S/SA keep state
+pass in quick on vm-public from <trusted_lan> to (vm-public) flags S/SA keep state
+pass in quick on re0 proto udp from any to (re0) port = 56709 keep state
+pass in quick on re0 proto udp from any to (vm-public) port = 56709 keep state
+pass in quick on re0 from <trusted_lan> to (re0) flags S/SA keep state
+pass in quick on re0 from <trusted_lan> to (vm-public) flags S/SA keep state
+pass in quick on wg0 all flags S/SA keep state
+pass out quick all flags S/SA keep state
+pass in quick on re0 inet proto carp from <carp_pair> to ADDR no state
+pass in quick on vm-public inet proto carp from <carp_pair> to ADDR no state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type unreach keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type toobig keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type timex keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type paramprob keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type echoreq keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type echorep keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type routersol keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type routeradv keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type groupqry keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type grouprep keep state
+pass in quick on re0 inet6 proto ipv6-icmp all icmp6-type groupterm keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type unreach keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type toobig keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type timex keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type paramprob keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type echoreq keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type echorep keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type routersol keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type routeradv keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type groupqry keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type grouprep keep state
+pass in quick on vm-public inet6 proto ipv6-icmp all icmp6-type groupterm keep state
+pass in quick on re0 inet proto icmp all keep state
+pass in quick on vm-public inet proto icmp all keep state
+== jail facts
+kern.features.vimage: 1
+net.link.bridge.pfil_member: 0
+net.link.bridge.pfil_bridge: 0
+net.link.bridge.ipfw: 0
+if_epair: present
+jails:
+interfaces: re0 lo0 vm-public pflog0 vm-hfslab wg0 vm-hfsnfs tap0 tap1
+pf ether rules:
+ifconfig_DEFAULT:
+installed kernel: 15.1-RELEASE-p2
+running kernel: 15.1-RELEASE-p2
+== rocky.conf
+bhyve_options: -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share
+cpu: 4
+disk0_name: disk0.img
+disk0_type: nvme
+graphics: yes
+graphics_listen: ADDR
+graphics_vga: io
+graphics_wait: no
+guest: linux
+loader: uefi
+memory: 12G
+network0_mac: MAC
+network0_switch: public
+network0_type: virtio-net
+network1_mac: MAC
+network1_switch: hfsnfs
+network1_type: virtio-net
+uefi_vars: yes
+uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7
+== rocky.conf sha256
+b0ed1e08fd822b1e0194d05a2405bb9ae12c6cb42586119fc37280bb2906fb13
+== vm-bhyve.log
+2026-12-22T19:46:03+02:00:  [cpu: 4]
+2026-12-22T19:46:03+02:00:  [memory: 12G]
+2026-12-22T19:46:03+02:00:  [hostbridge: standard]
+2026-12-22T19:46:03+02:00:  [com ports: com1]
+2026-12-22T19:46:03+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-22T19:46:03+02:00:  [debug mode: no]
+2026-12-22T19:46:03+02:00:  [primary disk: disk0.img]
+2026-12-22T19:46:03+02:00:  [primary disk dev: file]
+2026-12-22T19:46:03+02:00: initialising network device tap0
+2026-12-22T19:46:03+02:00: adding tap0 -> vm-public (public addm)
+2026-12-22T19:46:03+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-22T19:46:03+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-22T19:46:03+02:00: booting
+2026-12-22T19:46:03+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-22T19:46:03+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-22T19:46:03+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-22T19:46:03+02:00: starting bhyve (run 1)
+2026-12-23T00:26:17+02:00: bhyve exited with status 1
+2026-12-23T00:26:18+02:00: destroying network device tap0
+2026-12-23T00:26:18+02:00: stopped
+2026-12-23T00:26:20+02:00: initialising
+2026-12-23T00:26:20+02:00:  [loader: uefi]
+2026-12-23T00:26:20+02:00:  [cpu: 4]
+2026-12-23T00:26:20+02:00:  [memory: 12G]
+2026-12-23T00:26:20+02:00:  [hostbridge: standard]
+2026-12-23T00:26:20+02:00:  [com ports: com1]
+2026-12-23T00:26:20+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T00:26:20+02:00:  [debug mode: no]
+2026-12-23T00:26:20+02:00:  [primary disk: disk0.img]
+2026-12-23T00:26:20+02:00:  [primary disk dev: file]
+2026-12-23T00:26:20+02:00: initialising network device tap0
+2026-12-23T00:26:20+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T00:26:20+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T00:26:20+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T00:26:20+02:00: booting
+2026-12-23T00:26:20+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T00:26:20+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T00:26:20+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T00:26:20+02:00: starting bhyve (run 1)
+2026-12-23T00:26:57+02:00: bhyve exited with status 1
+2026-12-23T00:26:57+02:00: destroying network device tap0
+2026-12-23T00:26:57+02:00: stopped
+2026-12-23T00:27:48+02:00: initialising
+2026-12-23T00:27:48+02:00:  [loader: uefi]
+2026-12-23T00:27:48+02:00:  [cpu: 4]
+2026-12-23T00:27:48+02:00:  [memory: 12G]
+2026-12-23T00:27:48+02:00:  [hostbridge: standard]
+2026-12-23T00:27:48+02:00:  [com ports: com1]
+2026-12-23T00:27:48+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T00:27:48+02:00:  [debug mode: no]
+2026-12-23T00:27:48+02:00:  [primary disk: disk0.img]
+2026-12-23T00:27:48+02:00:  [primary disk dev: file]
+2026-12-23T00:27:48+02:00: initialising network device tap0
+2026-12-23T00:27:48+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T00:27:48+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T00:27:48+02:00: initialising network device tap1
+2026-12-23T00:27:48+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T00:27:48+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T00:27:48+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T00:27:48+02:00: booting
+2026-12-23T00:27:48+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T00:27:48+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T00:27:48+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T00:27:48+02:00: starting bhyve (run 1)
+2026-12-23T12:08:35+02:00: bhyve exited with status 1
+2026-12-23T12:08:35+02:00: destroying network device tap0
+2026-12-23T12:08:35+02:00: destroying network device tap1
+2026-12-23T12:08:35+02:00: stopped
+2026-12-23T12:15:03+02:00: initialising
+2026-12-23T12:15:03+02:00:  [loader: uefi]
+2026-12-23T12:15:03+02:00:  [cpu: 4]
+2026-12-23T12:15:03+02:00:  [memory: 12G]
+2026-12-23T12:15:03+02:00:  [hostbridge: standard]
+2026-12-23T12:15:03+02:00:  [com ports: com1]
+2026-12-23T12:15:03+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T12:15:03+02:00:  [debug mode: no]
+2026-12-23T12:15:03+02:00:  [primary disk: disk0.img]
+2026-12-23T12:15:03+02:00:  [primary disk dev: file]
+2026-12-23T12:15:03+02:00: initialising network device tap0
+2026-12-23T12:15:03+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T12:15:03+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T12:15:03+02:00: initialising network device tap1
+2026-12-23T12:15:03+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T12:15:03+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T12:15:03+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T12:15:03+02:00: booting
+2026-12-23T12:15:03+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T12:15:03+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T12:15:03+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T12:15:03+02:00: starting bhyve (run 1)
+2026-12-23T14:57:28+02:00: bhyve exited with status 1
+2026-12-23T14:57:28+02:00: destroying network device tap0
+2026-12-23T14:57:28+02:00: destroying network device tap1
+2026-12-23T14:57:29+02:00: stopped
+2026-12-23T14:58:44+02:00: initialising
+2026-12-23T14:58:44+02:00:  [loader: uefi]
+2026-12-23T14:58:44+02:00:  [cpu: 4]
+2026-12-23T14:58:44+02:00:  [memory: 12G]
+2026-12-23T14:58:44+02:00:  [hostbridge: standard]
+2026-12-23T14:58:44+02:00:  [com ports: com1]
+2026-12-23T14:58:44+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T14:58:44+02:00:  [debug mode: no]
+2026-12-23T14:58:44+02:00:  [primary disk: disk0.img]
+2026-12-23T14:58:44+02:00:  [primary disk dev: file]
+2026-12-23T14:58:44+02:00: initialising network device tap0
+2026-12-23T14:58:44+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T14:58:44+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T14:58:44+02:00: initialising network device tap1
+2026-12-23T14:58:44+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T14:58:44+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T14:58:44+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T14:58:44+02:00: booting
+2026-12-23T14:58:44+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T14:58:44+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T14:58:44+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T14:58:44+02:00: starting bhyve (run 1)
+2026-12-23T17:04:18+02:00: bhyve exited with status 1
+2026-12-23T17:04:18+02:00: destroying network device tap0
+2026-12-23T17:04:18+02:00: destroying network device tap1
+2026-12-23T17:04:18+02:00: stopped
+2026-12-23T17:08:05+02:00: initialising
+2026-12-23T17:08:05+02:00:  [loader: uefi]
+2026-12-23T17:08:05+02:00:  [cpu: 4]
+2026-12-23T17:08:05+02:00:  [memory: 12G]
+2026-12-23T17:08:05+02:00:  [hostbridge: standard]
+2026-12-23T17:08:05+02:00:  [com ports: com1]
+2026-12-23T17:08:05+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T17:08:05+02:00:  [debug mode: no]
+2026-12-23T17:08:05+02:00:  [primary disk: disk0.img]
+2026-12-23T17:08:05+02:00:  [primary disk dev: file]
+2026-12-23T17:08:05+02:00: initialising network device tap0
+2026-12-23T17:08:05+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T17:08:05+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T17:08:05+02:00: initialising network device tap1
+2026-12-23T17:08:05+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T17:08:05+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T17:08:05+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T17:08:05+02:00: booting
+2026-12-23T17:08:05+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T17:08:05+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T17:08:05+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T17:08:05+02:00: starting bhyve (run 1)
+2026-12-23T17:11:15+02:00: bhyve exited with status 1
+2026-12-23T17:11:15+02:00: destroying network device tap0
+2026-12-23T17:11:15+02:00: destroying network device tap1
+2026-12-23T17:11:15+02:00: stopped
+2026-12-23T17:56:00+02:00: initialising
+2026-12-23T17:56:00+02:00:  [loader: uefi]
+2026-12-23T17:56:00+02:00:  [cpu: 4]
+2026-12-23T17:56:00+02:00:  [memory: 12G]
+2026-12-23T17:56:00+02:00:  [hostbridge: standard]
+2026-12-23T17:56:00+02:00:  [com ports: com1]
+2026-12-23T17:56:00+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-23T17:56:00+02:00:  [debug mode: no]
+2026-12-23T17:56:00+02:00:  [primary disk: disk0.img]
+2026-12-23T17:56:00+02:00:  [primary disk dev: file]
+2026-12-23T17:56:00+02:00: initialising network device tap0
+2026-12-23T17:56:00+02:00: adding tap0 -> vm-public (public addm)
+2026-12-23T17:56:00+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-23T17:56:00+02:00: initialising network device tap1
+2026-12-23T17:56:00+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T17:56:00+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-23T17:56:00+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-23T17:56:00+02:00: booting
+2026-12-23T17:56:00+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-23T17:56:00+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-23T17:56:00+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-23T17:56:00+02:00: starting bhyve (run 1)
+2026-12-24T11:07:39+02:00: bhyve exited with status 0
+2026-12-24T11:07:39+02:00: restarting
+2026-12-24T11:07:39+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-24T11:07:39+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-24T11:07:39+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-24T11:07:39+02:00: starting bhyve (run 2)
+2026-12-24T11:10:37+02:00: bhyve exited with status 1
+2026-12-24T11:10:37+02:00: destroying network device tap0
+2026-12-24T11:10:37+02:00: destroying network device tap1
+2026-12-24T11:10:37+02:00: stopped
+2026-12-24T11:11:12+02:00: initialising
+2026-12-24T11:11:12+02:00:  [loader: uefi]
+2026-12-24T11:11:12+02:00:  [cpu: 4]
+2026-12-24T11:11:12+02:00:  [memory: 12G]
+2026-12-24T11:11:12+02:00:  [hostbridge: standard]
+2026-12-24T11:11:12+02:00:  [com ports: com1]
+2026-12-24T11:11:12+02:00:  [uuid: e10b6225-44d0-11f1-882a-e8ff1ed7f3d7]
+2026-12-24T11:11:12+02:00:  [debug mode: no]
+2026-12-24T11:11:12+02:00:  [primary disk: disk0.img]
+2026-12-24T11:11:12+02:00:  [primary disk dev: file]
+2026-12-24T11:11:12+02:00: initialising network device tap0
+2026-12-24T11:11:12+02:00: adding tap0 -> vm-public (public addm)
+2026-12-24T11:11:12+02:00: bring up tap0 -> vm-public (public addm)
+2026-12-24T11:11:12+02:00: initialising network device tap1
+2026-12-24T11:11:12+02:00: adding tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-24T11:11:12+02:00: bring up tap1 -> vm-hfsnfs (hfsnfs addm)
+2026-12-24T11:11:12+02:00: dynamically allocated port 5900 for vnc connections
+2026-12-24T11:11:12+02:00: booting
+2026-12-24T11:11:12+02:00:  [bhyve options: -c 4 -m 12G -AHPw -l bootrom,/usr/local/share/uefi-firmware/BHYVE_UEFI.fd,/zroot/bhyve/rocky/uefi-vars.fd -s 0:7:0,virtio-9p,homelabfs_poc=/var/tmp/homelabfs-9p-poc/share -U e10b6225-44d0-11f1-882a-e8ff1ed7f3d7 -u]
+2026-12-24T11:11:12+02:00:  [bhyve devices: -s 0,hostbridge -s 31,lpc -s 0:4:0,nvme,/zroot/bhyve/rocky/disk0.img -s 0:5:0,virtio-net,tap0,mac=MAC -s 0:5:1,virtio-net,tap1,mac=MAC -s 0:6:0,fbuf,tcp=ADDR:5900,vga=io]
+2026-12-24T11:11:12+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+2026-12-24T11:11:12+02:00: starting bhyve (run 1)
+== zrepl
+Job: f3_to_f2_freebsd
+Type: push
+
+Replication:
+   Attempt #1
+   Status: done
+   Last Run: 2026-12-24 11:16:11 +0200 EET (lasted 3s)
+     zroot/bhyve/freebsd                 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab           DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test0 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test1 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/homelabfs-lab/hfs-test2 DONE (step 1/1, 1.6 KiB/624 B) 
+     zroot/bhyve/rocky                   DONE (step 1/1, 9.6 MiB/13.6 MiB) 
+   
+Pruning Sender:
+   Status: Done
+   zroot/bhyve/freebsd                 Completed  (destroy 1 of 47 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 1 of 47 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 1 of 47 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 1 of 47 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 1 of 47 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 1 of 47 snapshots)
+   
+Pruning Receiver:
+   Status: Done
+   zroot                               skipped: filesystem has no correspondence on sender
+   zroot/bhyve                         skipped: filesystem has no correspondence on sender
+   zroot/bhyve/freebsd                 Completed  (destroy 2 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab           Completed  (destroy 2 of 45 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test0 Completed  (destroy 2 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test1 Completed  (destroy 2 of 44 snapshots)
+   zroot/bhyve/homelabfs-lab/hfs-test2 Completed  (destroy 2 of 44 snapshots)
+   zroot/bhyve/rocky                   Completed  (destroy 2 of 44 snapshots)
+   
+Snapshotting:
+   Type: periodic
+   Status: Waiting
+   Sleep until: 2026-12-24 11:26:07.875450819 +0200 EET
+   zroot/bhyve/freebsd                 SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   zroot/bhyve/homelabfs-lab           SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   zroot/bhyve/homelabfs-lab/hfs-test0 SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   zroot/bhyve/homelabfs-lab/hfs-test1 SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   zroot/bhyve/homelabfs-lab/hfs-test2 SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   zroot/bhyve/rocky                   SnapDone 0s snap name: "zrepl_20261224_091607_000"
+   
+
+--------------------------------------------------------------------------------
+Job: local_zfs_snapshots
+Type: snap
+
+Pruning snapshots:
+   Status: ExecErr
+   zroot                                         Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT                                    Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650 Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701  Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.0-RELEASE_2026-03-18_083903     Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153835     Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153949     Completed  (destroy 2 of 21 snapshots)
+   zroot/ROOT/15.1-RELEASE_2026-08-11_000556     Completed  (destroy 2 of 19 snapshots)
+   zroot/ROOT/default                            ERROR:destroys failed: (@2026-08-11-00:05:56-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-08-11-00:05:56-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-08-11_000556
+      ), (@2026-06-20-15:38:35-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:38:35-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153835
+      ), (@2026-06-20-15:39:49-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:39:49-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.1-RELEASE_2026-06-20_153949
+      ), (@2026-06-20-11:17:01-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-11:17:01-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701
+      ), (@2026-06-20-15:36:50-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-06-20-15:36:50-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260621_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650
+      ), (@2026-03-18-08:39:03-0: zfs exited with error: exit status 1
+      stderr:
+      cannot destroy 'zroot/ROOT/default@2026-03-18-08:39:03-0': snapshot has dependent clones
+      use '-R' to destroy the following datasets:
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@pre-15.1-upgrade
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260721_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260824_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20260923_000000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261023_090000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261122_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261210_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261211_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261212_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261213_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261214_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261215_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261216_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261217_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261218_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261219_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261220_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261221_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903@zrepl_local_20261223_100000_000
+      zroot/ROOT/15.0-RELEASE_2026-03-18_083903
+      )
+      
+   zroot/bhyve                                   Completed  (destroy 2 of 21 snapshots)
+   zroot/bhyve/iom1                              Completed  (destroy 2 of 16 snapshots)
+   zroot/bhyve/iom2                              Completed  (destroy 2 of 16 snapshots)
+   zroot/bhyve/iom3                              Completed  (destroy 2 of 16 snapshots)
+   zroot/home                                    Completed  (destroy 2 of 21 snapshots)
+   zroot~                               Completed  (destroy 2 of 21 snapshots)
+   zroot/tmp                                     Completed  (destroy 2 of 21 snapshots)
+   zroot/usr                                     Completed  (destroy 2 of 21 snapshots)
+   zroot/usr/ports                               Completed  (destroy 2 of 21 snapshots)
+   zroot/usr/src                                 Completed  (destroy 2 of 21 snapshots)
+   zroot/var                                     Completed  (destroy 2 of 21 snapshots)
+   zroot/var/audit                               Completed  (destroy 2 of 21 snapshots)
+   zroot/var/crash                               Completed  (destroy 2 of 21 snapshots)
+   zroot/var/log                                 Completed  (destroy 2 of 21 snapshots)
+   zroot/var/mail                                Completed  (destroy 2 of 21 snapshots)
+   zroot/var/tmp                                 Completed  (destroy 2 of 21 snapshots)
+   
+Snapshotting:
+   Type: cron
+   State: waiting
+   Sleep until: 2026-12-24 12:00:00 +0200 EET (39m44s remaining)
+   zroot                                         SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT                                    SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.0-RELEASE-p10_2026-06-20_153650 SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.0-RELEASE-p4_2026-06-20_111701  SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.0-RELEASE_2026-03-18_083903     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153835     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-06-20_153949     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/15.1-RELEASE_2026-08-11_000556     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/ROOT/default                            SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/bhyve                                   SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/bhyve/iom1                              SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/bhyve/iom2                              SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/bhyve/iom3                              SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/home                                    SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot~                               SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/tmp                                     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/usr                                     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/usr/ports                               SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/usr/src                                 SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var                                     SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var/audit                               SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var/crash                               SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var/log                                 SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var/mail                                SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   zroot/var/tmp                                 SnapDone 0s snap name: "zrepl_local_20261223_100000_000"
+   
+
+--------------------------------------------------------------------------------
+== var-tmp dataset
+zroot/var/tmp
+== daemons
+== console
+2026-12-24T11:11:12+02:00:  [bhyve console: -l com1,/dev/nmdm-rocky.1A]
+crw--w----  1 root tty 0x88 Dec 24 11:11 /dev/nmdm-rocky.1B
+vnc ADDR:5900
+== tools
+ok awk
+ok cat
+ok chmod
+ok cp
+ok cut
+ok daemon
+ok date
+ok df
+ok diff
+ok grep
+ok head
+ok ifconfig
+ok jail
+ok jexec
+ok jls
+ok kldload
+ok kldstat
+ok ln
+ok mkdir
+ok nc
+ok netstat
+ok od
+ok pfctl
+ok ping
+ok ps
+ok readlink
+ok realpath
+ok rm
+ok rmdir
+ok sed
+ok sha256
+ok sleep
+ok sockstat
+ok sort
+ok swapinfo
+ok sysctl
+ok sysrc
+ok tail
+ok touch
+ok tr
+ok uniq
+ok uuidgen
+ok vm
+ok zfs
+ok zrepl
+== var tmp
+/var/tmp
+Filesystem    1024-blocks    Used     Avail Capacity  Mounted on
+zroot/var/tmp   336511492 8545476 327966016     3%    /var/tmp
+== run dirs
+/var/tmp/hfs-nfs7-nfs7-20261218-r5
+/var/tmp/hfs-nfs7-nfs7-20261223-r8
+/var/tmp/hfs-nfs7-nfs7-20261223-r9
+== keep
+D nfs7-20261218-r3
+F nfs7-20261218-r3/net.journal
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:05Z intent switch-apply
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result switch-apply rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z intent nic-copy
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z intent nic-apply
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:06Z result nic-apply rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z intent rollback-conf
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z result rollback-conf rc=0
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:50Z intent rollback-switch
+J nfs7-20261218-r3/net.journal 2026-12-18T15:52:51Z result rollback-switch rc=0
+F nfs7-20261218-r3/rocky.conf.before
+F nfs7-20261218-r3/rocky.conf.before.sha256
+D nfs7-20261218-r5
+F nfs7-20261218-r5/net.journal
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:50Z intent switch-apply
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:50Z result switch-apply rc=0
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z intent nic-copy
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z intent nic-apply
+J nfs7-20261218-r5/net.journal 2026-12-18T19:49:51Z result nic-apply rc=0
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z intent rollback-conf
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z result rollback-conf rc=0
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z intent rollback-switch
+J nfs7-20261218-r5/net.journal 2026-12-19T08:48:02Z result rollback-switch rc=0
+F nfs7-20261218-r5/rocky.conf.before
+F nfs7-20261218-r5/rocky.conf.before.sha256
+D nfs7-20261223-r8
+F nfs7-20261223-r8/jail.journal
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z intent module-load
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z result module-load rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z intent jail-apply
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z intent jail-epair
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z result jail-epair rc=0 epair0a
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z result jail-epair-named rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z result jail-apply rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:17Z intent self-test
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:18Z intent tester-make
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:18Z intent tester-epair
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:18Z result tester-epair rc=0 epair1a
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:18Z result tester-epair-named rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:18Z result tester-make rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:26Z result tester-remove rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:25:28Z result self-test rc=0
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:48:32Z intent jail-rollback
+J nfs7-20261223-r8/jail.journal 2026-12-22T22:48:33Z result jail-rollback rc=0
+F nfs7-20261223-r8/net.journal
+J nfs7-20261223-r8/net.journal 2026-12-22T22:25:14Z intent switch-apply
+J nfs7-20261223-r8/net.journal 2026-12-22T22:25:15Z result switch-apply rc=0
+J nfs7-20261223-r8/net.journal 2026-12-22T22:27:03Z intent nic-copy
+J nfs7-20261223-r8/net.journal 2026-12-22T22:27:03Z result nic-copy rc=0 sha256=c101adf10d58d8e021faaa1c3dd98ccb7777c2b78b7931f478e71b526814c581
+J nfs7-20261223-r8/net.journal 2026-12-22T22:27:03Z intent nic-apply
+J nfs7-20261223-r8/net.journal 2026-12-22T22:27:03Z result nic-apply rc=0
+F nfs7-20261223-r8/rocky.conf.before
+F nfs7-20261223-r8/rocky.conf.before.sha256
+D nfs7-20261223-r9
+F nfs7-20261223-r9/jail.journal
+J nfs7-20261223-r9/jail.journal 2026-12-23T10:18:15Z intent jail-apply
+J nfs7-20261223-r9/jail.journal 2026-12-23T10:18:15Z intent jail-epair
+J nfs7-20261223-r9/jail.journal 2026-12-23T10:18:15Z result jail-epair rc=0 epair0a
+J nfs7-20261223-r9/jail.journal 2026-12-23T10:18:15Z result jail-epair-named rc=0
+J nfs7-20261223-r9/jail.journal 2026-12-23T10:18:15Z result jail-apply rc=0
+J nfs7-20261223-r9/jail.journal 2026-12-23T11:59:22Z intent jail-rollback
+J nfs7-20261223-r9/jail.journal 2026-12-23T11:59:22Z result jail-rollback rc=0
+== run dir entries
+D hfs-nfs7-nfs7-20261218-r5
+D hfs-nfs7-nfs7-20261218-r5/bin
+F hfs-nfs7-nfs7-20261218-r5/bin.sha256
+F hfs-nfs7-nfs7-20261218-r5/serve.journal
+D hfs-nfs7-nfs7-20261218-r5/w6
+D hfs-nfs7-nfs7-20261223-r8
+D hfs-nfs7-nfs7-20261223-r8/bin
+F hfs-nfs7-nfs7-20261223-r8/bin.sha256
+F hfs-nfs7-nfs7-20261223-r8/serve.journal
+F hfs-nfs7-nfs7-20261223-r8/watchdog.log
+D hfs-nfs7-nfs7-20261223-r9
+D hfs-nfs7-nfs7-20261223-r9/bin
+F hfs-nfs7-nfs7-20261223-r9/bin.sha256
+F hfs-nfs7-nfs7-20261223-r9/serve.journal
+F hfs-nfs7-nfs7-20261223-r9/watchdog.log

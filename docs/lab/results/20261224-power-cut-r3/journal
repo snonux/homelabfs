@@ -1,0 +1,7 @@
+2026-12-24T09:26:25Z intent rocky-stopped
+2026-12-24T09:26:30Z result rocky-stopped rc=0
+2026-12-24T09:26:31Z intent guest-started
+2026-12-24T09:26:46Z intent clean power-cut-20261223-r2
+2026-12-24T09:26:47Z intent clean power-cut-20261223-r3
+2026-12-24T09:26:48Z intent clean power-cut-20261223-r4
+2026-12-24T09:27:10Z intent rocky-started
