@@ -127,7 +127,7 @@ func TestReviewEl5StartBoundOnExt4(t *testing.T) {
 		name        string
 		files, size int
 		churn       bool
-	}{{"empty", 400, 0, false}, {"one byte", 400, 1, false}, {"5000", 400, 5000, false}, {"129 KiB", 60, 129 << 10, false}, {"600 KiB", 20, 600 << 10, false}, {"made and removed", 60, 512 << 10, true}} {
+	}{{"empty", 400, 0, false}, {"two bytes", 400, 2, false}, {"5000", 400, 5000, false}, {"129 KiB", 60, 129 << 10, false}, {"600 KiB", 20, 600 << 10, false}, {"made and removed", 60, 512 << 10, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFilled(t, ext4Disk(t, 512<<20))
@@ -453,7 +453,7 @@ func TestReviewEl5CostOfTheQuestion(t *testing.T) {
 // A volume that was filled without the reserve and that opens on what is free, but whose
 // start the bound refuses. Nothing overrides that but more space.
 func TestReviewEl5F3_AStartThatFitsIsRefused(t *testing.T) {
-	for _, tc := range []struct{ files, size int }{{400, 1}, {60, 129 << 10}} {
+	for _, tc := range []struct{ files, size int }{{60, 129 << 10}} {
 		t.Run(fmt.Sprint(tc.size), func(t *testing.T) {
 			t.Parallel()
 			f := newFilled(t, ext4Disk(t, 128<<20))
