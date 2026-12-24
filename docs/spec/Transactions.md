@@ -49,6 +49,7 @@ column.
 | [1. Placement, API, identity and ordering](Transactions/01-placement-api-identity-ordering.md) | Placement and the unit of availability; Application interface; Object identity, directories and hard-link lifetime; Ordering, records and protection | 27-370 |
 | [2. Transitions, recovery, durability and failures](Transactions/02-transitions-recovery-durability.md) | State transitions and visibility; Decision recovery and fencing; Durability, retention and snapshots; Failure cases and verification obligations | 371-625 |
 | [3. SN20 byte schemas and the SN23 phase machine](Transactions/03-sn20-schemas-sn23-phases.md) | Byte schemas and phase rules (SN20 addendum); Phase machine (SN23 addendum) | 626-961 |
+| [5. One order for ordinary and phase grants](Transactions/05-one-order.md) | The place, head and visible cut, waiting, deadlock, half-given order, M, the cut into 4a to 4d (r15 slice 4); part 4 comes with `r15-wire-2` | new |
 
 ## Section map
 

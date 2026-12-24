@@ -5,8 +5,8 @@
 > (task v55). **When:** for the byte schemas and phase rules (SN20) and the
 > phase machine (SN23). **Sections:** Byte schemas and phase rules (SN20
 > addendum); Phase machine (SN23 addendum); Filesystem service (W7 addendum);
-> Restart, resume and takeover (W7 addendum); One order for ordinary and phase
-> grants (r15 slice 4). This summary is not normative; the text below decides.
+> Restart, resume and takeover (W7 addendum). This summary is not normative; the
+> text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## Byte schemas and phase rules (SN20 addendum)
@@ -516,53 +516,3 @@ override.*
     synced, their writers are sealed or fenced, `Gone` is true, a launch builds
     one memory holder for an authority and never a second, the images are
     those of the first baseline, and the list of authorities is complete.
-
-## One order for ordinary and phase grants (r15 slice 4)
-
-Status: text of 2026-12-24, **not implemented**; until then W7 item 3 holds. Each
-choice is *decided under the owner's delegation; the owner may override.*
-
-1. **The place.** `replication/sequencer.Machine` alone gives out a closure's
-   order: serial, predecessor and the one reservation, which is the mutating
-   lease of its `admission.Budget`. Its holder is an ordinary slot, a closure
-   barrier or, new, a *run*: a whole transaction or one setup record (session,
-   floor, affinity copy). `origintxn` keeps the phases, but takes its first serial
-   and predecessor from the Machine, returns its last cut and the durable coverage
-   of its origins, and appends through the Machine's `Ledger`. Turns are the
-   budget's, fair by origin; that replaces the FIFO of SN23 item 4.
-2. **Head and visible cut.** The *head* is the last protected slot. After a run it
-   is above the visible cut. The next grant and a barrier name the head, never
-   the visible cut. The view plans on its visible image and accepts the head as
-   `Previous` only if the verifier has proved, once for each slot, that no slot
-   between them changed an image. A generation is the recovered one plus a serial:
-   the slot's own, or the `TxnViewBarrier`'s. So it only grows, over both kinds.
-3. **What an ordinary write waits for.** In the same closure, for the holder and
-   the turns before its own. A committed transaction of n participants is 6 + 3n
-   slots, a refused one two. The rule that demands it, for writes of other objects
-   too: "Hold the closure gate through the entire transaction" (part 1, Ordering)
-   and the reservation of the phase rule above. It is planned only on its turn, so
-   never on an image that the transaction then changes. It never waits for a
-   transaction in another closure, one still queued behind it, or a client.
-4. **No deadlock.** There is one reservation and nobody asks for a second. A
-   holder waits only for O, M, open readers and cache domains, and none of them
-   may need a grant to answer. So the drain of old dirty writes ends before the
-   transaction asks for its turn, and a domain that still has any refuses. A lost
-   O or M, or a silent or refusing domain, stops the closure's writes, as one lost
-   slot does today: no timeout ends a holder. Queued writes may only be refused.
-5. **Half-given order.** A serial without an installed grant is nothing: the next
-   grant takes it. An installed grant is resolved only by O's durable choice.
-   - *Restart of A, new authority:* order, queue and head were RAM. The successor
-     starts at serial 1; its setup records and open transactions go first, and no
-     ordinary grant goes out before `Resuming` is false. Queued writes had no effect.
-     Until slice 5, `Recover` refuses a chain with kind 3 (`UNSUPPORTED`), so
-     nothing may be wired before it.
-   - *Poisoned Machine:* a failed append of either path, or an error of the
-     phase engine, poisons it for both. No grant follows, the reservation stays
-     held, a shut reader gate stays shut and the service answers INDETERMINATE.
-6. **M.** `memory.checkOrder` wants the predecessor to be a slot that M itself
-   retained. After a run, or after a slot with the other M, it is not. With runs
-   enabled M requires A's certificate at exactly serial - 1, not below its own
-   last slot; that it is the true one is then proved by the graph, not by M.
-7. **Without a transaction** no run was ever given out, the head is the visible
-   cut and every check above is today's. Proof owed: a fixed seeded history gives
-   the same frames as before the change, with no more allocations per write.
