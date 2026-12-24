@@ -9,6 +9,7 @@
 - **6c3 (`1536c7db`): PASS, may be merged (off by default).** U2 is cured. V1 is a correction of the text for `ad5`, `6d` and `6e`; see "6c3".
 - **6c3b (`f6ced16c`): PASS, may be merged.** V1, V2, V4 and V5 are closed.
 - **U1 (`a7e9864d`): PASS, may be merged (it is on for every receiver).** W1 to W3 are for 6c5; see "U1".
+- **U1b (`57a56cc2`): PASS, may be merged (it is on for every receiver).** X1 is one sentence to correct before 6c5; see "U1b".
 
 # Design 6c
 
@@ -566,3 +567,53 @@ frames, and each launch writes another stream. The bytes are kept, so a line in 
    configuration errors is new.
 
 It merges with main without a conflict. Not done: the full suite, the lab, a real power cut on ZFS.
+
+# U1b
+
+**PASS: `9d5-u1b` at `57a56cc2` may be merged.** The seal that is written again is the same to the byte, no frame can lie in what is moved away,
+and I found nothing that relied on a seal which a kill can cut. No finding blocks. Tests: `9d5-review-u1b-tests` (`r9d5u1b_test.go`), green with `-race`.
+
+## Findings
+
+**X1 (text, before 6c5). "Such an A counts as a node without a copy" is safe for A, not for those who ask A.** For what A does itself (retire,
+release, serve) the rule is right. But a recovery or a new authority that asks how far the copies go must not read it as "A has nothing". Steps: A
+released slot 7, so its bytes are at O and in A's copy; the power cuts A's own stream; O is lost; a transition asks A. If A
+answers "no copy", slot 7 counts as never written and an acknowledged write is gone, although it is whole on A's disk. A has to answer
+"unknown", and whoever asks waits. Say so in W1's condition, and let its test ask A in that state.
+
+**X2 (text). W3's cure is safe as written, but not complete.** The frame from O, the confirmed hash and the beginning compared: nothing is lost that way.
+Two things are missing. After frame 4 is there, the copy still ends before the confirmed 5: it must stay reported as lost, and count for no more than it has, until 5
+has come with the confirmed hash. And the same refusal meets a cut *seal* (`TestR9d5U1bSealCutWhileALostCopyIsFilled`), where no
+cut frame exists that O could send; there the condition is that O still has the frames behind the seal.
+
+**X3. A whole copy is refused if its evidence cannot be listed.** `openCopy` lists `torn-evidence` after the copy is open, and an error there fails the
+copy (`TestR9d5U1bEvidenceThatCannotBeListed`: `EIO`, two whole frames, no copy), also while an earlier journal is unknown. The list is only for a log line.
+Report the error and keep the copy. Rare, and it fails closed.
+
+**X4. "No frame lies behind it" is checked by the instance's limit alone.** With the limits under which the copy was written that is
+exact: a frame behind did not fit, so the read ends with "segment limit", also when the instance is full by bytes with 0, 1 or 100
+to spare. If the limits grow between two starts, and a fault of the disk shortens a seal that was whole, to 32 bytes or fewer, the frame behind
+is taken into the instance and the copy opens with another seal (`TestR9d5U1bOtherLimits`). All frames are whole and served. The daemon uses the
+hard maximum and has no key for it, so this cannot happen there. Worth a comment at `surelyCutSeal`.
+
+## The seven questions
+
+1. **The same seal.** It is computed from the index, the first and last sequence, the length and the SHA-256 of the frames on the disk; no time, launch or
+   version is in it. No frame can come in between: the one that made the seal due comes again with the same bytes and does not fit again. A version
+   from before U1b opens the repaired copy too: it is one whose last instance is full and not sealed yet.
+2. **Nothing relied on it.** The seal is written after the frames' sync and before the next frame, so a checkpoint, a reply and `Holds` name frames, never
+   a seal. What does name a seal's hash is an anchor and a `SourceRelease`; both come after the seal's sync. A last seal below an anchor
+   is refused, as it is not that of the last instance. No instance is created without its first frame.
+3. **Holds.** All 2,047 patterns of the seal in 8-byte blocks, at each length: 1 whole; 10 set aside, each an exact beginning, and the new seal is the same; 2,036
+   refused with not a byte changed, every wrong seal of 80 bytes among them. Seal and last frame both cut: refused; a kill cannot leave that, since
+   the frame is synced first.
+4. **Holds.** A full disk at each change, once or from there on: "no space", the cut bytes there once, and the next open repairs it. The last frame of an
+   instance cut and repaired, then its seal, then the next frame, with a power loss at every step of all of it: every open succeeds, and the seal is the same.
+5. **As before.** The own v3 stream calls `sealOpen`, whose split changes no order and no byte, and never `OpenCutCopy`; a cut seal there is refused
+   (`TestR9d5U1bOwnStream`). `ReleaseOriginTornTail` does the same steps with the same names. The journal of a single-server volume calls none of
+   the changed functions.
+6. **W1: X1. W3: X2.** W2, W4, W5 and W6 say what the code does. W6 is cured: each later start names the directory and the number.
+7. **Nothing is lost.** The old test had 4 bytes of a due seal, which now open; its checks (same error, disk unchanged, no frame taken) are made for 19 kinds of
+   damage. `cut_test.go` keeps its sweep in one instance and has a second one with a seal.
+
+It merges with main without a conflict. Of the author's tests I ran `TestCatchUpCutSeal`, and two of mine from 6c2 again. Not done: the full suite, the lab, a real power cut on ZFS.
