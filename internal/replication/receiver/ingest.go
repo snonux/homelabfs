@@ -115,26 +115,42 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	return Appended, nil
 }
 
-// roomFor asks Config.Room for a frame that a copy would take next. waits: there is no room, and
-// a trim may wait for the frame.
-func (r *Receiver) roomFor(ref record.NormalRef, frame []byte) (room, waits bool) {
-	if r.cfg.Room == nil || r.cfg.Room(len(frame), false) {
-		return true, false
+// CopyFrame is what a frame of another node is to the trims.
+type CopyFrame uint8
+
+const (
+	Ordinary CopyFrame = iota
+	// CopiedCheckpoint is one of the creator's own receiver checkpoints. They stand between its
+	// last owed frame and its release, and a copy takes no frame before those in front of it.
+	CopiedCheckpoint
+	// CopiedRelease is a release: a trim waits until every replica has confirmed it.
+	CopiedRelease
+)
+
+// roomFor asks Config.Room for a frame that a copy would take next. waits is what the frame is to
+// a trim that may wait for it, if there is no room.
+func (r *Receiver) roomFor(ref record.NormalRef, frame []byte) (room bool, waits CopyFrame) {
+	if r.cfg.Room == nil || r.cfg.Room(len(frame), Ordinary) {
+		return true, Ordinary
 	}
-	if !r.trimWaits(ref) {
-		return false, false
+	kind := r.copyFrame(ref)
+	if kind != Ordinary && r.cfg.Room(len(frame), kind) {
+		return true, Ordinary
 	}
-	room = r.cfg.Room(len(frame), true)
-	return room, !room
+	return false, kind
 }
 
-// trimWaits reports whether a trim may wait for the copy of ref: a release, or a receiver
-// checkpoint. The creator's checkpoints stand between its last owed frame and its release, and
-// a copy takes no frame before those in front of it. A checkpoint counts only while r's own
-// stream is trimmed: without trims nothing gives its room back. A release needs no such rule,
-// since only trims write one. Reserve is slow with many streams, so it is asked last.
-func (r *Receiver) trimWaits(ref record.NormalRef) bool {
-	return ref.Kind == record.NormalSourceReleaseKind || ref.Kind == record.NormalFrontierKind && trimmed(r.cfg.Own.Reserve())
+// copyFrame: a checkpoint counts only while r's own stream is trimmed: without trims nothing gives
+// its room back. A release needs no such rule, since only trims write one. Reserve is slow with
+// many streams, so it is asked last.
+func (r *Receiver) copyFrame(ref record.NormalRef) CopyFrame {
+	switch {
+	case ref.Kind == record.NormalSourceReleaseKind:
+		return CopiedRelease
+	case ref.Kind == record.NormalFrontierKind && trimmed(r.cfg.Own.Reserve()):
+		return CopiedCheckpoint
+	}
+	return Ordinary
 }
 
 // Exclusive runs write while the receiver takes no frame and writes no checkpoint. write must
@@ -167,7 +183,7 @@ func (r *Receiver) conflict(ctx context.Context, c *copyState, n uint64, frame [
 
 // advance moves the end of the verified copy to ref.
 func (c *copyState) advance(ref record.NormalRef) {
-	c.through, c.last, c.trimWaits = ref.Sequence, ref, false
+	c.through, c.last, c.trimWaits = ref.Sequence, ref, Ordinary
 	if ref.Kind == record.NormalSourceReleaseKind {
 		c.released = ref.Sequence
 	}

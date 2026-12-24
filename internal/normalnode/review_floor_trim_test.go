@@ -141,7 +141,7 @@ func TestReviewShowsAnOrdinaryFrameHoldsUpTheOthersTrims(t *testing.T) {
 func TestReviewReleaseRoomLockOrder(t *testing.T) {
 	w := newTrimWorld(t, 7130)
 	free, room := w.lowNode(roleB)
-	limit := room.slot + segment.CheckpointRoomBytes + floorFrameDisk
+	limit := room.slot + uint64(ownRelease)*smallFile
 	b := w.svc[roleB]
 	end := time.Now().Add(3 * time.Second)
 	var all sync.WaitGroup

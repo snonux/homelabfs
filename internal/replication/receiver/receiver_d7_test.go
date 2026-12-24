@@ -211,7 +211,7 @@ func TestCopyWaitsForRoomOnTheDisk(t *testing.T) {
 	l := newLab(t, segment.OriginLimits{})
 	var asked []int
 	free := true
-	l.room = func(size int, _ bool) bool { asked = append(asked, size); return free }
+	l.room = func(size int, _ CopyFrame) bool { asked = append(asked, size); return free }
 	l.open()
 	f, other := newForeign(t, origins[0]), newForeign(t, origins[1])
 	one, two := f.next(), f.next()
@@ -245,20 +245,23 @@ func TestCopyTakesAReleaseWithoutRoomForOthers(t *testing.T) {
 	f := newForeign(t, origins[0])
 	l.ingest(f.next())
 	low := false
-	l.rcv.cfg.Room = func(_ int, trims bool) bool { return trims && low }
+	l.rcv.cfg.Room = func(_ int, frame CopyFrame) bool { return frame != Ordinary && low }
 	checkpoint, release := f.nextCheckpoint(), f.release()
-	want := func(frame []byte, action Action, through uint64, waits bool) {
+	want := func(frame []byte, action Action, through uint64, waits CopyFrame) {
 		t.Helper()
 		rep := l.ingest(frame)
 		if st := l.rcv.Status(f.stream); rep.Action != action || st.Through != through || st.TrimWaits != waits || st.State != StateOK {
 			t.Fatalf("%+v, %+v", rep, st)
 		}
 	}
-	want(checkpoint, Blocked, 1, true)
+	want(checkpoint, Blocked, 1, CopiedCheckpoint)
 	low = true
-	want(checkpoint, Appended, 2, false)
-	want(release, Appended, 3, false)
-	want(f.next(), Blocked, 3, false)
+	want(checkpoint, Appended, 2, Ordinary)
+	low = false
+	want(release, Blocked, 2, CopiedRelease)
+	low = true
+	want(release, Appended, 3, Ordinary)
+	want(f.next(), Blocked, 3, Ordinary)
 	low = false
 	release = f.release()
 	if rep := l.ingest(release); rep.Action != Hole {
@@ -272,8 +275,8 @@ func TestCopyTakesNoCheckpointWithTrimsOff(t *testing.T) {
 	l.mustKeep(l.sim, false)
 	f := newForeign(t, origins[0])
 	l.ingest(f.next())
-	l.rcv.cfg.Room = func(_ int, trims bool) bool { return trims }
-	if rep := l.ingest(f.nextCheckpoint()); rep.Action != Blocked || l.rcv.Status(f.stream).TrimWaits {
+	l.rcv.cfg.Room = func(_ int, frame CopyFrame) bool { return frame != Ordinary }
+	if rep := l.ingest(f.nextCheckpoint()); rep.Action != Blocked || l.rcv.Status(f.stream).TrimWaits != Ordinary {
 		t.Fatalf("%+v, %+v", rep, l.rcv.Status(f.stream))
 	}
 }

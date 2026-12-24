@@ -97,9 +97,10 @@ func TestReviewManyAwaitedCheckpoints(t *testing.T) {
 }
 
 // A copy with many small checkpoints in front of a release, on a node that has only what it keeps
-// (hb5-floor-trim). Each takes the most that a frame may take. The open slot keeps all of its room, but
-// the checkpoints take the rest, so the release behind them finds none: with enough of them in
-// front the rule does not reach what it is for.
+// (hb5-floor-trim). Each takes the most that a frame may take. The open slot keeps all of its room. The
+// checkpoints took the rest, and the release behind them found none. By the rule of write_floor.go
+// they leave its room now (T3, closed), and that of its own checkpoint and of a release of this node.
+// With more in front than fit the release does not get there: this node must trim for itself first.
 func TestReviewManyCopiedCheckpointsBeforeARelease(t *testing.T) {
 	const frame, slot = 2048 + 128<<10, 8 * (4<<10 + 256<<10)
 	for _, front := range []int{10, 60} {
@@ -108,8 +109,9 @@ func TestReviewManyCopiedCheckpointsBeforeARelease(t *testing.T) {
 		f := newForeign(t, origins[0])
 		l.ingest(f.next())
 		free := int64(2 * slot)
-		l.rcv.cfg.Room = func(size int, trims bool) bool {
-			if !trims || free < slot+frame {
+		l.rcv.cfg.Room = func(size int, kind CopyFrame) bool {
+			need := map[CopyFrame]int64{CopiedRelease: 5, CopiedCheckpoint: 6}[kind]
+			if need == 0 || free < slot+need*frame {
 				return false
 			}
 			free -= frame
@@ -126,7 +128,10 @@ func TestReviewManyCopiedCheckpointsBeforeARelease(t *testing.T) {
 		if free < slot {
 			t.Error("the open slot lost room")
 		}
-		if (last == Appended) != (front == 10) {
+		if front == 60 && took == front {
+			t.Error("nothing was refused")
+		}
+		if (last == Appended) != (took == front) {
 			t.Errorf("with %d in front the release is %v", front, last)
 		}
 	}

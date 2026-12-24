@@ -46,7 +46,7 @@ func TestDiskRoom(t *testing.T) {
 	if space.Free = 3 * slot; d.sparesAgain(t.Context()) || !d.spares(t.Context(), 5) {
 		t.Error("the creators send again without the room of a slot")
 	}
-	for free, want := range map[uint64]bool{slot + segment.CheckpointRoomBytes + floorFrameDisk: true, slot + segment.CheckpointRoomBytes + floorFrameDisk - 1: false} {
+	for free, want := range map[uint64]bool{slot + 4*(2048+128<<10): true, slot + 4*(2048+128<<10) - 1: false} {
 		if space.Free = free; d.sparesCheckpoint(t.Context(), true) != want || d.sparesCheckpoint(t.Context(), false) {
 			t.Errorf("a checkpoint that a trim waits for with %d free: not %v", free, want)
 		}
@@ -176,5 +176,41 @@ func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 			free.Store(node.roles.room.kept()) // no room for ordinary frames is needed to go on
 			w.finish(s.Stream())
 		})
+	}
+}
+
+// However many copied checkpoints come first, what follows them up to the unlink finds its room
+// (review T3): the release behind them, its checkpoint, and then a release of this node with its
+// intent and its anchor, which nobody asks for. The open slot loses nothing.
+func TestTrimFramesLeaveRoomForWhatFollows(t *testing.T) {
+	var free uint64
+	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)
+	const small = 2048
+	for _, start := range []uint64{d.kept(), d.slot + 6*smallFile, d.slot + 6*smallFile + 1, d.slot + 7*smallFile - 1} {
+		free = start
+		took := 0
+		for ; d.sparesCopy(t.Context(), small, receiver.CopiedCheckpoint); took++ {
+			free -= smallFile
+		}
+		if took == 0 || d.sparesCopy(t.Context(), small, receiver.Ordinary) {
+			t.Errorf("%d checkpoints from %d", took, start)
+		}
+		for i, spares := range []func() bool{
+			func() bool { return d.sparesCopy(t.Context(), small, receiver.CopiedRelease) },
+			func() bool { return d.sparesCheckpoint(t.Context(), true) },
+			func() bool { return d.sparesTrim(t.Context(), ownRelease) },
+		} {
+			if !spares() {
+				t.Errorf("from %d: step %d finds no room", start, i)
+			}
+			free -= smallFile
+		}
+		if free -= 2 * smallFile; free < d.slot {
+			t.Errorf("from %d: the open slot lost %d bytes", start, d.slot-free)
+		}
+	}
+	free = d.kept()
+	if d.sparesCopy(t.Context(), small+1, receiver.CopiedRelease) || d.sparesCopy(t.Context(), small+1, receiver.CopiedCheckpoint) {
+		t.Error("a large frame goes below what is kept")
 	}
 }

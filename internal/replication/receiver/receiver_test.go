@@ -108,7 +108,7 @@ type lab struct {
 	// test controls the batching interval with advance.
 	step      time.Duration
 	copyLimit segment.OriginLimits
-	room      func(int, bool) bool
+	room      func(int, CopyFrame) bool
 	cuts      func(record.OriginStream) (*record.SelectedRef, *record.SelectedRef, *record.SelectedRef)
 	loan      bool
 }
