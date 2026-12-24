@@ -909,3 +909,63 @@ By the runbook there is no store on f3 yet (*not run*). So the first look comes 
   run them; name them by hand then.
 - Trial merge with `main` at `e9be9f0e`: no conflict.
 - Not run: the full suite, anything on FreeBSD or f3, the built command.
+
+# Ninth part: `mb5-step8-show` at `2968d6f9` (N1 to N4, and two decisions for `broker-end`)
+
+**Verdict: PASS with conditions.** N1 to N4 are cured, and my four gap tests are turned round correctly. Both decisions are right.
+`broker-show` can merge. My tests are on `mb5-review-n1n4-tests` (`d6901ff6`). No product code was changed.
+
+| | What | Due |
+|---|---|---|
+| O1 | `Broker.sign` completes an exit with a damaged proof file | before `broker-end` or anything else calls `EndExpired` on a real store |
+| O2 | The text says that the old allowlist also helps against another **policy**. Only the old build does | with `broker-end` |
+
+## O1: what `sign` accepts as stored
+
+`sign` asks only whether a file with the name of the proof is there. It does not look at the bytes. `proofStored` does: it checks the name against
+the digest, the signature and the whole body. So the two differ in one case.
+
+Steps: an exit is recorded and its proof is stored; the file is damaged; `EndExpired` runs.
+
+- The operation becomes COMPLETED with the damaged bytes.
+- From then on `Submit` answers `ErrCorrupt`, so the takeover never gets its proof.
+- `CheckRecords` still says that all is well.
+- Just before, the broker had the right bytes in its hand, because signing gives the same bytes again.
+
+The write path cannot leave such a file: it writes and syncs a temporary file and then renames it. It takes a damaged disk or a hand in the store. The error is
+older than this branch. `broker-end` as it is written refuses, because `proofStored` says no. But the text says that *any other proof does not count*, and for
+`sign` that is not true. Cure: `sign` compares the stored bytes with those it has just signed, and answers `ErrCorrupt` if they differ.
+Test: `TestKnownGapADamagedProofIsCompleted`.
+
+**In every other case tried they agree** (`TestProofStoredIsWhatSignAccepts`, `TestAProofSpeaksForOneExit`):
+
+- nine proofs with a good signature that differ in one thing each: ordinal, boot of the broker or host, revision or bytes of the tombstone, one of the three times, the request.
+  None counts, and none is completed without a look;
+- two guests with one proof each: neither proof speaks for the other guest, and a file beside them that is no proof changes nothing.
+
+## Decision 1: `broker-end` completes an exit whose proof is stored. Right.
+
+- The proof is stored only after a look said yes, and nothing can take it back. Another look could not undo it, only keep the guest blocked.
+- It sends nothing to the helper: with an inventory that is gone the operation completes.
+- The check is repeated under the lock, so a proof that disappears in between leads to a refusal and not to a look.
+- If a second exit without a proof is open, the command refuses, and the first one waits too. Nothing is lost by that.
+
+## Decision 2: it refuses if any open operation was accepted under another allowlist or policy. Right.
+
+- It costs something: without the refusal an operation **without** a recorded exit would end UNKNOWN under any allowlist, and now it stays open.
+- That is still the better side. UNKNOWN is final and the refusal is not. With the old allowlist back, everything ends as it should
+  (`TestAnotherAllowlistEndsWhatTheOldOneCouldFinish`).
+- It also keeps a run from writing into a store whose allowlist was replaced, which the runbook forbids.
+- One dead end exists: two open operations under two different allowlists. No single allowlist would let a run start. The planned process cannot get there,
+  because it takes no new request while any operation is open. Keep that rule when `Submit` is built.
+
+**O2.** The policy is part of the build, not of the store. The text of step 2 says that only the old allowlist helps and that the operator puts it back; the command says
+*before the old policy is back*. Nobody can put a policy back. Say in both places: end it with the build that accepted it. The runbook explains only
+*ANOTHER allowlist*; it needs a line for *ANOTHER policy* too. If both differ, the command names only the allowlist; name both.
+
+## Checks
+
+- My five tests pass with `-race`.
+- `python3 tools/quickset.py` on `d6901ff6`, which holds `2968d6f9` and `main` at `b968371b`: not finished when this was pushed.
+- Not tried: a form-2 request. By the code both sides build the body with the same function, and an error there could only say *missing* of a proof that is stored.
+- Not run: the full suite, the built command, anything on FreeBSD or f3.
