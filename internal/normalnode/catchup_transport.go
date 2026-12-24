@@ -375,17 +375,22 @@ func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushed
 		return true, nil
 	}
 	first := 1 + slices.IndexFunc(checkpoints, func(c receiver.Checkpoint) bool { return c.Stream == t.last[node] })
+	var ahead record.OriginStream
 	for i := range checkpoints {
 		if c := checkpoints[(first+i)%len(checkpoints)]; c.Last.Creator != l.launch {
 			continue
 		} else if done, err := send(c); err != nil {
 			return err
 		} else if done {
+			ahead = c.Stream
 			break
 		}
 	}
 	for i := range checkpoints {
 		c := checkpoints[(first+i)%len(checkpoints)]
+		if c.Stream == ahead { // a second PROGRESS in one push would ask its creator to start again
+			continue
+		}
 		if _, err := send(c); err != nil {
 			return err
 		}
