@@ -44,6 +44,7 @@ type closure struct {
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	full           admissionFull           // requests denied because budget had no room
 	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
 

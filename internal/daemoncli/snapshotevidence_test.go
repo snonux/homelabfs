@@ -207,6 +207,7 @@ func (e *evidenceCluster) assemble(c Config, journal *vfs.OS, r *normalnode.Repl
 	r.Carrier = &normalnode.CarrierOptions{Planner: e.plan, Observe: e.observe}
 	r.Promises = &normalnode.PromiseOptions{Generation: uuidN(11), Grants: noGrants{}}
 	r.Checkpoints = &normalnode.CheckpointOptions{Backend: haltingDisk{journal, e}, Interval: time.Hour, // only a barrier captures
+		Space:   func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 40}, nil }, // not the machine's own disk
 		Streams: e.streams,
 		Promise: func(ctx context.Context, _ record.NormalAuthority) (*record.NormalRef, error) {
 			return nil, e.at(ctx, pointPromise)
