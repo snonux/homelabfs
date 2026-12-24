@@ -114,7 +114,7 @@ func TestTheFirstCheckRefusesATombstoneWithAGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(r.audit())
-	if err := r.b.Current(uid(0x10), g); !errors.Is(err, ErrHistory) || errors.Is(err, ErrIncident) || len(r.audit()) != before {
+	if err := r.b.Current(uid(0x10), oldLaunch(0), g); !errors.Is(err, ErrHistory) || errors.Is(err, ErrIncident) || len(r.audit()) != before {
 		t.Errorf("%v, %d records more", err, len(r.audit())-before)
 	}
 	if err := r.b.CheckLaunch(uid(0x10), freshLaunch()); err != nil {
@@ -209,10 +209,10 @@ func TestNoDamageHidesBehindAnInterruptedWrite(t *testing.T) {
 	}
 }
 
-// K2 once more: the later launch was stopped before, so the attested tombstone holds no grant any more, but
-// its revision is not that of the revocation. The first check takes this proof too;
-// the recorded stop refuses it (TestAStoppedGrantIsNotForgotten).
-func TestKnownGapTheFirstCheckTakesAnEndSeenAfterALaterLaunch(t *testing.T) {
+// K2 once more, closed: the later launch was stopped before, so the attested tombstone holds no grant any
+// more, but its revision is not that of the revocation. The first check refuses the proof as the
+// recorded stop does (TestAStoppedGrantIsNotForgotten). At the same tombstone the proof about the later launch is good.
+func TestTheFirstCheckRefusesAnEndSeenAfterALaterLaunch(t *testing.T) {
 	t.Parallel()
 	r := unproven(t, true)
 	if err := errors.Join(r.giveUp(oldLaunch(0)), r.authorize(freshLaunch())); err != nil {
@@ -220,10 +220,38 @@ func TestKnownGapTheFirstCheckTakesAnEndSeenAfterALaterLaunch(t *testing.T) {
 	}
 	later := request(t, 0, 2)
 	later.Target.Launch = freshLaunch()
-	mustComplete(t, r, encode(t, later))
+	good := mustComplete(t, r, encode(t, later))
 	res := mustComplete(t, r, encode(t, request(t, 0, 3)))
+	if err := verifier(t, r).Verify(fenceAtt(res, oldLaunch(0))); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "a later launch may have run before") {
+		t.Errorf("%v", err)
+	}
+	if err := verifier(t, r).Verify(fenceAtt(good, freshLaunch())); err != nil {
+		t.Errorf("the later launch: %v", err)
+	}
+	g, err := ReadGuard(r.store, uid(0x10), oldLaunch(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(r.audit())
+	never := codec.NodeLaunch{Node: freshLaunch().Node, Incarnation: uid(0xe8), Launch: uid(0xe9)}
+	for l, want := range map[codec.NodeLaunch]error{oldLaunch(0): ErrHistory, freshLaunch(): nil, never: ErrNotFound} {
+		if err := r.b.Current(uid(0x10), l, g); !errors.Is(err, want) {
+			t.Errorf("launch %v: %v", l.Launch, err)
+		}
+	}
+	if len(r.audit()) != before {
+		t.Error("a refused proof was recorded")
+	}
+}
+
+// A stop that ended UNKNOWN and a second request without any later launch between them: the revision
+// is still that of the revocation, and the first check takes the proof.
+func TestTheFirstCheckTakesASecondStop(t *testing.T) {
+	t.Parallel()
+	r := unproven(t, true)
+	res := mustComplete(t, r, encode(t, request(t, 0, 2)))
 	if err := verifier(t, r).Verify(fenceAtt(res, oldLaunch(0))); err != nil {
-		t.Errorf("%v: the gap is closed", err)
+		t.Error(err)
 	}
 }
 

@@ -474,11 +474,11 @@ second attempt cannot stop a launch again, and it takes over no attestation of t
 one. For it the broker signs a **recorded stop**: *guest launch L ended, and its
 revocation still stood when you asked.* It is the evidence of the route
 [`guard-recorded-stop`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot).
-`Current` and the attestation verifier stay as strict as they are: the first check of a
-proof wants the guard exactly as attested, and refuses a tombstone that holds a recovery grant (K2;
-[way out](../lab/Fence-store.md#a-proof-that-the-first-check-refuses)). **Not refused there:** the later
-launch was stopped again before L's end was seen. That tombstone holds no grant any more, and the binding names no
-launch; only the recorded stop refuses it.
+It does not make `Current` and the attestation verifier less strict: the first check of a
+proof wants the guard exactly as attested, and L's end seen before a later launch was allowed (K2;
+[way out](../lab/Fence-store.md#a-proof-that-the-first-check-refuses)). `Current` is told the launch. It refuses a
+tombstone that holds a recovery grant, and one whose revision is not that of L's revocation: then the later launch
+was stopped again before. The recorded stop asks the same.
 
 **L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's
 launch is another thing with an incarnation of its own. Without a join record of the two, which

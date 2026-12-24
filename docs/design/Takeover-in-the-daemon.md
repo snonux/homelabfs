@@ -263,7 +263,7 @@ A test for each belongs to the slice: the same nonce twice, a kill before and af
 
 ### The broker process, before it is built
 
-Step 8 of [mb5](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19). **Proposal of 2026-12-24 for a look; nothing of it is built.**
+Step 8 of [mb5](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19). **Proposal of 2026-12-24, its three open points decided below; nothing of it is built.**
 While it holds the store no guest starts ([limits](../spec/Fence-store.md#limits)). So it is a command that ends, not a service: one operation per run.
 
 **At its start,** in this order. Until step 4 it takes no lock, reads no key and writes nothing, so a wait costs nothing: guests start,
@@ -305,7 +305,7 @@ Recovery grants, `GiveUpProof` and `RecordedStop` are commands of their own, lat
   synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit is still there afterwards.
 - It proves the start, the lock and the end of a run. It proves nothing about a stop. Next come the Authorizer, then `Submit` over a fake helper; a real stop only after 5c, in a lab window.
 
-**For the owner to decide;** the default is what stands above: (a) no service and no start at boot, so after a reboot of f3 a person has to run it before a guest with an
+**Decided 2026-12-24 by the owner:** (a) no service and no start at boot, so after a reboot of f3 a person has to run it before a guest with an
 open operation starts; (b) how long to wait in step 3: without limit; (c) a clock that the kernel does not call synchronized: refuse, with no flag for that.
 
 ## Where the specs do not fit together
