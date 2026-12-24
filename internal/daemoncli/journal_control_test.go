@@ -1,0 +1,123 @@
+package daemoncli
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
+)
+
+// tornAlone is an earlier journal of daemon 1 that is torn at frame 6, on nodes that never
+// ran, with the control directories made.
+func tornAlone(t *testing.T) (*catchUpCluster, record.OriginStream) {
+	t.Helper()
+	s := newCatchUpCluster(t)
+	stream := s.writeEarlier(1, uuidN(201), 5)
+	for _, m := range []int{0, 2} {
+		if err := s.disk(m).Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.tear(1, stream, 6, nextFrame(t, stream, 6), 150)
+	return s, stream
+}
+
+// Every name beside the journal is known to hold no record, or is read, or refuses. This
+// is so on the origin and where a witness is made.
+func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
+	s, stream := tornAlone(t)
+	for m := range s.configs {
+		s.configs[m].AllOriginAdmin, s.configs[m].AllOriginAdminPolicy = true, filepath.Join(s.configs[m].ControlDir, "policy")
+		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+	}
+	names := []byte(tornwitness.StreamText(stream)) // as text it counts wherever it is read
+	const pass, find, refuse = "", "names the journal as text", "does not know the name"
+	for name, want := range map[string]string{
+		"node.json.tmp": pass, "cluster.json": pass, "admin-x.sock": pass, "admin-x.audit.jsonl": pass, serveAdminAudit: pass, "policy": pass,
+		snapshotBookName: find, snapshotOldLogName: find, "snapshot-let-go-x.log": find, ".authority-install-00": find,
+		"promise-v2": refuse, "authority.old": refuse, "snapshot-records.log.old": refuse, "policy2": refuse,
+		"promise-v1/x": "no 5 parts, or no whole file",
+	} {
+		for _, m := range []int{0, 1} {
+			file := filepath.Join(s.configs[m].ControlDir, name)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, names, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			var out string
+			var err error
+			if m == 1 {
+				if out, err = s.command(1, "journal-repair-tail"); err != nil && strings.Contains(out, "missing: node ") {
+					err = nil // it came past its own disk
+				}
+			} else if out, err = s.command(0, "journal-witness", s.ask(stream, 6)...); err == nil && strings.Contains(out, find) {
+				err = errors.New(find)
+			}
+			switch {
+			case want == pass && err != nil, want != pass && err == nil,
+				(want == find || want == refuse) && err != nil && !strings.Contains(err.Error(), want):
+				t.Errorf("%s on node %d: %v, want %q", name, m, err, want)
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// A witness is of one state of the origin. After another end of the same frame, or a start
+// of the origin, it is out of date.
+func TestJournalRepairRefusesOldWitnesses(t *testing.T) {
+	s, stream := tornAlone(t)
+	args := s.witnesses(stream, 6)
+	s.dryRun(args)
+	old := func(why string) {
+		t.Helper()
+		if out, err := s.command(1, "journal-repair-tail", args...); !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "out of date") {
+			t.Errorf("%s: %v\n%s", why, err, out)
+		}
+	}
+	raw := nextFrame(t, stream, 6)
+	s.tear(1, stream, 6, raw, 149)
+	old("another end")
+	s.tear(1, stream, 6, raw, 150)
+	s.dryRun(args)
+	dir := filepath.Join(s.configs[1].ControlDir, incarnationsName)
+	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, uuidN(77).String()+".json"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	old("a start of the origin")
+	args = s.witnesses(stream, 6)
+	s.dryRun(args)
+	if err := os.WriteFile(filepath.Join(dir, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.command(1, "journal-repair-tail", args...); !errors.Is(err, tornwitness.ErrUnread) {
+		t.Errorf("a foreign name among the starts: %v", err)
+	}
+}
+
+// The operator reads what the plan rests on: the kind of the cut record and whether a write
+// can depend on it, when each node was asked, and that no authority is installed.
+func TestJournalPlanSaysWhatItRestsOn(t *testing.T) {
+	s, stream := tornAlone(t)
+	args := s.witnesses(stream, 6)
+	out, err := s.command(1, "journal-repair-tail", args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"authority: NONE is installed", "record kind 2, OriginSeal: bookkeeping", "asked 20", "after 0 starts"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if got := kindShown(record.NormalChoiceKind); !strings.Contains(got, "OriginChoice: a client's write can depend on it") {
+		t.Error(got)
+	}
+	if got := kindShown(9999); !strings.Contains(got, "a client's write can depend on it") {
+		t.Error(got)
+	}
+}
