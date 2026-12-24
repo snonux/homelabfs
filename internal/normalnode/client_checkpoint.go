@@ -57,6 +57,9 @@ const (
 	clientCopyWait = 10 * time.Second
 	// checkpointBackoff limits the pause after failures to 2^6 intervals.
 	checkpointBackoff = 6
+	// keptLimit is how many passes in a row may keep the claims before that counts as a
+	// failure (keptAgain): with the daemon's interval about five minutes.
+	keptLimit = 5
 )
 
 var (
@@ -114,14 +117,33 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 // it can for the view as it was when it began (roleState.makesRoom).
 func (p *checkpointer) besideClients(ctx context.Context) error {
 	newest, _ := p.unproven()
-	p.kept = false
+	p.kept = nil
 	err := p.beside(ctx)
-	if !p.kept && (err == nil || errors.Is(err, errCheckpointIdle)) {
+	if p.kept != nil {
+		return p.keptAgain(newest)
+	}
+	if err == nil || errors.Is(err, errCheckpointIdle) {
 		p.mu.Lock()
 		p.looked = newest
 		p.mu.Unlock()
 	}
 	return err
+}
+
+// keptAgain ends a pass that did what it should and whose turn kept the claims. Usually a
+// copy is a moment behind, and the next pass makes room. But the reason may stay: the frame
+// that a copy lacks may be on a node that never comes back. So after keptLimit such passes
+// over the same newest slot, which a full view does not leave, the pass counts as failed: a
+// full view says NoSpace instead of "later", and log and status say why. The next passes
+// go on trying, and one that takes the claims ends it: then only a new slot leaves claims.
+func (p *checkpointer) keptAgain(newest uint64) error {
+	if newest != p.keptAt {
+		p.keptAt, p.keptPasses = newest, 0
+	}
+	if p.keptPasses++; p.keptPasses < keptLimit {
+		return nil
+	}
+	return fmt.Errorf("%d passes or more over slot %d: %w", keptLimit, newest, p.kept)
 }
 
 // beside is that turn. A node that is not A has nothing to do. A turn publishes what

@@ -212,7 +212,7 @@ are further keys allowed only with `all_origin:true` and read only by
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
   A's disk holds, with their frames. So 63 bounds only the mutations since the last checkpoint; one too many gets `UNAVAILABLE` (try again) while a checkpoint may
-  still make room, and `NO_SPACE` after one that failed. The history does not count in the volume's bytes ([6c6](../design/Core-client-receipts.md)). A copy that contradicts is in the log as `memory role`, and the
+  still make room, and `NO_SPACE` after one that failed or five that could not. The history does not count in the volume's bytes ([6c6](../design/Core-client-receipts.md)). A copy that contradicts is in the log as `memory role`, and the
   mutation stays in memory; a read of it that hangs, as `memory role release`. A's ledger of operation IDs and objects then takes 32,768 of each, refused
   requests do not fill it, and a full one ends all writing on the volume for good
   ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and

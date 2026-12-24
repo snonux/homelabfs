@@ -67,12 +67,13 @@ What one pass read counts for no other: the next one starts from nothing.
 - *A contradiction* ends this producer: nothing is published or retired until A restarts, its checkpoint counts as unproven, so no lease rests on it,
   and clients go on until the view is full. Log and status say it.
 - *"Not yet" is no failure.* A slot that the memory role still holds since a copy is behind keeps all claims, and the pass counts as good. The next one reads
-  checkpoint and streams again, each minute, until it is through.
+  checkpoint and streams again, each minute, until it is through. The fifth in a row over the same newest slot counts as failed (since 6c6).
 - *A copy that ends before what the last checkpoint has of it* ends the pass, and names its origin.
 - *The hashes of whole claims* live for one pass. An artifact with claims that are left over is decoded once more in the next one.
 
 **The status.** `replication-lag` of A has `retirement`: `last_pass` (why the producer's last pass failed, if it did), `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
-as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `WARNING(one-disk)`: as far as A knows, the slots of those
+as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `kept` is why the last turn took nothing, from the first such pass on, with
+`WARNING(claims-kept)`: until a turn goes through it is never `OK`. `WARNING(one-disk)`: as far as A knows, the slots of those
 origins are on one disk only. It is said too, without waiting for a pass, for a copy that is missing or ends before a frame of a retired slot (a new catch-up
 round knows only what it finds on the disk), and if the release finds damage in a later slot while the turn goes through. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
 
@@ -112,6 +113,8 @@ their bytes right before a pass):
 **A full view.** The mutation too many got `NoSpace`. Now it gets `Unavailable` ("later") while a pass may still make room. `NoSpace` stays:
 
 - after a pass that failed, until one succeeds, also while the next try runs; a pass that hangs counts as failed after 30 s. `last_pass` and the log say why;
+- after five good passes in a row that kept the claims over this same newest slot (`keptLimit`, about five minutes), until one takes them. The
+  reason may stay: a frame that A's copy lacks, of a node that never comes back. Such a pass counts as failed, so `last_pass` and the log say why here too;
 - without a producer, or once it is closed;
 - after a pass that saw this very slot as the newest one and left nothing to try: it made no room, so the next would not either;
 - without the key, and for a full ledger, volume or journal, whatever the passes do.
@@ -119,8 +122,9 @@ their bytes right before a pass):
 Both answers come before any grant: no frame in A's journal, no slot, no ledger entry. The place is the one of before, the view's refusal of the candidate, and not
 `DenyQueued` as the design had it: that would answer before the plan, and an operation that was done and is sent again would hear "later" instead of
 `Stale`. Its client could then do it a second time. A pass that keeps the claims for now, since a copy is a moment behind, is not a failed one.
+For the same reason A asks the ledger before it lets a request wait behind another node's slot, or refuses it there (`refuseBehind`, since 6c6).
 
-**Tests.** `client_frames_test.go`; `TestRetirementModel` holds the store to the claims that are left.
+**Tests.** `client_frames_test.go`; `TestR9d56c5eLaterWithoutEnd`, `TestKeptPassesAreCountedOverOneSlot`, `TestFinishedOperationBehindAHolder`; `TestRetirementModel` holds the store to the claims that are left.
 
 ## A copy whose last frame was cut off
 

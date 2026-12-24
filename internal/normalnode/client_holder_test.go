@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -376,4 +378,71 @@ func TestDrainDoesNotWaitWithoutASession(t *testing.T) {
 	if _, err := c.create(roleC, "third"); err == nil {
 		t.Fatal("a stopping node admits a write")
 	}
+}
+
+// B sends an operation again that was done, while C holds the slot. With the permanent
+// ledger it hears Stale at once: it neither waits in the queue, where it would hear "later"
+// once the slot is late, nor hears that when it comes after. The holder's own operation and a
+// new one get the answers of before, and so does everything without the key.
+func TestFinishedOperationBehindAHolder(t *testing.T) {
+	for i, key := range []bool{true, false} {
+		w := newHolderWorld(t, 9390)
+		again := fsapi.Unavailable
+		if key {
+			w, again = newLedgerWorld(t, 9391+uint64(i), 100), fsapi.Stale
+		}
+		w.writes(roleB, "file")
+		done := w.lastRequest(roleB)
+		at := w.lost(w.ac, 4) // C's grant is out, and C goes away
+		r, err := w.create(roleC, "holds")
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-at
+		w.away(roleC, w.ac)
+		_ = w.code(r)
+		w.net.settle()
+		cl := w.closureOfA()
+		if _, open := cl.machine.Holder(); !open {
+			t.Fatal("no slot is open")
+		}
+		hears := func(what string, q sequencer.Request, code fsapi.Errno) {
+			t.Helper()
+			if e, err := w.nodes[roleA].r.enqueue(t.Context(), cl, q); err != nil || e.Kind != sequencer.Denied || e.Code != code {
+				t.Errorf("key %v, %s: %+v, %v; want %v", key, what, e, err, code)
+			}
+		}
+		q := sequencer.Request{Wire: done, Launch: w.nodes[roleB].launch, Session: id(1)}
+		if key {
+			hears("before the slot is late", q, again)
+		}
+		for now, after := time.Now(), time.Duration(0); after <= time.Minute; after += time.Minute {
+			if err := cl.checkHolder(now.Add(after), time.Second); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hears("behind the late slot", q, again)
+		q.Wire.Operation = id(170)
+		hears("a new one", q, fsapi.Unavailable)
+		own := sequencer.Request{Wire: w.lastRequest(roleC), Launch: w.nodes[roleC].launch, Session: id(1)}
+		if _, err := w.nodes[roleA].r.enqueue(t.Context(), cl, own); !errors.Is(err, fsapi.Exists) {
+			t.Errorf("key %v, the holder's own: %v", key, err)
+		}
+	}
+}
+
+// lastRequest is the last REQUEST that node i sent to A.
+func (c *clientWorld) lastRequest(i int) (last record.Request) {
+	c.t.Helper()
+	for _, f := range c.r9Sent(i, roleA) {
+		if m, err := record.DecodeControl(f.Body); err == nil {
+			if q, ok := m.Payload.(record.Request); ok {
+				last = q
+			}
+		}
+	}
+	if !last.Operation.Valid() {
+		c.t.Fatalf("node %d sent no request", i)
+	}
+	return last
 }

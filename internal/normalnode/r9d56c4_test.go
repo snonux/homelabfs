@@ -263,7 +263,7 @@ func TestR9d56c4MemoryOfTheLargest(t *testing.T) {
 		w := newClaimWorld(t, 97120, 256)
 		file := w.file(roleC, "file")
 		for n := 1; ; n++ {
-			if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, size)}).Code; refusedAsFull(code) {
+			if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, size)}).Code; code == fsapi.Unavailable {
 				break
 			} else if code != fsapi.OK {
 				t.Fatalf("write %d: %v", n, code)

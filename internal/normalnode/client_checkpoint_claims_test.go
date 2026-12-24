@@ -858,7 +858,7 @@ func TestCheckpointMemory(t *testing.T) {
 	file := w.file(roleC, "file")
 	n := 1
 	for ; ; n++ {
-		if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, 12<<10)}).Code; refusedAsFull(code) {
+		if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, 12<<10)}).Code; code == fsapi.Unavailable {
 			break
 		} else if code != fsapi.OK {
 			t.Fatalf("write %d: %v", n, code)
@@ -1015,6 +1015,9 @@ func (m *claimModel) passes(faulty bool) {
 	m.disk.step.Store(nil)
 	made := int64(m.p.observed().Published - before)
 	m.published += made
+	if errors.Is(err, errKept) && m.p.keptPasses >= keptLimit {
+		err = nil // no copies here, so the memory role holds all: the pass did everything else
+	}
 	if err != nil {
 		m.refused++
 		if !faulty && m.damaged == 0 {
