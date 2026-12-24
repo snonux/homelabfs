@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
@@ -39,12 +41,14 @@ const defaultCatchUpPass = 10 * time.Second
 // passes (zero: one second). Report gets the failures of a few fixed operations,
 // each with the peer it is about (zero: none), and nil once such an operation
 // succeeds; it must not block.
-// Retention, nil by default, also trims the streams.
+// Retention, nil by default, also trims the streams. Space, nil by default, lets the admin
+// socket say whether the disk of the journals has room for an archive.
 type CatchUpOptions struct {
 	Dial      BulkDialer
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
+	Space     SpaceSource
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
 }
@@ -77,6 +81,8 @@ type CatchUp struct {
 	trimMu   sync.Mutex // guards the two below
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
+
+	room atomic.Pointer[admin.ArchiveRoom] // the last answer of o.Space, or nil
 
 	peersMu  sync.Mutex     // guards reserved; orders the reads of the authority in syncPeers
 	reserved *SharedJournal // the latest own stream with a reserve, or nil
@@ -183,6 +189,9 @@ func (c *CatchUp) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		c.step(ctx)
+		if c.o.Space != nil {
+			c.room.Store(adminArchiveRoom(ctx, c.o.Space, time.Now()))
+		}
 		select {
 		case <-ctx.Done():
 			return

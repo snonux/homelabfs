@@ -15,7 +15,15 @@ func intentCommands() map[string]fsapi.Command {
 	id := func(s string) fsapi.ObjectID {
 		return fsapi.ObjectID{Home: sim.UUID(1, "v"), Allocation: sim.UUID(1, s)}
 	}
+	mode, uid, gid := uint16(0o640), uint32(1), uint32(2)
 	return map[string]fsapi.Command{
+		"mkdir":    {Operation: fsapi.Mkdir, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Mode: 0o750, Umask: 0o022},
+		"symlink":  {Operation: fsapi.SymlinkOp, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Data: []byte("text")},
+		"link":     {Operation: fsapi.LinkOp, Mount: sim.UUID(1, "v"), Object: id("object"), Destination: id("parent"), DestinationMount: sim.UUID(1, "v"), NewName: "name"},
+		"truncate": {Operation: fsapi.Truncate, Mount: sim.UUID(1, "v"), Object: id("object"), Size: 7},
+		"chmod":    {Operation: fsapi.Setattr, Mount: sim.UUID(1, "v"), Object: id("object"), Attributes: fsapi.Attributes{Mode: &mode}},
+		"setattr": {Operation: fsapi.Setattr, Mount: sim.UUID(1, "v"), Object: id("object"), Attributes: fsapi.Attributes{Mode: &mode, UID: &uid, GID: &gid,
+			Atime: &fsapi.Timestamp{Seconds: -3}, Mtime: &fsapi.Timestamp{Seconds: 4, Nanoseconds: 5}}},
 		"create": {Operation: fsapi.Create, Mount: sim.UUID(1, "v"), Parent: id("parent"), Name: "name", Mode: 0o640, Umask: 0o022, Flags: clientFlags},
 		"write":  {Operation: fsapi.Write, Mount: sim.UUID(1, "v"), Object: id("object"), Offset: 7, Data: []byte("data")},
 	}
@@ -30,7 +38,7 @@ func TestIntentRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		back, object, err := commandOf(intent, c.Mount)
-		if err != nil || !reflect.DeepEqual(back, c) || (object == allocation) != (c.Operation == fsapi.Create) {
+		if err != nil || !reflect.DeepEqual(back, c) || (object == allocation) != creates(c.Operation) {
 			t.Fatalf("%s: back as %+v, %v, %v", name, back, object, err)
 		}
 	}
@@ -114,6 +122,21 @@ func TestPlanningRefuses(t *testing.T) {
 		"selected metadata": func(q *record.Request) { q.Document.Internal.Intent.SelectedMetadata = make([]record.ObjectEdit, 1) },
 		"shared create": func(q *record.Request) {
 			q.Document.Internal.Intent = record.Intent{Kind: intentCreate, Arguments: record.Create{Name: "n"}}
+		},
+		"huge size": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentTruncate, Arguments: record.Truncate{Size: 1 << 63}}
+		},
+		"setattr with now": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: intentSetattr, Arguments: record.Setattr{Mask: maskMtime, Mtime: &record.TimeSelection{Source: 2}}}
+		},
+		"unlink": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: 5, Arguments: record.Unlink{Name: "n"}}
+		},
+		"rmdir": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: 6, Arguments: record.Rmdir{Name: "n"}}
+		},
+		"rename": func(q *record.Request) {
+			q.Document.Internal.Intent = record.Intent{Kind: 7, Arguments: record.Rename{SourceName: "n", DestinationName: "m"}}
 		},
 		"huge offset": func(q *record.Request) {
 			q.Document.Internal.Intent = record.Intent{Kind: intentWrite, Arguments: record.Write{Offset: 1 << 63}}

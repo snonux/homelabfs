@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func adminRefusals(t *testing.T, c *CatchUp) []string {
@@ -65,7 +67,10 @@ func TestCatchUpAdminReplyFits(t *testing.T) {
 		o.Lag, streams = append(o.Lag, l), append(streams, r)
 	}
 	lag := boundedLag(o)
-	lag.Retention = &admin.Retention{Refused: []string{noLeaseHolder, cutText(long.Error()), cutText(long.Error()), cutText(long.Error())}, CheckpointsBlocked: math.MaxInt}
+	lag.Retention = &admin.Retention{Refused: []string{noLeaseHolder, cutText(long.Error()), cutText(long.Error()), cutText(long.Error())}, CheckpointsBlocked: math.MaxInt,
+		Archive: adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{}, long }, time.Now())}
+	lag.Retention.Archive.Free, lag.Retention.Archive.Total, lag.Retention.Archive.Limit = math.MaxUint64, math.MaxUint64, math.MaxUint64
+	lag.AdmissionFull = math.MaxUint64
 	lag.Retention.Streams, lag.Retention.Omitted = boundedStreams(streams)
 	lag.Ledger = &admin.Ledger{State: strings.Repeat("x", adminTextBytes), IDs: math.MaxInt, Objects: math.MaxInt, Limit: math.MaxInt}
 	lag.Retirement = largestRetirement(t, long)

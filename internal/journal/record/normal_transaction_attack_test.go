@@ -55,8 +55,15 @@ func attackSpec(r *rand.Rand) fsapi.TransactionSpec {
 	if s.Operation == fsapi.Link {
 		s.Replacement = fsapi.NoReplace
 	}
+	object := func() (o fsapi.ExpectedObject) {
+		if r.IntN(2) == 0 {
+			o = fsapi.ExpectedObject{Set: true, Value: ObjectID{Home: attackUUID(r), Allocation: attackUUID(r)}}
+		}
+		return o
+	}
+	s.ExpectedSource = object()
 	if r.IntN(2) == 0 {
-		s.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: ObjectID{Home: attackUUID(r), Allocation: attackUUID(r)}}
+		s.Version, s.SourceParentObject, s.DestinationParentObject = fsapi.TransactionVersionParents, object(), object()
 	}
 	return s
 }
@@ -71,8 +78,10 @@ func attackSpecOf(o OriginalRequest) fsapi.TransactionSpec {
 	}
 	s := fsapi.TransactionSpec{Version: o.Version, ID: o.ID, Operation: fsapi.NamespaceOperation(o.Operation), Replacement: fsapi.ReplacementPolicy(o.Replacement), Source: fsapi.Endpoint(o.Source), Destination: fsapi.Endpoint(o.Destination),
 		SourceParent: revision(o.SourceParent), SourceName: revision(o.SourceName), DestinationParent: revision(o.DestinationParent), DestinationName: revision(o.DestinationName)}
-	if o.ExpectedSource != nil {
-		s.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: *o.ExpectedSource}
+	for from, to := range map[*ObjectID]*fsapi.ExpectedObject{o.ExpectedSource: &s.ExpectedSource, o.SourceParentObject: &s.SourceParentObject, o.DestinationParentObject: &s.DestinationParentObject} {
+		if from != nil {
+			*to = fsapi.ExpectedObject{Set: true, Value: *from}
+		}
 	}
 	return s
 }
@@ -95,7 +104,7 @@ func TestAttackEveryRequestArrivesAsItWas(t *testing.T) {
 		for g := range groups {
 			groups[g] = uint32(g) * 3
 		}
-		sent := TransactionExecute{Ask: attackUUID(r), Original: wire, Credentials: Credentials{UID: r.Uint32(), GID: r.Uint32(), Groups: groups}}
+		sent := TransactionExecute{Ask: attackUUID(r), Operation: attackUUID(r), Original: wire, Credentials: Credentials{UID: r.Uint32(), GID: r.Uint32(), Groups: groups}}
 		b, err := EncodeControl(NormalControl{f.oa, sent})
 		if err != nil {
 			t.Fatalf("%d: %v", i, err)
@@ -109,7 +118,7 @@ func TestAttackEveryRequestArrivesAsItWas(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%d: A cannot rebuild the request: %v", i, err)
 		}
-		if !back.Equal(original) || got.Credentials.UID != sent.Credentials.UID || got.Credentials.GID != sent.Credentials.GID || !slices.Equal(got.Credentials.Groups, groups) {
+		if !back.Equal(original) || got.Operation != sent.Operation || got.Credentials.UID != sent.Credentials.UID || got.Credentials.GID != sent.Credentials.GID || !slices.Equal(got.Credentials.Groups, groups) {
 			t.Fatalf("%d: A sees another request", i)
 		}
 	}
@@ -255,23 +264,26 @@ func TestAttackDecodingRoom(t *testing.T) {
 	}
 }
 
-// These document what the format cannot say, for the decision to be taken before
-// a key offers the feature. A change here is a change of the format.
-func TestAttackWhatTheFormatCannotSay(t *testing.T) {
+// Three findings of the first review, cured: a refusal of a later version, an
+// answer about other bytes, and an answer that denies the request it was given.
+func TestAttackWhatTheFormatCanSayNow(t *testing.T) {
 	f := newControlFixture(t)
-	ask := NormalControl{f.oa, TransactionExecute{Ask: fixtureUUID(0xe1), Original: txnOriginal(), Credentials: f.g.Credentials}}
+	ask := NormalControl{f.oa, TransactionExecute{Ask: fixtureUUID(0xe1), Operation: fixtureUUID(0xf1), Original: txnOriginal(), Credentials: f.g.Credentials}}
 	refusal, err := marshal(TransactionRefusal{Ask: fixtureUUID(0xe1), Kind: ControlTransactionExecuteKind, Reason: TransactionNoService})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reason := range []byte{0, 2, 3, 255} { // a second reason ends the session of every reader of today
+	for _, reason := range []byte{0, 2, 3, 255} { // an unknown reason is a refusal of this ask, as NO_SERVICE is
 		refusal[len(refusal)-1] = reason
-		if _, err := DecodeControl(rawTransaction(t, f.ao, ControlTransactionRefusalKind, refusal)); err == nil {
-			t.Fatalf("reason %d decodes: the finding is cured, change this test", reason)
+		c, err := DecodeControl(rawTransaction(t, f.ao, ControlTransactionRefusalKind, refusal))
+		if (err == nil) != (reason != 0) {
+			t.Fatalf("reason %d: %v", reason, err)
+		}
+		if err == nil && (c.Payload.(TransactionRefusal).Reason != reason || CheckTransactionAnswer(ask, c) != nil) {
+			t.Fatalf("reason %d does not answer its ask", reason)
 		}
 	}
-	// A COMMIT of other bytes under the same ID passes as the answer to this
-	// Execute: the digest is there, and the check does not compare it.
+	// A COMMIT of other bytes under the same ID is no answer to this Execute.
 	request, err := EncodeOriginal(txnOriginal())
 	if err != nil {
 		t.Fatal(err)
@@ -281,16 +293,20 @@ func TestAttackWhatTheFormatCannotSay(t *testing.T) {
 		t.Fatal("fixture", err)
 	}
 	other := txnCommitted()
+	if fsapi.Digest(other.Digest) != original.Digest() || CheckTransactionAnswer(ask, NormalControl{f.ao, other}) != nil {
+		t.Fatal("the commit of this request is refused")
+	}
+	other.Digest[0]++
 	if fsapi.Digest(other.Digest) == original.Digest() {
 		t.Fatal("fixture: the digests agree")
 	}
-	if err := CheckTransactionAnswer(ask, NormalControl{f.ao, other}); err != nil {
-		t.Fatalf("the digest is compared: the finding is cured, change this test: %v", err)
+	if err := CheckTransactionAnswer(ask, NormalControl{f.ao, other}); err == nil {
+		t.Fatal("a commit of other bytes passes")
 	}
 	// UNKNOWN_ID proves that a request is absent. As the answer to an Execute it
-	// contradicts itself, and passes.
+	// contradicts itself.
 	unknown := TransactionAnswer{Ask: fixtureUUID(0xe1), ID: fixtureRequestID(), State: uint8(fsapi.Rejected), Code: uint8(fsapi.UnknownID)}
-	if err := CheckTransactionAnswer(ask, NormalControl{f.ao, unknown}); err != nil {
-		t.Fatalf("the finding is cured, change this test: %v", err)
+	if err := CheckTransactionAnswer(ask, NormalControl{f.ao, unknown}); err == nil {
+		t.Fatal("UNKNOWN_ID passes as the answer to an Execute")
 	}
 }

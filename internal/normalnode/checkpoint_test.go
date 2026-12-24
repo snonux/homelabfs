@@ -82,6 +82,8 @@ type checkpointWorld struct {
 	// leases, when set, gives every producer a new lease holder, leaser.
 	leases *CheckpointLeaserOptions
 	leaser *CheckpointLeaser
+	// space is what the disk of the archive answers; nil is a large empty one.
+	space func() (vfs.Space, error)
 }
 
 func newCheckpointWorld(t *testing.T) *checkpointWorld {
@@ -139,6 +141,12 @@ func (c *checkpointWorld) producer() {
 		}
 	}
 	p, err := newCheckpointer(c.a, CheckpointOptions{Backend: c.disk, Drain: gcWait, Leaser: c.leaser,
+		Space: func(context.Context) (vfs.Space, error) {
+			if c.space != nil {
+				return c.space()
+			}
+			return vfs.Space{Total: 1 << 40, Free: 1 << 40}, nil
+		},
 		Promise: func(context.Context, record.NormalAuthority) (*record.NormalRef, error) { return nil, nil },
 		Streams: func(context.Context, record.NormalAuthority) ([]CheckpointStream, error) {
 			var out []CheckpointStream
@@ -617,7 +625,7 @@ func TestCheckpointsAreOffByDefault(t *testing.T) {
 	}
 	c := newCheckpointWorld(t)
 	for name, edit := range map[string]func(*CheckpointOptions){"backend": func(o *CheckpointOptions) { o.Backend = nil }, "streams": func(o *CheckpointOptions) { o.Streams = nil },
-		"promise": func(o *CheckpointOptions) { o.Promise = nil }, "interval": func(o *CheckpointOptions) { o.Interval = -1 }, "drain": func(o *CheckpointOptions) { o.Drain = -1 }} {
+		"promise": func(o *CheckpointOptions) { o.Promise = nil }, "space": func(o *CheckpointOptions) { o.Space = nil }, "interval": func(o *CheckpointOptions) { o.Interval = -1 }, "drain": func(o *CheckpointOptions) { o.Drain = -1 }} {
 		o := c.p.o
 		edit(&o)
 		if _, err := newCheckpointer(c.a, o); err == nil {

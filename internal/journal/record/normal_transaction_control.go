@@ -2,6 +2,7 @@ package record
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -15,13 +16,20 @@ import (
 
 // MaxTransactionControl bounds a transaction body after its header. The
 // largest valid one, an Execute of two longest paths with 1024 groups, has
-// 40,169 bytes.
+// 40,251 bytes.
 const MaxTransactionControl = 48 << 10
 
+// MaxTransactionOperations is one for the session's record and one for the
+// affinity of each volume of the largest authority.
+const MaxTransactionOperations = 65
+
 // TransactionExecute is kind 40, O to A. Ask is fresh for each message and
-// names its answer; the request's identity is Original.ID.
+// names its answer; the request's identity is Original.ID. O, the header's
+// sender, is the origin of every phase grant and owns Operation, which they
+// carry, before it sends (Transactions, part 4).
 type TransactionExecute struct {
 	Ask         UUID
+	Operation   UUID
 	Original    OriginalRequest
 	Credentials Credentials
 }
@@ -47,10 +55,13 @@ const (
 )
 
 // TransactionSession is kind 43, O to A: register a session, or advance its
-// floor through Through and, with Close, end it for good.
+// floor through Through and, with Close, end it for good. Operations are O's:
+// for REGISTER the session's and one for each volume of the authority in its
+// order, for RETIRE the floor's if Through is set and the tombstone's if Close is.
 type TransactionSession struct {
 	Ask         UUID
-	Op          uint8 `wire:"enum=1:2"`
+	Op          uint8  `wire:"enum=1:2"`
+	Operations  []UUID `wire:"min=1,max=65"`
 	Session     fsapi.SessionID
 	Through     uint64
 	Close       bool
@@ -105,11 +116,12 @@ const TransactionNoService uint8 = 1
 
 // TransactionRefusal is kind 46, A to O: the ask of kind Kind was not looked
 // at. It says nothing about the transaction or session the ask names, which
-// an earlier lifetime of A may have served, so it is no Rejected outcome.
+// an earlier lifetime of A may have served, so it is no Rejected outcome. A
+// reason the reader does not know means the same.
 type TransactionRefusal struct {
 	Ask    UUID
 	Kind   uint16 `wire:"enum=40:43"`
-	Reason uint8  `wire:"enum=1:1"`
+	Reason uint8  `wire:"min=1"`
 }
 
 // TransactionControl reports whether payload is one of kinds 40 to 46.
@@ -157,16 +169,32 @@ func transactionPayload(kind uint16) any {
 func validateTransactionControl(value any) (valid, ok bool) {
 	switch v := value.(type) {
 	case TransactionSession:
-		if v.Op == TransactionRegister {
-			return v.Through == 0 && !v.Close, true
-		}
-		return v.Through != 0 || v.Close, true
+		return validTransactionSession(v), true
 	case TransactionAnswer:
 		return v.Outcome().Validate() == nil, true
 	case TransactionSessionAnswer:
 		return v.Outcome().Validate() == nil, true
 	}
 	return false, false
+}
+
+func validTransactionSession(v TransactionSession) bool {
+	for i, operation := range v.Operations {
+		if slices.Contains(v.Operations[:i], operation) {
+			return false
+		}
+	}
+	if v.Op == TransactionRegister {
+		return v.Through == 0 && !v.Close && len(v.Operations) > 1
+	}
+	records := 0
+	if v.Through != 0 {
+		records++
+	}
+	if v.Close {
+		records++
+	}
+	return len(v.Operations) == records
 }
 
 // NewTransactionAnswer puts o on the wire as the answer to ask.
@@ -219,7 +247,9 @@ func (a TransactionSessionAnswer) Outcome() fsapi.SessionOutcome {
 
 // CheckTransactionAnswer checks an answer or refusal against the exact ask:
 // the same Ask on the same session in the other direction, the kind that
-// answers it, and the same transaction or session.
+// answers it, and the same transaction or session. An answer to an Execute also
+// speaks of the request's own bytes: see answersRequest. O compares the digest
+// itself for a Cancel or Status, which carry no request.
 func CheckTransactionAnswer(ask, answer NormalControl) error {
 	id, kind, ok := TransactionAsk(ask.Payload)
 	back := answer.Header
@@ -236,6 +266,7 @@ func CheckTransactionAnswer(ask, answer NormalControl) error {
 		switch p := ask.Payload.(type) {
 		case TransactionExecute:
 			asked = p.Original.ID
+			ok = ok && answersRequest(p.Original, a)
 		case TransactionCancel:
 			asked = p.ID
 		case TransactionStatus:
@@ -247,4 +278,16 @@ func CheckTransactionAnswer(ask, answer NormalControl) error {
 		return failure("transaction answer differs from its ask")
 	}
 	return nil
+}
+
+// answersRequest refuses an answer that contradicts the request it was given:
+// UNKNOWN_ID says that A never saw it, and a claim is of the same bytes unless
+// the answer is ID_CONFLICT, which is of other ones.
+func answersRequest(request OriginalRequest, a TransactionAnswer) bool {
+	b, err := marshal(request)
+	if err != nil || a.State == uint8(fsapi.Rejected) && a.Code == uint8(fsapi.UnknownID) {
+		return false
+	}
+	conflict := a.State == uint8(fsapi.Rejected) && a.Code == uint8(fsapi.IDConflict)
+	return !a.Claimed || (a.Digest == sha256.Sum256(b)) != conflict
 }

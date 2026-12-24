@@ -43,6 +43,7 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	}
 	lag := boundedLag(r.delivery.observe())
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
+	lag.AdmissionFull = c.repl.AdmissionDenied()
 	if r.receiver != nil {
 		c.mu.RLock()
 		refused := c.refusedCopies(r)
@@ -135,7 +136,7 @@ func rank(e admin.LagEntry) int {
 }
 
 func (c *CatchUp) adminRetention(r *catchUpRound) *admin.Retention {
-	out := &admin.Retention{Refused: c.refusals(r), Streams: []admin.RetentionStream{}}
+	out := &admin.Retention{Refused: c.refusals(r), Streams: []admin.RetentionStream{}, Archive: c.room.Load()}
 	if r.receiver != nil {
 		for _, s := range r.receiver.Copies() {
 			if r.receiver.Status(s).Blocked {

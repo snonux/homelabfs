@@ -297,8 +297,12 @@ func originalRequest(r record.OriginalRequest) (fsapi.OriginalRequest, error) {
 	spec := fsapi.TransactionSpec{Version: r.Version, ID: r.ID, Operation: fsapi.NamespaceOperation(r.Operation), Source: endpoint(r.Source), Destination: endpoint(r.Destination),
 		Replacement: fsapi.ReplacementPolicy(r.Replacement), SourceParent: revision(r.SourceParent), SourceName: revision(r.SourceName),
 		DestinationParent: revision(r.DestinationParent), DestinationName: revision(r.DestinationName)}
-	if r.ExpectedSource != nil {
-		spec.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: *r.ExpectedSource}
+	object := func(v *fsapi.ObjectID) fsapi.ExpectedObject {
+		if v == nil {
+			return fsapi.ExpectedObject{}
+		}
+		return fsapi.ExpectedObject{Set: true, Value: *v}
 	}
+	spec.ExpectedSource, spec.SourceParentObject, spec.DestinationParentObject = object(r.ExpectedSource), object(r.SourceParentObject), object(r.DestinationParentObject)
 	return fsapi.NewOriginalRequest(spec)
 }
