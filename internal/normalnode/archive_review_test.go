@@ -133,6 +133,26 @@ func TestReviewHungSpaceStopsTheLoop(t *testing.T) {
 	<-svc.done
 }
 
+// The loop asks again in each turn, so that the socket sees the disk fill and empty.
+func TestReviewSpaceIsAskedAgain(t *testing.T) {
+	c := newCatchUpWorld(t, 703)
+	var free atomic.Uint64
+	free.Store(1 << 40)
+	svc := c.reviewSpin(roleB, func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: free.Load()}, nil })
+	defer func() { svc.cancel(); <-svc.done }()
+	shows := func(state string) func() bool {
+		return func() bool {
+			lag, err := svc.AdminReplicationLag(t.Context())
+			return err == nil && lag.Retention.Archive != nil && lag.Retention.Archive.State == state
+		}
+	}
+	c.await("room", shows("OK"))
+	free.Store(1)
+	c.await("a full disk", shows("FULL"))
+	free.Store(1 << 40)
+	c.await("room again", shows("OK"))
+}
+
 // For comparison, the same with a disk that hangs in the write of a checkpoint, which the loop
 // does without this slice: it confirms nothing either, and Close waits too.
 func TestReviewHungWriteStopsTheLoopToo(t *testing.T) {
