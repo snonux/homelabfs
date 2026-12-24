@@ -13,7 +13,9 @@
 The [Stage 2 runner](Live-smoke-runner.md) implements local planning, a pinned
 deployment-adapter protocol, bounded Rocky probes, evidence validation and
 failure preservation. Deployed management/inspection APIs and their adapter
-remain required inputs; no live execution is implied.
+remain required inputs; no live execution is implied. The replica checks (L07, L08
+and replica readiness in L01) cannot pass today, because a volume served over NFS has
+no replicas yet ([what is missing](Live-smoke-runner.md#remaining-slices-of-the-adapter-cw3)).
 
 ## Entry conditions
 

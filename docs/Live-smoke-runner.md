@@ -11,7 +11,9 @@
 > (2026-12-24) the protocol is `hfs-live-v2`; plans, requests and receipts of the
 > 9p version are refused. **There is no deployment adapter yet**, so no smoke run
 > is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
-
+> **The replica checks (`replicas-ready`, L07, L08) cannot pass today**, whatever a
+> plan names as `replicas`: a volume served over NFS has none. They are mandatory, so
+> the baseline as a whole cannot pass either.
 
 `cmd/hfs-lab` supports `stage: "stage2"`, `profile: "live-smoke"` using the
 same hash-bound approval, atomic journal, uncertainty/reconciliation handling,
@@ -88,8 +90,10 @@ ID as `name`, `kind: "smoke-volume"`, guest as `target`, guest mount as
 namespaces above. `host_dir` is the run-owned directory of the serving daemon on
 the host; nothing is mounted there. `nfs_server` and `nfs_port` are the daemon's
 `nfs_listen`, with its limits: one private address in its usual spelling, and a
-port of 1024-65535 that is not 2049. The daemon exports only `/`, so the port, not
-the path, tells volumes apart. Controller state and evidence directories cannot overlap each other
+port of 1024-65535 that is not 2049. It must be IPv4: the kernel lists a mount over
+IPv6 with `proto=tcp6`, which the mount check does not accept. The daemon exports
+only `/`, so server and port, not the path, tell volumes apart: no two volumes of a
+plan may name the same pair, also not on two hosts that use one host-only address. Controller state and evidence directories cannot overlap each other
 or these mounts. Neither raw backing trees nor existing application volumes
 are permitted.
 
@@ -204,8 +208,20 @@ This is the mount that the CSI node service makes and accepts
 it; `tools/lab/testdata/smoke-nfs-mounts.json` tests both with the same accepted and
 refused mounts. An option listed twice, or no address shown, is refused.
 
-After a failed run L10 does not judge the mount: a wrong mount may be what failed,
-and it must still be possible to unpublish it normally.
+`nfs` holds one mount and no count, so the driver cannot see that two are stacked at
+the guest mount. The probe refuses that. In `create`, L07, L08 and L10, where no probe
+runs, the adapter must count the lines itself and refuse any number but one.
+
+**L10 and whose mount it is.** The adapter unmounts only the mount that it recorded
+making: at `create` it records mount ID, device and source, and in every L10, after a
+clean run too, it compares them just before the unmount, and before it deletes
+anything. If they differ, or it has no record, it leaves the mount as it is and fails
+L10. The driver cannot protect a foreign mount: it sees the receipt only afterwards.
+
+After a failed run the driver does not judge the mount: a wrong mount may be what
+failed, and it must still be possible to unpublish the adapter's own. The receipt for
+an existing volume must still hold `nfs`, so that the report says what was unmounted,
+and in every receipt `filesystem` must be the same as `nfs.type`.
 
 L07/L08 receipts include a nonzero run checkpoint, an external expected
 `oracle_digest`, and exactly the configured
@@ -313,11 +329,11 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | Slice | Content | Missing in the daemon |
 |---|---|---|
 | A1 Transport | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
-| A2 Host facts, `preflight`, L01 | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness | `nfs-status` names neither the volume nor the root's inode number (only a daemon with `nfs_csi` gives it, at `Stage`). The running binary's version is only in `metrics` (`homelabfs_build_info`, needs the `metrics` key), without the binary's hash. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
-| A3 `create` and clean L10 | Create one run-owned volume, serve it, mount it in the guest; after a clean run unmount normally, stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
+| A2 Host facts, `preflight`, L01 | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` names neither the volume nor the root's inode number (only a daemon with `nfs_csi` gives it, at `Stage`). The running binary's version is only in `metrics` (`homelabfs_build_info`, needs the `metrics` key), without the binary's hash. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
+| A3 `create` and clean L10 | Create one run-owned volume, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
 | A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
-| A5 Failed run | Stop clients, normal unmount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
-| A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas** and its epoch is always 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
+| A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
+| A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
 
 Order: A1, A2, A3, A4, A5; A6 waits for the distributed core behind NFS. Until A6 the
 baseline cannot pass, because L07 and L08 are mandatory. Defaults recorded here

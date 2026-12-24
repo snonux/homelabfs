@@ -45,11 +45,16 @@ type SmokeNFSMount struct {
 
 // checkSmokeServer holds a plan's server and port to what nfs-serve accepts
 // (internal/daemoncli, nfsSettingsOf): one private address and no standard port,
-// so a plan can name neither a host's own NFS server nor a public one.
+// so a plan can name neither a host's own NFS server nor a public one. It refuses
+// IPv6, which nfs-serve accepts: the kernel lists such a mount with proto=tcp6, and
+// the option rule accepts only proto=tcp, so the run could never pass.
 func checkSmokeServer(v SmokeVolume) error {
 	a, err := netip.ParseAddr(v.NFSServer)
 	if err != nil || a.String() != v.NFSServer || a.Zone() != "" || a.Is4In6() || !a.IsPrivate() {
 		return fmt.Errorf("live NFS server must be one plain private IP address: %q", v.NFSServer)
+	}
+	if a.Is6() {
+		return fmt.Errorf("live NFS server must be IPv4, the mount rule does not know IPv6: %q", v.NFSServer)
 	}
 	if v.NFSPort < 1024 || v.NFSPort > 65535 || v.NFSPort == 2049 {
 		return fmt.Errorf("live NFS port must be 1024-65535 and not 2049: %d", v.NFSPort)
@@ -57,10 +62,11 @@ func checkSmokeServer(v SmokeVolume) error {
 	return nil
 }
 
-// checkSmokeMount refuses every mount but the approved one: another server, port
-// or path, another version, a soft mount or any other option than the deployed
-// profile, a directory below the mount point, and a root that is not the one the
-// daemon exports. v is from a validated plan.
+// checkSmokeMount refuses a mount of another server, port, path or version, one
+// that lacks an option of the deployed profile or has one that the node service's
+// rule names as unwanted (soft among them), a directory below the mount point, and a
+// root that is not the one the daemon exports. An option that the rule does not know,
+// such as nconnect or fatal_neterrors, passes. v is from a validated plan.
 func checkSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
 	if m == nil {
 		return errors.New("receipt has no observed NFS mount")

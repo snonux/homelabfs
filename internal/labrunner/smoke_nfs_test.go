@@ -86,14 +86,24 @@ func TestSmokeMountRefusals(t *testing.T) {
 	}
 }
 
+// A plan names no IPv6 server, because the mount that a kernel then lists
+// (proto=tcp6, mountproto=tcp6) is refused.
 func TestSmokeMountOverIPv6(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	p.Live.Volumes[0].NFSServer = "fd00::1"
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "must be IPv4") {
+		t.Errorf("plan with an IPv6 server: %v", err)
+	}
 	m := readSmokeMounts(t)
-	raw := strings.ReplaceAll(strings.ReplaceAll(string(m.Accepted), "172.31.254.1:/", "[fd00::1]:/"), "172.31.254.1", "fd00::1")
+	raw := strings.NewReplacer("172.31.254.1:/", "[fd00::1]:/", "172.31.254.1", "fd00::1", "proto=tcp", "proto=tcp6").Replace(string(m.Accepted))
 	m.Accepted = json.RawMessage(raw)
 	mount := smokeMount(t, m, nil)
 	mount.DaemonListen = "[fd00::1]:32049"
-	if err := checkSmokeMount(SmokeVolume{NFSServer: "fd00::1", NFSPort: m.Port}, mount); err != nil {
-		t.Fatal(err)
+	if shown := strings.Join(mount.SuperOptions, ","); !strings.Contains(shown, ",proto=tcp6,") || !strings.Contains(shown, ",mountproto=tcp6,") {
+		t.Fatalf("not the kernel's form: %s", shown)
+	}
+	if err := checkSmokeMount(SmokeVolume{NFSServer: "fd00::1", NFSPort: m.Port}, mount); err == nil || !strings.Contains(err.Error(), "proto=tcp") {
+		t.Errorf("mount over IPv6: %v", err)
 	}
 }
 
@@ -131,6 +141,8 @@ func TestSmokeReceiptNeedsTheNFSMount(t *testing.T) {
 		"soft":            func(r *SmokeReceipt) { r.NFS.SuperOptions = append(r.NFS.SuperOptions, "soft") },
 		"9p":              func(r *SmokeReceipt) { r.Filesystem = "9p" },
 		"NFSv4":           func(r *SmokeReceipt) { r.Filesystem = "nfs4" },
+		"NFSv4, said so":  func(r *SmokeReceipt) { r.Filesystem, r.NFS.Type = "nfs4", "nfs4" },
+		"9p, said so":     func(r *SmokeReceipt) { r.Filesystem, r.NFS.Type = "9p", "9p" },
 		"host FUSE mount": func(r *SmokeReceipt) { r.HostFilesystem = "homelabfs-fuse" },
 		"host NFS server": func(r *SmokeReceipt) { r.HostFilesystem = "nfsd" },
 		"old protocol":    func(r *SmokeReceipt) { r.Protocol = "hfs-live-v1" },

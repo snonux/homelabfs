@@ -203,15 +203,15 @@ func TestSmokeDriverAndProbeAgree(t *testing.T) {
 	}
 }
 
-// REVIEW cw3, finding "IPv6": a plan may name a unique local IPv6 server, but the
-// kernel lists such a mount with proto=tcp6 and mountproto=tcp6 (and refuses
-// proto=tcp for it), so no real one is ever accepted. That fails closed. Change
-// this test when a plan refuses IPv6 or the rule learns tcp6.
-func TestSmokeRealIPv6MountIsRefusedToday(t *testing.T) {
+// Review 1 of cw3, finding "IPv6", cured: the kernel lists a mount of an IPv6 server
+// with proto=tcp6 and mountproto=tcp6 (and refuses proto=tcp for it), which neither
+// copy of the rule accepts. So a plan refuses such a server. Change this test when
+// the rule learns tcp6.
+func TestSmokeIPv6IsRefusedInThePlanAndAsAMount(t *testing.T) {
 	p, _, _ := liveFixture(t)
 	p.Live.Volumes[0].NFSServer = "fd00::1"
-	if err := p.Validate(); err != nil {
-		t.Fatalf("the plan refuses IPv6 now: %v", err)
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "IPv6") {
+		t.Fatalf("the plan does not refuse IPv6 by name: %v", err)
 	}
 	fixture := readSmokeMounts(t)
 	m := smokeMount(t, fixture, nil)
@@ -269,18 +269,28 @@ func twoVolumes(t *testing.T) Plan {
 	return p
 }
 
-// REVIEW cw3, finding "shared endpoint": the port tells volumes apart, but two
-// volumes of one owner may name the same address and port. With 9p the export was
-// the unique volume ID. When the plan refuses this, expect an error here.
-func TestSmokePlanAcceptsOneEndpointForTwoVolumesToday(t *testing.T) {
+// Review 1 of cw3, finding "shared endpoint", cured: server and port tell volumes
+// apart, so no two volumes may name the same, also not on two hosts.
+func TestSmokePlanRefusesOneEndpointForTwoVolumes(t *testing.T) {
 	p := twoVolumes(t)
 	a, b := p.Live.Volumes[0], p.Live.Volumes[1]
 	if a.ID == b.ID || a.Owner != b.Owner || a.NFSServer != b.NFSServer || a.NFSPort != b.NFSPort {
 		t.Fatal("the plan does not show the case")
 	}
-	if err := p.Validate(); err != nil {
-		t.Fatalf("refused now: %v", err)
+	refused := func(name string) {
+		t.Helper()
+		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "named twice") {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
+	refused("one owner")
+	p.Live.Volumes[1].Owner, p.Targets[1].Host = "f1", "f1"
+	refused("two owners")
+	p.Live.Volumes[1].NFSServer = "172.31.254.2"
+	if err := p.Validate(); err != nil {
+		t.Fatalf("two servers are refused: %v", err)
+	}
+	p.Live.Volumes[1].NFSServer = a.NFSServer
 	p.Live.Volumes[1].NFSPort++
 	if err := p.Validate(); err != nil {
 		t.Fatalf("two ports are refused: %v", err)
@@ -293,13 +303,15 @@ func TestSmokeFailedRunStaysFailedWhateverCleanupSaw(t *testing.T) {
 		change func(*SmokeReceipt)
 		status string
 	}{
+		// The driver sees it only afterwards: that the adapter unmounts nothing that it
+		// did not make is a rule for the adapter (docs/Live-smoke-runner.md).
 		"another server's mount": {func(r *SmokeReceipt) { r.NFS.Source = "10.0.0.9:/data/nfs" }, "passed"},
-		// REVIEW cw3, finding "L10 evidence": these two pass, so the report of the
-		// failed run does not say which mount was removed, or contradicts itself.
-		"no observed mount":     {func(r *SmokeReceipt) { r.NFS = nil }, "passed"},
-		"nfs outside, 9p in it": {func(r *SmokeReceipt) { r.NFS.Type = "9p" }, "passed"},
-		// And an honest report of a mount of another type cannot pass.
-		"NFSv4 mount, said so": {func(r *SmokeReceipt) { r.Filesystem, r.NFS.Type = "nfs4", "nfs4" }, "failed"},
+		// Review 1 of cw3, finding "L10 evidence", cured: the report says which mount
+		// was removed, does not contradict itself, and may honestly name a wrong type.
+		"no observed mount":     {func(r *SmokeReceipt) { r.NFS = nil }, "failed"},
+		"mount without a type":  {func(r *SmokeReceipt) { r.Filesystem, r.NFS.Type = "", "" }, "failed"},
+		"nfs outside, 9p in it": {func(r *SmokeReceipt) { r.NFS.Type = "9p" }, "failed"},
+		"NFSv4 mount, said so":  {func(r *SmokeReceipt) { r.Filesystem, r.NFS.Type = "nfs4", "nfs4" }, "passed"},
 		// Identity and inventory still count.
 		"another mount point": {func(r *SmokeReceipt) { r.Mount = "/data/nfs" }, "failed"},
 		"another guest":       {func(r *SmokeReceipt) { r.Guest = "r9" }, "failed"},

@@ -350,8 +350,9 @@ func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
 }
 
 // validateSmokeIdentity checks which volume the receipt speaks of and how the
-// guest reached it. The mount is not judged after a failed run: a wrong mount may
-// be what failed, and it must still be possible to unpublish it.
+// guest reached it. After a failed run an existing volume's receipt must still say
+// which mount was removed, but the mount is not judged: a wrong one may be what
+// failed, and the adapter must be able to unpublish the one that it made.
 func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) error {
 	preserving := req.Operation == "L10" && req.PreserveFailedData
 	if r.Guest != v.Guest || r.Owner != v.Owner || r.Mount != v.GuestMount || r.HostDir != v.HostDir || r.Export != v.Export {
@@ -363,8 +364,11 @@ func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) erro
 		}
 		return nil
 	}
-	if r.Epoch != v.Epoch || r.Filesystem != smokeFilesystem || r.HostFilesystem != smokeHostFilesystem {
+	if r.Epoch != v.Epoch || r.HostFilesystem != smokeHostFilesystem {
 		return errors.New("live evidence lacks the approved owner epoch and NFS/HomelabFS daemon chain")
+	}
+	if r.NFS == nil || r.NFS.Type == "" || r.Filesystem != r.NFS.Type {
+		return errors.New("receipt has no observed mount, or its filesystem is not the mount's type")
 	}
 	if preserving {
 		return nil

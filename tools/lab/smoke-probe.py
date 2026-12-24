@@ -38,6 +38,15 @@ SUPER_OPTIONS = ("rw", "vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard"
 UNWANTED = {"soft", "softerr", "softreval", "noac", "nocto", "noresvport", "fsc", "nosharecache"}
 
 
+def open_mountinfo(path="/proc/self/mountinfo"):
+    """Open a mount table so that one line is one mount, whatever its names hold.
+
+    The kernel escapes a line feed in a name, but neither a carriage return nor a
+    byte that is not UTF-8. Such a mount elsewhere in the guest is none of ours.
+    """
+    return open(path, encoding="utf-8", errors="surrogateescape", newline="\n")
+
+
 def mounts_at(target, lines):
     """Every mount that mountinfo lists at target, the lowest first."""
     found = []
@@ -209,7 +218,7 @@ class Probe:
         parent = os.path.dirname(mount)
         if os.path.realpath(parent) != parent:
             raise RuntimeError("smoke mount contains a symlink")
-        with open("/proc/self/mountinfo", encoding="utf-8") as source:
+        with open_mountinfo() as source:
             found = mounts_at(mount, source)
         if len(found) != 1:
             raise RuntimeError("expected exact deployed NFS mount/export is unavailable: %d mounts" % len(found))

@@ -3,8 +3,10 @@ package labrunner
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -137,9 +139,13 @@ func (p Plan) validateLiveArtifacts() error {
 	return nil
 }
 
+// validateSmokeVolumes refuses volumes that could be taken for one another. Every
+// export is "/", so server and port are what tells two volumes apart; they are
+// compared without the owner, because two hosts may use one host-only address.
 func (p Plan) validateSmokeVolumes() error {
 	l, b := p.Live, p.Budget
 	seen := map[string]bool{}
+	endpoints := map[string]bool{}
 	var size int64
 	for i, v := range l.Volumes {
 		prefix := "hfs-smoke-" + p.RunID + "-"
@@ -152,6 +158,11 @@ func (p Plan) validateSmokeVolumes() error {
 		if err := p.validateSmokeVolume(v, p.Targets[i], p.Resources[i]); err != nil {
 			return err
 		}
+		endpoint := net.JoinHostPort(v.NFSServer, strconv.Itoa(v.NFSPort))
+		if endpoints[endpoint] {
+			return fmt.Errorf("live volumes require different NFS servers or ports: %s is named twice", endpoint)
+		}
+		endpoints[endpoint] = true
 	}
 	return nil
 }
