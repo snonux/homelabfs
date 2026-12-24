@@ -118,6 +118,11 @@ func (c *Client) settle(command fsapi.Command, object fsapi.ObjectID, id fsapi.U
 	if status.Withdrawn { // this node stops (drain)
 		return fsapi.Result{Code: fsapi.Unavailable}
 	}
+	// The origin hears of a denial before the call does, and that ends the call's wait
+	// (origin.Wait). The reply alone counts if the origin was not admitted to it any more.
+	if status.Denied != nil {
+		reply = &record.NormalControl{Payload: *status.Denied}
+	}
 	if reply != nil && status.Grant == nil {
 		if code, denied := denial(*reply); denied {
 			o.Forget(id)

@@ -114,7 +114,7 @@ func (o *Origin) HandleCancelReply(c record.NormalControl) error {
 		return refused("CANCEL_REPLY header is not the installed sequencer session")
 	}
 	op := o.ops[r.Operation]
-	if op == nil || op.state != Cancelled || op.grantFrame != nil || r.State != cancelWithdrawn && r.State != cancelUnknown {
+	if op == nil || op.refused || op.state != Cancelled || op.grantFrame != nil || r.State != cancelWithdrawn && r.State != cancelUnknown {
 		return nil
 	}
 	op.withdrawn = true
