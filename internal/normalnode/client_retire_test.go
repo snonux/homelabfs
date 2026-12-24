@@ -752,6 +752,7 @@ func TestLeavingBytes(t *testing.T) {
 	size := peak(func() {
 		for i := range kept {
 			kept[i] = w.p.leaving(w.closureOfA(), cut)
+			kept[i].old = kept[i].cl.framesBelow(cut.Slot)
 		}
 	})
 	if per := size / (3 * rounds); per == 0 || per > leavingBytes {

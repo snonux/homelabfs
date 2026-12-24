@@ -101,6 +101,10 @@ func (s *Store) Begin(ctx context.Context) (*Observation, error) {
 	return &Observation{store: s, version: s.visible}, nil
 }
 
+// ErrFull is the NoSpace of a view that has all the claims or versions that it takes: the
+// only want of room that Retire ends. A full ledger comes first, for it never ends.
+var ErrFull = fmt.Errorf("logicalview: all claims or versions are taken: %w", fsapi.NoSpace)
+
 // Stage owns a complete replayable candidate at the current committed cut. It
 // reserves its immutable claim/allocation identities before returning success.
 // A single outstanding slot includes selected-but-unpublished outcomes.

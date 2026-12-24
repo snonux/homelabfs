@@ -169,8 +169,12 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if s.cfg.planner != nil {
 		planner = s.cfg.planner(c.planner)
 	}
+	view := publishingView{View: c.view, log: c.published}
+	if c.trust != nil {
+		view.later = func() bool { return s.makesRoom(c) }
+	}
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
 	if err != nil {
 		return err
 	}

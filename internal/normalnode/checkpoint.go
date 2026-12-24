@@ -150,10 +150,12 @@ type checkpointer struct {
 	// producer: both only for the retirement (client_retire.go).
 	back          freshRead
 	contradiction error
+	kept          bool // the pass under way found claims that cannot go yet, but later
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
 	pressed  uint64 // the slot that roomLow last asked for a pass at
+	looked   uint64 // the newest slot when the last pass began that left nothing to try
 	closed   bool
 	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }

@@ -151,12 +151,16 @@ func passMemory(t *testing.T, size int) (first, next, reserved uint64) {
 
 const daemonLedger = 32768
 
+// refusedAsFull reports whether a write got one of the two answers of a full view: "later"
+// while a pass may still make room (6c5e), and NoSpace.
+func refusedAsFull(code fsapi.Errno) bool { return code == fsapi.NoSpace || code == fsapi.Unavailable }
+
 // untilFull writes size bytes at a time until the view takes no more, and says how often.
 func (w *claimWorld) untilFull(file fsapi.ObjectID, size int) int {
 	w.t.Helper()
 	for n := 0; ; n++ {
 		code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, size)}).Code
-		if code == fsapi.NoSpace {
+		if refusedAsFull(code) {
 			return n
 		}
 		if code != fsapi.OK {

@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c5d are built, 6c5e (the frames go) is a
+> and the sub-slices with their tests. 6c0 to 6c5e are built, 6c6 and 6c7 are a
 > design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
@@ -436,7 +436,8 @@ successor of the current checkpoint. The rules, the steps and what a failure lea
 - A missing file is not healed, except that `Put` makes an artifact as ever: a disk that goes bad does not remove names.
 
 - If the view is full while a pass is running or due, a new request gets `Unavailable`
-  **before any grant**: it had no effect and may be tried again. `Machine.DenyQueued` does that.
+  **before any grant**: it had no effect and may be tried again. Built (6c5e) where the view refuses, after the plan, not with
+  `DenyQueued`: a repeated operation must still hear `Stale` ([why](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)).
 - If the last pass failed, it gets `NoSpace` as today: waiting may not help. A's log and
   the status name the reason.
 - A full ledger, volume or journal is not a full view: always the answer of today.
@@ -493,7 +494,7 @@ The findings of the reviews: D1 is in 6c2, D2 in 6c3, D3, D5 and D6 in 6c4, Y1 t
 baseline of version 2 for whole without its claims).
 
 **6c5: the view retires,** in four slices, in this order. The first two retire nothing and lift no limit; each can stay alone on `main`.
-There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e must come before 6c6, since `FrameStore` grows until then.
+There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before 6c6, since `FrameStore` grew until then.
 
 - **6c5a, the refusals** (conditions 1 and 7). **Built.** Nothing retires.
   `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a
@@ -501,12 +502,12 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e must come b
 - **6c5c, the store heals the newest checkpoint** (8, 10, with Z2 to Z4). **Built.** Nothing retires. `closurestore/heal.go`, `client_checkpoint_heal.go`.
   Tests beside them; new ones: `TestHealedFileIsDurableBeforeItIsUsed` (a healed name whose directory was not synced may be damaged again after a
   power cut, so nobody rests on it before) and `TestWholePointerToAnotherCheckpoint`.
-- **6c5d, the view retires** (9, 11, 12, with Z1 and Z5). **Built. 63 falls here.** Without 6c5e a full view answers `NoSpace` until the pass is done.
+- **6c5d, the view retires** (9, 11, 12, with Z1 and Z5). **Built. 63 falls here.**
   `client_retire.go`; what was decided is in [the release](Core-client-release.md#after-it-the-view-gives-the-claims-up-6c5d). Its tests: `client_retire_test.go`, a function for each
   condition. `TestRetireKilledAtEachStep`. `TestClientBeyond63`: 300 mutations with 200 creates (the client path has no delete), every file correct.
   `TestRetirementModel`: the seeded model of 2a and 6b with retirement, old frames again, lost sessions, disk errors of the store and a power loss: each
   acknowledged mutation once, each checkpoint complete, the frames of every retired slot on O's and on A's disk.
-- **6c5e, the frames go and a full view says "later".** `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
+- **6c5e, the frames go and a full view says "later".** **Built** ([what was decided](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)). `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
   `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
 
 **6c6: receipts leave the volume's bytes.** An image gets a receipt floor: receipts up to the

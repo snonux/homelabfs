@@ -187,7 +187,7 @@ func (w *retireWorld) lastHolds(want map[fsapi.ObjectID]string) {
 // complete, and the frames of every retired slot are on their origin's disk and on A's.
 func TestRetirementModel(t *testing.T) {
 	var tally modelTally
-	var retired, during, repeats atomic.Int64
+	var retired, during, repeats, forgotten atomic.Int64
 	seeds := producerSeeds(40000)
 	t.Run("seeds", func(t *testing.T) {
 		for _, seed := range seeds {
@@ -213,6 +213,7 @@ func TestRetirementModel(t *testing.T) {
 					t.Errorf("retired up to %d of %d", through, m.published())
 				}
 				repeats.Add(m.repeatsOldFrames()) // C is back, and may end a slot that was open
+				forgotten.Add(m.judgeFrames())
 				retired.Add(int64(m.judgeRetired(copies)))
 				if t.Failed() {
 					t.Logf("holder %d, step %d, fate %d, passes %v, slot %d", m.holder, m.step, m.fate, m.passes, m.occurrence)
@@ -220,9 +221,9 @@ func TestRetirementModel(t *testing.T) {
 			})
 		}
 	})
-	t.Logf("%d seeds: %d slots retired, %d while clients wrote, %d writes done, %d in doubt (%d applied), %d repeats, %d checkpoints, %d passes refused", tally.runs.Load(), retired.Load(), during.Load(),
+	t.Logf("%d seeds: %d slots retired, %d while clients wrote, %d without a frame in memory, %d writes done, %d in doubt (%d applied), %d repeats, %d checkpoints, %d passes refused", tally.runs.Load(), retired.Load(), during.Load(), forgotten.Load(),
 		tally.ok.Load(), tally.doubt.Load(), tally.applied.Load(), repeats.Load(), tally.checkpoints.Load(), tally.passesRefused.Load())
-	if n := int64(len(seeds)); tally.runs.Load() != n || during.Load() < 4*n || tally.applied.Load() == 0 || repeats.Load() < n || tally.passesRefused.Load() == 0 {
+	if n := int64(len(seeds)); tally.runs.Load() != n || during.Load() < 4*n || forgotten.Load() < 3*n || tally.applied.Load() == 0 || repeats.Load() < n || tally.passesRefused.Load() == 0 {
 		t.Error("the simulation exercises too little")
 	}
 }
@@ -268,6 +269,31 @@ func (m *model) repeatsOldFrames() (n int64) {
 		m.t.Errorf("repeats made slot %d of %d, and %d claims of %d", m.published(), slot, len(m.claims()), live)
 	}
 	return n
+}
+
+// judgeFrames wants A to have every frame behind the claims that the view still has, and
+// returns how many of the retired slots have none.
+func (m *model) judgeFrames() (forgotten int64) {
+	m.t.Helper()
+	cl := m.closureOfA()
+	for _, claim := range m.claims() {
+		l, refs, err := cl.behind(claim)
+		if l.answer != nil && err != nil {
+			m.t.Error(err)
+		}
+		for _, ref := range refs {
+			if _, held := cl.frames.Frame(ref); !held {
+				m.t.Errorf("slot %d is not retired, and its frame of kind %d is gone", l.slot(), ref.Kind)
+			}
+		}
+	}
+	bySlot, _ := m.stored()
+	for serial := uint64(1); serial <= m.nodes[roleA].r.adminRetirement(nil).Through; serial++ {
+		if len(bySlot[serial]) == 0 {
+			forgotten++
+		}
+	}
+	return forgotten
 }
 
 // judgeRetired wants the view to have no claim of a slot that the status calls retired, and

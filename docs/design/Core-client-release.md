@@ -1,15 +1,14 @@
 # A's memory role gives finished slots up (task 9d5, slice 6c2)
 
-> **What:** how A's memory role forgets finished slots and A's view then their claims (built, off by default), and how a copy whose last write was cut
+> **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, A copy
+> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, A copy
 > whose last frame was cut off, Before 6e (conditions for later). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
-It is the first part that gives memory up; the view follows (below). A's frame store keeps its copy
-of the frames until 6c5e. Without the key A holds every slot.
+It is the first part that gives memory up; the view and the frame store follow (below). Without the key A holds every slot.
 
 **When a slot may go.** Both must hold, and nothing else counts for one of them:
 
@@ -72,12 +71,56 @@ What one pass read counts for no other: the next one starts from nothing.
 - *A copy that ends before what the last checkpoint has of it* ends the pass, and names its origin.
 - *The hashes of whole claims* live for one pass. An artifact with claims that are left over is decoded once more in the next one.
 
-**The status.** `replication-lag` of A has `retirement`: `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
+**The status.** `replication-lag` of A has `retirement`: `last_pass` (why the producer's last pass failed, if it did), `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
 as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `WARNING(one-disk)`: as far as A knows, the slots of those
 origins are on one disk only. It is said too, without waiting for a pass, for a copy that is missing or ends before a frame of a retired slot (a new catch-up
 round knows only what it finds on the disk), and if the release finds damage in a later slot while the turn goes through. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
 
 **Tests.** `client_retire_test.go`, `client_retire_model_test.go`; in three real daemons `TestCheckpointsWithThePermanentLedger`.
+
+## The frames go, and a full view says "later" (6c5e)
+
+Built, with the same key. A's `FrameStore` held every frame of every slot. Right after a turn that went through it forgets each frame of a slot *below* K that
+this very pass read from A's disk, with exactly this hash: also frames of slots that were retired before, and frames that no claim names, such as the
+fragment of a cancelled mutation. A frame that the pass did not read stays, and the next pass looks again. K's own frames stay until a later K. A turn that takes
+nothing forgets nothing. Measured over 300 small writes with a checkpoint at every tenth (`TestFramesOfTheNewestCutStay`; the store alone, frames and
+their bytes right before a pass):
+
+| Mutations | Before 6c5e | With it |
+|---|---|---|
+| 100 | 800 frames, 1.11 MB | 88 frames, 0.12 MB |
+| 200 | 1,600 frames, 2.23 MB | the same |
+| 300 | 2,400 frames, 3.34 MB | the same |
+
+**Who still asks the `FrameStore`, and what a question for a forgotten frame gets.** "Forgotten" is always a retired slot below K.
+
+| Who asks | What it gets now |
+|---|---|
+| Fragment or choice again (`data`, `repeated`) | refused as `Stale`, not kept, and the session ends. Before, the memory role refused it |
+| DURABLE for a fragment or choice without its frame (`durable`) | it waits for the frame like one that overtook it: no answer, at most 64 in a session, gone with the session. The frame then is refused. Before, a choice was refused here and a fragment ignored |
+| Result again, with or without DURABLE | never asks: the answers table gives the first PUBLISHED and RESULT_ACCEPT |
+| CANCEL, a read that names its cut | never ask |
+| `accept` (is the acceptance there already?), the certificate in a result's DURABLE, `finished` | ask only for a slot that the memory role holds, and the role lets it go before the claim |
+| `isEvidence` | the choices of claims that the view still has are there. A frame that is gone counts as evidence, so nothing is dropped because of it |
+| The Machine (`choiceOutcome`) and the verifier | only frames of the slot under way. Its predecessor is checked against the view's cut; K's frames stay all the same |
+| `Machine.Resend`, after a session of B or C came back | never asks: it has the bytes of the slot under way. An older slot has nothing to send |
+| The delivery of A's stream to B and C, and its repeats | never ask: they read A's journal |
+| The producer (`behind`) | the choices of claims that are not retired: there |
+| Transition and transfer (`transferredPayload`), barriers | `Unavailable`, as for any frame that is missing. No daemon wires either |
+| Recovery, and a restart of A | never ask: the store is in RAM and starts empty; the journals have the frames |
+
+**A full view.** The mutation too many got `NoSpace`. Now it gets `Unavailable` ("later") while a pass may still make room. `NoSpace` stays:
+
+- after a pass that failed, until one succeeds, also while the next try runs; a pass that hangs counts as failed after 30 s. `last_pass` and the log say why;
+- without a producer, or once it is closed;
+- after a pass that saw this very slot as the newest one and left nothing to try: it made no room, so the next would not either;
+- without the key, and for a full ledger, volume or journal, whatever the passes do.
+
+Both answers come before any grant: no frame in A's journal, no slot, no ledger entry. The place is the one of before, the view's refusal of the candidate, and not
+`DenyQueued` as the design had it: that would answer before the plan, and an operation that was done and is sent again would hear "later" instead of
+`Stale`. Its client could then do it a second time. A pass that keeps the claims for now, since a copy is a moment behind, is not a failed one.
+
+**Tests.** `client_frames_test.go`; `TestRetirementModel` holds the store to the claims that are left.
 
 ## A copy whose last frame was cut off
 

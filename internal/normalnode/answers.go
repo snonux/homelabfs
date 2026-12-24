@@ -7,7 +7,8 @@ package normalnode
 // has no payload, and none is ever dropped: several mutations of one origin can be in
 // doubt at once, so no later message shows that an earlier answer arrived. The memory
 // role releases a slot only over its complete entry (client_release.go), and the view
-// retires its claim only over one (client_retire.go). The frame store still holds all.
+// retires its claim only over one (client_retire.go). After that the frame store forgets the slot too, and what comes
+// again is refused, or answered from here if it is the result.
 
 import (
 	"context"
