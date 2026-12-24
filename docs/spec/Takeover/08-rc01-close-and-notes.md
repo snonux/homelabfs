@@ -155,9 +155,29 @@ They are two distinct durable records and are never merged:
 
 | Record | Written by and when | Effect | Not |
 | --- | --- | --- | --- |
-| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and writes `FENCE_REQUESTED` (below). | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
+| `AUTHORITY_UNCERTAIN_DETECTED` | Each node, in its control root, when it detects loss or uncertainty of coordination authority (watch failure, quorum loss, failed registration read; the first one counts, [below](#t2-detection)). Fields: closure, installed authority hash, node launch, cause, a monotonic local ordinal and a diagnostic time. | The node gates new admissions and completions for that closure at once, keeps accepted work and writes `FENCE_REQUESTED` (below). | Not a close, not exclusion, not fence evidence. A paused process or an isolated cache can bypass the local gate. |
 | `FENCE_REQUESTED` | Each node, in its control root, right after its detection record, and sent to the controller when reachable. Fields: closure, installed authority hash, node launch, the detection ordinal. | A request intent only. The controller can turn it into a broker request only under an **allocated attempt**, because a `native-vm-stop-v1` request binds a recovery UUID, the predecessor and successor vectors and controller authorization. Without quorum no attempt can be allocated, so no broker request can start from it. | Not a broker request, not a fence. |
 | `FENCE_COMPLETED` | The controller, in its durable record, after it verified a fence attestation (or a cooperative `CLOSED(P)`) for one domain. Fields: domain, `P`, method (`COOPERATIVE` or `FENCED`), attestation or reply reference, and a controller ordinal. | It contributes one close record (P6). | Never written because of a detection record, elapsed time or etcd recovery. |
+
+<a id="t2-detection"></a>
+**What counts as detection (T2).** Decided 2026-12-24 under the owner's
+delegation; the owner may override. For a closure, each of these alone is the
+detection, and the gate closes at it: the **first** read of its registration that
+fails or times out; the first failure of its watch, whatever the reason; the first
+sign that quorum is lost. No second try, count or delay comes before the gate. The
+time limit of a read is a fixed part of that read, stated by the code, and no grace
+after it. A later good read opens nothing: only the three conditions below do.
+
+*Before:* the table said "at once" and [part 9](09-v1-authority-and-fence.md#explicit-serving-authority-no-clock-lease-assumption)
+"immediately ... once detected", and no text said whether one failed read is a
+detection.
+
+*Code:* the daemon gates nothing here. It reads the grants at its start
+(`promiseStartup`) and not again; the gate machine of `internal/recovery/fence` is
+not wired. So **no daemon may be able to reserve an attempt outside a test before it
+gates by this rule.** Condition 3 needs a controller that records the withdrawal,
+and in normal operation there is none. Who that is stays open; until it is decided
+and built, a closed gate stays closed.
 
 Lab and simulator reports print the two with their own ordinals and times.
 They never derive one from the other. Reestablishing etcd quorum erases
@@ -186,6 +206,165 @@ revokes that launch permanently, so such a closure never reopens under the
 unchanged authority. No hard cached-read expiry is promised while management
 is unavailable.
 
+### Proofs and requests in the steps (T2)
+
+Specification, task `ad5` (T2), 2026-12-24, for the
+[step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10). The rules
+below settle places where two texts contradicted each other. Each is **decided
+2026-12-24 under the owner's delegation; the owner may override.** *Before* names
+what the texts said, *Code* which code still follows that. Only text changed. Where
+the code is behind, the attempt refuses or waits, and no daemon runs the controller
+yet.
+
+<a id="t2-close-per-launch"></a>
+**One close per old launch (`C4`, `S3`, `I5`).** Under one attempt an old launch is
+closed in exactly one of two ways:
+
+- **by its own answers:** that very launch answered `CLOSED(P)` for every right
+  and domain that the inventory lists for it, and the answers are in the
+  controller's log (`C2`, and `C3` for its domains); or
+- **by exclusion:** a verified attestation that covers the launch and all of its
+  domains.
+
+`C4` and `S3` check this for each old launch. One attestation for one launch says
+nothing about another. A launch closed by its answers needs no attestation; if one
+of its answers is missing, it needs the exclusion. The answer of a later launch of
+the same node never closes the earlier one, even if the promise is on that node's
+disk. `I5` checks again what closed the launch: the recorded answers, or the
+attestation by the next rule.
+
+*Before:* `S3` wanted attestations "for every old launch", and
+[part 1](01-recovery-unit-and-restart.md#all-origin-transition-state-machine)
+exclusion of "every old access/choice domain", which a node that lives on and
+answered does not have. `C4` took "a `C2` or `C3` completion".
+
+*Code:* `transition.Steps` wants one class-3 or class-4 item at `S3` and at `I5`,
+whatever closed the launches, and does not itself look at each launch. An attempt
+in which every launch answered cannot complete `S3`.
+
+<a id="t2-guard-continuity"></a>
+**The guard after a recovery launch (`C3`, `I5`, restart of the controller).** The
+**first** check of an attestation wants the guard exactly as attested: same guard
+UUID, revision and bytes. Its COMPLETE is synced before anybody authorizes a
+recovery launch of that guest. A **later** check of the same recorded attestation
+also takes a higher revision, but only if all of this holds:
+
+1. the broker's store and its copy are readable and equal, and their records agree
+   ([Fence store](../Fence-store.md#record-checks));
+2. the guard UUID is the attested one;
+3. today's tombstone, with its recovery grant taken out and its revision set back
+   to the attested one, is byte for byte the attested tombstone (same SHA-256).
+
+By (3) no revocation was lost or added, the old launch is still revoked by the same
+request, and every revision since then was a recovery launch. Anything else is no
+continuity: a lower revision, one more revocation, a missing guard, or an attested
+tombstone that itself held a grant. It is held as
+[evidence that no longer verifies](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions).
+A guard that cannot be read is no answer; it is asked again.
+
+*Before:* `I5` wanted a "current attestation re-check", and
+[part 9](09-v1-authority-and-fence.md#broker-state-machine-sn19) said that after
+a recovery launch the earlier attestation stops verifying. But `S1` needs the
+report of A's recovery launch, so no attempt with such a report could reach `V1`.
+
+*Code:* `Broker.Current` takes only the attested revision and bytes
+(`TestRejoinInhibition`), for the first check and for each later one. Until the
+later check exists, such an attempt stops there.
+
+<a id="t2-proof-per-attempt"></a>
+**A proof belongs to one attempt.** An attempt that supersedes another keeps what
+the other one **did**: gates, flushed frames, promise floors, tombstones and the
+launch inhibition. It takes over nothing that the other one **proved**: no
+`CLOSED(P)`, no close record, no fence attestation. It asks again, with its own
+promise:
+
+- a living launch answers `CLOSED(P)` for the new promise;
+- a guest that the broker already stopped is not stopped again. Its close is
+  [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot),
+  read anew from the guard and verified for the new promise: the tombstone revokes
+  exactly this launch, the operation that revoked it is COMPLETED, and later
+  launches of the guest had a recovery grant;
+- an operation that ended UNKNOWN, a crash that the broker did not watch, and a
+  launch that answered the old attempt and then died give no such record.
+
+Until the broker hands that record out, in a format that a reviewed change defines
+([slice 7](09-v1-authority-and-fence.md#remaining-slices-of-8b5)), the attempt is
+`WAITING(close:<node>)`.
+
+*Before:* [part 5](05-rc04-generations-rc02-entry.md#entry-into-the-transition)
+let the new attempt carry forward any effect of the old one as evidence, a close
+included. The [verifier](09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18)
+is pinned to one run, recovery and plan, and [P6](#per-domain-close-handshake-p6)
+binds each close record to the attempt's own promise.
+
+*Code:* the verifier refuses another attempt's attestation. Only the simulator
+makes a `guard-recorded-stop`.
+
+<a id="t2-launch-join"></a>
+**Whose incarnation the stop names.** Two identities are called a launch. The guard
+names a **guest launch**: node, incarnation and launch UUID (`NodeLaunch`). An
+authority and the close inventory name a **daemon launch**: node and the incarnation
+that `cluster.Start` makes fresh at each start of the daemon. One guest launch can
+hold several daemon launches, one after the other. An attestation for a guest
+launch closes a daemon launch only through a **join record** that
+
+1. names both in full, for the same node;
+2. has the guest launch from the guard, handed in with that very launch, and never
+   from a file on the guest's disks, where an earlier launch or a restored disk
+   could have left it;
+3. is durable outside that guest, where the controller can read it, before the
+   daemon launch gets any right under an installed authority;
+4. names the attested guest launch exactly.
+
+The stop then closes every daemon launch that is joined to it. A daemon launch
+without a join record, or with two that differ, is not covered:
+`WAITING(close:<node>)`. An incarnation that a person typed to make both sides equal
+is no join record.
+
+*Before:* the [verifier](09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18)
+wanted the attested launch to be "the domain's exact launch".
+[Fence store](../Fence-store.md#limits) said that the UUIDs of a launch are only
+printed and that nothing tells the daemon.
+
+*Code:* `covers` in `fencebroker/codec` compares the two incarnations;
+`fencebroker/launchguard` draws one, `cluster.Start` the other. So a real stop
+closes no daemon launch, unless a person typed the daemon's incarnation. The format of the record and its way into the guest are
+open; a reviewed change defines them before `C3` asks a broker.
+
+<a id="t2-bytes-first"></a>
+**Bytes first, and one nonce is one operation (`C1`, `I8`, `C3`).**
+
+- The exact bytes of each promise and of each broker request are synced in the
+  controller's control root before the INTENT that sends them. Every repeat, also
+  after a restart, sends these bytes and never builds them again. Bytes that are
+  missing or damaged after the INTENT are `QUARANTINED`. Built again, a promise can
+  differ at equal counters, and the participants then answer `CONFLICT` for good.
+- A broker request has a nonce of **32 bytes**, as the request format has it, and
+  the log's locator for a fence attestation is that whole nonce.
+- One nonce is one operation. Asked again, it only tells the state of that
+  operation, and `UNKNOWN` stays `UNKNOWN`.
+- After the broker itself answered `UNKNOWN`, and never after a lost reply or a
+  timeout, the same attempt may write **another INTENT** for the same instance of
+  `C3`, with a new nonce, a new authorization and new stored bytes, and then send
+  it. This is a new stop with its own limits. For broker requests the nonce is thus
+  part of the idempotency key.
+- An attestation counts only for a request whose bytes this attempt stored.
+
+*Before:* the [evidence table](05-rc04-generations-rc02-entry.md#controller-record-layout)
+and [part 7](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions)
+had a nonce of 16 bytes, the
+[request](09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18) one of
+32. The [step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10)
+said that a retry is never a new request, while
+[part 9](09-v1-authority-and-fence.md#broker-state-machine-sn19) lets a fresh
+request follow `UNKNOWN`. No text said when the bytes of a promise are fixed.
+
+*Code:* `locatorShape` in `transition/codec.go` refuses a nonce that has not 16
+bytes, so `C3` cannot complete with a real attestation. The controller writes one
+INTENT per instance and has no place for the stored bytes. The slices that send a
+promise or a request add these, reviewed, before the first one is sent outside a
+test. No such log exists outside tests, so the record version stays 1.0.
+
 ### RC01 decision summary
 
 | ID | Decision |
@@ -196,7 +375,7 @@ is unavailable.
 | P4 | `VerifyNormalGraph` rules G-P1 to G-P5, one promise per predecessor, one generation per graph; in-graph consistency only. |
 | P5 | Rights bind to node, incarnation and installed authority; a new incarnation starts with none; a resumed old one regains none. |
 | P6 | Four domain kinds per predecessor, each closed by `CLOSED(P_k)` after a synced floor or by a covering fence attestation; the gate needs all of them, all `P_k` of one transition. |
-| P7 | `AUTHORITY_UNCERTAIN_DETECTED`, `FENCE_REQUESTED`, `FENCE_REQUEST_WITHDRAWN` and `FENCE_COMPLETED` are separate records; quorum return reopens nothing by itself; reopening under the unchanged authority needs G-06, equal grant counters and a recorded withdrawal. |
+| P7 | `AUTHORITY_UNCERTAIN_DETECTED`, `FENCE_REQUESTED`, `FENCE_REQUEST_WITHDRAWN` and `FENCE_COMPLETED` are separate records; the first failed or timed-out read, watch failure or quorum loss closes the gate (T2); quorum return reopens nothing by itself; reopening under the unchanged authority needs G-06, equal grant counters and a recorded withdrawal. |
 
 No model or runtime check was run for this addendum. The AllOrigin model has
 no returning owner after activation and no coordination loss; RC06 owns the

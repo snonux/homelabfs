@@ -377,8 +377,11 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
   - The superseding attempt Y runs its own `D3` and `D4` under its own
     idempotency keys. A participant answers them from the state X left, so Y
     adopts X's gates and flushed frames through ordinary evidence.
-  - Any later X effect (promise, close, forwarded report, materialized frame)
-    is evidence Y carries forward, as the step rule requires. X's promise is
+  - Of later X effects, promise floors stay and frames (forwarded report,
+    materialized frame) are evidence Y carries forward, as the step rule
+    requires. X's closes and attestations close nothing for Y
+    ([a proof belongs to one attempt](08-rc01-close-and-notes.md#t2-proof-per-attempt);
+    before 2026-12-24 a close was listed here as evidence too). X's promise is
     below Y's (Y's reservation allocated higher epochs and terms), so a
     participant that has Y's promise refuses every later X request.
 - **Trigger.** The attempt header records `SEQUENCER` (1), `PARTNER` (2) or
@@ -492,7 +495,7 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
 | 1 normal frame | the ref's SHA-256 | the canonical `NormalRef` bytes |
 | 2 authority object | `NormalAuthorityHash` | empty |
 | 3 exclusion attestation (`HFSNEXA`) | SHA-256 of the exact bytes | empty |
-| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 16-byte broker request nonce |
+| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 32-byte broker request nonce ([rule](08-rc01-close-and-notes.md#t2-bytes-first); 16 bytes before 2026-12-24 and still in the code) |
 | 5 etcd value | SHA-256 of the exact value bytes | key bytes, then revision u64 |
 | 6 participant acknowledgement | SHA-256 of the exact control body | the acknowledging `Launch` |
 

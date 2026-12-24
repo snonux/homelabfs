@@ -146,7 +146,7 @@ requires the ordinary platform cache freshness/VIEW_BARRIER contract. Takeover
 fencing is not a replacement for normal-operation alias coherence.
 
 On loss or uncertainty of coordination authority, the daemon immediately gates
-new admissions and completions once detected, preserves accepted work, and
+new admissions and completions once detected ([the first failed read](08-rc01-close-and-notes.md#t2-detection)), preserves accepted work, and
 requests the external fence. Stop voluntary serving rather than continue through
 an etcd outage. A paused daemon or an isolated cache may bypass that local gate;
 the broker must revoke that execution domain before conflicting publication.
@@ -324,8 +324,8 @@ plan, form and allowlist digest. It checks, in this order: the stored bytes hash
 to the FENCE attestation reference; the envelope (mechanism UUID, version, form,
 CRC); the key id against the allowlist key; the Ed25519 signature; the payload;
 the embedded request's run, recovery, plan, policy and allowlist digests; that
-the target VM and node are enrolled; that the attested launch is the domain's
-exact launch and the signed views enclose every claimed view; and current guard
+the target VM and node are enrolled; that the domain's daemon launch is [joined](08-rc01-close-and-notes.md#t2-launch-join)
+to exactly the attested guest launch (the code compares the incarnations instead) and the signed views enclose every claimed view; and current guard
 continuity through the broker's guard state. Any failure refuses the
 attestation, and with it the close.
 
@@ -428,9 +428,9 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
 **Rejoin inhibition.** Every launch path calls the launcher guard under the
 broker lock. A VM with a tombstone may start only its recorded recovery launch.
 A recovery launch is authorized separately, only with no open operation and only
-for a fresh incarnation and launch UUID. It increments the revision, so
-attestations bound to the earlier revision stop verifying; the run records its
-close before any rejoin. A missing or corrupt tombstone for a VM with a guarded
+for a fresh incarnation and launch UUID. It increments the revision, so an
+attestation bound to the earlier revision is not accepted for the first time any more; the run records its
+close before any rejoin. A recorded one still verifies by the rule on [guard continuity](08-rc01-close-and-notes.md#t2-guard-continuity); the code refuses it too. A missing or corrupt tombstone for a VM with a guarded
 operation is a manual incident: admission and the guard step refuse with an
 incident audit record instead of writing a fresh tombstone. The policy's
 external evidence copy of the tombstone is specified in

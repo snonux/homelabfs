@@ -32,11 +32,15 @@ under the owner's delegation; the owner may override.**
   one group; a row that needs several kinds of evidence has one group per
   kind. So `C2` needs an acknowledgement (6) and the old-authority frame ref
   (1); `M2` and `M3` need a frame ref (1) and the receipt acknowledgement (6);
-  `I5` needs an attestation (3 or 4) and a barrier acknowledgement (6). `C3`
-  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and `S3` (3 or 4) are single
-  groups of alternatives; `D5` needs class 2. Each item's locator must also
+  `I5` needs a barrier acknowledgement (6) and, for each old launch, an
+  attestation (3 or 4) or its recorded answers (6). `C3`
+  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and, for each old launch, `S3`
+  (3, 4 or 6) are single groups of alternatives
+  ([T2](08-rc01-close-and-notes.md#t2-close-per-launch); the code still
+  wants a 3 or 4 at `S3` and `I5`); `D5` needs class 2. Each item's locator must also
   have the shape of the evidence table: class 1 nonempty, classes 2 and 3
-  empty, class 4 exactly 16 bytes, class 5 at least one key byte plus the
+  empty, class 4 exactly 32 bytes ([T2](08-rc01-close-and-notes.md#t2-bytes-first);
+  the code still wants 16), class 5 at least one key byte plus the
   8-byte revision, class 6 exactly 32 bytes.
 - **Evidence check before COMPLETE.** The controller rejects evidence outside
   the step's classes as an action defect (not a hold, not retried) and calls

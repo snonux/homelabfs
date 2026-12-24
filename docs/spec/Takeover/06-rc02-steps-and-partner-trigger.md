@@ -27,7 +27,8 @@ instance completed. Unmarked steps have no participant side: they read, decide
 or talk only to etcd or the broker. An INTENT record is
 synced before the side effect; a COMPLETE record is written only from the
 listed evidence. The idempotency key of every side effect is (attempt, code,
-instance): a retry sends the same request, never a new one.
+instance): a retry sends the same stored bytes, never a new request. Only `C3` may
+follow a broker's `UNKNOWN` with a new request ([rule](08-rc01-close-and-notes.md#t2-bytes-first)).
 
 | ID | Code | Step | P | Side effect after INTENT | COMPLETE evidence |
 | --- | ---: | --- | :-: | --- | --- |
@@ -38,11 +39,11 @@ instance): a retry sends the same request, never a new one.
 | `D5` | 21 | `discover.recheck` | | None: discovery again under the reservation and the gates. | Same members as `D1`. A larger closure writes SUPERSEDED and starts a new attempt that supersedes this one. |
 | `C1` | 33 | `close.promise` | P | Send the attempt's `TransitionPromise`; the participant persists it before it acknowledges (RC01). | Acknowledgement binding the exact promise (6). A participant with a higher promise ends this attempt (SUPERSEDED). |
 | `C2` | 34 | `close.rights` | P | Each node in each old S: positively close sequencer, origin-choice and used partner rights, serialized after pending appends and syncs. | Close acknowledgement (6) carrying the participant's last old-authority frame ref (1). |
-| `C3` | 35 | `close.domains` | P | Each node hosting old domains: frontend barrier close, or a `native-vm-stop-v1` broker request with a nonce fixed in the INTENT. | Barrier acknowledgement (6) or verified fence attestation (4). Unknown or failed is `WAITING(close:<node>)`. |
-| `C4` | 36 | `close.verify` | | None. | Every old sequencer, origin, partner and domain right in the closure inventory has a `C2` or `C3` completion. |
+| `C3` | 35 | `close.domains` | P | Each node hosting old domains: frontend barrier close, or a `native-vm-stop-v1` broker request whose bytes, nonce and [pair](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b) included, are [stored before the INTENT](08-rc01-close-and-notes.md#t2-bytes-first). | Barrier acknowledgement (6) or verified fence attestation (4), which closes a daemon launch only [through its join record](08-rc01-close-and-notes.md#t2-launch-join). Unknown or failed is `WAITING(close:<node>)`. |
+| `C4` | 36 | `close.verify` | | None. | Every old sequencer, origin, partner and domain right in the closure inventory has a `C2` or `C3` completion, by the rule [one close per old launch](08-rc01-close-and-notes.md#t2-close-per-launch). |
 | `S1` | 49 | `survey.request` | P | Each node in each old S and each used A/B ledger: return its sealed close report. | The report frame (1): `OriginCloseReport` or `LifetimeSeal`, verified; an `OriginCloseReport` must carry this attempt's promise. |
 | `S2` | 50 | `survey.preserve` | P | Each reachable member of R: append each received report as a forwarded report (kind 17) and keep the bytes it references. `M2`/`M3` add any report the pair does not hold yet. | Durable refs of the forwarded frames (1). A report too large to forward is `NEEDS_OPERATOR(report-too-large:<launch>)`. |
-| `S3` | 51 | `survey.exclusion` | | None beyond `C3`: collect positive exclusion of every old access and choice domain. | Exclusion or fence attestations (3, 4) for every old launch. A fence never stands in for a report. |
+| `S3` | 51 | `survey.exclusion` | | None beyond `C3`: collect the positive close of every old access and choice domain. | For every old launch [one of the two](08-rc01-close-and-notes.md#t2-close-per-launch): its own recorded `CLOSED(P)` answers (6), or an exclusion or fence attestation (3, 4). A fence never stands in for a report. |
 | `S4` | 52 | `survey.equivalents` | | None: build a `ReportEquivalent` for each missing report under the rules above. | Verified equivalents (1); otherwise `WAITING(report:<launch>)`. |
 | `S5` | 53 | `survey.close` | | None. | Every predecessor S member and used ledger has a report or equivalent. |
 | `L1` | 65 | `select.frontier` | | None: verify the complete issued-grant frontier. | Frontier digest; unknown frontier is `WAITING(frontier)`. |
@@ -62,7 +63,7 @@ instance): a retry sends the same request, never a new one.
 | `I2` | 98 | `install.manifest` | P | A and B: append the transition manifest (kind 18). | Durable manifest refs at A and B (1). |
 | `I3` | 99 | `install.participants` | P | Each node in the new S: install the authority object, matching promise and expected incarnations (`authz.ExpectIncarnation`). | Installation acknowledgement (6). |
 | `I4` | 100 | `install.activate` | | Activation transaction in etcd: successor grants and `activations/<volume>` for every member. | Linearizable read (5). |
-| `I5` | 101 | `install.barriers` | P | Each node hosting a new frontend domain: re-verify old-domain exclusion and guard continuity, then register the fresh frontend generation and cache barriers. | Current attestation re-check (3, 4) and barrier acknowledgements (6). |
+| `I5` | 101 | `install.barriers` | P | Each node hosting a new frontend domain: re-verify old-domain exclusion and guard continuity, then register the fresh frontend generation and cache barriers. | Re-check of [what closed each old launch](08-rc01-close-and-notes.md#t2-close-per-launch): its attestation (3, 4) with [guard continuity](08-rc01-close-and-notes.md#t2-guard-continuity), or its recorded answers (6); and barrier acknowledgements (6). |
 | `V1` | 113 | `serve.open` | P | A and B: open observations and grants for the manifest. | A reports `SERVING` for the exact manifest ref (6). Then FINISHED. |
 
 **Failpoints (for RC13).** Every step has exactly four controller failpoints,
@@ -75,7 +76,7 @@ two participant failpoints on the participant's side,
 
 | Point | Resume |
 | --- | --- |
-| `before-intent` | Nothing happened; run the step from the start with fresh reads. |
+| `before-intent` | Nothing was sent; run the step from the start with fresh reads. Bytes [already stored](08-rc01-close-and-notes.md#t2-bytes-first) for it are used, not built again. |
 | `after-intent`, `after-effect` | The outcome is uncertain. Query actual state (etcd linearizable read, participant query by the idempotency key, broker query by nonce) and complete from that evidence or resend the identical request. Never assume rollback. |
 | `after-complete` | Re-verify the evidence, then go to the next step. |
 | participant points | The participant answers the resent request from its persisted state; a second persist of the same request is a no-op. |
