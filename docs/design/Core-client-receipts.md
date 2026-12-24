@@ -59,7 +59,8 @@ What the view had before its first slot has no claim. The daemon starts empty; f
 - **Why version 3.** 6c4 kept a place for the floor in version 2, "refused by name". That does not work: `Decode` reads the
   catalog first, and older software would call it damaged. It compares the header's version before anything else: "unknown version 3".
 - **Older software, or this one without the key:** the first refuses version 3 as unknown, the second as today by the name of the missing key. Neither publishes over it, and nothing is healed over it, since only the lifetime that published
-  heals. The first retirement is where a volume leaves the older software behind; with the key that was so from the first checkpoint on (version 2).
+  heals. What keeps it from publishing is that a new process has a new authority, not the version: with the same authority
+  forced in a test, older software without the key published over version 3 (review of 6c6, P2). The first retirement is where a volume leaves the older software behind; with the key that was so from the first checkpoint on (version 2).
 - A store may hold versions 1, 2 and 3 in one chain. The claim artifacts do not change.
 
 ## Replay
