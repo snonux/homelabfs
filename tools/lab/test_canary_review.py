@@ -263,6 +263,14 @@ class AnotherVolume(Rig):
         self.assertEqual(os.listdir(self.vol), [])
 
     @gap
+    def test_another_mount_over_the_mount_point(self):
+        """N5: of two mounts on one point the first is taken, and the calls go to the second."""
+        info = self.top / 'mountinfo'
+        line = '%d 1 0:1 / %s rw - %s %s rw\n'
+        info.write_text(line % (2, self.vol, 'nfs', cc.base.SOURCE + '/') + line % (3, self.vol, 'tmpfs', 'none'))
+        self.assertEqual(cc.base.mount_of(str(self.vol), str(info))[0], 'tmpfs')
+
+    @gap
     def test_a_ledger_that_is_a_link(self):
         """N5: a name on the volume sends the append to a file outside it."""
         outside = self.top / 'outside'
