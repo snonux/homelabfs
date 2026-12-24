@@ -70,6 +70,8 @@ type lockstep struct {
 	// held stops the waits: a commit is held from here to the kill. Set by
 	// the worker (Hold) or by the client between two commands (held arm).
 	held bool
+	// limit bounds each wait.
+	limit time.Duration
 }
 
 // lockstepWait bounds a wait for the committer: a stuck one fails the
@@ -77,7 +79,7 @@ type lockstep struct {
 const lockstepWait = 2 * time.Minute
 
 func newLockstep(ctl *failpoint.Control) (*lockstep, error) {
-	l := &lockstep{ctl: ctl}
+	l := &lockstep{ctl: ctl, limit: lockstepWait}
 	for _, p := range []struct {
 		name failpoint.Name
 		to   **failpoint.Activation
@@ -92,13 +94,14 @@ func newLockstep(ctl *failpoint.Control) (*lockstep, error) {
 	return l, nil
 }
 
-// wait returns once ready does; what names it in the failure.
-func (l *lockstep) wait(what string, ready func() bool) {
+// until returns once ready does, or an error that names what it waited for.
+func (l *lockstep) until(what string, ready func() bool) error {
 	for began := time.Now(); !ready(); time.Sleep(50 * time.Microsecond) {
-		if time.Since(began) > lockstepWait {
-			panic("lockstep: " + what)
+		if time.Since(began) > l.limit {
+			return fmt.Errorf("lockstep: %s did not end in %v", what, l.limit)
 		}
 	}
+	return nil
 }
 
 // idle reports that every cut layer is committed and dropped.
@@ -110,7 +113,9 @@ func (ch *child) beforeApply() {
 	if l == nil || l.held {
 		return
 	}
-	l.wait("a commit before an apply", l.idle)
+	if err := l.until("a commit before an apply", l.idle); err != nil {
+		panic(err)
+	}
 	if ch.c.Hold == 0 || !ch.inFlight.Load() || ch.op.Load() < int64(ch.c.Hold) {
 		return
 	}
@@ -141,14 +146,9 @@ func (ch *child) settled() {
 	if l == nil || l.held {
 		return
 	}
-	l.wait("a commit after a command", l.idle)
-	if !ch.c.Trim {
-		return
+	if err := quiet(ch.n); err != nil {
+		panic(err)
 	}
-	floor := storage.MarkSequence(ch.n.service.Status().Catalog.Floor)
-	l.wait("a trim after a command", func() bool {
-		return storage.MarkSequence(ch.n.service.Trim().Anchor) >= floor
-	})
 }
 
 // report writes one line to the parent and tracks the command in flight.
@@ -242,7 +242,8 @@ func newChild(t *testing.T, spec childSpec) *child {
 		if ch.step, err = newLockstep(ctl); err != nil {
 			t.Fatal(err)
 		}
-		ch.n.settle = ch.settled
+		ch.n.step = ch.step
+		ch.n.settle = func() error { ch.settled(); return nil }
 		hook := ch.n.c.Apply.Hook
 		ch.n.c.Apply.Hook = func(ctx context.Context, b apply.Boundary) error {
 			if b == apply.BeforeApply {
