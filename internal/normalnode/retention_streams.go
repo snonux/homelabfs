@@ -288,11 +288,11 @@ func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.
 	}
 	for _, l := range in.Replicas {
 		frame := t.g.checkpoints(l, t.stream())
+		if frame == nil {
+			continue // nor does an older one count then
+		}
 		if older := t.g.within(l, t.stream(), lastOf(src)); older != nil {
 			frame = older
-		}
-		if frame == nil {
-			continue
 		}
 		r, err := record.DecodeNormal(frame)
 		if err != nil {
