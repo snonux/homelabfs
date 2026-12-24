@@ -194,7 +194,9 @@ func rtg5bRandom(t *testing.T, seed uint64) []rtg5bCall {
 		for n, id := range call.sent {
 			_, effect := slot[id]
 			last := n == len(call.sent)-1
-			if effect && !(last && (call.code == fsapi.OK || call.code == fsapi.IO)) || !effect && last && call.code == fsapi.OK {
+			may := last && (call.code == fsapi.OK || call.code == fsapi.IO)
+			must := last && call.code == fsapi.OK
+			if effect && !may || !effect && must {
 				t.Errorf("%s: REQUEST %d has an effect: %v", what, n+1, effect)
 			}
 		}
