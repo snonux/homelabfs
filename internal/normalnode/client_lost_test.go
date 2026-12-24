@@ -22,6 +22,18 @@ import (
 // returned function delivers that grant.
 func (c *clientWorld) pausedWrite(i int) (r *fsapi.Request, resume func()) {
 	c.t.Helper()
+	held, deliver := c.keepGrant(i)
+	r, err := c.create(i, "first")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	f := <-held
+	return r, func() { c.t.Helper(); deliver(f) }
+}
+
+// keepGrant keeps A's next grant for node i back. The channel gets it, and the
+// returned function delivers it.
+func (c *clientWorld) keepGrant(i int) (<-chan transport.Frame, func(transport.Frame)) {
 	held := make(chan transport.Frame, 1)
 	var once atomic.Bool // a later grant passes
 	c.net.lose = func(f transport.Frame) bool {
@@ -31,12 +43,7 @@ func (c *clientWorld) pausedWrite(i int) (r *fsapi.Request, resume func()) {
 		held <- f
 		return true
 	}
-	r, err := c.create(i, "first")
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	f := <-held
-	return r, func() {
+	return held, func(f transport.Frame) {
 		c.t.Helper()
 		wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
 		if err == nil {
@@ -62,8 +69,9 @@ func isPublished(f transport.Frame) bool {
 	return ok
 }
 
-// queue lets node i create name and waits until A has the request in its queue,
-// behind the open slot.
+// queue lets node i create name and waits until A's Machine has the request, behind
+// the open slot, or has answered it already. That it was sent is not enough: a later
+// request of another node could still overtake it.
 func (c *clientWorld) queue(i int, name string) *fsapi.Request {
 	c.t.Helper()
 	sent := c.net.requestsSent()
@@ -71,13 +79,22 @@ func (c *clientWorld) queue(i int, name string) *fsapi.Request {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); c.net.requestsSent() == sent; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			c.t.Fatal("no REQUEST was sent")
-		}
-	}
+	c.until("the REQUEST is sent", func() bool { return c.net.requestsSent() > sent })
+	operation := c.lastRequest(i).Operation
+	c.until("A has the REQUEST", func() (has bool) {
+		c.machine(func(cl *closure) { has = cl.machine.InUse(operation) })
+		return has || completed(r)
+	})
 	c.net.settle()
 	return r
+}
+
+// completed reports whether r has its result.
+func completed(r *fsapi.Request) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := r.Completion().Wait(ctx) // a result that is there wins over the cancelled context
+	return err == nil
 }
 
 // machine runs fn on A's Machine inside the stream lock.

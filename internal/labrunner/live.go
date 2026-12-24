@@ -44,6 +44,9 @@ type SmokeVolume struct {
 	NFSServer  string   `json:"nfs_server"`
 	NFSPort    int      `json:"nfs_port"`
 	MaxBytes   int64    `json:"max_bytes"`
+	// GuestSSH and HostSSH are how the adapter reaches Guest and Owner.
+	GuestSSH SmokeSSH `json:"guest_ssh"`
+	HostSSH  SmokeSSH `json:"host_ssh"`
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
@@ -164,7 +167,7 @@ func (p Plan) validateSmokeVolumes() error {
 		}
 		endpoints[endpoint] = true
 	}
-	return nil
+	return p.checkSmokeEndpoints()
 }
 
 // validateSmokeVolume binds one volume to its replicas, guest, host and mount.

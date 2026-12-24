@@ -493,7 +493,7 @@ The findings of the reviews: D1 is in 6c2, D2 in 6c3, D3, D5 and D6 in 6c4, Y1 t
 baseline of version 2 for whole without its claims).
 
 **6c5: the view retires,** in four slices, in this order. The first two retire nothing and lift no limit; each can stay alone on `main`.
-There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before 6c6, since `FrameStore` grew until then.
+6c5b is not among them: it moved with the conditions 2 to 6. 6c5e came before 6c6, since `FrameStore` grew until then.
 
 - **6c5a, the refusals** (conditions 1 and 7). **Built.** Nothing retires.
   `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a

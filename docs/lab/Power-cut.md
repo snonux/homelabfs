@@ -287,6 +287,10 @@ step until it is taken again: an enrolment of `vms.sh` or of the fence helper (`
 each fence case makes a new one) and a plan of `prepared-lab-preflight.py` (`VM config
 changed`). `prepare-freebsd-vms.sh` still writes `nvme`; it is not run again.
 
+**A guest start that does not return** can be
+[a waiting launch guard](Fence-store.md#a-launch-that-does-not-end) (off today): do not start
+Rocky meanwhile, and look there first.
+
 ### 5.2 The undo inside a frame: `TestZFSFull`
 
 A window cannot show it. ZFS leaves a part of a write only if the write is a multiple of the
