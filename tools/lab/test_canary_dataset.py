@@ -5,21 +5,28 @@ temporary tree and zfs, zpool, jls, fstat, chmod, rmdir and date on PATH from
 the ASSUMED model canary_zfsmodel.py. Covered: the dry runs, create, verify
 and destroy, every refusal, foreign properties, a cut before and after every
 changing command with a second call, and that destroy names one dataset and
-uses no option. Nothing here contacts a host. About 2.5 minutes. Run with:
+uses no option; canary-quota-client.py against a fake server. Nothing here
+contacts a host. About 2.5 minutes. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py' -v
 """
 from pathlib import Path
+import hashlib
 import json
+import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
 TOOL = 'canary-dataset.sh'
+VM = 'canary-dataset-vm.sh'
 RUN = 'canary-20261224-r1'
 PARENT = 'zroot/hfs-canary'
 DS = PARENT + '/' + RUN
@@ -596,16 +603,105 @@ class Cut(Rig):
         self.assertTrue((self.mnt / 'late').exists())
 
 
+class FakeServer(threading.Thread):
+    """One connection of MOUNT and NFS version 3, as far as the client uses
+    them: WRITE is acknowledged LIMIT times, then refused with REFUSAL."""
+    ARGS = 68  # where the arguments begin after the client's fixed call header
+
+    def __init__(self, limit, refusal, flip=False):
+        super().__init__(daemon=True)
+        self.limit, self.refusal, self.flip, self.data = limit, refusal, flip, b''
+        self.sock = socket.socket()
+        self.sock.bind(('127.0.0.1', 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.peer = None
+
+    def answer(self, proc, args):
+        fh = struct.pack('>I', 36) + b'H' * 36
+        if proc == 1:
+            return struct.pack('>I', 0) + fh + struct.pack('>II', 1, 1)
+        if proc == 8:
+            return struct.pack('>II', 0, 1) + fh + struct.pack('>III', 0, 0, 0)
+        if proc == 3:
+            return struct.pack('>I', 0) + fh + struct.pack('>II', 0, 0)
+        if proc == 7:
+            offset, count = struct.unpack('>QI', args[40:52])
+            if len(self.data) // 65536 >= self.limit or self.limit < 0:
+                return None if self.limit < 0 else struct.pack('>III', self.refusal, 0, 0)
+            self.data += args[60:60 + count]
+            return struct.pack('>IIIII', 0, 0, 0, count, 2) + b'verifier'
+        offset, count = struct.unpack('>QI', args[40:52])
+        part = bytearray(self.data[offset:offset + count])
+        if self.flip and part:
+            part[0] ^= 1
+        return struct.pack('>IIII', 0, 0, len(part), 0) + struct.pack('>I', len(part)) + bytes(part)
+
+    def run(self):
+        conn, self.peer = self.sock.accept()
+        self.sock.close()
+        with conn, conn.makefile('rb') as f:
+            while head := f.read(4):
+                msg = f.read(struct.unpack('>I', head)[0] & 0x7fffffff)
+                body = self.answer(struct.unpack('>I', msg[20:24])[0], msg[self.ARGS:])
+                if body is None:
+                    return
+                reply = msg[:4] + struct.pack('>IIIII', 1, 0, 0, 0, 0) + body
+                conn.sendall(struct.pack('>I', 0x80000000 | len(reply)) + reply)
+
+
+@unittest.skipUnless(os.geteuid() == 0, 'the client binds a reserved port: root')
+class QuotaClient(unittest.TestCase):
+    """canary-quota-client.py against a fake server. Against the real daemon
+    it was run by hand (docs/lab/Canary-dataset.md)."""
+
+    def client(self, server, *args):
+        p = subprocess.run([sys.executable, str(HERE / 'canary-quota-client.py'), args[0], '--server', '127.0.0.1', '--port',
+                            str(server.port), '--source', '127.0.0.1', '--name', 'fill', *args[1:]],
+                           capture_output=True, text=True, timeout=30)
+        return p.returncode, p.stdout.strip()
+
+    def test_fill_passes_only_on_nospc_after_acknowledged_bytes(self):
+        for limit, refusal, rc, line in ((3, 28, 0, 'bytes=196608 status=28 (NFS3ERR_NOSPC)'),
+                                         (3, 5, 1, 'bytes=196608 status=5 (NFS3ERR_IO)'),
+                                         (3, 69, 1, 'bytes=196608 status=69 (NFS3ERR_DQUOT)'),
+                                         (0, 28, 1, 'bytes=0 status=28 (NFS3ERR_NOSPC)'),
+                                         (-1, 28, 1, 'RESULT fill FAILED: the server closed the connection')):
+            with self.subTest(limit=limit, refusal=refusal):
+                server = FakeServer(limit, refusal)
+                server.start()
+                got = self.client(server, 'fill')
+                self.assertEqual(got[0], rc, got)
+                self.assertIn(line, got[1])
+                self.assertLess(server.peer[1], 1024, 'a reserved source port')
+
+    def test_check_reads_the_acknowledged_bytes_back(self):
+        server = FakeServer(3, 28)
+        server.start()
+        line = self.client(server, 'fill')[1]
+        sha = re.search(r'sha256=([0-9a-f]{64})$', line).group(1)
+        self.assertEqual(sha, hashlib.sha256(server.data).hexdigest())
+        for flip, size, rc, text in ((False, 196608, 0, 'RESULT check bytes=196608 of 196608 sha256 same'),
+                                     (True, 196608, 1, 'sha256 DIFFERENT'), (False, 262144, 1, 'bytes=196608 of 262144 sha256 DIFFERENT')):
+            with self.subTest(flip=flip, size=size):
+                again = FakeServer(0, 28, flip)
+                again.data = server.data
+                again.start()
+                got = self.client(again, 'check', '--bytes', str(size), '--sha256', sha)
+                self.assertEqual(got[0], rc, got)
+                self.assertIn(text, got[1])
+
+
 class Static(unittest.TestCase):
     def test_parse_and_lint(self):
-        for tool in (TOOL,):
+        for tool in (TOOL, VM):
             with self.subTest(tool=tool):
                 subprocess.run(['dash' if shutil.which('dash') else 'sh', '-n', str(HERE / tool)], check=True)
                 if shutil.which('shellcheck'):
                     subprocess.run(['shellcheck', '-s', 'sh', str(HERE / tool)], check=True)
 
     def test_functions_are_short(self):
-        for tool in (TOOL,):
+        for tool in (TOOL, VM):
             lines = (HERE / tool).read_text().splitlines()
             for i, line in enumerate(lines):
                 m = re.match(r'^([A-Za-z_]\w*)\(\) \{\s*$', line)
@@ -626,10 +722,12 @@ class Static(unittest.TestCase):
             self.assertIsNone(re.search(bad, code, re.M), bad)
 
     def test_no_address_key_or_home_in_the_files(self):
-        for name in (TOOL, 'canary_zfsmodel.py'):
+        for name in (TOOL, VM, 'canary_zfsmodel.py', 'canary-quota-client.py'):
             text = (HERE / name).read_text()
             for bad in (r'([0-9a-f]{2}:){5}[0-9a-f]{2}', r'/home/|/Users/|/root/', r'BEGIN [A-Z ]*PRIVATE KEY', r'ssh-(ed25519|rsa) '):
                 self.assertIsNone(re.search(bad, text), '%s: %s' % (name, bad))
+        self.assertIsNone(re.search(r'\b(?!172\.31\.254\.[12]\b)\d{1,3}(\.\d{1,3}){3}\b', (HERE / VM).read_text()),
+                          'only the two host-only addresses that the lab tools already name')
 
 
 if __name__ == '__main__':
