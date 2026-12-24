@@ -59,10 +59,12 @@ func undoCases() []crashCase {
 }
 
 // cutSource cuts a journal write short with ENOSPC when pick says so; pick
-// gets the frame's kind and length and returns how much is written.
+// gets the frame's kind and length and returns how much is written. With kill
+// set the write does not return: the child dies in it (inWrite).
 type cutSource struct {
 	storage.Filesystem
 	pick func(kind uint16, n int) (keep int, cut bool)
+	kill func()
 }
 
 func (s *cutSource) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
@@ -70,12 +72,13 @@ func (s *cutSource) Open(ctx context.Context, name string, flag int, perm fs.Fil
 	if err != nil || !strings.HasSuffix(name, ".hfj") {
 		return f, err
 	}
-	return &cutFile{File: f, pick: s.pick}, nil
+	return &cutFile{File: f, pick: s.pick, kill: s.kill}, nil
 }
 
 type cutFile struct {
 	vfs.File
 	pick func(kind uint16, n int) (int, bool)
+	kill func()
 }
 
 func (f *cutFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
@@ -84,13 +87,20 @@ func (f *cutFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error)
 		return f.File.WriteAt(ctx, p, off)
 	}
 	n, err := f.File.WriteAt(ctx, p[:keep], off)
+	if err == nil && f.kill != nil {
+		f.kill()
+	}
 	return n, errors.Join(err, syscall.ENOSPC)
 }
 
 // cutFrame makes the child's journal cut the case's frame.
 func (ch *child) cutFrame() {
 	var seen uint64
-	ch.n.c.Source = &cutSource{Filesystem: ch.n.c.Source, pick: func(kind uint16, n int) (int, bool) {
+	var kill func()
+	if ch.c.Hook == inWrite {
+		kill = ch.kill
+	}
+	ch.n.c.Source = &cutSource{Filesystem: ch.n.c.Source, kill: kill, pick: func(kind uint16, n int) (int, bool) {
 		if !ch.segmentOn.Load() || kind != cutKinds[ch.c.CutFrame] {
 			return 0, false
 		}

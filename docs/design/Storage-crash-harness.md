@@ -68,8 +68,20 @@ Task a65, 2026-12-18, cloud container (`uname -n`: `vm`), on main at
   every result by one rule (`verdict`, pinned by `TestVerdict`): a reopen
   refusal fails at every point, inside a rotation or not (the b65 rule;
   a65's F1/F2 and d65's F3 outcomes are unknown outcomes and fail); only
-  the seeds may
-  miss their point.
+  the seeds may miss their point. The one refusal that does not end the case
+  is a torn tail (next item).
+- **Torn tail (`torn_kill_test.go`).** The child reports each journal write
+  before it starts and after it returned. If the first reopen refuses a torn
+  tail that begins exactly at the write that had not returned, the harness runs
+  the operator's repair (`fsservice.PlanTailRepair`, `RepairTail`). The volume
+  must then pass everything a case checks, over two starts. The refusal alone
+  never passes. A torn tail with no journal write in flight, or in an earlier
+  frame, fails. A journal write also comes from an open or a release, so it can
+  be in flight without a client's mutating command.
+  `TestKilledInJournalWrite` kills inside a MUTATION, COMMIT, PIN and SEAL with
+  Reuse and Trim off, Reuse on, and both on. `TestTornTailMutants` must fail: a
+  torn frame with no write in flight, a torn earlier frame, a damaged whole
+  frame, and a repair that loses an acknowledged command.
 - **Coverage rule.** `TestCrashCoverage` fails if a registered point has
   no case and no named delegate, if a case does not reach its point, or if
   an outcome is not allowed for that point.
@@ -157,9 +169,9 @@ each file:
 A refused reuse rebuilds only while the journal still starts at genesis;
 after a trim it fails closed (S6 K3).
 
-Steps: SIGKILL keeps the page cache, so under the harness a write is
-never torn or short. Each point follows a group of steps. A group is split
-only where the reopen could see a difference. A kill before a file's first
+Steps: SIGKILL keeps the page cache, so a write that returned stays whole.
+A write still running at the kill can be cut short between two pages (Torn
+tail, below). Each point follows a group of steps. A group is split only where the reopen could see a difference. A kill before a file's first
 point leaves the same state as a kill at the point before it.
 
 | File kind (path) | Steps (create, write, sync, rename) | Read at open by | Short, empty, torn or missing | Crash case |
@@ -503,6 +515,14 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   file after a kill between its create and its write. That is F3, which
   task f65 has fixed, so it is not numbered again. Per the task notes, a
   new finding would have been numbered from F4.
+- **Torn tail by SIGKILL (2026-12-24, 4 cores, loaded): no store fault, the
+  harness was wrong.** 1 of 42 runs of table and seeds failed:
+  `layer-dropped#25/live/seed132`, a tail at 22821 of 24576. The committer's kill
+  cut the client's unanswered write; nothing acknowledged was lost. That seed
+  alone: 4 of 7188 runs, the same tail each time. Without HomelabFS, 768 of
+  11,669 kills cut a 3192-byte `pwrite` (ext4), all at a multiple of 4096. The new
+  harness repaired and passed 7 such tails in 1684 runs with the kill aimed at a
+  journal write; 4095 runs without aim met none.
 
 ## Gaps
 
