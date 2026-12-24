@@ -170,7 +170,7 @@ intended. **No incident:** *record written by a newer build*. Nothing is damaged
 | copy unreadable, `no such file` at its root, not its own dataset | copy not mounted or its pool is missing | import or mount it, check again |
 | `the store is older` | the store was put back, for example by a boot environment | nothing: store is damaged |
 | `the copy is older`, `differ at revision` | the copy was put back or replaced | nothing: copy is damaged |
-| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
+| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded. If one guest alone says so, the proof is of its completed stop, and the others start | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
 | audit gap, missing request, state, tombstone or attestation, ordinal behind, corrupt record | a record was lost or changed | nothing: store is damaged |
 
 **Finish an interrupted write.** Only with the first line, for exactly one VM,

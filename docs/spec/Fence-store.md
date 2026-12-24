@@ -58,8 +58,8 @@ These are manual incidents, with no stop, no result and no launch:
   has fewer recovery grants than the audit;
 - the stored ordinal is below that of an operation (checked for requests).
 
-**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt and refuses for all three guests, but nothing
-is recorded: the name says which bytes were there, so the same file can be put back. `sign` compares too, before it completes.
+**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt. If a COMPLETED operation names the file, it refuses for that guest only (P5);
+else it may be about any guest and refuses for all three. Nothing is recorded: the name says which bytes were there, so the same file can be put back. `sign` compares too, before it completes.
 
 An audit record whose frame and checksum are right but whose kind this build does not know gives
 `ErrNewer`, "written by a newer build" (J2). It refuses the same, for it may forbid a launch, but it is neither

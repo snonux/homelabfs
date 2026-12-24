@@ -1,6 +1,7 @@
 package fencebroker_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -223,10 +224,10 @@ func TestKnownGapOneExitKeepsAnotherGuestDown(t *testing.T) {
 	e.close()
 }
 
-// Finding P5: one damaged proof of an operation that was COMPLETED long ago refuses the launch of every guest, of one that
-// was never fenced too. The operation names that file, so it is known to which guest it belongs. When this fails the
-// gap is closed: turn it round.
-func TestKnownGapAnOldDamagedProofStopsEveryGuest(t *testing.T) {
+// Finding P5, closed: a damaged proof of an operation that was COMPLETED long ago refuses the launch of its own guest and of
+// no other one. The operation names that file, so it is known to which guest it belongs. A damaged file that no such
+// operation names refuses every guest.
+func TestAnOldDamagedProofStopsOnlyItsGuest(t *testing.T) {
 	t.Parallel()
 	s := newShown(t)
 	if err := completed(s.open(-1).Submit(t.Context(), s.Request())); err != nil {
@@ -254,9 +255,28 @@ func TestKnownGapAnOldDamagedProofStopsEveryGuest(t *testing.T) {
 	if err := os.WriteFile(names[0], []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if errs := permit(); !errors.Is(errs[0], fencebroker.ErrDamagedProof) || errs[1] != nil {
+		t.Errorf("%v", errs)
+	}
+	before := s.files()
+	b := s.open(-1)
+	if _, err := b.Submit(t.Context(), s.RequestOn(0, fresh, 2)); !errors.Is(err, fencebroker.ErrDamagedProof) {
+		t.Errorf("its guest: %v", err)
+	}
+	if s.files() != before {
+		t.Error("a damaged proof was recorded")
+	}
+	if err := completed(b.Submit(t.Context(), s.RequestOn(1, s.Old(1), 3))); err != nil {
+		t.Errorf("another guest: %v", err)
+	}
+	s.close()
+	stray := filepath.Join(s.dir, fencebroker.AttestationPath(sha256.Sum256([]byte("a"))))
+	if err := os.WriteFile(stray, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for i, err := range permit() {
 		if !errors.Is(err, fencebroker.ErrDamagedProof) {
-			t.Errorf("guest %d: %v: the gap is closed", i, err)
+			t.Errorf("a file that nobody names, guest %d: %v", i, err)
 		}
 	}
 }

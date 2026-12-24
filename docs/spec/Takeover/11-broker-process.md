@@ -12,7 +12,7 @@ While it holds the store no guest starts ([limits](../Fence-store.md#limits)). S
 **At its start,** in this order. Until step 4 it takes no lock, reads no key and writes nothing, so a wait costs nothing: guests start,
 and the [120 s of a recorded exit](../Fence-store.md#looks-and-ends) do not run yet, because they count from `New`.
 
-1. **Clock.** It must be synchronized by the kernel's own word, which must also call an error of more than 1 s impossible, and not be earlier than the newest time in the records. Else it refuses.
+1. **Clock.** It must be synchronized by the kernel's own word, which must also put the largest possible error at 1 s or less, and not be earlier than the newest time in the records. Else it refuses.
    FreeBSD's kernel goes on saying *synchronized* after its source is gone; only its `maxerror` grows, by 0.5 ms a second, so a lost source is noticed after about half an hour. **What neither can see:** a clock
    that somebody set by hand, for state and `maxerror` stay as they are. The comparison with the newest time in the records stays the guard for that, and a small step, or one forward, passes it.
    A clock that is behind makes one refusal final (`TestAClockThatIsBehindMakesOneRefusalFinal`). If the
