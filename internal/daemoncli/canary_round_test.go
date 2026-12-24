@@ -228,24 +228,16 @@ func (r *canaryRig) measureRounds(first, last int, fileSync, reopen bool) (worst
 	return worst, float64(sum) / float64(last-first+1)
 }
 
-// TestCanaryRoundHistoryCost measures the round without a wait between rounds
-// and holds it, with the surcharge of the real pace, to the plan's budget. It logs the cost of every call by itself and of the round in its
-// variants; docs/design/Canary-plan.md (step 3) carries the numbers.
-func TestCanaryRoundHistoryCost(t *testing.T) {
-	r := newCanaryRig(t)
-	limit := r.operations()
-	if limit.Limit != 16384 {
-		t.Fatalf("the plan counts with 16,384 operations, the volume has %+v", limit)
-	}
-	t.Logf("operations: use %d after the start, growth limit %d, limit %d", limit.Use, limit.GrowthLimit, limit.Limit)
-	c, root := r.client, r.root
-	var probe, exclusive []byte
+// callCosts is the cost of every call of the round by itself, as a table.
+func (r *canaryRig) callCosts() string {
+	t, c, root := r.t, r.client, r.root
+	var probe []byte
 	calls := []struct {
 		name string
 		fn   func()
 	}{
 		{"CREATE unchecked", func() { probe = c.createUnchecked(t, root, "probe") }},
-		{"CREATE exclusive + SETATTR", func() { exclusive = c.createExclusive(t, root, "probe-x", 7) }},
+		{"CREATE exclusive + SETATTR", func() { _ = c.createExclusive(t, root, "probe-x", 7) }},
 		{"WRITE unstable, first of a file", func() { c.write(t, probe, 0, canaryData(0), 0) }},
 		{"COMMIT", func() { c.commit(t, probe) }},
 		{"WRITE unstable", func() { c.write(t, probe, 4096, canaryData(0), 0) }},
@@ -257,14 +249,27 @@ func TestCanaryRoundHistoryCost(t *testing.T) {
 		{"READ", func() { _ = c.read(t, probe, 4096, 4096) }},
 		{"RENAME", func() { c.rename(t, root, "probe", "probe-2") }},
 		{"REMOVE of a written and read file", func() { c.remove(t, root, "probe-2") }},
-		{"REMOVE of an empty file", func() { _ = exclusive; c.remove(t, root, "probe-x") }},
+		{"REMOVE of an empty file", func() { c.remove(t, root, "probe-x") }},
 	}
 	var table strings.Builder
 	for _, call := range calls {
 		fmt.Fprintf(&table, "\n%3d  %s", r.cost(call.fn), call.name)
 	}
-	t.Log("cost of one call in operations:", table.String())
+	return table.String()
+}
 
+// TestCanaryRoundHistoryCost measures the round without a wait between rounds
+// and holds it, with the surcharge of the real pace, to the plan's budget. It logs
+// the cost of every call by itself and of the round in its variants;
+// docs/design/Canary-plan.md ("CN4 as built") carries the numbers.
+func TestCanaryRoundHistoryCost(t *testing.T) {
+	r := newCanaryRig(t)
+	limit := r.operations()
+	if limit.Limit != 16384 {
+		t.Fatalf("the plan counts with 16,384 operations, the volume has %+v", limit)
+	}
+	t.Logf("operations: use %d after the start, growth limit %d, limit %d", limit.Use, limit.GrowthLimit, limit.Limit)
+	t.Log("cost of one call in operations:", r.callCosts())
 	n := 0
 	for _, v := range []struct {
 		name             string
