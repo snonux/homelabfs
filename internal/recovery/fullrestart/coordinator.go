@@ -300,6 +300,7 @@ func (c *Coordinator) exclusions() ([]evidence.Exclusion, []record.Launch) {
 func reasonsOf(d selection.Decision) []evidence.WaitReason {
 	m := map[selection.Reason]evidence.WaitReason{
 		selection.ReasonUnknownFrontier: evidence.MissingReport, selection.ReasonMissingReport: evidence.MissingReport,
+		selection.ReasonDoubtfulDisk:  evidence.MissingReport,
 		selection.ReasonUnknownSource: evidence.MissingSource, selection.ReasonUnknownDependency: evidence.MissingDependency,
 		selection.ReasonUnknownChoice: evidence.UncertainResult, selection.ReasonContradiction: evidence.Contradiction,
 	}

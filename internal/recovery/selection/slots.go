@@ -31,6 +31,11 @@ func (s *state) resolve(g Grant) (Slot, bool) {
 	if !ok {
 		return Slot{}, false
 	}
+	if g.Serial <= s.selected && f.commit == nil && f.decline == nil {
+		// A slot is selected from its durable choice only.
+		s.block(ReasonContradiction, g.Serial, g.Origin, "selected up to %d, but no disk has its choice", s.selected)
+		return Slot{}, false
+	}
 	v := recovery.Classify(s.evidence(g, f))
 	switch {
 	case v.Hold == recovery.Quarantined:
@@ -62,9 +67,10 @@ func (s *state) resolve(g Grant) (Slot, bool) {
 
 // evidence maps the survey onto Classify's facts. The frontier is verified
 // before any slot is resolved, standing in for A's and B's continuity. A
-// missing choice is No only under the origin's own sealed report.
+// missing choice is No only under the origin's own sealed report, next to every admitted
+// disk (absent).
 func (s *state) evidence(g Grant, f slotFacts) recovery.SlotEvidence {
-	closed := s.closures[g.Origin].direct
+	closed := s.absent(g)
 	fact := func(present bool) recovery.Fact {
 		switch {
 		case present:
