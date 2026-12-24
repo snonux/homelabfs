@@ -58,7 +58,8 @@ func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
 // a fenced VM: a new incarnation and launch identity that boots RECOVERING.
 // It is refused while an operation on the VM is open, and for any launch
 // that reuses a revoked incarnation or launch identity. It bumps the guard
-// revision, so attestations bound to the earlier revision stop verifying.
+// revision, so an attestation bound to the earlier revision is not accepted for the
+// first time any more; whoever recorded it before asks for a recorded stop.
 func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l codec.NodeLaunch, auth record.Artifact) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -97,7 +98,7 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 
 // Current implements codec.GuardState: the attested guard must be the
 // VM's durable tombstone at the same revision and exact bytes, and the
-// other records must not know a later one.
+// other records must not know a later one. It is only the first check of an attestation.
 func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
 	v, err := checkVM(b.cfg.Store, vm)
 	if err != nil {

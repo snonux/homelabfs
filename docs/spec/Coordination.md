@@ -274,7 +274,8 @@ volume, one commits, and the loser either supersedes the winner by the rule
 above (the superset) or rediscovers (the subset). The rule is the same after X
 activated: a later transition reserves at least the whole activated closure,
 because closures never split implicitly. Y carries forward the promises and
-evidence of every attempt it supersedes.
+frames of every attempt it supersedes, but none of its closes or attestations
+([rule](Takeover/08-rc01-close-and-notes.md#t2-proof-per-attempt)).
 
 **Activate** is one transaction. It compares, for every member, that
 `reservations/<volume>` still has the revision this attempt wrote, that

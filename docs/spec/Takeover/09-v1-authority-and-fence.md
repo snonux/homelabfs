@@ -3,8 +3,8 @@
 > **What:** part 9 of 10 of [Ownership, fencing and takeover](../Takeover.md),
 > lines 3572-4001 of the old single file, moved with rebased links
 > (task v55) and corrected since; by `ad5` T2 on 2026-12-24: the verifier
-> joins guest launch and daemon launch, and a recorded attestation outlives a
-> recovery launch; both rules are in part 8.
+> joins guest launch and daemon launch, and after a recovery launch
+> the broker's recorded stop is asked for; both rules are in part 8.
 > **When:** for the fixed-owner v1 appendix: authority scope,
 > explicit serving authority and the native-vm-stop-v1 fence policy (SN18,
 > SN19, the SSH executor and enrolment of s15, and the remaining slices
@@ -16,26 +16,21 @@
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ## Appendix: scoped fixed-owner v1 design and evidence
 
-The remainder records the `eq3`/`gq3`/transaction-composition design in its original
-fixed-owner representation. Its normal role, majority and one-stream clauses are
-historical scope, not exceptions to the all-origin contract above. The narrow
-native fence policy is retained as an applicable policy constraint; its controller
-remains unimplemented, and its broker exists only in parts
-([status](#ssh-executor-and-enrolment-s15)). Record names and v1 model results below must not
-be advertised as all-origin report/selection implementations or proofs.
-Exception: the controller rules that
+The remainder records the `eq3`/`gq3`/transaction-composition design in its original fixed-owner
+representation. Its normal role, majority and one-stream clauses are historical scope, not exceptions to the
+all-origin contract above. The narrow native fence policy is retained as an applicable policy constraint; its
+controller remains unimplemented, and its broker exists only in parts
+([status](#ssh-executor-and-enrolment-s15)). Record names and v1 model results below must not be advertised as
+all-origin report/selection implementations or proofs. Exception: the controller rules that
 [RC02](05-rc04-generations-rc02-entry.md#which-v1-controller-rules-stay-normative) lists as normative.
 
-Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful
-native VM-only `native-vm-stop-v1` fence policy below. Policy approval does not
-authorize installation, a VM lifecycle window or a disruptive test run.
-The controller is unimplemented. The fence broker's machine, codecs, SSH
-executor and file store exist as code that nothing runs; no attestation was ever made on a
-host. The bounded
-`gq3` model below complements `fq3` normal commitment; wider unmodeled protocol
-obligations and `lv3` implementation/validation remain gates. This
-document establishes no working automatic failover or production fence authority.
-Scope is disposable lab/canary volumes with synthetic data.
+Status: design contract for `eq3`, 2026-10-28. Paul approved the narrow graceful native VM-only
+`native-vm-stop-v1` fence policy below. Policy approval does not authorize installation, a VM lifecycle window
+or a disruptive test run. The controller is unimplemented. The fence broker's machine, codecs, SSH executor
+and file store exist as code that nothing runs; no attestation was ever made on a host. The bounded `gq3`
+model below complements `fq3` normal commitment; wider unmodeled protocol obligations and `lv3`
+implementation/validation remain gates. This document establishes no working automatic failover or production
+fence authority. Scope is disposable lab/canary volumes with synthetic data.
 
 The [bounded takeover model](../../../spec/tla/README.md#bounded-ownership-transfer-model)
 now checks ordinary single-volume transfer, positive native fencing, durable
@@ -428,32 +423,28 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
   incident and recovery launch.
 - Ordinal (`ordinal`): `ordinal:u64 (>=1)`.
 
-**Rejoin inhibition.** Every launch path calls the launcher guard under the
-broker lock. A VM with a tombstone may start only its recorded recovery launch.
-A recovery launch is authorized separately, only with no open operation and only
-for a fresh incarnation and launch UUID. It increments the revision, so an
-attestation bound to the earlier revision is not accepted for the first time any more; the run records its
-close before any rejoin. A recorded one still verifies by the rule on [guard continuity](08-rc01-close-and-notes.md#t2-guard-continuity); the code refuses it too. A missing or corrupt tombstone for a VM with a guarded
-operation is a manual incident: admission and the guard step refuse with an
-incident audit record instead of writing a fresh tombstone. The policy's
-external evidence copy of the tombstone is specified in
-[Fence broker store](../Fence-store.md#external-tombstone-copy).
+**Rejoin inhibition.** Every launch path calls the launcher guard under the broker lock. A VM with a tombstone
+may start only its recorded recovery launch. A recovery launch is authorized separately, only with no open
+operation and only for a fresh incarnation and launch UUID. It increments the revision, so an attestation
+bound to the earlier revision is not accepted for the first time any more; the run records its close before
+any rejoin. For a recorded one the broker is asked for a recorded stop ([guard
+continuity](08-rc01-close-and-notes.md#t2-guard-continuity)); no code asks yet. A missing or corrupt tombstone
+for a VM with a guarded operation is a manual incident: admission and the guard step refuse with an incident
+audit record instead of writing a fresh tombstone. The policy's external evidence copy of the tombstone is
+specified in [Fence broker store](../Fence-store.md#external-tombstone-copy).
 
 ### SSH executor and enrolment (s15)
 
-Decided 2026-12-22 under the owner's delegation; the owner may override.
-`internal/fencebroker/sshexec` implements the `Executor`, the enrolment
-preflight and the isolated exercise (`cmd/hfs-fence`,
-[runbook](../../lab/Fence-exercise.md)). It has been tested against fakes only,
-the daemon does not import it, and it grants no lab action.
+Decided 2026-12-22 under the owner's delegation; the owner may override. `internal/fencebroker/sshexec`
+implements the `Executor`, the enrolment preflight and the isolated exercise (`cmd/hfs-fence`,
+[runbook](../../lab/Fence-exercise.md)). It has been tested against fakes only, the daemon does not import it,
+and it grants no lab action.
 
-**Path.** The client sends one line to a root-owned helper on f3 behind an SSH
-forced command, with f3's pinned host key and no ssh configuration, agent,
-forwarding or multiplexing. The helper knows `inspect`, `arm`, `stop` and
-`observe`, only for `hfs-test0..2` in datastore `hfslab`. It cannot start,
-reset or power off a VM. A reply counts only if ssh exits 0 in time and the
-reply carries this call's token, the pinned helper digest and the closing
-line. Everything else is no answer, which is never evidence about the VM.
+**Path.** The client sends one line to a root-owned helper on f3 behind an SSH forced command, with f3's
+pinned host key and no ssh configuration, agent, forwarding or multiplexing. The helper knows `inspect`,
+`arm`, `stop` and `observe`, only for `hfs-test0..2` in datastore `hfslab`. It cannot start, reset or power
+off a VM. A reply counts only if ssh exits 0 in time and the reply carries this call's token, the pinned
+helper digest and the closing line. Everything else is no answer, which is never evidence about the VM.
 
 **Local call (mb5, 2026-12-24; code and fakes only, no command uses it).** The broker
 process on f3 calls the same helper there without ssh: `NewLocal`, for root only. The
@@ -587,10 +578,8 @@ independent fencing review before the next:
 | Shared f3s canary or existing Rocky/9p probe | Bounded non-disruptive smoke only. No grant to stop Rocky, r0–r2, production guests, physical hosts or shared power. Automatic takeover/cache-fence capability stays unpublished. Guest-only fencing is insufficient when a stale host daemon/local client remains able to serve. |
 | Isolated guest-plus-host/9p deployment | Future supported profile must enroll every host and guest execution/cache domain with independently reachable control and positive exclusion proof. No actual physical power/console route is selected or presumed from IQ. It remains blocked until a separate isolated target inventory, concrete mechanism, approval and evidence exist. |
 
-Paul approved the narrow graceful native policy on 2026-10-28. The abrupt
-disposable-VM alternative remains outside that approval. A task-completion
-annotation, blanket routine approval or `--approved-run` flag does not authorize
-an actual disruptive operation. Installation and each disruptive VM window
-still require the approvals in
-[Test automation](../../Test-automation.md).
+Paul approved the narrow graceful native policy on 2026-10-28. The abrupt disposable-VM alternative remains
+outside that approval. A task-completion annotation, blanket routine approval or `--approved-run` flag does
+not authorize an actual disruptive operation. Installation and each disruptive VM window still require the
+approvals in [Test automation](../../Test-automation.md).
 

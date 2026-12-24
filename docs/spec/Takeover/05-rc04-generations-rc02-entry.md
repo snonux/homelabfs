@@ -316,7 +316,7 @@ listed here; everything else in it is historical.
 | Resumable state outside payload; no dependence on a HomelabFS mount; replicated journal evidence beats a local progress file | Normative. |
 | State list RECOVERING … SERVING | Historical. The phases are the seven [transition phases](01-recovery-unit-and-restart.md#all-origin-transition-state-machine); the v1 names map onto them as in the readiness section. |
 | WAITING(reason), NEEDS_OPERATOR(reason), QUARANTINED; WAITING retries automatically; no deadline turns missing data into success | Normative. |
-| Step rule: intent before side effect, same recovery identity on retry, completion only from verified evidence, a lost reply is uncertainty, no compensation by an old promise, a successor carries everything forward, epochs never reused | Normative. The [step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) is its exact all-origin form. |
+| Step rule: intent before side effect, same recovery identity on retry, completion only from verified evidence, a lost reply is uncertainty, no compensation by an old promise, a successor carries forward what was done, not what was proved ([rule](08-rc01-close-and-notes.md#t2-proof-per-attempt)), epochs never reused | Normative. The [step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) is its exact all-origin form. |
 | Bounded transport attempts, queues and backoff; the exposed status list | Normative. The admin fields are in [Administration](../Administration.md#transition-status-fields-rc02). |
 
 | v1 step row (`Recovery.md` steps) | All-origin status |
@@ -424,14 +424,15 @@ with no symlink, the file and its directory synced before the step continues,
 contiguous ordinals from 1, no rewrite, no deletion. Any other name, a hole or
 a bad record fails closed and preserves the files. A log holds at most 4096
 records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
-the existing intent and add no record. Holds are deduplicated per step: a
+the existing intent and add no record. Only `C3` may write a further INTENT, after
+the broker's `UNKNOWN` ([rule](08-rc01-close-and-notes.md#t2-bytes-first)). Holds are deduplicated per step: a
 HOLD is written only if no HOLD with the same (`Hold`, `Reason`) was written
 for this step (and instance) in this attempt, whatever happened in between.
 RESUME is written at most once per step, immediately before its COMPLETE, and
 only if the step wrote a HOLD. A reason that alternates or a participant that
 flaps (`report:<L1>`, `report:<L2>`, `report:<L1>`, …) therefore adds nothing
-after the first occurrence of each pair. A step writes at most its INTENT, one
-HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
+after the first occurrence of each pair. A step writes at most its INTENT
+(`C3`: one per broker request), one HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
 reasons a step can produce are bounded by its inputs (the closure's
 participants, domains and launches), and the 4096-record cap stays as the
 backstop. The log does not say which hold is current: after a restart the

@@ -3,8 +3,8 @@
 > **What:** part 1 of 10 of [Ownership, fencing and takeover](../Takeover.md),
 > lines 12-484 of the old single file, moved with rebased links
 > (task v55) and corrected since; by `ad5` T2 on 2026-12-24: at `SURVEYING` a launch is
-> closed by its own answer or by exclusion, and a seal that ends too early proves
-> no NO_EFFECT.
+> closed by its own answer or by exclusion, and a seal that ends too early,
+> has another frame, or comes from a disk with a mark of loss proves no NO_EFFECT.
 > **When:** for the all-origin recovery unit and evidence, the
 > transition state machine, loss and composition boundaries, and R17 restart
 > phases, owner discovery and positive exclusion. **Sections:** All-origin
@@ -116,14 +116,27 @@ Resolve grants in predecessor order, before admitting a successor grant:
   absence and silence do not suffice. Incompatible COMMIT/DECLINE evidence blocks.
 - <a id="t2-short-seal"></a>**A seal can end too early** (T2, decided 2026-12-24 under
   the owner's delegation; the owner may override). A disk that was set back, or lost its
-  synced end, seals less than it once held, in good faith. So the sealed report of O
-  proves closed absence only if it ends at or above every durable statement about O's
-  stream that another node holds: receiver checkpoints, copies, `DurableThrough` in
-  choices and results, the slots that A released. If it ends below one of them, or one
-  is unknown or lost, nothing becomes NO_EFFECT by it and the closure waits. If every
-  such trace is gone too, nobody can notice.
-  *Before:* the seal alone was enough. *Code:* `selection.Select` does not compare them
-  and answers NO_EFFECT; whoever builds its input from journals must refuse first.
+  synced end, seals less than it once held, in good faith, or goes on with other frames
+  at the same numbers. So the sealed report of O proves closed absence only if
+  1. it ends at or above every statement about O's stream that is on another node's
+     disk: receiver checkpoints, copies, `DurableThrough` in choices and results, the
+     slots that A released;
+  2. where such a statement names a frame by its hash, O's stream has exactly that frame
+     at that number. The number alone proves nothing; and
+  3. O's own disk has no mark that this stream lost or may have lost something: an end
+     set aside, a stream that did not open, a copy or book that is LOST or in doubt. The
+     report carries that mark, and a repair does not take it away.
+
+  If the seal ends below such a statement or has another frame there, asserted bytes are
+  missing: `QUARANTINED`, as in
+  [G-04](02-r17-streams-reconciliation.md#old-journal-stream-continuation-and-torn-tails-g-04-stream-route).
+  If a statement that was on a disk cannot be read, or (3) fails, the closure waits; RAM
+  that was lost with its node is no such statement.
+  [Who ends that](08-rc01-close-and-notes.md#t2-who-ends). In neither case does anything
+  become NO_EFFECT by this seal. If every such trace is gone too, nobody can notice.
+  *Before:* the seal alone was enough. *Code:* `selection.Select` compares neither their
+  ends nor their hashes and answers NO_EFFECT, and no report has the mark; whoever builds
+  its input from journals must refuse first.
 - Transactions use their protected prepare/decision rules: all bound prepares
   precede COMMIT; an existing COMMIT never becomes ABORT. Unknown decisions gate
   the whole closure. Ordinary DECLINE is not a transaction timeout-abort rule.
@@ -199,7 +212,7 @@ bytes or obligations:
 
 | Incoming boundary class | Recovery treatment / seeded class |
 | --- | --- |
-| Grant/candidate/PREPARED_ACCEPT, no durable choice, including lost/delayed receipt | Keep reservation and uncertainty; sealed closed absence or durable DECLINE needed. `staged` represents grant-only absence, not every partial append. |
+| Grant/candidate/PREPARED_ACCEPT, no durable choice, including lost/delayed receipt | Keep reservation and uncertainty; sealed closed absence ([only if the seal does not end too early](#t2-short-seal)) or durable DECLINE needed. `staged` represents grant-only absence, not every partial append. |
 | Durable DECLINE, NO_EFFECT/result incomplete | Irrevocable no-COMMIT; complete and protect exact no-effect result. `decline`. |
 | Durable COMMIT, COMMIT_ACCEPT or selection/result unknown | Adopt/reprotect COMMIT and immutable result/dependencies. `pending`. |
 | Selected and result protected, publication barrier incomplete | Retain COMMIT/result; finish fresh publication after exclusion. `result`. |

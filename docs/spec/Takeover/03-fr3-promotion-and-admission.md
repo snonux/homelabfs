@@ -3,7 +3,8 @@
 > **What:** part 3 of 10 of [Ownership, fencing and takeover](../Takeover.md),
 > lines 914-1453 of the old single file, moved with rebased links
 > (task v55) and corrected since; by `ad5` T2 on 2026-12-24: the pair is
-> chosen and recorded at `D1`, `M1` only confirms it.
+> chosen and recorded at `D1`, `M1` only confirms it; no launch in a guest that is
+> to be stopped is in it.
 > **When:** for the prospective pair, losing B, replacement
 > membership, joint node and replica-set admission (nr3, EM21) and returning
 > owners. **Sections:** Vocabulary; Choosing the prospective pair (A', B');
@@ -54,14 +55,16 @@ override:*
   before the INTENT of that request both launches must still be the living ones.
 - `M1` confirms the pair: the same two launches, still eligible. It does not rank
   again. Another launch of either node ends the attempt; a new attempt chooses
-  anew. A node that is the same launch but not ready is waited for.
+  anew. With A lost in a cluster of three, the controller's own daemon is in the
+  pair. So its restart ends the attempt from `D1` on. A node that is the same launch but not ready is waited for.
 - What a candidate says at `D1` about its durable coverage is not verified yet, and
   after a cold start no survey has run. This may cost a needless transfer, never
   history (rule 5): `M1` to `M4` verify.
-- A launch that does not exist yet cannot be in a pair. If C is away and A's old
-  guest still has to be stopped, there is no B', and `D1` is
-  `WAITING(partner-unavailable)`: rule 2 helps two survivors only if the returning
-  launch already lives at `D1`.
+- A launch that does not exist yet cannot be in a pair, nor can a launch in a guest
+  that `C3` still has to stop: the stop would end it. So a daemon of A that restarted
+  in its old guest is no B'. With C away, rule 2 helps only after `COLD`, or after an
+  earlier attempt has stopped A's guest; else `D1` is `WAITING(partner-unavailable)`
+  until C is back ([who ends that](08-rc01-close-and-notes.md#t2-who-ends)).
 
 *Before:* this section chose "at `DISCOVERED`" and recorded the pair "in the
 allocation". [Part 6](06-rc02-steps-and-partner-trigger.md#closure-wide-coordination-key-codec) and
@@ -81,7 +84,8 @@ the pair there, and the etcd attempt record has no field for it.
    moving it into R is a separate placement transition (`nr3`).
 2. **The replaced node.** The node whose loss caused the transition is not
    eligible as A' in that transition. A former A that returns in a new
-   recovery-only launch that lives at `D1` may become **B' only**, and only after its
+   recovery-only launch that lives at `D1`, in a guest that no step of this attempt
+   stops, may become **B' only**, and only after its
    classification below is complete and it meets the same `MATERIALIZING`
    predicate as any B'. This keeps a two-survivor closure recoverable without
    giving the old owner back its role.
@@ -160,7 +164,7 @@ because A is continuous:
 | `SURVEYING` | The missing-report rule needs both positive exclusion and durable equivalent evidence. Exclusion: the `CLOSING` revocation. Equivalent: A's continuously retained, now durably sealed owner-origin ledger, because B only ever accepts records A sent and A's owner-origin choices are on A's disk. If A's continuity is lost at any point, abandon the profile and use the crash path. |
 | `SELECTING` | All slots before the head are already selected and published by A. An unretained head slot is resolved from A's continuous ledger and its exact durable choice: a DECLINE gives NO_EFFECT, a COMMIT gives that COMMIT with its fixed result; a head already selected keeps its selection and only its result is carried. The resolution is recorded as a recovery selection that links the old grant, fragment, choice and result. No other slot changes. |
 | `MATERIALIZING` | B' durably holds the selected cut up to a recorded boundary slot, plus the unretained head slot's grant, fragment, choice, result and recovery selection, verified by its current-incarnation durable receipt (R15 receiver, R16 sender). This durable copy is the retention the head slot was missing. |
-| `INSTALLING` | A stops issuing grants of all origins. If the head slot is a W slot, A waits until W durably chooses and A publishes it, or until W's sealed close report (or a verified equivalent after W's positive exclusion) resolves it by the ordinary slot rules: a durable DECLINE gives NO_EFFECT, a durable COMMIT is adopted, sealed closed absence gives NO_EFFECT. Closing or fencing W alone does not resolve the slot, and a timeout never frees it, so a partitioned W makes this step wait in `WAITING(origin-close)`. A then installs the new authority with B' and the recorded selection of an unretained head, publishes that slot, sends its reply, and resumes. With no outstanding W slot this pause lasts only for the install itself. |
+| `INSTALLING` | A stops issuing grants of all origins. If the head slot is a W slot, A waits until W durably chooses and A publishes it, or until W's sealed close report (or a verified equivalent after W's positive exclusion) resolves it by the ordinary slot rules: a durable DECLINE gives NO_EFFECT, a durable COMMIT is adopted, sealed closed absence gives NO_EFFECT ([only if the seal does not end too early](01-recovery-unit-and-restart.md#t2-short-seal)). Closing or fencing W alone does not resolve the slot, and a timeout never frees it, so a partitioned W makes this step wait in `WAITING(origin-close)`. A then installs the new authority with B' and the recorded selection of an unretained head, publishes that slot, sends its reply, and resumes. With no outstanding W slot this pause lasts only for the install itself. |
 | `SERVING` | Owner-origin grants resume with A durable plus B' RAM. |
 
 ### Replacement B membership
@@ -525,7 +529,7 @@ format 2 is still not read from coordination. Every decision below is
   move).
 - **Promise.** The placement promise carries the reserved epoch and term and,
   as `Exclusions`, the selected certificates of the boundary cut (nothing is
-  excluded: no node is closed). `I8` and `I3` are required at A, B and D
+  excluded: no node is closed; [P1e](07-rc09-rc12-rc01-promise-store.md#t2-exclusions)). `I8` and `I3` are required at A, B and D
   (A and B for a re-install); `I3` is also offered, best effort, to every
   other reachable node of S'.
 - **Manifest.** `Frontend` is `transition.FrontendFor(attempt)`; `Reservation`

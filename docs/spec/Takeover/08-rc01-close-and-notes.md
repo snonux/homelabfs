@@ -4,7 +4,8 @@
 > lines 3199-3571 of the old single file, moved with rebased links
 > (task v55) and corrected since; by `ad5` T2 on 2026-12-24: what counts as
 > detection (P7), and the section on proofs and requests: one close per old launch,
-> guard continuity, a proof belongs to one attempt, guest launch and daemon launch,
+> guard continuity by the broker's recorded stop, a proof belongs to one attempt,
+> who ends a wait (no timer), guest launch and daemon launch,
 > bytes first and one nonce per operation.
 > **When:** for promise monotonicity, session rights, the
 > per-domain close handshake, detected versus fence-completed records, which proof
@@ -250,22 +251,27 @@ in which every launch answered cannot complete `S3`.
 <a id="t2-guard-continuity"></a>
 **The guard after a recovery launch (`C3`, `I5`, restart of the controller).** The
 **first** check of an attestation wants the guard exactly as attested: same guard
-UUID, revision and bytes. Its COMPLETE is synced before anybody authorizes a
-recovery launch of that guest. A **later** check of the same recorded attestation
-also takes a higher revision, but only if all of this holds:
+UUID, revision and bytes. An attested tombstone that itself held a recovery grant is
+refused. The COMPLETE is synced before anybody authorizes a recovery launch of that
+guest.
 
-1. the broker's store and its copy are readable and equal, and their records agree
-   ([Fence store](../Fence-store.md#record-checks));
-2. the guard UUID is the attested one;
-3. today's tombstone, with its recovery grant taken out and its revision set back
-   to the attested one, is byte for byte the attested tombstone (same SHA-256).
+A **later** check does not compare the tombstone. It asks the broker for a **recorded
+stop** ([Fence store](../Fence-store.md), section "Recorded stop", of `mb5`) of the same
+launch, with the recorded attestation as first proof, and verifies the signed answer
+against the highest guard that this node ever accepted for the guest (its floor). The
+answer says that the launch ended and that its revocation still stands. Recovery launches
+and further revocations of the guest do not matter to it. A controller cannot read the
+broker's store, so no other form of this check exists. It binds the SHA-256 of the
+attempt's stored promise **and** run, attempt and a fresh nonce; one that names
+another of any of these is no answer. The broker gives it only while its store and copy
+are readable and equal and their records agree
+([record checks](../Fence-store.md#record-checks)).
 
-By (3) no revocation was lost or added, the old launch is still revoked by the same
-request, and every revision since then was a recovery launch. Anything else is no
-continuity: a lower revision, one more revocation, a missing guard, or an attested
-tombstone that itself held a grant. It is held as
+Anything else is no continuity: a guard below the floor or beside it at the same
+revision, a missing guard, or an incident of that guest in the broker's audit. A signed
+answer of the first kind is
 [evidence that no longer verifies](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions).
-A guard that cannot be read is no answer; it is asked again.
+A refusal or silence is no proof either way: the step waits.
 
 *Before:* `I5` wanted a "current attestation re-check", and
 [part 9](09-v1-authority-and-fence.md#broker-state-machine-sn19) said that after
@@ -274,7 +280,8 @@ report of A's recovery launch, so no attempt with such a report could reach `V1`
 
 *Code:* `Broker.Current` takes only the attested revision and bytes
 (`TestRejoinInhibition`), for the first check and for each later one. Until the
-later check exists, such an attempt stops there.
+later check exists, such an attempt stops there. `mb5` has the broker's half, on a
+branch and without the promise in the answer; nothing asks for it yet.
 
 <a id="t2-proof-per-attempt"></a>
 **A proof belongs to one attempt.** An attempt that supersedes another keeps what
@@ -285,16 +292,35 @@ promise:
 
 - a living launch answers `CLOSED(P)` for the new promise;
 - a guest that the broker already stopped is not stopped again. Its close is
-  [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot),
-  read anew from the guard and verified for the new promise: the tombstone revokes
-  exactly this launch, the operation that revoked it is COMPLETED, and later
-  launches of the guest had a recovery grant;
-- an operation that ended UNKNOWN, a crash that the broker did not watch, and a
-  launch that answered the old attempt and then died give no such record.
+  [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot):
+  the recorded stop of the rule above, asked anew for the new promise. The tombstone
+  revokes exactly this launch, and **an** operation on it is COMPLETED. The tombstone may
+  name an earlier request for it that ended UNKNOWN. The new attempt gets the first
+  attestation, whose digest it has to name, from the broker's store. That names the stop
+  and closes nothing by itself;
+- a launch whose every operation ended UNKNOWN, a crash that the broker did not watch,
+  and a launch that answered the old attempt and then died give no such record. For the
+  last one this is dear: with A lost, a restart of B's or C's daemon during the takeover
+  leaves only a stop of that guest, or `COLD`.
 
-Until the broker hands that record out, in a format that a reviewed change defines
-([slice 7](09-v1-authority-and-fence.md#remaining-slices-of-8b5)), the attempt is
-`WAITING(close:<node>)`.
+Until the broker hands that record out, the attempt is `WAITING(close:<node>)`.
+
+<a id="t2-who-ends"></a>
+**Who ends such a wait.** No timer does, and nothing becomes a close, a pair or
+NO_EFFECT because time passed. The status names the reason and the node.
+
+| Waiting for | Who ends it |
+| --- | --- |
+| a partner, `D1`: C is away and A's guest is still to be stopped | C's daemon, by living again; a person sees to it. If C stays away: a person, by a `COLD` attempt after all nodes were restarted |
+| the close of a launch that died after its answer | a person who authorizes the broker's stop of that guest. It is then out of the pair until it lives as a recovery launch; without another partner only `COLD` is left |
+| a stop that ended UNKNOWN | a person who authorizes another one. No force stop; a guest that hangs is ended by a reboot of f3, then `COLD` |
+| an own stream with a mark of loss, or a statement that cannot be read | a person who brings back the bytes or the disk; else the separate [accept-loss command](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
+| a broker with an incident, a missing guard, or a tombstone that held a grant when it was attested | a person who clears it up. No recorded stop comes from it later either: `COLD` |
+
+`COLD` too needs one of the
+[routes](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot) for each old
+launch, and no code records the host boot for them yet. That a recorded `CLOSED(P)` might
+count for a later attempt is a proposal of the review, not decided: it does not.
 
 *Before:* [part 5](05-rc04-generations-rc02-entry.md#entry-into-the-transition)
 let the new attempt carry forward any effect of the old one as evidence, a close
@@ -340,9 +366,10 @@ open; a reviewed change defines them before `C3` asks a broker.
 **Bytes first, and one nonce is one operation (`C1`, `I8`, `C3`).**
 
 - The exact bytes of each promise and of each broker request are synced in the
-  controller's control root before the INTENT that sends them. Every repeat, also
+  controller's control root before the INTENT that sends them. The INTENT carries
+  their SHA-256. Every repeat, also
   after a restart, sends these bytes and never builds them again. Bytes that are
-  missing or damaged after the INTENT are `QUARANTINED`. Built again, a promise can
+  missing or do not have that digest are `QUARANTINED`. Built again, a promise can
   differ at equal counters, and the participants then answer `CONFLICT` for good.
 - A broker request has a nonce of **32 bytes**, as the request format has it, and
   the log's locator for a fence attestation is that whole nonce.
@@ -366,7 +393,7 @@ request follow `UNKNOWN`. No text said when the bytes of a promise are fixed.
 
 *Code:* `locatorShape` in `transition/codec.go` refuses a nonce that has not 16
 bytes, so `C3` cannot complete with a real attestation. The controller writes one
-INTENT per instance and has no place for the stored bytes. The slices that send a
+INTENT per instance, without that digest, and has no place for the stored bytes. The slices that send a
 promise or a request add these, reviewed, before the first one is sent outside a
 test. No such log exists outside tests, so the record version stays 1.0.
 

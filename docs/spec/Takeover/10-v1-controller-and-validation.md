@@ -47,7 +47,9 @@ query actual storage/broker/etcd state and reconstruct completion from verified
 evidence. A lost reply is uncertainty, not rollback. Partial configuration
 activation remains entirely gated; never compensate by restoring an old promise.
 If a successor controller supersedes an attempt, it carries forward all promises,
-selected candidates, fences, pins and configuration predecessors. Epochs cannot
+selected candidates, pins, configuration predecessors and the inhibition of stopped
+launches; the proof of a stop is asked for again
+([rule](08-rc01-close-and-notes.md#t2-proof-per-attempt)). Epochs cannot
 be reused even when an attempt never served.
 
 | Recovery.md step | Durable transition and completion evidence |

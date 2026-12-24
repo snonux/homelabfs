@@ -287,7 +287,9 @@ certificate of the last selected slot of which the sender durably holds a verifi
 copy; the set is without repeats and in canonical order. This holds for `C1`, `I8` and
 [joint admission](03-fr3-promotion-and-admission.md#em21-implementation-decisions),
 where the last selected slot is the boundary. A volume without such a slot adds
-nothing. If no volume has one, no promise is built and the attempt sends nothing.
+nothing. If no volume has one, no promise can be built. So `D1` checks
+this and refuses with `NEEDS_OPERATOR(no-selected-slot)`, before anything is reserved
+or gated: a volume that was never written has no takeover, and a person decides.
 
 Nobody may read the field as the proof of a stop or a close, or as the end of the
 selected cut: only the survey finds that. The sender's certificate can be older than
@@ -298,7 +300,7 @@ another node's. So the bytes are built once and stored before they are sent
 ([part 6](06-rc02-steps-and-partner-trigger.md#open-after-rc02)) left its meaning at
 `C1` to RC01, and RC01 did not give one.
 
-*Code:* `placement.Actions` builds it this way. For `C1` nothing outside the simulator
+*Code:* `placement.Actions` builds it this way. Nothing checks it at `D1`. For `C1` nothing outside the simulator
 builds a promise, and the simulator lists an invented close ref. No store or verifier
 of a promise looks at what the field names.
 
