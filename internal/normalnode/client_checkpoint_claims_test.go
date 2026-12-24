@@ -761,7 +761,7 @@ func TestPublishWantsTheClaimArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (view ckpt.View, meta ckpt.Meta, err error) {
-		view, meta, err = e.captureBeside(ctx, cl, cut)
+		view, meta, err = e.captureBeside(ctx, cut)
 		e.ranges = append(e.ranges, baseline.Range{Artifact: closurestore.Reference([]byte("never written"))})
 		return view, meta, err
 	}}.Capture(t.Context(), a.Closure)
@@ -843,6 +843,9 @@ func peak(do func()) uint64 {
 // The memory of a pass with a ledger as full as the daemon's, 32,768 IDs and objects, and
 // claims as large as the view takes them, against what the pass reserves.
 func TestCheckpointMemory(t *testing.T) {
+	if !stoppedGC(t) {
+		return
+	}
 	const full = 32768
 	w := newClaimWorld(t, 9570, 256)
 	file := w.file(roleC, "file")
@@ -868,7 +871,7 @@ func TestCheckpointMemory(t *testing.T) {
 	w.nodes[roleA].r.roles.cfg.Limits.Ledger = full
 	most := peak(func() {
 		_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
-			return e.captureBeside(ctx, cl, cut)
+			return e.captureBeside(ctx, cut)
 		}}.Capture(t.Context(), a.Closure)
 	})
 	if err != nil {

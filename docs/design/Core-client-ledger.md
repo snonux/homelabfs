@@ -43,7 +43,7 @@ full volume.
 |---|---|---|---|
 | Ledger, and the copy that a checkpoint takes | 65 + 97 | 5.3 MB | memory arena, taken whole when the view is made |
 | Recovery: the JSON (430), what it decodes to, the ledger | 648 | 21 MB | recovery arena, four times the line above |
-| A's answers table (6c1) | 364 to 381, counted as 512 | 17 MB | memory, as a lease of its own while the closure lives |
+| A's answers table (6c1), and what the checkpoint producer keeps of each claim (6c4b) | 364 to 381, and 78; counted as 512 | 17 MB | memory, as a lease of its own while the closure lives |
 
 - The recovery arena of the daemon needs 73 MB of its pool with the key, so that pool is 96 MiB for one volume then
   instead of 64. The design had expected the 2 MB of the bare ledger; the JSON of the baseline is what costs.
@@ -76,8 +76,9 @@ called retired, and a live ID whose claim is lost. Without the key it refuses st
   - *Transactions* are not in it. Their claims are derived from the transaction's ID and are not the operation of a
     grant. They exclude the client path today; who lifts that must enter them as well.
 - **`6c4`, built.** A checkpoint has the ledger in binary form: 2.2 MB at a full one instead of about 14 MB of JSON. What a pass of
-  the producer needs is reserved first, in the memory pool: 25.4 MB with the daemon's limits, of which at most 21 MB were
-  measured with a full ledger and 63 large claims. Without room the pass fails, and no client is refused for it.
+  the producer needs is reserved first, in the memory pool: 25.4 MB with the daemon's limits. Without room the pass does not
+  start, and no client is refused for it. The most that was measured is 19.6 MB, without what Go's collector has not freed yet: a full ledger, as many writes of 16 KiB as the view
+  takes, and as many in the checkpoint before. It does not grow with the history (6c4b; before, it did, to 60 MB at slot 320).
   **A checkpoint at the stop:** with a full ledger any published slot above the current checkpoint's makes one due, not only
   the 16th, so the last checkpoint has every ID (`TestLastSlotsBeforeTheStop`).
 - **`6c5`**: until the view retires, it takes at most 63 claims, so the daemon cannot fill this ledger yet. No limit falls with

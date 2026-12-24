@@ -310,10 +310,15 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 	switch {
 	case err == nil:
 		n.earlier = earlierFinding{}
+		n.repl.keyMissing.Store(false)
 		n.repl.selfChecked(hash)
 		return nil
 	case !errors.Is(err, ErrEarlierData):
 		return err // the scan did not end
+	}
+	if n.keyMissingFor(ctx, a) {
+		n.repl.keyMissing.Store(true)
+		err = fmt.Errorf("%w. And: %w", err, errRetirementKey)
 	}
 	n.earlier.keep(hash, err, unread)
 	return n.earlier.err

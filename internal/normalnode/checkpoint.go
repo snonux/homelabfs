@@ -136,6 +136,10 @@ type checkpointer struct {
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
 	of    [2]record.UUID // store's cluster and closure
+	// decoded are the claim artifacts that this producer has checked (version 2 only).
+	// They outlive the store: their names are the hashes of their bytes. The memory is
+	// counted with the answers table (answerBytes).
+	decoded baseline.Decoded
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
@@ -396,6 +400,9 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 		p.wrote = true // it may have been making the store
 		return nil, err
 	}
+	if p.of != of {
+		p.decoded = baseline.Decoded{}
+	}
 	p.store, p.of = s, of
 	return s, nil
 }
@@ -560,40 +567,51 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 
 // readCopy reads a copy's durable frames from its base to its end.
 func readCopy(ctx context.Context, s CheckpointStream, limit int) (ckpt.Stream, int, error) {
-	return readCopyWhile(ctx, s, limit, func([]byte) (bool, error) { return true, nil })
-}
-
-// readCopyWhile is readCopy up to before the first frame that belongs refuses.
-func readCopyWhile(ctx context.Context, s CheckpointStream, limit int, belongs func(frame []byte) (bool, error)) (ckpt.Stream, int, error) {
-	out := ckpt.Stream{Stream: s.Stream, Anchor: 1}
-	if as := s.Source.Anchors(); len(as) > 0 {
-		out.Anchor = as[len(as)-1].First
-	}
-	cursor, err := s.Source.Cursor(ctx, nil)
-	if err != nil {
-		return out, 0, err
-	}
-	for size := 0; ; {
-		if err := ctx.Err(); err != nil {
-			return out, 0, err
-		}
-		raw, _, err := cursor.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return out, size, nil
-		}
-		if err != nil {
-			return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
-		}
-		if ok, err := belongs(raw); err != nil {
-			return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
-		} else if !ok {
-			return out, size, nil
-		}
+	out := ckpt.Stream{Stream: s.Stream, Anchor: firstOf(s)}
+	size := 0
+	err := eachFrame(ctx, s, func(raw []byte, _ record.NormalRef) (bool, error) {
 		if size += len(raw); size > limit {
-			return out, 0, fmt.Errorf("normalnode: the copies exceed %d bytes", maxSnapshotOwnBytes)
+			return false, fmt.Errorf("the copies exceed %d bytes", maxSnapshotOwnBytes)
 		}
 		out.Frames = append(out.Frames, raw)
+		return true, nil
+	})
+	if err != nil {
+		return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
 	}
+	return out, size, nil
+}
+
+// firstOf is the sequence at which the durable frames of s begin.
+func firstOf(s CheckpointStream) uint64 {
+	if as := s.Source.Anchors(); len(as) > 0 {
+		return as[len(as)-1].First
+	}
+	return 1
+}
+
+// eachFrame hands the durable frames of s to do, until it says false or they end.
+func eachFrame(ctx context.Context, s CheckpointStream, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
+	cursor, err := s.Source.Cursor(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for more := true; more; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw, ref, err := cursor.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if more, err = do(raw, ref); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkpointAttempt is one capture: its cut, the checkpoint before and the ID.

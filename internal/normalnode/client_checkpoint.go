@@ -118,6 +118,7 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	p.decoded.Pass()
 	release, err := p.reservePass(a, cl)
 	if err != nil {
 		return err
@@ -137,7 +138,7 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 		return err
 	}
 	_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
-		return e.captureBeside(ctx, cl, cut)
+		return e.captureBeside(ctx, cut)
 	}}.Capture(ctx, a.Closure)
 	if err != nil {
 		return err
@@ -250,8 +251,9 @@ func (p *checkpointer) awaitCut(ctx context.Context, a record.NormalAuthority, c
 }
 
 // captureBeside reads the streams behind cut and names the artifacts. A's frames
-// below the cut's end, and a copy's, never change.
-func (e *checkpointEvidence) captureBeside(ctx context.Context, cl *closure, cut clientCut) (view ckpt.View, meta ckpt.Meta, err error) {
+// below the cut's end, and a copy's, never change. No frame is kept that the manifest
+// does not need.
+func (e *checkpointEvidence) captureBeside(ctx context.Context, cut clientCut) (view ckpt.View, meta ckpt.Meta, err error) {
 	if e.p.ranged() {
 		err = e.newClaims(ctx, cut.state, cut.Cut)
 	} else {
@@ -263,17 +265,16 @@ func (e *checkpointEvidence) captureBeside(ctx context.Context, cl *closure, cut
 	if err := e.awaitCopies(ctx, cut.Covered); err != nil {
 		return view, meta, err
 	}
+	r := e.reader(cut)
 	var others []ckpt.Stream
-	left := maxSnapshotOwnBytes
 	for _, s := range e.others {
-		stream, size, err := readCopyWhile(ctx, s, left, func(frame []byte) (bool, error) { return coveredBy(cut.Cut.Slot, frame) })
+		stream, err := r.copy(ctx, s)
 		if err != nil {
 			return view, meta, err
 		}
-		left -= size
 		others = append(others, stream)
 	}
-	if cut.Own.Anchor, cut.Own.Frames, err = readOwn(ctx, cl.source.source, cut.next); err != nil {
+	if cut.Own, err = r.own(ctx, e.own, cut.next); err != nil {
 		return view, meta, err
 	}
 	if view, err = cut.View(others); err != nil {
@@ -306,24 +307,6 @@ func (e *checkpointEvidence) awaitCopies(ctx context.Context, covered []record.S
 		}
 	}
 	return nil
-}
-
-// coveredBy reports whether frame may count as covered by a checkpoint at k. A
-// copy grows on while it is read, so it can hold frames of later slots. Listed
-// in the checkpoint they would look as if the baseline held them.
-func coveredBy(k record.OrderedSlot, frame []byte) (bool, error) {
-	r, err := record.DecodeNormal(frame)
-	if err != nil {
-		return false, err
-	}
-	slot, named, err := slotOf(r.Payload)
-	if p, ok := r.Payload.(record.NormalResult); ok {
-		slot, named = p.Selected.Slot, true
-	}
-	if err != nil || !named {
-		return err == nil, err // a frame of no slot, such as a receiver's checkpoint
-	}
-	return slot.Authority == k.Authority && slot.Sequencer == k.Sequencer && slot.Serial <= k.Serial, nil
 }
 
 // wholeLedger returns state with exactly one resolved claim for each slot from 1

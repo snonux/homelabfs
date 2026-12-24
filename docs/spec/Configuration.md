@@ -219,6 +219,7 @@ are further keys allowed only with `all_origin:true` and read only by
   **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
+  A restarted A, which refuses its authority for the data on its disk, says both too.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

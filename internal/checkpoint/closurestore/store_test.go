@@ -903,3 +903,34 @@ func TestNamedReadsThePointer(t *testing.T) {
 		t.Fatalf("no pointer: %v", err)
 	}
 }
+
+// ReadCurrent tells what is published beside an open store, and makes nothing: neither the
+// directory of a store that is not there nor a pointer.
+func TestReadCurrentWritesNothing(t *testing.T) {
+	empty := newWitness(t, vfs.Config{})
+	empty.step = func(op string) error { t.Errorf("a step on the disk: %s", op); return nil }
+	if m, raw, err := ReadCurrent(t.Context(), empty, testStream.Cluster, id(7)); err != nil || raw != nil || m.Closure != (record.UUID{}) {
+		t.Fatalf("an empty disk: %+v %v", m, err)
+	}
+	f := newFixture(t, vfs.Config{}, 3)
+	look := func() (record.ClosureCheckpoint, []byte, error) {
+		f.w.step = func(op string) error { t.Errorf("a step on the disk: %s", op); return nil }
+		defer func() { f.w.step = nil }()
+		return ReadCurrent(t.Context(), f.w, f.s.cluster, f.s.closure)
+	}
+	if _, raw, err := look(); err != nil || raw != nil {
+		t.Fatalf("nothing is published: %v", err)
+	}
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, _, _ := f.s.Current()
+	m, raw, err := look()
+	if err != nil || m.Baseline != c.Manifest.Baseline || Reference(raw) != m.Baseline {
+		t.Fatalf("%+v %v", m, err)
+	}
+	f.overwrite(artifactName(m.Baseline.SHA256), append([]byte{raw[0] ^ 1}, raw[1:]...))
+	if _, _, err := look(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("a damaged baseline: %v", err)
+	}
+}

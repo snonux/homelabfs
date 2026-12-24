@@ -161,7 +161,7 @@ func (c SnapshotCut) View(others []ckpt.Stream) (ckpt.View, error) {
 		if _, dup := through[s.Stream]; dup || s.Anchor == 0 {
 			return ckpt.View{}, fmt.Errorf("normalnode: stream of origin %s twice, or without an anchor", s.Stream.Origin)
 		}
-		through[s.Stream] = s.Anchor - 1 + uint64(len(s.Frames))
+		through[s.Stream] = s.Through()
 	}
 	if i := slices.IndexFunc(c.Covered, func(s record.SourceCoverage) bool { return through[s.Stream] < s.Through }); i >= 0 {
 		s := c.Covered[i]

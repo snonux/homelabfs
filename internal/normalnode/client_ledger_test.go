@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -396,7 +397,7 @@ func TestAnswerBytes(t *testing.T) {
 		t.Logf("%d entries: %d bytes each", n, per)
 		most = max(most, per)
 	}
-	if most > answerBytes || most < answerBytes/2 {
+	if most+baseline.SlotBytes > answerBytes || most < answerBytes/2 {
 		t.Fatalf("%d bytes for an entry, %d are counted", most, answerBytes)
 	}
 }
