@@ -7,6 +7,7 @@
 - **R4 (`15b1a291`): PASS, may be merged.**
 - **6c2 (`3d78f0ad`): PASS, may be merged (off by default).** U1 and U2 before 6c5 lets the frame store go; see "6c2".
 - **6c3 (`1536c7db`): PASS, may be merged (off by default).** U2 is cured. V1 is a correction of the text for `ad5`, `6d` and `6e`; see "6c3".
+- **6c3b (`f6ced16c`): PASS, may be merged.** V1, V2, V4 and V5 are closed.
 - **U1 (`a7e9864d`): PASS, may be merged (it is on for every receiver).** W1 to W3 are for 6c5; see "U1".
 
 # Design 6c
@@ -494,6 +495,20 @@ exclude each other.
 
 It merges with main without a conflict. My tests ran with `-race`. Of the author's tests I ran only the transaction tests of
 `logicalview`. Not done: the full suite, the lab, a ledger of 32,768 in a real daemon.
+
+## 6c3b at `f6ced16c`: PASS
+
+By reading against main at `dbe04ebb`; no test of mine was needed, and I ran none.
+
+- **V1 closed.** The text names the state for each kind of grant, the journals (fragments too, and what follows if one cannot be read), the
+  missing hand-over function and the transactions. It matches what `Stage`, `Restore` and `New` do.
+- **V2 closed**, in the design and in `Configuration.md`: once on, on for good, however few entries.
+- **V4 closed as a report, not as a bound.** A hung release is logged after 30 s, each hour and at its end, under a name of its own, so
+  the log's limit for `memory role` cannot silence it. The catch-up and a stop still wait for the read; the text says so, and that
+  its other disk calls can still hang unreported.
+- **V5 closed.** With the key off nothing is decided differently: the new case needs `Limits.Ledger > 0` and comes after all the old ones, so
+  no old answer changes either. With it on, a full object part gives `NoSpace`; a known claim stays `Stale`.
+- V3 is written down as part of 6c4, with its test. It merges with main without a conflict.
 
 # U1
 
