@@ -3,6 +3,8 @@
 - **Design 6c: not ready to build as written.** Five things change before code; 6c1 is not touched by them.
 - **6c0: PASS, may be merged (off by default).** F4 is cured. F1, F2 and F3 each have a gap that must be closed
   before 6c5 retires anything; see "6c0" at the end.
+- **6c1: PASS, may be merged (off by default)**, also after the second look at `a9785cda`. T4 is for 6c2.
+- **R4 (`15b1a291`): PASS, may be merged.**
 
 # Design 6c
 
@@ -311,3 +313,34 @@ the session ends, each time again. The old map had the PUBLISHED in any case. By
 incomplete, so this is a wrong comment today. *Cure:* say it, and report the error that `finished` throws away: it would be the only trace.
 
 Not done: the author's tests on their own, the full suite, the lab.
+
+# 6c1, second look, and R4
+
+## 6c1 at `a9785cda`: PASS
+
+T1, T2 and T3 are closed: their three tests are green, and the 45 transcripts are still those of main. By reading, on the wider drop:
+- *A slot in work:* the memory role changes nothing before it refuses, and once it has accepted a frame, the same bytes get the same acceptance.
+  Nothing else in the product returns its errors, so a step that took effect is never taken for a refusal.
+- *A waiting DURABLE:* it is tied to its session, and the refusal ends that session. Nothing waits for a frame that is gone.
+- *Two sessions at once:* one worker of A's carrier handles all of them in turn, so nothing comes between `held` and the drop.
+- *Refused first, right later:* the origin sends the frame again, it is kept as new, and the memory role judges it afresh.
+
+**T4 (for 6c2, does not block). `durable` drops without asking whether the frame was held before.** `data` has the guard
+`held`, the other way has none: there the frame is always held. Steps (`TestR9d56c1HeldChoiceStays`, red on purpose, the state is forced as
+in the author's `TestAnswersHeldFragmentStays`): the memory role no longer knows the slot, and O's DURABLE for its choice comes again.
+`ErrState`, and the choice is forgotten, though the view's claim still names it. Today no code releases a slot of
+the memory role, so it cannot happen. 6c2 does release them. *Cure in 6c2:* never drop a frame of a slot that the table or the view has.
+
+A correction to my own test: the replay sometimes ran into its time limit (main 5 of 30 runs, `a9785cda` 2 of 7), because it could look for the lost
+envelope before that was sent. It waits now; 8 of 8 runs pass with `-race`.
+
+## R4 at `15b1a291`: PASS
+
+- *Can it remove anything else?* No. After a failed rename it removes only the random name that this call made; if the rename did take
+  effect, that name is gone and the target stays. `sweep` takes only `tmp-` and 32 lower-case hex digits, a regular file, mode
+  0600, one link, in the store's own directory, under its lock, and after the store was verified. Only the producer opens the store.
+- *Can it hide an error?* No. The caller gets the error of the rename, still as `ErrUncertain`. A failed removal is silent on purpose, and the
+  next open tries again. A refused store keeps every file.
+- My test of round 2 (`TestR9d56c0RetriesLeaveNoSpools`) is green, and so are the tests of the store's package.
+
+It merges with `a9785cda` without a conflict. Not done: the full suite, the lab.
