@@ -1,0 +1,122 @@
+# Design 6c: not ready to build as written. Five things change before code; 6c1 is not touched by them
+
+Independent review of `docs/design/Core-client-retirement.md` at `13ebc79a` (first read
+at `fd363c21`; the change between them concerns 6c0 only). Report only. Drop this file at
+the merge. Everything in this section is by reading the design against the code; no test was run for it.
+
+The base holds: own disk only, memory role before view, claims written once before anything
+retires, a stop instead of forgetting. I found no path to a doubled write. I found one to
+a slot that never ends (D1), one to a ledger that one client fills with requests that did nothing
+(D2), and one to acknowledged data that a restore refuses (D3).
+
+## What must change in the design before code
+
+**D1 (before 6c2). The memory role may go only after PUBLISHED, not after the result was accepted.**
+The table on retirement 1 says "the result of the slot is accepted, and A's own disk holds O's
+stream through that frame". Accepted comes before published: `closure.accept` first lets the
+recipient accept the result, then calls `Machine.Protect`, which can fail and be retried.
+Steps:
+1. O's result arrives. The recipient accepts it. `Protect` fails: a read stays open longer than
+   the 5 s of `publishingView`, or the call's context ends. The slot stays *selected*.
+2. O's frame reaches A's copy. Both conditions hold, so A releases the holding.
+3. O repeats its result on the next session. The answers table has only published slots.
+   `Recipient.Result` finds no holding and returns `ErrState`; `Protect` is not called again.
+
+The slot never ends: every write of every client is refused from then on, and O's write stays in
+doubt. *Change:* release only a slot that is in the answers table. Name the test, with a `Publish` that
+fails once.
+
+**D2 (before 6c3). A refused request must not cost a permanent entry.** `LogicalPlanner.plan` reserves
+the ID and the object, and only then `Machine.issue` calls `View.Stage`, which finds the view or the
+volume full. The denial gives neither back. Every call has a fresh ID, a repeated one too.
+Steps: the volume is full; one client repeats a write or create that gets `NoSpace`. After at most 32,768
+tries the ledger is full. Then *deletes* are refused as well, so the volume can no longer be
+emptied, for every client and for ever. `Unavailable` avoids this only while a pass is under way;
+after a failed pass the design keeps today's path.
+*Change:* check the room of view, volume and ledger before the reservation. Do not free the entry
+afterwards instead: that makes a refused ID new again.
+
+**D3 (before 6c6, and its rule belongs in 6c4's format). A restore must use the receipt floor of the
+checkpoint's own K.** Receipts count against the 64 KiB. The image *at* K still has the floor of
+the retirement before; A raises the floor to K only for the next candidate, and clients then use the room.
+Steps: checkpoint K; retirement; the floor rises; clients fill the volume; A dies before the next
+checkpoint. A replay of the frames after K on the image at K carries more receipts than A did, so
+`ProjectedBytes` goes over the limit and answers `NoSpace` for a write that was acknowledged.
+*Change:* Restore drops the receipts up to K before it replays. K is proven, and A's own floor was never
+higher, so the replayed image is never larger than A's.
+
+**D4 (before 6c5). "Equal digest" does not compare the evidence.** `Claim.Digest` is `digestStage`: slot,
+intent and redo. Evidence, result and sources are not in it. A checkpoint with the right stage and
+another result or certificate would pass, and the view's copy is the last one in memory.
+*Change:* compare the whole claim in its encoded form, and also the image at K with the view's version
+at K, before `Retire`.
+
+**D5 (before 6c4). The format must name the authority of each range.** "The ranges join from 1 to K" is
+true for one authority. The next one starts again at slot 1, and 6e needs both in one chain. An
+artifact entry with first and last slot only would need a version 3 at once.
+*Change:* a range is (authority, first, last), and the rule is per authority. The IDs and
+objects of the ledger go over to the next authority without a change.
+
+**Wording that is wrong today**
+- "A request with a known ID: refused before planning." The ledger is asked *inside* planning, after
+  permissions and names. A repeated create of a file that exists gets `Exists`, a known failure for a
+  write that succeeded. No client reaches it today, since each call has a new ID; it becomes a wrong answer
+  with "Request IDs". Ask the ledger first (6c3).
+- "`ErrUncertain`: nothing more is retired in this lifetime." The producer opens the store again in the same
+  lifetime. That is safe, because `Open` syncs the directory before it reads the pointer. Say that.
+- "Off means the behaviour of 6b", but 6c3 has no switch and raises 128 to 32,768 for everybody. Either tie
+  the number to the key or list it.
+
+## The questions
+
+**1. Who can still ask?**
+
+| Who | Gets | Right? |
+|---|---|---|
+| Repeated request ID | refused, no effect | yes; the code can be wrong, see above |
+| Repeated result, DURABLE | the same answers | yes, once D1 holds |
+| Repeated fragment or choice, late CANCEL | refused, UNKNOWN | yes; `checkOrder` refuses them without the holding too |
+| A node that was away, same launch | as a repeated result | yes |
+| A node with a **new launch** (6d) | its old frames are refused as another sender's | safe, but the table has no row for it. Add one: nobody answers for the old launch, its call ended in doubt |
+| New holder | the visible cut, which is kept | yes |
+| Reader with an old cut | served from the visible one | yes |
+| A later checkpoint | earlier claims from artifacts | yes; see "One bad byte" |
+| 6e | IDs, objects, claims | after D3 and D5 |
+
+**2. By whose word?** A's own disk in both cases; no other node's assertion. *Stale:* the turn asks for the
+same authority and a cut that the view keeps. *Another authority:* refused by the store's lineage and by
+`Retire`. *Damaged:* read back in the same pass, which the machine's cache may answer (the design says so).
+D4 is the gap.
+
+**3. The ledger when it is full.** All mutations stop, deletes too; reads go on. It stays so:
+- *One client can fill it.* With refused requests (D2), and also with 32,768 ordinary writes: at one
+  write per second in about nine hours. No share per node changes that.
+- *There is no way out.* `ad5` is none, since the entries go over to the next authority, and Restore
+  refuses a ledger over its limit. The design should say so in "Limits that stay", report
+  the fill level early, and name the floor per session as a condition for any use beyond tests.
+- *An absent node* does not fill the ledger. It fills the *view*: without its last frames, or without any
+  copy of its stream, nothing is retired and all writes stop at 63. The design says this for a lost
+  origin. It should also say it for a node that never wrote anything: A granted it no slot, so its
+  missing stream could be left out safely.
+
+**4. Lost messages, kills, a full disk.** The table is right, apart from D1. A kill between any two
+steps leaves the old or the new checkpoint and all frames.
+
+*One bad byte.* After a retirement each old claim artifact is needed for ever. One damaged byte in the oldest
+one stops the publishing, then all writes, and Restore refuses a volume whose image and ledger are whole.
+That is fail closed and no loss. It gets likelier with every checkpoint, and no tool repairs it. Decide before
+6c5 whether A may write such an artifact again from the frames in its journals.
+
+**5. Order of the sub-slices.** Each is safe alone, off by default, if the next never comes:
+6c1 changes no answer; 6c2 frees memory whose frames are on two disks, with D1; 6c3 with D2; 6c4 only writes;
+6c5 stops at about 460 as 6b does at 63; 6c6 needs D3; 6c7 stands alone. The order is right.
+
+## What the review of a sub-slice can settle
+
+- 6c1: the acceptance cannot be read from A's journal. The session ends, O repeats, and it ends again: one bad
+  sector keeps that node out. Keeping the acceptance frame in the table may be cheaper.
+- 6c1: a frame of a slot that is refused must not stay in the `FrameStore`; `data` retains it first today.
+- 6c2: a retention pass must not trim a copy that no checkpoint covers. After the release it is one of two.
+- 6c3: the look under the stream lock now copies up to 65,536 entries. Measure it at a full ledger.
+- 6c4: what a producer without the key does with a store that has version 2.
+- 6c5: each pass reads every artifact back. Measure it at 1,000 mutations.
