@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -929,4 +930,64 @@ func TestAWordWithAnotherCertificateOfTheOpenSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.word()
+}
+
+// B is lost beside an ordinary slot of A's: what B needs for it stays until the slot ends,
+// in RAM and in A's stream, and goes then.
+func TestTheRowStaysForTheOpenSlotOfALostB(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.writes(3)
+	p.write(launchA)
+	p.step(sequencer.Granted)
+	p.b.Phases().Lose()
+	before := maps.Clone(p.stop)
+	p.says(p.told[0])
+	p.says(p.told[0])
+	if len(before) == 0 || !maps.Equal(before, p.stop) {
+		t.Fatalf("the trim stopped at %v, and now at %v", before, p.stop)
+	}
+	if n, _ := p.machine.InRAM(); n != 3 || p.machine.Due() {
+		t.Fatalf("%d certificates, due %v", n, p.machine.Due())
+	}
+	p.origin(launchA).complete(true)
+	if n, _ := p.machine.InRAM(); n != 0 || len(p.stop) != 0 {
+		t.Fatalf("%d certificates; the trim stops at %v", n, p.stop)
+	}
+	p.writes(2)
+	if n, _ := p.machine.InRAM(); n != 0 || len(p.stop) != 0 {
+		t.Fatalf("for nobody: %d certificates; the trim stops at %v", n, p.stop)
+	}
+}
+
+// A run of another node's with later work of A's own is taken back if B is lost before
+// its first grant, and one that still waits for its turn is refused.
+func TestARunWithLaterWorkOfALostB(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		p := newPair(t)
+		p.word()
+		p.gate.wait = true
+		if !held {
+			p.write(launchO1)
+			p.step(sequencer.Granted)
+		}
+		turn, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchO1, Volume: volume, Operations: []record.UUID{uid(91)}, Slots: 1, Partner: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held {
+			p.step(sequencer.RunStarted)
+		}
+		p.b.Phases().Lose()
+		p.says(p.told[0])
+		if !held {
+			p.origin(launchO1).complete(true)
+			p.step(sequencer.Denied)
+		}
+		if turn.State() != origintxn.TurnRefused || p.machine.Stuck() != nil {
+			t.Fatalf("held %v: state %v, %v", held, turn.State(), p.machine.Stuck())
+		}
+		p.count += 10
+		p.writes(1)
+	}
 }

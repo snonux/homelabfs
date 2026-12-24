@@ -78,7 +78,8 @@ owner's delegation, and the owner may override.
      ones the name of the last. It reads such a part back from its own streams, from its last
      to its first, as each names the one before it, and sends the parts oldest first. No part
      is read twice for another one. A trim stops before the oldest certificate that B lacks.
-     An error of the reader changes nothing, and the next call reads again. Only a proof that
+     An error of the reader changes nothing, nor do bytes that are no whole frame, and the
+     next call reads again. Only a proof that
      A's streams do not hold a certificate (gone below the trim, or another frame in its
      place) turns runs and A's own writes off at once.
    - *A run without room* in another volume's stream is refused `BUSY`, and B is asked until its
@@ -86,9 +87,10 @@ owner's delegation, and the owner may override.
    - *The end, owner:* when A's stream is about to run out of room, A gives the row up, lets the
      trim go on and turns runs off for this authority. That is when a write finds no room and
      B owes 256 slots; or fewer, and the write has waited 5 s. Then a write that cannot go on,
-     staged or not, is refused by name (it has no grant, and the view drops its candidate): `BUSY` for the one that waited, `UNAVAILABLE` for those behind it. None
-     is left without an answer. The price is that of "no word": A's own writes are refused,
-     for the life of the authority, even if B owes one slot only and was away for just 5 s.
+     staged or not, is refused by name (it has no grant, and the view drops its candidate):
+     `BUSY` for the one that waited, `UNAVAILABLE` for those behind it. None is left
+     without an answer. The price is that of "no word": A's own writes are refused, for the life of the
+     authority, even if B owes one slot only and was away for just 5 s.
    - With runs disabled a write without room waits, as today.
 5. **B is lost.** The process keeps the order and both roles by authority hash, as A keeps
    `errSpent`: a second install of the same authority gets the same objects.
@@ -98,12 +100,16 @@ owner's delegation, and the owner may override.
    - A B whose phase role lost its copies or was sealed is lost too. In each case B tells A at
      once, and A counts another `Order` as lost also if B does not say so.
    - Then runs and A's own writes are off until a new authority, and the writes of others go on.
-   - *A run whose M is B* is taken back if it was granted nothing. After a grant its slot stays
+   - *A run with work of A's own,* also if that comes later in it, is taken back if it was granted nothing. After a grant its slot stays
      in the chain, and the run ends by name: the engine fails with `WAITING(order-lost)`, and
      whoever asked for it gets `INDETERMINATE`, for the next `Recover` decides it. All that is
      or comes behind is refused `UNAVAILABLE` at once, until a new authority (item 3).
    - *An ordinary slot of A's* open at B: the same for what is behind it, but the slot ends as
-     usual if B's ordinary role still has it, and the writes of others go on then.
+     usual if B's ordinary role is well, and the writes of others go on then. That role may
+     not have the grant yet, so A keeps the certificates and the trim's stop until the slot
+     ends, and sends both again. *The price:* writes and barriers of others are refused also
+     for a slot that ends in normal time, even while only its PUBLISHED is missing. A cannot
+     tell that case from an order made again, where the slot never ends; the word has one bit.
    - *A first run with a decided COMMIT* is not taken back: it is the exception of item 3.
 6. **Who answers a write that cannot be proved** (C1 of 4b): `checkHolder`, as part 5 says.
 7. **The joining.** The Machine is the only giver of serials.

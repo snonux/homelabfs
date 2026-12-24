@@ -35,6 +35,7 @@ type Order interface {
 // run: the first turn of a fresh Order, which waits for room and is refused only for
 // want of B's word. Decided is one with a COMMIT decision that has no protected result:
 // it is never refused. Transaction is false for setup records only, which change no image.
+// Partner is a run with work of A's own at any place, whose M is B.
 type RunRequest struct {
 	Origin      record.Launch
 	Volume      record.UUID
@@ -45,6 +46,7 @@ type RunRequest struct {
 	First       bool
 	Decided     bool
 	Transaction bool
+	Partner     bool
 }
 
 // TurnState is what became of a submitted run.
@@ -122,7 +124,6 @@ func checkOrder(cfg Config) error {
 // Advance goes on after the Order moved: a turn came, was refused, or the Order
 // is poisoned. Without an Order it does nothing that Handle does not do.
 func (s *Sequencer) Advance() {
-	s.dropRefused()
 	if s.err == nil && s.active != nil && s.active.turn.State() == TurnFailed {
 		s.fail(fmt.Errorf("%w: %w", errFailed, s.active.turn.Err()))
 	}
@@ -204,9 +205,11 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		r.Slots += s.phaseLimit()
 		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
 		r.Transaction = true
+		r.Partner = r.Partner || w.req.Origin == s.cfg.Authority.Sequencer
 		r.Decided = r.Decided || w.adopted != nil && w.adopted.commit
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
+		r.Partner = r.Partner || w.ordinary.Origin == s.cfg.Authority.Sequencer
 		r.Slots += maxReissue
 		r.Bytes += maxReissue * s.slotBytes(setupContent+w.content)
 	case *barrier:

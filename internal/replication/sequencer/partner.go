@@ -29,7 +29,8 @@ const (
 )
 
 // CertificateReader reads a certificate back that A itself wrote. ErrCertificateGone is
-// for good; any other error may pass, and A reads again.
+// for good; any other error may pass, and A reads again. So may bytes that are no whole
+// frame. Only a whole frame that is another one is a proof, too.
 type CertificateReader interface {
 	Certificate(ref record.NormalRef) ([]byte, error)
 }
@@ -162,21 +163,27 @@ func (m *Machine) giveUp(reason error) {
 }
 
 // lose takes B's word back for good. A run that was granted nothing and needs B is taken
-// back; what B has open stays (stuck).
+// back; what B has open stays (stuck). An ordinary grant whose M is B may have to go again,
+// with its certificates, for B's ordinary role may be well: the row and the trim's stop
+// then stay until that slot ends (protected).
 func (m *Machine) lose() error {
 	if errors.Is(m.runs.off, errLost) {
 		return nil
 	}
-	m.giveUp(errLost)
+	if m.slot != nil && m.openAtB() {
+		m.runs.off = errLost
+	} else {
+		m.giveUp(errLost)
+	}
 	if t := m.runs.held; t != nil && t.granted == 0 && t.needsB() && !t.decided() {
 		return t.refuse()
 	}
 	return nil
 }
 
-// needsB reports a run whose M is B.
+// needsB reports a run that has work whose M is B, also if that comes later.
 func (t *turn) needsB() bool {
-	return t.usedB || t.request.Origin == t.m.config.Authority.Sequencer
+	return t.usedB || t.request.Partner || t.request.Origin == t.m.config.Authority.Sequencer
 }
 
 // decided reports a successor's first run with a decided COMMIT, which nobody takes back.
@@ -298,15 +305,18 @@ func (m *Machine) back(last record.SelectedRef, known *record.SelectedRef) ([]ce
 			return nil, fmt.Errorf("%w: slot %d: %w", errUnread, at.Slot.Serial, err)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: read the certificate of slot %d: %w", errPrefix, at.Slot.Serial, err)
+			return nil, unread(at, err)
 		}
 		rec, err := record.DecodeNormal(raw)
 		if err != nil {
-			return nil, fmt.Errorf("%w: slot %d: %w", errUnread, at.Slot.Serial, err)
+			return nil, unread(at, err) // nothing, or a part of a frame, says nothing
 		}
 		ref, err := record.NormalReference(raw)
+		if err != nil {
+			return nil, unread(at, err)
+		}
 		s, ok := rec.Payload.(record.SlotSelection)
-		if err != nil || !ok || ref != at.Certificate || s.Slot != at.Slot {
+		if !ok || ref != at.Certificate || s.Slot != at.Slot {
 			return nil, fmt.Errorf("%w: another frame in place of the one of slot %d", errUnread, at.Slot.Serial)
 		}
 		part = append(part, certificate{*at, raw})
@@ -317,6 +327,11 @@ func (m *Machine) back(last record.SelectedRef, known *record.SelectedRef) ([]ce
 	}
 	slices.Reverse(part)
 	return part, nil
+}
+
+// unread is a read that may go well the next time.
+func unread(at *record.SelectedRef, err error) error {
+	return fmt.Errorf("%s: read the certificate of slot %d: %w", errPrefix, at.Slot.Serial, err)
 }
 
 // Unseen returns the certificates in RAM that B lacks, oldest first. They are all that it
