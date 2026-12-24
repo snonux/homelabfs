@@ -3,7 +3,7 @@
 > **What:** independent review of `9d5-lost-way1` at `15b4ce68`: `SharedJournals.Torn`, the durable note of a loss, witness
 > format 3, and P1 to P7 in the text. **When:** before the merge, and before `journal-repair-tail` is used on data that
 > matters. **Sections:** Verdict, Findings, The points, Mutants, Not checked, Tests; then the second look at `77967f70`
-> (PASS with conditions, findings 5 to 8).
+> (PASS with conditions, findings 5 to 8); then the last look at `1f737d05` (PASS with conditions, finding 9).
 
 ## Verdict
 
@@ -225,3 +225,68 @@ A real power cut and ZFS, trims in running daemons beside the new comparison (re
 
 `internal/daemoncli/rway1b_test.go` (four) and `internal/replication/receiver/rway1b_test.go` (two), all pass. Those about findings 5, 6 and 8 state what the code does **today**, and say so when they turn
 red. Quick set of `ac4b0bdd` against `origin/main` `569e523b`: PASS, 217 s.
+
+# Last look: 1f737d05
+
+**PASS** for the merge, with two conditions for later. Findings 5, 6 and 7 are cured. I found no honest origin that the daemon's own steps make short, and
+the repeated read holds up nothing but A's copies and A's own delivery. Finding 9 costs repairs, not data.
+
+| | What | When |
+|---|---|---|
+| C7 | Finding 9: say in the spec that one lost frame of an own journal stops every later repair of that node's journals, and all those that need it as a witness; or cure it | before the repair is used on data that is not disposable |
+| C8 | The emergency tools set whole frames of an origin aside, or give a copy a new start (below): the rule must know both | before those tools are wired into a command |
+
+## The cures
+
+- **Finding 5: cured.** The rule for the witnesses now asks the origin too. My test is turned round and as strong as before: it asks for the refusal with its text, for frame 6 still in place, and for the same after another start of B.
+- **Finding 6: cured.** Format 4; files of format 2 and 3 are refused, with a right checksum too.
+- **Finding 7: cured** for a read that fails for up to four seconds. A store that stays unreadable is still noted for good, which is right. That the status does not say so is
+  now written down as open; it was part of my cure, and no condition.
+
+## Is an honest origin ever called short?
+
+| Case | Answer |
+|---|---|
+| A crash between its sync and the copies | No. The end of the journal moves on only after the frame is durable, and the delivery reads only up to that end. So the origin has more than the copies, never less (read; the author's sweep cuts at each step, and I did not repeat it) |
+| A trimmed origin | No (tried). `TestRway1cATrimmedOriginIsNotShort` cuts the power at every step of a real trim, with four kinds of loss of what was not synced. 126 of the cuts came after a frame was removed. The scan counted all 8 frames each time, before and after the next open |
+| A trimmed copy | No (read). Its anchor counts the frames before it, which the origin had synced |
+| A resynced copy | Not possible today (read). Its anchor counts up to the checkpoint, also above what the origin's disk has. Only the emergency packages make one, and no command uses them: C8 |
+| A copy that holds a frame which its origin set aside in an earlier repair | After an ordinary repair no copy has it, and the next repair is planned (tried, `TestRway1cAfterAnEarlierRepair`). If a copy with the *whole* frame turns up later, all later repairs refuse. That is right: the frame was synced at the origin, whose disk did lose the rest of it, and the earlier repair was wrong |
+
+The emergency tools also have a step that moves whole, synced frames of an origin aside (`QuarantineOriginSuffix`). A copy that still has them would make this honest origin short for good. It is C8 too, read and not tried.
+
+## Does the repeated read hold anything else at the open?
+
+Tried with three daemons and a store of A that stays unreadable (`TestRway1cWhatWaitsForTheStore`): writes through B and C were acknowledged 0.14 s after the start, while A's
+copies were still closed. A had B's frames after 4.1 s.
+
+- **What waits, four seconds at most for each new round:** A takes no frame into its copies, and does not send its own frames. So for that time an acknowledged write through B is on B's disk and in A's memory, as
+  the acknowledgement promises, and its copy on A's disk comes later. C still gets it from B.
+- **What does not wait:** the grants, the client path and the start of the daemon. The wait holds no lock (read).
+- **A stop** ends the wait and leaves no note (`TestRway1cStopWithinTheWait`, in a real daemon).
+- **A new authority during the wait** is looked at only when the round is open. The receiver itself asks whether the authority is closed before it appends, so nothing is written under the old one (read, not tried).
+
+## Finding
+
+### 9. Low to medium, cost: a lost frame of an own journal stops all later repairs of that node (tried)
+
+`TestRway1cShortForGood`:
+
+1. B's disk loses frame 5 of an old journal of its own. A and C have it.
+2. B starts again. Nobody gives an origin its own frame back, so B stays short.
+3. B begins a new journal. It cannot have lost anything at that time.
+4. A power cut tears the new journal. The repair refuses because of the old one, and so does every later repair of a journal of B, and every one that needs B as a witness.
+
+A note counts only for the journals that were on the disk at the loss ("one loss does not stop every later repair", says the spec). This rule has no such limit, and the spec does not say so. It refuses, so no
+data is at risk. Until the copies let the old journal go, or for good if they do not, a torn journal of B stays as it is. Way 1 still sends its frames.
+
+*Cure, if wanted:* when a daemon opens and finds an own journal behind a copy's checkpoint, it writes the same notes; the rule then leaves out a journal that is already noted. *Else:* one sentence in the spec.
+
+## Not checked
+
+A real power cut and ZFS, a new authority during the wait, the emergency tools, the full suite.
+
+## Tests
+
+On `9d5-review-way1-last-tests`: `internal/daemoncli/rway1c_test.go` (four) and `internal/retention/rway1c_test.go` (one), all pass. `TestRway1cShortForGood` states what the code does **today**, and says so
+when it turns red. Quick set of `721e2eed` (`1f737d05` with `main` merged) against `origin/main` `2b64b688`: PASS, 241 s.
