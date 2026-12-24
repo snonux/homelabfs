@@ -44,7 +44,7 @@ keeps reading CURRENT and is not listed as disconnected. A failing hook
 answers "replication lag unavailable", and an observation that would exceed
 the 16 KiB frame bound (roughly 35-40 entries) is refused rather than
 truncated; with `all_origin_retention`, which sets the hook, it is cut and gains
-[`omitted` and `retention`](Checkpoints-W3-daemon-wiring.md#observation). It uses
+[`omitted`, `retention` and `refused_copies`](Checkpoints-W3-daemon-wiring.md#observation). It uses
 the admin1.0 framing; status replies are unchanged.
 
 ## Readiness (R22)

@@ -20,8 +20,10 @@
 //   - G-09: application writes are refused Unsupported. The adapter does not
 //     turn a filesystem mutation into a request document, and a public
 //     (class 1) request document is refused; only an already admitted
-//     internal (class 2) request reaches the origin. The grant representation
-//     for application writes is the next step.
+//     internal (class 2) request reaches the origin. normalnode's client path
+//     builds such requests itself and gives them to the origin, not to this
+//     adapter (normalnode/client_intent.go has the operations). Class 1 stays
+//     refused.
 //
 // Everything else fails closed: an unknown operation or document class, a
 // read outside the first cut (handles, READDIR continuation, a required

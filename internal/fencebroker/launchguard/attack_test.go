@@ -123,7 +123,8 @@ func (h *raceHost) Start(string) (bool, error) {
 func TestLaunchesRaceAFence(t *testing.T) {
 	t.Parallel()
 	var starts, refusals atomic.Int32
-	for range 8 {
+	// Eight rounds; on a busy machine more, until both have been seen.
+	for round := 0; round < 8 || round < 80 && (starts.Load() == 0 || refusals.Load() == 0); round++ {
 		w := newWorld(t)
 		var starting atomic.Int32
 		var inBroker atomic.Bool
