@@ -1,26 +1,15 @@
 # Code tour, build and CI
 
-Moved unchanged from the README's *Architecture* section (README.md lines
+Moved from the README's *Architecture* section (README.md lines
 827-888 at commit `0be4d13a`, 2026-12-17, task s55); only relative links were
 rebased. The design is in [Architecture](Architecture.md); test stages and
 approvals are in [Test automation](Test-automation.md).
 
-> **Corrections (tasks `t55`, 2026-12-17, and `u55`, 2026-12-22).** The text
-> was moved byte-identical (`tools/docs/status_log.py verify`, run at commit
-> `d6e71f7d`) and has been edited since; where it disagrees with this note, the
-> note decides.
-> - The distributed core is partly wired, not "not implemented": behind the
->   off-by-default `all_origin` switch the daemon has sessions, READY, the
->   session carrier, authenticated formation (z45), asynchronous delivery (R21,
->   `internal/normalnode/delivery.go` uses `internal/replication/delivery`, so
->   R14 is wired there) and readiness gating (R22). None of it has run on the lab.
-> - Task `d55` removed the retained-9p bridge packages and the guest kernel
->   series (tag `last-9p`); the guest path is now [local NFS](NFS-guest-path.md). The
->   NFS front end is `internal/nfsfront`; the daemon serves it with the
->   off-by-default `nfs-serve` command ([NFS5](NFS5-result.md)).
-> - Approval: Paul's standing approval of 2026-12-13 ([AGENTS.md](../AGENTS.md))
->   replaces "critical or dangerous operations still need explicit approval";
->   the hard rules in AGENTS.md still apply.
+> Edited since the move (tasks `t55`, `u55`, `0l5`), so `status_log.py verify`
+> no longer finds it byte-identical; the marker below stays for that tool. Task `d55` removed the
+> retained-9p bridge packages and the guest kernel series (tag `last-9p`); the
+> guest path is [local NFS](NFS-guest-path.md): the front end is
+> `internal/nfsfront`, served by the daemon's off-by-default `nfs-serve`.
 
 ## Packages, build and CI
 
@@ -46,9 +35,12 @@ and node lifetimes, `internal/transactions` validates commit decisions against
 the journal ledger, and `internal/normalnode` owns durable normal-node startup
 ordering with the `internal/normalpublic` wire codec; none of them grant
 serving authority. `internal/replication/delivery` derives async delivery
-obligations and lag from durable evidence (R14, pure, not wired into serving);
-`internal/recovery` is a reserved package boundary. The distributed
-replication, commit, fencing and failover protocol is not implemented. `internal/logicalview`
+obligations and lag from durable evidence (R14); `internal/normalnode` uses it
+behind `all_origin`; `internal/recovery` is the restart reconciliation of a
+closure (R19). The distributed core is partly wired, off by default
+(`all_origin`) and never run on the lab ([Direction](Direction.md)): sessions,
+READY, the session carrier, authenticated formation (z45), asynchronous delivery
+(R21) and readiness gating (R22). `internal/logicalview`
 holds the bounded committed [owner RAM views](spec/Logical-views.md).
 `internal/guestmount` reads and judges a guest's mount table and links nothing. `internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
 the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
@@ -63,8 +55,8 @@ fault injection, `internal/vfs` supplies rooted local I/O and a deterministic
 crash simulator, and `internal/labrunner` provides the external plan-bound test
 controller. The [local daemon CLI](spec/Configuration.md) implements node/volume
 initialization, inspection and restricted foreground FUSE validation with its
-controlled self-client. Normal distributed publication and replication/recovery
-remain unavailable; starting `homelabfs` without arguments returns a usage error.
+controlled self-client, and the off-by-default `nfs-serve`. Without `all_origin`
+there is no replication or recovery between nodes; starting `homelabfs` without arguments returns a usage error.
 The separate `tools/poc/` loopback module is a compatibility probe, not the
 distributed core.
 
@@ -83,9 +75,8 @@ disposable single-node checks and limits.
 if golangci-lint is absent). `mage test` runs the root-module unit tests;
 `mage fuzzShort` discovers and runs the journal codec's four fuzz targets and
 the transport frame decoder target for five seconds each with one worker.
-Routine bounded verification is covered by the standing approval in
-[AGENTS.md](../AGENTS.md); critical or dangerous operations still need explicit
-approval. The [CI workflow](../.github/workflows/ci.yml) runs on manual dispatch
+Paul's standing approval of 2026-12-13 ([AGENTS.md](../AGENTS.md)) covers
+test and lab runs; its hard rules stay. The [CI workflow](../.github/workflows/ci.yml) runs on manual dispatch
 and pushes to `codex/linux-fuse-ci-20261029`. It runs vet, unit tests and both
 cross builds, plus a runner/root [Linux FUSE matrix](Linux-fuse-ci.md)
 against actual kernel mounts on disposable runners. The root job also runs
