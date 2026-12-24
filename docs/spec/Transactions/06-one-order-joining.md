@@ -37,9 +37,9 @@ owner's delegation, and the owner may override.
      and gives no error. Any other row beside an open slot is refused. B's role answers the
      repeated grant as before, and a B that took 48 only says so at READY and gets no 48 again.
    - *Phase frames* (N5): a grant and its answers go as live DATA, each frame once and only from
-     its creator; the receiver keeps those of the newest four slots and builds the engine's
-     messages. An origin sends a choice or result only after its sync, so the frame itself says
-     that it is durable. A `DURABLE` could be overtaken on its other connection.
+     its creator; the receiver keeps those of the newest four slots and builds the engine's messages.
+     A frame from another node than the slot's party ends that node's session. An origin sends a choice or
+     result only after its sync, also on a repeat, so the frame itself says that it is durable (a `DURABLE` could be overtaken).
    - *Ahead:* A sends 48 at the latest when 128 certificates wait, so that the answer can be
      back before 256, and as soon as a write waits for room, so that a B that is well owes
      nothing after 5 s. While B has a slot open, A sends none.

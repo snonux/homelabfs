@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/orderwire"
 	"git.buetow.org/homelabfs/internal/sim"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // orderWorld is the carrier world with an End on each node, over a Machine that only
@@ -55,6 +57,13 @@ type idleStream struct{ memory.Stream }
 
 func newOrderWorld(t *testing.T, seed uint64, with bool) *orderWorld {
 	t.Helper()
+	return newOrderWorldOf(t, seed, true, with)
+}
+
+// newOrderWorldOf has nodes that admit the order (as a key will let them) or not, and that
+// have an End or not.
+func newOrderWorldOf(t *testing.T, seed uint64, admit, with bool) *orderWorld {
+	t.Helper()
 	w, n := newCarrierWorld(t, seed, false)
 	o := &orderWorld{simWorld: w, net: n}
 	r := admission.Resources{Bytes: 64 << 20, Operations: 4096, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
@@ -67,7 +76,9 @@ func newOrderWorld(t *testing.T, seed uint64, with bool) *orderWorld {
 		t.Fatal(err)
 	}
 	for i, node := range w.nodes {
-		node.r.Authorizer().AdmitOneOrder()
+		if admit {
+			node.r.Authorizer().AdmitOneOrder()
+		}
 		if !with {
 			continue
 		}
@@ -206,3 +217,146 @@ func TestCarrierWithoutTheOrder(t *testing.T) {
 		t.Fatalf("a word without an order here: %v", err)
 	}
 }
+
+// deliverForged brings a payload or a frame from x to y as the peer x would send it.
+func (o *orderWorld) deliverForged(t *testing.T, id fsapi.UUID, x, y int, what any) error {
+	t.Helper()
+	raw, frame := what.([]byte)
+	if !frame {
+		return o.net.carriers[y].Deliver(transport.Live, o.net.forge(id, x, y, what))
+	}
+	from, to := o.nodes[x].launch, o.nodes[y].launch
+	wire, err := transport.EncodeNormalFrame(transport.Frame{Kind: transport.Data, Class: transport.Live, Session: id, Connection: o.net.links[id][0].conns[transport.Live],
+		Source: from.Node, SourceIncarnation: from.Incarnation, Destination: to.Node, DestinationIncarnation: to.Incarnation, Correlation: sim.UUID(o.seed, "forged"),
+		Binding: o.authority.Closure, Body: raw}, transport.MaxMessage, runtimeCapability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o.net.carriers[y].Deliver(transport.Live, wire)
+}
+
+// selection is a certificate of A, as OrderCertificates carries it.
+func (o *orderWorld) selection(t *testing.T, g origintxn.Message) []byte {
+	t.Helper()
+	r, err := record.DecodeNormal(g.Frames[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := r.Payload.(record.TxnSession).Header
+	ref := func(creator record.Launch, kind uint16) record.NormalRef {
+		s := h.Origin
+		s.Origin = creator.Node
+		return record.NormalRef{Stream: s, Sequence: 3, Creator: creator, Kind: kind, SHA256: record.Hash{1}}
+	}
+	r.Sequence++
+	r.Payload = record.SlotSelection{Grant: g.Grant, Slot: h.Slot, Outcome: 2, Choice: ref(h.OriginLaunch, record.NormalChoiceKind), Acceptance: ref(h.Recipient, record.NormalAcceptanceKind), Volumes: []record.UUID{h.Origin.Volume}}
+	raw, err := record.EncodeNormal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// W3: the daemons of today. Nobody called AdmitOneOrder and no carrier has an End. Nothing
+// about the order goes out, whatever is called, and a peer that speaks of it (47, 48, a
+// phase grant) loses its session by the Authorizer; the other sessions stay.
+func TestCarrierOfTodaysDaemons(t *testing.T) {
+	for _, name := range []string{"47", "48", "phase grant"} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrderWorldOf(t, 44, false, false)
+			ab, ac := o.net.open(roleA, roleB), o.net.open(roleA, roleC)
+			g := o.phaseGrant(t)
+			for _, c := range o.net.carriers {
+				c.TellOrder()
+			}
+			o.net.settle()
+			if err := o.net.carriers[roleA].SendPhase(t.Context(), g); !errors.Is(err, ErrNotReady) {
+				t.Fatalf("a phase grant: %v", err)
+			}
+			if err := o.net.carriers[roleA].CertificatesAhead(t.Context(), o.nodes[roleB].launch); !errors.Is(err, ErrNotReady) {
+				t.Fatalf("certificates: %v", err)
+			}
+			o.net.settle()
+			for _, sw := range o.net.wires {
+				if c, err := record.DecodeControl(sw.frame.Body); err == nil && record.OrderControl(c.Payload) || err != nil && orderwire.Phase(sw.frame.Body) {
+					t.Fatalf("something of the order went out: %+v", sw.frame.Kind)
+				}
+			}
+			var what any
+			x, y, id, other := roleA, roleB, ab, ac
+			switch name {
+			case "47":
+				x, y, what = roleB, roleA, record.OrderKnown{Order: sim.UUID(44, "order")}
+			case "48":
+				what = record.OrderCertificates{Certificates: [][]byte{o.selection(t, g)}}
+			default:
+				y, id, other, what = roleC, ac, ab, g.Frames[0]
+			}
+			if err := o.deliverForged(t, id, x, y, what); err != nil {
+				t.Fatalf("not taken in: %v", err)
+			}
+			o.net.settle()
+			err := o.net.carriers[y].LastError()
+			if err == nil || !strings.Contains(err.Error(), "inbound refused") || o.nodes[y].r.SessionReady(id) {
+				t.Fatalf("the session is READY, or ended for another reason: %v", err)
+			}
+			if !o.nodes[roleA].r.SessionReady(other) {
+				t.Fatal("the other session ended too")
+			}
+		})
+	}
+}
+
+// W2: C sends a result for a slot of A's own, whose memory is B. C loses its session, B
+// keeps its, and what B says of that slot afterwards is taken.
+func TestCarrierEndsTheSessionOfAForeignFrame(t *testing.T) {
+	o := newOrderWorld(t, 45, true)
+	ab, ac := o.net.open(roleA, roleB), o.net.open(roleA, roleC)
+	g := o.lookGrantToB(t)
+	// B has no journal here, so its End takes the grant only far enough: A's book has the slot.
+	if err := o.net.carriers[roleA].orderEnd().Send(t.Context(), g, noSender{}); err != nil {
+		t.Fatal(err)
+	}
+	certificate := o.selection(t, g)
+	selected, _, err := record.CertificateCut(certificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := record.DecodeNormal(g.Frames[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, c := r.Payload.(record.TxnSession).Header, o.nodes[roleC].launch
+	frame := func(creator record.Launch, payload any) []byte {
+		stream := h.Origin
+		stream.Origin = creator.Node
+		raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream, Sequence: 7, Operation: r.Operation, Creator: creator, Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if err := o.deliverForged(t, ac, roleC, roleA, frame(c, record.NormalResult{Grant: g.Grant, Selected: selected, Value: h.NoEffectResult})); err != nil {
+		t.Fatal(err)
+	}
+	o.net.settle()
+	a := o.nodes[roleA].r
+	if err := o.net.carriers[roleA].LastError(); !errors.Is(err, orderwire.ErrRole) || a.SessionReady(ac) || !a.SessionReady(ab) {
+		t.Fatalf("%v; C is READY %v, B is READY %v", err, a.SessionReady(ac), a.SessionReady(ab))
+	}
+	b := o.nodes[roleB].launch
+	if err := o.deliverForged(t, ab, roleB, roleA, frame(b, record.MemoryAcceptance{Grant: g.Grant, Slot: h.Slot, Origin: h.Origin, Recipient: b, Phase: 1, Target: g.Grant, Dependencies: []record.NormalRef{g.Grant}})); err != nil {
+		t.Fatal(err)
+	}
+	o.net.settle()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.got) != 1 || o.got[0].Kind != origintxn.MsgPrepared || !a.SessionReady(ab) {
+		t.Fatalf("A's engine got %+v", o.got)
+	}
+}
+
+type noSender struct{}
+
+func (noSender) Control(context.Context, any) error { return nil }
+func (noSender) Data(context.Context, []byte) error { return nil }

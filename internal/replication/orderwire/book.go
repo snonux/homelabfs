@@ -68,6 +68,22 @@ func named(r record.NormalRecord, frame []byte) (record.NormalRef, uint64, error
 	return record.NormalRef{}, 0, nil
 }
 
+// creates refuses a frame of a slot from a peer that is not the party that creates it. The
+// Authorizer knows the peers' roles, but not who has which part in this slot.
+func creates(r record.NormalRecord, h record.TxnSlot, from record.Launch) error {
+	party := h.Slot.Sequencer // its grant and selection
+	switch r.Payload.(type) {
+	case record.OriginFragment, record.OriginChoice, record.NormalResult:
+		party = h.OriginLaunch
+	case record.MemoryAcceptance:
+		party = h.Recipient
+	}
+	if from != party || r.Creator != from {
+		return fmt.Errorf("%w: a %T of slot %d from another node", ErrRole, r.Payload, h.Slot.Serial)
+	}
+	return nil
+}
+
 // open returns the slot of a grant, a new one if it is not in the book.
 func (b *book) open(grant record.NormalRef, header record.TxnSlot) {
 	if b.slots[grant] != nil {
@@ -161,6 +177,9 @@ func (b *book) in(self, from record.Launch, frame []byte) (*origintxn.Message, e
 	defer b.mu.Unlock()
 	m := &origintxn.Message{From: from, To: self, Grant: grant}
 	if h, ok := record.PhaseGrant(r.Payload); ok {
+		if err := creates(r, h, from); err != nil {
+			return nil, err
+		}
 		b.open(grant, h)
 		m.Kind, m.Frames, m.Memory = origintxn.MsgGrant, [][]byte{frame}, h.Recipient == self
 		return m, nil
@@ -170,6 +189,9 @@ func (b *book) in(self, from record.Launch, frame []byte) (*origintxn.Message, e
 		if b.newest() > serial {
 			return nil, nil // a late repeat of a slot that ended
 		}
+		return nil, err
+	}
+	if err := creates(r, s.header, from); err != nil {
 		return nil, err
 	}
 	switch p := r.Payload.(type) {
