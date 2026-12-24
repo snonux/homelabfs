@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -388,7 +389,16 @@ func notify(hooks []func(record.UUID), ids []fsapi.UUID) {
 // symlink or blocking, a regular file of mode exactly 0600, owned by the
 // daemon's effective UID, singly linked and bounded, holding exactly the
 // canonical encoding.
+//
+// It syncs the directory before it answers with an authority, and refuses if
+// that fails: an installer that ended before its own sync left a name that a
+// power cut can still take away, and then another authority could be installed
+// beside what was done under this one. So the directory must be readable.
 func LoadAuthorityFile(name string) (record.NormalAuthority, bool, error) {
+	return loadAuthorityFile(name, syncDirectory)
+}
+
+func loadAuthorityFile(name string, syncDir func(string) error) (record.NormalAuthority, bool, error) {
 	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return record.NormalAuthority{}, false, nil
@@ -415,6 +425,9 @@ func LoadAuthorityFile(name string) (record.NormalAuthority, bool, error) {
 	}
 	if canonical, err := record.EncodeNormalAuthority(a); err != nil || !bytes.Equal(canonical, raw) {
 		return record.NormalAuthority{}, false, fmt.Errorf("installed authority is not canonical")
+	}
+	if err := syncDir(filepath.Dir(name)); err != nil {
+		return record.NormalAuthority{}, false, fmt.Errorf("installed authority is not durable: %w", err)
 	}
 	return a, true, nil
 }
