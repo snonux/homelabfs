@@ -75,7 +75,7 @@ func newWorld(t *testing.T) *world {
 	w.host = &fakeHost{w: w, appearsAfter: 2, facts: map[string]Facts{}}
 	for _, target := range allowlist().Targets {
 		target.Node, target.Cluster = record.UUID{}, record.UUID{}
-		w.host.facts[target.Name] = Facts{Target: target, Stopped: true}
+		w.host.facts[target.Name] = Facts{Target: target, Stopped: true, Closed: true}
 	}
 	return w
 }
@@ -141,7 +141,15 @@ func (w *world) wantLocks(want bool, when string) {
 	}
 }
 
-// refused launches and wants an error of kind, no start and no lock left.
+// wantPermit checks the permit file of a guest.
+func (w *world) wantPermit(name string, want bool, when string) {
+	w.t.Helper()
+	if _, err := os.Lstat(w.guard().permitPath(name)); (err == nil) != want || err != nil && !errors.Is(err, os.ErrNotExist) {
+		w.t.Errorf("%s: permit of %s: %v, want %v", when, name, err, want)
+	}
+}
+
+// refused launches and wants an error of kind, no start and no permit.
 func (w *world) refused(what, name string, id Identity, kind error) {
 	w.t.Helper()
 	before := len(w.host.starts)
@@ -150,6 +158,9 @@ func (w *world) refused(what, name string, id Identity, kind error) {
 	}
 	if len(w.host.starts) != before {
 		w.t.Errorf("%s: started %q", what, w.host.starts[before:])
+	}
+	if slices.Contains(codec.EnrolledNames, name) {
+		w.wantPermit(name, false, what)
 	}
 }
 
@@ -169,6 +180,7 @@ type fakeHost struct {
 
 func (h *fakeHost) Look(name string) (Facts, error) {
 	h.w.wantLocks(true, "during a look")
+	h.w.wantPermit(name, slices.Contains(h.starts, name), "during a look")
 	f := h.facts[name]
 	if !slices.Contains(h.starts, name) {
 		return f, h.lookErr
@@ -181,6 +193,7 @@ func (h *fakeHost) Look(name string) (Facts, error) {
 
 func (h *fakeHost) Start(name string) (bool, error) {
 	h.w.wantLocks(true, "at the start")
+	h.w.wantPermit(name, true, "at the start")
 	h.starts = append(h.starts, name)
 	if h.onStart != nil {
 		h.onStart()

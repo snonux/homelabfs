@@ -117,6 +117,20 @@ rocky_state() {
 	echo "${row##* }"
 }
 
+# closed: only the launch guard can start this guest (docs/spec/Fence-store.md,
+# "Closing the open paths"). bhyve ends at once without the guard's permit file,
+# and vm-bhyve does not run it again after a reboot from inside or a fault. The
+# lines must stand exactly so: vm-bhyve does not read the file as sysrc does.
+closed() {
+	[ "$(grep -c on_restart "$conf")" = 1 ] && grep -Fqx 'on_restart="shutdown"' "$conf" &&
+		[ "$(grep -c bhyve_options "$conf")" = 1 ] && grep -Fqx "bhyve_options=\"-k $ROOT/permit-$name\"" "$conf" &&
+		[ "$(grep -c on_fault "$conf")" = 0 ]
+}
+
+# has_permit: the guard's permit file, or anything in its place, exists. With it
+# anyone can start the guest. The guard makes and removes it under this lock.
+has_permit() { [ -e "$ROOT/permit-$name" ] || [ -L "$ROOT/permit-$name" ]; }
+
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF { $1 = $1; gsub(/ /, "_"); print }'; }
 
 config_facts() {
@@ -200,6 +214,11 @@ inspect() {
 	fi
 	rocky=$(rocky_state)
 	echo "rocky=$rocky"
+	# What the launch guard asks before it starts the guest: vm list says Stopped
+	# from "vm start" on until bhyveload runs.
+	pids=$(processes "$name")
+	for p in $pids; do echo "process=$p"; done
+	if has_context "$name"; then echo 'context=yes'; else echo 'context=no'; fi
 	echo "vm=$conf_uuid"
 	echo "config=$conf_sha"
 	memory=$(sysrc -f "$conf" -n memory)
@@ -211,10 +230,18 @@ inspect() {
 		inode=$(stat -f '%i' "$f")
 		echo "disk=${f##*/}:$inode"
 	done
-	echo "launch_guard=$GUARD"
+	if closed; then
+		echo 'closed=yes'
+		echo "launch_guard=$GUARD"
+	else
+		echo 'closed=no'
+		echo 'launch_guard=none'
+	fi
 }
 
 arm() {
+	# observe would deny the proof later, with the guest already down for nothing.
+	! has_permit || refuse 'a permit file of this guest exists'
 	if [ -e "$dir" ]; then
 		# A lost reply: the same launch, still supervised, is armed already.
 		own_launch
@@ -245,6 +272,7 @@ stop() {
 	own_launch
 	supervised || refuse 'launch is not supervised'
 	live
+	! has_permit || refuse 'a permit file of this guest exists'
 	# One signal per counted attempt: a repeated delivery is refused.
 	(set -C; echo "$request $attempt" >"$dir/stop.$request.$attempt") 2>/dev/null || refuse 'attempt already used'
 	sync
@@ -252,8 +280,20 @@ stop() {
 	echo 'signalled=yes'
 }
 
+# observe: what lets a guest start comes first, the processes after it. With no
+# permit and a closed configuration at the first look, no later start succeeds; an
+# earlier one names the guest in the process table that is read next. In the other
+# order a start between the two looks is in neither. A second look at the permit
+# would add nothing: only root by hand could have made it since then, and could
+# as well make it just after the answer.
 observe() {
 	own_launch
+	openings=no
+	if has_permit; then openings=yes; fi
+	config_facts
+	if [ "$conf_sha" != "$conf_want" ]; then openings=yes; fi
+	# Without a guard (the exercise) the configuration need not be closed.
+	if [ "$guard" != none ] && ! closed; then openings=yes; fi
 	exited=no continuous=no status=- stopped=0 no_domain=yes no_replacement=yes
 	if [ -f "$dir/exit" ]; then
 		read -r stopped status <"$dir/exit"
@@ -266,6 +306,7 @@ observe() {
 	if has_context "$name"; then no_domain=no; fi
 	row=$(vm_row "$name")
 	case $row in *" Stopped") ;; *) no_replacement=no ;; esac
+	if [ "$openings" = yes ]; then no_replacement=no; fi
 	echo "exited=$exited"
 	echo "continuous=$continuous"
 	echo "status=$status"

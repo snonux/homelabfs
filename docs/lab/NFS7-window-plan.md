@@ -374,7 +374,7 @@ The guest is `hfs-test0` (172.31.253.11), alone; Rocky is stopped (W2),
 `hfs-test1`/`hfs-test2` stay stopped. The three guests never run with
 Rocky, and in this window no guest runs with Rocky at all.
 
-- Commands: `vms.sh --approved-action start-guest0`; pinned SSH within
+- Commands: `vms.sh --approved-action start-guest0` (a start that does not return can be [a waiting launch guard](Fence-store.md#a-launch-that-does-not-end) (off today): do not start Rocky, look there first); pinned SSH within
   180 s; on the guest `mkdir -m 0755 /var/tmp/hfs-nfs7-<run>`, copy
   `nfsfront.test` with mode 0755; `./nfsfront.test -test.list
   '^TestSendQueue'` must list `TestSendQueueCountsUnacknowledgedBytes`;

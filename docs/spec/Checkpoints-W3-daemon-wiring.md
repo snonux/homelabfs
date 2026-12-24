@@ -71,6 +71,15 @@ reported; their number has no bound (hc5). Those that open are delivered;
   way is skipped.
 - Bulk reads never run on the carrier's worker. A PROGRESS does, and only updates
   a table.
+- **A push is paced** (hc5 review, H3): 128 PROGRESS per step (1 s) and peer, an
+  eighth of the peer's inbox, since nothing acknowledges one and a full inbox ends
+  the session. The next step goes on behind the last one sent, also in a new
+  session. So 4096 checkpoints take 32 s, and with two peers that push, a worker
+  that is held for more than about 4 s can still lose the session.
+- **The own stream is held in turns** (H1): a flush pass writes at most 16
+  checkpoints before other appends get their turn. With 4000 copies the longest
+  turn took 35 ms on a simulated disk; on a real one add 16 syncs, and for a
+  departed origin the reading of its copy.
 
 ## A round
 
@@ -182,8 +191,8 @@ Code
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
     The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
-    but **not before Q1 is settled** ([producer](Checkpoints-W3-producer.md), "Not done"
-    13). Until then limit 4 stays, and with it limit 1 for a node with snapshot records.
+    but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
+    then limit 4 stays, and with it limit 1 for a node with snapshot records.
 12. A way out for a torn earlier journal, which stops every trim for good.
 
 Proof
@@ -230,11 +239,10 @@ Proof
    begins with another journal. The price of a used-up loan: about 150,000 more
    files, which a peer gets before the next frame of this node: about 10 minutes at
    256 frames a second (calculated). A start reads each of them about three times:
-   54 s with the files in memory (measured), longer from a cold disk. And until a
-   trim **every delivery pass at rest**, one a second, takes 0.65 s and allocates
-   636 MB, and about 210 MB of memory stay taken (measured; 1 ms and 4 MB with 512
-   checkpoints). Every lifetime can use up a loan of its own, and all of them stay.
-   So a cheap pass at rest is a gate before this key runs longer than about a day.
+   54 s with the files in memory (measured), longer from a cold disk. A
+   delivery pass at rest no longer grows with them: 0.05 ms and 11 KB allocated, and
+   11 MB of memory stay taken (measured by the author of `splitRuns`; before it 0.65 s,
+   636 MB and 210 MB). Every lifetime can use up a loan of its own, and all of them stay.
 
    *Who gives the loan back:* only a trim of this node's own stream, since the loan is
    counted from the retained instances. What holds an instance holds what it borrowed:
@@ -267,8 +275,10 @@ Proof
 9. LOST is in the log only, not in `replication-lag`.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
     install, and with the install all session handling of that node (F5).
-11. More than 4096 streams in PROGRESS end the session. One checkpoint can still
-    be written just after a promise, which is asked before the write.
+11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session
+    stays, and the log says so. Their frames stay owed, also those of a present
+    journal. The way out is that of limit 2. One checkpoint can still be written
+    just after a promise, which is asked before the write.
 
 ## Operation
 

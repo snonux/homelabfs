@@ -3,6 +3,8 @@ package sshexec
 import (
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -71,68 +73,91 @@ func TestOneIdentityStartedTwiceIsNotAttested(t *testing.T) {
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-1.md, N2). The guard's look before the start does not
-// ask for processes: beside a "vm _run" that has no bhyve and no run.lock yet,
-// left by a killed guard, it says Stopped, and a second start would follow. If
-// inspect refuses this one day, this test has to want that.
-func TestKnownGapTheLookDoesNotSeeALateStart(t *testing.T) {
+// N2 of REVIEW-mb5-1.md. A guard killed after its "vm start" leaves processes
+// that have no bhyve and no run.lock yet, so vm list says Stopped. The look names
+// each of them, and a leftover vmm context; only the asking process is left out.
+func TestTheLookSeesALateStart(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
 	l := h.local()
 	h.put("vms/hfs-test0", stoppedRow)
+	h.put("exit", "1") // the bhyve of the fixture is gone
 	h.remove("vmm/hfs-test0")
-	h.put("processes", " 5000 /bin/sh /usr/local/sbin/vm _run hfs-test0 \n")
-	if f, err := l.Look("hfs-test0"); err != nil || !f.Stopped {
-		t.Errorf("the gap is closed: %+v %v", f, err)
+	own := strconv.Itoa(os.Getpid())
+	for line, want := range map[string][]string{
+		"": nil,
+		" 5000 /bin/sh /usr/local/sbin/vm start hfs-test0\n":                                                            {"5000"},
+		" 5000 /bin/sh /usr/local/sbin/vm _run hfs-test0 \n":                                                            {"5000"},
+		" 5000 /bin/sh /usr/local/sbin/vm _run hfs-test1 \n":                                                            nil,
+		" 5000 bhyveload -c /dev/nmdm-hfs-test0.1A -m 2G -d /zroot/bhyve/homelabfs-lab/hfs-test0/disk0.img hfs-test0\n": {"5000"},
+		// Go's child between fork and exec, a second guard, and a wrapper.
+		" 5000 /var/db/homelabfs-fence/bin/hfs-fence launch -name hfs-test0\n 5001 doas hfs-fence launch -name hfs-test0\n": {"5000", "5001"},
+		" " + own + " /var/db/homelabfs-fence/bin/hfs-fence launch -name hfs-test0\n":                                       nil,
+	} {
+		h.put("processes", line)
+		if f, err := l.Look("hfs-test0"); err != nil || !f.Stopped || f.Context || !slices.Equal(f.Others, want) {
+			t.Errorf("%q: %+v %v, want %v", line, f, err, want)
+		}
+	}
+	h.put("processes", "")
+	h.put("vmm/hfs-test0", "")
+	if f, err := l.Look("hfs-test0"); err != nil || !f.Context || f.Others != nil {
+		t.Errorf("leftover context: %+v %v", f, err)
+	}
+	h.put("ps-fails", "")
+	if f, err := l.Look("hfs-test0"); err == nil {
+		t.Errorf("no process table: %+v", f)
 	}
 }
 
-// Of the signals that a terminal sends, ^\ (SIGQUIT) is not caught: it ends the
-// guard and frees its locks. KNOWN GAP (REVIEW-mb5-1.md, N3).
-func TestKnownGapSIGQUITEndsTheGuard(t *testing.T) {
+// N3 of REVIEW-mb5-1.md. No signal but SIGKILL ends the guard, which would free
+// its locks; ^\ (SIGQUIT) did. SIGSTOP and the signals 32 to 34 are left out: the
+// first keeps the locks, the others belong to Linux's C libraries.
+func TestNoSignalEndsTheGuard(t *testing.T) {
 	if os.Getenv("HFS_GUARD_CHILD") != "" {
 		catching(func() {
 			_, _ = os.Stdout.WriteString("ready\n")
-			time.Sleep(20 * time.Second)
+			time.Sleep(time.Minute)
 		})
 		return
 	}
-	for _, c := range []struct {
-		signal syscall.Signal
-		ends   bool
-	}{{syscall.SIGINT, false}, {syscall.SIGTERM, false}, {syscall.SIGHUP, false}, {syscall.SIGQUIT, true}} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestKnownGapSIGQUITEndsTheGuard$") //nolint:gosec // this test
-		cmd.Env = append(os.Environ(), "HFS_GUARD_CHILD=1")
-		out, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNoSignalEndsTheGuard$") //nolint:gosec // this test
+	cmd.Env = append(os.Environ(), "HFS_GUARD_CHILD=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 6)
+	if n, err := out.Read(b); err != nil || !strings.HasPrefix(string(b[:n]), "ready") {
+		t.Fatalf("child: %q %v", b[:n], err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	sent := 0
+	for s := syscall.Signal(1); s < 65; s++ {
+		if s == syscall.SIGKILL || s == syscall.SIGSTOP || s >= 32 && s <= 34 {
+			continue
 		}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
+		if err := cmd.Process.Signal(s); err != nil {
+			t.Fatalf("%v: %v", s, err)
 		}
-		b := make([]byte, 6)
-		if n, err := out.Read(b); err != nil || !strings.HasPrefix(string(b[:n]), "ready") {
-			t.Fatalf("child: %q %v", b[:n], err)
+		sent++
+		wait := 30 * time.Millisecond
+		if s == syscall.SIGQUIT || s == 64 {
+			wait = time.Second // a dump of all goroutines takes its time
 		}
-		ended := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(ended) }()
-		if err := cmd.Process.Signal(c.signal); err != nil {
-			t.Fatal(err)
-		}
-		wait := time.Second
-		if c.ends {
-			wait = 15 * time.Second
-		}
-		got := false
 		select {
 		case <-ended:
-			got = true
+			t.Fatalf("%v (%d) ended the guard: %v", s, s, cmd.ProcessState)
 		case <-time.After(wait):
-			_ = cmd.Process.Kill()
-			<-ended
 		}
-		if got != c.ends {
-			t.Errorf("%v ended the guard: %v, want %v", c.signal, got, c.ends)
-		}
+	}
+	_ = cmd.Process.Kill()
+	<-ended
+	if w := cmd.ProcessState.Sys().(syscall.WaitStatus); sent != 59 || w.Signal() != syscall.SIGKILL {
+		t.Errorf("%d signals, then %v", sent, cmd.ProcessState)
 	}
 }

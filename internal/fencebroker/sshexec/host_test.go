@@ -114,7 +114,7 @@ func newHost(t *testing.T) *host {
 		"root/lock": "", "calls": "", "foreign": "", "processes": "", "uid": "0\n", "boot": "0123456789abcdef", "binary": "/usr/sbin/bhyve",
 		"lstart": "Tue Dec 22  10:11:12 2026\n", "exit-status": "1", "vmm/hfs-test0": "",
 		"vms/hfs-test0": runningRow, "vms/rocky": "default uefi 4 12G - No Stopped",
-		"lab/hfs-test0/hfs-test0.conf": "uuid=\"" + vmUUID + "\"\nmemory=\"2G\"\n",
+		"lab/hfs-test0/hfs-test0.conf": "uuid=\"" + vmUUID + "\"\nmemory=\"2G\"\n" + h.closing(),
 		"lab/hfs-test0/disk0.img":      "", "lab/hfs-test0/disk1.img": "",
 	} {
 		h.put(name, text)
@@ -135,6 +135,11 @@ func newHost(t *testing.T) *host {
 		}
 	})
 	return h
+}
+
+// closing is what the operator adds to a guest's configuration.
+func (h *host) closing() string {
+	return "on_restart=\"shutdown\"\nbhyve_options=\"-k " + h.dir + "/root/permit-hfs-test0\"\n"
 }
 
 // processes counts the host's processes that still run, by their environment.

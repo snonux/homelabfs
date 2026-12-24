@@ -149,6 +149,8 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.openTrim()
 	s.trimLeftovers(ctx)
 	s.logHistory(ctx)
+	// Not before: a store that is refused for reuse fails too, and another takes its place.
+	s.applied.Store.OnStop(s.storeStopped)
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
@@ -269,6 +271,9 @@ func (s *Service) Close() error {
 	// (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
 		err = errors.Join(err, s.applied.Store.CloseClean(end))
+		// A late reader of the closed store tells nothing more, so this wait is the last.
+		s.applied.Store.OnStop(func(error) {})
+		s.telling.Wait()
 	}
 	return err
 }
@@ -687,6 +692,17 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 func (s *Service) header(id fsapi.UUID) record.Header {
 	return record.Header{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Operation: id, Incarnation: s.config.Authority.OwnerIncarnation, Observed: s.config.Clock.Now()}
 }
+
+// storeStopped blocks the service with the store, from whatever goroutine, and before the store
+// refuses its first call: nothing can be served until a new service rebuilds the store. The
+// store's mutex is held, so the log line gets a goroutine of its own: a log whose reader hangs
+// must not stop everybody who asks the store. Close waits for the line.
+func (s *Service) storeStopped(err error) {
+	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
+	s.stopFor("store-stopped")
+	s.telling.Go(func() { s.logf("the store stopped serving: %v", err) })
+}
+
 func (s *Service) block(err error) error {
 	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
 	s.setState(Blocked, "operation-failed-preserve-state")

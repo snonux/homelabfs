@@ -10,7 +10,8 @@
 > `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
 > loop into the daemon.
 > Sections: one pass, the authority lease, a promise and a pass, own-stream
-> evidence, files a trim writes, what retains, decisions, failures, default path, tests, not done.
+> evidence, files a trim writes, what retains, decisions, failures, default path, what a delivery
+> pass costs, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
 rounds 1 and 2 (`REVIEW-105.md`, B1-B4; `REVIEW-105-2.md`, B5, M1-M5). It has only run in unit tests with fake
@@ -167,6 +168,18 @@ replace them. The loop pins them there itself, as RECOVERY
   book tries a failed save again first, and counts only synced records that are the
   same byte for byte. Without a book to ask, every record stays.
 
+  **A lost book is noticed** (qb5 review, Q1). Before `book.Durable` lets a record go
+  it writes the record's hash, synced, into `snapshot-let-go-<volume>.log`. That file
+  lies in the storage root beside `origin-v3/`, not in `control_dir` with the book.
+  If that write fails, the record stays. A later start finds there what the book must
+  hold. A book that is gone, lost its last entry or is an older one then gives
+  `book.ErrMissing`: no barrier service opens until B gave the record back. As B, such
+  a node answers no fetch, because A sees only a number of items. The way out is the
+  right book file, or that node as A beside a partner that has the records. A file of
+  hashes that cannot be read refuses the start. **Not noticed:** both files lost or
+  set back together (a rollback of a pool with both), and a lost decision, which is in
+  no stream.
+
 A quiet foreign stream, or one whose origin left S, would hold the journal from
 its last checkpoint on, until appends stop. So the receiver writes such a
 checkpoint again near the tail
@@ -312,6 +325,27 @@ pass, one attempt to sync `origin-spool-v3/` per open (it
 does not exist unless something was published), `Append` calling the same write through a parameter,
 the remnant's seal counted before a roll, and `Sender.derive` split in two
 (`input`, then `Derive`).
+
+## What a delivery pass costs
+
+A pass derives twice, and each time it once copied every held frame into maps. With
+a used-up checkpoint loan (150,000 frames) that took a pass at rest 0.65 s and 636 MB
+of allocations, every second (review of sc5, F1). Now the sender keeps each held
+stream as a `delivery.Run`: the frames without a gap, about 44 bytes each, with
+running sums. `Derive` asks it for single positions only, so a pass at rest costs
+the same for any length: 0.05 ms and 11 KB, and the memory that the process takes
+after a pass fell from 213 to 11 MB (150,000 frames, both measured side by side on a
+busy machine). The loan stays as large as it was.
+
+- **The result is that of the single frames.** `TestRunDerivesAsItsFrames` compares
+  the two on random evidence with bases, gaps, conflicts and unknown kinds.
+- **Still by single frames, at the old cost:** a stream of which frames come from
+  elsewhere too (a peer's checkpoint in a stream that this sender holds), and one with
+  a frame that `Derive` rejects. The daemon's sender holds only this node's own streams,
+  so neither happens there. `Maintain` also hands over single frames, once per trim.
+- **Not cured:** the first pass after a start still reads every frame (16 s for one
+  used-up loan; cut after `PassTimeout`, and the next pass goes on), and so do the
+  open of the stream and `receiver.Open`.
 
 ## Tests
 

@@ -22,6 +22,7 @@ const maxStreams = 4096
 type progressTable struct {
 	mu     sync.Mutex
 	latest map[record.Launch]map[record.OriginStream]progressEntry
+	over   map[record.Launch]bool // reported more than maxStreams; see refused
 }
 
 type progressEntry struct {
@@ -37,12 +38,14 @@ type progressEntry struct {
 }
 
 func newProgressTable() *progressTable {
-	return &progressTable{latest: map[record.Launch]map[record.OriginStream]progressEntry{}}
+	return &progressTable{latest: map[record.Launch]map[record.OriginStream]progressEntry{}, over: map[record.Launch]bool{}}
 }
 
 // take records one PROGRESS that the Authorizer admitted on session: it was
 // created by from, on an installed history. One that is no valid checkpoint,
-// or goes back below what the same lifetime reported, is refused.
+// or goes back below what the same lifetime reported, is refused, which ends the
+// session. A stream beyond maxStreams is not: it would come again on every next
+// session. It is dropped, so its frames stay owed and nothing of it is trimmed.
 func (t *progressTable) take(from record.Launch, session record.UUID, frame []byte) error {
 	r, err := record.DecodeNormal(frame)
 	if err != nil {
@@ -65,7 +68,8 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 	old, known := streams[f.Stream]
 	switch {
 	case !known && len(streams) >= maxStreams:
-		return fmt.Errorf("normalnode: PROGRESS for more than %d streams", maxStreams)
+		t.over[from] = true
+		return nil
 	case known && f.Durable < old.durable:
 		return fmt.Errorf("normalnode: PROGRESS goes back from %d to %d", old.durable, f.Durable)
 	case known && r.Stream == old.own && r.Sequence < old.sequence:
@@ -80,6 +84,17 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 	}
 	streams[f.Stream] = e
 	return nil
+}
+
+// refused names a lifetime that reported more streams than the table takes, else
+// it returns nil.
+func (t *progressTable) refused(from record.Launch) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.over[from] {
+		return nil
+	}
+	return fmt.Errorf("normalnode: PROGRESS for more than %d streams, the others are dropped: the epoch is at its end", maxStreams)
 }
 
 // on returns what from reported for stream on session. A new session starts
@@ -132,6 +147,7 @@ func (t *progressTable) keep(wanted func(record.Launch) bool) {
 	for l := range t.latest {
 		if !wanted(l) {
 			delete(t.latest, l)
+			delete(t.over, l)
 		}
 	}
 }

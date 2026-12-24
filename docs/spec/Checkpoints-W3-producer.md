@@ -575,9 +575,9 @@ new install. For the gated producer they stay as written.
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
     these records. gb5 pins them (`ownEvidencePins`), since qb5 only from the first
     one on that the book does not hold durably. One in doubt is never among those.
-    Without the pins a trim removes them (review of slice 4, by test). **Do not pass
-    `Records` yet** (review of qb5, Q1): after such a trim the book can hold the only
-    copy, and a lost or older book file is not noticed.
+    Without the pins a trim removes them (review of slice 4, by test). Passing `Records`
+    makes the book the only copy; a lost one [is noticed](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
+    (Q1). **Do not pass it before that is reviewed.**
 14. **One transaction frame stops the trim for good (required before wiring).** A
     retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
     RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of
