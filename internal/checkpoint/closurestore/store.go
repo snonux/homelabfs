@@ -40,7 +40,14 @@ var (
 	// errForeign is a whole pointer that is not this closure's. It belongs to somebody, so
 	// nothing is ever written over it.
 	errForeign = errors.New("the pointer is of another closure")
+	// errMeanwhile is what a reader without the lock also finds in a sound store, when the
+	// producer gives a name to another file between two of its steps.
+	errMeanwhile = errors.New("the store may have been written meanwhile")
 )
+
+// readLooks is how often ReadCurrent looks before errMeanwhile counts as damage. The producer
+// renames once in a while, so already a second look at a sound store hardly meets another one.
+const readLooks = 5
 
 // Root holds every closure's directory, beside origin-v3 and replica-v3.
 const Root = "closure-v3"
@@ -193,18 +200,30 @@ func (s *Store) pointerTo(c *Checkpoint) pointer {
 // ReadCurrent returns the current manifest of a closure and the verified bytes of its
 // baseline, or no bytes if nothing is published. It needs no lock and writes nothing, not
 // even the directory: Open makes, syncs and sweeps. So it says what the files say now, not
-// what is durable.
+// what is durable. A store that lost its pointer is ErrCorrupt, as for Open.
+//
+// The producer may write meanwhile. What only looks like damage because of that is looked at
+// again; everything else is returned at once.
 func ReadCurrent(ctx context.Context, b segment.Backend, cluster, closure record.UUID) (m record.ClosureCheckpoint, raw []byte, err error) {
 	s := &Store{b: readOnly{b}, dir: Root + "/" + cluster.String() + "/" + closure.String(), cluster: cluster, closure: closure}
-	head, err := s.read(ctx, pointerName, pointerSize, pointerSize)
-	if errors.Is(err, fs.ErrNotExist) {
-		return m, nil, nil
+	for range readLooks {
+		if m, raw, err = s.look(ctx); !errors.Is(err, errMeanwhile) {
+			break
+		}
 	}
-	if err != nil {
+	return m, raw, err
+}
+
+// look is one look of ReadCurrent.
+func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byte, err error) {
+	p, err := s.pointed(ctx)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
+			err = nil // no directory either
+		}
 		return m, nil, err
 	}
-	p, err := decodePointer(head)
-	if err != nil || p.digest == (record.Hash{}) {
+	if err != nil || p.digest == (record.Hash{}) && p.length == 0 {
 		return m, nil, err
 	}
 	c, err := s.load(ctx, p.digest)
@@ -222,10 +241,22 @@ func (readOnly) LockDir(context.Context, string) (io.Closer, error) {
 	return nil, errors.New("closure store: opened to read only")
 }
 
-// create makes the pointer of an empty store, which names nothing. It comes
-// before any other file, so a file beside no pointer means that it was lost,
-// and with it the chain: that is not a new store.
-func (s *Store) create(ctx context.Context) (retErr error) {
+// create makes the pointer of an empty store, which names nothing.
+func (s *Store) create(ctx context.Context) error {
+	if err := s.pointerLost(ctx); err != nil {
+		return err
+	}
+	temp, err := s.spool(ctx, s.pointerTo(nil).encode())
+	if err != nil {
+		return err
+	}
+	return s.expose(ctx, temp, s.dir+"/"+pointerName)
+}
+
+// pointerLost judges a directory without a pointer. The pointer comes before any other
+// file, so a file beside none means that it was lost, and with it the chain: that is not a
+// new store.
+func (s *Store) pointerLost(ctx context.Context) (retErr error) {
 	d, err := s.b.OpenDir(ctx, s.dir)
 	if err != nil {
 		return err
@@ -235,21 +266,16 @@ func (s *Store) create(ctx context.Context) (retErr error) {
 		entries, err := d.ReadDir(ctx, 64)
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name, tempPrefix) {
-				return fmt.Errorf("%w: %s is missing beside %s", ErrCorrupt, pointerName, e.Name)
+				return fmt.Errorf("%w: %s is missing beside %s: %w", ErrCorrupt, pointerName, e.Name, errMeanwhile)
 			}
 		}
 		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
 		}
 	}
-	temp, err := s.spool(ctx, s.pointerTo(nil).encode())
-	if err != nil {
-		return err
-	}
-	return s.expose(ctx, temp, s.dir+"/"+pointerName)
 }
 
 // present checks an artifact's metadata only; Get verifies its bytes.

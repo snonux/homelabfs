@@ -26,6 +26,11 @@ const (
 // ErrNotCutOff says why a last file that looks cut off may not be set aside.
 var ErrNotCutOff = errors.New("the last file may be more than a write that a kill cut off")
 
+// Confirmed returns the frames up to which the caller's own durable words cover a copy, one
+// for each word that there is. An error says that a word cannot be read. OpenCutCopy asks
+// only once the end of a copy looks cut off in every other way.
+type Confirmed func(context.Context) ([]record.NormalRef, error)
+
 // CutEnd is what a cut write left at the end of a copy: the beginning of the frame
 // Sequence, or with Seal that of the seal which had to be there before that frame. The
 // copy goes on with the frame Sequence. Path is where the bytes were moved to.
@@ -44,12 +49,12 @@ type CutEnd struct {
 // It is for a copy only: a frame of it is confirmed after file and directory are synced,
 // so what a kill cuts off was confirmed to nobody, and the origin still has it. A fault of
 // the disk after the sync can look the same ("Limits" in docs/design/Core-client-release.md).
-// confirmed is the last frame that the caller's own durable word covers, nil if there is
-// none. A cut frame at or before it is damage, and so is another frame in its place.
+// confirmed is nil if there is no such word. A cut frame at or before a confirmed one is
+// damage, and so is another frame in the place of a confirmed one.
 //
 // Whatever is not surely such an end is refused with the error of the plain open, and
 // nothing is changed.
-func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed *record.NormalRef) (*OriginSource, *CutEnd, error) {
+func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed Confirmed) (*OriginSource, *CutEnd, error) {
 	// An earlier lifetime may have died between its move and the syncs after it.
 	if err := syncTornEvidence(ctx, backend, stream); err != nil {
 		return nil, nil, err
@@ -74,24 +79,40 @@ func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStrea
 
 // surelyCutOff refuses a cut frame that somebody was told of, or whose bytes are not the
 // beginning of the stream's next frame.
-func surelyCutOff(ctx context.Context, backend Backend, limits OriginLimits, torn record.TornTail, confirmed *record.NormalRef) error {
+func surelyCutOff(ctx context.Context, backend Backend, limits OriginLimits, torn record.TornTail, confirmed Confirmed) error {
 	s, err := newOriginSource(backend, torn.Stream, limits)
 	if err != nil {
 		return err
-	}
-	if confirmed != nil {
-		if confirmed.Sequence >= torn.Sequence {
-			return fmt.Errorf("%w: this node confirmed it, up to frame %d", ErrNotCutOff, confirmed.Sequence)
-		}
-		if err := s.holdsConfirmed(ctx, *confirmed); err != nil {
-			return err
-		}
 	}
 	data, err := s.readFile(ctx, originName(torn.Sequence), 0, record.MaxFrame)
 	if err != nil {
 		return err
 	}
-	return s.beginsFrame(data, torn.Sequence)
+	if err := s.beginsFrame(data, torn.Sequence); err != nil {
+		return err
+	}
+	return s.holdsAll(ctx, confirmed, torn.Sequence, "it")
+}
+
+// holdsAll wants every confirmed frame to be there, before the frame next. what is cut off
+// at or behind next, for the error.
+func (s *OriginSource) holdsAll(ctx context.Context, confirmed Confirmed, next uint64, what string) error {
+	if confirmed == nil {
+		return nil
+	}
+	refs, err := confirmed(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: what this node confirmed is not known: %w", ErrNotCutOff, err)
+	}
+	for _, ref := range refs {
+		if ref.Sequence >= next {
+			return fmt.Errorf("%w: this node confirmed %s, up to frame %d", ErrNotCutOff, what, ref.Sequence)
+		}
+		if err := s.holdsConfirmed(ctx, ref); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // holdsConfirmed reads the confirmed frame. If it is not there, that is no proof either.
