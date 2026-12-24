@@ -3,6 +3,7 @@ package receiver
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -410,11 +411,32 @@ func TestCutCopyRefusesOtherDamage(t *testing.T) {
 				t.Fatal("the plain open takes it")
 			}
 			l.open()
-			l.refusedAsToday(f, today, before)
-			if err := l.rcv.streams[f.stream].err; name == "this node confirmed it" && !strings.Contains(err.Error(), name) {
-				t.Fatalf("the reason is not named: %v", err)
+			if name == "this node confirmed it" { // it opens as lost, without the cut frame
+				l.lostAsItIs(f, LostCopy{Stream: f.stream, Through: 3, Confirmed: 4, Cut: true}, before)
+				return
 			}
+			l.refusedAsToday(f, today, before)
 		})
+	}
+}
+
+// lostAsItIs: the one lost copy is open, nobody may rest on it, and no byte changed.
+func (l *lab) lostAsItIs(f *foreign, want LostCopy, before map[string]string) {
+	l.t.Helper()
+	if got := l.rcv.Lost(); len(got) != 1 || got[0] != want {
+		l.t.Fatalf("lost: %+v; want %+v; %+v, %v", got, want, l.rcv.Status(f.stream), l.rcv.streams[f.stream].err)
+	}
+	if aside := l.rcv.SetAside(); len(aside) != 0 {
+		l.t.Fatalf("set aside: %+v", aside)
+	}
+	if err := l.rcv.Holds(l.t.Context(), f.ref(1)); !errors.Is(err, ErrCopyUnusable) {
+		l.t.Fatalf("somebody may rest on it: %v", err)
+	}
+	if refused := l.rcv.Refused(); len(refused) != 1 || refused[0].Stream != f.stream {
+		l.t.Fatalf("refused: %+v", refused)
+	}
+	if !maps.Equal(before, treeOf(l.t, l.sim, "replica-v3")) {
+		l.t.Fatal("the disk was changed")
 	}
 }
 
