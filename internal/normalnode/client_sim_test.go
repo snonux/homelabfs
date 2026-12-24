@@ -27,6 +27,8 @@ type clientWorld struct {
 	hosts   [roles]*Node           // with the client path alone
 	disks   [roles]segment.Backend // each node's journal root
 	ac      fsapi.UUID             // the session A-C
+	past    pastClaims             // what A's view had, also since a pass retired it
+	lister  copyLister             // where producers find A's copies; nil: B's and C's own journals
 }
 
 func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWorld {
@@ -47,6 +49,9 @@ func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, lim
 		carrier := rc.Carrier.(*SessionCarrier)
 		c.disks[i] = rc.Journals.(SegmentJournals).Backend
 		rc.Limits = limits
+		if limits.MaxSnapshotBytes > simLimits.MaxSnapshotBytes {
+			rc.Budget = roomyBudget(t)
+		}
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
 		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})

@@ -315,12 +315,7 @@ func (m *model) finish() {
 // every slot.
 func (m *model) ledger() (slot map[string]uint64, states [2][]string) {
 	m.t.Helper()
-	cl, err := m.nodes[roleA].r.roles.closureFor(m.nodes[roleA].r.hash)
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	claims := cl.view.Claims()
-	slices.SortFunc(claims, func(x, y logicalview.Claim) int { return cmp.Compare(x.Stage.Slot.Serial, y.Stage.Slot.Serial) })
+	claims := m.everyClaim()
 	slot = map[string]uint64{}
 	states = [2][]string{{""}, {""}}
 	for i, claim := range claims {

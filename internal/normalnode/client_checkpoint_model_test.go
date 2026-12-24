@@ -66,6 +66,9 @@ func (m *model) produce(seed uint64) {
 	}
 	for _, p := range m.producer.loops {
 		p.o.Drain, p.o.Interval = 20*time.Millisecond, 2*time.Millisecond
+		if m.lister != nil {
+			p.copyWait = 10 * time.Second // the feeding beside it may be slow, and always comes
+		}
 		go p.runBeside(p.ctx, m.reported)
 	}
 }
@@ -101,7 +104,7 @@ func (m *model) judgeCheckpoints(tally *modelTally) {
 		m.mustPass(last)
 		stopProducer(m.t, last)
 	}
-	chain, ledger := m.chain(m.producer.disk.Simulator), m.claims()
+	chain, ledger := m.chain(m.producer.disk.Simulator), m.everyClaim()
 	if !open && (len(chain) == 0 || chain[0].serial() != m.published()) {
 		m.t.Errorf("%d checkpoints, none of the last slot %d", len(chain), m.published())
 	}

@@ -7,8 +7,9 @@ package normalnode
 // it between two slots gives a whole cut. Everything that reads or writes a disk
 // comes after that look, outside the lock.
 //
-// It only publishes. It archives nothing and gives out no lease, so nothing is
-// retired or trimmed because of it, and no start reads what it wrote.
+// It archives nothing and gives out no lease, so nothing is trimmed because of it, and no
+// start reads what it wrote. With the key all_origin_retirement a pass ends with A's view
+// giving up the claims that the checkpoint holds (client_retire.go).
 
 import (
 	"bytes"
@@ -108,8 +109,11 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 	return p, nil
 }
 
-// besideClients is one turn. A node that is not A has nothing to do.
+// besideClients is one turn. A node that is not A has nothing to do. A turn publishes what
+// is due, or reads the current checkpoint and the streams once more if only claims are left
+// over from an earlier turn; then the view retires.
 func (p *checkpointer) besideClients(ctx context.Context) error {
+	p.back = freshRead{}
 	a, hash, generation, ok := p.r.installedAt()
 	if !ok || a.Sequencer != p.r.local {
 		return errCheckpointIdle
@@ -118,7 +122,11 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if p.contradiction != nil {
+		return p.contradiction
+	}
 	p.decoded.Pass()
+	defer p.decoded.Hold(nil) // between two passes only answerBytes is counted
 	if p.store != nil {
 		p.store.NextPass()
 	}
@@ -127,20 +135,36 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	if due, err := p.due(ctx, a, generation, cl); err != nil {
+	due, left, err := p.due(ctx, a, generation, cl)
+	if err != nil {
 		return err
-	} else if !due {
+	}
+	if !due && !left {
 		return errCheckpointIdle
 	}
 	e, err := p.gather(ctx, a, generation)
 	if err != nil {
 		return err
 	}
+	if due {
+		err = p.publishBeside(ctx, a, cl, e)
+	} else {
+		err = e.readAgain(ctx, cl)
+	}
+	if err != nil {
+		return err
+	}
+	return p.retire(ctx, generation, e.leave)
+}
+
+// publishBeside publishes a checkpoint of the newest slot and proves it.
+func (p *checkpointer) publishBeside(ctx context.Context, a record.NormalAuthority, cl *closure, e *checkpointEvidence) error {
 	cut, err := p.awaitCut(ctx, a, cl)
 	if err != nil {
 		return err
 	}
 	_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
+		e.leave = p.leaving(cl, cut.Cut)
 		return e.captureBeside(ctx, cut)
 	}}.Capture(ctx, a.Closure)
 	if err != nil {
@@ -152,37 +176,44 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 // due reports whether A published enough since the current checkpoint, or
 // anything if that one cannot be read back. Before the first one is due nothing
 // touches the disk.
-func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, generation uint64, cl *closure) (bool, error) {
+//
+// left says that the view still has claims that the current checkpoint holds, whether
+// another one is due or not (Z1). If none is due the current one is proven in this very
+// pass, and healed before if it is damaged: a retirement rests on nothing older, and what
+// it takes away can heal nothing any more.
+func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, generation uint64, cl *closure) (due, left bool, err error) {
 	k, ok := cl.published.Newest()
 	enough := p.dueAfter(cl)
 	if !ok || k.Slot.Serial < enough {
-		return false, nil
+		return false, false, nil
 	}
 	if err := p.r.SnapshotCurrent(generation); err != nil {
-		return false, err // a closed authority writes nothing
+		return false, false, err // a closed authority writes nothing
 	}
 	store, err := p.open(ctx, a)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	current, ok, err := store.Current()
 	if err != nil || !ok || current.Manifest.Authority != cl.hash {
-		return true, err // another authority's: gather refuses it
+		return true, false, err // another authority's: gather refuses it
 	}
 	serial := current.Manifest.Cut.Slot.Serial
-	if !p.proven(current.Digest) {
+	due, left = k.Slot.Serial >= serial+enough, p.leaving(cl, current.Manifest.Cut) != nil
+	if !p.proven(current.Digest) || left && !due {
 		err := p.prove(ctx, a, store)
 		if errors.Is(err, errRetirementKey) {
-			return false, err
+			return false, false, err
 		}
 		if err != nil {
 			err = p.heal(ctx, a, cl, store, err)
 		}
 		if err != nil {
-			return p.replaces(ctx, serial, k.Slot.Serial, err)
+			due, err = p.replaces(ctx, serial, k.Slot.Serial, err)
+			return due, false, err
 		}
 	}
-	return k.Slot.Serial >= serial+enough, nil
+	return due, left, nil
 }
 
 // clientCut is what a capture takes from A's memory, all of one moment: the
@@ -273,16 +304,8 @@ func (e *checkpointEvidence) captureBeside(ctx context.Context, cut clientCut) (
 	if err := e.awaitCopies(ctx, cut.Covered); err != nil {
 		return view, meta, err
 	}
-	r := e.reader(cut)
 	var others []ckpt.Stream
-	for _, s := range e.others {
-		stream, err := r.copy(ctx, s)
-		if err != nil {
-			return view, meta, err
-		}
-		others = append(others, stream)
-	}
-	if cut.Own, err = r.own(ctx, e.own, cut.next); err != nil {
+	if others, cut.Own, err = e.readStreams(ctx, e.reader(cut), cut.next); err != nil {
 		return view, meta, err
 	}
 	if view, err = cut.View(others); err != nil {

@@ -37,7 +37,8 @@ type closure struct {
 	published      *PublishedLog
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
-	copies         *ownCopies // the memory role releases published slots (client_release.go), or nil
+	copies         *ownCopies   // the memory role releases published slots (client_release.go), or nil
+	trust          *retireTrust // lets the producer retire claims (client_retire.go), or nil
 	carrier        Carrier
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
@@ -55,8 +56,9 @@ var memoryLimits = func() admission.Limits {
 // memoryLimits are the limits of A's memory role. On the client path they hold
 // the three acceptances (prepared, choice, result) of every claim that the view
 // takes. A memory role that is full refuses after the grant, which leaves the slot
-// open for ever; the view refuses before it. The view retires nothing yet, so this
-// also bounds a role that releases (ClientOptions.Retirement).
+// open for ever; the view refuses before it. A view that retires claims (client_retire.go)
+// does so only for slots that the role released before, so the role never holds more slots
+// than the view has claims.
 func (s *roleState) memoryLimits() admission.Limits {
 	l := memoryLimits
 	if s.cfg.planner != nil {
@@ -115,7 +117,12 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 	if err != nil {
 		return record.Hash{}, err
 	}
-	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: s.cfg.Trust}); err != nil {
+	trust := s.cfg.Trust
+	if s.cfg.holds != nil {
+		c.trust = &retireTrust{inner: trust}
+		trust = c.trust
+	}
+	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust}); err != nil {
 		return record.Hash{}, err
 	}
 	var generation fsapi.UUID

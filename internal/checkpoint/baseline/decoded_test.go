@@ -151,3 +151,63 @@ func TestDecodedBytes(t *testing.T) {
 		t.Fatalf("%d bytes for a slot, %d are counted", most, SlotBytes)
 	}
 }
+
+// Hold keeps the hashes of whole claims, of the held slots alone, and gives them out only for
+// an artifact that was read in the same pass (task 9d5, slice 6c5d).
+func TestDecodedHoldsWholeClaims(t *testing.T) {
+	b, store, claims := second(t, claimRetired)
+	d := &Decoded{}
+	look := func() {
+		t.Helper()
+		if err := b.ClaimsFrom(store.read).CheckClaims(t.Context(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look() // decoded before anything is held
+	slot := claims[4].Stage.Slot.Serial
+	d.Hold(map[uint64]bool{slot: true})
+	if _, ok := d.ClaimIn(b.Ranges, slot); ok {
+		t.Fatal("a hash that nobody made")
+	}
+	look()
+	want, err := ClaimHash(claims[4])
+	if got, ok := d.ClaimIn(b.Ranges, slot); err != nil || !ok || got != want {
+		t.Fatalf("%x %v %v, want %x", got, ok, err, want)
+	}
+	if _, ok := d.ClaimIn(b.Ranges, slot-1); ok {
+		t.Fatal("a slot that is not held")
+	}
+	if _, ok := d.ClaimIn(nil, slot); ok {
+		t.Fatal("a claim of no baseline")
+	}
+	d.Pass()
+	if _, ok := d.ClaimIn(b.Ranges, slot); ok {
+		t.Fatal("read in the pass before")
+	}
+	look()
+	if _, ok := d.ClaimIn(b.Ranges, slot); !ok {
+		t.Fatal("read again, and not there")
+	}
+	d.Hold(nil)
+	for _, f := range d.facts {
+		if f.whole != nil {
+			t.Fatal("a hash is kept that nobody holds")
+		}
+	}
+}
+
+// The hash of a whole claim covers what Claim.Digest leaves out.
+func TestClaimHash(t *testing.T) {
+	_, _, claims := second(t, claimRetired)
+	c := claims[0]
+	before, err := ClaimHash(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := *c.Evidence
+	evidence.Result = append(slices.Clone(evidence.Result), 1)
+	c.Evidence = &evidence
+	if after, err := ClaimHash(c); err != nil || after == before {
+		t.Fatal("another result has the same hash", err)
+	}
+}

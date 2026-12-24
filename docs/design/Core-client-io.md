@@ -479,7 +479,7 @@ waiting capture before each step: behind a full queue the next slot opens in the
   them show the authority, so the same authority still installs.
 
 **6c0, built** (`client_checkpoint_loop.go`, below the same key; the conditions of 6b's review for a
-retirement; nothing is retired):
+retirement, which came with 6c5d):
 
 - *Proven, not only published.* After each publication, and for what the first look finds, A
   reads the manifest, its predecessor's, the whole baseline and `CURRENT` back and verifies them. If
@@ -568,9 +568,9 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 
    `slotHolderWait` as well: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
-Limits until slice 6c5: the view retires nothing, so an authority takes at most 63
+Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63
 mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
-published stops with `Busy` in its exit, as today: its view still holds claims.
+published stops with `Busy` in its exit: its view still holds claims.
 
 ## Refusals: which go, which stay
 
@@ -578,7 +578,7 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
 |---|---|
 | REQUEST without a planner | slice 1, only with the key |
 | Trust: ReadObservation, HandleAdmission, HandleRetirement | slice 1, only with the key, only without mounted domains |
-| Trust: Backing, Retirement, Recovery and the transaction phases | slice 6 or later; refused until then |
+| Trust: Backing, Retirement, Recovery and the transaction phases | 6c5d, only A's producer for its own turn; else refused |
 | Empty baseline as the only baseline | slice 6 |
 | `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only; slice 7 |
 | The controlled runtime with `all_origin` | stays (its 9p callers are removed) |

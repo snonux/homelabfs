@@ -117,6 +117,40 @@ func (r *Receiver) reaches(frames []record.NormalRef) (*segment.OriginSource, er
 	return c.src, nil
 }
 
+// RefusedCopy is a copy on this node's disk that nobody may rest on, and why.
+type RefusedCopy struct {
+	Stream record.OriginStream
+	Err    error
+}
+
+// Refused lists the copies that are failed, in conflict, lost, full or about to be
+// replaced. One that is only behind, with a gap or not, is none of them. It looks at no
+// file: a frame that went bad since it was read is not in it.
+func (r *Receiver) Refused() (out []RefusedCopy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.sorted() {
+		if c.src == nil && c.err == nil {
+			continue // no copy yet
+		}
+		_, err := r.usable(c.stream)
+		switch {
+		case c.err != nil:
+			err = c.err
+		case c.state == StateConflict:
+			err = errors.New("in conflict: the origin sent other bytes at a position that it has")
+		case c.state == StateLost:
+			err = errors.New("it lost frames that it had")
+		case c.state == StateCapped:
+			err = errors.New("it is full")
+		}
+		if err != nil {
+			out = append(out, RefusedCopy{c.stream, err})
+		}
+	}
+	return out
+}
+
 // usable needs r.mu held.
 func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
 	c := r.streams[s]

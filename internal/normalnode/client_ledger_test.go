@@ -82,7 +82,7 @@ func (c *clientWorld) enters() {
 		c.t.Fatal(err)
 	}
 	granted, objects, declined := map[fsapi.UUID]bool{}, map[fsapi.ObjectID]fsapi.UUID{}, 0
-	for _, claim := range cl.view.Claims() {
+	for _, claim := range c.everyClaim() {
 		granted[claim.Stage.Claim] = true
 		if claim.Evidence != nil && claim.Evidence.NoEffect {
 			declined++
@@ -455,7 +455,7 @@ func TestLedgerModel(t *testing.T) {
 // judgeLedgers wants every checkpoint to know exactly the operations up to its cut.
 func (m *model) judgeLedgers() {
 	m.t.Helper()
-	claims := m.claims()
+	claims := m.everyClaim()
 	for _, k := range m.chain(m.producer.disk.Simulator) {
 		var want, got []fsapi.UUID
 		for _, claim := range claims[:k.serial()] {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -88,7 +90,8 @@ func (s *catchUpCluster) latest(m int) (serial uint64, b baseline.Baseline) {
 
 // With the key all_origin_retirement, and the ledger and budget that the daemon gives it,
 // A publishes version 2: its memory has room for a pass, each checkpoint writes the new
-// claims alone, and a reader finds every slot in the artifacts. Nothing is retired yet.
+// claims alone, and a reader finds every slot in the artifacts. The view gives the claims up,
+// so more than the 63 mutations that it has room for go through, and the status says so.
 func TestCheckpointsWithThePermanentLedger(t *testing.T) {
 	s := newCheckpointCluster(t)
 	for m := range s.configs {
@@ -102,6 +105,20 @@ func TestCheckpointsWithThePermanentLedger(t *testing.T) {
 		}
 		s.await("a checkpoint", func() bool { o := s.checkpoints(0); return o.Published > round && o.Err == nil })
 	}
+	file := s.must(2, createCommand(s.root(2), "many")).Attr.Object
+	for n := range 70 {
+		s.must(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(fmt.Sprintf("write %02d", n))})
+	}
+	if got := s.must(1, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 8}).Data; string(got) != "write 69" {
+		t.Fatalf("B reads %q", got)
+	}
+	s.await("the retirement", func() bool {
+		r := s.gaveUp(0)
+		return r != nil && r.State == "OK" && r.Through > 72 && r.CopiesRead != ""
+	})
+	if s.gaveUp(1) != nil || s.gaveUp(2) != nil {
+		t.Fatal("a status on a node that is not A")
+	}
 	s.stop()
 	serial, b := s.latest(0)
 	last := b.Ranges[len(b.Ranges)-1]
@@ -111,6 +128,16 @@ func TestCheckpointsWithThePermanentLedger(t *testing.T) {
 	if claims := s.claimsOf(0, b); claims != serial {
 		t.Fatalf("%d claims of %d slots", claims, serial)
 	}
+}
+
+// gaveUp is what the admin socket of daemon m says about retired claims, or nil.
+func (s *catchUpCluster) gaveUp(m int) *admin.Retirement {
+	s.t.Helper()
+	response, err := admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+	if err != nil || response.ReplicationLag == nil {
+		s.t.Fatalf("daemon %d: %+v %v", m, response, err)
+	}
+	return response.ReplicationLag.Retirement
 }
 
 // claimsOf reads the claim artifacts of b in daemon m's store and counts the claims.

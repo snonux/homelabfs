@@ -41,7 +41,11 @@ func noPromise(context.Context, record.NormalAuthority) (*record.NormalRef, erro
 // C stand for A's copies of them: like those they may hold more than A's cut.
 func (c *clientWorld) producerAt(i int, disk closurestore.Backend, slots uint64) *checkpointer {
 	c.t.Helper()
-	p, err := newClientCheckpointer(c.nodes[i].r, ClientCheckpoints{Backend: disk, Slots: slots, Interval: time.Millisecond}, c.copies, noPromise)
+	lister := c.lister
+	if lister == nil {
+		lister = c.copies
+	}
+	p, err := newClientCheckpointer(c.nodes[i].r, ClientCheckpoints{Backend: disk, Slots: slots, Interval: time.Millisecond}, c.watched(lister), noPromise)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -558,7 +562,9 @@ func TestClientCheckpointHalfWritten(t *testing.T) {
 	}
 }
 
-// retire retires the claims of the slots from..to, as slice 6c will.
+// retire retires the claims of the slots from..to by hand, whatever a checkpoint holds. In
+// a world with A's copies (copiesFor) the last pass may have done so itself, with all of
+// them or none.
 func (c *clientWorld) retire(from, to uint64) {
 	c.t.Helper()
 	ledger := c.claims()
@@ -568,6 +574,9 @@ func (c *clientWorld) retire(from, to uint64) {
 		if s := claim.Stage.Slot.Serial; s >= from && s <= to {
 			claims, through = append(claims, claim.Stage.Claim), claim.Evidence.Selected
 		}
+	}
+	if cl := c.closureOfA(); len(claims) == 0 && cl.view.Ledger().IDs >= int(to) && c.nodes[roleA].r.adminRetirement(nil).Through >= to {
+		return
 	}
 	c.machine(func(cl *closure) {
 		if err := errors.Join(cl.view.MarkBacking(c.t.Context(), through, false, []byte("installed")), cl.view.MarkBacking(c.t.Context(), through, true, []byte("durable")),
