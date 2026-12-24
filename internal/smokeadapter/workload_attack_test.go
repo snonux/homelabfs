@@ -182,6 +182,19 @@ func TestProbeKilledAnywhere(t *testing.T) {
 			if kills < 5 {
 				t.Errorf("only %d kills", kills)
 			}
+			// P3: the record names all of it.
+			var req labrunner.SmokeRequest
+			req.Operation, req.Plan.Live = operation, &labrunner.LivePlan{}
+			o := operationOf(req, nil, 1)
+			named := append(slices.Clone(o.Unpredicted), o.OnlyIfCut...)
+			for _, f := range o.Files {
+				named = append(named, f.Name)
+			}
+			for n := range seen {
+				if !slices.Contains(named, n) {
+					t.Errorf("left %q, the record names only %q", n, named)
+				}
+			}
 			t.Logf("%d kills, seen %v", kills, seen)
 		})
 	}

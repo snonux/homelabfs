@@ -67,8 +67,6 @@ func (f *lossyFile) Fsync(ctx context.Context, flags uint32) syscall.Errno {
 
 // P1: a step that says it wrote, synced and read back has read the guest's own page cache.
 // What the server kept is another content, and the step is good.
-//
-// THIS TEST IS RED until P1 is cured.
 func TestProbeReadsBackFromTheServer(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("NOT TESTED: needs root")

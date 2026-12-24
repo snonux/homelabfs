@@ -41,8 +41,11 @@ type operation struct {
 	RootFileID  uint64        `json:"root_file_id"`
 	Files       []writtenFile `json:"files"`
 	// Unpredicted are files whose bytes the plan does not determine.
-	Unpredicted []string  `json:"unpredicted"`
-	At          time.Time `json:"at"`
+	Unpredicted []string `json:"unpredicted"`
+	// OnlyIfCut are further names that a step may leave if it was killed or failed. An
+	// incomplete one of Files is no surprise then either.
+	OnlyIfCut []string  `json:"only_if_cut"`
+	At        time.Time `json:"at"`
 }
 
 type writtenFile struct {
@@ -66,7 +69,7 @@ func operationPath(req labrunner.SmokeRequest) string {
 // operationOf follows tools/lab/smoke-probe.py; TestProbeWritesWhatTheRecordSays compares.
 func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) operation {
 	o := operation{PlanHash: req.PlanHash, Step: req.Step.ID, Operation: req.Operation, Volume: req.Volume, Directory: "hfs-smoke-" + req.Plan.RunID + "-" + req.Operation,
-		ProbeSHA256: sum(probe), RootFileID: rootFileID, Files: []writtenFile{}, Unpredicted: []string{}, At: time.Now().UTC()}
+		ProbeSHA256: sum(probe), RootFileID: rootFileID, Files: []writtenFile{}, Unpredicted: []string{}, OnlyIfCut: []string{}, At: time.Now().UTC()}
 	file := func(name, data string) writtenFile {
 		return writtenFile{Name: name, Size: len(data), SHA256: sum([]byte(data))}
 	}
@@ -78,6 +81,8 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, f)
 	case "L03":
 		o.Files = append(o.Files, file("b", "fi"))
+		// The last is what an NFS client makes of a removed file that is still open.
+		o.OnlyIfCut = append(o.OnlyIfCut, "directory", "a", "link", ".nfs*")
 	case "L04":
 		f := file("private", "private")
 		f.Owner, f.Mode = own, "0600"
@@ -86,6 +91,7 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, file("locked", "mmap"+strings.Repeat("\x00", 4092)))
 	case "L06":
 		o.Unpredicted = append(o.Unpredicted, "database-DELETE", "database-WAL")
+		o.OnlyIfCut = append(o.OnlyIfCut, "database-DELETE-journal", "database-WAL-journal", "database-WAL-wal", "database-WAL-shm")
 	case "L09":
 		for i := range 8 {
 			n := strconv.Itoa(i)
