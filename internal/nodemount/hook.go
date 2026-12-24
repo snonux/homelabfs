@@ -2,9 +2,13 @@
 
 package nodemount
 
-import "testing"
+import (
+	"testing"
 
-// softOptions are fixedOptions but for the end of a call that nobody answers:
+	"git.buetow.org/homelabfs/internal/guestmount"
+)
+
+// softOptions are guestmount.FixedOptions but for the end of a call that nobody answers:
 // it fails after some seconds instead of waiting without end.
 var softOptions = []string{"vers=3", "proto=tcp", "mountproto=tcp", "nolock", "soft", "timeo=30", "retrans=2", "actimeo=1", "lookupcache=positive"}
 
@@ -20,7 +24,7 @@ func PrivateNamespaceForTest(soft bool) (undo func()) {
 	if !testing.Testing() {
 		panic("nodemount: PrivateNamespaceForTest outside a test")
 	}
-	testOptions = fixedOptions
+	testOptions = guestmount.FixedOptions
 	if soft {
 		testOptions = softOptions
 	}

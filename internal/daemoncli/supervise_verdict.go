@@ -1,9 +1,8 @@
 package daemoncli
 
-// Whether the supervisor would start a daemon again that was killed from outside (task mc5,
-// slice 1, docs/design/Restart-after-kill.md). It only says so in the log, once for each daemon
-// that ended, and only with nfs_restart_after_kill. Nothing is started: the export goes on
-// answering IO, and it does so before the verdict begins.
+// Whether the supervisor starts a daemon again that was killed from outside (task mc5,
+// docs/design/Restart-after-kill.md), only with nfs_restart_after_kill. The log has one line for
+// each daemon that ended unasked. What follows from it is in supervise_restart.go.
 
 import (
 	"bytes"
@@ -20,17 +19,17 @@ import (
 )
 
 const (
-	wouldRestart = "would restart the daemon by itself: it was killed from outside, and nothing speaks against it. This version only says so: the export answers IO until SIGHUP. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD)"
-	wouldNot     = "would not restart the daemon by itself"
+	restartNow   = "restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a restart"
+	noRestartNow = "not restarting the daemon by itself"
 )
 
-const (
-	// superviseRestart is the time from the kill until a new daemon has to serve.
-	superviseRestart = 2 * time.Minute
-	// supervisePipe bounds the reading of what the daemon wrote. It has ended, so only
-	// another process that has its standard output can keep the pipe open.
-	supervisePipe = time.Second
-)
+// superviseRestart is the time from the end of a killed daemon until the new one has to
+// serve. Tests replace it.
+var superviseRestart = 2 * time.Minute
+
+// supervisePipe bounds the reading of what the daemon wrote. It has ended, so only another
+// process that has its standard output can keep the pipe open.
+const supervisePipe = time.Second
 
 // supervisePool gives the ZFS pool that a directory is on, and its failmode. Tests replace it.
 var supervisePool = poolFailmode
@@ -43,38 +42,27 @@ type ended struct {
 	hung          string
 	tells         bool // it says what speaks against a restart
 	output        *firstLine
+	pid           int       // for people only
+	at            time.Time // when it was reaped
 }
 
 // conclude logs the verdict on the daemon that ended last, unless that was done. against is
-// what speaks against a restart, or nothing.
+// what speaks against a restart, or nothing. A no gets into the reason of the refusal, and
+// keepNo records it for the next supervisor.
 func (s *supervisor) conclude(against string) {
 	if s.last == nil {
 		return
 	}
+	e := s.last
 	s.last = nil
-	if against != "" {
-		s.logger.Warn(wouldNot, "because", against)
-		return
-	}
-	s.logger.Warn(wouldRestart)
-}
-
-// judge gives the verdict. Nothing is changed. It takes milliseconds, and at most supervisePipe
-// and three times superviseCheck if a disk or the claim store hangs; so much later the host API
-// starts to answer. Without a stage, when a stop is accepted, it is at most supervisePipe and
-// one superviseCheck. The caller holds the records' lock, so no stage can begin meanwhile, and
-// its refuse-all server listens.
-func (s *supervisor) judge(ctx context.Context) {
-	if s.last == nil {
-		return
-	}
-	against := s.last.against()
 	if against == "" {
-		if err := s.restartable(ctx); err != nil {
-			against = err.Error()
-		}
+		s.logger.Warn(restartNow, "pid", e.pid)
+		return
 	}
-	s.conclude(against)
+	s.logger.Warn(noRestartNow, "because", against)
+	s.reason += "; " + noRestartNow + ": " + against
+	k := s.record(verdictRefused, against, 0, e)
+	s.no, s.noFailed = &k, false
 }
 
 // against is what the end itself and the daemon's own words say.
@@ -123,45 +111,53 @@ func (e *ended) said() string {
 	return "it said: " + said.Reason
 }
 
-// restartable looks at everything else that has to hold for a restart.
-func (s *supervisor) restartable(ctx context.Context) error {
+// restartable looks at everything else that has to hold for a restart, and gives the stage
+// that it is for. It changes nothing. No stage can begin meanwhile: the caller has the
+// records' lock.
+func (s *supervisor) restartable(ctx context.Context) (stage uint64, err error) {
 	stages, err := s.stages(ctx)
 	if err != nil {
-		return fmt.Errorf("the CSI records: %w", err)
+		return 0, fmt.Errorf("the CSI records: %w", err)
 	}
 	if err := oneStage(stages); err != nil {
-		return err
+		return 0, err
 	}
 	if s.claimIO != 0 {
-		return fmt.Errorf("stage %d got IO because of its claim", s.claimIO)
+		return 0, fmt.Errorf("stage %d got IO because of its claim", s.claimIO)
 	}
-	c, err := within(&s.volume, "the check of the configuration and the volume", func() (Config, error) {
+	if err := s.unspent(); err != nil {
+		return 0, err
+	}
+	c, err := within(&s.volume, "the check of the configuration and the volume", func() (checked, error) {
 		c, err := s.check(ctx)
 		if err == nil && volumeHeld(c.Config) {
 			err = errVolumeHeld
 		}
-		return c.Config, err
+		if err == nil {
+			err = s.asStarted(c)
+		}
+		return c, err
 	}, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if limit := time.Duration(c.NFSReadyTimeoutMS) * time.Millisecond; limit > superviseRestart {
-		return fmt.Errorf("nfs_ready_timeout_ms allows a start %s, but the guest is to wait at most %s", limit, superviseRestart)
+		return 0, fmt.Errorf("nfs_ready_timeout_ms allows a start %s, but the guest is to wait at most %s", limit, superviseRestart)
 	}
 	// A slot of its own: the end of a claim store can hang, and must not keep SIGHUP from its
 	// look at the volume.
 	_, err = within(&s.verdict, "the look at the claim and the ZFS pool", func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(ctx, superviseCheck)
 		defer cancel()
-		if err := poolWaits(ctx, c); err != nil {
+		if err := poolWaits(ctx, c.Config); err != nil {
 			return struct{}{}, err
 		}
-		if err := claimNames(ctx, c, stages[0].Volume); err != nil {
+		if err := claimNames(ctx, c.Config, stages[0].Volume); err != nil {
 			return struct{}{}, fmt.Errorf("the claim: %w", err)
 		}
 		return struct{}{}, nil
 	}, nil)
-	return err
+	return stages[0].Generation, err
 }
 
 // oneStage requires exactly one stage that a guest can have mounted and that was not refused.

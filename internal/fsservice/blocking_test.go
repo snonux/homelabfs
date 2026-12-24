@@ -54,6 +54,7 @@ func TestBlockingIsToldFirst(t *testing.T) {
 		{"journal prefix", "journal-prefix-check-failed", func(x *stopFixture) { x.service.prefixFailed(errInjected) }},
 		{"index pass", "index-check-failed", func(x *stopFixture) { x.service.passFailed("index record: synthetic") }},
 		{"payload pass", "payload-check-failed", func(x *stopFixture) { x.service.passFailed("synthetic") }},
+		{"a stopped store", "store-stopped", func(x *stopFixture) { x.service.storeStopped(errInjected) }},
 		{"authority", "authority-check-failed", func(x *stopFixture) { x.service.setState(Blocked, "authority-check-failed") }},
 		{"completion", "completion-failed", func(x *stopFixture) { x.service.setState(Blocked, "completion-failed") }},
 		{"a real failed sync", "operation-failed-preserve-state", func(x *stopFixture) { x.fail = at("before-sync", 1); x.block() }},

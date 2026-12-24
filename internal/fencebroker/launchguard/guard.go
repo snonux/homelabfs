@@ -16,13 +16,25 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// InstalledStore and InstalledCopy are the only store and tombstone copy that a
+// real launch believes. Any other place could be a clone from before a fence:
+// it agrees with itself and has locks of its own.
+const (
+	InstalledStore = "/var/db/homelabfs-fence"
+	InstalledCopy  = "/var/db/homelabfs-fence-copy"
+)
+
 var (
+	// ErrPlace: not the installed store and copy.
+	ErrPlace = errors.New("launchguard: not the installed store and copy")
 	// ErrTarget: the name is no enrolled guest of the allowlist.
 	ErrTarget = errors.New("launchguard: not an enrolled guest")
 	// ErrBusy: the helper's lock could not be taken.
 	ErrBusy = errors.New("launchguard: no exclusion")
 	// ErrHost: the guest is not down, or not the enrolled one.
 	ErrHost = errors.New("launchguard: host state refused")
+	// ErrPermit: the guest's permit file could not be made or removed.
+	ErrPermit = errors.New("launchguard: permit file")
 	// ErrStart: the launch command did not run at all.
 	ErrStart = errors.New("launchguard: launch command did not run")
 )
@@ -39,6 +51,13 @@ type Facts struct {
 	Target  codec.EnrolledTarget
 	Stopped bool   // vm-bhyve says Stopped
 	PID     string // of the running bhyve, or empty
+	// Others are the PIDs of all processes that name the guest, without the
+	// guard's own. Beside "Stopped" one can be a start that has no bhyve yet.
+	Others  []string
+	Context bool // the kernel has a vmm context of the guest
+	// Closed: the guest's configuration lets it start only with the guard's
+	// permit file, and not again by itself.
+	Closed bool
 }
 
 // Host is the lab host. The guard holds the helper's lock during both calls.
@@ -55,8 +74,9 @@ type Host interface {
 // which a VM with a tombstone never permits.
 type Identity struct{ Incarnation, Launch record.UUID }
 
-// Guard starts guests under the exclusion. Store and Copy are the installed
-// broker store and its tombstone copy; the helper's lock is in Store.
+// Guard starts guests under the exclusion. Store and Copy must be InstalledStore
+// and InstalledCopy; only tests of this package can use other places. The
+// helper's lock is in Store.
 type Guard struct {
 	Store, Copy string
 	Host        Host
@@ -77,8 +97,9 @@ type Started struct {
 // Launch starts the enrolled guest name as launch id, or refuses. In this
 // order: it takes the helper's lock and the store's, which keep the helper and
 // any broker out; looks at the host; reads the store; asks
-// fencebroker.PermitLaunch, which alone permits; and starts the guest. It lets
-// go of the locks only when the new bhyve is visible.
+// fencebroker.PermitLaunch, which alone permits; and starts the guest beside its
+// permit file. When the new bhyve is visible it removes that file and only then
+// lets go of the locks.
 //
 // Every error before the start means that nothing was started. From the start
 // on there is no error and no time limit: a guest that comes up late must not
@@ -89,6 +110,9 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 		return out, fmt.Errorf("%w: %q", ErrTarget, name)
 	}
 	if g.exclude == nil {
+		if g.Store != InstalledStore || g.Copy != InstalledCopy {
+			return out, fmt.Errorf("%w: %q and %q", ErrPlace, g.Store, g.Copy)
+		}
 		g.exclude, g.sleep = filestore.Exclude, time.Sleep
 	}
 	lock, err := lockHelper(filepath.Join(g.Store, "lock"), g.uid, g.sleep)
@@ -102,6 +126,10 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 	}
 	defer func() { retErr = errors.Join(retErr, held.Close()) }()
 
+	// The exclusion is held, so a permit that is here belongs to a dead guard.
+	if err := g.takePermit(name); err != nil {
+		return out, err
+	}
 	if out.Launch, err = g.permitted(held, name, id); err != nil {
 		return out, err
 	}
@@ -109,15 +137,27 @@ func (g Guard) Launch(ctx context.Context, name string, id Identity) (out Starte
 		return out, err
 	}
 	g.Say("%s: launch %v incarnation %v permitted", name, out.Launch.Launch, out.Launch.Incarnation)
+	if err := g.givePermit(name); err != nil {
+		return out, err
+	}
 	ran, err := g.Host.Start(name)
 	if !ran {
-		return out, fmt.Errorf("%w: %s: %w", ErrStart, name, err)
+		return out, errors.Join(fmt.Errorf("%w: %s: %w", ErrStart, name, err), g.takePermit(name))
 	}
 	if err != nil {
 		g.Say("%s: the launch command failed: %v; a guest may still come up", name, err)
 	}
 	out.PID = g.visible(name)
-	return out, nil
+	// bhyve has read the permit: it takes its name, by which it is seen, later.
+	for n := 1; ; n++ {
+		if err = g.takePermit(name); err == nil {
+			return out, nil
+		}
+		if n%reportEvery == 1 {
+			g.Say("%s runs, but its permit stays: %v; both locks stay held, see docs/lab/Fence-store.md", name, err)
+		}
+		g.sleep(lookPause)
+	}
 }
 
 // permitted returns the launch that may start now. The store is read and
@@ -130,6 +170,13 @@ func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (c
 	}
 	if !facts.Stopped || facts.PID != "" {
 		return l, fmt.Errorf("%w: %s is not Stopped", ErrHost, name)
+	}
+	// Left by a guard that was killed after its start, for example.
+	if len(facts.Others) != 0 || facts.Context {
+		return l, fmt.Errorf("%w: %s is Stopped, but processes %v name it, vmm context %v: it may still come up", ErrHost, name, facts.Others, facts.Context)
+	}
+	if !facts.Closed {
+		return l, fmt.Errorf("%w: the configuration of %s lets others start it", ErrHost, name)
 	}
 	records, err := held.Read()
 	if err != nil {

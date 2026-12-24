@@ -75,6 +75,10 @@ type Config struct {
 	// EarlierUnknown: not every such stream could be read, so what r confirmed is
 	// not known in full, and no copy's cut end is set aside (cut.go).
 	EarlierUnknown bool
+	// Covered returns the last frame of a stream that this node's closure checkpoint
+	// covers, nil if it covers none. While it fails no cut end is set aside. A nil Covered
+	// means that this node has no closure checkpoints (cut.go).
+	Covered func(context.Context, record.OriginStream) (*record.NormalRef, error)
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool

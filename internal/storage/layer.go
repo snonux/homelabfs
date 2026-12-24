@@ -119,6 +119,8 @@ type layered struct {
 	// err is the first failure of a read, a write or a commit. It is
 	// sticky: the store serves nothing until it is rebuilt.
 	err error
+	// stopping, if set, is told of the first failure just before err is set (Store.OnStop).
+	stopping func(error)
 	// slice bounds the index records of one read transaction in a scan.
 	slice int
 	// epoch counts the cuts; job is the commit of the closing layer.
@@ -153,9 +155,16 @@ func (l *layered) fail(err error) error {
 		err = fmt.Errorf("%w: catalog index: %v", fsapi.IO, err)
 	}
 	if l.err == nil {
+		l.stops(err)
 		l.err = err
 	}
 	return err
+}
+
+func (l *layered) stops(err error) {
+	if l.stopping != nil {
+		l.stopping(err)
+	}
 }
 
 // get reads one record: current layer, closing layer, index.

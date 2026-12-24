@@ -936,3 +936,27 @@ func TestReadCurrentWritesNothing(t *testing.T) {
 		t.Fatalf("a damaged baseline: %v", err)
 	}
 }
+
+// A store without its pointer, or with that of another closure, is damaged for ReadCurrent as
+// it is for Open: "nothing is published" would be wrong.
+func TestReadCurrentWithoutThePointer(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 3)
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	look := func() error {
+		_, _, err := ReadCurrent(t.Context(), f.w, f.s.cluster, f.s.closure)
+		return err
+	}
+	other := pointer{cluster: f.s.cluster, closure: id(8)}
+	f.overwrite(pointerName, other.encode())
+	if err := look(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("the pointer of another closure: %v", err)
+	}
+	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+pointerName); err != nil {
+		t.Fatal(err)
+	}
+	if err := look(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("no pointer: %v", err)
+	}
+}

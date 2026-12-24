@@ -258,7 +258,7 @@ export's root) and `daemon_listen`. The mount must be:
 
 This is the mount that the CSI node service makes and accepts
 ([mount options](spec/CSI.md#mount-options)). The driver uses that service's own rule
-(`internal/nodemount/options.go`). The probe is staged alone in the guest and repeats
+(`internal/guestmount/options.go`). The probe is staged alone in the guest and repeats
 it; `tools/lab/testdata/smoke-nfs-mounts.json` tests both with the same accepted and
 refused mounts. An option listed twice, or no address shown, is refused.
 

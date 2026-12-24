@@ -283,8 +283,12 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
 	}
+	covered := func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
+		return coveredBy(ctx, c.journals.backend, a, s)
+	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
 		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
+		Covered:        covered,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil }})
@@ -292,7 +296,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(r, rcv)
+	c.noteLost(ctx, a, r, rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))

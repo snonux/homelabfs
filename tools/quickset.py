@@ -7,7 +7,8 @@
 2. every test that the change adds or edits, in slow packages too;
 3. all tests of the changed packages with -short, except the packages in SLOW,
    which alone would take longer than the whole quick set;
-4. FIXED: a write, restart, read back and a few crash points over the real daemon.
+4. FIXED: a write, restart, read back and a few crash points over the real daemon,
+   and the rule that no other command links the CSI driver.
 
 It is not the full suite: that runs once per ten merges. A NOTE is no failure
 but something the reviewer has to look at. Exit status: 0 PASS, 1 FAIL, 2 usage.
@@ -30,6 +31,8 @@ FIXED = [
                             "TestTornSourceRefusedAndPreserved", "TestNFSServeEndToEnd"]),
     ("internal/storage/storagecrash", ["TestCrashCoverage", "TestCrashSeeds"]),
     ("internal/powercut", ["TestKillKeepsEveryAcknowledgement"]),
+    # A rule about what every command links: a change anywhere can break it, as on 2026-12-24.
+    ("internal/csidriver", ["TestNoCommandLinksTheDriver"]),
 ]
 LIMIT = 280  # seconds for one step; a step that needs more is a FAIL, not a wait
 
@@ -140,8 +143,38 @@ def run(step, tmp):
         ok, out = False, str(e)
     print(f"{'PASS' if ok else 'FAIL'} {name} ({time.monotonic() - begin:.0f} s)", flush=True)
     if not ok:
-        print("\n".join(out.splitlines()[-40:]), flush=True)
+        print(told(name, out), flush=True)
     return ok
+
+
+def cause(lines):
+    """The lines that say why Go tests failed: each FAIL, panic or race with what follows it,
+    and what a failed test logged. With -v and parallel cases that stands far above the end
+    of the output, under the name of its case, and the end shows only cases that passed."""
+    failed = {m[1] for line in lines if (m := re.match(r"\s*--- FAIL: (\S+)", line))}
+    out, now, left = [], None, 0
+    for line in lines:
+        if m := re.match(r"\s*(?:=== (?:RUN|CONT|NAME|PAUSE)|--- \w+:)\s+(\S+)", line):
+            now, left = m[1], 0
+        if re.match(r"\s*--- FAIL|panic: |fatal error: |WARNING: DATA RACE", line):
+            left = 12
+        if left or (now in failed and re.match(r"\s+\S+\.go:\d+: ", line)):
+            out.append(line[:400])
+        left = max(left - 1, 0)
+    return out
+
+
+def told(name, out):
+    """What is printed of a failed step: its cause, its end, and where all of it is kept."""
+    lines = out.splitlines()
+    end = "\n".join(lines[-40:])
+    if len(lines) <= 40:
+        return end
+    # Not below the steps' TMPDIR, which goes away: a rare failure is lost with its output.
+    fd, path = tempfile.mkstemp(prefix=f"quickset-{re.sub(r'[^A-Za-z0-9]+', '-', name)}-", suffix=".log")
+    with os.fdopen(fd, "w", errors="replace") as f:
+        f.write(out)
+    return "\n".join([f"all {len(lines)} lines: {path}", *cause(lines)[:80], "the end:", end])
 
 
 def main(args):
