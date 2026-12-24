@@ -14,6 +14,7 @@
 - **6c5 design (`859d05fa`): BUILD AFTER CHANGES.** Z1 before 6c5d, Z2 to Z4 in 6c5c, Z5 with 6c5d. 6c5b is not needed for 6c5; see "6c5 design".
 - **6c4b (`18dfba63`): PASS, may be merged (off by default).** Y1 to Y4 are closed. No finding; one rule for 6c5c. See "6c4b".
 - **6c5a (`3f228b1d`): PASS, may be merged (off by default).** Z1 to Z6 are in the design. V1 and V2 are small, V3 is text for 6c5d. See "6c5a".
+- **6c5c (`3f61e786`): PASS, may be merged (off by default).** V1 to V3 are closed. B1 (a file that cannot be read is never healed, and ZFS shows damage only so) is to be decided before 6c5d. See "6c5c".
 
 # Design 6c
 
@@ -861,3 +862,43 @@ Before a daemon wires a transition.
 
 The branch contains 6c4b and main as it is. My tests are green with `-race`; those of memory only mean something without it, and take most of the 2 minutes. Of the author's I ran `TestPassMemory`, two of the streams and `TestTransitionOverEarlierData`.
 Not done: the full suite, the lab, a pass over 430 MB on a real disk, a transition through a daemon (V1 and V2 are from reading).
+
+# 6c5c
+
+`3f61e786` against main `97692a99`; the two merge without a conflict. Tests: branch `9d5-review-6c5c-tests` (`35548ce4`), `r9d56c5c_test.go` in `internal/normalnode` and `internal/checkpoint/closurestore`.
+
+**Verdict: PASS, may be merged (off by default).** Nothing found that puts wrong bytes under a name or loses whole ones. **One decision before 6c5d: B1.** B2 and B3 are small.
+
+**B1 (decide before 6c5d). On ZFS the healing does not start.** It wants bytes that were read and differ. ZFS checks each block and does not hand out a bad one: the read ends with an I/O error, every time. The lab's three guests are on ZFS.
+*Steps* (`TestR9d56c5cReadErrorIsNeverHealed`): the view is full, its last checkpoint is published, its newest claim artifact or its baseline gives a read error. Five passes: each fails, nothing is written, the next write gets `NoSpace`. That is D7 again, and only a restart ends it, after which nothing is served before 6e.
+No step backwards, main does the same; and with a newer slot the next checkpoint cures it. After a full retirement the list from memory helps here too, since it asks for no reason (`remembered`).
+But 6c5d counts on "a damaged newest checkpoint is healed", and on this disk it is not. *Cure:* the reason "a read error is no proof" protects nothing where the name fixes the content. The right bytes under such a name are right whether the old ones were bad or not.
+So for artifacts and manifests: if the same file fails to be read in, say, three passes in a row, write it again as for damage, with "nothing kept" in the log. Not for `CURRENT`, whose name fixes nothing. Or decide to leave it, and say in the spec that on ZFS the healing covers only what ZFS did not notice.
+
+**B2 (small). The copies have no bound.** They are kept once for each *different* damage. If the path to the disk gives other bytes at each read, each pass finds a new damage in the same whole file: 20 passes, 20 copies of 820 KB (`TestR9d56c5cCopiesWithoutEnd`).
+Such a pass does not count as one that wrote, so its pause does not double, and with a full view it runs every 2 s: about 1.5 GB an hour, on the disk that the journals share, and nothing removes them. *Cure:* at most a few copies for each name, or set `wrote` when something was healed; best both.
+
+**B3 (text). A whole pointer of another cluster or closure is written over** (`TestR9d56c5cPointerOfAnotherClosure`), while the spec says that a whole one stays if it names a checkpoint that this lifetime does not know. No harm: the directory belongs to one closure and is locked, and the copy keeps it. One sentence.
+
+**The questions**
+
+1. *Whole bytes replaced, or wrong ones put in place?* No. What is written is hashed first: `Put` names it by its hash, `putAgain` wants the very artifact, manifests are bytes that were verified under that digest. A short read is an error and no damage.
+   A read that lies once can replace whole bytes, but by the same ones. A file of another closure or authority under the name is damage like any other, since the name is the hash. Two stores: the directory's lock. Healed twice: the same. *Z4:* other bytes are refused before anything is written.
+   `TestR9d56c5cRandomDamage`: 12 histories of 14 rounds, one to all files of the newest checkpoint damaged at once (a bit, cut off, longer, the whole bytes of another file), beside failed steps, uncertain renames, new slots and full retirements. 205 files healed; no file ever had bytes other than its first ones or the damage; each round ended proven, and a reader found it whole.
+2. *Each step.* The author's `TestHealingFailureAtEveryStep` covers each step with failure and crash; mine adds failed steps with several files damaged. A full disk: the right bytes are spooled first, so it fails before the file is touched, and the copy may fail without harm. `sweep` takes only `tmp-`; a copy gets its name only when it is synced; another damage gets another copy.
+   In the same lifetime the store opens after each, and `CURRENT` names what was proven, or the checkpoint before if nobody can tell. A crash ends the lifetime, see 4.
+3. *The list from memory* cannot be stale: it is bound to the digest of the manifest, comes only from a baseline that was read and verified or from this producer's own publication, and goes with another closure. A new producer has none. Every artifact in it is read, held to its hash, to the chain, to the cut and to the IDs.
+4. *Shut after a restart: is it said?* In the design and the spec, yes; to the operator, no. After a restart A refuses its authority for the data on its disk (6a), its producer never runs, and nobody opens the store, so neither log nor status says that it is damaged. For 6c5d it does not matter: a restarted A serves nothing.
+   **For 6e it does:** there one bad bit in `CURRENT` or in the manifest keeps everything shut, though the manifests form a chain that could be followed. A line for 6e, and `ReadCurrent` could report it at the start.
+5. *The changed tests.* Each change is the decided behaviour. `TestR9d56c4RestoreIsTheLiveView` leaves the marks out and wants none in the restored view (Z4). In `d42104e4`: `TestR9D56C5MarksChangeTheBaseline` is turned round (Z4); `TestR9D56C5DamagedStoreDoesNotReopen` and `TestClaimsBehindADamagedManifest` show the healing first and
+   the old refusal after a restart. `TestTransitionOverEarlierData` wants the old authority to stay (V2). Nothing is unchecked now that was checked before.
+6. *V1, V2.* Closed. A finding is kept whoever asked; a read error only in the second look leaves the daemon running and unready, at the start and at a later tick. A refusal comes before the lock and before anything changes: authority, sessions, view and readiness stay.
+   That the old authority goes on after a refused I3 is right: what stops it is its promise, and I3 never was that fence. The three real daemons of `TestR9d56c5aTheSameAuthorityAgain` still pass.
+7. *Without the key* nothing changes, by reading. `Open` has no healer: the same reads, in the same order, the same refusals; only the text for a wrong mode or size is split. `Put` and `Publish` compare and refuse as before. V1 and V2 work with the client path alone, as 6c5a did. With the key the bytes of version 2 are those of main, since nobody sets a mark yet.
+
+**Is it a sound base for 6c5d?** Yes, with B1 decided first, either way. And three things that 6c5d must not take for granted:
+- "Proven" is what an *earlier* pass found. `due` does not read a proven checkpoint again, so a pass that retires must read it itself (E4), also one without a new checkpoint.
+- Once claims are retired, nobody can make their artifact again. A bad newest one then ends publishing, as a bad old one does. Decided, but from 6c5d on it is the common case.
+- The healing wants the cut that the view still has. Heal before the turn, never after it.
+
+Mine are green with `-race`; the branch has 4 of the 12 histories, to stay short. Not done: the full suite, the lab, a real ZFS error (B1 injects one), a transition through a daemon.
