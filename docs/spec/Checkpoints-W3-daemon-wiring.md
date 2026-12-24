@@ -104,8 +104,8 @@ that has the missing frames sends them again. It stays LOST until the confirmed
 frame is there with its hash: no reader, no trim, no `Holds`
 ([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
 One that cannot send them any more does not end it, and no daemon resyncs yet: until then such a copy stays LOST, and on A the volume stops
-taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-proposal-nothing-of-it-is-built)
-says how it may end. A stream that does not open is not read ("Earlier streams").
+taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal)
+says how it may end. A stream that does not open is read only if nothing but its last write is cut off ("Earlier streams").
 
 ## Trims
 

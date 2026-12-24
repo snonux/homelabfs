@@ -70,6 +70,22 @@ func FindOwnCutEnd(ctx context.Context, backend Backend, stream record.OriginStr
 	return out, err
 }
 
+// OpenCutOwn opens an own stream that FindOwnCutEnd finds cut, up to its last whole frame,
+// and leaves the end in place, frame or seal. It is for sending what is whole: like every
+// open it syncs, but it writes nothing, and the result refuses each new frame, because the end
+// has the place of the next file. The end is nil, without a source, if the stream has none.
+func OpenCutOwn(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits) (*OriginSource, *OwnCutEnd, error) {
+	end, err := FindOwnCutEnd(ctx, backend, stream, limits)
+	if err != nil || end == nil {
+		return nil, nil, err
+	}
+	s, err := OpenRollingOriginSource(ctx, withoutFile{Backend: backend, dir: OriginDirectory(stream), name: end.Name}, stream, limits)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, end, nil
+}
+
 // anchoredEnd refuses a stream whose retained part is a cut frame alone. The frame before
 // it was trimmed, so nothing here shows what the cut one had to follow.
 func anchoredEnd(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits) error {
