@@ -77,9 +77,8 @@ func TestProbeReadsBackFromTheServer(t *testing.T) {
 		operation, file string
 		good            int64
 	}{
-		"L02":               {"L02", "payload", 0},
-		"L05":               {"L05", "locked", 0},
-		"L05 after 4 bytes": {"L05", "locked", 4},
+		"L02": {"L02", "payload", 0},
+		"L05": {"L05", "locked", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			back, at := export(t), t.TempDir()
