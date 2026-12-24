@@ -178,7 +178,7 @@ func (w *retireWorld) unmarked(what string) {
 
 func (w *retireWorld) status() (state string, through uint64, refused []string) {
 	w.t.Helper()
-	s := w.nodes[roleA].r.adminRetirement(w.copies.rcv.Refused())
+	s := w.nodes[roleA].r.adminRetirement(w.nodes[roleA].r.retired.refusedCopies(w.copies.rcv, w.nodes[roleA].launch.Node))
 	if s == nil {
 		w.t.Fatal("no status")
 	}

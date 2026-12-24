@@ -24,9 +24,11 @@ package normalnode
 // asked again in the next pass. A difference is not: then the producer ends for good.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -168,14 +170,16 @@ func (p *checkpointer) retire(ctx context.Context, generation uint64, r *retirem
 		p.obs.Proven, p.obs.ProvenCut = record.Hash{}, 0 // nothing may rest on that checkpoint
 	}
 	p.mu.Unlock()
+	if damage != nil {
+		p.r.retired.refused(damage) // also if the turn went through: it is about a later slot then
+	}
 	switch {
 	case p.contradiction != nil:
 		p.r.retired.stop()
 		return err
 	case err == nil:
-		p.r.retired.through(r.claims[len(r.claims)-1].slot())
+		p.r.retired.through(r.claims[len(r.claims)-1].slot(), r.frames)
 	case damage != nil:
-		p.r.retired.refused(damage)
 		return fmt.Errorf("%w: %w", err, damage)
 	case errors.Is(err, errKept):
 		return nil
@@ -333,17 +337,43 @@ func (t *retireTurn) names(c logicalview.Check) bool {
 
 // retiredState is what the status of A says about claims that its view gave up (Z5).
 type retiredState struct {
-	mu      sync.Mutex
-	last    uint64    // the highest slot
+	mu   sync.Mutex
+	last uint64 // the highest slot
+	// ends is how far the frames behind the retired claims go in each stream.
+	ends    map[record.OriginStream]uint64
 	read    time.Time // when the last pass began that read all copies whole, at least up to last
 	damage  error     // of the last pass that could not
 	stopped bool      // errContradiction
 }
 
-func (s *retiredState) through(slot uint64) {
+// through notes that every claim up to slot is gone, with frames behind them.
+func (s *retiredState) through(slot uint64, frames map[record.NormalRef]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.last = max(s.last, slot)
+	if s.ends == nil {
+		s.ends = map[record.OriginStream]uint64{}
+	}
+	for ref := range frames {
+		s.ends[ref.Stream] = max(s.ends[ref.Stream], ref.Sequence)
+	}
+}
+
+// refusedCopies are the copies that rcv refuses, and those that end before a frame of a
+// retired claim or are not there at all. rcv may be of a later round than the retirement: it
+// knows only what it found on the disk, and refuses nothing where it found nothing.
+func (s *retiredState) refusedCopies(rcv *receiver.Receiver, own record.UUID) []receiver.RefusedCopy {
+	out := rcv.Refused()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	streams := slices.SortedFunc(maps.Keys(s.ends), func(a, b record.OriginStream) int { return bytes.Compare(a.Origin[:], b.Origin[:]) })
+	for _, stream := range streams {
+		known := slices.ContainsFunc(out, func(c receiver.RefusedCopy) bool { return c.Stream == stream })
+		if has := rcv.Status(stream).Through; !known && stream.Origin != own && has < s.ends[stream] {
+			out = append(out, receiver.RefusedCopy{Stream: stream, Err: fmt.Errorf("the copy ends at %d, and the view gave claims up that rest on frame %d", has, s.ends[stream])})
+		}
+	}
+	return out
 }
 
 func (s *retiredState) stop() {
@@ -371,7 +401,7 @@ func (p *checkpointer) copiesRead(ctx context.Context, began time.Time, err erro
 }
 
 // adminRetirement is the line of the status about what A's view gave up, or nil on another
-// node and without the key. copies are those that A's receiver refuses right now.
+// node and without the key. copies are those that A may not rest on right now (refusedCopies).
 func (r *Replication) adminRetirement(copies []receiver.RefusedCopy) *admin.Retirement {
 	if r.releasing() == nil || r.roles.cfg.Limits.Ledger == 0 {
 		return nil

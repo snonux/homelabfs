@@ -74,7 +74,8 @@ What one pass read counts for no other: the next one starts from nothing.
 
 **The status.** `replication-lag` of A has `retirement`: `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
 as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `WARNING(one-disk)`: as far as A knows, the slots of those
-origins are on one disk only. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
+origins are on one disk only. It is said too, without waiting for a pass, for a copy that is missing or ends before a frame of a retired slot (a new catch-up
+round knows only what it finds on the disk), and if the release finds damage in a later slot while the turn goes through. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
 
 **Tests.** `client_retire_test.go`, `client_retire_model_test.go`; in three real daemons `TestCheckpointsWithThePermanentLedger`.
 

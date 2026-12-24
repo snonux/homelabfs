@@ -500,6 +500,60 @@ func TestStatusNamesACopyDamagedBeforeTheRelease(t *testing.T) {
 	}
 }
 
+// A round that begins anew knows only what it finds on the disk. The status names what is not
+// there at once, without a new slot or a pass, and no longer once it is back.
+func TestStatusNamesACopyThatIsGone(t *testing.T) {
+	w := newRetireWorld(t, 9973, 3)
+	w.fed(4)
+	w.mustPass(w.p)
+	w.keeps("the pass")
+	whole, b := w.copies.rcv, w.nodes[roleB].launch.Node.String()
+	fresh := copiesFor(w.clientWorld)
+	w.copies.rcv = fresh.rcv
+	if state, through, refused := w.status(); state != "WARNING(one-disk)" || through != 4 || len(refused) != 2 {
+		t.Fatalf("no copy: %s through %d, refused %q", state, through, refused)
+	}
+	first, err := record.NormalReference(w.copies.journal(roleB)[0])
+	if err != nil || fresh.feed(roleB, &first) != nil || fresh.feed(roleC, nil) != nil {
+		t.Fatal("the copies are not fed")
+	}
+	if state, _, refused := w.status(); state != "WARNING(one-disk)" || len(refused) != 1 || !strings.Contains(refused[0], b) || !strings.Contains(refused[0], "ends at 1,") {
+		t.Fatalf("a copy that ends too early: %s, refused %q", state, refused)
+	}
+	w.copies.rcv = whole
+	if state, _, refused := w.status(); state != "OK" || len(refused) != 0 {
+		t.Fatal(state, refused)
+	}
+	fresh.feedAll()
+	damage(t, fresh.disk.Simulator, "/s0", nil)
+	fresh.reopen()
+	w.copies.rcv = fresh.rcv
+	if state, _, refused := w.status(); state != "WARNING(one-disk)" || len(refused) != 2 || strings.Contains(fmt.Sprint(refused), "ends at") {
+		t.Fatalf("copies that do not open are named once: %s, %q", state, refused)
+	}
+}
+
+// Before anything is retired it is the pass that finds out: a stream that the checkpoint has
+// is not there any more.
+func TestStatusNamesACopyThatTheCheckpointHas(t *testing.T) {
+	w := newRetireWorld(t, 9974, 3)
+	w.without(func() {
+		w.fed(4)
+		w.mustPass(w.p)
+	})
+	w.keeps("a memory role that releases nothing", 1, 2, 3, 4)
+	w.copies.rcv = copiesFor(w.clientWorld).rcv
+	if state, _, _ := w.status(); state != "OK" {
+		t.Fatal(state)
+	}
+	if err := w.p.pass(t.Context()); err == nil {
+		t.Fatal("a pass without a copy")
+	}
+	if state, through, refused := w.status(); state != "WARNING(one-disk)" || through != 0 || len(refused) != 1 {
+		t.Fatal(state, through, refused)
+	}
+}
+
 // A new store and a new producer over the same disk go on from where the old ones were.
 func TestRetireAfterReopenedStore(t *testing.T) {
 	w := newRetireWorld(t, 9975, 2)

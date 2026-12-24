@@ -491,6 +491,9 @@ func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, gen
 	if e.others, err = p.o.Streams(ctx, a); err != nil {
 		return nil, err
 	}
+	if lost := e.uncovered(); lost != nil {
+		p.copiesRead(ctx, time.Time{}, lost) // the status names it, whatever complete says first
+	}
 	return e, e.complete()
 }
 
@@ -501,23 +504,33 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 // complete requires a stream of every admitted node, and every stream of the
 // current checkpoint again: one that went missing is not one that ended.
 func (e *checkpointEvidence) complete() error {
-	listed, nodes := map[record.OriginStream]bool{}, map[record.UUID]bool{}
+	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {
 		if s.Source == nil {
 			return fmt.Errorf("normalnode: no copy of the stream of origin %s", s.Stream.Origin)
 		}
-		listed[s.Stream], nodes[s.Stream.Origin] = true, true
+		nodes[s.Stream.Origin] = true
 	}
 	for _, node := range e.a.Admitted {
 		if !nodes[node] {
 			return fmt.Errorf("normalnode: the inventory has no stream of admitted node %s", node)
 		}
 	}
-	if e.current != nil {
-		for _, c := range e.current.Manifest.Sources {
-			if !listed[c.Stream] {
-				return fmt.Errorf("normalnode: the inventory lacks a stream of origin %s that the current checkpoint covers", c.Stream.Origin)
-			}
+	return e.uncovered()
+}
+
+// uncovered names a stream that the current checkpoint covers and the inventory lacks.
+func (e *checkpointEvidence) uncovered() error {
+	if e.current == nil {
+		return nil
+	}
+	listed := map[record.OriginStream]bool{}
+	for _, s := range e.streams() {
+		listed[s.Stream] = s.Source != nil
+	}
+	for _, c := range e.current.Manifest.Sources {
+		if !listed[c.Stream] {
+			return fmt.Errorf("normalnode: the inventory lacks a stream of origin %s that the current checkpoint covers", c.Stream.Origin)
 		}
 	}
 	return nil
