@@ -41,6 +41,87 @@ func archiveRoom(ctx context.Context, ask SpaceSource, need uint64) error {
 	return nil
 }
 
+// askRoom is archiveRoom for this producer, and the admin socket hears of a refusal.
+func (p *checkpointer) askRoom(ctx context.Context, need uint64) error {
+	err := archiveRoom(ctx, p.o.Space, need)
+	p.noteRoom(ctx, err)
+	return err
+}
+
+// noteRoom keeps the answer to the last question for room, unless the pass was stopped.
+func (p *checkpointer) noteRoom(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	var refused *roomRefusal
+	if err != nil {
+		_, _, generation, _ := p.r.installedAt()
+		refused = &roomRefusal{generation, err}
+	}
+	p.r.roomRefused.Store(refused)
+}
+
+// roomRefusal is a checkpoint that was refused for want of room under one install.
+type roomRefusal struct {
+	generation uint64
+	err        error
+}
+
+// roomForAll asks for room for all that e has to archive. Before it refuses it looks for what an
+// attempt before a restart left on the disk: that needs no room.
+func (e *checkpointEvidence) roomForAll(ctx context.Context) error {
+	need, err := e.toArchive()
+	if err != nil {
+		return err
+	}
+	full := archiveRoom(ctx, e.p.o.Space, need)
+	if need > 0 && errors.Is(full, ErrArchiveFull) {
+		for _, s := range e.streams() {
+			if err := e.store.FindArchived(ctx, s.Stream, s.Source); err != nil {
+				return fmt.Errorf("normalnode: archive of origin %s: %w", s.Stream.Origin, err)
+			}
+		}
+		if need, err = e.toArchive(); err != nil {
+			return err
+		}
+		full = archiveRoom(ctx, e.p.o.Space, need)
+	}
+	e.p.noteRoom(ctx, full)
+	return full
+}
+
+func (e *checkpointEvidence) toArchive() (need uint64, err error) {
+	for _, s := range e.streams() {
+		n, err := e.store.ToArchive(s.Stream, s.Source)
+		if err != nil {
+			return 0, err
+		}
+		need += n
+	}
+	return need, nil
+}
+
+// adminArchive is asked, the last answer of the disk, with what the producer of this node heard
+// since: a capture can need more room than there is above the limit. nil stays nil.
+func (r *Replication) adminArchive(asked *admin.ArchiveRoom) *admin.ArchiveRoom {
+	refused := r.roomRefused.Load()
+	if asked == nil || refused == nil {
+		return asked
+	}
+	if a, _, generation, ok := r.installedAt(); !ok || a.Sequencer != r.local || generation != refused.generation {
+		return asked // another authority's captures
+	}
+	out := *asked
+	out.Refused = cutText(refused.err.Error())
+	if out.State == "OK" {
+		out.State = "UNKNOWN"
+		if errors.Is(refused.err, ErrArchiveFull) {
+			out.State = "FULL"
+		}
+	}
+	return &out
+}
+
 // adminArchiveRoom is what the admin socket says of an answer of ask at now.
 func adminArchiveRoom(ctx context.Context, ask SpaceSource, now time.Time) *admin.ArchiveRoom {
 	out := &admin.ArchiveRoom{State: "UNKNOWN", Asked: now.UTC().Format(time.RFC3339)}

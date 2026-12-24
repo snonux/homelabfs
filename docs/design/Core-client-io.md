@@ -454,7 +454,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
   1 to K: those of the view, and those that a retirement took out of it, carried over from the
   checkpoint before. One that is missing or in doubt refuses the checkpoint.
 - **No archives.** They serve a trim. Without one they would only double the journals.
-- **No lease.** The producer gives none out here, so nothing can be trimmed because of it.
+- **No lease**, so nothing can be trimmed because of it. **[A limit](../spec/Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)** of free space.
 - **A promise in the lineage refuses.** The manifest must name its frame, which this node does not
   know. Only a transition makes one (`ad5`).
 - **At 16 new slots**, a quarter of the view, not at every slot: at most three checkpoints

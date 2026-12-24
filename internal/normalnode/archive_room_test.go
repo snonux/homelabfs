@@ -3,9 +3,11 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -13,6 +15,11 @@ import (
 // limit").
 
 const roomTotal = 1 << 40
+
+// roomy is a large empty disk.
+func roomy(context.Context) (vfs.Space, error) {
+	return vfs.Space{Total: roomTotal, Free: roomTotal}, nil
+}
 
 var roomLimit = archiveLimit(vfs.Space{Total: roomTotal})
 
@@ -156,5 +163,46 @@ func TestAdminArchiveRoom(t *testing.T) {
 		if got.State != c.state || got.Asked != "2023-11-14T22:13:20Z" || (got.Error == "") != known || known != (got.Free == c.free && got.Total == roomTotal && got.Limit == roomLimit) {
 			t.Errorf("%s: %+v", c.state, got)
 		}
+	}
+}
+
+// The producer beside clients keeps the limit too: below it, or while the free space is
+// unknown, it changes nothing in its store, clients go on, and it neither waits longer for the
+// next try nor calls the disk broken. What it published stays. With room again it goes on.
+func TestClientCheckpointKeepsTheFreeSpace(t *testing.T) {
+	c := newClientWorld(t, 9710, time.Second)
+	disk := newStoreDisk(t, vfs.Config{})
+	p := c.producerAt(roleA, disk, 1)
+	defer stopProducer(t, p)
+	c.writes(roleC, "one")
+	c.mustPass(p)
+	c.provenAt(p, disk, 1)
+	before := filesBelow(t, disk.Simulator, "closure-v3")
+	c.writes(roleB, "two")
+	a := c.nodes[roleA].r
+	for _, r := range []struct {
+		space vfs.Space
+		err   error
+		want  error
+		state string
+	}{{vfs.Space{Total: roomTotal, Free: roomLimit - 1}, nil, ErrArchiveFull, "FULL"}, {vfs.Space{}, errInjected, errInjected, "UNKNOWN"}} {
+		p.o.Space = func(context.Context) (vfs.Space, error) { return r.space, r.err }
+		p.wrote = false
+		if err := p.pass(t.Context()); !errors.Is(err, r.want) || p.wrote {
+			t.Errorf("%s: %v, wrote %v", r.state, err, p.wrote)
+		}
+		if got := a.adminArchive(&admin.ArchiveRoom{State: "OK"}); got.State != r.state || got.Refused == "" {
+			t.Errorf("%s: %+v", r.state, got)
+		}
+		if now := filesBelow(t, disk.Simulator, "closure-v3"); !maps.Equal(now, before) {
+			t.Errorf("%s: %v, before %v", r.state, now, before)
+		}
+		c.writes(roleC, "beside "+r.state)
+	}
+	p.o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit}, nil }
+	c.mustPass(p)
+	c.provenAt(p, disk, 4)
+	if a.roomRefused.Load() != nil {
+		t.Error("still refused")
 	}
 }

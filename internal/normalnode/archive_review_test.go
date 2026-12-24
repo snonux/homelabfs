@@ -248,9 +248,10 @@ func TestReviewDiskFullAtEachStep(t *testing.T) {
 	}
 }
 
-// Today: what an attempt archived before a restart counts again. One byte short of twice the
-// room, every pass is refused, though the capture has nothing left to archive.
-func TestReviewLeftoversNeedTheRoomTwice(t *testing.T) {
+// What an attempt archived before a restart is found by its hash and needs no room again: with
+// nothing free above the limit the capture is done. A producer that finds only a part of it
+// needs the room of the rest.
+func TestReviewLeftoversNeedNoRoomTwice(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two", "three", "four")
 	need := c.reviewNeed()
@@ -264,15 +265,26 @@ func TestReviewLeftoversNeedTheRoomTwice(t *testing.T) {
 		t.Fatalf("%d bytes left behind, %d announced", before, need)
 	}
 	c.producer()
-	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit + need - 1}, nil }
-	for range 3 {
+	gone := c.dropOneArtifact()
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit + gone - 1}, nil }
+	reads := 0
+	read := func(string) { reads++ }
+	c.read.Store(&read)
+	for n := range 3 {
+		reads = 0
 		if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
-			t.Fatalf("one byte short of the room twice: %v", err)
+			t.Fatalf("one byte short for the one that is gone: %v", err)
+		}
+		if (reads > 0) != (n == 0) {
+			t.Errorf("pass %d read the journals %d times", n, reads)
 		}
 	}
-	c.space = nil
+	c.read.Store(nil)
+	before -= gone
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit + gone}, nil }
 	c.pass()
-	m, ok := c.current("with the room twice")
+	before += gone
+	m, ok := c.current("with room for that one only")
 	if !ok {
 		t.Fatal("no checkpoint")
 	}
@@ -280,6 +292,21 @@ func TestReviewLeftoversNeedTheRoomTwice(t *testing.T) {
 	if grown := after - before; grown > m.Baseline.Length+64<<10 {
 		t.Fatalf("grew by %d with a baseline of %d", grown, m.Baseline.Length)
 	}
+}
+
+// dropOneArtifact unlinks an archive artifact that nothing names and returns its size.
+func (c *checkpointWorld) dropOneArtifact() uint64 {
+	c.w.t.Helper()
+	for name, size := range filesBelow(c.w.t, c.disk.Simulator, "closure-v3") {
+		if strings.Contains(name, "/artifact-") {
+			if err := c.disk.Unlink(c.w.t.Context(), name); err != nil {
+				c.w.t.Fatal(err)
+			}
+			return size
+		}
+	}
+	c.w.t.Fatal("no artifact")
+	return 0
 }
 
 // reviewNeed is what the next capture has to archive.
@@ -358,37 +385,69 @@ func TestReviewRoomAtRandom(t *testing.T) {
 	}
 }
 
-// Today: the free space is asked once for a whole capture. What others take while it archives
-// does not stop it.
-func TestReviewRoomIsAskedOnce(t *testing.T) {
+// The free space is asked again before each artifact. What others take while a capture archives
+// stops it before the next one; what it wrote stays and is used later.
+func TestReviewRoomIsAskedForEachArtifact(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two", "three", "four")
-	asked := 0
-	c.space = func() (vfs.Space, error) {
-		if asked++; asked == 1 {
-			return vfs.Space{Total: roomTotal, Free: roomTotal}, nil
+	for left := range 3 { // the disk fills after that many artifacts
+		asked := 0
+		c.space = func() (vfs.Space, error) {
+			if asked++; asked <= 1+left {
+				return vfs.Space{Total: roomTotal, Free: roomTotal}, nil
+			}
+			return vfs.Space{Total: roomTotal}, nil
 		}
-		return vfs.Space{Total: roomTotal}, nil
+		before := len(filesBelow(t, c.disk.Simulator, "closure-v3"))
+		if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
+			t.Fatalf("full after %d artifacts: %v", left, err)
+		}
+		if wrote := len(filesBelow(t, c.disk.Simulator, "closure-v3")) - before; left > 0 && wrote != left || left == 0 && wrote > 1 { // the first pass makes CURRENT
+			t.Fatalf("%d files written, not %d", wrote, left)
+		}
+		if _, ok := c.current("full meanwhile"); ok {
+			t.Fatal("a checkpoint")
+		}
 	}
-	if err := c.p.pass(t.Context()); err != nil || asked != 1 {
-		t.Fatalf("asked %d times: %v", asked, err)
-	}
-	if m, ok := c.current("asked once"); !ok || len(m.Archive) < 2 {
+	c.space = nil
+	c.pass()
+	if m, ok := c.current("with room"); !ok || len(m.Archive) < 4 {
 		t.Fatalf("%+v", m)
 	}
 }
 
-// Today: OK does not mean that an archive would be written now.
-func TestReviewOKThoughRefused(t *testing.T) {
+// While captures are refused the status is not OK, also where the limit itself is free. It is
+// OK again with the next capture that has room, and says nothing of another install.
+func TestReviewNotOKWhileRefused(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two")
 	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit}, nil }
 	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
 		t.Fatal(err)
 	}
-	if got := adminArchiveRoom(t.Context(), c.p.o.Space, time.Now()); got.State != "OK" {
-		t.Fatalf("%+v", got)
+	says := func(state string, refused bool) {
+		t.Helper()
+		if got := c.a.adminArchive(adminArchiveRoom(t.Context(), c.p.o.Space, time.Now())); got.State != state || (got.Refused != "") != refused {
+			t.Fatalf("%+v, want %s", got, state)
+		}
 	}
+	says("FULL", true)
+	if got := c.a.adminArchive(nil); got != nil {
+		t.Fatalf("nobody asked: %+v", got)
+	}
+	last := c.a.roomRefused.Load()
+	c.a.roomRefused.Store(&roomRefusal{last.generation - 1, last.err})
+	says("OK", false)
+	c.a.roomRefused.Store(&roomRefusal{last.generation, errInjected})
+	says("UNKNOWN", true)
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: 1}, errInjected }
+	if err := c.p.pass(t.Context()); !errors.Is(err, errInjected) {
+		t.Fatal(err)
+	}
+	says("UNKNOWN", true)
+	c.space = nil
+	c.pass()
+	says("OK", false)
 }
 
 // Today: an append that finds the disk full leaves half a frame. A restart takes writes again,

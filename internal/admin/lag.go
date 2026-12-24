@@ -96,16 +96,19 @@ type Retention struct {
 }
 
 // ArchiveRoom says whether the file system of the journals has room for an archive of trimmed
-// frames, as it was at Asked. State is OK, FULL when less than Limit is free, or UNKNOWN with
-// Error. FULL and UNKNOWN stop the archive and with it new trims, not the writes. No daemon
-// writes an archive yet.
+// frames, as it was at Asked. State is OK while at least Limit is free and this node's last
+// checkpoint was not refused for want of room, else FULL, or UNKNOWN with Error. Refused is why
+// that checkpoint was refused: it can need more than there is above Limit. FULL and UNKNOWN stop
+// new checkpoints and with them new trims. No daemon writes an archive yet, but with
+// all_origin_checkpoints A writes checkpoints.
 type ArchiveRoom struct {
-	State string `json:"state"`
-	Free  uint64 `json:"free"`
-	Total uint64 `json:"total"`
-	Limit uint64 `json:"limit"`
-	Asked string `json:"asked"`
-	Error string `json:"error,omitempty"`
+	State   string `json:"state"`
+	Free    uint64 `json:"free"`
+	Total   uint64 `json:"total"`
+	Limit   uint64 `json:"limit"`
+	Asked   string `json:"asked"`
+	Error   string `json:"error,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
 
 // RetentionStream is the state of one stream. Through is the highest released

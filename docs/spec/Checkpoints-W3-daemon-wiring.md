@@ -151,7 +151,7 @@ release frame always goes into the current own stream.
 | `checkpoints_blocked` | copies whose checkpoint waits for the own stream to roll ("Limits") |
 | `streams` | per stream: passes, trims, `through`, and of the last pass what blocked it, which replicas lack the release frame, and the error |
 | `omitted` | streams left out |
-| `archive` | free space, size and [limit](#the-archive-and-its-limit) of the disk with the journals, and `OK`, `FULL` or `UNKNOWN`: whether an archive would be written now |
+| `archive` | free space, size and [limit](#the-archive-and-its-limit) of the disk with the journals, and `OK`, `FULL` or `UNKNOWN`. `OK`: at least the limit is free, and this node's last checkpoint was not refused for want of room (`refused` says why it was) |
 
 To fit one 16 KiB frame a reply has at most 20 lag entries and 6 streams. Those
 that need attention come first and `omitted` counts the rest.
@@ -206,8 +206,8 @@ path does not need it. An older A ends the session when its budget is full, whic
 
 ## The archive and its limit
 
-Trimmed frames live on only in the archive. Built: the limit at the gated producer and its line in
-`replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
+Trimmed frames live on only in the archive. Built: the limit at both checkpoint producers and its line
+in `replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
 
 **What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
 admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
@@ -219,6 +219,15 @@ Limit: 10 % of the file system, at least 4 GiB. A capture that would leave less,
 archive, is refused **before it writes a byte or closes the gate** (the snapshot barrier holds its own gate
 already). So is one that cannot learn the free space, and below the limit also one with nothing new to archive.
 Baseline and manifest are not counted: they may go below the limit once, and then no other capture follows.
+The space is asked again before each artifact, so journals that grow meanwhile stop the capture there.
+
+The producer beside clients (`all_origin_checkpoints`) archives no frames, but it writes a baseline each time and
+nothing deletes one. It keeps the same limit, asked once in each pass before it writes. A damaged current checkpoint
+is still made whole below it. Without checkpoints a view that retires claims fills up, and A then answers `no space`.
+
+*On ZFS* free is what this dataset may still get, quotas and reservations counted. The total is not the disk's: it
+is what the dataset holds plus what is free, and shrinks when others fill the pool. So the 4 GiB are what really
+protects, and 10 % is only more on a large dataset. Another dataset can take free space at any moment.
 
 **What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
 
@@ -230,6 +239,14 @@ Baseline and manifest are not counted: they may go below the limit once, and the
 | `damaged-` files | never by the daemon: they are evidence |
 | `tmp-` files | at every open of their store, as today; only A opens one, so on a former A they stay |
 | **the rest**: baselines and claim artifacts of superseded checkpoints that no kept baseline names, and what an attempt left that neither a manifest nor a kept baseline names | later, by the dropping rule (step 5 below) |
+
+**What an attempt left** (a crash, or a disk that filled up, between its first artifact and `CURRENT`) belongs to the
+rest. Its *archive artifacts* need no room twice: before a capture is refused, A looks for them by their hash and
+does not count what it finds. It reads each instance for that once in a daemon's life. The next checkpoint names
+them, and from then on they are in the first row. Its *baseline and claims* are of a cut that hardly comes again.
+They stay until the dropping rule. Then A's producer may take them, under the authority lease and the store's lock,
+since then no attempt is under way. It is not built: the one deletion that exists, of `tmp-` files, goes by the
+name alone, but this one has to read every kept baseline first, or it takes what is needed.
 
 A baseline that cannot be read names nothing, so while one of a kept checkpoint cannot be read, no claim artifact
 goes. Each checkpoint has a copy of the volume in its baseline, up to 1 GiB, so on a small disk superseded
@@ -244,7 +261,9 @@ acknowledged:
   grants none. The answer is "no space"; what was granted ends. *Not built.* Until then an append that finds the
   disk full fails and blocks its origin until a restart: no acknowledged write is lost, but it is not early.
 
-The way out is more disk. Trims against a checkpoint that every replica holds already go on; they need little room.
+The way out is more disk. Trims against a checkpoint that every replica holds already go on and need little room.
+But on ZFS a trim gives nothing back while a snapshot has the files, and a snapshot set takes that of the journals
+too: then the set has to go first.
 
 **What may still be asked.** A replica that lacks trimmed frames gets a resync from D, not frames from the
 archive. The survey may ask one thing: does this node hold frames *x* to *y* of a stream, verified? Yes needs
