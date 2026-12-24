@@ -187,6 +187,37 @@ func TestDocumentClass3Rules(t *testing.T) {
 	}
 }
 
+// E2 holds request version 1 only: a document that names parent objects would
+// lose them, so neither class takes it.
+func TestDocumentsRefuseParentObjects(t *testing.T) {
+	r := *fxRequestDocumentOriginal(t)
+	id := record.ObjectID{Home: record.UUID(fxVolume), Allocation: record.UUID(uid(0x55))}
+	for _, change := range []func(){func() { r.SourceParentObject = &id }, func() { r.SourceParentObject, r.DestinationParentObject = nil, &id }} {
+		change()
+		if _, err := (RequestDocument2{Class: DocumentOriginal, ID: fxRequest(), Original: &r}).encode(Minor21); err == nil {
+			t.Fatal("class 1 drops a parent object")
+		}
+	}
+	r.Version = 2
+	b, err := record.EncodeOriginal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLegacyDocument(append([]byte{DocumentOriginal}, b...)); !errors.Is(err, ErrVersion) {
+		t.Fatalf("class 3 with request version 2: %v", err)
+	}
+}
+
+func fxRequestDocumentOriginal(t *testing.T) *record.OriginalRequest {
+	t.Helper()
+	end := record.Endpoint{Volume: record.UUID(fxVolume), View: record.UUID(uid(0x55)), Components: []string{"a"}}
+	r := &record.OriginalRequest{Version: 1, ID: v1ID(fxRequest().ID), Operation: 1, Source: end, Destination: end, Replacement: 1}
+	if _, err := (RequestDocument2{Class: DocumentOriginal, ID: fxRequest(), Original: r}).encode(Minor21); err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	return r
+}
+
 func mustInternalV1(t *testing.T) []byte {
 	t.Helper()
 	b, _, err := record.EncodeInternal(record.InternalRequest{Version: 1, ID: v1ID(fxRequest().ID),

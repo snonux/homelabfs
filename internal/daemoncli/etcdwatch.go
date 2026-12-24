@@ -335,6 +335,7 @@ func (w *etcdWatch) lag(hook func(context.Context) (admin.ReplicationLag, error)
 		if err == nil {
 			etcd := w.observed()
 			lag.Etcd = &etcd
+			normalnode.FitLag(&lag) // the hook made it fit without this
 		}
 		return lag, err
 	}

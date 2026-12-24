@@ -81,7 +81,8 @@ Go types are implementation work; the following fields and behavior are fixed.
 - `Rename` specifies `replace` or `no_replace`. `Link` requires an absent target.
   An optional expected source object ID and expected parent/name revisions give
   compare-and-set behavior. Without them, resolve against current state under
-  admission locks; a stale pathname is not a stable identity.
+  admission locks; a stale pathname is not a stable identity. `version = 2` can
+  also name the two parent directories ([part 4](04-request-wire-decisions.md)).
 - A wait deadline. It limits waiting for a response; it is not a transaction
   lease or an instruction to roll back after that time.
 

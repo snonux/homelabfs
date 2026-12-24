@@ -12,6 +12,11 @@ import (
 // TransactionVersion is the initial single-namespace-operation API version.
 const TransactionVersion uint16 = 1
 
+// TransactionVersionParents is the version whose requests may name the parent
+// directories they mean, for callers that work with handles instead of paths.
+// Its canonical bytes end with the two optional objects; version 1 has none.
+const TransactionVersionParents uint16 = 2
+
 const (
 	// MaxNameBytes is the initial portable path component byte limit.
 	MaxNameBytes = 255
@@ -82,7 +87,7 @@ type ExpectedRevision struct {
 	Value uint64
 }
 
-// ExpectedObject is an optional original source-object expectation.
+// ExpectedObject is an optional original source or parent expectation.
 type ExpectedObject struct {
 	Set   bool
 	Value ObjectID
@@ -100,6 +105,8 @@ type TransactionSpec struct {
 	ExpectedSource                     ExpectedObject
 	SourceParent, SourceName           ExpectedRevision
 	DestinationParent, DestinationName ExpectedRevision
+	// The parent directories themselves; TransactionVersionParents only.
+	SourceParentObject, DestinationParentObject ExpectedObject
 }
 
 // Digest is SHA-256 of exact canonical original request bytes. Equality of a
@@ -177,7 +184,7 @@ func (e Endpoint) Validate() error {
 // Validate checks original syntax only. Authorization, current-state checks,
 // placement, cycles, capacity and claims belong to the anchored service.
 func (s TransactionSpec) Validate() error {
-	if s.Version != TransactionVersion || !s.ID.Valid() || s.Operation < Rename || s.Operation > Link || s.Replacement < Replace || s.Replacement > NoReplace || s.Operation == Link && s.Replacement != NoReplace {
+	if s.Version != TransactionVersion && s.Version != TransactionVersionParents || !s.ID.Valid() || s.Operation < Rename || s.Operation > Link || s.Replacement < Replace || s.Replacement > NoReplace || s.Operation == Link && s.Replacement != NoReplace {
 		return fmt.Errorf("%w: transaction version, identity or operation", Invalid)
 	}
 	if err := s.Source.Validate(); err != nil {
@@ -186,8 +193,13 @@ func (s TransactionSpec) Validate() error {
 	if err := s.Destination.Validate(); err != nil {
 		return err
 	}
-	if s.ExpectedSource.Set != s.ExpectedSource.Value.Valid() || !s.ExpectedSource.Set && s.ExpectedSource.Value != (ObjectID{}) {
-		return fmt.Errorf("%w: expected source", Invalid)
+	for _, object := range []ExpectedObject{s.ExpectedSource, s.SourceParentObject, s.DestinationParentObject} {
+		if object.Set != object.Value.Valid() || !object.Set && object.Value != (ObjectID{}) {
+			return fmt.Errorf("%w: expected object", Invalid)
+		}
+	}
+	if s.Version < TransactionVersionParents && (s.SourceParentObject.Set || s.DestinationParentObject.Set) {
+		return fmt.Errorf("%w: expected parent object needs version 2", Invalid)
 	}
 	for _, revision := range []ExpectedRevision{s.SourceParent, s.DestinationParent} {
 		if revision.Set && revision.Value == 0 {
@@ -244,13 +256,7 @@ func canonicalRequest(s TransactionSpec) []byte {
 	b = appendEndpoint(b, s.Source)
 	b = appendEndpoint(b, s.Destination)
 	b = append(b, byte(s.Replacement))
-	if s.ExpectedSource.Set {
-		b = append(b, 1)
-		b = append(b, s.ExpectedSource.Value.Home[:]...)
-		b = append(b, s.ExpectedSource.Value.Allocation[:]...)
-	} else {
-		b = append(b, 0)
-	}
+	b = appendExpected(b, s.ExpectedSource)
 	for _, revision := range []ExpectedRevision{s.SourceParent, s.SourceName, s.DestinationParent, s.DestinationName} {
 		if revision.Set {
 			b = append(b, 1)
@@ -259,7 +265,19 @@ func canonicalRequest(s TransactionSpec) []byte {
 			b = append(b, 0)
 		}
 	}
+	if s.Version >= TransactionVersionParents {
+		b = appendExpected(appendExpected(b, s.SourceParentObject), s.DestinationParentObject)
+	}
 	return b
+}
+
+func appendExpected(b []byte, o ExpectedObject) []byte {
+	if !o.Set {
+		return append(b, 0)
+	}
+	b = append(b, 1)
+	b = append(b, o.Value.Home[:]...)
+	return append(b, o.Value.Allocation[:]...)
 }
 
 func appendString(b []byte, s string) []byte {

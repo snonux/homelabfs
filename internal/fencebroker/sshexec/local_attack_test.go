@@ -6,10 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Attacks of the review of mb5-local (REVIEW-mb5-local.md).
@@ -230,9 +233,7 @@ func TestAHelperReplacedDuringTheCallIsNoAnswer(t *testing.T) {
 		return false
 	})
 	text := h.get("root/bin/hfs-fence-host") + "echo >" + h.dir + "/ran\n"
-	syscall.ForkLock.RLock() // no child of another test holds the program open
 	h.put("root/bin/new", text)
-	syscall.ForkLock.RUnlock()
 	if err := os.Rename(filepath.Join(h.dir, "root/bin/new"), h.script); err != nil {
 		t.Fatal(err)
 	}
@@ -247,11 +248,11 @@ func TestAHelperReplacedDuringTheCallIsNoAnswer(t *testing.T) {
 	}
 }
 
-// Finding N1: a descriptor that the broker's own parent left open goes through the
-// helper to the supervisor, which keeps it as long as the guest runs. sshd closes
-// them all. With a lock on it (lockf, flock, a window driver) that lock outlives
-// the broker. When this fails the gap is closed: turn it round.
-func TestKnownGapTheSupervisorKeepsAnInheritedLock(t *testing.T) { //nolint:paralleltest // other tests' children would inherit it too
+// Finding N1: sshd closes every descriptor before the forced command; the local
+// call has to do the same itself. Else one that the broker's own parent left open
+// goes through the helper to the supervisor, which runs as long as the guest, and
+// a lock on it (lockf, flock, a window driver) outlives the broker.
+func TestTheSupervisorKeepsNoInheritedLock(t *testing.T) { //nolint:paralleltest // other tests' children would inherit it too
 	h := newHost(t)
 	g := h.enrol().Guests[0]
 	name := filepath.Join(h.dir, "outer")
@@ -260,20 +261,29 @@ func TestKnownGapTheSupervisorKeepsAnInheritedLock(t *testing.T) { //nolint:para
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+	high, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD, 200) // far above the others, as a shell's {fd}<file can be
+	if err := errors.Join(err, syscall.Flock(fd, syscall.LOCK_EX)); err != nil {
 		t.Fatal(err)
 	}
 	h.client.run = h.here()
 	err = h.client.arm(t.Context(), rpc, g)
-	if err := errors.Join(err, syscall.Close(fd)); err != nil {
+	// The caller itself keeps its descriptors: only its children lose them.
+	if err := errors.Join(err, syscall.Close(fd), syscall.Close(high)); err != nil {
 		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(h.get("root/launch/" + strings.ReplaceAll(g.Launch, "-", "") + "/armed")))
+	if err == nil {
+		err = syscall.Kill(pid, 0)
+	}
+	if err != nil {
+		t.Fatalf("no supervisor runs, so this shows nothing: %v", err)
 	}
 	other, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = other.Close() }()
-	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		t.Error("the lock is free: the gap is closed")
+	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Errorf("the supervisor holds the lock of the broker's parent: %v", err)
 	}
 }

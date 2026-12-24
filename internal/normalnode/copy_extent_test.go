@@ -249,8 +249,8 @@ func TestCopyExtentKnown(t *testing.T) {
 	}
 }
 
-// The receiver ends a loss with its next checkpoint, or with the next frame of a later round.
-// The answer stays unknown until a later lifetime finds the confirmed frame.
+// The receiver ends a loss when the confirmed frame is back, not with a lower checkpoint nor
+// in a later round. The answer stays unknown until a later lifetime finds that frame.
 func TestCopyExtentStaysUnknownAfterALoss(t *testing.T) {
 	w := newReleaseWorld(t, 9950)
 	w.writes(roleC, "one")
@@ -262,26 +262,31 @@ func TestCopyExtentStaysUnknownAfterALoss(t *testing.T) {
 	last := uint64(len(frames))
 	w.drops(last-1, last)
 	stream := w.streamOfC()
+	lost := func(what string, c *CatchUp) {
+		t.Helper()
+		if l := w.rcv.Lost(); len(l) != 1 || l[0].Confirmed != last {
+			t.Fatalf("%s: the receiver has %+v", what, l)
+		}
+		w.unknown(what, c, "it lost frames that it had")
+	}
 	open := func(what string, c *CatchUp) {
 		t.Helper()
+		if l := w.rcv.Lost(); len(l) != 0 {
+			t.Fatalf("%s: the receiver has %+v", what, l)
+		}
 		w.unknown(what, c, fmt.Sprintf("ended at %d when it was opened, and this node had confirmed %d", last-2, last))
 	}
 	c = w.lifetime(132)
 	w.confirms(c)
-	if st := w.rcv.Status(stream); st.State != receiver.StateOK || st.Through != last-2 {
+	if st := w.rcv.Status(stream); st.State != receiver.StateLost || st.Through != last-2 || st.CheckpointThrough != last-2 {
 		t.Fatalf("the receiver says %+v", st)
 	}
-	open("a lower checkpoint", c)
+	lost("a lower checkpoint", c)
 	w.opens(c)
-	if len(w.rcv.Lost()) != 0 {
-		t.Fatal("a later round knows the loss itself")
-	}
-	open("a later round", c)
+	lost("a later round", c)
 	w.drops(last-2, last-2)
 	w.opens(c)
-	if l := w.rcv.Lost(); len(l) != 1 || l[0].Confirmed != last-2 {
-		t.Fatalf("a second, smaller loss: %+v", l)
-	}
+	lost("a second, smaller loss", c)
 	w.feedAll()
 	w.opens(c)
 	open("the frames are back, unproven", c)
@@ -329,6 +334,8 @@ func TestStatusNamesUnknownCopies(t *testing.T) {
 		t.Fatalf("a lost copy is not named once: %+v, %v", lag.Retirement, err)
 	}
 	w.confirms(c)
+	status(c, origin, "it lost frames that it had")
+	w.feedAll()
 	status(c, origin, "had confirmed")
 	tear(t, w.disk.Simulator, c.round.own.Stream(), c.round.own.Next())
 	status(w.lifetime(143), self, "does not know all")

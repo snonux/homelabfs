@@ -270,6 +270,18 @@ func rejections() []rejection {
 			spec.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: other}
 			return spec
 		}, User},
+		{"another source parent", fsapi.RevisionConflict, func(e *Env) fsapi.TransactionSpec {
+			spec := e.Spec(r, v1("d/f"), v2("t/f"), fsapi.NoReplace)
+			other, _ := e.Oracle.Lookup(v1("d/sub"))
+			spec.Version, spec.SourceParentObject = fsapi.TransactionVersionParents, fsapi.ExpectedObject{Set: true, Value: other}
+			return spec
+		}, User},
+		{"another destination parent", fsapi.RevisionConflict, func(e *Env) fsapi.TransactionSpec {
+			spec := e.Spec(r, v1("d/f"), v2("t/f"), fsapi.NoReplace)
+			other, _ := e.Oracle.Lookup(v2("t/full"))
+			spec.Version, spec.DestinationParentObject = fsapi.TransactionVersionParents, fsapi.ExpectedObject{Set: true, Value: other}
+			return spec
+		}, User},
 		{"stale parent revision", fsapi.RevisionConflict, func(e *Env) fsapi.TransactionSpec {
 			spec := e.Spec(r, v1("d/f"), v2("t/f"), fsapi.NoReplace)
 			spec.SourceParent = fsapi.ExpectedRevision{Set: true, Value: 1 << 40}

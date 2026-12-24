@@ -318,7 +318,7 @@ brought product code that every start runs (`Store.OnStop` in `fsservice.New`).
 the writer polls its output twice a second and ends its daemon if nobody reads it. That
 runs in the guest, so the cuts ran once more, as r94 on `db13d470` of `main`: 5 of 5 rounds count, no
 finding ([evidence](results/20261224-power-cut-r94-vm/about.txt), with the writer's tests on FreeBSD).
-**The commit for the window is `c3897ac0`, tag `rc5-window-freeze-1`.** Other work reached `main` before it, so
-the cuts ran on exactly it, as r96: 5 of 5 rounds count, no finding
-([evidence](results/20261224-power-cut-r96-vm/about.txt)).
+**The commit for the window is `8853cefe`, tag `rc5-window-freeze-3`.** The cuts ran as r98 with the
+binaries of `fd984a34`, from which it differs only in two test files of `normalnode`: 5 of 5 rounds count,
+no finding ([evidence](results/20261224-power-cut-r98-vm/about.txt)). r96 on the earlier `c3897ac0`: the same.
 If the build is of a later commit that changes the daemon or the tool, they run again.

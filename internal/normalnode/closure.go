@@ -44,6 +44,7 @@ type closure struct {
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	full           admissionFull           // requests denied because budget had no room
 	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
 
@@ -174,7 +175,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 		view.later = func() bool { return s.makesRoom(c) }
 	}
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients})
 	if err != nil {
 		return err
 	}

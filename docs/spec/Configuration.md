@@ -192,7 +192,7 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
-  slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
+  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
   calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
   and only when all run this version. A grants the first write only after every node of the
   authority told it that its disk holds no earlier data; one without the key never does, and

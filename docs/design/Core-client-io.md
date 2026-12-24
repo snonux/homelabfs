@@ -10,7 +10,7 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-23. **Slices 1, 2a, 6a and 6b are built**, off by default, and have run on loopback
+2026-12-24. **Slices 1, 2a, 6a, 6b and the first part of 2b are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
 "What is lost when" on the state with 6a; "Who does each step today" is of
 2026-12-24, and "key" there is `all_origin_client_io`.
@@ -79,7 +79,8 @@ operation was rolled back." So three answers must stay apart:
 
 - **not admitted**: nothing was sent. `Unavailable`; NFS turns it into JUKEBOX and
   the client may try again;
-- **denied by A**: never granted. The errno A gave;
+- **denied by A**: never granted, no slot, no effect. The errno A gave, or the nearest the wire has: `TooManyLinks` arrives as `NoSpace`.
+  `Unavailable` too if A's plan is not the mutation that O asked for: look again and ask again;
 - **in doubt**: sent, no reply. The call **waits**, and ends with `IO` once the
   origin that holds it is gated or gone. Never success, never a retry by us: a
   second CREATE would be a second operation.
@@ -190,7 +191,7 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 |---|---|---|
 | Client contract | `fsapi.Filesystem` | key: `normalnode/client.go`, on a node that is not A; no front end calls it yet |
 | O's operation | `replication/origin` `Submit`, `Wait`, handlers | exists, built by `normalnode/closure.go` |
-| REQUEST at A | `normalnode/carrier_recv.go` `request`, `inbound.go` | key: `client.go` sets the `Planner`, for CREATE (exclusive) and WRITE in class 2 documents. Without the key there is none, and every REQUEST is refused (G-09) |
+| REQUEST at A | `normalnode/carrier_recv.go` `request`, `inbound.go` | key: `client.go` sets the `Planner`, for the operations of `client_intent.go` in class 2 documents. Without the key there is none, and every REQUEST is refused (G-09) |
 | Planning | `fsservice/logical.go` | exists; a WRITE needs a handle of A's view, which `client_plan.go` opens with the key |
 | Grant, select, publish | `replication/sequencer` | exists |
 | M = A | `replication/memory`, `normalnode/inbound.go` | exists |
@@ -203,8 +204,8 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 
 ## The glue of slices 1 and 2a, file by file
 
-- `normalnode/client_intent.go`: **G-09** for CREATE and WRITE, class 2, both ways. O compares
-  the grant with its request byte for byte, so the intent must be the planner's.
+- `normalnode/client_intent.go`: **G-09**, class 2, both ways, for what carries only its arguments: exclusive CREATE, WRITE, MKDIR, SYMLINK, LINK, TRUNCATE, SETATTR. O compares the
+  grant with its request byte for byte; since `tg5` A does so first (`sequencer/frames.go`, `sameIntent`), as a refused grant leaves the slot open for ever.
 - `client.go`, `client_calls.go`, `client_replies.go`: the `fsapi.Filesystem` of a node
   and A's replies to its calls. A reply must not cancel a Send: that ends the connection.
 - `client_plan.go`: a WRITE without a handle opens and releases one in its own plan.
@@ -533,11 +534,11 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and of 2b the operations above (`tg5`) are built.
 
 | # | Content | Proof |
 |---|---|---|
-| 2b | The other mutations, READDIR with kind and revision | every operation |
+| 2b | UNLINK, RMDIR and RENAME, whose intent names what A finds under a name (after a durability review); READDIR with kind and revision | every operation; races on one name |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
 | 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
@@ -589,7 +590,7 @@ published stops with `Busy` in its exit: its view still holds claims.
 - Slice 1 leaves out O = A: A's node refuses client calls by name.
 - One mutation at a time per node; more wait in a bounded queue, then `Busy`. Each
   WRITE is checked against the file's mode: there is no handle.
-- READDIR, handles, `Sync` and locks answer `Unsupported`, never a false success.
+- READDIR, handles, `Sync`, locks, UNLINK, RMDIR, RENAME, an append, a CREATE that is not exclusive, SETATTR with "now", times in a TRUNCATE and objects of another volume answer `Unsupported` before anything is sent, never a false success.
 - A read waits at most 5 s for A. A write waits at most about 5.5 s behind another node's
   slot, or 10.5 s if A's grant to that node hangs (above); beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.

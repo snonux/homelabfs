@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
 // scriptedEtcd answers as its fields say and counts its calls.
@@ -198,6 +201,41 @@ func TestEtcdWatchLateRefusal(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The hook makes its reply fit before the watch adds its part, so the watch has to
+// make it fit again: here with a reply that fills the frame and refused copies in it.
+func TestEtcdWatchLargestLagFits(t *testing.T) {
+	at, x := stamp(), strings.Repeat("x", 120)
+	w, _ := watchOf(&scriptedEtcd{}, 1)
+	w.status = admin.EtcdWatch{State: etcdUnreadable, Since: at, Checked: at, Authority: authorityAllocation, AuthoritySince: at, AuthorityRead: at, Named: hexHash(record.Hash{0xb}), Epoch: math.MaxUint64}
+	const each = 40
+	full := func(context.Context) (admin.ReplicationLag, error) {
+		lag := admin.ReplicationLag{Disconnected: []string{}}
+		for range each {
+			lag.Entries = append(lag.Entries, admin.LagEntry{ReplicaNode: x, StreamOrigin: x, StreamJournal: x, State: x})
+			lag.Copies = append(lag.Copies, admin.RefusedCopy{StreamOrigin: x, StreamJournal: x, Reason: x, Needs: x})
+		}
+		normalnode.FitLag(&lag)
+		for lag.Fits() { // to the last byte
+			lag.Stopped += "x"
+		}
+		lag.Stopped = lag.Stopped[1:]
+		return lag, nil
+	}
+	before, _ := full(t.Context())
+	crowded := before
+	crowded.Etcd = &w.status
+	if !before.Fits() || crowded.Fits() {
+		t.Fatal("the reply is not at its largest before the watch adds its part")
+	}
+	lag, err := w.lag(full)(t.Context())
+	if err != nil || !lag.Fits() || lag.Etcd == nil || *lag.Etcd != w.status {
+		t.Fatalf("fits %v, etcd %+v, %v", lag.Fits(), lag.Etcd, err)
+	}
+	if len(lag.Copies) == 0 || len(lag.Copies)+lag.CopiesOmitted != each || len(lag.Entries)+lag.Omitted != each {
+		t.Fatalf("%d copies and %d omitted, %d entries and %d omitted", len(lag.Copies), lag.CopiesOmitted, len(lag.Entries), lag.Omitted)
 	}
 }
 

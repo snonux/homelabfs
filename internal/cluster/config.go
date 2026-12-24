@@ -58,7 +58,6 @@ var _ Loader = JSONFile{}
 // Load reads one bounded, strictly named JSON snapshot. Every field is required;
 // duplicate/unknown keys, case aliases, nulls and trailing values are rejected.
 func (f JSONFile) Load(ctx context.Context) (_ Config, retErr error) {
-	var raw fileConfig
 	if err := ctx.Err(); err != nil {
 		return Config{}, err
 	}
@@ -71,6 +70,17 @@ func (f JSONFile) Load(ctx context.Context) (_ Config, retErr error) {
 	if err != nil {
 		return Config{}, err
 	}
+	c, err := Decode(data)
+	if err != nil {
+		return Config{}, err
+	}
+	return c, ctx.Err()
+}
+
+// Decode reads and validates the exact bytes of a static cluster file, for a
+// caller that also needs their digest.
+func Decode(data []byte) (Config, error) {
+	var raw fileConfig
 	if len(data) > maxConfigBytes {
 		return Config{}, fmt.Errorf("cluster JSON exceeds 1 MiB")
 	}
@@ -87,8 +97,12 @@ func (f JSONFile) Load(ctx context.Context) (_ Config, retErr error) {
 	if _, err := New(c); err != nil {
 		return Config{}, err
 	}
-	return c, ctx.Err()
+	return c, nil
 }
+
+// DecodeStrict decodes another document by the rules of the cluster file: every
+// field once, by its exact name, and nothing else.
+func DecodeStrict(raw []byte, dest any) error { return decodeStrict(raw, dest) }
 
 func convertConfig(raw fileConfig) (Config, error) {
 	c := Config{Revision: raw.Revision}
@@ -197,6 +211,10 @@ func checkShape(d *json.Decoder, typ reflect.Type) error {
 	case reflect.String:
 		if _, ok := tok.(string); !ok {
 			return fmt.Errorf("expected JSON string")
+		}
+	case reflect.Bool:
+		if _, ok := tok.(bool); !ok {
+			return fmt.Errorf("expected JSON boolean")
 		}
 	case reflect.Uint64:
 		if _, ok := tok.(json.Number); !ok {

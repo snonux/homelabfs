@@ -123,7 +123,7 @@ func fillOwn(t *testing.T, l *lab, total int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &foreign{t: t, stream: ownStream()}
+	f := &foreign{t: t, stream: l.rcv.cfg.OwnStream}
 	for {
 		b, _, err := c.Next(ctx)
 		if err != nil {
