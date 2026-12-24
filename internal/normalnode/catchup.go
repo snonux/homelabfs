@@ -58,6 +58,7 @@ type CatchUp struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
+	late      time.Duration // when a release that still runs is reported (release)
 
 	// mu guards round. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
@@ -135,7 +136,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
+	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
 	if o.Retention != nil {
@@ -201,7 +202,7 @@ func (c *CatchUp) step(ctx context.Context) {
 		}
 	}
 	if cl := c.repl.releasing(); cl != nil {
-		c.o.Report("memory role", record.UUID{}, cl.releasePublished())
+		c.release(cl)
 	}
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {

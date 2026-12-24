@@ -60,7 +60,8 @@ func (s *Store) ClaimTransactionOrder() error {
 
 // ReserveTransaction excludes every other transaction of the view for claim. It
 // needs the order (ClaimTransactionOrder). Reads continue until Gate. It refuses
-// a claim identity the view already knows.
+// a claim identity the view already knows. A full permanent ledger ends all writing,
+// so then a full object part refuses it too, although it creates no object.
 func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*TransactionReservation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,6 +78,8 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	case s.ledger.state(claim) != 0:
 		return nil, fsapi.Stale
 	case len(s.versions) >= s.config.Limits.Versions || len(s.ledger.ids) >= s.config.Limits.ledger():
+		return nil, fsapi.NoSpace
+	case s.config.Limits.Ledger > 0 && s.ledger.full(s.config.Limits.Ledger):
 		return nil, fsapi.NoSpace
 	}
 	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {

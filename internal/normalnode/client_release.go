@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -75,6 +76,42 @@ func (c *closure) releasePublished() error {
 		}
 	}
 	return first
+}
+
+// releaseHang is the operation under which a hung release is reported. It is one of its
+// own: "memory role" is a try with an end, and its log lines may be used up.
+const releaseHang = "memory role release"
+
+var errReleaseLate = errors.New("normalnode: a release still reads A's own copies, probably on a disk that does not answer; until it ends this node takes no receiver checkpoint, sends no PROGRESS and does not stop")
+
+// release is the catch-up's step for the memory role. A read of a copy may never
+// return, and the catch-up waits for it, so a release that still runs after c.late is
+// reported then, and each lateAgain after it. Its end is reported too. The time only
+// makes a line in the log: nothing is released, given up or refused because of it.
+func (c *CatchUp) release(cl *closure) {
+	end := whileLate(c.late, func() { c.o.Report(releaseHang, record.UUID{}, errReleaseLate) })
+	err := cl.releasePublished()
+	end()
+	c.o.Report(releaseHang, record.UUID{}, nil)
+	c.o.Report("memory role", record.UUID{}, err)
+}
+
+// whileLate calls tell once limit has passed, and each lateAgain after it, until end is
+// called. After end returns tell is not called any more.
+func whileLate(limit time.Duration, tell func()) (end func()) {
+	ended, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for wait := limit; ; wait = lateAgain {
+			select {
+			case <-ended:
+				return
+			case <-time.After(wait):
+			}
+			tell()
+		}
+	}()
+	return func() { close(ended); <-done }
 }
 
 // releasing returns A's closure if its memory role releases slots, else nil.
