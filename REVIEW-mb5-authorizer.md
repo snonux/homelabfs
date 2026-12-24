@@ -493,6 +493,6 @@ the substance of each already.** Better adjust its text than add sentences.
 |---|---|
 | My 6 new tests and those of the earlier parts, with `-race` | pass; the gaps H1 to H4, F1 and F2 are there |
 | All tests below `internal/fencebroker` with the cure of F2 (without its margin) | only the gap test of F2 fails |
-| `python3 tools/quickset.py` on `add8d032` | running when this was pushed |
+| `python3 tools/quickset.py` on `add8d032` | PASS, 325 s, lint included. Its four notes about removed tests are those of the third part |
 
 Not run: the full suite, anything on f3 or on FreeBSD.
