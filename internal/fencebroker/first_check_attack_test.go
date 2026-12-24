@@ -239,6 +239,7 @@ func TestTheFirstCheckWantsThePresentTombstone(t *testing.T) {
 	if err := r.firstCheck(res, oldLaunch(0)); err != nil {
 		t.Fatal(err)
 	}
+	r.exec.vms = map[record.UUID]*vmState{} // the host shows no end of the wrong one
 	r.wrongStop(codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}, 2)
 	if err := r.firstCheck(res, oldLaunch(0)); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "is at revision 2, attested 1") {
 		t.Error(err)
