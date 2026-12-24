@@ -7,14 +7,14 @@ Tests: branch `ad5-review-promise-sync-tests` (89f51282), names `TestReviewPSync
 ## Verdict
 
 **PASS with conditions.** The five places do what they say, and I found no failure that the change brings to a node with a usual setup. Nothing blocks the merge.
-The same mistake is still in three other places (findings 1 to 3). In two of them an acknowledgement rests on it. None of these two can be reached in the daemon today.
+The same mistake is still in three other places (findings 1 to 3). In two of them an acknowledgement rests on it. The daemon cannot reach either of those two today.
 
 ## Conditions
 
 | | Condition | Due |
 |---|---|---|
 | C1 | Finding 1: `ReplayStore.Load` syncs each record, `ORDINAL` and the directory before it answers | before `emergency-resume` or an effect of `emergency-apply` is wired |
-| C2 | Finding 2: opening the registry syncs both roots before it trusts `FRONTIER` and `CURRENT`; `Boot` settles a witness that it does not rewrite | before anything outside of tests publishes to the registry |
+| C2 | Finding 2: opening the registry syncs both roots before it trusts `FRONTIER` and `CURRENT`; `Boot` and `local.Restart` settle a witness that they do not rewrite | before anything outside of tests publishes to the registry |
 | C3 | Finding 3: the handoff log gets the cure of the controller log, and existing evidence is synced before it counts | before the handoff is wired |
 | C4 | Finding 5: `promise.Open` also syncs the control root and each file that it reads, or the spec says that a copy must be synced before the start | with C2 of `REVIEW-ad5-t5.md` |
 | C5 | Finding 7: the release note names the new demand, and the error says "the daemon must be able to read this directory" | before the next build goes to a node that has an authority |
@@ -44,6 +44,7 @@ It fails closed, but a legal repair ends in a registry that is blocked for good.
 *The boot witness (low, the daemon does reach it):* `Boot` writes the witness only if it changed. If it is already the new one, nothing is synced, also when an ended process renamed it without a sync
 (`TestReviewPSyncShowsAnEqualWitnessIsNotSettled`; the missing sync itself is read from the code). After a power cut the older witness is back.
 Harm needs an older registry as well, which is just what the witness is there to notice.
+By reading: the witness of the emergency journal (`internal/emergency/local/restart.go`, `settle`) is the same. `Restart` syncs everything else again, but this witness only when it raises it. Nothing outside of tests calls it yet.
 
 **3. Low, missed place: the handoff log.** `internal/placement/handoff/store.go`, `TestReviewPSyncShowsTheHandoffLogForgets`. It has the form that the controller log had before this change.
 `Load` syncs nothing, so the next process shows a record that a power cut takes away. By reading: `ensureDir` skips a directory that exists,
