@@ -151,10 +151,6 @@ func startsAgain(t *testing.T, c Config, file string, r *retryingClient, root []
 	}
 }
 
-func nfsDefault(v volumeIdentity) (fsservice.Config, error) {
-	return nfsServiceConfig(v, nfsbudget.Default())
-}
-
 // Without an NFS budget nothing asks: serve and mount start as before.
 func TestStartRoomOnlyWithTheReserve(t *testing.T) {
 	c := trimVolume(t)
@@ -176,5 +172,20 @@ func TestStartRoomOnlyWithTheReserve(t *testing.T) {
 func TestPlentyIsEnough(t *testing.T) {
 	if most := fsservice.MostStartDisk(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes); most > plentyFree {
 		t.Fatalf("a start can need %d bytes", most)
+	}
+}
+
+// The program that measures the bounds on ZFS by hand (TestZFSSmallFiles), on a small tmpfs.
+func TestSmallFilesOnAFullDisk(t *testing.T) {
+	for _, size := range []int{0, 4096} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=16m"); err != nil {
+				t.Skipf("no tmpfs: %v", err)
+			}
+			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+			fillSmallFiles(t, dir, size, 0)
+		})
 	}
 }

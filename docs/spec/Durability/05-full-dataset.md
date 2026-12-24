@@ -41,7 +41,12 @@ volume has a small one. The parts, with the bounds they use:
 | For setattr and pins | 1 MiB |
 
 A payload counts by its size, holes included, in blocks of 4 KiB, and in records of 128 KiB
-once it is larger than one. The 1 KiB for a frame is twice the most that was measured.
+once it is larger than one.
+
+Measured on tmpfs (`TestZFSSmallFiles`, below): 4.1 KiB for each object, and in the index
+635 bytes for each frame with empty files, 879 with files of 4 KiB and 964 with new
+directories whose names have 250 bytes. So the bound for an object is wide there, and the one
+for a frame has only 6 % to spare.
 
 **What it costs.** Without `trim` the dataset must hold the payload three times: in the
 journal, in the workspace and in the reserve, besides older workspaces, which nobody deletes.
@@ -99,10 +104,17 @@ single write of a start, commands and a stop; a tmpfs that ends at each of 48 si
 the index meets it too; `trim`. `start_room_test.go` in `internal/daemoncli`: the same over NFS
 with the real daemon, and the refused start, which leaves every name, size and time as it was.
 
+`TestZFSSmallFiles` (`internal/daemoncli`) is run by hand on an empty ZFS dataset
+([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)). It fills the volume
+with small files, opens it again, reads all back, and prints what each object and frame took
+beside the bounds. The normal tests run the same on a small tmpfs.
+
 ## Not done
 
-- **Nothing is proven on ZFS.** The bounds for its records and metadata are worked out, not
-  measured. Near a quota's end `statfs` was at most about 0.12 MiB late with synced appends;
+- **On ZFS one run is reported**, by the maintainer with `790eac20` (FreeBSD 15.1, quota of
+  96 MiB): `NFS3ERR_NOSPC` after 30,015,488 bytes, and the volume opened again on the full
+  dataset with every acknowledged byte. The bounds for an object and a frame are worked out
+  for its records and metadata, and not measured there. Near a quota's end `statfs` was at most about 0.12 MiB late with synced appends;
   far from it up to 39 MiB, which matters only if others fill the pool at once.
 - Others can take the space between the question and the write. Then the volume stops as
   before; it loses nothing, and opens again with room.

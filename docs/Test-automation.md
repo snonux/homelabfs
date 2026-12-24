@@ -414,6 +414,26 @@ store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. 
 second run needs no extra variable: it sees the store, starts twice from it and fails if
 a start does not reuse it.
 
+## Small files on a full ZFS dataset (task el5)
+
+`TestZFSSmallFiles` (`internal/daemoncli`) measures the bounds of the
+[disk reserve](spec/Durability/05-full-dataset.md). Like the test above it needs an empty
+dataset, runs as its owner, touches nothing outside it, and is built the same way. Take a new
+dataset for each of the two sizes, and no compression, which would hide what a bound must cover:
+
+```text
+zfs create -o quota=96M -o recordsize=128K -o compression=off POOL/small
+HFS_ZFS_SMALL=/POOL/small HFS_ZFS_SMALL_BYTES=4096 ./daemoncli.test -test.run '^TestZFSSmallFiles$' -test.v
+```
+
+and `HFS_ZFS_SMALL_BYTES=0` for empty files. It fills the volume until a file is refused, opens
+it again on the full dataset, reads all back and prints a table of used bytes and bounds. It
+waits a few times for 12 s, until ZFS has counted what was written. It fails if a file is
+not as it was acknowledged, if the start is refused, or if a line passes its bound. If only
+"for each object" or "for each frame" does, the reserve still held here, but the bound is
+wrong for a volume with more of these. "Another limit of the volume was met first" asks for a
+smaller quota.
+
 ## Documentation checks
 
 The AGENTS.md documentation rule (tasks r55/s55, 2026-12-17) is checked by

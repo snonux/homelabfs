@@ -40,8 +40,10 @@ const (
 	freeSlack = 1 << 20
 	// startSlack: the directories and the format of a workspace, and the first frames.
 	startSlack = 256 << 10
-	// indexPerFrame bounds what the index takes for each frame of the journal: its pages, and
-	// writing all of them anew. Twice the most that was measured (503 bytes).
+	// indexPerFrame bounds what the index takes for each frame of the journal at rest, and so
+	// also what writing all of its pages anew takes, once. The most that was measured on tmpfs
+	// is 964 bytes (names of 250 bytes), so there is little to spare. On ZFS nothing is
+	// measured yet: TestZFSSmallFiles in internal/daemoncli prints it.
 	indexPerFrame = 1 << 10
 	// objectDisk bounds the directory and the identity of an object. Both stay after its end.
 	objectDisk = 16 << 10
