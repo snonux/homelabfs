@@ -3,6 +3,7 @@ package fencebroker
 import (
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,35 +37,31 @@ func (r *rig) firstCheck(res Result, l codec.NodeLaunch) error {
 	return verifier(r.t, r).Verify(fenceAtt(res, l))
 }
 
-// Finding L2: an honest proof is refused for good although no later launch was ever granted. In both cases a
-// request named a wrong launch, and so did the inventory that a person wrote beside it. When
-// this fails the gap is closed: turn it round.
-func TestKnownGapAWrongRequestEndsTheProofForGood(t *testing.T) {
+// Finding L2, closed: no grant, so an honest proof is taken. In both cases a
+// request named a wrong launch, and so did the inventory that a person wrote beside it.
+func TestAWrongRequestDoesNotEndTheProof(t *testing.T) {
 	t.Parallel()
 	old := oldLaunch(0)
 	halfRight := codec.NodeLaunch{Node: old.Node, Incarnation: old.Incarnation, Launch: uid(0xf1)}
 	never := codec.NodeLaunch{Node: old.Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}
-	for name, c := range map[string]struct {
-		before func(*rig)
-		want   error
-	}{
+	for name, before := range map[string]func(*rig){
 		// The old launch is revoked by its incarnation, so guard never writes a revocation of its own.
-		"one identity wrong": {func(r *rig) { r.wrongStop(halfRight, 1) }, ErrNotFound},
+		"one identity wrong": func(r *rig) { r.wrongStop(halfRight, 1) },
 		// Its stop ended UNKNOWN; the wrong request adds a revision, but it allowed nothing.
-		"both wrong, after an UNKNOWN": {func(r *rig) { r.wrongStop(old, 1); r.wrongStop(never, 2) }, ErrHistory},
+		"both wrong, after an UNKNOWN": func(r *rig) { r.wrongStop(old, 1); r.wrongStop(never, 2) },
 	} {
 		r := newRig(t)
-		c.before(r)
+		before(r)
 		r.exec.exitAfter = 0
 		res := mustComplete(t, r, on(t, old, 3))
-		if err := r.firstCheck(res, old); err == nil {
-			t.Errorf("%s: the gap is closed", name)
+		if err := r.firstCheck(res, old); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 		g, err := ReadGuard(r.store, uid(0x10), old)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.b.Current(uid(0x10), old, g); !errors.Is(err, c.want) {
+		if err := r.b.Current(uid(0x10), old, g); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		if countEvents(r, EventRecoveryLaunch) != 0 {
@@ -83,11 +80,9 @@ func TestKnownGapAWrongRequestEndsTheProofForGood(t *testing.T) {
 	}
 }
 
-// Finding L3: the rule compares with the revocation of L. If L was never revoked before, a later launch that was
-// granted, ran and was stopped leaves no trace in it, and the end of L that is seen only then is
-// accepted. The host's helper may refuse to show such an exit; the broker does not. When this fails the
-// gap is closed: turn it round.
-func TestKnownGapALateFirstRevocationHidesTheLaterLaunch(t *testing.T) {
+// Finding L3, closed: L was never revoked before, and a later launch that was granted, ran and was stopped
+// left its grant in the count. The end of L that is seen only then is refused, and the proof about the later launch is good.
+func TestALateFirstRevocationHidesNoLaterLaunch(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	old, never := oldLaunch(0), codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}
@@ -96,10 +91,12 @@ func TestKnownGapALateFirstRevocationHidesTheLaterLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.exec.exitAfter = 0
-	mustComplete(t, r, on(t, freshLaunch(), 2))
+	if err := r.firstCheck(mustComplete(t, r, on(t, freshLaunch(), 2)), freshLaunch()); err != nil {
+		t.Errorf("the later launch: %v", err)
+	}
 	res := mustComplete(t, r, on(t, old, 3))
-	if err := r.firstCheck(res, old); err != nil {
-		t.Errorf("%v: the gap is closed", err)
+	if err := r.firstCheck(res, old); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "a later launch may have run before") {
+		t.Error(err)
 	}
 }
 
@@ -208,5 +205,43 @@ func TestAContradictionStaysOpenForGood(t *testing.T) {
 	ops, err := readOperations(r.store)
 	if err != nil || len(ops) != 1 || !ops[0].open {
 		t.Errorf("%+v %v", ops, err)
+	}
+}
+
+// A grant under the same identities on another guest is none of this launch.
+func TestAGrantOnAnotherGuestDoesNotCount(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	old, never := oldLaunch(0), codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}
+	r.exec.exitAfter = 0
+	mustComplete(t, r, encode(t, request(t, 1, 1)))
+	twin := codec.NodeLaunch{Node: oldLaunch(1).Node, Incarnation: old.Incarnation, Launch: old.Launch}
+	if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x11), twin, recovery); err != nil {
+		t.Fatal(err)
+	}
+	r.wrongStop(never, 2)
+	if err := errors.Join(r.giveUp(never), r.authorize(freshLaunch())); err != nil {
+		t.Fatal(err)
+	}
+	mustComplete(t, r, on(t, freshLaunch(), 3))
+	res := mustComplete(t, r, on(t, old, 4))
+	if err := r.firstCheck(res, old); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "a later launch may have run before") {
+		t.Error(err)
+	}
+}
+
+// The first check wants the present tombstone, also when only a revocation came after the attested one.
+func TestTheFirstCheckWantsThePresentTombstone(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.exec.exitAfter = 0
+	res := mustComplete(t, r, on(t, oldLaunch(0), 1))
+	if err := r.firstCheck(res, oldLaunch(0)); err != nil {
+		t.Fatal(err)
+	}
+	r.exec.vms = map[record.UUID]*vmState{} // the host shows no end of the wrong one
+	r.wrongStop(codec.NodeLaunch{Node: oldLaunch(0).Node, Incarnation: uid(0xf2), Launch: uid(0xf3)}, 2)
+	if err := r.firstCheck(res, oldLaunch(0)); !errors.Is(err, codec.ErrGuard) || !strings.Contains(err.Error(), "is at revision 2, attested 1") {
+		t.Error(err)
 	}
 }

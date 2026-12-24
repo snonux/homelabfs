@@ -32,7 +32,7 @@ func (b *Broker) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte
 	if op, ok := v.open(vm); ok {
 		return nil, fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
 	}
-	if !v.exists || v.guard.revocation(q.Target.Launch) == (revocation{}) {
+	if !v.exists || !v.guard.revokes(q.Target.Launch) {
 		return nil, fmt.Errorf("%w: launch %v on VM %v is not revoked", ErrNotFound, q.Target.Launch.Launch, vm)
 	}
 	op, err := b.completedStop(v, q.Target)
@@ -114,9 +114,7 @@ func (b *Broker) met(vm record.UUID, err error) error {
 
 // completedStop returns the completed operation on exactly t, after a check of its stored
 // attestation. The tombstone may name an earlier request for the launch, one that ended
-// UNKNOWN. But every revision is a grant or a revocation of another launch, so the end must have
-// been seen at the revision at which the launch was revoked: a grant that was
-// stopped since is not in the tombstone any more, but it was counted.
+// UNKNOWN, or one that shares only an identity with it. But the end must have been seen in time.
 func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	i := slices.IndexFunc(v.ops, func(op stored) bool { return op.state.Step == StepCompleted && op.req.Target == t })
 	if i < 0 {
@@ -130,32 +128,45 @@ func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	if op.req.AllowlistSHA256 != b.allowDigest {
 		return stored{}, fmt.Errorf("%w: launch %v was stopped under another allowlist", ErrTarget, t.Launch.Launch)
 	}
-	if err := b.seenInTime(v, t.Launch, g); err != nil {
-		return stored{}, err
-	}
-	if !v.guard.without(g) {
-		return stored{}, fmt.Errorf("%w: the tombstone of revision %d, at which the end of launch %v was seen, held a grant for a later launch",
-			ErrHistory, g.Revision, t.Launch.Launch)
-	}
-	return op, nil
+	return op, v.seenInTime(t.VM, t.Launch, g)
 }
 
-// seenInTime refuses an end of launch l that was seen at another guard revision than the one at
-// which l was revoked: each grant and each other revocation is one more.
-func (b *Broker) seenInTime(v vmRecords, l codec.NodeLaunch, g codec.GuardBinding) error {
-	r := v.guard.revocation(l)
-	if r == (revocation{}) {
+// seenInTime refuses an end of launch l that was seen after another launch of vm had been granted, which
+// may have run before. g is the attested guard. Each revision is a grant or a revocation, so the grants up to g
+// are its revision less its revocations, whoever was revoked by which request. All of
+// them from l's first grant on must be grants of l, and a launch that was never granted is older
+// than the first tombstone, so there must be none at all. A grant without its audit record counts as another one.
+func (v vmRecords) seenInTime(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
+	if !v.guard.revokes(l) {
 		return fmt.Errorf("%w: launch %v is not revoked", ErrNotFound, l.Launch)
 	}
-	first, err := readState(b.cfg.Store, r.Request)
-	if err != nil {
-		return err
+	revoked := v.guard.without(g)
+	if revoked == 0 {
+		return fmt.Errorf("%w: the tombstone of revision %d, at which the end of launch %v was seen, held a grant for a later launch",
+			ErrHistory, g.Revision, l.Launch)
 	}
-	if g.Revision != first.GuardRevision {
-		return fmt.Errorf("%w: the end of launch %v was seen at guard revision %d, but it was revoked at %d: a later launch may have run before",
-			ErrHistory, l.Launch, g.Revision, first.GuardRevision)
+	grants := g.Revision - revoked
+	own := v.grantsOf(vm, l) // l is revoked in g, so none came after it
+	if len(own) == 0 && grants == 0 || len(own) > 0 && grants-own[0]+1 == uint64(len(own)) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: the end of launch %v was seen at guard revision %d, after %d grants, and not all from its own on were for it: a later launch may have run before",
+		ErrHistory, l.Launch, g.Revision, grants)
+}
+
+// grantsOf returns the numbers of the recorded grants of exactly l, in rising order.
+func (v vmRecords) grantsOf(vm record.UUID, l codec.NodeLaunch) (own []uint64) {
+	for _, a := range v.audits {
+		var n uint64
+		if a.Event != EventRecoveryLaunch || a.VM != vm || !strings.HasSuffix(a.Detail, grantedLaunchDetail(l)) {
+			continue
+		}
+		if _, err := fmt.Sscanf(a.Detail, "grant %d ", &n); err == nil {
+			own = append(own, n)
+		}
+	}
+	slices.Sort(own)
+	return slices.Compact(own)
 }
 
 // attested returns the guard in the attestation of a completed operation.
@@ -175,16 +186,16 @@ func (b *Broker) attested(op stored) (codec.GuardBinding, error) {
 	return codec.GuardBinding{}, fmt.Errorf("%w: proof %x is not of its operation", ErrIncident, ref[:8])
 }
 
-// without reports whether g was a tombstone with the first of today's revocations and
-// without a grant.
-func (t tombstone) without(g codec.GuardBinding) bool {
+// without returns with how many of today's revocations, the first ones, g was a tombstone
+// without a grant, or 0 if it was none.
+func (t tombstone) without(g codec.GuardBinding) uint64 {
 	for n := range t.Revoked {
 		raw, err := encodeTombstone(tombstone{Guard: t.Guard, VM: t.VM, Revision: g.Revision, Revoked: t.Revoked[:n+1]})
 		if err == nil && sha256.Sum256(raw) == g.SHA256 {
-			return true
+			return uint64(n) + 1
 		}
 	}
-	return false
+	return 0
 }
 
 // incidentAfter returns the first incident of the VM that was recorded after the operation
@@ -279,14 +290,4 @@ func (b *Broker) holds(v vmRecords, vm record.UUID, f codec.Floor) error {
 		}
 	}
 	return lost
-}
-
-// revocation returns that of exactly l, or a zero one.
-func (t tombstone) revocation(l codec.NodeLaunch) revocation {
-	for _, r := range t.Revoked {
-		if r.Launch == l {
-			return r
-		}
-	}
-	return revocation{}
 }

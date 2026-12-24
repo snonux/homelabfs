@@ -252,7 +252,7 @@ in which every launch answered cannot complete `S3`.
 **The guard after a recovery launch (`C3`, `I5`, restart of the controller).** The
 **first** check of an attestation wants the guard exactly as attested: same guard
 UUID, revision and bytes. A proof whose end was seen after a later launch was granted is
-refused, also if that launch was stopped again before. The COMPLETE is synced before anybody authorizes a recovery launch of that
+refused, also if that launch was stopped again before; a mere revocation refuses none. The COMPLETE is synced before anybody authorizes a recovery launch of that
 guest.
 
 A **later** check does not compare the tombstone. It asks the broker for a **recorded
@@ -279,8 +279,8 @@ an incident needs a person. An answer that is signed and still below the floor i
 a recovery launch the earlier attestation stops verifying. But `S1` needs the
 report of A's recovery launch, so no attempt with such a report could reach `V1`.
 
-*Code:* `Broker.Current` takes only the attested revision and bytes, at the revision
-at which the launch was revoked and without a grant, for the first check and for each later one. Until the
+*Code:* `Broker.Current` takes only the attested revision and bytes, without a grant
+and with none counted for another launch since this one's own, for the first check and for each later one. Until the
 later check exists, such an attempt stops there. `Broker.RecordedStop` is the broker's
 half, with the promise in question and answer; nothing asks for it yet.
 
@@ -295,8 +295,8 @@ promise:
 - a guest that the broker already stopped is not stopped again. Its close is
   [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot):
   the recorded stop of the rule above, asked anew for the new promise. The tombstone
-  revokes exactly this launch, and **an** operation on it is COMPLETED. The tombstone may
-  name an earlier request for it that ended UNKNOWN, but no later launch was granted before
+  revokes this launch, and **an** operation on exactly it is COMPLETED. The tombstone may
+  name an earlier request that ended UNKNOWN, also one with a wrong identity, but no later launch was granted before
   the end was seen. The new attempt neither gets nor needs the first attestation;
 - a launch whose every operation ended UNKNOWN, a crash that the broker did not watch,
   and a launch that answered the old attempt and then died give no such record. For the

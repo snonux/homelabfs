@@ -406,7 +406,7 @@ enrolment names, and send the same request.
 ## A proof that the first check refuses
 
 The check of a new proof says *the attested tombstone … holds a grant for the later launch …*, or *the end of launch …
-was seen at guard revision …, but it was revoked at …*. Nothing is
+was seen at guard revision …, after … grants, and not all from its own on were for it …*. Nothing is
 damaged and it is no incident. The proof is about an older launch L, but when L's end was seen, a
 later launch M was already allowed, and may have run. That happens when the proof about L was given up, or when a
 build from before that rule granted M, and somebody asked about L again.
