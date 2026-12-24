@@ -123,9 +123,8 @@ the new cases:
 | `daemon` | 8 | 4 of each kind, and 2 cuts in a start of the daemon |
 
 - **PASS** of the window: `RESULT PASS window` in `driver.log`, with nothing left out for want
-  of time, and from
-  `judge` (step 5) PASS for `flush`, `write`, `checkpoint`, `rotation`, `tear`, `trimmed-start`,
-  `first-trim` and `daemon`. `all` then still says INCONCLUSIVE, for one reason alone: `full is
+  of time, and from `judge` (step 5) PASS for `flush`, `write`, `checkpoint`, `rotation`, `tear`,
+  `trimmed-start`, `first-trim` and `daemon`. `all` then still says INCONCLUSIVE, for one reason alone: `full is
   INCONCLUSIVE`, because `--short` leaves `full` out, as in r5. Any other reason there is one.
 - **FAIL**, and one is enough: a volume that does not open; a state that is none of the script's
   from the last acknowledged command on; a start refused under the recorder, also one of the
@@ -211,9 +210,12 @@ In a container, on 2026-12-24, without the lab:
 
 - **`TestLoopCutTrimmed`** (`HFS_POWERCUT_LOOP=1`, root on Linux, ext4 on a loop device that loses
   what was not synced): the 12 rounds of this sheet, with the real `homelabfs` on two aliases of
-  `lo`. `PASS all`, 12 of 12 rounds, in 4 min: `trimmed-start` 10 samples, `first-trim` 12, each with
-  a second segment to unlink, `daemon` 12 of 12 volumes right. One start missed
-  `storage.payload-written`, for its redo wrote no file data; another round had it.
+  `lo`, and with the rules of section 4. `PASS all`, 12 of 12 rounds, in 5 min: `trimmed-start` 10
+  samples, `first-trim` 12, each with a second segment to unlink, `daemon` 12 of 12 volumes right
+  and 5 of 6 cuts in a start. The start of round 10 had no frame to redo and passed
+  `recover.l0-committed`: no sample, and round 5 had the point.
+- **`TestReviewShareOfStarts`**: a `daemon.starts` job has a start open for 78 % of the time in the
+  container (the review measured 76 %). Not measured on the guest.
 - `TestRealDaemonCutsATornTail`: the real `volume-repair-tail` on a daemon volume with half a frame.
 - `test_power_cut.py`: the driver with fakes of f3 and the guest: the new window as a whole, a
   bound that does not hold, a daemon that does not run, binaries that were not planned.

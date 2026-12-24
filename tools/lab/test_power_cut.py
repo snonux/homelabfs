@@ -42,9 +42,9 @@ GUEST_SSH = r'''*172.31.253.11*)
 	'cat >'*) f=${last#cat >}; f=$T/groot${f%% *}; sed "s#\"/pc-#\"$T/groot/pc-#" > "$f" ;;
 	'/bin/sh -s -- '* | 'timeout '*' /bin/sh -s -- '*)
 		cat > "$T/gstdin.$$"
-		# $T/too-slow: the actions that the guest's own timeout ends.
-		a=${last#*/bin/sh -s -- }; a=${a%% *}
-		! grep -qx "$a" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
+		# $T/too-slow: the actions that the guest's own timeout ends, or "ACTION LASTARGUMENT".
+		a=${last#*/bin/sh -s -- }; a=${a%% *}; b=${last% }; b=${b##* }
+		! grep -qx -e "$a" -e "$a $b" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
 		sed -i -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' "$T/gstdin.$$"
 		sed -i "s#^\(.*\)\"\$ROOT/bin/storagecrash.test\"#\1$T/storagecrash#" "$T/gstdin.$$"
 		case "$last" in *'-- tool '* | *'-- extra '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin.$$" ;; esac
@@ -108,7 +108,6 @@ esac
 STORAGECRASH = r'''#!/bin/sh
 echo "$TMPDIR $*" >> "$T/bound-calls"
 case $2 in *Repeated*) echo '    x_test.go:1: k=5: frames redone' ;; *) echo '    x_test.go:2: N=  4000: L0 3 entries' ;; esac
-[ ! -e "$T/bound-slow" ] || case $2 in *History*) sleep 9 ;; esac
 ! grep -q "$2" "$T/bound-fails" 2>/dev/null || { echo '--- FAIL'; exit 1; }
 '''
 
@@ -1014,8 +1013,7 @@ case $1 in
         args = ('--trimmed', '--bound', '--short', '--last', '1')
         self.plan_all()
         self.ok(self.drive('facts', *args))
-        write(self.t / 'bound-slow', '')
-        self.env['HFS_POWERCUT_STEP'] = '6'
+        write(self.t / 'too-slow', 'bound history\n')
         out = self.ok(self.drive('window', *args, '--apply'))
         self.assertIn('NOTE bound history is left out', out)
         self.assertNotIn('PASS case bound', out)
