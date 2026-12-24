@@ -140,21 +140,18 @@ func TestReviewF2HonestHistoriesOverManyAuthorities(t *testing.T) {
 	}
 }
 
-// Finding 5. C was fenced once, came back with a new launch, and is alive under the present authority,
-// whose lineage has that fence for good (each successor inherits it). A client has the answer COMMITTED. W's disk
-// loses its end; C's disk names a lost frame. A and B end, and A's disk has the grant of the decision as its last one.
-//   - With C's disk it is a contradiction.
-//   - C's disk is gone: it waits, since that disk may have the only statement.
-//   - C's disk is gone and the empty copy names the old fence, which is C's, as the caller has to vouch:
-//     the answered commit is gone, without an error.
-func TestReviewF2ShowsAnOldFenceOfANodeThatCameBack(t *testing.T) {
-	t.Parallel()
-	w, rid, _ := answered(t, 0)
+// answerLost is finding 5. A client has the answer COMMITTED for rid. W's disk loses its end, back to
+// the decision; C's disk names a lost frame, and is gone as well. A and B end, and A's disk has the
+// grant of the decision as its last one. With C's disk that is a contradiction, and without it it
+// waits, since that disk may have the only statement. The result has an empty copy for C, last.
+func (w *syncWorld) answerLost(rid record.RequestID) RecoverInput {
+	t := w.t
+	t.Helper()
 	hash, err := record.NormalAuthorityHash(w.a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The grant of request 2's decision, and W's journal up to it.
+	// The grant of rid's decision, and W's journal up to it.
 	var decision grant
 	for ref, raw := range w.async {
 		if grantKind(ref.Kind) {
@@ -179,21 +176,74 @@ func TestReviewF2ShowsAnOldFenceOfANodeThatCameBack(t *testing.T) {
 	lost := w.decoded(log.Frames[at+1]).ref // the choice
 	log.Frames = log.Frames[:at]
 	in = w.evidence(in, func(ref record.NormalRef) bool { return w.made[ref] <= w.made[decision.ref] })
-	c := slices.IndexFunc(in.Witnesses, func(x Witness) bool { return x.Disk.Node == w.lc.Node })
+	c := slices.IndexFunc(in.Witnesses, func(x Witness) bool { return x.Authority == hash && x.Disk.Node == w.lc.Node })
 	in.Witnesses[c].Disk.Statements = append(in.Witnesses[c].Disk.Statements, selection.Statement{Stream: lost.Stream, Through: lost.Sequence, Frame: &lost})
 	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
 		t.Fatalf("with C's disk: %v", err)
 	}
-	in.Witnesses = slices.Delete(slices.Clone(in.Witnesses), c, c+1)
+	in.Witnesses = slices.DeleteFunc(slices.Clone(in.Witnesses), func(x Witness) bool { return x.Disk.Node == w.lc.Node })
 	in.Journals = slices.DeleteFunc(slices.Clone(in.Journals), func(j Journal) bool { return j.Node == w.lc.Node })
 	in.Equivalents = append(slices.Clone(in.Equivalents), Equivalent{Authority: hash, Holder: holder, Missing: w.lc.Node})
 	if _, err := Recover(in); !errors.Is(err, ErrWaiting) {
 		t.Fatalf("without C's disk: %v", err)
 	}
+	return in
+}
+
+// answer drives request number, through W, to its answer.
+func (w *syncWorld) answer(number uint64) record.RequestID {
+	w.t.Helper()
+	rid := record.RequestID{Session: w.session, Number: number}
+	w.then = func() { w.submit(w.lw, number) }
+	for w.told[rid].State != Committed {
+		if !w.go1() {
+			w.t.Fatalf("request %d has no answer", number)
+		}
+	}
+	return rid
+}
+
+// Finding 5. C was fenced once, came back with a new launch, and is alive under a later authority, whose
+// lineage has that fence for good (each successor inherits it). Under the present one it did nothing.
+// Whatever shows that it came back refutes the old fence: recovery waits, as without one. Before the
+// cure the answered commit was gone without an error.
+func TestReviewF2AnOldFenceOfANodeThatCameBackIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, alive := range map[string]func(*syncWorld){
+		"C chose under an earlier authority": func(w *syncWorld) {
+			w.submit(w.lc, 4)
+			w.end()
+		},
+		"C was the partner of an earlier authority": func(w *syncWorld) {
+			w.successor(w.evidence(w.input(w.next(w.la, w.lc)), all))
+			w.end()
+		},
+	} {
+		w := newSyncWorld(scenarios[0].begin(t))
+		w.end()
+		alive(w)
+		w.successor(w.evidence(w.input(w.next(w.la, w.lb)), all))
+		w.end()
+		in := w.answerLost(w.answer(5))
+		in.Equivalents[len(in.Equivalents)-1].Fence = w.a.FenceLineage[0]
+		if _, err := Recover(in); !errors.Is(err, ErrWaiting) {
+			t.Errorf("%s: %v, want waiting", name, err)
+		}
+	}
+}
+
+// The limit of that. C is alive, but nothing that is left shows it: only its own lost disk did. That no
+// launch of C was admitted after the fence is then the caller's word alone, and a false one loses
+// the answered commit without an error. Whoever fills in Fence has to compare the launch in the
+// record of the fence with the latest launch of the node. If this test fails, the code has learnt to see it.
+func TestReviewF2AnOldFenceWithoutATraceIsTheCallersWord(t *testing.T) {
+	t.Parallel()
+	w, rid, _ := answered(t, 0)
+	in := w.answerLost(rid)
 	in.Equivalents[len(in.Equivalents)-1].Fence = w.a.FenceLineage[0]
 	r, err := Recover(in)
 	if err != nil || hasCommit(r, rid) {
-		t.Fatalf("cured; turn this test round: %v", err)
+		t.Fatalf("no longer the caller's word alone; change the comment of Equivalent.Fence and the spec: %v", err)
 	}
 }
 

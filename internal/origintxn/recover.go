@@ -54,8 +54,12 @@ type Journal struct {
 //
 // Fence is the proof of that: the hash of the positive fence that ended the node's last
 // launch, zero if there is none. It counts only if the authority's FenceLineage, which is
-// fixed at the installation, has it, and if nothing in the evidence comes from the node or
-// names a frame of it under the authority. The caller vouches that the fence is this node's.
+// fixed at the installation, has it, and if nothing in the evidence shows the node alive
+// under any authority whose FenceLineage has it. The caller vouches that the fence is this
+// node's and that no launch of the node was admitted after it. That is not to be taken from
+// the lineage, which keeps the old fence of a node that came back: compare the launch in the
+// record of the fence with the latest launch of the node. If only the node's own lost disk
+// showed that it came back, a false word loses an answered commit without an error.
 // Without the proof the node may have had the only statement about a lost choice.
 type Equivalent struct {
 	Authority record.Hash
@@ -243,6 +247,8 @@ type lineage struct {
 	cut       []selection.Slot
 	verdicts  []selection.TxnVerdict
 	later     []*lineage // the authorities after it
+	all       []*lineage
+	streams   []record.OriginStream // with a frame of any kind in a journal or copy
 }
 
 // Recover resolves every slot of every authority from the origins' durable

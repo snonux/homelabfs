@@ -83,26 +83,43 @@ func (c *lineage) decidedLater(baseline record.Hash) bool {
 	return false
 }
 
-// fencedBefore reports whether node was positively fenced before c was installed, see
-// Equivalent.Fence. A trace of the node under c refutes that.
+// fencedBefore reports whether node was positively fenced before c was installed and did not
+// come back, see Equivalent.Fence. Each successor inherits the whole FenceLineage, so an old
+// fence of a node that came back is in it too: a trace of the node under any authority that has
+// the fence, before c or after it, refutes the fence.
 func (c *lineage) fencedBefore(in RecoverInput, node record.UUID) bool {
+	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
+		return e.Missing == node && e.Authority == c.hash && len(e.Frames) == 0 && e.Fence != (record.Hash{}) &&
+			slices.Contains(c.authority.FenceLineage, e.Fence) &&
+			!slices.ContainsFunc(c.all, func(x *lineage) bool {
+				return slices.Contains(x.authority.FenceLineage, e.Fence) && x.alive(node)
+			})
+	})
+}
+
+// alive reports whether the evidence has a trace of a launch of node under c: a role, a frame
+// of its own of whatever kind, a grant to it, or a disk that names one of its frames.
+func (c *lineage) alive(node record.UUID) bool {
 	own := func(s record.OriginStream) bool { return s.Origin == node }
-	if node == c.authority.Sequencer.Node || node == c.authority.OwnerPartner.Node ||
-		slices.ContainsFunc(c.ends, func(e selection.End) bool { return own(e.Stream) }) {
-		return false
+	if node == c.authority.Sequencer.Node || node == c.authority.OwnerPartner.Node || slices.ContainsFunc(c.streams, own) {
+		return true
 	}
 	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
 		if g.header.OriginLaunch.Node == node {
-			return false
+			return true
 		}
 	}
-	for _, d := range c.disks {
-		if slices.ContainsFunc(d.Statements, func(s selection.Statement) bool { return own(s.Stream) && (s.Through > 0 || s.Frame != nil) }) {
-			return false
-		}
-	}
-	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
-		return e.Missing == node && e.Authority == c.hash && len(e.Frames) == 0 && e.Fence != (record.Hash{}) && slices.Contains(c.authority.FenceLineage, e.Fence)
+	return slices.ContainsFunc(c.disks, func(d selection.Disk) bool {
+		return slices.ContainsFunc(d.Ends, func(e selection.End) bool { return own(e.Stream) && e.Through > 0 }) ||
+			slices.ContainsFunc(d.Statements, func(s selection.Statement) bool { return own(s.Stream) && (s.Through > 0 || s.Frame != nil) }) ||
+			d.Node == node && (d.Selected > 0 || len(d.Statements) > 0)
+	})
+}
+
+// has reports whether s is a stream of c's epochs.
+func (c *lineage) has(s record.OriginStream) bool {
+	return slices.ContainsFunc(c.authority.Volumes, func(v record.NormalVolume) bool {
+		return v.Volume == s.Volume && v.Generation == s.Generation && v.Configuration == s.Configuration && v.Epoch == s.Epoch
 	})
 }
 

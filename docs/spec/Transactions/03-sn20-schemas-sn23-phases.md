@@ -529,11 +529,17 @@ override.*
       must be told.
     - **A node's disk is gone behind a copy.** A grant without a choice then waits, with two
       exceptions. The node was positively fenced before the authority was installed: its
-      copy is empty and names a fence of the authority's `FenceLineage`, and nothing in the
-      evidence comes from the node or names a frame of it under that authority. Or an
-      earlier recovery decided the slot: it is the last one, and a grant that was chosen
-      under a later authority rests on the history without it. Without that proof a named
-      person ends the wait, never time.
+      copy is empty and names a fence of the authority's `FenceLineage`, and the caller
+      vouches that this fence is the node's and that **no launch of the node was admitted
+      after it**. Every successor inherits the lineage, so it also has the old fence of a
+      node that came back. Whoever names the fence therefore compares the launch in its
+      record with the node's latest launch. Recovery refuses the fence, and waits, if the
+      evidence shows the node alive under any authority whose lineage has it: as sequencer
+      or partner, by a frame of its own, by a grant to it, or by a disk that names such a
+      frame. It cannot see a return that only the node's lost disk showed.
+      Or an earlier recovery decided the slot: it is the last one, and a grant that was
+      chosen under a later authority rests on the history without it. Without one of these
+      proofs a named person ends the wait, never time.
     - **What stays unseen.** A may answer before its ledger is synced. If an origin loses the
       end of its journal and no disk that is left names any of it, nobody can notice. If only
       the result is lost, the COMMIT decision is still there and the successor publishes it
