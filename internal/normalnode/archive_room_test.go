@@ -206,3 +206,23 @@ func TestClientCheckpointKeepsTheFreeSpace(t *testing.T) {
 		t.Error("still refused")
 	}
 }
+
+// A pass that was stopped says nothing about room, and a disk that is known to be full stays so
+// whatever the last checkpoint was refused for.
+func TestAdminArchiveKeepsWhatIsKnown(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one")
+	c.pass()
+	c.space = func() (vfs.Space, error) { return vfs.Space{}, errInjected }
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := c.p.askRoom(stopped, 0); err == nil || c.a.roomRefused.Load() != nil {
+		t.Errorf("a stopped pass: %v, status %v", err, c.a.roomRefused.Load())
+	}
+	if err := c.p.askRoom(t.Context(), 0); err == nil {
+		t.Fatal("not refused")
+	}
+	if got := c.a.adminArchive(&admin.ArchiveRoom{State: "FULL"}); got.State != "FULL" || got.Refused == "" {
+		t.Errorf("%+v", got)
+	}
+}
