@@ -60,10 +60,11 @@ type CatchUp struct {
 	closeErr  error
 	late      time.Duration // when a release that still runs is reported (release)
 
-	// mu guards round. An ingest holds it shared, so the end of a round waits
+	// mu guards round and lost. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
 	round *catchUpRound
+	lost  map[record.OriginStream]receiver.LostCopy // see noteLost
 
 	// trimming is held by the passes over all streams and by the end of a
 	// round, which so waits for them.
@@ -283,6 +284,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
+	c.noteLost(rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
