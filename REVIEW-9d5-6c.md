@@ -16,6 +16,7 @@
 - **6c5a (`3f228b1d`): PASS, may be merged (off by default).** Z1 to Z6 are in the design. V1 and V2 are small, V3 is text for 6c5d. See "6c5a".
 - **6c5c (`3f61e786`): PASS, may be merged (off by default).** V1 to V3 are closed. B1 (a file that cannot be read is never healed, and ZFS shows damage only so) is to be decided before 6c5d. See "6c5c".
 - **6c5c2 (`6132cadd`): PASS, may be merged.** B1 to B3 are closed; C1 and C2 are small. Without the key one thing changes, on purpose: a foreign pointer refuses a publication. See "6c5c2".
+- **6c5d (`ea010159`): PASS, may be merged (off by default).** No acknowledged write was lost in any attack. S1 (the status is too good in two cases) and S2 (two tests are gone that should be there) are small. See "6c5d".
 
 # Design 6c
 
@@ -927,3 +928,36 @@ Nobody can put one there while the store is locked, so the sentence is the easie
 6. *Without the key* nothing is counted, healed or linked. **Not unchanged:** `Publish` now reads `CURRENT` first, and refuses if it is of another closure, where main wrote over it. That is B3 as decided; any other pointer, also one that cannot be read, is replaced as before.
 
 Mine are green with `-race`. Not done: the full suite, the lab, a real ZFS error, a run on FreeBSD.
+
+# 6c5d
+
+`ea010159` against main `f9db7dc6`. Tests: branch `9d5-review-6c5d-tests` (`668158fd`): `internal/normalnode/r9d56c5d_test.go`, `r9d56c5d_after_test.go`, `internal/checkpoint/closurestore/r9d56c5d_test.go`.
+
+**Verdict: PASS, may be merged, off by default.** I could not break "on O's and on A's disk at the moment the claim goes, and recoverable from the files afterwards". Two small findings, neither blocks.
+
+**S1 (small). The status says `OK` in two cases in which A knows better** (`TestR9d56c5dStatusTooGood` holds what it says today).
+- *No copy at all.* Slots 1 to 4 are retired. A new catch-up round (one begins with each install, also of the same authority) opens the copies from the disk and finds none. Each pass then fails in `gather`: "the inventory has no stream of admitted node …". But `complete()` comes before `copiesRead`, and `Refused` skips a stream without a source and without an error.
+  The status stays `OK`, `through` 4, `refused` empty, while those slots are on the origins' disks alone. Only `copies_read` gets old. *Cure:* give the error of `gather`, for a stream that the checkpoint covers, to `copiesRead` too.
+- *Damage beside a turn that goes through.* The release right before the turn finds a damaged frame of slot 5, the turn takes 1 to 4. `retire` looks at `err == nil` before `damage`, so the damage is dropped and the pass counts as good. No retired slot is touched: slot 5 keeps its claim and stays in the memory role, and the catch-up's own release logs it. *Cure:* note the damage in both cases.
+
+**S2 (rule). Two tests are gone without a replacement.** `closurestore/r9d56c5c2_test.go` was deleted whole. Its first test showed C1 and had to go. The other two hold behaviour that nobody changed: a publication over an unknown pointer (now what the spec says), and the bound on copies of an earlier lifetime. I found no other test for either.
+Both pass unchanged on `ea010159`; they are back on my branch under new names. "No test is deleted or weakened": please take them.
+
+1. *The turn relies on nothing older than its pass.* By reading: `p.back` is emptied at the start of a pass and of each proof, and filled only by a whole read from the disk. The digest is compared again under A's stream lock, so a heal, a failed publication, a reopened store or another checkpoint in between keeps the claims. Another authority is stopped by the generation before the lock and by the fence inside it.
+   Frames count only when the cursor over the files gave them in this pass; `Holds` reads files too. The frame store in memory gives only the *names* behind a choice, never the proof that a frame is there. Each pass has read A's own stream beyond every acceptance that it needs, so nothing waits for ever either.
+2. *Every disk can fail.* `TestR9d56c5dEveryDiskAlone`: one counter over the steps of five disks (journals of A, O and B, A's copies, A's store); single failures, a full disk, failed syncs; the power goes everywhere at one step, in the middle of a pass or not, with random loss of data and names. Then each disk is read alone, file by file, without the code that wrote it, against what went over the wire.
+   400 histories with `-race`: 5299 slots, 3165 retired, 109 power losses within a step, 227 disks with a failure. Every frame of every retired slot is on O's disk alone and on A's copy alone, A's own frames are on its journal, the claim is whole in the newest checkpoint, and each acknowledged write is there once and in order.
+   *It can fail:* with a sync that lies it reports lost frames, with a turn that takes half of the claims it reports the hole. *What it does not reach:* a turn that is kept back by the memory role never came up (0 in 400). For that I rest on the author's tests, which I read.
+3. *All or none.* Yes. `Store.Retire` checks everything before it changes anything. A turn stopped at each question for its context, also between its two marks and the retirement, left all four claims, and the next pass took them, at the same cut or a later one (`TestR9d56c5dStoppedInsideTheTurn`). The marks alone do no harm: no baseline has them.
+   The version at K stays while a claim up to K does; the visible, the selected and the pinned ones stay always. A reader at an old cut is by reading and by the author's test.
+4. *After it.* C's 22 messages again, and a CANCEL for each operation (`TestR9d56c5dEverythingAgain`): the same answers as to the same repeats before the retirement, three acceptances with PUBLISHED and three CANCEL replies. A repeated REQUEST, fragment or choice gets no answer, before and after. I repeated C's messages, not B's. No slot, claim, ledger entry or frame of A's comes of it.
+   A view full to its last claim is emptied by one pass without a new slot, and both write on. A full ledger still refuses new writes, and all its claims retire. After the last claim A exits cleanly, a second view is refused (`errGone`; `errHeld` while a claim is left), and a producer that is still there changes no file.
+5. *Nothing ordinary contradicts.* The claim's hash and the hash of the files are taken from the same encoding on both sides. Ten kinds of names (bytes that are no UTF-8, both forms of an accent, control characters, 255 bytes) and a file with all byte values and a hole go through, and the checkpoint has the exact name. A slot without effect goes through as well. In the 400 histories a contradiction ends the test; there was none.
+6. *The status:* S1. The rest is true when it is said. Damage that nobody has read yet is not in it; the text says so.
+7. *10 s against 50 ms: only slowness.* I ran `TestRetirementModel` with 50 ms and `-race`: 16 of 48 seeds failed, each only with "the durable copy of origin … ends at n, before m", which the model's list of known errors lacks. No judge complained, all 599 slots retired, and the next pass went through. The daemon waits 10 s as well. No order is assumed.
+8. *C1 and C2 are closed.* The count ends when the rename is durable, before the new file is read, and `TestHealedFileIsCountedAnew` holds it for three kinds of files. The spec's sentence is now what `Publish` does.
+9. *The key.* Off: no trust, no retirement, no mark, no status line, and every claim stays. Alone, without `all_origin_checkpoints`: the configuration is refused. Taken away over a store with claims that passes retired: no file changes, the error and the status name the key; given back, the next pass goes on where it was (`TestR9d56c5dKeyAwayAndBack`).
+   In a real daemon that takes a restart, and then A refuses its authority over its data (6a) before any of this.
+10. *Older tests:* S2. Every other change is the decided behaviour. The judges take the claims that the view once had, since it no longer has them, and `onTwoDisks` judges each frame instead of a count. The three daemons now write past 63. The checks of refused copies are stricter than before.
+
+Mine are green with `-race`; the branch has 100 of the 400 histories, about 30 s. `go vet` is clean, for FreeBSD too. Not done: the full suite, the lab, a real power loss, a run on FreeBSD.
