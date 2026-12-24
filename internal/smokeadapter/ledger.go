@@ -1,6 +1,7 @@
 package smokeadapter
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,4 +139,10 @@ func refused(format string, args ...any) error {
 
 func uncertain(format string, args ...any) error {
 	return &labrunner.Error{Category: "infrastructure", Uncertain: true, Err: fmt.Errorf(format, args...)}
+}
+
+// isUncertain reports whether err leaves open what a remote command did.
+func isUncertain(err error) bool {
+	var e *labrunner.Error
+	return errors.As(err, &e) && e.Uncertain
 }

@@ -114,6 +114,9 @@ func (p Plan) ReadArtifact(id string, limit int64) ([]byte, error) {
 	return nil, fmt.Errorf("plan has no artifact %q", id)
 }
 
+// VerifyStage1 checks that the plan's candidate passed Stage 1.
+func (p Plan) VerifyStage1() error { return verifyStage1(p) }
+
 // ReadSmokeRequest reads the adapter's one request and holds every field of it to
 // the plan inside: the hash, the step, and what the step's contract names.
 func ReadSmokeRequest(r io.Reader) (SmokeRequest, error) {

@@ -289,8 +289,8 @@ func (o *adapterOutput) snapshot() (string, string, bool) {
 	return o.stdout.String(), o.stderr.String(), o.exceeded
 }
 
-// smokeChecks are the exact ordered checks of the request's operation.
-func smokeChecks(req SmokeRequest) []string {
+// SmokeChecks are the exact ordered checks of the request's operation.
+func SmokeChecks(req SmokeRequest) []string {
 	checks := map[string][]string{
 		"preflight": {"stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom", "health-before"},
 		"create":    {"dedicated-volume", "quota", "local-primary", "run-ownership"},
@@ -310,7 +310,7 @@ func smokeChecks(req SmokeRequest) []string {
 }
 
 func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
-	if !reflect.DeepEqual(r.Checks, smokeChecks(req)) {
+	if !reflect.DeepEqual(r.Checks, SmokeChecks(req)) {
 		return fmt.Errorf("%s lacks exact required evidence checks", req.Operation)
 	}
 	for _, check := range r.Checks {
@@ -364,7 +364,7 @@ func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) erro
 		}
 		return nil
 	}
-	if r.Epoch != v.Epoch || r.HostFilesystem != smokeHostFilesystem {
+	if r.Epoch != v.Epoch || r.HostFilesystem != SmokeHostFilesystem {
 		return errors.New("live evidence lacks the approved owner epoch and NFS/HomelabFS daemon chain")
 	}
 	if r.NFS == nil || r.NFS.Type == "" || r.Filesystem != r.NFS.Type {

@@ -1,0 +1,141 @@
+package smokeadapter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/labrunner"
+)
+
+// Reasons for the checks that no command can prove today. Each is a missing answer of
+// the daemon, listed in docs/Live-smoke-runner.md; none is filled in here.
+const (
+	noHostHealth   = "no operation reports the health of a host before it has a volume"
+	noRootInode    = "nfs-status does not report the inode number of the export's root, without which the probe is not run"
+	noRunningBuild = "no operation tells which binary the running daemon was started from"
+	noReplicas     = "a volume served over NFS has no replicas"
+)
+
+const authorizationSchema = "hfs-smoke-authorization-v1"
+
+// authorization is the plan's deployment evidence: the operator's record of which
+// candidate was deployed where, for this run.
+type authorization struct {
+	Schema          string              `json:"schema"`
+	RunID           string              `json:"run_id"`
+	CandidateSHA256 string              `json:"candidate_sha256"`
+	Machines        []authorizedMachine `json:"machines"`
+}
+
+type authorizedMachine struct {
+	Guest        string `json:"guest"`
+	GuestAddress string `json:"guest_address"`
+	Owner        string `json:"owner"`
+	OwnerAddress string `json:"owner_address"`
+}
+
+// authorized reads the record and holds it to the plan: the same run, candidate and
+// machines, in the order of the plan's volumes, no more and no fewer.
+func authorized(p labrunner.Plan) (authorization, error) {
+	var a authorization
+	raw, err := p.ReadArtifact(p.Live.DeploymentEvidence, 64<<10)
+	if err != nil {
+		return a, refused("%w", err)
+	}
+	if _, err := exactObject(raw); err != nil {
+		return a, refused("deployment evidence: %w", err)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&a); err != nil {
+		return a, refused("deployment evidence: %w", err)
+	}
+	var want []authorizedMachine
+	for _, v := range p.Live.Volumes {
+		want = append(want, authorizedMachine{v.Guest, v.GuestSSH.Address, v.Owner, v.HostSSH.Address})
+	}
+	if a.Schema != authorizationSchema || a.RunID != p.RunID || a.CandidateSHA256 != candidate(p).SHA256 || !slices.Equal(a.Machines, want) {
+		return a, refused("deployment evidence is about another run, candidate or set of machines")
+	}
+	return a, nil
+}
+
+func candidate(p labrunner.Plan) labrunner.Artifact {
+	i := slices.IndexFunc(p.Artifacts, func(a labrunner.Artifact) bool { return a.ID == p.Live.Candidate })
+	if i < 0 {
+		return labrunner.Artifact{}
+	}
+	return p.Artifacts[i]
+}
+
+// preflight checks the inputs and then reads both machines of every volume. If the
+// candidate or its authorization is not in order, no machine is contacted.
+func (a adapter) preflight(ctx context.Context, req labrunner.SmokeRequest, f findings) error {
+	c := candidate(req.Plan)
+	record, err := authorized(req.Plan)
+	if err := errors.Join(
+		f.note("stage1-candidate-pass", "candidate", map[string]string{"version": c.Version, "sha256": c.SHA256}, a.stage1(req.Plan)),
+		f.note("deployment-authorized", "record", record, err)); err != nil {
+		return err
+	}
+	f.lacks("health-before", noHostHealth)
+	if len(f.missing["stage1-candidate-pass"])+len(f.missing["deployment-authorized"]) != 0 {
+		return nil
+	}
+	for i, v := range req.Plan.Live.Volumes {
+		if err := a.preflightVolume(ctx, req, v, req.Plan.Targets[i], f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a adapter) preflightVolume(ctx context.Context, req labrunner.SmokeRequest, v labrunner.SmokeVolume, target labrunner.Target, f findings) error {
+	t, err := a.connect(ctx, req, v, "pinned-ssh", f)
+	if t == nil {
+		return err
+	}
+	defer func() { _ = t.Close() }()
+	guest, err := t.guestVersions(ctx, target)
+	if err := f.note("versions", v.Guest, guest, err); err != nil {
+		return err
+	}
+	host, err := t.hostVersions(ctx, candidate(req.Plan))
+	if err := f.note("versions", v.Owner, host, err); err != nil {
+		return err
+	}
+	free, err := t.headroom(ctx, req.Plan.Budget)
+	if err := f.note("headroom", v.Owner, free, err); err != nil {
+		return err
+	}
+	mounts, err := t.guestMounts(ctx, v)
+	if err == nil && len(mounts) != 0 {
+		err = refused("%d mounts at %s before the volume exists", len(mounts), v.GuestMount)
+	}
+	return f.note("health-before", v.Guest, map[string]int{"mounts": len(mounts)}, err)
+}
+
+// connect opens the transport and looks at the system of both machines, as proof of
+// check. The transport is nil if that failed; the error is nil unless it is uncertain.
+func (a adapter) connect(ctx context.Context, req labrunner.SmokeRequest, v labrunner.SmokeVolume, check string, f findings) (*Transport, error) {
+	t, err := openVolume(a.ssh, req, v.ID)
+	if err != nil {
+		return nil, f.note(check, v.ID, nil, err)
+	}
+	for _, m := range []struct {
+		machine  Machine
+		name     string
+		endpoint labrunner.SmokeSSH
+	}{{Guest, v.Guest, v.GuestSSH}, {Host, v.Owner, v.HostSSH}} {
+		if err := t.CheckSystem(ctx, m.machine); err != nil {
+			return nil, errors.Join(f.note(check, m.name, m.endpoint, err), t.Close())
+		}
+		if err := f.note(check, m.name, m.endpoint, nil); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}

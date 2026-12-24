@@ -18,12 +18,6 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// isUncertain reports whether err leaves open what a remote command did.
-func isUncertain(err error) bool {
-	var e *labrunner.Error
-	return errors.As(err, &e) && e.Uncertain
-}
-
 func wantRefused(t *testing.T, err error, text string) {
 	t.Helper()
 	if err == nil || isUncertain(err) || !strings.Contains(err.Error(), text) {
