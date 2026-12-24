@@ -160,7 +160,7 @@ func TestReviewARepeatedReportCountsOnce(t *testing.T) {
 		t.Fatalf("twice: %+v\nonce: %+v", got, want)
 	}
 	other := h.disk(nC)
-	other.Selected = 1
+	other.Statements = []selection.Statement{{Stream: streamOf(nO), Through: 1}}
 	r, err := Seal(h.auth, h.promise(), other)
 	if err != nil {
 		t.Fatal(err)
