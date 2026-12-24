@@ -86,12 +86,12 @@ assume the default": the safest default, smallest scope, feature deferred):
   adapter itself refuses every application write and every public (class 1)
   request document `Unsupported`, with and without a key. With
   `all_origin_client_io` a client's exclusive CREATE, WRITE, MKDIR, SYMLINK,
-  LINK, TRUNCATE and SETATTR (explicit times) go past the adapter, as class 2
-  documents (`normalnode/client_intent.go`, tasks 9d5 and tg5;
+  LINK, UNLINK, RMDIR, RENAME, TRUNCATE and SETATTR (explicit times) go past the
+  adapter, as class 2 documents (`normalnode/client_intent.go`, tasks 9d5 and tg5;
   [design](../../design/Core-client-io.md)). A denies a plan with another
   intent than the request's `UNAVAILABLE`, before any grant; O's own check of
-  the grant stays. UNLINK, RMDIR and RENAME are still refused before they are
-  sent, and without the key every REQUEST is. A class 1 document names a
+  the grant stays. UNLINK, RMDIR and RENAME name the objects that O saw at A,
+  and O looks again before it asks again. Without the key every REQUEST is refused. A class 1 document names a
   Rename or Link of the transaction API; that never rides in a `NormalGrant`
   ([kinds 40 to 54](../Normal-format/03-placement-and-transaction-kinds.md#transaction-kinds-40-to-54-sn20-addendum)),
   so its refusal stays.
