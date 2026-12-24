@@ -98,6 +98,6 @@ It refuses just as much, but is neither damage nor an incident and writes nothin
 | Check | Result |
 |---|---|
 | My 5 tests, with `-race` | pass |
-| `python3 tools/quickset.py` on the tests branch | running when this was pushed |
+| `python3 tools/quickset.py` on `05e55d7e` | PASS, 267 s, lint included. It notes two tests that are gone since `main`: my gap tests of F1 and F2, turned round by their cures. The merge has to say so |
 
 Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
