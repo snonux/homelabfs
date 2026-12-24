@@ -1,0 +1,7 @@
+=== RUN   TestRestartBoundedByHistory
+=== PAUSE TestRestartBoundedByHistory
+=== CONT  TestRestartBoundedByHistory
+    s6b_bound_test.go:230: N=  4000: L0 4 entries in 1 sync, redone 16 frames, 75 frames read, J0 synced 1 of 3 segment files, pass 1 24ms, pass 2 60ms
+    s6b_bound_test.go:230: N= 64000: L0 4 entries in 1 sync, redone 13 frames, 44 frames read, J0 synced 1 of 1 segment files, pass 1 165ms, pass 2 409ms
+--- PASS: TestRestartBoundedByHistory (460.46s)
+PASS
