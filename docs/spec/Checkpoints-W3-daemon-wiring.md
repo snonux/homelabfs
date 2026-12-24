@@ -258,12 +258,32 @@ acknowledged:
 
 - a stream at its own bound refuses new work unwritten, as today;
 - **the write floor**, half the limit: a node with less free space takes no new write from its guests, and A
-  grants none. The answer is "no space"; what was granted ends. *Not built.* Until then an append that finds the
-  disk full fails and blocks its origin until a restart: no acknowledged write is lost, but it is not early.
+  grants none. The answer is "no space"; what was granted ends. *Not built.*
 
 The way out is more disk. Trims against a checkpoint that every replica holds already go on and need little room.
 But on ZFS a trim gives nothing back while a snapshot has the files, and a snapshot set takes that of the journals
 too: then the set has to go first.
+
+**A disk that is full all the same** loses no acknowledged write, but it stops the trims of that node. The append
+fails with half a frame in the own journal and blocks the origin. After a restart the node takes writes again, in a
+new journal, but it cannot open the torn one, so it does not know all its streams and trims nothing. More disk does
+not cure that: it takes [journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal), with
+replication stopped on every node.
+
+*Does the write floor prevent it? Mostly, not surely (proposal, not built).* It keeps HomelabFS itself from filling the
+disk only if it also holds back the copies of other nodes' frames. Even then another dataset, a lower quota or an
+answer that is a moment old can take the last bytes in the middle of an append. So two lines are proposed:
+
+1. The write floor, copies included, before any trim. It makes the full disk rare.
+2. While less than the *limit* is free, or the free space is unknown, a node appends its own frames through the
+   spool (`AppendSpooled`, as a trim's release frame is today): written and synced beside the stream, then renamed
+   into it. A full disk then fails before the rename and the journal stays whole. The price, one more rename and
+   directory sync for each frame, falls only on a disk that is nearly full. A journal that ends before frame *n*
+   although another node got *n* is what a power cut before the first byte of *n* leaves today, so it is no new state.
+
+What stays: a disk that fills from above the limit between two answers, and a power cut in a direct append. For
+those the command stays the way out. **To be settled by the review of the floor:** whether the last sentence of
+(2) holds for a seal too, and what the rename costs on ZFS.
 
 **What may still be asked.** A replica that lacks trimmed frames gets a resync from D, not frames from the
 archive. The survey may ask one thing: does this node hold frames *x* to *y* of a stream, verified? Yes needs
