@@ -2,6 +2,7 @@ package collateral
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 )
 
 // Attacks of the review of mb5-collateral (REVIEW-mb5-local.md, third part).
@@ -228,4 +230,80 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// corrected is a host on which the first stop gets lost. Meanwhile a person sees that
+// the view belongs to the other guest and corrects the inventory. The guest goes down
+// a little later.
+type corrected struct {
+	calls
+	correct func()
+	seen    int
+	exitAt  int
+}
+
+func (c *corrected) Stop(ctx context.Context, call fencebroker.Call) error {
+	c.correct()
+	return errors.Join(c.calls.Stop(ctx, call), errors.New("reply lost"))
+}
+
+func (c *corrected) Observe(ctx context.Context, call fencebroker.Call) (fencebroker.Observation, error) {
+	o, err := c.calls.Observe(ctx, call)
+	c.seen++
+	o.Exited = c.seen >= c.exitAt
+	return o, err
+}
+
+// Finding D2: a look that says "this view is not in this guest" prevents only the next
+// stop. The proof is signed all the same, for the view that the last look placed
+// elsewhere, where its clients go on. Without a second stop there is not even a look.
+// When this fails the gap is closed: turn it round.
+func TestKnownGapAProofForAViewThatALookPlacedElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ exitAt, refusals int }{"looked at and refused": {2, 1}, "never looked at again": {1, 0}} {
+		r := newRig(t)
+		r.second(func(g string) string { return g })
+		h := &corrected{exitAt: c.exitAt}
+		h.correct = func() { // exchange the views of the two guests
+			doc := string(must(r.source.read(r.inventory)))
+			r.put(r.inventory, strings.NewReplacer(text(uid(view)), text(uid(view+1)), text(uid(view+1)), text(uid(view))).Replace(doc))
+		}
+		s := r.store()
+		b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: clock{},
+			Key: r.key, HostBoot: uid(0x82), Boot: uid(0x83), Plans: []fencebroker.Plan{{Run: uid(run), Recovery: uid(recovery), Form: codec.Form1, PlanSHA256: record.Hash{9},
+				Targets: []fencebroker.PlanTarget{{VM: uid(vm), Collateral: want()}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := b.Submit(t.Context(), r.request())
+		if err != nil || res.Outcome != fencebroker.Completed || h.stops != 1 {
+			t.Errorf("%s: %v %v, %d stops: the gap is closed", name, res.Outcome, err, h.stops)
+			continue
+		}
+		if _, err := r.look(); !errors.Is(err, ErrInventory) || !strings.Contains(err.Error(), "is not in this guest") {
+			t.Fatalf("%s: the inventory still allows it: %v", name, err)
+		}
+		audits, err := b.Audit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		refusals := 0
+		for _, a := range audits {
+			if a.Event == fencebroker.EventRefused {
+				refusals++
+			}
+		}
+		if refusals != c.refusals {
+			t.Errorf("%s: %d refusals", name, refusals)
+		}
+		// The takeover's own verifier takes the proof for this view.
+		v, err := codec.NewVerifier(codec.Pins{Form: codec.Form1, Run: uid(run), Recovery: uid(recovery), PlanSHA256: record.Hash{9},
+			AllowlistSHA256: sha256.Sum256(r.raw), Allowlist: r.raw}, b, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Verify(fence.Attestation{Ref: res.Ref, Launch: record.Launch{Node: uid(node), Incarnation: uid(incarnation)}, Views: []record.UUID{uid(view)}}); err != nil {
+			t.Errorf("%s: %v: the gap is closed", name, err)
+		}
+	}
 }
