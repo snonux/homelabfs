@@ -243,5 +243,33 @@ func TestRecordedStopComparesTheViews(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	a.Present(a.Fresh(1)) // says nothing about any view
+	q := a.question(a.Old(0))
+	q.Views = append(q.Views, other)
+	if _, err := a.b.RecordedStop(t.Context(), q); !errors.Is(err, codec.ErrViews) || !strings.Contains(err.Error(), fmt.Sprint(other)) {
+		t.Errorf("asked for a view that the stop did not name: %v", err)
+	}
 	a.accepted("in the end", a.Old(0), first, 1)
+}
+
+// A floor is compared as a whole: a proof of the same revision from another history, or the
+// right history with a guard that the store never had, is not in the records.
+func TestAFloorIsComparedAsAWhole(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	old, one := a.Old(0), a.Fresh(1)
+	a.stop(old, 1)
+	a.grant(one)
+	store, copied := stored(t, a.store), stored(t, a.copy)
+	lost := a.stop(one, 2)
+	a.store, a.copy = memStore(t, store), memStore(t, copied)
+	a.start(&lifeline{left: -1})
+	now := a.stop(one, 3) // revision 3 as well
+	a.grant(a.Fresh(2))
+	a.floor = a.proofFloor(lost)
+	a.refused("the lost proof of this revision", old, fencebroker.ErrHistory)
+	a.floor = a.proofFloor(now)
+	a.accepted("the present one", one, now, 4)
+	a.floor.Guard.Revision++
+	a.refused("a guard of a later revision", old, fencebroker.ErrHistory)
 }
