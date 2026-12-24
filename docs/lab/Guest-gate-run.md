@@ -6,7 +6,7 @@
 > of the verdicts are in [Guest-gate](Guest-gate.md). **Sections:** in short,
 > preconditions, placeholders, which binary, steps and times, undo of every step, after a fault,
 > unmount by hand, the five faults of review 7b5, rehearsal, assumptions, changes for
-> after the window.
+> after the window, addition for one restart after a kill (`mc5`, not run).
 
 ## In short
 
@@ -309,3 +309,31 @@ get them in the tools:
    `READY_S` as an argument.
 8. Done on main (task 4b5): W7 reads back with `--direct` and wants reads at the server.
 9. `nfs7-window.sh`: a dry run of `workload` makes the step's evidence directory.
+
+## Addition (mc5): one restart after a kill
+
+**Not run, and not part of G1-G10.** What only a real kernel mount can show of
+[the restart](../spec/CSI-supervisor.md#one-restart-after-a-kill). It needs a fill and a review of its own,
+because `guestgate.sh` starts `nfs-serve` alone: these steps need `nfs-supervise` with `nfs_csi`, a lab
+claim store and a stage. Everything else of this sheet holds: disposable volumes, hard mounts with
+`hard,timeo=600,retrans=2`, preconditions, undo, unmount by hand. Only the **daemon** gets `kill -9`,
+never Rocky, and never the supervisor while something is mounted.
+
+**Before:** f3's `zpool get -H -o value failmode POOL` says `wait` for the volume's pool, else every
+verdict is a no; do not change it for this. `nfs_restart_after_kill` is set in this run's own file only.
+The watchdog's limit of 120 s without an answer is 400 s for M1 and 240 s for the others, set in the reviewed plan.
+
+| Step | Do | Passed if |
+|---|---|---|
+| M1 | Without supervisor: nobody listens for 5, 30, 120 and 300 s, then the daemon starts. Three times each | The time from "listens" to the first call is recorded; none is over 60 s |
+| M2 | Two writers, one without `fsync`, one with it after each record. `kill -9` of the daemon while both write | One log line "restarting the daemon by itself, once", one new PID. No writer gets an error. Read back with O_DIRECT: every byte of both |
+| M3 | While a loop makes files with `O_EXCL`, with `O_CREAT` alone, and directories: `kill -9` | No `O_EXCL` or `O_CREAT` fails, and every file is there once. A "File exists" of `mkdir` is counted, not a failure |
+| M4 | `umount` directly after the restart, 20 times, each with SIGHUP before the next kill | At most 15 s each, without `-f` or `-l` |
+| M4a | `kill -9`, then SIGUSR1 to the supervisor while its state is `starting` | IO, and `killed.json` says `refused`. After SIGHUP: serving |
+| M5 | A second `kill -9` without SIGHUP | IO, no third daemon, `killed.json` says `refused`. After SIGHUP: serving |
+| M6 | A second volume with its own supervisor is written during the gap of the first, once with a dirty page backlog | No error; its slowest `fsync` is recorded |
+| M7 | A pod whose liveness probe reads the mount, through a gap of the full 190 s (the new daemon held back by a stand-in that is ready and does not serve) | What kubelet did is recorded, and the pod ends by itself afterwards. Needs k3s, which Rocky does not run today: else INCONCLUSIVE |
+| M8 | Last, and only with a way back onto f3: a normal shutdown of Rocky inside a gap | Rocky ends by itself, and when is recorded. **Never force it:** if it does not end, look at the export first (daemon or refuse-all must answer) |
+
+After each step the export is unmounted, the stage ended and the supervisor's stop accepted. A failed
+volume, `killed.json` and the supervisor's log are kept.

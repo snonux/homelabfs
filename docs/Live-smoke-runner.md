@@ -9,8 +9,8 @@
 
 > The guest path is [local NFS](NFS-guest-path.md). Since the first slice of `cw3`
 > (2026-12-24) the protocol is `hfs-live-v2`; plans, requests and receipts of the
-> 9p version are refused. **There is no deployment adapter yet**, so no smoke run
-> is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
+> 9p version are refused. **The deployment adapter has only its SSH transport
+> yet** and refuses every operation, so no smoke run is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
 > **The replica checks (`replicas-ready`, L07, L08) cannot pass today**, whatever a
 > plan names as `replicas`: a volume served over NFS has none. They are mandatory, so
 > the baseline as a whole cannot pass either.
@@ -36,6 +36,7 @@ Build the two controller executables:
 ```sh
 go build -o bin/hfs-lab ./cmd/hfs-lab
 go build -o bin/hfs-smoke-driver ./cmd/hfs-smoke-driver
+go build -o bin/hfs-smoke-adapter ./cmd/hfs-smoke-adapter
 ```
 
 Supply the normal complete plan fields described in [Lab runner](Lab-runner.md)
@@ -67,7 +68,9 @@ with `prepared_guests: false`, an empty `disruptions` array,
     "export": "/",
     "nfs_server": "HOST_ONLY_ADDRESS_OF_f0",
     "nfs_port": 32049,
-    "max_bytes": 16777216
+    "max_bytes": 16777216,
+    "guest_ssh": {"address": "192.0.2.10", "port": 22, "user": "GUEST_LOGIN", "host_key_alias": "r0"},
+    "host_ssh": {"address": "192.0.2.20", "port": 22, "user": "HOST_LOGIN", "host_key_alias": "f0"}
   }]
 }
 ```
@@ -96,6 +99,15 @@ only `/`, so server and port, not the path, tell volumes apart: no two volumes o
 plan may name the same pair, also not on two hosts that use one host-only address. Controller state and evidence directories cannot overlap each other
 or these mounts. Neither raw backing trees nor existing application volumes
 are permitted.
+
+`guest_ssh` and `host_ssh` say how the adapter reaches the guest and the owner:
+address, port, login user and the name of the host key in `known_hosts`. They are
+plan fields, so they are in the approved hash. An address is a plain IP address, not
+a name and not loopback; the guest's must be its target's `address`. A machine has one
+endpoint in the whole plan, and no two machines share an address or an alias.
+`known_hosts` is one file with exactly one plain line for each alias, each with
+another key, in plain ASCII: no hashed name, pattern, `[name]:port`, certificate authority or
+revocation.
 
 Use explicit ordered selections `L01` through `L09`, each with a seed. Budgets
 include positive host headroom, disk/I/O/evidence caps, retention hours and
@@ -141,6 +153,48 @@ exact step, operation and volume ID. Adapters receive no custom argv. Only a
 fixed PATH, HOME and optional SSH agent socket are inherited. The adapter must
 use the pinned known-hosts artifact, strict host-key checking and the approved
 endpoints. No guest private keys belong in the request, guest or evidence.
+
+### SSH transport (slice A1)
+
+`cmd/hfs-smoke-adapter` has only its transport, `internal/smokeadapter`. It checks a
+request and refuses every operation with a terminal failed receipt that says so, and
+sends nothing. What the later slices use:
+
+- `/usr/bin/ssh` runs without any configuration file (`-F none`), jump host, proxy,
+  forwarding or shared connection, and with only the pinned `known_hosts`. The login
+  key comes from the agent (`SSH_AUTH_SOCK`) alone; without an agent nothing is sent.
+- Every remote command is a constant of the package under a remote time limit
+  (`timeout`), which ends before the local deadline. A step therefore needs more than
+  18 s. Output is limited to 256 KiB.
+- The probe goes over stdin and leaves no file. A loader in the guest compares its
+  SHA-256 and runs exactly those bytes.
+- Only an exit status that the command itself uses proves its end; for the probe its
+  report must also name no process that is left, or the loader must say in its fixed
+  words that the probe did not run. Everything else is `uncertain`: a lost
+  connection, a refused host key or login (ssh gives them the same status), either
+  deadline, too much output.
+- A command with effects goes only to a machine that has just said that it runs the
+  expected system. So a wrong key, login or address is noticed by a harmless read.
+- It is recorded in the state directory before it is sent
+  (`smoke-sent.VOLUME.STEP.COMMAND.json`), its end after it (`smoke-ended.…`). While one
+  has no recorded end, no other with effects goes to that volume, L10 included. From
+  the look at the records until the end is written the adapter holds a lock
+  (`smoke-lock.VOLUME`), so two adapters cannot both send.
+- It is never sent twice. Only a command that is known to have ended, said that
+  something was in use and changed nothing (`busy`, for the unmount in L10), or that ssh
+  never sent, may be followed by a new attempt with its own number
+  (`….COMMAND.2.json`), at most 20 in a step. `hfs-lab` reconciliation does not change these records:
+  the operator, having seen that the remote command ended, writes the missing
+  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1}`; this command
+  is then not tried again in its step.
+
+`TestRealSSHD` tries this against a real `sshd` on loopback, with its own keys, as an
+ordinary user and on a free port. Without OpenSSH, or as root, it is skipped with
+`NOT TESTED against a real sshd`. **A skip is not a pass**; this command cannot skip:
+
+```sh
+HFS_REQUIRE_OPENSSH=1 go test -count=1 -v -run TestRealSSHD ./internal/smokeadapter
+```
 
 The adapter owns every child and remote action. It must enforce remote
 deadlines, quota/operation/I/O/evidence limits, capture evidence, and establish
@@ -322,15 +376,16 @@ these unit tests.
 
 ## Remaining slices of the adapter (`cw3`)
 
-Plan of 2026-12-24, not built. Each slice is its own reviewed change, tested without a
+Plan of 2026-12-24. A1 is built ([SSH transport](#ssh-transport-slice-a1)) and was never
+used on a real host; the others are not built. Each slice is its own reviewed change, tested without a
 host, off until a reviewed plan pins the adapter. "Missing" is what the daemon at this
 commit cannot answer; the adapter then fails the check and never fills it in.
 
 | Slice | Content | Missing in the daemon |
 |---|---|---|
-| A1 Transport | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
+| A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
 | A2 Host facts, `preflight`, L01 | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` names neither the volume nor the root's inode number (only a daemon with `nfs_csi` gives it, at `Stage`). The running binary's version is only in `metrics` (`homelabfs_build_info`, needs the `metrics` key), without the binary's hash. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
-| A3 `create` and clean L10 | Create one run-owned volume, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
+| A3 `create` and clean L10 | Each command with effects proves its end by its output, not by the status alone. Create one run-owned volume, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
 | A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
 | A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |

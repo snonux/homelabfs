@@ -100,7 +100,7 @@ func (c *clientWorld) dispatch(i int, command fsapi.Command) (*fsapi.Request, er
 // code waits for a request and returns its code.
 func (c *clientWorld) code(r *fsapi.Request) fsapi.Errno {
 	c.t.Helper()
-	ctx, cancel := context.WithTimeout(c.t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.t.Context(), gcWait)
 	defer cancel()
 	result, err := r.Completion().Wait(ctx)
 	if err != nil {

@@ -1,0 +1,12 @@
+=== RUN   TestRepeatedRedoBounded
+=== RUN   TestRepeatedRedoBounded/k=1
+    s6b_bound_test.go:284: k=1: frames redone per cut pass [1], open pass 94; L0 committed 1, reused 1
+=== RUN   TestRepeatedRedoBounded/k=2
+    s6b_bound_test.go:284: k=2: frames redone per cut pass [1 2], open pass 94; L0 committed 1, reused 2
+=== RUN   TestRepeatedRedoBounded/k=5
+    s6b_bound_test.go:284: k=5: frames redone per cut pass [1 2 3 4 5], open pass 94; L0 committed 1, reused 5
+--- PASS: TestRepeatedRedoBounded (9.03s)
+    --- PASS: TestRepeatedRedoBounded/k=1 (3.55s)
+    --- PASS: TestRepeatedRedoBounded/k=2 (2.66s)
+    --- PASS: TestRepeatedRedoBounded/k=5 (2.82s)
+PASS

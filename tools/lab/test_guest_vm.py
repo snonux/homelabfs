@@ -31,7 +31,8 @@ GUESTS = r'''*172.31.253.1[12]*)
 	case "$*" in *root@172.31.253.11*) v=hfs-test0 ;; *) v=hfs-test1 ;; esac
 	p=$(cat "$T/pid-$v" 2>/dev/null) && [ -d "/proc/$p" ] || exit 255
 	case "$*" in
-	*'shutdown -r'*) kill "$p"; sleep 0.5; f3 "$T/f3/spawn" "$v" ;;
+	*'shutdown -r'*) kill "$p"; sleep 0.5
+		grep -Fqx 'on_restart="shutdown"' "$T/root/zroot/bhyve/homelabfs-lab/$v/$v.conf" || f3 "$T/f3/spawn" "$v" ;;
 	*shutdown*) [ -e "$T/deaf-$v" ] || kill "$p" ;;
 	*'/bin/sh -s -- 90') cat >/dev/null; touch "$T/alias" ;;
 	*'/bin/sh -s') cat >/dev/null; rm -f "$T/alias" ;;
@@ -436,6 +437,19 @@ class Window(Lab):
         self.assertRegex(out, r'ended=true runs=[0-9]+\n *WRONG: tap0')  # seen in time, and refused for the tap
         self.assertIn('FAIL case end-reboot', out)
         self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_reboot_with_the_launch_guards_configuration(self):
+        """on_restart="shutdown": hfs-test0 stays down and comes back through vms.sh only."""
+        conf = self.t / 'root/zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf'
+        self.assertEqual(self.ok(self.host('reboots')).split(), ['again'])
+        write(conf, conf.read_text() + '\non_restart="shutdown"\n')
+        self.assertEqual(self.ok(self.host('reboots')).split(), ['gone'])
+        self.to_window()
+        out = self.ok(self.drive('window', '--apply'))
+        case = out.split('== case end-reboot')[1].split('PASS case end-reboot')[0]
+        self.assertIn('ended=true runs=none', case)
+        self.assertRegex(case, r'PASS the end of the process was seen, gone\n(.*\n)*hfs-test0 runs: pid')
+        self.assertIn('RESULT PASS window', out)
 
     def test_rocky_never_starts_beside_hfs_test1(self):
         self.to_window()

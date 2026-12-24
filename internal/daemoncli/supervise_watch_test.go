@@ -181,6 +181,9 @@ func TestNFSObservationCSI(t *testing.T) {
 		if got := strings.Contains(out.String(), `"csi":{"operation_ms":`); got != csi {
 			t.Errorf("nfs_csi %v: %s", csi, out.String())
 		}
+		if strings.Contains(out.String(), `"answer"`) {
+			t.Errorf("without nfs_restart_after_kill: %s", out.String())
+		}
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}

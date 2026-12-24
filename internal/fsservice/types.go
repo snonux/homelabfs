@@ -215,9 +215,10 @@ type Service struct {
 	status            atomic.Pointer[Status]
 	stopReason        atomic.Pointer[string]
 	pass              backgroundPass
-	blockCause        atomic.Uint32 // fsapi.Errno of the failure that blocked serving (task 565)
-	endedBlocked      bool          // a failure had blocked serving when the worker ended; set before done closes (cleanEnd, task 0c5)
-	operation         atomic.Int64  // start of the worker's operation, 0 when idle (progress.go)
+	blockCause        atomic.Uint32  // fsapi.Errno of the failure that blocked serving (task 565)
+	telling           sync.WaitGroup // log lines of storeStopped that are under way
+	endedBlocked      bool           // a failure had blocked serving when the worker ended; set before done closes (cleanEnd, task 0c5)
+	operation         atomic.Int64   // start of the worker's operation, 0 when idle (progress.go)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool

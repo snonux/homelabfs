@@ -1,0 +1,24 @@
+// Package smokeadapter is the deployment adapter of the Stage 2 smoke runner
+// (docs/Live-smoke-runner.md). So far it is only slice A1, the transport: bounded
+// SSH to the two machines of a volume, with nothing taken from the operator's own
+// SSH configuration. No operation uses it yet: Serve refuses each one before
+// anything is sent.
+//
+// Rules it keeps:
+//
+//   - Where to connect, as whom and with which host key is in the approved plan.
+//     The login key comes from the agent alone. No jump host, no forwarding.
+//   - Only the commands written in this package are sent. A caller chooses one and
+//     gives it a time limit and stdin, never words of a command line.
+//   - The end of a remote command is known only if ssh reports an exit status that
+//     this command uses to certify its end. Everything else (a lost connection, a
+//     deadline, too much output, any other status) is uncertain.
+//   - A command with effects goes only to a machine whose system was looked at.
+//   - Nothing here sends a command again whose end is unknown or that did its work. A
+//     command that ended without changing anything, because something was in use, may
+//     be tried again as a new attempt with its own number.
+//   - A command with effects is recorded in the controller's state directory before it
+//     is sent, under a lock for its volume, and one whose end is not
+//     recorded stops every later one with effects on that volume, also in a later
+//     process, until an operator has looked and recorded the end (reads go on).
+package smokeadapter

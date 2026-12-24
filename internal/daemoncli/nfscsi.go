@@ -420,6 +420,8 @@ type csiReady struct {
 	CSIDir    csiDirID `json:"csi_dir"`
 	// TellsNoRestart says that a noRestart line follows if there is a reason for one.
 	TellsNoRestart bool `json:"tells_no_restart,omitempty"`
+	// Checked is the checkedDigest of what this daemon read; only with TellsNoRestart.
+	Checked string `json:"checked,omitempty"`
 	// ReadOnly says that the front end refuses every mutation.
 	ReadOnly bool `json:"read_only,omitempty"`
 }
@@ -449,6 +451,9 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	}
 	defer func() { retErr = errors.Join(retErr, h.close()) }()
 	d := &csiServe{c: c, n: n, h: h, logger: logger, tell: newTeller(c)}
+	if err := d.asChecked(); err != nil {
+		return err
+	}
 	if err := d.openVolume(ctx); err != nil {
 		return err
 	}
@@ -456,7 +461,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 		err := d.l.close()
 		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced(), d.served))
 	}()
-	if err := d.build(ctx); err != nil {
+	if err := errors.Join(d.build(ctx), d.asChecked()); err != nil {
 		return err
 	}
 	if err := d.listen(); err != nil {
@@ -482,6 +487,8 @@ type csiServe struct {
 	h      *csiHost
 	logger *slog.Logger
 	tell   *teller // nil without nfs_restart_after_kill
+
+	checked string // asChecked: the digest of what was read
 
 	// openVolume
 	l        *nfsLifetime
@@ -557,7 +564,7 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	if h.launches != nil {
 		l.local.guestRefused = d.backend.GuestRefused
 	}
-	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend), endRefusedHook(d.backend))
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
 	return err
 }
 
@@ -609,7 +616,7 @@ func (d *csiServe) announce(output io.Writer) error {
 	d.l.local.logTrim(d.logger)
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
-		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim}, CSIListen: api, CSIDir: d.records, ReadOnly: d.l.server.ReadOnly()})
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim}, CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly()})
 }
 
 // wait serves until ctx ends or the listener does.
@@ -634,12 +641,18 @@ func (d *csiServe) wait(ctx context.Context, sigs <-chan os.Signal) error {
 	}
 }
 
-// csiObservation adds what the supervisor asks to the "nfs" observation.
-func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend) func(context.Context) (admin.NFS, error) {
+// csiObservation adds what the supervisor asks to the "nfs" observation. What the export
+// answers is there only with nfs_restart_after_kill.
+func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend, answer bool) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		n, err := nfs(ctx)
 		stage, _ := backend.ClaimIO()
 		n.CSI = &admin.NFSCSI{OperationMS: service.OperationAge().Milliseconds(), ClaimIOStage: stage}
+		if answer {
+			st, failed := backend.Status(ctx, csirecord.ID{}, "")
+			n.CSI.Answer = string(st.Answer)
+			err = errors.Join(err, failed)
+		}
 		return n, err
 	}
 }

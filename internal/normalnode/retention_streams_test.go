@@ -49,7 +49,9 @@ func newTrimWorld(t *testing.T, seed uint64) *trimWorld {
 func newTrimWorldWith(t *testing.T, seed uint64, replicas segment.OriginLimits) *trimWorld {
 	t.Helper()
 	w := &trimWorld{streams: map[record.OriginStream]int{}}
-	o := CatchUpOptions{Interval: 10 * time.Millisecond, Retention: &CatchUpRetention{Leases: w}}
+	// A pass that is cut starts again behind the last checkpoint. The first frames are
+	// awaited without one, so a machine that needs longer for them would send for ever.
+	o := CatchUpOptions{Interval: 10 * time.Millisecond, Retention: &CatchUpRetention{Leases: w}, pass: gcWait}
 	w.catchUpWorld = newCatchUpWorldWith(t, seed, o, trimLimits, func(c *catchUpWorld) {
 		w.earlier = originStream(c.w.authority, c.w.nodes[roleB].launch.Node, id(210))
 		w.streams[w.earlier] = roleB
@@ -293,7 +295,7 @@ func (w *trimWorld) trimmed(s record.OriginStream) bool {
 func (w *trimWorld) finish(s record.OriginStream) {
 	w.w.t.Helper()
 	var p gcPass
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(gcWait)
 	for !w.trimmed(s) {
 		if p = w.pass(s); p.stop != nil || time.Now().After(deadline) {
 			for m, s := range w.svc {
@@ -476,7 +478,7 @@ func trimAfterFault(t *testing.T, kind int, k int64, crash bool) (reached bool) 
 		}
 		return nil
 	}
-	stopped, deadline := false, time.Now().Add(20*time.Second)
+	stopped, deadline := false, time.Now().Add(gcWait)
 	for !w.trimmed(s) && !stopped && seen.Load() <= k {
 		if time.Now().After(deadline) {
 			t.Fatal("the trim never reached the step or its end")

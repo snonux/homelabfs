@@ -3,6 +3,7 @@
 package daemoncli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +55,7 @@ func TestSuperviseUnit(t *testing.T) {
 	keys := unitKeys(t)
 	for key, want := range map[string]string{
 		"Service.KillMode": "process", "Service.SendSIGKILL": "no", "Service.KillSignal": "SIGTERM", "Service.Restart": "no",
-		"Service.OOMPolicy": "continue", "Service.Type": "exec", "Service.ExecReload": "/bin/kill -HUP $MAINPID", "Unit.RefuseManualStop": "yes",
+		"Service.OOMPolicy": "continue", "Service.OOMScoreAdjust": "-900", "Service.Type": "exec", "Service.ExecReload": "/bin/kill -HUP $MAINPID", "Unit.RefuseManualStop": "yes",
 	} {
 		if !slices.Equal(keys[key], []string{want}) {
 			t.Errorf("%s = %q, want %q", key, keys[key], want)
@@ -142,7 +143,7 @@ func newRCScript(t *testing.T, r *csiRig, conf string, env ...string) *rcScript 
 	in := func(name string) string { return filepath.Join(dir, name) }
 	x := &rcScript{t: t, r: r, path: in("homelabfs_supervise"), pid: in("pid"), log: in("log"), args: in("args")}
 	text := string(get(t, rcFile))
-	for old, new := range map[string]string{"/etc/rc.subr": in("rc.subr"), "/usr/sbin/daemon": in("daemon")} {
+	for old, new := range map[string]string{"/etc/rc.subr": in("rc.subr"), "/usr/sbin/daemon": in("daemon"), "/usr/bin/protect": in("protect")} {
 		if strings.Count(text, old) != 1 {
 			t.Fatalf("%s: %d times in the script", old, strings.Count(text, old))
 		}
@@ -151,7 +152,7 @@ func newRCScript(t *testing.T, r *csiRig, conf string, env ...string) *rcScript 
 	put(t, in("rc.subr"), []byte(rcSubr))
 	put(t, in("rc.conf"), []byte(strings.Join([]string{"homelabfs_supervise_enable=YES", "homelabfs_supervise_binary=" + in("homelabfs"), "homelabfs_supervise_config=" + r.config,
 		"homelabfs_supervise_log=" + x.log, "homelabfs_supervise_pidfile=" + x.pid, conf}, "\n")))
-	for name, body := range map[string]string{x.path: text, in("daemon"): rcDaemon, in("homelabfs"): "#!/bin/sh\necho \"$*\" >" + x.args + "\nexec " + os.Args[0] + " '-test.run=^TestSuperviseHelper$'\n"} {
+	for name, body := range map[string]string{x.path: text, in("daemon"): rcDaemon, in("protect"): "#!/bin/sh\necho \"$*\" >" + in("protected") + "\n", in("homelabfs"): "#!/bin/sh\necho \"$*\" >" + x.args + "\nexec " + os.Args[0] + " '-test.run=^TestSuperviseHelper$'\n"} {
 		if err := os.WriteFile(name, []byte(body), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -212,6 +213,9 @@ func TestSuperviseRC(t *testing.T) {
 	if got, want := strings.TrimSpace(string(x.read(x.args))), "nfs-supervise --config "+x.r.config+" --disposable-validation"; got != want {
 		t.Fatalf("started with %q, want %q", got, want)
 	}
+	if got, want := string(x.read(filepath.Join(filepath.Dir(x.path), "protected"))), fmt.Sprintf("-p %d\n", pid); got != want {
+		t.Errorf("protected %q, want %q: only the supervisor", got, want)
+	}
 	x.run("start", false, "already running")
 	x.run("restart", false, "reload")
 	begun := time.Now()
@@ -267,6 +271,9 @@ func TestSuperviseRCStop(t *testing.T) {
 	x.run("start", false, "has ended")
 	if log := string(x.read(x.log)); !strings.HasPrefix(log, "kept\n") || log == "kept\n" {
 		t.Errorf("log %q", log)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(x.path), "protected")); !os.IsNotExist(err) {
+		t.Error("protect was called for a supervisor that has ended: with an empty PID it says nothing:", err)
 	}
 
 	// The default bound fits, and so does the script's syntax for a strict sh.
