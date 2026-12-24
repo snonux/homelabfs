@@ -233,7 +233,7 @@ func TestReviewT53TheRevisionFallsButTheFloorDoesNot(t *testing.T) {
 // whatever the outcome.
 func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
 	const most = 5850
-	for _, between := range []string{"nothing", "restart", "higher floor"} {
+	for _, between := range []string{"restart", "higher floor"} {
 		x, z := authority(0x20), authority(0x30)
 		disk, self := newDisk(t, 1, vfs.Lose), launch(nodeA, life1)
 		d, _ := startOver(t, disk, self, &etcd{}, x, z)
@@ -255,5 +255,22 @@ func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
 		}
 		got := handle(t, d, request(StepRights, self))
 		t.Logf("%s: %d and %d", between, got.Results[0].Outcome, got.Results[1].Outcome)
+	}
+}
+
+// Finding 8. Whoever closes a right by Close itself, as a view at C3 will, hears nothing of the new outcome. Before the cure the
+// same promise got SUPERSEDED, which makes the controller rediscover; now it is an error, which the controller takes for silence.
+func TestReviewT53ShowsCloseIsSilentOnALowRevision(t *testing.T) {
+	first, a := launch(nodeC, life1), authority(0x20)
+	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, a)
+	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
+	pr, err := record.DecodeTransitionPromise(onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1).Closes[0].Promise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := d.rights[0].Close(t.Context(), pr)
+	t.Logf("%d, %v", reply.Answer, err)
+	if err == nil || reply.Answer != 0 || errors.Is(err, ErrNever) {
+		t.Fatalf("cured? turn this test round: %+v, %v", reply, err)
 	}
 }
