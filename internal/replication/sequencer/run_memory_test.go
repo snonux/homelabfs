@@ -196,7 +196,7 @@ func TestNoRunBeforeThePartnersWord(t *testing.T) {
 		if first {
 			want = sequencer.Waiting
 		}
-		if e := x.step(want); !first && (e.Code != fsapi.Busy || turn.State() != origintxn.TurnRefused) || first && turn.State() != origintxn.TurnQueued {
+		if e := x.step(want); !first && (e.Code != fsapi.Unavailable || turn.State() != origintxn.TurnRefused) || first && turn.State() != origintxn.TurnQueued {
 			t.Fatalf("event %+v, state %v", e, turn.State())
 		}
 		if err := x.machine.PartnerKnowsOrder(launchB); err != nil {

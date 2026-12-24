@@ -32,8 +32,9 @@ type Order interface {
 // order. Slots bounds its grants, reissues included, and Bytes what all their frames
 // take in one stream of any role (room.go). Session is the connection that all of it
 // came on, or zero: such a run belongs to the closure. First is a successor's
-// run: the first turn of a fresh Order, which waits for room and is never
-// refused. Transaction is false for setup records only, which change no image.
+// run: the first turn of a fresh Order, which waits for room and is refused only for
+// want of B's word. Decided is one with a COMMIT decision that has no protected result:
+// it is never refused. Transaction is false for setup records only, which change no image.
 type RunRequest struct {
 	Origin      record.Launch
 	Volume      record.UUID
@@ -42,6 +43,7 @@ type RunRequest struct {
 	Bytes       int
 	Session     record.UUID
 	First       bool
+	Decided     bool
 	Transaction bool
 }
 
@@ -200,6 +202,7 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		r.Slots += s.phaseLimit()
 		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
 		r.Transaction = true
+		r.Decided = r.Decided || w.adopted != nil && w.adopted.commit
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
 		r.Slots += maxReissue
@@ -231,6 +234,10 @@ func (r *run) refuse(s *Sequencer) {
 
 func (t *txn) refused(s *Sequencer) {
 	delete(s.txns, t.id.Request)
+	if planner, ok := s.cfg.Planner.(Adopter); ok && t.adopted != nil {
+		planner.Abandon(t.id)
+	}
+	s.resuming = slices.DeleteFunc(s.resuming, func(x *txn) bool { return x == t })
 	s.reply(t.req.Origin, Reply{ID: t.id, State: Unknown})
 }
 

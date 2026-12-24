@@ -19,6 +19,7 @@ type Memory struct {
 	lost      bool
 	sealed    bool
 	order     *memory.OneOrder
+	shared    bool
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -44,10 +45,10 @@ func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
 	if err != nil {
 		return err
 	}
-	if m.lost || m.sealed || !m.order.Empty() || !o.Binds(m.streams.self, hash, baseline) {
+	if m.lost || m.sealed || m.shared || !m.order.Empty() || !o.Binds(m.streams.self, hash, baseline) {
 		return ErrRole
 	}
-	m.order = o
+	m.order, m.shared = o, true
 	return nil
 }
 

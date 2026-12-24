@@ -143,6 +143,7 @@ type mixed struct {
 	mem       map[record.Launch]*origintxn.Memory
 	org       map[record.Launch]*origintxn.Origin
 	ledgers   map[record.UUID]*roomLedger
+	fullA     *fullable
 	gate      *gate
 	plans     *renames
 	counted   *editedPlanner // of newSeen
@@ -155,22 +156,47 @@ type mixed struct {
 	intercept func(origintxn.Message) bool // true: the message is lost
 }
 
+// streamOfA is A's own stream; fullA makes one that can be full.
+func (x *mixed) streamOfA() sequencer.Ledger {
+	if x.fullA != nil {
+		x.fullA.roomLedger = x.ledgers[volume]
+		return x.fullA
+	}
+	return x.ledgers[volume]
+}
+
 const mixedBase = 40 // what an old chain resolved, in the tests of a successor's generations
 
 func newMixed(t *testing.T) *mixed {
 	t.Helper()
-	x := &mixed{fixture: newFixture(t), mem: map[record.Launch]*origintxn.Memory{}, org: map[record.Launch]*origintxn.Origin{}, gate: &gate{}, plans: &renames{}}
+	return newMixedWith(t, func(m *sequencer.Machine, ledgers map[record.UUID]sequencer.Ledger) error {
+		return m.AllowRuns(t, ledgers, mixedBase)
+	})
+}
+
+func newMixedWith(t *testing.T, enable func(*sequencer.Machine, map[record.UUID]sequencer.Ledger) error, full ...*fullable) *mixed {
+	t.Helper()
+	f := newFixture
+	if len(full) > 0 { // for hundreds of writes
+		f = func(t *testing.T) *fixture {
+			return newFixtureWith(t, baseline(), logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 32, Claims: 32, Handles: 8, Readers: 4, Dependencies: 32, Identities: 8192})
+		}
+	}
+	x := &mixed{fixture: f(t), mem: map[record.Launch]*origintxn.Memory{}, org: map[record.Launch]*origintxn.Origin{}, gate: &gate{}, plans: &renames{}}
+	if len(full) > 0 {
+		x.fullA = full[0]
+	}
 	v := x.authority.Volumes[0]
 	v.Volume = second
 	x.authority.Volumes = append(slices.Clone(x.authority.Volumes), v)
 	x.ledgers = map[record.UUID]*roomLedger{volume: {ledger: x.ledger, room: 1 << 30}, second: {ledger: &ledger{}, room: 1 << 30}}
 	var err error
 	x.machine, err = sequencer.New(sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: x.planner, View: headView{x.view}, Verifier: allow{}, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget})
+		Planner: x.planner, View: headView{x.view}, Verifier: allow{}, Ledger: x.streamOfA(), Frames: x.flaky, Network: x.net, Budget: x.budget})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := x.machine.AllowRuns(t, map[record.UUID]sequencer.Ledger{second: x.ledgers[second]}, mixedBase); err != nil {
+	if err := enable(x.machine, map[record.UUID]sequencer.Ledger{second: x.ledgers[second]}); err != nil {
 		t.Fatal(err)
 	}
 	a := origintxn.NewPlacedStreams(launchA, x.journal, x.machine.PlaceFrame)

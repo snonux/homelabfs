@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -40,9 +41,6 @@ type Reserver interface {
 // run is one cannot go on, and Step says so each time.
 var ErrNeverFits = fmt.Errorf("%s: a run that no stream of A can hold: %w", errPrefix, fsapi.NoSpace)
 
-// errPartner makes a run wait or be refused as one without room.
-var errPartner = fmt.Errorf("%s: B has not said that it knows the rule for M: %w", errPrefix, fsapi.Busy)
-
 // runs is the part of a Machine that exists only when runs are allowed.
 type runs struct {
 	ledgers map[record.UUID]Ledger // A's stream of each member volume
@@ -51,8 +49,14 @@ type runs struct {
 	held    *turn
 	head    *record.SelectedRef // the last protected slot, ordinary or phase
 	given   bool                // a phase grant went out
-	partner bool                // B said that it knows the rule for M (PartnerKnowsOrder)
-	unseen  []certificate       // those that B has not got yet, oldest first
+	row     row                 // what B lacks of it
+	order   record.UUID         // of B's word (PartnerSays); zero: none yet
+	off     error               // no run begins under this authority any more
+
+	inputs   RunInputs
+	waiting  record.UUID // the operation at the head that waits, and since when
+	since    time.Time
+	refusing bool // one was overdue, and nothing was granted since
 }
 
 // certificate is A's selection of one slot.
@@ -82,10 +86,11 @@ var (
 	_ origintxn.Turn  = (*turn)(nil)
 )
 
-// allowRuns enables runs on a fresh Machine. ledgers are A's streams of the
-// closure's other volumes. base is 0 for the first authority; for a successor it is
-// the old base plus the highest serial that the old chain resolved, of any kind.
-func (m *Machine) allowRuns(ctx context.Context, ledgers map[record.UUID]Ledger, base uint64) error {
+// allowRuns enables runs on a fresh Machine.
+func (m *Machine) allowRuns(ctx context.Context, in RunInputs) error {
+	if in.Certificates == nil || in.Stop == nil || in.Now == nil {
+		return reject(fsapi.Invalid, "runs without a reader of A's streams, a stop for their trim or a clock")
+	}
 	if m.runs != nil || m.gave || m.poisoned || m.slot != nil || m.barrier != nil || len(m.queued) != 0 || len(m.barriers) != 0 {
 		return reject(fsapi.Stale, "runs allowed on a machine that already has history")
 	}
@@ -102,7 +107,7 @@ func (m *Machine) allowRuns(ctx context.Context, ledgers map[record.UUID]Ledger,
 	}
 	all := map[record.UUID]Ledger{}
 	for _, v := range m.config.Authority.Volumes {
-		l := ledgers[v.Volume]
+		l := in.Ledgers[v.Volume]
 		if v.Volume == m.config.Stream.Volume {
 			l = m.config.Ledger
 		}
@@ -114,7 +119,7 @@ func (m *Machine) allowRuns(ctx context.Context, ledgers map[record.UUID]Ledger,
 		}
 		all[v.Volume] = l
 	}
-	m.runs = &runs{ledgers: all, base: base, queued: map[*admission.Lease]*turn{}}
+	m.runs = &runs{ledgers: all, base: in.Base, inputs: in, queued: map[*admission.Lease]*turn{}}
 	return nil
 }
 
@@ -201,18 +206,8 @@ func (m *Machine) advanceHead(selected record.SelectedRef) {
 	if m.runs != nil {
 		head := selected // so that a write allocates nothing more without runs
 		m.runs.head = &head
-		m.runs.protected(m.slot.stage.Recipient == m.config.Authority.OwnerPartner, certificate{selected, m.slot.selRaw})
+		m.protected(m.slot.stage.Recipient == m.config.Authority.OwnerPartner, certificate{selected, m.slot.selRaw})
 	}
-}
-
-// protected keeps the certificate of one slot for B, or forgets all if B was its M. It
-// is one small frame for each slot in between; PartnerLearned ends a long row of them.
-func (r *runs) protected(toB bool, c certificate) {
-	if toB {
-		r.unseen = nil
-		return
-	}
-	r.unseen = append(r.unseen, c)
 }
 
 // Last is the last slot of the order, also in the middle of a run: the predecessor of
@@ -227,44 +222,6 @@ func (m *Machine) Last() *record.SelectedRef {
 	return m.runs.head
 }
 
-// PartnerKnowsOrder records B's word that it checks A's grants by memory.OneOrder in
-// both of its roles; a B whose roles do not share one must not give it. Before it no run gets its turn: a B without the rule refuses only
-// after the grant is installed, and such a slot stays open for ever. The word holds for
-// the life of B's launch.
-func (m *Machine) PartnerKnowsOrder(b record.Launch) error {
-	if m.runs == nil || b != m.config.Authority.OwnerPartner {
-		return reject(fsapi.Permission, "not the word of the installed partner")
-	}
-	m.runs.partner = true
-	return nil
-}
-
-// Unseen returns the certificates of the slots that B does not know, oldest first: they
-// go to B with the fragment of an ordinary slot of A's, or ahead of it
-// (memory.OneOrder.Learn, then PartnerLearned).
-func (m *Machine) Unseen() [][]byte {
-	if m.runs == nil {
-		return nil
-	}
-	raws := make([][]byte, 0, len(m.runs.unseen))
-	for _, c := range m.runs.unseen {
-		raws = append(raws, c.raw)
-	}
-	return raws
-}
-
-// PartnerLearned records B's answer to Learn: the last slot whose certificate it took
-// (memory.OneOrder.Taken). An answer that comes twice or late names one that is no longer
-// in the row, and changes nothing.
-func (m *Machine) PartnerLearned(last record.SelectedRef) error {
-	if m.runs == nil {
-		return reject(fsapi.Unsupported, "runs are disabled")
-	}
-	i := slices.IndexFunc(m.runs.unseen, func(c certificate) bool { return c.cut == last })
-	m.runs.unseen = slices.Clone(m.runs.unseen[i+1:])
-	return nil
-}
-
 // SubmitRun implements origintxn.Order: it queues a run in the same fair queue as
 // requests and barriers. A First run gets the closure at once, and is refused
 // unless nothing came before it.
@@ -274,6 +231,10 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, reject(fsapi.Unsupported, "runs are disabled")
 	case m.poisoned:
 		return nil, ErrPoisoned
+	case m.runs.off != nil:
+		return nil, m.runs.off
+	case m.runs.blocked():
+		return nil, errPartner
 	case len(r.Operations) == 0 || r.Slots < 0 || r.Bytes < 0 || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
 		return nil, reject(fsapi.Invalid, "malformed run")
 	case !slices.Contains(m.config.Authority.Admitted, r.Origin.Node):
@@ -312,7 +273,7 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 
 // stepRun gives a dispatched run its turn, or reports the one that holds the
 // closure. It returns false when no run is involved.
-func (m *Machine) stepRun(lease *admission.Lease) (Event, bool, error) {
+func (m *Machine) stepRun(ctx context.Context, lease *admission.Lease) (Event, bool, error) {
 	r := m.runs
 	if r == nil {
 		return Event{}, false, nil
@@ -337,16 +298,24 @@ func (m *Machine) stepRun(lease *admission.Lease) (Event, bool, error) {
 		if t.request.First && errors.Is(err, ErrNeverFits) {
 			return event, true, err
 		}
-		if t.request.First {
-			return event, true, nil // nobody may go before it
+		if t.request.First { // nobody may go before it
+			m.waits(event.Operation)
+			if r.blocked() {
+				if e, denied, err := m.denyBehind(ctx); denied {
+					return e, true, err
+				}
+			}
+			return event, true, nil
 		}
 		event.Kind, event.Code = Denied, fsapi.Busy
 		if errors.Is(err, ErrNeverFits) {
 			event.Code = fsapi.NoSpace
+		} else if errors.Is(err, fsapi.Unavailable) {
+			event.Code = fsapi.Unavailable
 		}
 		return event, true, t.refuse()
 	}
-	t.ready, t.last = true, r.head
+	t.ready, t.last, r.refusing = true, r.head, false
 	event.Kind = RunStarted
 	return event, true, nil
 }
@@ -356,8 +325,8 @@ func (t *turn) reserve() error {
 	if t.request.Slots == 0 {
 		return nil
 	}
-	if !t.m.runs.partner {
-		return errPartner
+	if err := t.m.runs.mayRun(); err != nil {
+		return err
 	}
 	for _, v := range t.m.config.Authority.Volumes {
 		release, err := t.m.runs.ledgers[v.Volume].(Reserver).Reserve(t.request.Bytes)
@@ -463,7 +432,7 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 		return err
 	}
 	t.last, t.open = &record.SelectedRef{Slot: slot, Certificate: ref}, false
-	t.m.runs.protected(t.toB, certificate{*t.last, bytes.Clone(raw)}) // no grant follows before M has it
+	t.m.protected(t.toB, certificate{*t.last, bytes.Clone(raw)}) // no grant follows before M has it
 	return nil
 }
 
@@ -488,6 +457,7 @@ func (t *turn) End(last *record.SelectedRef, sources []record.SourceCoverage) er
 	t.release()
 	r := t.m.runs
 	r.held, r.head = nil, t.last
+	r.row.spill()
 	t.m.cover(sources)
 	return nil
 }

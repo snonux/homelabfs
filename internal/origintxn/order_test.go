@@ -22,6 +22,8 @@ type line struct {
 	broken  error // of each certificate
 	failed  error
 	ended   int
+	waits   bool // no run gets its turn
+	taken   bool // every run is taken back
 }
 
 type lineTurn struct {
@@ -56,6 +58,10 @@ func (t *lineTurn) State() TurnState {
 	switch {
 	case t.line.failed != nil:
 		return TurnFailed
+	case t.line.taken:
+		return TurnRefused
+	case t.line.waits:
+		return TurnQueued
 	case t.line.turns[t.line.ended] == t:
 		return TurnHeld
 	}

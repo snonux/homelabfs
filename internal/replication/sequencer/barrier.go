@@ -99,6 +99,9 @@ func (m *Machine) SubmitBarrier(r BarrierRequest) error {
 	if !slices.Contains(m.config.Authority.Admitted, r.Launch.Node) {
 		return reject(fsapi.Permission, "origin not admitted")
 	}
+	if m.runs.blocked() {
+		return errPartner
+	}
 	if m.inUse(r.Operation) {
 		return reject(fsapi.Exists, "operation already submitted")
 	}

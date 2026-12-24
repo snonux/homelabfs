@@ -158,19 +158,20 @@ func (o *OneOrder) noFork(r Reservation) error {
 
 // Learn takes certificates ahead of a grant, so that a long time without a slot for B
 // ends in no long proof: as in a Reservation, all of them or none. What B knows already
-// may come again, for A cannot know that an answer (Taken) was lost.
+// may come again, for A cannot know that an answer (Taken) was lost. Beside an open slot
+// only that is taken: A cannot know either that the grant behind it came through.
 func (o *OneOrder) Learn(certificates [][]byte) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.head != nil || !o.descent {
 		return ErrRole
 	}
-	if o.open != nil {
-		return fmt.Errorf("%w: slot %d is open", ErrOrder, o.open.slot.Serial)
-	}
 	at, err := o.follow(certificates)
 	if err != nil {
 		return err
+	}
+	if o.open != nil && !sameCut(at, o.last) {
+		return fmt.Errorf("%w: slot %d is open", ErrOrder, o.open.slot.Serial)
 	}
 	o.last = at
 	return nil
