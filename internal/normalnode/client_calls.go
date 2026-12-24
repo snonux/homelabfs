@@ -167,7 +167,7 @@ func (c *Client) claim(call clientCall, stream record.OriginStream) (record.Requ
 		return record.Request{}, fsapi.ObjectID{}, err
 	}
 	object := call.command.Object
-	if call.command.Operation == fsapi.Create {
+	if creates(call.command.Operation) {
 		allocation, err := newCorrelation()
 		if err != nil {
 			return record.Request{}, object, err
