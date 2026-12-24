@@ -55,7 +55,7 @@ the text should say so. `TestReviewShowsAnOrdinaryFrameHoldsUpTheOthersTrims` sh
 
 **Not checked:** real ZFS, a real small disk with trims, the size of real releases on disk, two low nodes at once. **D3** is not in this branch; it comes with my tests.
 **Ran:** tests on `hb5-review-floor-tests` (`internal/normalnode/review_floor_trim_test.go`, `internal/replication/receiver/review_floor_test.go`), which has 35e123a4
-merged in: for `hb5-floor` alone take 662cd261. Quick set: still running. Full race suite: not run, by the rule.
+merged in: for `hb5-floor` alone take 662cd261. Quick set of 278a3a8a: PASS, 234 s. Full race suite: not run, by the rule.
 
 ## Last look before the merge, 28917bd5
 
