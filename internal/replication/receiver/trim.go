@@ -140,7 +140,7 @@ func (r *Receiver) Refused() (out []RefusedCopy) {
 		case c.state == StateConflict:
 			err = errors.New("in conflict: the origin sent other bytes at a position that it has")
 		case c.state == StateLost:
-			err = errors.New("it lost frames that it had")
+			err = fmt.Errorf("it lost frames that it had: it ends at %d, confirmed was %d", c.through, c.confirmed())
 		case c.state == StateCapped:
 			err = errors.New("it is full")
 		}
@@ -161,6 +161,8 @@ func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
 		return nil, c.err
 	case c.gated || c.state != StateOK && c.state != StateHole && c.state != StateCapped:
 		return nil, fmt.Errorf("state %d, resync pending %v", c.state, c.gated)
+	case len(c.missing) > 0: // and full as well
+		return nil, fmt.Errorf("it lost frame %d, which this node confirmed", c.confirmed())
 	}
 	return c, nil
 }
