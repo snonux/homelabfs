@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +33,8 @@ import (
 const journalStake = `No file on any node names this frame. That does not show what was only in memory.
 Check first:
   - replication was stopped on every node before the first witness was made, and
-    has not run on any of them since;
+    has not run on any of them since. A start of this node shows, one of another
+    node does not: compare the times and starts above;
   - no node's disk was replaced, emptied or set back to an older snapshot. Such
     a disk knows of nothing, and its witness looks clean;
   - the datasets do not have sync=disabled, and zpool status shows no errors;
@@ -118,21 +120,43 @@ func (j *stoppedJournal) readPeers(ctx context.Context) error {
 	for _, n := range registry.Nodes {
 		ids = append(ids, n.ID)
 	}
+	// Without a file there is no error: a new authority may be on its way, and the old one,
+	// which knew nodes that are gone, was moved away. The operator is told.
 	if j.c.AllOriginAuthority != "" {
-		a, _, err := normalnode.LoadAuthorityFile(j.c.AllOriginAuthority)
+		a, ok, err := normalnode.LoadAuthorityFile(j.c.AllOriginAuthority)
 		if err != nil {
 			return err
 		}
-		ids = append(ids, a.Admitted...)
+		ids, j.authority = append(ids, a.Admitted...), ok
 	}
+	j.addPeers(ids)
+	j.listed = len(j.peers)
+	if len(j.peers) == 0 {
+		return errors.New("the cluster file names no other node, so nobody can say what was sent")
+	}
+	return nil
+}
+
+func (j *stoppedJournal) addPeers(ids []fsapi.UUID) {
 	for _, id := range ids {
 		if id != j.node && !slices.Contains(j.peers, id) {
 			j.peers = append(j.peers, id)
 		}
 	}
-	if len(j.peers) == 0 {
-		return errors.New("the cluster file names no other node, so nobody can say what was sent")
+}
+
+// addSeen adds the nodes that a disk knows as nodes of the volume: a node that was replaced
+// in the cluster file had it too, and can have been told of the frame.
+func (j *stoppedJournal) addSeen(r tornwitness.Result) error {
+	ids := make([]fsapi.UUID, 0, len(r.Nodes)+len(r.Confirmed))
+	for _, text := range slices.Concat(r.Nodes, slices.Sorted(maps.Keys(r.Confirmed))) {
+		id, err := fsapi.ParseUUID(text)
+		if err != nil {
+			return fmt.Errorf("%w: node %q: %w", ErrJournalRefused, text, err)
+		}
+		ids = append(ids, id)
 	}
+	j.addPeers(ids)
 	return nil
 }
 
@@ -196,29 +220,36 @@ type journalPlan struct {
 	Evidence  string                `json:"evidence"`
 	Own       tornwitness.Result    `json:"own_disk"`
 	Witnesses []tornwitness.Witness `json:"witnesses"`
+	Authority bool                  `json:"authority_installed"`
 	Digest    string                `json:"plan_digest,omitempty"`
 }
 
 // plan makes the plan, or says who names the frame or has not answered.
 func (j *stoppedJournal) plan(ctx context.Context, end *segment.OwnCutEnd, files []string, output io.Writer) (journalPlan, error) {
-	q := tornwitness.Question{Stream: end.Stream, Sequence: end.Sequence}
-	p := journalPlan{Format: "homelabfs.journal-repair-tail/1", Node: j.node.String(), Question: q, File: segment.OriginDirectory(end.Stream) + "/" + end.Name,
+	starts, err := j.starts()
+	if err != nil {
+		return journalPlan{}, fmt.Errorf("%w: %w", ErrJournalRefused, err)
+	}
+	q := tornwitness.Question{Stream: end.Stream, Sequence: end.Sequence, End: tornwitness.EndText(end.Length, end.SHA256), Starts: starts}
+	p := journalPlan{Format: "homelabfs.journal-repair-tail/2", Authority: j.authority, Node: j.node.String(), Question: q, File: segment.OriginDirectory(end.Stream) + "/" + end.Name,
 		Seal: end.Seal, Length: end.Length, SHA256: hex.EncodeToString(end.SHA256[:]), Shown: shownBy(end), Evidence: end.Path}
 	if end.Last != nil {
 		p.LastWhole, p.LastSum = end.Last.Sequence, hex.EncodeToString(end.Last.SHA256[:])
 	}
-	var err error
 	if p.Own, err = j.scan(ctx, q, end); err != nil {
 		return p, fmt.Errorf("%w: %w", ErrJournalRefused, err)
+	}
+	if err := j.addSeen(p.Own); err != nil {
+		return p, err
 	}
 	if p.Witnesses, err = j.readWitnesses(q, files); err != nil {
 		return p, err
 	}
-	if err := p.named(); err != nil {
+	if err := errors.Join(p.named(), p.lost()); err != nil {
 		return p, err
 	}
 	if missing := j.missing(p.Witnesses); len(missing) > 0 {
-		if err := askWitnesses(output, p, missing); err != nil {
+		if err := j.askWitnesses(output, p, missing); err != nil {
 			return p, err
 		}
 		return p, fmt.Errorf("%w: a witness of %d other nodes is missing", ErrJournalRefused, len(missing))
@@ -242,14 +273,22 @@ func (j *stoppedJournal) readWitnesses(q tornwitness.Question, files []string) (
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("%w: %s: %w", ErrJournalRefused, name, err)
+		case w.Question != q && w.Question.Stream == q.Stream && w.Question.Sequence == q.Sequence:
+			return nil, fmt.Errorf("%w: %s is out of date: the cut end of the journal is another one now, or this node has started since. Ask every node again", ErrJournalRefused, name)
 		case w.Question != q:
 			return nil, fmt.Errorf("%w: %s answers for frame %d of journal %s, not for frame %d of %s", ErrJournalRefused, name, w.Question.Sequence, w.Question.Stream.Journal, q.Sequence, q.Stream.Journal)
-		case !slices.ContainsFunc(j.peers, func(id fsapi.UUID) bool { return id.String() == w.Node }):
-			return nil, fmt.Errorf("%w: %s is of node %s, which is no other node of this cluster", ErrJournalRefused, name, w.Node)
 		case slices.ContainsFunc(out, func(x tornwitness.Witness) bool { return x.Node == w.Node }):
 			return nil, fmt.Errorf("%w: two witnesses of node %s", ErrJournalRefused, w.Node)
 		}
+		if err := j.addSeen(w.Disk); err != nil {
+			return nil, err
+		}
 		out = append(out, w)
+	}
+	for _, w := range out { // after all of them: one can know a node that another is of
+		if !slices.ContainsFunc(j.peers, func(id fsapi.UUID) bool { return id.String() == w.Node }) {
+			return nil, fmt.Errorf("%w: a witness is of node %s, which is no other node of this cluster", ErrJournalRefused, w.Node)
+		}
 	}
 	slices.SortFunc(out, func(x, y tornwitness.Witness) int { return strings.Compare(x.Node, y.Node) })
 	return out, nil
@@ -286,6 +325,48 @@ func (p journalPlan) named() error {
 		ErrJournalRefused, p.Question.Sequence, p.Question.Stream.Journal, errors.Join(all...))
 }
 
+// lost refuses if a node has less of the journal than some disk shows it to have confirmed:
+// its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
+// that was trimmed has the confirmed frames behind it (Held counts them).
+func (p journalPlan) lost() error {
+	var all []error
+	for _, w := range p.Witnesses {
+		var confirmed uint64
+		for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
+			confirmed = max(confirmed, r.Confirmed[w.Node])
+		}
+		if confirmed > w.Disk.Held {
+			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: a disk lost data, so its witness cannot say what it was told. Keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
+}
+
+func results(witnesses []tornwitness.Witness) (out []tornwitness.Result) {
+	for _, w := range witnesses {
+		out = append(out, w.Disk)
+	}
+	return out
+}
+
+// kindShown names a record kind, and says of the few kinds that no client's write is in
+// them. Of every other one it says that a write can depend on it.
+func kindShown(kind uint16) string {
+	about := "a client's write can depend on it"
+	switch kind {
+	case record.NormalOpen, record.NormalSeal:
+		about = "bookkeeping of the journal; no client's write is in it"
+	case record.NormalFrontierKind:
+		about = "a checkpoint of what this node holds; no client's write is in it"
+	case record.NormalSourceReleaseKind:
+		about = "the release of a trim; no client's write is in it"
+	}
+	return fmt.Sprintf("record kind %d, %s: %s", kind, record.NormalKindName(kind), about)
+}
+
 // shownBy is what the cut bytes still say about the write. Their header has no checksum
 // of its own, so this is a hint; the stream and the sequence in it were checked.
 func shownBy(end *segment.OwnCutEnd) string {
@@ -297,12 +378,12 @@ func shownBy(end *segment.OwnCutEnd) string {
 	case len(b) < kindAt+2:
 		return "too short to show what was written"
 	case len(b) < creatorAt+32:
-		return fmt.Sprintf("record kind %d; too short to show the operation", binary.BigEndian.Uint16(b[kindAt:]))
+		return kindShown(binary.BigEndian.Uint16(b[kindAt:])) + "\n           too short to show the operation"
 	}
 	var operation, incarnation record.UUID
 	copy(operation[:], b[operationAt:])
 	copy(incarnation[:], b[creatorAt+16:])
-	return fmt.Sprintf("record kind %d, operation %s, daemon incarnation %s", binary.BigEndian.Uint16(b[kindAt:]), operation, incarnation)
+	return fmt.Sprintf("%s\n           operation %s, daemon incarnation %s", kindShown(binary.BigEndian.Uint16(b[kindAt:])), operation, incarnation)
 }
 
 func (p journalPlan) head() string {
@@ -310,27 +391,42 @@ func (p journalPlan) head() string {
 	if p.Seal {
 		what = fmt.Sprintf("a seal, before frame %d", p.Question.Sequence)
 	}
+	authority := "installed"
+	if !p.Authority {
+		authority = "NONE is installed here. A node that only an earlier one named, and that\n           has no journal on any of the disks, is not known and not asked"
+	}
 	return fmt.Sprintf(`DRY RUN: nothing was changed.
-node:      %s
+node:      %s, %s starts
+authority: %s
 journal:   %s
 cut end:   %s, %d bytes, sha256 %s
            %s
 last kept: frame %d, sha256 %s
-`, p.Node, tornwitness.StreamText(p.Question.Stream), what, p.Length, p.SHA256, p.Shown, p.LastWhole, p.LastSum)
+`, p.Node, countOf(p.Question.Starts), authority, tornwitness.StreamText(p.Question.Stream), what, p.Length, p.SHA256, p.Shown, p.LastWhole, p.LastSum)
 }
 
-func askWitnesses(output io.Writer, p journalPlan, missing []fsapi.UUID) error {
+// countOf is the number in a tornwitness.StartsText.
+func countOf(starts string) string {
+	count, _, _ := strings.Cut(starts, "-")
+	return count
+}
+
+func (j *stoppedJournal) askWitnesses(output io.Writer, p journalPlan, missing []fsapi.UUID) error {
 	_, err := fmt.Fprintf(output, `%s
 Nothing on this node's disk names it. Every other node has to answer too. Stop
 replication on all nodes, and leave it stopped until the repair is done. Then run
 this on each of the nodes below, and bring the file that it writes here:
 
-  homelabfs journal-witness --config FILE --disposable-validation --stream %s --sequence %d > WITNESS
+  homelabfs journal-witness --config FILE --disposable-validation --stream %s --sequence %d --end %s --origin-starts %s > WITNESS
 
-`, p.head(), tornwitness.StreamText(p.Question.Stream), p.Question.Sequence)
+`, p.head(), tornwitness.StreamText(p.Question.Stream), p.Question.Sequence, p.Question.End, p.Question.Starts)
 	for _, id := range missing {
+		note := ""
+		if slices.Index(j.peers, id) >= j.listed {
+			note = ", which only a disk still knows. If it is gone for good, the journal stays as it is"
+		}
 		if err == nil {
-			_, err = fmt.Fprintf(output, "  missing: node %s\n", id)
+			_, err = fmt.Fprintf(output, "  missing: node %s%s\n", id, note)
 		}
 	}
 	if err == nil {
@@ -345,10 +441,14 @@ func (p journalPlan) print(output io.Writer, j *stoppedJournal, v repairJournalF
 	fmt.Fprintf(&b, "evidence:  the bytes are moved unchanged to\n           %s\n           with this plan in a .json file beside them\n", filepath.Join(j.root.HostPath(), p.Evidence))
 	line := func(node string, r tornwitness.Result) {
 		fmt.Fprintf(&b, "read:      node %s: %d frames in %d files; it has the journal up to frame %d\n", node, r.Frames, r.Files, r.Held)
+		for _, c := range r.Cut {
+			fmt.Fprintf(&b, "           on it, journal %s ends in a cut frame %d: %s\n", c.Journal, c.Sequence, c.Kind)
+		}
 	}
 	line(p.Node, p.Own)
 	for _, w := range p.Witnesses {
 		line(w.Node, w.Disk)
+		fmt.Fprintf(&b, "           asked %s, after %s starts\n", w.Made, countOf(w.Starts))
 	}
 	fmt.Fprintf(&b, "plan:      %s\n\n%s\nTo set it aside:\n  homelabfs journal-repair-tail --config %s --disposable-validation", p.Digest, journalStake, v.config)
 	if v.journal != "" {

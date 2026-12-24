@@ -9,9 +9,29 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
+
+// currentStore asks the store in dir, if it is one, for its current checkpoint. The scan
+// reads the files that are there; only the store can say that the one that counts is gone.
+// A directory without the two IDs in its path is no store, and just read.
+func (s *scan) currentStore(ctx context.Context, dir string) error {
+	parts := strings.Split(dir, "/")
+	if len(parts) != 3 || parts[0] != closurestore.Root {
+		return nil
+	}
+	cluster, err := fsapi.ParseUUID(parts[1])
+	closure, err2 := fsapi.ParseUUID(parts[2])
+	if err != nil || err2 != nil {
+		return nil
+	}
+	if _, _, err := closurestore.ReadCurrent(ctx, s.root, cluster, closure); err != nil {
+		return unread(dir, err)
+	}
+	return nil
+}
 
 // closure takes a file of the closure checkpoints. Archives and claims are read wherever
 // they are. A baseline needs the manifest that names it, so it is read with that one; one
@@ -20,11 +40,14 @@ import (
 func (s *scan) closure(ctx context.Context, name string, raw []byte) error {
 	base := path.Base(name)
 	switch {
+	case strings.HasPrefix(base, "tmp-"):
+		return s.take(name, func(n *names) error { n.unpublished(raw); return nil })
 	case strings.HasPrefix(base, "manifest-"):
 		return s.manifest(ctx, name, raw)
 	case strings.HasPrefix(base, "artifact-") && closurestore.IsArchive(raw):
 		return s.take(name, func(n *names) error {
 			stream, in, err := closurestore.ArchiveFrames(raw, func(_ record.NormalRef, frame []byte) error { return n.frame(frame) })
+			s.nodes[stream.Origin] = true
 			s.archived[stream] = append(s.archived[stream], span{in.First, in.Last})
 			return err
 		})

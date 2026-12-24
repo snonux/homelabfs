@@ -8,13 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
-const witnessFormat = "homelabfs.journal-witness/1"
+const witnessFormat = "homelabfs.journal-witness/2"
 
 // MaxWitness bounds a witness file: maxFound findings with their paths need far less.
 const MaxWitness = 1 << 20
@@ -23,8 +25,13 @@ const MaxWitness = 1 << 20
 // origin. Nothing signs it: whoever may run commands on the nodes is trusted. Check finds
 // a file that was cut or changed by accident.
 type Witness struct {
-	Format   string   `json:"format"`
-	Node     string   `json:"node"`
+	Format string `json:"format"`
+	Node   string `json:"node"`
+	// Starts and Made say when the node was asked: how often its daemon had started, and
+	// the time of its clock. Nothing can compare them with the node's state of today, so
+	// they are for the operator.
+	Starts   string   `json:"starts"`
+	Made     string   `json:"made"`
 	Question Question `json:"question"`
 	Disk     Result   `json:"disk"`
 	Check    string   `json:"check"`
@@ -72,11 +79,31 @@ func DecodeWitness(raw []byte) (w Witness, err error) {
 type questionText struct {
 	Stream   string `json:"stream"`
 	Sequence uint64 `json:"sequence"`
+	End      string `json:"end"`
+	Starts   string `json:"origin_starts"`
+}
+
+// EndText names a cut end by its length and hash.
+func EndText(length uint64, sum record.Hash) string { return fmt.Sprintf("%d-%x", length, sum) }
+
+// StartsText names the state of a node by the incarnations that its control directory
+// has, one for each start. Every start adds one and none is removed, so the text is another
+// one after each. The files have no order that could say which is the latest.
+func StartsText(incarnations []string) string {
+	sorted := slices.Sorted(slices.Values(incarnations))
+	return fmt.Sprintf("%d-%x", len(sorted), sha256.Sum256([]byte(strings.Join(sorted, "\n"))))
+}
+
+var markText = regexp.MustCompile(`^[0-9]+-[0-9a-f]{64}$`)
+
+// Valid reports whether q is a whole question.
+func (q Question) Valid() bool {
+	return q.Sequence > 0 && markText.MatchString(q.End) && markText.MatchString(q.Starts)
 }
 
 // MarshalJSON writes the stream as an operator types it.
 func (q Question) MarshalJSON() ([]byte, error) {
-	return json.Marshal(questionText{StreamText(q.Stream), q.Sequence})
+	return json.Marshal(questionText{StreamText(q.Stream), q.Sequence, q.End, q.Starts})
 }
 
 // UnmarshalJSON reads MarshalJSON.
@@ -85,7 +112,7 @@ func (q *Question) UnmarshalJSON(raw []byte) (err error) {
 	if err := json.Unmarshal(raw, &t); err != nil {
 		return err
 	}
-	q.Sequence = t.Sequence
+	q.Sequence, q.End, q.Starts = t.Sequence, t.End, t.Starts
 	q.Stream, err = ParseStream(t.Stream)
 	return err
 }

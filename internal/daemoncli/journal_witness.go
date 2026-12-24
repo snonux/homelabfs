@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -23,25 +24,32 @@ import (
 // or past the cut one? It only reads, and it needs this node's replication stopped: what a
 // running one holds in memory can still reach the disk.
 
-func runJournalWitness(ctx context.Context, args []string, output, stderr io.Writer) (retErr error) {
+// parseWitness returns the configuration file and the question.
+func parseWitness(args []string, stderr io.Writer) (config string, q tornwitness.Question, err error) {
 	f := flag.NewFlagSet("journal-witness", flag.ContinueOnError)
 	f.SetOutput(stderr)
-	config := f.String("config", "", "this node's configuration file")
+	f.StringVar(&config, "config", "", "this node's configuration file")
 	validation := f.Bool("disposable-validation", false, "required: the volume holds disposable data only")
 	stream := f.String("stream", "", "the journal, as journal-repair-tail prints it")
-	sequence := f.Uint64("sequence", 0, "the cut frame, as journal-repair-tail prints it")
+	f.Uint64Var(&q.Sequence, "sequence", 0, "the cut frame, as journal-repair-tail prints it")
+	f.StringVar(&q.End, "end", "", "the length and hash of the cut end, as journal-repair-tail prints them")
+	f.StringVar(&q.Starts, "origin-starts", "", "the starts of the journal's node, as journal-repair-tail prints them")
 	if err := f.Parse(args); err != nil {
+		return config, q, err
+	}
+	if config == "" || !*validation || *stream == "" || !q.Valid() || f.NArg() != 0 {
+		return config, q, errors.New("journal-witness requires --config FILE --disposable-validation --stream NAME --sequence N --end END --origin-starts STARTS, as journal-repair-tail prints them")
+	}
+	q.Stream, err = tornwitness.ParseStream(*stream)
+	return config, q, err
+}
+
+func runJournalWitness(ctx context.Context, args []string, output, stderr io.Writer) (retErr error) {
+	config, q, err := parseWitness(args, stderr)
+	if err != nil {
 		return err
 	}
-	if *config == "" || !*validation || *stream == "" || *sequence == 0 || f.NArg() != 0 {
-		return errors.New("journal-witness requires --config FILE --disposable-validation --stream NAME --sequence N, as journal-repair-tail prints them")
-	}
-	q := tornwitness.Question{Sequence: *sequence}
-	var err error
-	if q.Stream, err = tornwitness.ParseStream(*stream); err != nil {
-		return err
-	}
-	j, err := openStoppedJournal(ctx, *config)
+	j, err := openStoppedJournal(ctx, config)
 	if err != nil {
 		return err
 	}
@@ -52,7 +60,10 @@ func runJournalWitness(ctx context.Context, args []string, output, stderr io.Wri
 	case q.Stream.Origin == j.node:
 		return errors.New("the journal is of this node: run journal-repair-tail here, and journal-witness on every other node")
 	}
-	w := tornwitness.Witness{Node: j.node.String(), Question: q}
+	w := tornwitness.Witness{Node: j.node.String(), Question: q, Made: time.Now().UTC().Format(time.RFC3339)}
+	if w.Starts, err = j.starts(); err != nil {
+		return fmt.Errorf("no witness: %w", err)
+	}
 	if w.Disk, err = j.scan(ctx, q, nil); err != nil {
 		return fmt.Errorf("no witness: %w", err)
 	}
@@ -68,8 +79,11 @@ func runJournalWitness(ctx context.Context, args []string, output, stderr io.Wri
 // cannot start before close.
 type stoppedJournal struct {
 	c                     Config
+	configFile            string
 	node, cluster, volume fsapi.UUID
-	peers                 []fsapi.UUID // every other node that is or was admitted
+	peers                 []fsapi.UUID // every other node that is known to be or to have been one
+	listed                int          // so many of them, the first, are in the cluster file or the authority
+	authority             bool         // one is installed
 	lock                  *os.File
 	root                  *vfs.OS
 }
@@ -85,7 +99,7 @@ func openStoppedJournal(ctx context.Context, configFile string) (*stoppedJournal
 	if err := checkNode(c); err != nil {
 		return nil, err
 	}
-	j := &stoppedJournal{c: c}
+	j := &stoppedJournal{c: c, configFile: configFile}
 	if j.node, err = fsapi.ParseUUID(c.NodeID); err != nil {
 		return nil, err
 	}
@@ -114,23 +128,11 @@ func openStoppedJournal(ctx context.Context, configFile string) (*stoppedJournal
 
 func (j *stoppedJournal) close() error { return errors.Join(j.root.Close(), j.lock.Close()) }
 
-// scan reads the journal root and the two files beside it that hold records: the
-// snapshot record book with its older form, and the installed authority.
+// scan reads the journal root, and what else of the control directory can hold a record.
 func (j *stoppedJournal) scan(ctx context.Context, q tornwitness.Question, own *segment.OwnCutEnd) (tornwitness.Result, error) {
-	files := []string{filepath.Join(j.c.ControlDir, snapshotBookName), filepath.Join(j.c.ControlDir, snapshotOldLogName)}
-	if j.c.AllOriginAuthority != "" {
-		files = append(files, j.c.AllOriginAuthority)
-	}
-	var extra []tornwitness.Extra
-	for _, name := range files {
-		raw, err := readRegular(name, maxRecordBook)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return tornwitness.Result{}, err
-		}
-		extra = append(extra, tornwitness.Extra{Name: filepath.Base(name), Data: raw})
+	extra, err := j.controlRecords(ctx)
+	if err != nil {
+		return tornwitness.Result{}, err
 	}
 	return tornwitness.Scan(ctx, j.root, q, own, extra...)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 // red names its finding; it is green once that is cured.
 
 // clearCuts are the lengths at which the last frame of the peer's journal, cut there,
-// leaves the answer clear.
+// leaves the answer clear and is not listed as cut, with its place and its kind.
 func clearCuts(t *testing.T, raw []byte) (out []int) {
 	t.Helper()
 	peer := streamBy(11, 21)
@@ -30,7 +31,11 @@ func clearCuts(t *testing.T, raw []byte) (out []int) {
 		if err != nil {
 			t.Fatalf("%d bytes: %v", size, err)
 		}
-		if r.Clear() {
+		told := CutRecord{Journal: StreamText(peer), Sequence: 4, Kind: "too short to show the kind"}
+		if size >= 14 {
+			told.Kind = record.NormalKindName(binary.BigEndian.Uint16(raw[12:]))
+		}
+		if r.Clear() && !slices.Equal(r.Cut, []CutRecord{told}) {
 			out = append(out, size)
 		}
 	}
@@ -38,7 +43,8 @@ func clearCuts(t *testing.T, raw []byte) (out []int) {
 }
 
 // Claims b and d: a cut frame whose kind is on the disk, and that is of a kind that names
-// frames of other streams, passes in silence if it was cut before the name.
+// frames of other streams, passes in silence if it was cut before the name. It was never
+// durable, so it does not refuse (F7): the witness and the plan list it.
 func TestReviewHb5CutRecordSaysThatItWasCut(t *testing.T) {
 	peer := streamBy(11, 21)
 	ref := record.NormalRef{Stream: torn, Sequence: asked, Creator: record.Launch{Node: torn.Origin, Incarnation: id(91)}, Kind: record.NormalChoiceKind, SHA256: record.Hash{1}}

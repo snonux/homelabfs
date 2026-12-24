@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"reflect"
 )
@@ -530,6 +531,14 @@ func (w *wire) request(v reflect.Value) {
 	if w.err == nil {
 		w.err = validate(v.Interface())
 	}
+}
+
+// NormalKindName is the name of a record kind for a person.
+func NormalKindName(kind uint16) string {
+	if payload := normalPayload(kind); payload != nil {
+		return reflect.TypeOf(payload).Name()
+	}
+	return fmt.Sprintf("unknown kind %d", kind)
 }
 
 // NormalPayloads returns an empty payload of every record kind, for a check that must

@@ -2,10 +2,12 @@ package daemoncli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -61,10 +63,26 @@ func (s *catchUpCluster) command(m int, name string, args ...string) (string, er
 	return out.String(), err
 }
 
+// ask returns the flags of journal-witness that journal-repair-tail prints for frame n of
+// stream, as its origin's disk is now.
+func (s *catchUpCluster) ask(stream record.OriginStream, n uint64) []string {
+	s.t.Helper()
+	m := slices.IndexFunc(s.configs[:], func(c Config) bool { return c.NodeID == stream.Origin.String() })
+	raw, err := os.ReadFile(s.framePath(m, "origin-v3", stream, n))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.t.Fatal(err)
+	}
+	starts, err := (&stoppedJournal{c: s.configs[m]}).starts()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return []string{"--stream", tornwitness.StreamText(stream), "--sequence", fmt.Sprint(n), "--end", tornwitness.EndText(uint64(len(raw)), sha256.Sum256(raw)), "--origin-starts", starts}
+}
+
 // witness runs journal-witness on daemon m's disk and returns the file.
 func (s *catchUpCluster) witness(m int, stream record.OriginStream, n uint64) (string, tornwitness.Witness) {
 	s.t.Helper()
-	out, err := s.command(m, "journal-witness", "--stream", tornwitness.StreamText(stream), "--sequence", fmt.Sprint(n))
+	out, err := s.command(m, "journal-witness", s.ask(stream, n)...)
 	if err != nil {
 		s.t.Fatalf("daemon %d: %v", m, err)
 	}
@@ -97,7 +115,7 @@ func TestJournalRepairTail(t *testing.T) {
 	if _, err := s.command(1, "journal-repair-tail"); err == nil || !strings.Contains(err.Error(), "replication runs on this node") {
 		t.Fatalf("beside a running daemon: %v", err)
 	}
-	if _, err := s.command(0, "journal-witness", "--stream", tornwitness.StreamText(earlier), "--sequence", "6"); err == nil || !strings.Contains(err.Error(), "replication runs on this node") {
+	if _, err := s.command(0, "journal-witness", s.ask(earlier, 6)...); err == nil || !strings.Contains(err.Error(), "replication runs on this node") {
 		t.Fatalf("a witness of a running daemon: %v", err)
 	}
 	s.stop()
@@ -254,6 +272,14 @@ func (s *catchUpCluster) closureNames(stream record.OriginStream, claimFiles boo
 	if err := os.CopyFS(filepath.Join(root, "closure-v3"), os.DirFS(from)); err != nil {
 		t.Fatal(err)
 	}
+	if err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error { // the copy has other modes
+		if err == nil && !d.IsDir() {
+			err = os.Chmod(name, 0o600)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	disk, err := vfs.NewOS(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +415,7 @@ func TestJournalRepairOfSeveral(t *testing.T) {
 		s.tear(1, stream, 4, nextFrame(t, stream, 4), 180)
 		streams = append(streams, stream)
 	}
-	if _, err := s.command(0, "journal-witness", "--stream", tornwitness.StreamText(streams[0]), "--sequence", "4"); err == nil {
+	if _, err := s.command(0, "journal-witness", s.ask(streams[0], 4)...); err == nil {
 		t.Fatal("a witness without a journal directory")
 	}
 	for _, m := range []int{0, 2} {
@@ -400,7 +426,7 @@ func TestJournalRepairOfSeveral(t *testing.T) {
 	if _, err := s.command(1, "journal-repair-tail"); err == nil || !strings.Contains(err.Error(), streams[0].Journal.String()) || !strings.Contains(err.Error(), streams[1].Journal.String()) {
 		t.Fatalf("two journals: %v", err)
 	}
-	if _, err := s.command(1, "journal-witness", "--stream", tornwitness.StreamText(streams[0]), "--sequence", "4"); err == nil {
+	if _, err := s.command(1, "journal-witness", s.ask(streams[0], 4)...); err == nil {
 		t.Fatal("a node is its own witness")
 	}
 	for _, stream := range streams {
@@ -439,6 +465,7 @@ func TestJournalRepairFlags(t *testing.T) {
 		{"journal-repair-tail", "--config", "/none"},
 		{"journal-witness", "--config", "/none", "--disposable-validation"},
 		{"journal-witness", "--config", "/none", "--disposable-validation", "--stream", "x", "--sequence", "1"},
+		{"journal-witness", "--config", "/none", "--disposable-validation", "--stream", "x", "--sequence", "1", "--end", "1-ab", "--origin-starts", "x"},
 	} {
 		if err := Run(t.Context(), args, io.Discard, io.Discard); err == nil {
 			t.Errorf("%q passes", args)
