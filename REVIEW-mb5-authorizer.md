@@ -566,9 +566,11 @@ part 8 should say that it is missing.
 
 ## The seven tests that were turned round
 
-They are those of H1 to H4, J1 and J2b, and `TestAnswersThatTheTakeoverSpecsRefuse`, now `TestAnswersAsTheTakeoverSpecsDecide`.
-**None was weakened.** Each still makes the same situation and now asks for the opposite result. In the seventh, two cases stay accepted and the
-third, a tombstone with a grant, is refused; that is what part 8 says. Three other tests now send a refused request twice, before and
+The quick set names seven tests that are on `main` and gone here: `TestAnswersThatTheTakeoverSpecsRefuse`, now
+`TestAnswersAsTheTakeoverSpecsDecide`, and six gap tests. I looked at the first one now. The six belong to findings whose cures I checked
+in the third part and in `REVIEW-mb5-before-run.md`. The six gap tests of H1 to H4, J1 and J2b never reached `main`; they were turned round too, and I read each.
+**None was weakened.** Each still makes the same situation and now asks for the opposite result. In `TestAnswersAsTheTakeoverSpecsDecide`, two cases stay accepted and the
+third, a tombstone with a grant, is refused; that is what part 8 says. Some other tests now send a refused request twice, before and
 after the 120 s, and still end with the same outcome.
 
 ## Part 8 against the code
@@ -578,3 +580,14 @@ who ends each wait. The seven differences of the fourth part are settled. Two re
 
 - Part 8 does not say that an interrupted write is no incident; `Fence-store.md` does.
 - Its table "who ends it" has no row for a new allowlist; that of `Fence-store.md` has one.
+
+## Checks of the fifth part
+
+| Check | Result |
+|---|---|
+| My 8 new tests, with `-race` | pass; the three gap tests of K1 and K2 show their gaps |
+| Each cure taken out, 7 variants | each fails at least one test |
+| `python3 tools/quickset.py` on `d2cb6259`, which holds `be656e3e` | PASS, 249 s. Its seven notes are the seven tests above; the merge has to say so |
+| Trial merge with `main` at `2b64b688` | no conflict |
+
+Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
