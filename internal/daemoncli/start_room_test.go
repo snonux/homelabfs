@@ -3,10 +3,12 @@
 package daemoncli
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"syscall"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -191,5 +194,84 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
 			fillSmallFiles(t, dir, tc.size, 0)
 		})
+	}
+}
+
+// A person can let a start through that only the bound refuses (review of el5, F3), by a flag
+// that the refusal names. The start then works or runs out of space in the middle; the
+// acknowledged data is there in both cases, and opens with room.
+func TestStartWithLessSpace(t *testing.T) {
+	const files = 40
+	c := trimVolume(t)
+	onSmallDisk(t, c, "64m")
+	l := openVolumeWith(t, c, nfsDefault)
+	putTailFiles(t, l, 0, files)
+	closeTrimVolume(t, l)
+	ballast := filepath.Join(c.VolumeDir, "ballast")
+	worked, failed := 0, 0
+	for free := uint64(100 << 10); free < 3<<20; free += 400 << 10 {
+		if err := os.WriteFile(ballast, make([]byte, freeOf(t, c.VolumeDir)-free), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := namesIn(t, c.VolumeDir)
+		_, err := openLocalWith(t.Context(), c, nfsDefault)
+		if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "--"+tightStartFlag) {
+			t.Fatalf("%d bytes are free: %v", free, err)
+		}
+		if !slices.Equal(before, namesIn(t, c.VolumeDir)) {
+			t.Fatal("the refused start changed the volume")
+		}
+		tight := c
+		tight.tightStart = true
+		if l, err := openLocalWith(t.Context(), tight, nfsDefault); err == nil {
+			worked++
+			readTailFiles(t, l, files)
+			if err := l.close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			failed++
+			t.Logf("%d bytes: %.200v", free, err)
+		}
+		if err := os.Remove(ballast); err != nil {
+			t.Fatal(err)
+		}
+		l := openVolumeWith(t, c, nfsDefault)
+		checkTailFiles(t, l, files)
+		closeTrimVolume(t, l)
+	}
+	t.Logf("%d starts worked, %d ran out of space", worked, failed)
+	if worked == 0 || failed == 0 {
+		t.Fatal("want both")
+	}
+}
+
+// readTailFiles is checkTailFiles with no reference and no pin, which need space.
+func readTailFiles(t *testing.T, l *localService, n int) {
+	t.Helper()
+	for i := range n {
+		name, data := tailFile(i)
+		o := send(t, l, fsapi.Command{Operation: fsapi.Lookup, Parent: l.service.FrontendInfo().Root, Name: name, Unreferenced: true})
+		h := send(t, l, fsapi.Command{Operation: fsapi.Open, Object: o.Attr.Object, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly}}).Handle
+		if got := send(t, l, fsapi.Command{Operation: fsapi.Read, Handle: h, Size: 1 << 16}); !bytes.Equal(got.Data, data) {
+			t.Fatalf("%s: %d bytes", name, len(got.Data))
+		}
+		send(t, l, fsapi.Command{Operation: fsapi.Release, Handle: h})
+	}
+}
+
+func TestStartWithLessSpaceIsForNFSServe(t *testing.T) {
+	for _, args := range [][]string{{"serve"}, {"mount"}, {"nfs-supervise"}, {"nfs-serve", "--refuse-all"}} {
+		_, err := parseVolumeFlags(append(args, "--config", "/x", "--disposable-validation", "--"+tightStartFlag), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), tightStartFlag) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	v, err := parseVolumeFlags([]string{"nfs-serve", "--config", "/x", "--disposable-validation"}, io.Discard)
+	if err != nil || v.tightStart {
+		t.Fatal(v, err)
+	}
+	if v, err = parseVolumeFlags([]string{"nfs-serve", "--config", "/x", "--disposable-validation", "--" + tightStartFlag}, io.Discard); err != nil || !v.tightStart {
+		t.Fatal(v, err)
 	}
 }
