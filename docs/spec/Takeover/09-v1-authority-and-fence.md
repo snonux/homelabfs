@@ -552,7 +552,8 @@ procedure, external copy and reader (lb5) exist as code and documents only.
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
      Prepared on the branch `mb5-5c-on`; merged only in the
      [window](../../lab/Fence-store.md#one-window-for-all-of-it).
-6. **Collateral** inventory, then the controller **Authorizer**.
+6. **Collateral** inventory ([code](../Fence-store.md#collateral-inventory), used by
+   nothing), then the controller **Authorizer**, which is open.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
 8. **Broker process,** off by default, one operation per run, then the lab
    evidence: the exercise and management access under a guest partition.
@@ -564,7 +565,7 @@ independent fencing review before the next:
 |---|---|---|
 | 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
 | 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, review pending** |
-| 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
+| 3 | 6 | collateral first: the Authorizer signs what the inventory shows. **Inventory built, review pending;** the Authorizer is next |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
 | next | 5b, the code | before 5c in any case. **Built;** review 2 passed, its N1 to N5 closed |

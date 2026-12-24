@@ -253,7 +253,7 @@ func predecessorVolumes(req codec.Request) []record.UUID {
 // checkCollateral requires every role found on the VM, every predecessor
 // volume and every covered view to be enumerated by the plan.
 func (b *Broker) checkCollateral(ctx context.Context, req codec.Request, t codec.EnrolledTarget, pt PlanTarget) error {
-	roles, err := b.cfg.Collateral.Roles(ctx, t)
+	roles, err := b.cfg.Collateral.Roles(ctx, t, req)
 	if err != nil {
 		return fmt.Errorf("%w: inventory of %s: %v", ErrCollateral, t.Name, err)
 	}
