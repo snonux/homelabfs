@@ -1,0 +1,139 @@
+PASS with conditions
+
+# Independent review of el5-full-dataset 790eac20
+
+**What:** the reserve of a full dataset for `nfs-serve` on one node, against
+`docs/spec/Durability/05-full-dataset.md` and 5.3 "Short of space". No product code was
+changed. **Tests:** branch `el5-review-tests`, afd1934e: `internal/fsservice/el5_review_test.go`
+and `internal/daemoncli/el5_review_test.go`. `TestReviewEl5F<N>_*` are the findings and red;
+the others are guards and green. Run on tmpfs and on ext4 in a loop device. **There was no
+ZFS here:** what this report says about ZFS is worked out, not measured.
+
+The core holds. Growth stops with `NO_SPACE` before anything is written, the sum does not
+drift, nothing acknowledged was lost, and a full disk no longer stops the volume in the
+middle of a write. The findings are about the start after that.
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| C1 (F3) | A refused start needs a way past the bound: an explicit key or flag, or a start that tries and takes its own part of a workspace away again if it fails | before the merge |
+| C2 (F1, F2, F4) | Three sentences of the text are not true and are corrected (below) | before the merge |
+| C3 (F1) | A truncate may not use up the part for the next start without giving room back | before a lab window that fills a dataset |
+| C4 (F2) | Old workspaces are removed, or a dataset with a tight quota is used only with `trim` | before a lab window that fills a dataset without `trim` |
+| C5 | The bounds measured on ZFS: 128 KiB records, `compression=off`, small files, files over one record, `copies=2`, a snapshot. Until then `copies` over 1 is named as not covered | before the reserve counts as proven for the lab |
+
+## Findings
+
+**F1. One client can use up the room of the next start.** Truncate to smaller is a
+removing command, so it may go below the part for the start. It costs two frames and their
+index and gives back nothing when it cuts one byte. On a full volume in 48 MiB, 5,912 cuts
+of one byte left 17.2 MB free; a start then needs 29.9 MB. The volume serves on, but after
+the next stop or kill it is refused. The text says that this part "is used up only if others
+fill the pool": not so. Unlinks are bounded by the number of names; truncates are not. A
+cure: a truncate that frees less than it costs stops at the pins' threshold.
+`TestReviewEl5F1_TruncatesEatTheRoomOfTheNextStart`.
+
+**F2. Without `trim` a full volume opens again once, not twice.** Every start leaves its
+workspace behind (three starts of the daemon, three more workspaces), and the reserve has
+room for one start. In 64 MiB: filled, stopped, started; the second start needs 24.3 MB and
+12.6 MB are free. So two restarts, or one supervisor that restarts twice, end in a refused
+start. Before el5 the volume did not open even once, so this is no step back, but the text and
+`NFS-guest-path.md` say "the volume opens again" without the limit. Emptying the volume after
+the first start helps the next start, but not the client: with 30.0 MB free and no file left,
+a write of 1,000 bytes gets `NO_SPACE`, because the reserve follows the highest payload ever
+held and never falls. `TestReviewEl5F2_*`, `TestReviewEl5EachStartLeavesAWorkspace`.
+
+**F3. A volume that starts today can be refused.** The bound is 1.1 to 2.5 times what a
+start really takes (table below). A volume of 60 files of 129 KiB, filled without the
+reserve, started, read back whole and stopped cleanly with 12.0 MiB free, 2.8 MiB left over.
+The bound is 16.8 MiB and refuses it. The text admits this and calls it the safe side. That
+is right as a default, but nothing overrides it: whoever cannot raise the quota cannot reach
+his data, though the start would work. 5.3 says that a volume is never refused for being
+small. `TestReviewEl5F3_AStartThatFitsIsRefused`.
+
+**F4. Rename and overwriting in place are refused; 5.3 counts them as not growing.** An
+NFS client turns the unlink of a file it has open into a rename to `.nfsXXXX`, so on a full
+volume `rm` of an open file fails with "no space". A rename over an existing file, which
+frees one, fails too. The journal's own limits draw the line in the same place, so it is a
+defensible choice (each of them does take journal), but it is missing from "What is decided
+otherwise than in 5.3". `TestReviewEl5F4_WhatAFullVolumeRefuses`.
+
+Small, no condition:
+
+- "The log says once" is not exact: a small and a large write in turn at the edge give two
+  lines for each pair (22 lines for 11 pairs), because the threshold contains the command.
+- `df` on the client shows only what is left of the logical budget, not the reserve: it can
+  show free space while every write gets "no space". It was so before.
+- A new volume took its first small file on 1 MiB; it now needs about 5.5 MiB.
+
+## The questions
+
+**Can an existing volume be refused or stop serving?** Refused at its start: yes, F3 and
+F2. Stop serving: no; it answers reads and removes. But growth ends earlier than before,
+and without `trim` after some restarts for good (F2).
+
+**The bounds.** What a start took at the most, looked at every 0.2 ms, against `StartDisk`,
+on ext4:
+
+| Volume | Taken, KiB | Said, KiB | Times |
+|---|---:|---:|---:|
+| 400 empty files | 4,744 | 8,276 | 1.7 |
+| 400 files of 2 bytes | 7,696 | 10,678 | 1.4 |
+| 400 files of 5,000 bytes | 9,292 | 12,280 | 1.3 |
+| 60 files of 129 KiB | 9,024 | 17,210 | 1.9 |
+| 20 files of 600 KiB | 12,608 | 13,900 | 1.1 |
+| 60 files of 512 KiB, each removed again | 1,268 | 3,190 | 2.5 |
+
+It was never too low there. On ZFS with 4 KiB sectors, worked out:
+
+- *An object:* a directory (one block, metadata twice) 8 KiB, the identity 4 KiB, up to three
+  dnodes twice 3 KiB: about 15 of the 16 KiB. A file over one record has an indirect block as
+  well, 8 KiB, so about 23 KiB; the frames' 1 KiB and the rounding to whole records must
+  carry the rest. It is tight, not wrong.
+- *8 KiB sectors* roughly double the small blocks: over the bound for many small files.
+- *`copies=2` or 3* takes everything twice or three times, the payload too, while `statfs`
+  gives the space before the copies. The reserve is then too small by that factor. The text
+  does not say so.
+- *Compression* only makes the need smaller; the payload counts without it.
+- *128 KiB records* are in the payload's rounding. Many small overwrites in different records
+  within one transaction group can hold old and new records at once; a command is charged
+  256 KiB, which covers it. The author's measurement has no unsynced writes beside, and the
+  payload is written so.
+
+**Drift.** None found. 900 random commands each for three seeds, with and without `trim`:
+create, truncating open, rename over, unlink with an open handle, truncate up and down, writes
+with holes, refused commands, kills and starts. The sum equalled the sizes of the payload
+files at every look, and their blocks never exceeded it. After a disk that ended in the
+middle, also with `trim`, where the kept workspace is the only way in, the volume opened and
+held all that was acknowledged (48 sizes, 27 of them blocked).
+
+**Removes, a kill, a start.** Unlinks leave the start its room; truncates do not (F1).
+
+**Many clients.** One worker asks and writes, so nothing gets between the question and the
+write but others on the same pool. 24 clients at once up to the end: the service stayed up and
+the next start had room.
+
+**`statfs`.** By reading and by what is known of ZFS: the free space it gives already
+honours the quota and the reference quota, the parents' quotas and an own reservation or
+reference reservation, and leaves out the pool's slop. So the question is right in all these
+cases; user and project quotas are not in it. How late it is: the author's own numbers are
+at most 1.8 MiB with 16 to 64 MiB left, which 4 MiB of slack covers. The 40 MiB were seen
+only gigabytes from the end.
+
+**Cost.** 8 to 57 microseconds for a command (question and the published number together), not
+growing with the history up to 9,000 frames. Nothing beside a synced write. A start reads the
+journal once more, only below 1 GiB free.
+
+**A reserve that follows the content, instead of fixed sizes: right.** 5.3's sizes are
+for a store that is kept, where a start needs next to nothing. Without `trim` a start needs
+the whole payload and history again, which no fixed size covers, and 40 MiB of a 64 MiB
+budget would be too much for a small volume. The price is that the number moves with what
+the client does (F1) and without `trim` only upwards (F2). With `trim` both 5.3 and this one
+agree in kind, and `trim` is the setting in which a full dataset really is harmless.
+
+## Runs
+
+The quick set on afd1934e against 3325fdff took 296 s: every step passes but the changed
+tests of `internal/fsservice`, where exactly the red tests of F1 to F4 fail. The author's
+tests there pass. No full suite was run.
