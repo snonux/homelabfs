@@ -235,9 +235,7 @@ func TestARepeatedGrantIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision, audits := r.guardRevision(), len(r.audit())
-	half := []codec.NodeLaunch{freshLaunch(), freshLaunch(), freshLaunch()}
-	half[1].Launch, half[2].Incarnation = uid(0xf3), uid(0xf4)
-	for _, l := range half { // one shared identity is enough
+	for _, l := range repeats(freshLaunch()) {
 		if err := r.authorize(l); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), freshLaunch().Launch.String()) && l.Launch == freshLaunch().Launch || !strings.Contains(err.Error(), "draw new identities") {
 			t.Errorf("%v: %v", l, err)
 		}
@@ -252,6 +250,13 @@ func TestARepeatedGrantIsRefused(t *testing.T) {
 	if err := r.firstCheck(mustComplete(t, r, on(t, freshLaunch(), 2)), freshLaunch()); err != nil {
 		t.Error(err)
 	}
+}
+
+// repeats are l and what shares one identity with it: one is enough to be refused.
+func repeats(l codec.NodeLaunch) []codec.NodeLaunch {
+	launch, incarnation := l, l
+	incarnation.Launch, launch.Incarnation = uid(0xf3), uid(0xf4)
+	return []codec.NodeLaunch{l, launch, incarnation}
 }
 
 func (r *rig) guardRevision() uint64 {
@@ -274,8 +279,10 @@ func TestAnInterruptedGrantIsNotRepeated(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.restart()
-	if err := r.authorize(grantedLaunch(1)); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "interrupted") {
-		t.Errorf("%v", err)
+	for _, l := range repeats(grantedLaunch(1)) {
+		if err := r.authorize(l); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "interrupted") {
+			t.Fatalf("%v: %v", l, err)
+		}
 	}
 	if err := errors.Join(r.authorize(grantedLaunch(2)), r.b.CheckLaunch(uid(0x10), grantedLaunch(2))); err != nil {
 		t.Fatal(err)
@@ -297,8 +304,10 @@ func TestAGrantAfterAnotherLaunchIsRefused(t *testing.T) {
 	if err := errors.Join(r.authorize(m), r.authorize(m2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.authorize(m); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "recorded grant") {
-		t.Errorf("%v", err)
+	for _, l := range repeats(m) {
+		if err := r.authorize(l); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "recorded grant") {
+			t.Fatalf("%v: %v", l, err)
+		}
 	}
 	if err := r.b.grantAgain(uid(0x10), m, recovery); err != nil {
 		t.Fatal(err)
