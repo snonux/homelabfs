@@ -1123,5 +1123,5 @@ Do before the first run: read `ntptime` on f3 every few minutes for a day, which
 ## Checks
 
 - My six tests pass with `-race`. Trial merge with `main` at `3325fdff`: no conflict.
-- `python3 tools/quickset.py` on `e395278e`, which holds `9f6f4b76`: not finished when this was pushed.
+- `python3 tools/quickset.py` on `e395278e`, which holds `9f6f4b76`: PASS, 258 s, lint included.
 - Not run: the full suite, the built command, anything on FreeBSD or f3. The author's test against `ntptime` runs only on FreeBSD, and by the commit message it has not run yet: run it in the VM together with Q3.
