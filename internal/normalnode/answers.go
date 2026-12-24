@@ -165,20 +165,21 @@ func (t *answers) PublishedAt(serial uint64) (record.SelectedRef, bool) {
 	return record.SelectedRef{}, false
 }
 
-// Newest returns the cut A published at the highest recorded serial.
+// Newest returns the cut A published at the highest recorded serial. Serial and cut
+// are read under one lock: a failed publication may be forgotten in between.
 func (t *answers) Newest() (record.SelectedRef, bool) {
 	t.mu.Lock()
-	newest := t.newest
-	t.mu.Unlock()
-	if newest == 0 {
-		return record.SelectedRef{}, false
+	defer t.mu.Unlock()
+	if a := t.serials[t.newest]; a != nil {
+		return a.cut(), true
 	}
-	return t.PublishedAt(newest)
+	return record.SelectedRef{}, false
 }
 
 // finish completes the entry of a slot that the view has just published. accepted is
 // the frame of A's acceptance of the result. An entry that would not give these exact
-// bytes again stays incomplete: the memory role answers for it, as before the table.
+// bytes again stays incomplete: the memory role, which must then keep the slot, answers
+// with the first frame, and repeat takes PUBLISHED from the cut (PublishedLog.again).
 func (t *answers) finish(e logicalview.Evidence, accepted []byte) error {
 	r, err := record.DecodeNormal(accepted)
 	if err != nil {

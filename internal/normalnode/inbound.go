@@ -194,8 +194,9 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 	if ref.Stream.Origin != from.Node || ref.Creator != from {
 		return fmt.Errorf("normalnode: origin frame from another sender: %w", fsapi.Permission)
 	}
-	known := false
+	known, held := false, false
 	if c.clients {
+		_, held = c.frames.Frame(ref)
 		var err error
 		if known, err = c.repeated(ref, frame); err != nil {
 			return err
@@ -208,7 +209,10 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 	}
 	if ref.Kind == record.NormalFragmentKind {
 		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
-			return c.dropRefused(ref, err)
+			if !held { // one from before may be a slot's evidence
+				err = c.dropRefused(ref, err)
+			}
+			return err
 		}
 	}
 	if d, waited := c.early.take(header, ref); waited {
@@ -217,11 +221,17 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 	return nil
 }
 
+// refusals are the errors by which the memory role refuses a frame that it does not
+// hold. memory.ErrTransferred is not one: another node has the obligation, and the
+// frame may be part of it. No other error is, since the step may have taken effect.
+var refusals = []error{memory.ErrState, memory.ErrInvalid, memory.ErrConflict, memory.ErrCapacity,
+	memory.ErrOrder, memory.ErrRole, memory.ErrAuthority, memory.ErrDependency}
+
 // dropRefused forgets a frame that A's memory role refused, and returns err. The role
 // holds no such bytes then, so nothing in the slot's evidence names them. The session
 // ends with err; an origin that goes on sends the frame again.
 func (c *closure) dropRefused(ref record.NormalRef, err error) error {
-	for _, refusal := range []error{memory.ErrState, memory.ErrInvalid, memory.ErrConflict, memory.ErrCapacity} {
+	for _, refusal := range refusals {
 		if c.clients && errors.Is(err, refusal) {
 			c.frames.Forget(ref)
 		}

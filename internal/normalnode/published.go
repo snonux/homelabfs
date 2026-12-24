@@ -3,7 +3,9 @@ package normalnode
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -25,6 +27,8 @@ type PublishedLog struct {
 	// that asks again. Only the client path sets it, before the first slot; without
 	// it the entries have the cuts alone.
 	frames sequencer.Frames
+	// unfinished is the first entry that did not become complete, or nil.
+	unfinished atomic.Pointer[error]
 }
 
 var (
@@ -58,24 +62,41 @@ func (p *PublishedLog) Published(ctx context.Context, to record.Launch, m record
 	return err
 }
 
-// finished completes the entry of a slot that the view published. It fails for no
-// one: without a complete entry the memory role answers, as before the table.
+// finished completes the entry of a slot that the view published. The slot is
+// published whatever happens here, so an error is only kept for the report
+// (Replication.AnswersFault): without a complete entry the memory role answers.
 func (p *PublishedLog) finished(e logicalview.Evidence) {
 	if p.frames == nil || len(e.Acceptances) == 0 {
 		return
 	}
-	if frame, ok := p.frames.Frame(e.Acceptances[len(e.Acceptances)-1]); ok {
-		_ = p.finish(e, frame)
+	frame, ok := p.frames.Frame(e.Acceptances[len(e.Acceptances)-1])
+	err := fmt.Errorf("normalnode: A does not hold its acceptance: %w", fsapi.Unavailable)
+	if ok {
+		err = p.finish(e, frame)
+	}
+	if err != nil {
+		err = fmt.Errorf("slot %d is published, but its answer is only in the memory role: %w", e.Selected.Slot.Serial, err)
+		p.unfinished.CompareAndSwap(nil, &err)
 	}
 }
 
-// again sends the PUBLISHED of the slot that a is about once more, if there was one.
-func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance) (bool, error) {
-	done := p.complete(a.Slot.Serial)
-	if done == nil || done.grant.ref() != a.Grant {
+// again sends the PUBLISHED of the slot that a is about once more, if there was one. a
+// is the acceptance that the memory role gives again. An incomplete entry has the cut
+// alone, but a names the rest: the role accepted one result for the slot, the one that
+// was published. It counts only for an acceptance of a result, and once the Machine is
+// done with the slot (open is false): until then the Machine must take its step.
+func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance, open bool) (bool, error) {
+	if done := p.complete(a.Slot.Serial); done != nil {
+		if done.grant.ref() != a.Grant {
+			return false, nil
+		}
+		return true, p.next.Published(ctx, to, done.published())
+	}
+	cut, ok := p.PublishedAt(a.Slot.Serial)
+	if !ok || open || a.Phase != resultPhase || cut.Slot != a.Slot {
 		return false, nil
 	}
-	return true, p.next.Published(ctx, to, done.published())
+	return true, p.next.Published(ctx, to, record.Published{Grant: a.Grant, Selected: cut, Result: a.Target, Visible: cut, Generation: cut.Slot.Serial})
 }
 
 // Reply forwards a REQUEST reply.

@@ -500,7 +500,7 @@ retirement; nothing is retired):
   from the store.
 
 **6c1, built** (`answers.go`; below the key of the client path; nothing is released): A's table of
-published slots replaces the two maps of `published.go`. An entry has no payload, about 300 bytes: the cut, the
+published slots replaces the two maps of `published.go`. An entry has no payload, about 375 bytes with the maps: the cut, the
 references of grant, result and A's RESULT_ACCEPT, and the three fields that the bytes of the
 acceptance need besides.
 
@@ -509,7 +509,10 @@ acceptance need besides.
   a disk. If the entry does not give the exact bytes, nothing is sent and the session ends.
 - *It is compared, not kept.* Other bytes at its position are a conflict. A new fragment, choice or
   result for a published slot is refused and not kept; one that A still holds is answered as
-  before. A frame that the memory role refuses is dropped.
+  before. A new frame that the memory role refuses is dropped; only one whose obligation
+  went to another node stays.
+- *An entry that would not give the exact bytes* stays incomplete, and A's log names the slot. The
+  memory role then gives the first acceptance, and PUBLISHED comes from it and the cut.
 - *Only published slots are in it.* While `Publish` fails after an accepted result, the slot stays
   selected and the origin's repeat ends it, as before.
 - *Without the client path* the table has the cuts alone, for readers, and nothing else changes.
