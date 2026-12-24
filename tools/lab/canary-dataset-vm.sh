@@ -3,7 +3,8 @@
 # FreeBSD VM that may be thrown away. NEVER on a lab host: it refuses a
 # machine that is no VM guest or that has bhyve loaded. It uses only a pool
 # on a 1 GiB file that it makes below /var/tmp, a jail "hfsct" and one epair.
-# docs/lab/Canary-dataset.md: how to call it and what it must print.
+# docs/design/Canary-plan.md, "The dataset tool": how to call it and what it
+# must print.
 #
 #     sh tools/lab/canary-dataset-vm.sh [--homelabfs /path/to/homelabfs]
 #

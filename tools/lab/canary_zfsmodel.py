@@ -7,7 +7,7 @@ any other form ends with status 64, so a new call in the tool fails its tests
 until the model, and tools/lab/canary-dataset-vm.sh on real ZFS, know it.
 
 State: $FAKE/zfs.json. What is assumed of real ZFS (each is shown or refuted
-by the VM script, docs/lab/Canary-dataset.md):
+by the VM script, docs/design/Canary-plan.md, "The dataset tool"):
   - "zfs create -o ..." sets every given property with source "local", makes
     the mount point (mode 0755) and mounts;
   - a property that is not set is inherited from the nearest ancestor that

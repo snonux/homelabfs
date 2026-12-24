@@ -653,7 +653,7 @@ class FakeServer(threading.Thread):
 @unittest.skipUnless(os.geteuid() == 0, 'the client binds a reserved port: root')
 class QuotaClient(unittest.TestCase):
     """canary-quota-client.py against a fake server. Against the real daemon
-    it was run by hand (docs/lab/Canary-dataset.md)."""
+    it was run by hand (docs/design/Canary-plan.md, "The dataset tool")."""
 
     def client(self, server, *args):
         p = subprocess.run([sys.executable, str(HERE / 'canary-quota-client.py'), args[0], '--server', '127.0.0.1', '--port',

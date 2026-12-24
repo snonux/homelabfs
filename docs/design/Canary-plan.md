@@ -4,10 +4,12 @@
 > installation to evidence with their tools and gaps, how it stays apart from production, and its tasks CN1 to CN12.
 > **When:** before starting a CN task, before a canary run, or to see which part of a canary has no tool yet.
 > **Sections:** The canary in short; What it shows; What must be true first; Steps; A person and the tools;
-> Time and what is down; Apart from production; Tasks; Where older documents disagree; Decisions; Not checked.
+> Time and what is down; Apart from production; Tasks; The dataset tool (CN2); Where older documents disagree;
+> Decisions; Not checked.
 > This summary is not normative; the text below decides.
 
-2026-12-24, plan only: nothing in it has run, and no tool was written for it. Read from `main` at `fd984a34`.
+2026-12-24, plan only: nothing in it has run on the lab. Read from `main` at `fd984a34`. Written since: the dataset
+tool of CN2 ([below](#the-dataset-tool-cn2-task-qk5)), tested off the lab only.
 
 ## The canary in short
 
@@ -52,7 +54,7 @@ All of it is read again by the run's own `check` (CN5); a point that cannot be r
 | B8 | No other run holds the lab or owes an end | `tools/lab/fence-window.sh owed` names no run; `~/.hfs-fence.lock` is free | per run |
 | B9 | Rocky runs; the three lab guests, the iormesh VMs and any other VM on f3 are stopped | `vm list`, `rocky-iormesh-check.sh` (both only read) | per run |
 | B10 | Memory: swap 0 on f3, and 13 GiB would be available with Rocky stopped | the W0 arithmetic of `nfs7-window.sh` | per run |
-| B11 | Disk: the canary's dataset has its quota, and the pool keeps 20% free after all of it is used | `zfs get`, `zpool list`; the rule is in [Capacity-plan](../Capacity-plan.md) | **dataset missing: CN2** |
+| B11 | Disk: the canary's dataset has its quota, and the pool keeps 20% free after all of it is used | `zfs get`, `zpool list`; the rule is in [Capacity-plan](../Capacity-plan.md) | **tool written (CN2), never on real ZFS**: `canary-dataset.sh verify` reads it |
 | B12 | The switch, Rocky's second network card and `nfs-utils` are there | `nfs7-net.sh status`, `nfs7-rocky.sh status` | left in place by r8 |
 | B13 | Nothing is left of an earlier run: no jail `hfsnfs7`, table, connection, mount or pin | `guestgate.sh check` does it for a gate; the same reads in CN5 | per run |
 | B14 | The canary's own tools passed their rehearsal off the lab, and the run sheet its review | CN9, CN10 | **missing** |
@@ -72,7 +74,7 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 |---|---|
 | Done | W: `plan` copies all tools into the evidence directory with their hashes; `check` reads B1 to B13. f3: the dataset; `nfs7-jail.sh apply` (jail, epair); the program is staged and its hash compared; `nfs7-serve.sh volume-init`, `start`. R: `nfs7-rocky.sh prep-net`; the client tools are staged; mount with `nfs7-client.sh` |
 | Exists | All of the jail, network, volume and mount tools, run on f3 and Rocky in r8 and r9 |
-| Missing | The dataset with its quota (CN2). The tools accept only runs named `nfs7-YYYYMMDD-rN`, and the lock's rule knows no `canary` (CN3). The written configuration has no `metrics` key (CN3). The driver (CN5) |
+| Missing | The dataset tool is written and not yet called by a driver (CN2, CN5). The tools accept only runs named `nfs7-YYYYMMDD-rN`, and the lock's rule knows no `canary` (CN3). The written configuration has no `metrics` key (CN3). The driver (CN5) |
 | Good | One ready line of the daemon; `nfs-status` has `serving` true and the reviewed hash; `health --probe ready` is 0; Rocky's mount has exactly the options of the [profile](../NFS6-result.md); statfs shows 64 MiB |
 | Stops it | Any point of B1 to B13 not true; a name, address or port in use; a wrong hash. Nothing is started after a refusal |
 | Way back | The cleanup of step 5. A volume that failed is kept |
@@ -148,7 +150,7 @@ watching between two. The first one that fails ends the canary; the others are n
 |---|---|
 | Done | R: the workload ends, last full check, unmount, `pin-check`; `nfs7-rocky.sh rollback`. f3: daemon stopped cleanly; logs, metrics and the watcher's record are copied to W **first**; `mark` passed, `nfs7-serve.sh cleanup`; `nfs7-jail.sh rollback`; the dataset is destroyed only if it is the run's own and empty. W: a new read of everything |
 | Exists | All rollbacks, and the order of `guestgate.sh cleanup` |
-| Missing | The dataset's removal (CN2); cleanup by the canary driver and its comparison with the state before (CN5) |
+| Missing | The dataset's removal is written (CN2), and wants the run directory empty first; cleanup by the canary driver and its comparison with the state before (CN5) |
 | Good | No jail, epair, table, connection, mount, pin, process, unit or dataset of the run; the lists of VMs, datasets, listeners and pf rules are as in `check`; `fence-window.sh owed` names no run |
 | Stops it | A mount that is left or cannot be read: nothing on f3 is changed, exit 3. A volume without the mark "passed" is never removed |
 | Way back | Run it again. By hand: [Guest-gate-run](../lab/Guest-gate-run.md#unmount-by-hand) |
@@ -240,6 +242,85 @@ Covered by open tasks, so no new one:
 | Packaging; restore; isolated exercises | `tr3`; `nv3`, `or3`, `t15`; `ov3`, `pv3` |
 | Budget and places for more volumes | `fv3`, `gv3` |
 
+## The dataset tool (CN2, task qk5)
+
+`tools/lab/canary-dataset.sh`, fed on stdin like the jail tool. State on 2026-12-24: written, tested against a model of
+ZFS, **never run on real ZFS** and called by nothing. `create` and `destroy` are dry runs without `--apply`: they print
+each changing command as `+ ...` and only read.
+
+| Command | Does | Refuses |
+|---|---|---|
+| `create --run RUN` | `zroot/hfs-canary` (not mounted, only if absent), then `zroot/hfs-canary/RUN`: quota 4 GiB, no reservation, `sync=standard`, mounted at `/var/tmp/hfs-nfs7-RUN` with mode 0700; then `verify` | a pool that is not ONLINE or too small; a job that covers the dataset; a mount point that exists; a dataset of that name that the run did not make |
+| `verify --run RUN` | reads only: the dataset is the run's, is as `create` left it, and the pool still has the room | a child, snapshot or bookmark; a property that `create` did not set; a changed quota, mount, `sync`, `readonly`; a job that covers it |
+| `destroy --run RUN --dataset NAME` | `zfs destroy NAME` for exactly one dataset named in full: the run's, or the parent if this run made it | all of `verify` but the room; a file in it; a jail on it; an open file. Checked a second time directly before. No `-r`, `-R`, `-f`: a busy dataset makes ZFS fail, and nothing is removed |
+
+- **The run's own:** before it makes anything, `create` writes a random mark to the run's journal
+  (`/var/tmp/hfs-nfs7-keep/RUN/dataset.journal`), sets it and the run's name as user properties
+  (`org.homelabfs:canary-mark`, `-run`), and notes the dataset's guid. A dataset is the run's only with the name, both
+  properties set on itself (an inherited one does not count) and that guid. Without the journal nothing is the run's.
+- **Room:** after every dataset below `zroot/hfs-canary` has used its whole quota, this run's included, 20% of the pool's
+  size stay free (B11). A kept dataset of a failed run claims what is left of its quota.
+- **Jobs:** each `filesystems:` block of `/usr/local/etc/zrepl/zrepl.yml` is read as zrepl reads it (the longest pattern
+  that matches decides; `x<` is `x` and all below). A block that cannot be read counts as covering. Also refused: a
+  sanoid section for the dataset or one above it, periodic snapshots enabled in `/etc/periodic.conf`, a znapzend
+  property, a snapshot of the parent. The dataset gets `com.sun:auto-snapshot=false`. A tool that is not in this list
+  is not seen; a snapshot it takes makes `verify` and `destroy` refuse.
+- **After a cut:** `create` again takes the journal's mark and makes what is missing. `destroy` again finishes. After a
+  destroy began, or when a made dataset is gone, the run makes no new one: a new dataset takes a new run name.
+
+Defaults taken for open points (safest first; a review may change them):
+
+| Point | Default |
+|---|---|
+| Where the jail tool wants its run directory for a canary | `/var/tmp/hfs-nfs7-RUN` with `RUN` the canary's name: today's rule of `nfs7-jail.sh`. CN3 decides; another name is one line (`NAMES=`) and the tests' paths |
+| Order with the jail tool | `create` first; `nfs7-jail.sh apply` keeps a directory that exists. `destroy` after the jail's rollback and after the driver emptied the run directory (CN5): a dataset with any file stays |
+| A failed volume | never removed by the tool: the dataset is not empty. A person looks, empties it, then `destroy` |
+| The parent | made if absent, and removed only by a separate `destroy --dataset zroot/hfs-canary` of the run that made it |
+| Other pools | `--pool` takes only names `hfsct...` (a test pool on a file); the quota is 16 MiB to 4 GiB |
+
+Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py'` (about 2.5 minutes): each refusal, foreign
+properties, the shell killed before and after every changing command with a second call, and the form of `zfs destroy`.
+The model `tools/lab/canary_zfsmodel.py` is **assumed**; its header lists what it assumes of ZFS.
+
+### The real run, in a FreeBSD VM
+
+`tools/lab/canary-dataset-vm.sh` shows on real ZFS what the model assumes. It makes a pool on a 1 GiB file below
+`/var/tmp`, and refuses a machine that is no VM guest or has bhyve loaded. **It never ran** (no FreeBSD where it was
+written). In a FreeBSD VM that may be thrown away, as root, with the four files `canary-dataset.sh`,
+`canary-dataset-vm.sh`, `canary-quota-client.py` and a FreeBSD `homelabfs` (`mage build`) in one directory:
+
+```sh
+sh canary-dataset-vm.sh --homelabfs "$PWD/homelabfs"    # the NFS part needs python3; without --homelabfs it is left out
+```
+
+It must print these nine lines and the result (`NNN`, the date, `N` and the hash differ):
+
+```text
+ok 1 the default quota is refused: the pool has too little room
+ok 2 a dry run shows the commands and makes nothing
+ok 3 create makes hfsctNNN/hfs-canary/canary-YYYYMMDD-r1 with quota 100663296, mounted at /var/tmp/hfs-nfs7-canary-YYYYMMDD-r1; verify passes
+ok 4 a snapshot and a foreign property are each refused, and verify passes again without them
+ok 5 a local write over the quota fails: dd: ...: Disc quota exceeded
+ok 6 destroy refuses a dataset with a file in it and one that a process holds
+ok 7 a full quota gives ENOSPC to the client: RESULT fill bytes=N status=28 (NFS3ERR_NOSPC) sha256=...
+ok 8 the volume opens again and gives every acknowledged byte back: RESULT check bytes=N of N sha256 same
+ok 9 destroy removes exactly the dataset, then the parent; the pool is as before
+RESULT PASS canary-dataset-vm, 9 steps, with the NFS part; logs in /var/tmp/hfsct.XXXXXX
+```
+
+Anything else ends with `FAIL ...` and `RESULT FAIL ...; kept for a person: ...`: the pool, the dataset and the jail
+stay. The client of steps 7 and 8 is `canary-quota-client.py`, a small NFSv3 client without a kernel mount, because
+the daemon serves MOUNT and NFS on one port and nothing may hang in the VM. It is not Rocky's kernel client.
+
+**Expect step 7 to fail (finding of 2026-12-24).** The same steps on Linux, with the real daemon and a tmpfs of 48 MiB
+and of 96 MiB in place of the dataset, gave both times: writes acknowledged up to about half of the room, then
+`NFS3ERR_IO` (5), not `NOSPC`; the daemon's store stopped serving (`index commit: no space left on device`) and the
+daemon ended with status 1; a new start failed (`recover genesis into retained workspace: ... no space left on
+device`). A full tmpfs gives ENOSPC and a full quota EDQUOT, so ZFS may differ, but nothing read here says so. Until the
+VM run says otherwise: a full dataset ends the volume and it does **not** open again without more room. The canary must
+never reach its quota; the limit "Dataset used 2.5 GiB of 4 GiB" of step 3 is what keeps it away. No code was
+changed for this; it needs its own task.
+
 ## Where older documents disagree
 
 The code or a later result says otherwise. CN12 corrects them.
@@ -279,6 +360,7 @@ Open points, each with the safest default taken. A review may change them.
 - Nothing was read on f3, f2 or Rocky, and the task list was not read. The state of a task is what documents say.
 - Whether a snapshot job on f3 would cover `zroot/hfs-canary`: unknown from this repository. CN2 refuses if it does.
 - Whether the jail tool accepts a run directory that is already a mounted dataset: its code keeps an existing directory, not run.
+- CN2: `canary-dataset.sh` and its VM script never met real ZFS, FreeBSD's `fstat`, `jls` or f3's snapshot settings.
 - Estimated times and the operations per round are not measured. No test of the code was run for this plan but the quick set.
 - What `sr3` is: documents only refer to it.
 - An unexplained failure of a storage crash test on small cloud machines, seen twice ([Progress-report](../Progress-report.md)), is
