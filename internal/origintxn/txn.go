@@ -82,7 +82,7 @@ func (s *Sequencer) Execute(r Request) {
 	}
 	t := newTxn(r, id)
 	s.txns[id.Request] = t
-	s.enqueue(t)
+	_ = s.enqueue(t) // refused answers it
 }
 
 func newTxn(r Request, id record.TxnID) *txn {
@@ -138,15 +138,19 @@ func (s *Sequencer) AckDomain(id record.RequestID, domain record.UUID, evidence 
 // origin and stores it once protected. NO_EFFECT leaves the phase unissued,
 // so the next step issues the same content in a later slot.
 func (t *txn) phase(s *Sequencer, volume record.UUID, build func(record.TxnSlot) any, store func(*protected)) (stepState, error) {
-	if t.tries++; t.tries > maxReissue+16*len(s.cfg.Authority.Volumes) {
+	if t.tries++; t.tries > s.phaseLimit() {
 		return stepWait, fmt.Errorf("origintxn: transaction phases declined too often")
 	}
-	return stepIssued, s.issue(t.req.Origin, volume, t.req.Operation, func(h record.TxnSlot) (any, error) { return build(h), nil }, func(p protected, committed bool) error {
+	err := s.issue(t.req.Origin, volume, t.req.Operation, func(h record.TxnSlot) (any, error) { return build(h), nil }, func(p protected, committed bool) error {
 		if committed {
 			store(&p)
 		}
 		return nil
 	})
+	if s.waits(err) {
+		t.tries--
+	}
+	return stepIssued, err
 }
 
 // step issues the next phase the protected records allow (the "Requires

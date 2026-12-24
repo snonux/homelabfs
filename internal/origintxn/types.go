@@ -128,7 +128,8 @@ const (
 )
 
 // Config is A's installed closure and its seams. Streams are A's creator
-// positions; a Memory colocated with A shares them.
+// positions; a Memory colocated with A shares them. Order and Gate are nil by
+// default: the engine then owns the closure's order itself (order.go).
 type Config struct {
 	Authority record.NormalAuthority
 	Streams   *Streams
@@ -137,6 +138,8 @@ type Config struct {
 	Planner   Planner
 	Domains   []Domain
 	Bug       Bug
+	Order     Order
+	Gate      Gate
 }
 
 // Ordinary is one single-slot operation outside any transaction. Build

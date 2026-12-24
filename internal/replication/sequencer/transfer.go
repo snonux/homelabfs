@@ -54,7 +54,7 @@ type Transfer struct {
 // any request is queued or dispatched but not yet issued, or any barrier is
 // queued or dispatched, since none of those has a slot a claim could carry.
 // A poisoned machine and a closure with no selected cut K (kind 20 needs one)
-// are refused.
+// are refused, and so is one that gave out a run (run.go).
 func (m *Machine) ExportTransfer(ctx context.Context) (Transfer, error) {
 	if err := ctx.Err(); err != nil {
 		return Transfer{}, err
@@ -62,7 +62,10 @@ func (m *Machine) ExportTransfer(ctx context.Context) (Transfer, error) {
 	if m.poisoned {
 		return Transfer{}, ErrPoisoned
 	}
-	if len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.slot != nil && m.slot.phase < granted {
+	if m.runs.gave() {
+		return Transfer{}, reject(fsapi.Unsupported, "transfer export after a run: it cannot carry phase slots yet")
+	}
+	if len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.slot != nil && m.slot.phase < granted {
 		return Transfer{}, reject(fsapi.Busy, "transfer export with queued or unissued work")
 	}
 	cut, err := m.visibleCut(ctx)

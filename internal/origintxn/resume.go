@@ -49,6 +49,9 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 	if s.hash != r.successor {
 		return nil, fmt.Errorf("%w: the history was recovered for another authority", ErrRole)
 	}
+	if cfg.Order != nil && cfg.Order.Base() < r.generation {
+		return nil, fmt.Errorf("%w: the order's generations do not go on from the recovered one", ErrUnsupported)
+	}
 	if !r.started.CompareAndSwap(false, true) {
 		return nil, ErrStarted
 	}
@@ -86,26 +89,41 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 		}
 		s.resuming = append(s.resuming, t)
 	}
+	// All of it is one run and the first turn of the closure.
+	if err := s.together(true, func() error { return s.protectAgain(r) }); err != nil {
+		return nil, err
+	}
+	return s, s.err
+}
+
+func (s *Sequencer) protectAgain(r *Recovered) error {
+	self := s.cfg.Authority.Sequencer
 	for _, x := range r.sessions {
 		if err := s.OpenSession(self, x.operation, x.id, x.creds); err != nil {
-			return nil, err
+			return err
 		}
 		for _, f := range x.floors {
-			s.queueFloor(self, f.operation, x.id, f.floor)
+			if err := s.queueFloor(self, f.operation, x.id, f.floor); err != nil {
+				return err
+			}
 		}
 		if x.closed != nil {
-			s.queueClose(self, *x.closed, x.id)
+			if err := s.queueClose(self, *x.closed, x.id); err != nil {
+				return err
+			}
 		}
 	}
 	if len(r.affinity) > 0 {
 		if err := s.PublishAffinity(self, r.affinity); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, t := range s.resuming {
-		s.enqueue(t)
+		if err := s.enqueue(t); err != nil {
+			return err
+		}
 	}
-	return s, s.err
+	return nil
 }
 
 func (t *txn) adopt(old *RecoveredTransaction) {

@@ -80,6 +80,8 @@ type Machine struct {
 	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
 	replaced *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
 	transfer *imported                                     // the imported placement transfer at A' (transfer_import.go)
+	gave     bool                                          // a grant went out: no second Machine under this authority (Spent)
+	runs     *runs                                         // nil: runs are disabled (run.go)
 }
 
 // New validates the configuration and installed authority.
@@ -218,11 +220,17 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if e, ok, err := m.stepBarrier(ctx, nil); ok {
 		return e, err
 	}
+	if e, ok, err := m.stepRun(nil); ok {
+		return e, err
+	}
 	lease, ok := m.config.Budget.Next()
 	if !ok {
 		return Event{Kind: Idle}, nil
 	}
 	if e, ok, err := m.stepBarrier(ctx, lease); ok {
+		return e, err
+	}
+	if e, ok, err := m.stepRun(lease); ok {
 		return e, err
 	}
 	r, ok := m.queued[lease]
@@ -252,11 +260,11 @@ func (m *Machine) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	serial := uint64(1)
-	if p.Cut != nil {
-		serial = p.Cut.Slot.Serial + 1
+	previous, serial := m.previous(p.Cut), uint64(1)
+	if previous != nil {
+		serial = previous.Slot.Serial + 1
 	}
-	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: p.Cut,
+	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: previous,
 		Origin: r.Wire.Origin, OriginLaunch: r.Launch, Recipient: m.recipient(r.Launch.Node), Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
 	s.plan = p
 	s.grantRaw, s.grant, err = m.grantFrame(s.stage, r, p)
@@ -334,7 +342,7 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.waited = errors.Is(err, segment.ErrNoRoom)
 		return Event{}, err
 	}
-	s.phase = granted
+	s.phase, m.gave = granted, true
 	event := Event{Kind: Granted, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}
 	if err := m.config.Network.Grant(ctx, s.request.Launch, s.grantRaw); err != nil {
 		return event, fmt.Errorf("%s: send grant: %w", errPrefix, err)
@@ -347,10 +355,14 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 // serializes the whole call against origin placements
 // (normalnode.SerialStream; see the StreamAllocator type comment).
 func (m *Machine) install(ctx context.Context, ref record.NormalRef, raw []byte) error {
+	return m.installIn(ctx, m.config.Ledger, ref, raw)
+}
+
+func (m *Machine) installIn(ctx context.Context, ledger Ledger, ref record.NormalRef, raw []byte) error {
 	if err := m.config.Frames.Retain(ref, raw); err != nil {
 		return fmt.Errorf("%s: retain own frame: %w", errPrefix, err)
 	}
-	if err := m.config.Ledger.Install(ctx, ref, raw); errors.Is(err, segment.ErrNoRoom) {
+	if err := ledger.Install(ctx, ref, raw); errors.Is(err, segment.ErrNoRoom) {
 		m.config.Frames.Forget(ref) // the position stays free for another frame
 		return fmt.Errorf("%s: %w", errPrefix, err)
 	} else if err != nil {

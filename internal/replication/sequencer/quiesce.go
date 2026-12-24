@@ -9,9 +9,9 @@ import (
 
 // Quiescent reports that no accepted work is left: nothing queued, no grant
 // or barrier outstanding and no PUBLISHED still to be handed to the network.
-// Only Submit and SubmitBarrier end it.
+// Only Submit, SubmitBarrier and SubmitRun end it.
 func (m *Machine) Quiescent() bool {
-	return m.slot == nil && m.barrier == nil && len(m.queued) == 0 && len(m.barriers) == 0
+	return m.slot == nil && m.barrier == nil && len(m.queued) == 0 && len(m.barriers) == 0 && !m.runs.any()
 }
 
 // Between reports that the closure is between two slots: the view shows every
@@ -21,7 +21,7 @@ func (m *Machine) Quiescent() bool {
 // left in the stream is unknown.
 func (m *Machine) Between() bool {
 	s := m.slot
-	return !m.poisoned && m.barrier == nil && (s == nil || s.phase <= planned && !s.staged)
+	return !m.poisoned && m.barrier == nil && !m.runs.holds() && (s == nil || s.phase <= planned && !s.staged)
 }
 
 // InUse reports whether operation is queued or outstanding.
