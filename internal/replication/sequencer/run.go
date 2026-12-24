@@ -222,7 +222,7 @@ func (m *Machine) Last() *record.SelectedRef {
 }
 
 // PartnerKnowsOrder records B's word that it checks A's grants by memory.OneOrder in
-// both of its roles. Before it no run gets its turn: a B without the rule refuses only
+// both of its roles; a B whose roles do not share one must not give it. Before it no run gets its turn: a B without the rule refuses only
 // after the grant is installed, and such a slot stays open for ever. The word holds for
 // the life of B's launch.
 func (m *Machine) PartnerKnowsOrder(b record.Launch) error {

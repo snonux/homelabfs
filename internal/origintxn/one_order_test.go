@@ -69,8 +69,7 @@ func TestThePhaseRoleOfBNeedsAProof(t *testing.T) {
 	}
 }
 
-// Alone, the phase role takes no certificates and no certificate that names another
-// predecessor than its grant.
+// The phase role takes no certificate that names another predecessor than its grant.
 func TestThePhaseRoleComparesThePredecessor(t *testing.T) {
 	r := newRig(t, BugNone)
 	r.setup(r.lw)
@@ -111,13 +110,6 @@ func TestThePhaseRoleComparesThePredecessor(t *testing.T) {
 			lie.Frames = [][]byte{forgedResult, certificate}
 			if err := r.mem[r.la].Handle(lie); !errors.Is(err, ErrBinding) {
 				t.Fatalf("a certificate on another predecessor: %v", err)
-			}
-		}
-		if m.Kind == MsgGrant && m.Memory {
-			lie := m
-			lie.Frames = append([][]byte{m.Frames[0]}, m.Frames[0])
-			if err := r.mem[m.To].Handle(lie); !errors.Is(err, memory.ErrOrder) {
-				t.Fatalf("certificates without an order: %v", err)
 			}
 		}
 		return false

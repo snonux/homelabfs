@@ -139,7 +139,8 @@ holds. Each choice is
      last slot, on B it may be above what B knows, as today. Without B's word
      (`PartnerKnowsOrder`, for the life of its launch) a run is refused `BUSY`, and a
      successor's first one waits. A phase role that is not shared refuses a serial it has
-     seen and a fork of its last slot; it knows nothing of the other M's slots.
+     seen and a fork of its last slot; it knows nothing of the other M's slots and
+     ignores certificates, so a B gives its word only once its roles share one order.
      *Left to 4d:* the wire: a feature bit for B's word, and the certificates beside a
      grant and ahead of one. A sends them ahead at the latest after 256 slots, so that
      neither its RAM nor one message grows without a bound while B is the M of nothing.

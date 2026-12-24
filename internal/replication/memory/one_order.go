@@ -49,7 +49,8 @@ func NewOneOrder(self record.Launch, authority record.NormalAuthority, baseline 
 
 // PhasesAlone returns the order of a phase engine that gives out its own serials: it
 // refuses a second grant of a serial, a grant beside an open one and a fork of the last
-// slot, and does not know what went to the other M. It goes with those serials (4d).
+// slot, and does not know what went to the other M, so it ignores certificates. It goes
+// with those serials (4d).
 func PhasesAlone(self record.Launch, authority record.NormalAuthority) *OneOrder {
 	hash, _ := record.NormalAuthorityHash(authority) // an invalid one matches no slot
 	return &OneOrder{self: self, sequencer: authority.Sequencer, authority: hash}
@@ -145,7 +146,7 @@ func (o *OneOrder) descends(r Reservation) error {
 
 // noFork refuses another certificate at the last slot itself. mu is held.
 func (o *OneOrder) noFork(r Reservation) error {
-	if len(r.Certificates) != 0 {
+	if o.descent && len(r.Certificates) != 0 {
 		return fmt.Errorf("%w: certificates that nobody asked for", ErrOrder)
 	}
 	if o.last != nil && (r.Predecessor == nil || r.Predecessor.Slot.Serial == o.last.Slot.Serial && *r.Predecessor != *o.last) {
