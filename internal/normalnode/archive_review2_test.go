@@ -308,3 +308,17 @@ func TestReviewTheLookHelpsAtOnce(t *testing.T) {
 		t.Error("no checkpoint")
 	}
 }
+
+// Today: TOO_SMALL says that only a larger file system helps. On ZFS the total is what this
+// dataset holds plus what is free, so a pool that others filled looks the same, and room that
+// they give back helps.
+func TestReviewAFilledPoolIsCalledTooSmall(t *testing.T) {
+	const own = 10 << 20
+	state := func(free uint64) string {
+		ask := func(context.Context) (vfs.Space, error) { return vfs.Space{Total: own + free, Free: free}, nil }
+		return adminArchiveRoom(t.Context(), ask, daemonLeast/4, time.Now()).State
+	}
+	if a, b := state(40<<20), state(1<<30); a != "TOO_SMALL" || b != "OK" {
+		t.Errorf("with a full pool %s, with room %s", a, b)
+	}
+}
