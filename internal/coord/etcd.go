@@ -13,6 +13,9 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 )
 
 // EtcdConfig binds a role to externally provisioned mutual-TLS credentials.
@@ -24,6 +27,9 @@ type EtcdConfig struct {
 	Endpoints                   []string
 	CAFile, CertFile, KeyFile   string
 	DialTimeout, RequestTimeout time.Duration
+	// Quiet drops the client library's own log lines, one or more for each
+	// failed call, for a caller that calls without end and reports itself.
+	Quiet bool
 }
 
 // Permission describes one etcd RBAC range. Empty End means one exact key;
@@ -33,8 +39,9 @@ type Permission struct {
 	Write      bool
 }
 type etcdBackend struct {
-	client  *clientv3.Client
-	timeout time.Duration
+	client   *clientv3.Client
+	timeout  time.Duration
+	refusals *refusals // of a Quiet client, else empty
 }
 
 var _ backend = (*etcdBackend)(nil)
@@ -45,17 +52,22 @@ func NewEtcd(ctx context.Context, config EtcdConfig) (*Client, error) {
 	if !config.Cluster.Valid() || config.Capability < Daemon || config.Capability > Operator || config.RequestTimeout <= 0 {
 		return nil, fmt.Errorf("invalid etcd configuration")
 	}
-	client, err := DialEtcd(ctx, config)
+	refused := &refusals{}
+	client, err := dialEtcd(ctx, config, refused)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close}, nil
+	return &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout, refusals: refused}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close}, nil
 }
 
 // DialEtcd opens the bare client for a key range that is not coord's, such as
 // the CSI claims (csirecord.NewEtcdClaims), under NewEtcd's transport rules. It
 // does not wait for a connection. The caller closes it.
 func DialEtcd(ctx context.Context, config EtcdConfig) (*clientv3.Client, error) {
+	return dialEtcd(ctx, config, &refusals{})
+}
+
+func dialEtcd(ctx context.Context, config EtcdConfig, refused *refusals) (*clientv3.Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -72,7 +84,12 @@ func DialEtcd(ctx context.Context, config EtcdConfig) (*clientv3.Client, error) 
 	if err != nil {
 		return nil, err
 	}
-	client, err := clientv3.New(clientv3.Config{Context: ctx, Endpoints: config.Endpoints, TLS: transport, DialTimeout: config.DialTimeout, MaxCallRecvMsgSize: 2 * maxValueBytes, MaxCallSendMsgSize: maxValueBytes + 65536})
+	settings := clientv3.Config{Context: ctx, Endpoints: config.Endpoints, TLS: transport, DialTimeout: config.DialTimeout, MaxCallRecvMsgSize: 2 * maxValueBytes, MaxCallSendMsgSize: maxValueBytes + 65536}
+	if config.Quiet {
+		settings.Logger = zap.NewNop()
+		settings.DialOptions = []grpc.DialOption{grpc.WithTransportCredentials(notingCredentials{credentials.NewTLS(transport), refused})}
+	}
+	client, err := clientv3.New(settings)
 	if err != nil {
 		return nil, fmt.Errorf("create etcd client: %w", err)
 	}
@@ -115,6 +132,42 @@ func (b *etcdBackend) get(ctx context.Context, key string) (value, error) {
 		return value{}, fmt.Errorf("oversized stored coordination value")
 	}
 	return value{bytes: kv.Value, revision: kv.ModRevision, observed: response.Header.Revision}, nil
+}
+
+// read is one transaction of reads only: the client library sends it once and,
+// unlike a plain read, does not repeat it until the timeout.
+func (b *etcdBackend) read(ctx context.Context, local bool, keys ...string) ([]value, error) {
+	ctx, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	var options []clientv3.OpOption
+	if local {
+		options = append(options, clientv3.WithSerializable())
+	}
+	operations := make([]clientv3.Op, 0, len(keys))
+	for _, key := range keys {
+		operations = append(operations, clientv3.OpGet(key, options...))
+	}
+	response, err := b.client.Txn(ctx).Then(operations...).Commit()
+	if err != nil {
+		return nil, b.refusals.with(etcdError(err))
+	}
+	b.refusals.last.Store(nil)
+	if len(response.Responses) != len(keys) {
+		return nil, fmt.Errorf("incomplete coordination read")
+	}
+	out := make([]value, len(keys))
+	for i, r := range response.Responses {
+		out[i].cluster = response.Header.ClusterId
+		kvs := r.GetResponseRange().GetKvs()
+		if len(kvs) == 0 {
+			continue
+		}
+		if len(kvs[0].Value) > maxValueBytes {
+			return nil, fmt.Errorf("oversized stored coordination value")
+		}
+		out[i] = value{bytes: kvs[0].Value, revision: kvs[0].ModRevision, observed: response.Header.Revision, cluster: response.Header.ClusterId}
+	}
+	return out, nil
 }
 
 func (b *etcdBackend) commit(ctx context.Context, checks []condition, updates []update) (int64, error) {

@@ -17,7 +17,7 @@ import (
 )
 
 // Bounds of one reply. An entry takes at most about 450 bytes and a stream
-// about 700. With plain text the largest reply fits; fitLag sees to any other.
+// about 700. With plain text the largest reply fits; FitLag sees to any other.
 const (
 	adminLagEntries       = 18
 	adminRetentionStreams = 6
@@ -51,16 +51,16 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 		c.mu.RUnlock()
 		lag.Retirement = c.repl.adminRetirement(refused)
 	}
-	fitLag(&lag)
+	FitLag(&lag)
 	return lag, nil
 }
 
-// fitLag makes l fit one admin frame, whatever its texts are: a byte of an error can take six
+// FitLag makes l fit one admin frame, whatever its texts are: a byte of an error can take six
 // in JSON. A reply that does not fit is refused as a whole, and then a node in trouble would say
 // nothing. The longest list loses its last element, which needs attention least, until l fits,
 // and each list says how many it lost. Without any element l always fits, since each text left
-// is cut (cutText).
-func fitLag(l *admin.ReplicationLag) {
+// is cut (cutText). Whoever adds something to a reply afterwards calls it again.
+func FitLag(l *admin.ReplicationLag) {
 	for !l.Fits() {
 		longest, shorten := len(l.Entries), func() { l.Entries, l.Omitted = l.Entries[:len(l.Entries)-1], l.Omitted+1 }
 		longer := func(n int, f func()) {

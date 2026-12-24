@@ -219,6 +219,10 @@ func (c *Client) GetActivation(ctx context.Context, volume fsapi.UUID) (Activati
 	if err != nil {
 		return ActivationRecord{}, err
 	}
+	return c.activation(v, volume)
+}
+
+func (c *Client) activation(v value, volume fsapi.UUID) (ActivationRecord, error) {
 	var a Activation
 	if err := decodeBounded(v, maxClosureKeyBytes, &a); err != nil {
 		return ActivationRecord{}, err

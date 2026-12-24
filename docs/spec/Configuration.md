@@ -114,6 +114,9 @@ are further keys allowed only with `all_origin:true` and read only by
   key; `loadConfig` refuses anything else (status admission does not inspect
   the key). Without these keys coordination is unreachable and no authority
   is installed.
+- `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in
+  `replication-lag` when etcd does not answer, has no quorum or names another authority. It
+  decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
   `control_dir/replication-admin.sock` and its audit log
   `control_dir/replication-admin.audit.jsonl`

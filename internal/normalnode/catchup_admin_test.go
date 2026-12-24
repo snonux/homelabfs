@@ -74,6 +74,8 @@ func TestCatchUpAdminReplyFits(t *testing.T) {
 	lag.Retention.Streams, lag.Retention.Omitted = boundedStreams(streams)
 	lag.Ledger = &admin.Ledger{State: strings.Repeat("x", adminTextBytes), IDs: math.MaxInt, Objects: math.MaxInt, Limit: math.MaxInt}
 	lag.Retirement = largestRetirement(t, long)
+	at := time.Now().UTC().Format(time.RFC3339)
+	lag.Etcd = &admin.EtcdWatch{State: "UNREADABLE", Since: at, Checked: at, Authority: "NOT_INSTALLED", AuthoritySince: at, AuthorityRead: at, Named: strings.Repeat("x", 64), Epoch: math.MaxUint64}
 	raw, err := json.Marshal(admin.Response{Version: 1, ReplicationLag: &lag})
 	if err != nil || len(raw)+1 > 16<<10 {
 		t.Fatalf("a reply of %d bytes: %v", len(raw), err)
@@ -107,7 +109,7 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 				lag.Retention.Streams = append(lag.Retention.Streams, admin.RetentionStream{StreamOrigin: x, Blocked: []string{x, x}, Undischarged: []string{x, x}, Error: x})
 				lag.Copies = append(lag.Copies, admin.RefusedCopy{StreamOrigin: x, StreamJournal: x, Reason: x, Needs: x})
 			}
-			fitLag(&lag)
+			FitLag(&lag)
 			if !lag.Fits() {
 				t.Fatalf("%s, %d of each: it does not fit", name, n)
 			}
