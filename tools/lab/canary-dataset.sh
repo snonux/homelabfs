@@ -36,6 +36,11 @@
 # failed; a dataset is absent only when ZFS says "dataset does not exist"; a
 # name has one line; each call of zfs, zpool, jls, fstat and mount ends after
 # 60 s, and the tool with it. A caller still bounds the whole call.
+# Second look (L2 to L4): a changing command that the time limit ended is told
+# as that (FAIL, status 1): what it did is not known, and the same action again
+# reads what is there. Once a destroy of the run's dataset began and did not
+# fail, create and verify pass no more: only destroy goes on. A dataset that a
+# cut destroy left unmounted is mounted by a person ("zfs mount NAME").
 #
 # Options: --pool NAME only for a test pool on a file (hfsct...); --quota
 # BYTES from 16 MiB to the default 4 GiB.
@@ -44,7 +49,8 @@
 # the dataset, and the guid is the one recorded after. Journal:
 # /var/tmp/hfs-nfs7-keep/RUN/dataset.journal. Without it nothing is this
 # run's, and a person removes the dataset.
-# Exit status: 0 done, 1 failed (FAIL), 2 refused or usage.
+# Exit status: 0 done, 1 failed (FAIL; also a command that the time limit
+# ended), 2 refused or usage.
 set -eu
 
 ROOT=
@@ -62,7 +68,7 @@ P=org.homelabfs:canary
 AUTO=com.sun:auto-snapshot
 TYPES=filesystem,volume,snapshot,bookmark
 LIMIT=60          # seconds for one call of zfs, zpool, jls, fstat or mount
-USED_MAX=8388608  # an emptied dataset uses less than 8 MiB (to be measured: M11)
+USED_MAX=8388608  # an emptied dataset uses less than 8 MiB (M11, FreeBSD 15.1: 5 s after 96 MiB were removed)
 END=canary-dataset-check-ended
 
 APPLY=0 RUN='' QUOTA='' TARGET='' BAD=0
@@ -88,10 +94,31 @@ journal() {
 	[ "$APPLY" = 1 ] || return 0
 	printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$JOURNAL"
 }
+# cmd COMMAND...: a changing command. One that the time limit ended is not
+# "failed": it may go on in the kernel, so the journal says "cut" and no result.
 cmd() {
 	say "+ $*"
 	[ "$APPLY" = 1 ] || return 0
-	timeout "$LIMIT" "$@"
+	rc=0
+	timeout "$LIMIT" "$@" || rc=$?
+	case $rc in 124 | 137) ;; *) return "$rc" ;; esac
+	[ "$2" != destroy ] || journal "cut destroy dataset=${3-} after=${LIMIT}s end=unknown"
+	fail "'$*' was ended by the time limit of $LIMIT s: whether it still goes on, and what it did, is not known. $(way_on)"
+}
+# way_on: what a person or the driver does after a call that was cut.
+way_on() {
+	echo "Call $ACTION again: it reads what is there. If $DS is there and not mounted after a destroy that was cut, a person runs 'zfs mount $DS' and calls destroy again"
+}
+# destroy_begun WHAT: 1 or 0 from the journal's lines for the run's dataset.
+# "open": an intent that no line closes; zfs destroy may still run, or have run
+# in part. "ever": zfs destroy was called at least once. A "not-run" result
+# says that the last check refused and zfs destroy was not called.
+destroy_begun() {
+	[ -f "$JOURNAL" ] || { echo 0; return 0; }
+	awk -v what="$1" -v a="intent destroy dataset=$DS" -v b="result destroy dataset=$DS rc=" '
+		{ l = $0; sub(/^[^ ]* /, "", l) }
+		l == a { o = 1; n++ } l == b "1" { o = 0 } l == b "not-run" { o = 0; n-- }
+		END { print (what == "ever") ? (n > 0) : o + 0 }' "$JOURNAL"
 }
 # t COMMAND...: a read that ends after LIMIT seconds (status 124), so that no
 # later step runs on what was read before a hang.
@@ -184,8 +211,10 @@ prop() { t zfs get -Hp -o value "$2" "$1" 2>/dev/null; }
 mode_of() { ls -ld "$1" 2>/dev/null | cut -c1-10; }
 
 # local_is DATASET PROPERTY VALUE: set on the dataset itself, not inherited.
+# A read that fails or is ended by the time limit is not "not this run's".
 local_is() {
-	[ "$(t zfs get -Hp -o value,source "$2" "$1" 2>/dev/null)" = "$(printf '%s\tlocal' "$3")" ]
+	is=$(t zfs get -Hp -o value,source "$2" "$1" 2>&1) || fail "cannot read $2 of $1 (an error, or the time limit of $LIMIT s): $is"
+	[ "$is" = "$(printf '%s\tlocal' "$3")" ]
 }
 
 # mine DATASET KIND: refused unless this run made it (mark, run, guid).
@@ -196,7 +225,8 @@ mine() {
 	local_is "$1" "$P-run" "$RUN" || refuse "$1 does not name run $RUN as its own property: not made by this run; left as it is"
 	g=$(jget "made $2" guid)
 	[ -n "$g" ] || [ "$ACTION" = create ] || refuse "this run's journal notes no guid for $1: only create goes on without one"
-	[ -z "$g" ] || [ "$(prop "$1" guid)" = "$g" ] || refuse "$1 has another guid than the one this run made: left as it is"
+	[ -z "$g" ] || has=$(prop "$1" guid) || fail "cannot read the guid of $1 (an error, or the time limit of $LIMIT s)"
+	[ -z "$g" ] || [ "$has" = "$g" ] || refuse "$1 has another guid than the one this run made: left as it is"
 }
 
 # expect DATASET TABLE: TABLE has lines "property<TAB>value<TAB>source"
@@ -257,11 +287,12 @@ refquota	0	*"
 
 # mounted_here: prints why the run directory is not the dataset. The property
 # "mounted" does not say where: the mount table must have the dataset once, at
-# the run directory, and nothing else on or below that directory.
+# the run directory, and nothing else on or below that directory. The line
+# must go on with " (zfs, ": a directory "RUN-DIRECTORY (old)" is another one.
 mounted_here() {
 	table=$(t mount 2>&1) || { echo "cannot read the mount table: $table"; return 0; }
 	printf '%s\n' "$table" | awk -v ds="$DS" -v mnt="$MNT" '
-		index($0, ds " on ") == 1 { d++; if (index($0, ds " on " mnt " (") == 1) here++ }
+		index($0, ds " on ") == 1 { d++; if (index($0, ds " on " mnt " (zfs, ") == 1) here++ }
 		index($0, " on " mnt " (") { m++ }
 		index($0, " on " mnt "/") { below++ }
 		END {
@@ -317,7 +348,7 @@ BEGIN { split("push snap source", f, " "); for (i in f) filtered[f[i]] = 1
 inblock && indent(line) <= block { close_block() }
 low ~ /filesystems|datasets|include/ && line !~ /^ *(- )?filesystems:$/ { unread("a filter in a form that is not read"); next }
 line ~ /^ *(- )?filesystems:$/ {
-	sub(/- /, "  ", line); block = indent(line); inblock = 1; entries = 0; yes = no = -1; blocks++; next
+	sub(/- /, "  ", line); block = indent(line); inblock = 1; entries = 0; first = yes = no = -1; blocks++; next
 }
 low ~ /(^|[ "\047-])type["\047]? *:/ {
 	if (line !~ /^ *(- )?type: *["\047]?[a-z_+]+["\047]?$/) { unread("a type in a form that is not read"); next }
@@ -327,9 +358,14 @@ low ~ /(^|[ "\047-])type["\047]? *:/ {
 	next
 }
 inblock {
-	gsub(/^ *|["\047]/, "", line)
+	ind = indent(line); gsub(/^ *|["\047]/, "", line)
+	if (first < 0) first = ind
+	if (ind != first) unread("a filter entry with another indent than the first: no YAML that zrepl takes")
+	if (line ~ /\\/) unread("a pattern with an escape")
 	if (line !~ /: *(true|false)$/) { unread("a filter entry that is not a pattern with true or false"); next }
 	entries++; value = line; sub(/^.*: */, "", value); sub(/ *: *(true|false)$/, "", line)
+	if ((blocks, line) in seen) unread("the same pattern twice")
+	seen[blocks, line] = 1
 	s = score(line)
 	if (value == "true" && s > yes) { yes = s; yes_pat = line }
 	if (value == "false" && s > no) no = s
@@ -351,7 +387,10 @@ other_jobs() {
 		[ -r "$f" ] || { echo "$f cannot be read"; continue; }
 		! grep -Eiq '^[^#]*snap.*enable.*=.*yes' "$f" || echo "$f enables periodic snapshots"
 	done
-	! exists "$PARENT" || [ -z "$(t zfs list -H -o name -d 1 -t snapshot "$PARENT" 2>&1)" ] || echo "$PARENT has snapshots: something takes them"
+	if exists "$PARENT"; then # a list that fails or hangs is not "no snapshot"
+		snaps=$(t zfs list -H -o name -d 1 -t snapshot "$PARENT" 2>&1) || return 1
+		[ -z "$snaps" ] || echo "$PARENT has snapshots: something takes them"
+	fi
 	for ds in "$DS" "$PARENT" "$POOL"; do # the nearest that exists: what the dataset inherits
 		exists "$ds" || continue
 		props=$(t zfs get -H -o property all "$ds" 2>&1) || return 1
@@ -457,6 +496,7 @@ finish_create() {
 create() {
 	if exists "$DS"; then
 		mine "$DS" dataset
+		[ "$(destroy_begun ever)" = 0 ] || refuse "a destroy of $DS was begun: create confirms nothing after that, the dataset may go at any time. $(ACTION=destroy way_on)"
 		say "$DS exists and is this run's"
 		finish_create
 		return 0
@@ -482,6 +522,7 @@ create() {
 verify() {
 	exists "$DS" || fail "$DS is absent"
 	mine "$DS" dataset
+	[ "$(destroy_begun open)" = 0 ] || fail "a destroy of $DS was begun and its end is not known: the dataset may go at any time. $(ACTION=destroy way_on)"
 	dataset_state
 	reasons covered
 	reasons room
@@ -501,6 +542,7 @@ may_go() {
 		dataset_state
 		reasons in_use
 	fi
+	[ "$BAD" = 0 ] || ! journaled "intent destroy dataset=$TARGET" || [ "$TARGET" != "$DS" ] || say "A destroy of $DS was begun before. $(way_on)" >&2
 	[ "$BAD" = 0 ] || refuse "$TARGET is in use or not as create left it (lines above); nothing is removed"
 }
 
@@ -515,7 +557,9 @@ destroy() {
 	fi
 	may_go
 	journal "intent destroy dataset=$TARGET"
-	[ "$APPLY" = 0 ] || may_go # again, directly before
+	if [ "$APPLY" = 1 ]; then # again, directly before; a refusal here closes the intent
+		(may_go) || { rc=$?; journal "result destroy dataset=$TARGET rc=not-run"; exit "$rc"; }
+	fi
 	cmd zfs destroy "$TARGET" || { journal "result destroy dataset=$TARGET rc=1"; fail "zfs destroy $TARGET failed; nothing is forced"; }
 	[ "$TARGET" != "$DS" ] || [ ! -d "$MNT" ] || cmd rmdir "$MNT" || fail "$MNT is left: not empty"
 	journal "result destroy dataset=$TARGET rc=0"

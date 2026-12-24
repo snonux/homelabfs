@@ -713,6 +713,40 @@ class Review(Rig):
                     os.chown(path, 0, -1)
         self.ok('verify')
 
+    def test_only_a_destroy_that_began_and_did_not_fail_is_open(self):
+        """Second look, L2: a refused destroy leaves no trace; one that ZFS refused is closed for verify, not for create."""
+        self.made()
+        (self.mnt / 'file').write_text('x')
+        self.refused('is not empty', 'destroy', '--dataset', DS, '--apply')
+        self.assertNotIn('intent destroy', self.journal())
+        (self.mnt / 'file').unlink()
+        (self.fake / 'on-date').write_text('echo x > %s/late\n' % self.mnt)  # seen by the second check only
+        p = self.run_tool('destroy', '--dataset', DS, '--apply')
+        self.assertEqual((p.returncode, p.calls), (2, []), p.stderr)
+        self.assertIn('result destroy dataset=%s rc=not-run' % DS, self.journal())
+        (self.mnt / 'late').unlink()
+        self.ok('verify')
+        self.ok('create', '--apply')
+        (self.fake / 'busy').write_text('')
+        self.assertEqual(self.run_tool('destroy', '--dataset', DS, '--apply').returncode, 1)
+        self.assertIn('result destroy dataset=%s rc=1' % DS, self.journal())
+        (self.fake / 'busy').unlink()
+        self.ok('verify')
+        self.refused('a destroy of .* was begun: create confirms nothing', 'create', '--apply')
+        with open(self.keep / 'dataset.journal', 'a') as f:
+            f.write('2026-12-25T00:00:00Z intent destroy dataset=%s\n' % DS)
+        self.refused('its end is not known', 'verify', rc=1)
+        self.gone()
+
+    def test_a_read_that_hangs_is_not_told_as_not_this_runs(self):
+        """Second look, finding 14: zfs get in the question "is it this run's" ends by the limit."""
+        self.made()
+        self.text = self.text.replace('\nLIMIT=60 ', '\nLIMIT=1 ')
+        self.instead('zfs', 'case "$*" in *canary-mark*) exec sleep 9 ;; esac\nreal "$@"')
+        self.refused('cannot read org.homelabfs:canary-mark of .*time limit of 1 s', 'verify', rc=1)
+        self.instead('zfs', 'real "$@"')
+        self.ok('verify')
+
 
 class FakeServer(threading.Thread):
     """One connection of MOUNT and NFS version 3, as far as the client uses
