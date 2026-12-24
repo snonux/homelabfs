@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -173,6 +174,32 @@ func TestCheckpointsOnAFullDisk(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	s.must(2, createCommand(s.root(2), "after"))
+}
+
+// A disk that hangs is in A's log while it hangs (slice 6c0). The checkpoint comes
+// once it answers.
+func TestCheckpointsHangIsLogged(t *testing.T) {
+	s := newCheckpointCluster(t)
+	opts := everyFourSlots()
+	limits := opts.checkpoints
+	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	opts.checkpoints = func(o *normalnode.ClientCheckpoints) {
+		limits(o)
+		o.Late = 50 * time.Millisecond
+		o.Backend = r9HungDisk{o.Backend, func() {}, release}
+	}
+	s.run(opts)
+	for n := range 4 {
+		s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint(n)))
+	}
+	s.await("the log line", func() bool { return strings.Contains(s.logs[0].String(), "the checkpoint pass still runs") })
+	if o := s.checkpoints(0); o.Since.IsZero() || o.Published != 0 {
+		t.Fatalf("%+v", o)
+	}
+	free()
+	s.await("the checkpoint", func() bool { o := s.checkpoints(0); return o.ProvenCut == 4 && o.Err == nil })
 }
 
 // With the client path on and this key off nothing of the producer exists, and

@@ -472,11 +472,26 @@ waiting capture before each step: behind a full queue the next slot opens in the
 - The store only grows: old checkpoints, and what a failed try left. It shares the disk
   with the journals, so it can help to fill it.
 - An install of another authority, and `Close`, wait for a pass on a disk that hangs, as with
-  the gated producer. Clients do not. `ChangesWaiting` shows it.
+  the gated producer. Clients do not. A pass of more than 30 s is reported while it runs (6c0).
 - A node of the authority whose stream A has no copy of, or a failed copy, stops the
   publishing until it is there again. A's log names it.
 - On a disk with a store the check of 6a counts its files as data. A's own frames beside
   them show the authority, so the same authority still installs.
+
+**6c0, built** (`client_checkpoint_loop.go`, below the same key; the conditions of 6b's review for a
+retirement; nothing is retired):
+
+- *Proven, not only published.* After each publication, and for what the first look finds, A
+  reads the manifest, its predecessor's and the whole baseline back and verifies them. If
+  that fails, A reports it, and any new slot makes a new checkpoint due: the view still has every
+  claim. After a damaged manifest it takes two. A manifest damaged before the store is
+  opened keeps it shut, as before. The machine's cache may answer such a read.
+- *The pause* doubles only after a failure that began to write. With 32 slots that no
+  proven checkpoint has, each new slot allows one more try within a second.
+- *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
+  It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
+- *A hang* is in A's log while it lasts. The observation has `Since`, `Proven` and `ProvenCut`,
+  and takes `Current` from the store.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
 holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with

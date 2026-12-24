@@ -35,12 +35,14 @@ import (
 // journals' backend: vfs.OS holds one over each rename and directory sync, and a
 // slow one here would stop A's next append. Interval spaces the looks (zero: one
 // minute) and Slots is how many new slots make a checkpoint due (zero: 16).
-// Report, if set, gets the end of every pass, nil for a good one; it must not
-// block.
+// Report, if set, gets the end of every pass, nil for a good one, and before that
+// what a pass finds damaged and that it takes longer than Late (zero: 30 s); it
+// must not block.
 type ClientCheckpoints struct {
 	Backend  closurestore.Backend
 	Interval time.Duration
 	Slots    uint64
+	Late     time.Duration
 	Report   func(error)
 }
 
@@ -87,7 +89,7 @@ func (n *Node) startClientCheckpoints(c ReplicationConfig) error {
 // promised are CheckpointOptions.Streams and Promise.
 func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(context.Context, record.NormalAuthority) ([]CheckpointStream, error),
 	promised func(context.Context, record.NormalAuthority) (*record.NormalRef, error)) (*checkpointer, error) {
-	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Interval < 0 {
+	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Interval < 0 || o.Late < 0 {
 		return nil, errors.New("invalid configuration of the checkpoint producer beside clients")
 	}
 	if o.Interval == 0 {
@@ -96,35 +98,14 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 	if o.Slots == 0 {
 		o.Slots = defaultClientCheckpointSlots
 	}
+	if o.Late == 0 {
+		o.Late = clientPassLimit
+	}
 	p := &checkpointer{o: CheckpointOptions{Backend: o.Backend, Streams: streams, Promise: promised, Interval: o.Interval, Drain: clientCutWait},
-		r: r, slots: o.Slots, copyWait: clientCopyWait, done: make(chan struct{})}
+		r: r, slots: o.Slots, copyWait: clientCopyWait, limit: o.Late, done: make(chan struct{})}
 	p.turn = p.besideClients
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	return p, nil
-}
-
-// runBeside is the loop. A failure doubles the pause: each try may leave a file
-// that no checkpoint names, and nothing deletes one yet.
-func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
-	defer close(p.done)
-	for failures := 0; ; {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(p.o.Interval << min(failures, checkpointBackoff)):
-		}
-		err := p.pass(ctx)
-		if ctx.Err() != nil {
-			return // stopped, which is no failure
-		}
-		p.passed(err)
-		if report != nil {
-			report(err)
-		}
-		if failures++; err == nil {
-			failures = 0
-		}
-	}
 }
 
 // besideClients is one turn. A node that is not A has nothing to do.
@@ -153,11 +134,15 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 	_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
 		return e.captureBeside(ctx, cl, cut)
 	}}.Capture(ctx, a.Closure)
-	return err
+	if err != nil {
+		return err
+	}
+	return p.prove(ctx, a, e.store)
 }
 
-// due reports whether A published enough since the current checkpoint. Before
-// the first one is due nothing touches the disk.
+// due reports whether A published enough since the current checkpoint, or
+// anything if that one cannot be read back. Before the first one is due nothing
+// touches the disk.
 func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, generation uint64, cl *closure) (bool, error) {
 	k, ok := cl.published.Newest()
 	if !ok || k.Slot.Serial < p.slots {
@@ -174,7 +159,13 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	if err != nil || !ok || current.Manifest.Authority != cl.hash {
 		return true, err // another authority's: gather refuses it
 	}
-	return k.Slot.Serial >= current.Manifest.Cut.Slot.Serial+p.slots, nil
+	serial := current.Manifest.Cut.Slot.Serial
+	if !p.proven(current.Digest) {
+		if err := p.prove(ctx, a, store); err != nil {
+			return p.replaces(ctx, serial, k.Slot.Serial, err)
+		}
+	}
+	return k.Slot.Serial >= serial+p.slots, nil
 }
 
 // clientCut is what a capture takes from A's memory, all of one moment: the

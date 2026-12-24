@@ -86,11 +86,19 @@ type CheckpointSource interface {
 // the loop's last pass; a pass with nothing to publish has none.
 // ChangesWaiting is RetentionObservation's: changes of the authority that wait
 // for the lease, for a capture on a hung disk as long as that hangs.
+//
+// Only the producer beside clients sets the rest: Current is then the store's own
+// answer, Proven is the checkpoint that this lifetime read back from the disk and
+// ProvenCut its slot (zero if none), and Since is when the pass under way began
+// (zero between passes).
 type CheckpointObservation struct {
 	Passes, Published uint64
 	Current           record.Hash
 	Err               error
 	ChangesWaiting    int
+	Proven            record.Hash
+	ProvenCut         uint64
+	Since             time.Time
 }
 
 var (
@@ -114,6 +122,12 @@ type checkpointer struct {
 	// a capture waits for the copies on A's disk.
 	slots    uint64
 	copyWait time.Duration
+	// runBeside only (client_checkpoint_loop.go): when a pass is late, who hears
+	// of it, and whether the pass began to write. telling orders the reports.
+	limit   time.Duration
+	report  func(error)
+	telling sync.Mutex
+	wrote   bool
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
@@ -121,6 +135,7 @@ type checkpointer struct {
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
+	pressed  uint64 // the slot that roomLow last asked for a pass at
 	closed   bool
 	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }
@@ -374,6 +389,7 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 	}
 	s, err := closurestore.Open(ctx, p.o.Backend, a.Cluster, a.Closure)
 	if err != nil {
+		p.wrote = true // it may have been making the store
 		return nil, err
 	}
 	p.store, p.of = s, of
@@ -600,6 +616,7 @@ func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Met
 		return meta, err
 	}
 	meta.Catalog, meta.Payload, meta.Ledgers = sections.Catalog, sections.Payload, sections.Ledgers
+	e.p.wrote = true
 	meta.Baseline, err = e.store.Put(ctx, raw)
 	return meta, err
 }
