@@ -67,6 +67,14 @@ func (c *client) put(dir fsapi.ObjectID, name string, data []byte, mode uint16, 
 	c.do(fsapi.Command{Operation: fsapi.Release, Object: id, Handle: made.Handle, Generation: made.Generation})
 }
 
+// touchEarlier changes the mode of a file that is there already, and no name.
+func (c *client) touchEarlier() {
+	dir := c.do(fsapi.Command{Operation: fsapi.Lookup, Parent: c.Info.Root, Name: "hfs-smoke-run-L02"})
+	file := c.do(fsapi.Command{Operation: fsapi.Lookup, Parent: dir.Attr.Object, Name: "payload"})
+	mode := uint16(0o640)
+	c.do(fsapi.Command{Operation: fsapi.Setattr, Object: file.Attr.Object, Attributes: fsapi.Attributes{Mode: &mode}})
+}
+
 // mirror takes over the directories that are new in the export. A file "keeps" in dir holds
 // what the owner keeps instead of a file's content.
 func mirror(dir string) (err error) {
@@ -80,6 +88,9 @@ func mirror(dir string) (err error) {
 		return err
 	}
 	instead, ierr := os.ReadFile(filepath.Join(dir, "keeps"))
+	if _, err := os.Stat(filepath.Join(dir, "earlier")); err == nil { // also a file of an earlier step
+		c.touchEarlier()
+	}
 	for _, e := range entries {
 		if os.Mkdir(filepath.Join(dir, "mirrored."+e.Name()), 0o700) != nil {
 			continue

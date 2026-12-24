@@ -82,7 +82,13 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 			other := t.TempDir()
 			raw, err := os.ReadFile(m.path(volumeAt, "config.json"))
 			must(t, err)
+			var config map[string]any
+			must(t, json.Unmarshal(raw, &config))
+			config["volume_dir"], config["control_dir"] = other, other // or the lock ends it at once
+			raw, err = json.Marshal(config)
+			must(t, err)
 			must(t, os.WriteFile(other+"/config.json", raw, 0o600))
+			must(t, os.WriteFile(other+"/volume.json", nil, 0o600))
 			c := exec.Command(m.path("bin/homelabfs"), "nfs-serve", "--config", other+"/config.json", "--disposable-validation")
 			c.Env = append(os.Environ(), daemonEnv+"="+other)
 			return c
@@ -96,6 +102,17 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 			m := fakeMachinesWithAgent(t)
 			m.mustCreate(t)
 			c := bystander(t, start(t, m))
+			serving := filepath.Join(filepath.Dir(c.Args[len(c.Args)-2]), "serving") // of the other daemon
+			if name == "the daemon of another volume" {
+				for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					if _, err := os.Stat(serving); err == nil {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatal("the other daemon does not serve: this tests nothing")
+					}
+				}
+			}
 			m.record(t, func(r *made) { r.DaemonPID = c.Process.Pid })
 			m.file(t, m.control()+".pid", strconv.Itoa(c.Process.Pid)+"\n")
 			r, err := m.step(t, "L10")
@@ -104,6 +121,9 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 			}
 			if err := exec.Command("kill", "-0", strconv.Itoa(c.Process.Pid)).Run(); err != nil || !m.exists(volumeAt+"/volume/source/data") || !m.exists("serving") {
 				t.Errorf("something ended or is gone: %v", err)
+			}
+			if _, err := os.Stat(serving); err != nil && name == "the daemon of another volume" {
+				t.Errorf("the other daemon got a signal: %v", err)
 			}
 		})
 	}

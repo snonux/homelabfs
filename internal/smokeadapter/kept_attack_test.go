@@ -115,6 +115,10 @@ func TestJournalCopyAttacks(t *testing.T) {
 			if err != nil && !strings.Contains(err.Error(), "failed: whole segment") {
 				t.Errorf("%s, call %d: no last words: %v", name, at, err)
 			}
+			// The first two calls of wc come before the one for the open segment.
+			if err == nil && (at == 0 && strings.HasPrefix(name, "the oldest goes") || at < 2 && strings.HasPrefix(name, "gets its closed name")) {
+				t.Errorf("%s: the script did not see it", name)
+			}
 			if err == nil {
 				err = judge(said)
 			}

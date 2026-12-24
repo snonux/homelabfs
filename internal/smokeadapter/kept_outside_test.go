@@ -30,3 +30,16 @@ func TestStepThatWritesElsewhere(t *testing.T) {
 		t.Errorf("passed %v, %q, %v", r.Success, r.Message, err)
 	}
 }
+
+// A step that changes a file of an earlier step, and no name outside its directory.
+func TestStepThatChangesAnEarlierFile(t *testing.T) {
+	t.Parallel()
+	m := writing(t, "")
+	if r, err := m.step(t, "L02"); err != nil || !r.Success {
+		t.Fatalf("%q, %v", r.Message, err)
+	}
+	m.file(t, "earlier", "")
+	if r, err := m.step(t, "L03"); err != nil || r.Success || !strings.Contains(r.Message, "changed an object outside its directory") {
+		t.Errorf("passed %v, %q, %v", r.Success, r.Message, err)
+	}
+}
