@@ -449,13 +449,20 @@ override.*
    reads like a shorter one, and an answered COMMIT would become an ABORT. A
    holder that cannot be asked is not gone, so recovery waits. Only a launch that
    is positively ended, or a holder that reports its RAM lost, is listed in
-   `Gone`; its origins' journals are then taken at the caller's word. A result
+   `Gone`; its origins' journals are then taken at the caller's word. A copy
+   names the launch that sealed it. A launch that is not A or B of the authority,
+   such as a holder that restarted with empty RAM, has nothing to seal
+   (`ErrLost`), and its copy does not count. A copy without the choice of a known
+   result is not whole and is refused: M accepts a choice before its result
+   exists. A result
    without its choice, or a choice without its fragment, is a visible hole and
    waits as well, unless the copy fills it.
 7. **A lost journal.** The copy replaces it. The caller vouches that the
    node is excluded and that the holder kept everything since the authority was
    installed. These frames may exist in RAM only, so `RecoverTransactions` hands
-   them to a required `Retain` hook before anything is served. A disk that
+   them to a required `Retain` hook before anything is served, completed with
+   each choice that only the journal had: the new baseline includes those too, so
+   the kept copies alone give the same history. A disk that
    returns with a choice its holder never accepted does not match the baseline:
    it must rejoin, never supply evidence.
 8. **Waiting and quarantine.** Missing evidence decides nothing
@@ -469,6 +476,10 @@ override.*
    effect is published again. The visibility generation never goes back. An
    adopted transaction, an ABORT too, holds the view's reservation until its
    result is protected again, and the successor's view refuses ordinary stages.
+   A view with the permanent ledger (`Limits.Ledger`) refuses an ID it knows; the
+   replayed images have no receipt of the open request, so its COMMIT passes and
+   takes its place in the ledger again. A ledger that is smaller than before can
+   be full then: the constructor fails, and a new recovery needs a larger one.
 10. **Receipts.** The result, positions and decision of a finished request name
    the authority that protected them, so its answer is the same after every
    restart.
@@ -482,5 +493,6 @@ override.*
     is on the disks of its origins only, unless `Retain` kept a copy: if the only
     disk is lost after a restart, recovery answers `UNAVAILABLE` for good. The
     caller wires what this code only states: the journals are complete and
-    synced, their writers are sealed or fenced, `Gone` is true, the images are
+    synced, their writers are sealed or fenced, `Gone` is true, a launch builds
+    one memory holder for an authority and never a second, the images are
     those of the first baseline, and the list of authorities is complete.

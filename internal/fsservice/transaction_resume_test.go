@@ -87,7 +87,7 @@ func (h *txHarness) seal(a record.NormalAuthority) {
 		h.gone = append(h.gone, a.OwnerPartner)
 		return
 	}
-	h.copies = append(h.copies, origintxn.Equivalent{Authority: hash, Missing: a.Sequencer.Node, Frames: frames})
+	h.copies = append(h.copies, origintxn.Equivalent{Authority: hash, Holder: a.OwnerPartner, Missing: a.Sequencer.Node, Frames: frames})
 }
 
 // successor builds the view and the config of the next service.
@@ -289,7 +289,7 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 		}
 		seen[out.State]++
 		f.down()
-		kept = append(kept, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Missing: uid(6)}) // excluded all along
+		kept = append(kept, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Holder: next.Sequencer, Missing: uid(6)}) // excluded all along
 		next, in = f.recovery(uid(9), uid(8))
 		lost(&in)
 		in.Evidence.Equivalents = append(kept, in.Evidence.Equivalents[len(in.Evidence.Equivalents)-1]) // the new B's
@@ -615,7 +615,7 @@ func TestTransactionResumeRefusesAnUnboundStart(t *testing.T) {
 			t.Errorf("%s: recovered", name)
 		}
 	}
-	in.Evidence.Equivalents, in.Retain = append(in.Evidence.Equivalents, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Missing: uid(9)}), nil
+	in.Evidence.Equivalents, in.Retain = append(in.Evidence.Equivalents, origintxn.Equivalent{Authority: f.view.AuthorityHash(), Holder: f.base.Authority.Sequencer, Missing: uid(9)}), nil
 	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Unavailable) {
 		t.Errorf("evidence in RAM only, kept by nobody: %v", err)
 	}

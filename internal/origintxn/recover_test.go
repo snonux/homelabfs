@@ -377,7 +377,7 @@ func TestFoldRefusesASecondDifferentDecision(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := decided(t, scenarios[0])
 			in := w.input(w.next(w.crash(w.la), w.lb))
-			chains, err := readLineages(in)
+			chains, _, err := readLineages(in)
 			if err != nil || len(chains) != 1 {
 				t.Fatal(err)
 			}

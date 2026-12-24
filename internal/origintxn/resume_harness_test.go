@@ -235,7 +235,7 @@ func (w *world) seal() {
 		o.Seal(hash)
 	}
 	for node := range w.absent {
-		w.equiv = append(w.equiv, Equivalent{Authority: hash, Missing: node})
+		w.equiv = append(w.equiv, Equivalent{Authority: hash, Holder: memoryHolder(w.a, node), Missing: node})
 	}
 	for l, m := range w.mem {
 		frames, err := m.Seal()
@@ -245,7 +245,7 @@ func (w *world) seal() {
 		}
 		for _, n := range w.nodes() {
 			if !w.absent[n.Node] && l == w.seq.recipient(record.Launch{Node: n.Node}) {
-				w.equiv = append(w.equiv, Equivalent{Authority: hash, Missing: n.Node, Frames: frames})
+				w.equiv = append(w.equiv, Equivalent{Authority: hash, Holder: l, Missing: n.Node, Frames: frames})
 			}
 		}
 	}

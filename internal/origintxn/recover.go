@@ -40,15 +40,20 @@ type Journal struct {
 }
 
 // Equivalent is a copy of one node's journal for one authority. It completes
-// the journal, or replaces that of a node that cannot be read: everything that node's memory holder retained (Memory.Seal). The
-// slot rule makes it enough: A selects nothing that M has not accepted. The
-// caller vouches that a node without a journal is positively excluded and that the holder kept
-// everything since the authority was installed. Frames that exist in RAM only
+// the journal, or replaces that of a node that cannot be read: everything that
+// node's memory holder retained (Memory.Seal). The slot rule makes it enough: A
+// selects nothing that M has not accepted. Holder is the launch that sealed it,
+// and only M itself counts. The caller vouches that a node without a journal is
+// positively excluded and that the holder kept everything since the authority
+// was installed; a copy without the choice of a result that is known elsewhere
+// is found and refused. Frames that exist in RAM only
 // must be made durable before the successor serves; see Recovered.Volatile.
 // A node excluded since before the authority was installed has an equivalent
-// without frames: it stays admitted as an offline replica and chose nothing.
+// without frames, under M's name at the caller's word: it stays admitted as an
+// offline replica and chose nothing.
 type Equivalent struct {
 	Authority record.Hash
+	Holder    record.Launch
 	Missing   record.UUID
 	Frames    [][]byte
 }
@@ -185,7 +190,10 @@ func (r *Recovered) Sessions() []fsapi.SessionID {
 // successor protects it again itself.
 func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 
-// Volatile lists the equivalents the history rests on.
+// Volatile lists the equivalents the history rests on. Each also has what the
+// node's journal holds beyond the copy, a choice that M had not accepted, since
+// the successor's baseline includes it: a later recovery from these alone reads
+// the same history.
 func (r *Recovered) Volatile() []Equivalent { return slices.Clone(r.volatile) }
 
 // lineage is one authority's chain as the evidence shows it.
@@ -193,7 +201,7 @@ type lineage struct {
 	hash      record.Hash
 	authority record.NormalAuthority
 	grants    map[record.NormalRef]grant
-	chosen    map[record.NormalRef]bool
+	chosen    map[record.NormalRef]record.NormalRef // a grant's choice
 	choices   []selection.Choice
 	results   []selection.Result
 	through   map[record.OriginStream]record.NormalRef
@@ -217,14 +225,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	if err != nil {
 		return nil, err
 	}
-	chains, err := readLineages(in)
+	chains, copies, err := readLineages(in)
 	if err != nil {
 		return nil, err
 	}
-	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}}
-	for _, e := range in.Equivalents {
-		r.volatile = append(r.volatile, Equivalent{Authority: e.Authority, Missing: e.Missing, Frames: slices.Clone(e.Frames)})
-	}
+	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}, volatile: copies}
 	for i, c := range chains {
 		next := in.Successor
 		if i+1 < len(chains) {
@@ -280,7 +285,7 @@ func (c *lineage) resolve(baseline record.Hash) error {
 	for ref, g := range c.grants {
 		// A choice is synced together with its fragment. A fragment alone is
 		// a torn tail: that grant was never chosen.
-		if !c.chosen[ref] {
+		if _, ok := c.chosen[ref]; !ok {
 			continue
 		}
 		h := g.header

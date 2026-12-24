@@ -19,8 +19,10 @@ import (
 // and MaxBytes are those of the view.
 //
 // Retain makes the copies in Evidence.Equivalents durable, where a later
-// recovery finds them. It is required when there are any: they may exist in one
-// node's RAM only, and the successor's history rests on them.
+// recovery finds them, each completed with what the origin's journal holds
+// beyond it. The caller must keep what it is handed, not the sealed copy. It is
+// required when there are any: they may exist in one node's RAM only, and the
+// successor's history rests on them.
 type TransactionRecovery struct {
 	Evidence origintxn.RecoverInput
 	Images   []storage.Snapshot

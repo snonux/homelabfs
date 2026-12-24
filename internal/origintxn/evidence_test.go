@@ -127,7 +127,7 @@ func TestRecoverRefusesAResultWithoutItsChoice(t *testing.T) {
 				t.Errorf("frame %d of %d: no %s: %v, want waiting", i, len(whole), name, err)
 			}
 			filled := in
-			filled.Equivalents = append(slices.Clone(in.Equivalents), Equivalent{Authority: hash, Missing: w.lw.Node, Frames: whole})
+			filled.Equivalents = append(slices.Clone(in.Equivalents), Equivalent{Authority: hash, Holder: w.a.Sequencer, Missing: w.lw.Node, Frames: whole})
 			if r, err := Recover(filled); err != nil || w.kept(r) != nil {
 				t.Errorf("frame %d: no %s, the copy has it: %v", i, name, err)
 			}
@@ -176,7 +176,7 @@ func TestRecoverRefusesADamagedCopy(t *testing.T) {
 	in.Equivalents[at] = full
 	for name, authority := range map[string]record.Hash{"the next": second, "an unknown": {1}} {
 		other := in
-		other.Equivalents = append(slices.Clone(in.Equivalents), Equivalent{Authority: authority, Missing: w.la.Node, Frames: full.Frames})
+		other.Equivalents = append(slices.Clone(in.Equivalents), Equivalent{Authority: authority, Holder: memoryHolder(in.Predecessors[1], w.la.Node), Missing: w.la.Node, Frames: full.Frames})
 		if _, err := Recover(other); !errors.Is(err, ErrContradiction) {
 			t.Errorf("the copy under %s authority's name: %v, want a contradiction", name, err)
 		}
@@ -260,7 +260,7 @@ func TestSealedCopyHasFragmentChoiceAndResult(t *testing.T) {
 func TestTheBaselineBindsTheWholeHistory(t *testing.T) {
 	w := ended(t, scenarios[0])
 	in := w.input(w.next(w.la, w.lb))
-	chains, err := readLineages(in)
+	chains, _, err := readLineages(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestFoldRefusesAResultThatReversesADecision(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := ended(t, c.in)
 			in := w.input(w.next(w.la, w.lb))
-			chains, err := readLineages(in)
+			chains, _, err := readLineages(in)
 			if err != nil {
 				t.Fatal(err)
 			}

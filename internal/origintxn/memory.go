@@ -40,11 +40,13 @@ func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true
 
 // Seal ends this holder: it accepts nothing more, so A can select nothing
 // more, and it returns every choice it accepted, each with its fragment and
-// its result. That is an Equivalent for an excluded origin of this authority.
-// A holder that lost anything proves nothing.
+// its result. That is an Equivalent for an origin of this authority, whose
+// Holder is this launch. A holder that lost anything proves nothing, and neither
+// does a launch that is no holder of the authority: a node that restarted builds
+// one with empty RAM.
 func (m *Memory) Seal() ([][]byte, error) {
 	m.sealed = true
-	if m.lost {
+	if self := m.streams.self; m.lost || self != m.authority.Sequencer && self != m.authority.OwnerPartner {
 		return nil, ErrLost
 	}
 	var out [][]byte
