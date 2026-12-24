@@ -6,7 +6,8 @@
 > for the R01 control bodies, the independent literal vector, async delivery
 > (R12), release, anchor, policy and staging (RC05) and transition kinds 17
 > and 18 (RC02); and for the transaction request wire (r15, added later).
-> **Sections:** Control bodies (R01 addendum); Transaction request bodies (r15); Independent
+> **Sections:** Control bodies (R01 addendum); Transaction request bodies (r15); The
+> one order of A and B (r15); Independent
 > literal vector; Async delivery: replica copies and receiver checkpoints
 > (R12); Release, anchor, policy and staging (RC05 addendum); Transition kinds
 > 17 and 18 (RC02 addendum). This summary is not normative; the text below
@@ -194,6 +195,28 @@ breaks them does not decode.
 The test `TestTransactionControlLiteral` writes one `TransactionStatus` frame
 down without the codec: 253 bytes, SHA-256
 `0e9308ea315eff055680ebe37f533235c23fc633bcd790eaffff65fe9ff97f04`.
+
+
+## The one order of A and B (r15)
+
+Status: codec, session gate, Authorizer and carrier implemented by r15 slice 4d-2,
+2026-12-24; **no key offers them**. What they are for is in
+[Transactions, part 6](../Transactions/06-one-order-joining.md). *Decided 2026-12-24 under the
+owner's delegation; the owner may override.* Both speak of the authority in the control
+header, and only the installed A and B exchange them.
+
+| Kind | Body after `ControlHeader` |
+| ---: | --- |
+| 47 `OrderKnown` | `Order uuid`; `Last *SelectedRef`; `Lost bool`. B to A. `Last` names a slot of the header's authority and receiver, and is absent if `Lost` |
+| 48 `OrderCertificates` | `Certificates []bytes` (min 1, max 256): exact `SlotSelection` records of the header's authority and sender, each one naming the one before it as its predecessor. A to B |
+
+- **Feature.** They need `HFSNCAP` feature bit 3, so `features` = 15. On any other session
+  neither side sends one, and one that arrives ends the session.
+- **Limits.** The body after the header is at most 1,044,480 bytes (1 MiB less 4 KiB for the
+  envelopes, for a daemon's connection takes no message above 1 MiB), checked before any
+  field is read. A row that needs more goes out as several bodies.
+- **Vectors.** `TestOrderControlVectors` builds the frames of a word, an answer, a lost word
+  and two certificates without the codec, and pins their SHA-256.
 
 ## Independent literal vector
 

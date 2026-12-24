@@ -107,7 +107,7 @@ const maxInbox = 1024
 // runtimeCapability is the widest normal capability of a carried envelope; its
 // bytes do not name it. What a session negotiated is checked per message, by
 // the Authorizer in both directions and by a socket's Conn.
-var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 7}
+var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 15}
 
 type carrierLink struct {
 	peer   cluster.Identity

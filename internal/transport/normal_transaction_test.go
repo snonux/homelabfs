@@ -58,7 +58,7 @@ func TestTransactionKindsNeedTheirFeature(t *testing.T) {
 	if without, err := EncodeNormalFrame(f, MaxMessage, runtimeCapability); err != nil || !bytes.Equal(with, without) {
 		t.Fatalf("the feature changed another kind's envelope: %v", err)
 	}
-	for _, features := range []uint64{0, 2, 4, 5, 6, 8, 15, 1 << 63} {
+	for _, features := range []uint64{0, 2, 4, 5, 6, 8, 9, 11, 13, 14, 16, 31, 1 << 63} {
 		if _, err := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, features}); err == nil {
 			t.Fatalf("features %d accepted", features)
 		}

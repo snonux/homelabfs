@@ -122,8 +122,9 @@ func TestNormalGreetingCarriesRuntimeCapability(t *testing.T) {
 		func(b []byte) { binary.BigEndian.PutUint16(b, 1) },
 		func(b []byte) { binary.BigEndian.PutUint16(b[2:], 1) },
 		func(b []byte) { b[71] = 1 },
-		func(b []byte) { b[71] = 5 }, // transactions without control
-		func(b []byte) { b[71] = 15 },
+		func(b []byte) { b[71] = 5 },  // transactions without control
+		func(b []byte) { b[71] = 11 }, // the order without transactions
+		func(b []byte) { b[71] = 31 },
 		func(b []byte) { b[48] = 'X' },
 	} {
 		bad := bytes.Clone(body)
