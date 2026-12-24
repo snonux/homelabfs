@@ -228,7 +228,7 @@ reason, and at most 16 KiB of evidence into a check.
 | `deployment-authorized` | `deployment_evidence` is exactly `{"schema": "hfs-smoke-authorization-v1", "run_id", "candidate_sha256", "machines": [{"guest", "guest_address", "guest_port", "guest_user", "guest_host_key", "owner", "owner_address", "owner_port", "owner_user", "owner_host_key"}]}` for this run, candidate and the plan's volumes in their order. A host key is its fingerprint as `ssh-keygen -l` shows it (`SHA256:…`). No name may be there twice |
 | `versions` (preflight) | Guest: `uname -r` is the target's `kernel`; the SHA-256 of its package lines in byte order, after `sha256:`, is the target's `packages`. Owner: `/usr/local/bin/homelabfs` has the candidate's SHA-256 and then prints its version, so `candidate` is the FreeBSD binary itself, not a package |
 | `pinned-ssh` | Both machines answer with the pinned key and run the expected system |
-| `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free |
+| `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free, and beyond them `live.min_free_bytes` if the plan sets it: else the run could end below that floor. With `live.daemon_facts` a plan without the floor fails here too |
 | `owner-ready` (L01) | `nfs-status`, `status` and `inspect` with `HOST_DIR/config.json`: it serves, at the plan's address and epoch, state `SERVING`, no refused writes, no test hooks; volume and generation of `source_position` are those of `inspect` (the `generation` beside it is new at every start). The login user must be the daemon's |
 | `versions` (L01) | As in `preflight`, and `binary_sha256` of `nfs-status` is the candidate's. It is of the program that runs, so a file installed since then is not mistaken for it. The daemon takes it after its export answers; while it is absent L01 asks again, at most five times and never at the cost of the probe, and then calls it not proven yet |
 | `nfs-mount-options` (L01) | The guest's mount table has exactly one mount at the guest mount, no other mount hides it (a walk from the root by parent ID, as the kernel goes), and it passes the [mount check](#the-nfs-mount-check) but for the root |
@@ -283,10 +283,10 @@ A failed step ends `create` and undoes nothing. L10 without the controller's rec
 contacts nobody.
 
 **L10 after a clean run** goes on only while all before it is proven. What it cannot prove
-stays as it is, and the runner then asks for preservation, which is [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off:
+stays as it is, and the runner, started once more with cleanup, asks for preservation: [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off. For that the generated schedule gives L10 `max_attempts` 2, and a plan with `daemon_facts` or `failed_run` needs at least that. The second attempt is never a clean one:
 
 1. **Nothing in the run's records is a failure or unknown**, on any of its volumes: ends of commands, a step
-   without a done probe, the runner's journal. Else L10 sends nothing, whatever the request says. A busy
+   without a done probe, the runner's journal. That must be there and readable. Else L10 sends nothing, whatever the request says. A busy
    unmount may be tried again, and a step that a person reconciled as passed counts so. Then the daemon
    must serve the recorded volume, and the one mount has the recorded ID, device and source and passes the mount check.
 2. `views-before` reads the mount tables of all tasks in the guest and the kernel's list of

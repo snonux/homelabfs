@@ -69,14 +69,19 @@ type SmokeVolume struct {
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
-// no I/O. Deadlines remain explicit inputs and must fit the approved budget.
+// no I/O. Deadlines remain explicit inputs and must fit the approved budget. Cleanup has two
+// attempts: after a clean one that failed or refused, the runner asks for preservation.
 func SmokeSteps(p Plan, seconds int) []Step {
 	if p.Live == nil {
 		return nil
 	}
 	var steps []Step
 	add := func(id, phase, test, op, volume, effects string, paired []string) {
-		steps = append(steps, Step{ID: id, Phase: phase, Test: test, Action: "driver", Artifact: p.Live.Driver, Args: []string{"--step", id}, Contract: "live-smoke-v1:" + op + ":" + volume, Effects: effects, TimeoutSeconds: seconds, MaxAttempts: 1, Idempotent: phase == "cleanup", AppliesAfter: paired})
+		attempts := 1
+		if phase == "cleanup" {
+			attempts = 2
+		}
+		steps = append(steps, Step{ID: id, Phase: phase, Test: test, Action: "driver", Artifact: p.Live.Driver, Args: []string{"--step", id}, Contract: "live-smoke-v1:" + op + ":" + volume, Effects: effects, TimeoutSeconds: seconds, MaxAttempts: attempts, Idempotent: phase == "cleanup", AppliesAfter: paired})
 	}
 	add("live-preflight", "setup", "", "preflight", "all", "read-only", nil)
 	for i, v := range p.Live.Volumes {
@@ -264,6 +269,9 @@ func (p Plan) validateLiveSchedule() error {
 		x.MaxAttempts = s.MaxAttempts
 		if s.TimeoutSeconds < 1 || s.TimeoutSeconds > 86400 || s.MaxAttempts < 1 || s.MaxAttempts > 3 || s.Phase != "cleanup" && s.MaxAttempts != 1 || !reflect.DeepEqual(s, x) {
 			return fmt.Errorf("live step %d differs from the supported non-disruptive schedule", i)
+		}
+		if s.Phase == "cleanup" && s.MaxAttempts < 2 && (p.Live.DaemonFacts || p.Live.FailedRun) {
+			return fmt.Errorf("step %s needs max_attempts 2 with live.daemon_facts or live.failed_run: one for preservation after a refused clean cleanup", s.ID)
 		}
 		if s.Phase == "cleanup" {
 			cleanup += s.TimeoutSeconds * s.MaxAttempts

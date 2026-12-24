@@ -163,6 +163,7 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	m.file(t, "nfsfs", superblocks)
 	m.file(t, "line", strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1))
 	m.programs(t, start)
+	m.ranClean(t)
 	return m
 }
 

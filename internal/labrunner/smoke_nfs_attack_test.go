@@ -433,3 +433,38 @@ func TestSmokeMissingReplicasAreNoPass(t *testing.T) {
 		}
 	}
 }
+
+// The schedule as it is generated: after a clean L10 that failed or refused, one more attempt,
+// which asks for preservation, and no third. A plan whose L10 can remove or preserve something
+// real must leave that attempt.
+func TestScheduleLeavesPreservationOneAttempt(t *testing.T) {
+	p, a, now := liveFixture(t)
+	refused := RefusedSmokeReceipt(SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: p.Steps[len(p.Steps)-1], Operation: "L10", Volume: p.Live.Volumes[0].ID}, "the runner had a step as failed")
+	c := &changingAdapter{clean: refused, preserved: refused}
+	run := Runner{Executor: &liveCleanupExecutor{adapter: c}, Now: func() time.Time { return now }}
+	if _, err := run.Run(context.Background(), p, a, false, nil); err == nil {
+		t.Fatal("a refused L10 passed")
+	}
+	for range 2 {
+		if _, err := run.Run(context.Background(), p, a, true, nil); err == nil {
+			t.Fatal("a refused L10 passed")
+		}
+	}
+	if fmt.Sprint(c.modes) != "[false true]" {
+		t.Errorf("preservation was asked for in %v", c.modes)
+	}
+
+	for name, set := range map[string]func(*LivePlan){"neither": func(*LivePlan) {}, "daemon_facts": func(l *LivePlan) { l.DaemonFacts = true }, "failed_run": func(l *LivePlan) { l.FailedRun = true }} {
+		live := *p.Live
+		set(&live)
+		q := p
+		q.Live, q.Steps = &live, slices.Clone(p.Steps)
+		if err := q.Validate(); err != nil {
+			t.Errorf("%s with two attempts: %v", name, err)
+		}
+		q.Steps[len(q.Steps)-1].MaxAttempts = 1
+		if err := q.Validate(); (err == nil) != (name == "neither") || err != nil && !strings.Contains(err.Error(), "needs max_attempts 2") {
+			t.Errorf("%s with one attempt: %v", name, err)
+		}
+	}
+}

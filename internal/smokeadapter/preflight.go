@@ -151,7 +151,10 @@ func (a adapter) preflightVolume(ctx context.Context, req labrunner.SmokeRequest
 	if err := f.note("versions", v.Owner, host, err); err != nil {
 		return err
 	}
-	free, err := t.headroom(ctx, req.Plan.Budget)
+	free, err := t.headroom(ctx, req.Plan.Budget, req.Plan.Live.MinFreeBytes)
+	if err == nil && req.Plan.Live.DaemonFacts && req.Plan.Live.MinFreeBytes <= 0 {
+		err = refused("%s", noFloor)
+	}
 	if err := f.note("headroom", v.Owner, free, err); err != nil {
 		return err
 	}
