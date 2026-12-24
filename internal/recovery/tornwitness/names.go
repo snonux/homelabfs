@@ -66,6 +66,13 @@ var positions = map[reflect.Type][]string{
 	reflect.TypeFor[logicalview.SourceFrontier](): {"Received", "Durable"},
 }
 
+// CountedFields returns the fields of t that count frames of the stream that a value of t
+// names, and false for a type that this version does not know.
+func CountedFields(t reflect.Type) ([]string, bool) {
+	fields, known := positions[t]
+	return fields, known
+}
+
 // names collects what one file says about the stream of a question.
 type names struct {
 	q       Question

@@ -108,7 +108,11 @@ func (s *state) checkStatement(st Statement) {
 	}
 	origin := record.Launch{Node: d.Node}
 	if st.Through > end.Through {
-		s.block(ReasonContradiction, 0, origin, "journal %x ends at %d, a disk names it up to %d", st.Stream.Journal, end.Through, st.Through)
+		reason := ReasonContradiction
+		if d.Unread != "" {
+			reason = ReasonDoubtfulDisk // the rest can be on what was not read
+		}
+		s.block(reason, 0, origin, "journal %x ends at %d, a disk names it up to %d", st.Stream.Journal, end.Through, st.Through)
 		return
 	}
 	if st.Frame == nil || st.Frame.Sequence > end.Through {
@@ -123,8 +127,8 @@ func (s *state) checkStatement(st Statement) {
 }
 
 // absent reports whether the missing choice of g is proven: its origin sealed the
-// lifetime, and no admitted disk is missing. Blocks of checkDisks hold the closure anyway.
+// lifetime, its disk is whole and without a mark, and no admitted disk is missing.
 func (s *state) absent(g Grant) bool {
-	_, read := s.disks[g.Origin.Node]
-	return s.closures[g.Origin].direct && s.absence && read
+	d, read := s.disks[g.Origin.Node]
+	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""
 }

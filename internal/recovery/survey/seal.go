@@ -1,0 +1,315 @@
+package survey
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+)
+
+var (
+	// ErrInput means that the caller did not say whose disk it read, or for what.
+	ErrInput = errors.New("survey: incomplete input")
+	// ErrTooLarge means that a report does not fit its record. An operator has to decide.
+	ErrTooLarge = errors.New("survey: the report does not fit its record")
+)
+
+// most is the bound of each list in an OriginCloseReport.
+const most = 4096
+
+// Journal is one journal as it is on one disk: all of its frames from the first one that
+// is there, in order. Its stream's origin says whether it is the node's own or a copy.
+type Journal struct {
+	Stream record.OriginStream
+	Frames [][]byte
+}
+
+// Disk is what one node has on its disk, read after it refused the old authority for good.
+type Disk struct {
+	// Reporter is the launch that read the disk, Lifetimes every launch of the node that
+	// may have acted under the authority: itself, if it lives on, and all before it.
+	Reporter  record.Launch
+	Lifetimes []record.Launch
+	LostRAM   bool
+	Journals  []Journal
+	// Statements and Selected are what the disk says outside of its journals.
+	Statements []selection.Statement
+	Selected   uint64
+	// Unread says why something on the disk could not be read, Mark what says that an own
+	// journal lost something or may have: an end that was set aside, a journal that did
+	// not open, a copy or a book that is LOST or in doubt.
+	Unread string
+	Mark   string
+}
+
+// Report is the sealed report of one node.
+type Report struct {
+	Records []record.OriginCloseReport // one for each lifetime
+	Disk    selection.Disk
+
+	grants     []selection.Grant
+	choices    []selection.Choice
+	selections []selection.Selection
+	results    []selection.Result
+	sources    []record.SourceCoverage
+}
+
+// scope is the authority that a survey is about.
+type scope struct {
+	authority record.NormalAuthority
+	hash      record.Hash
+}
+
+func scopeOf(a record.NormalAuthority) (scope, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	return scope{a, hash}, err
+}
+
+// journal reports whether s is a journal of the authority: of an admitted node, under
+// exactly one of its volumes.
+func (c scope) journal(s record.OriginStream) bool {
+	return s.Cluster == c.authority.Cluster && slices.Contains(c.authority.Admitted, s.Origin) &&
+		slices.ContainsFunc(c.authority.Volumes, func(v record.NormalVolume) bool {
+			return s.Volume == v.Volume && s.Generation == v.Generation && s.Configuration == v.Configuration && s.Epoch == v.Epoch
+		})
+}
+
+// Seal makes the report of d. A frame that cannot be read makes the disk one that was not
+// read whole; it is no error, since the rest is still evidence.
+func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report, error) {
+	c, err := scopeOf(a)
+	if err != nil {
+		return Report{}, err
+	}
+	if p.PredecessorAuthority != c.hash {
+		return Report{}, fmt.Errorf("%w: the promise is of another authority", ErrInput)
+	}
+	if len(d.Lifetimes) == 0 || !slices.Contains(a.Admitted, d.Reporter.Node) ||
+		slices.ContainsFunc(d.Lifetimes, func(l record.Launch) bool { return l.Node != d.Reporter.Node }) {
+		return Report{}, fmt.Errorf("%w: a disk needs an admitted node and that node's lifetimes", ErrInput)
+	}
+	s := &sealer{sayings: sayings{scope: c, statements: slices.Clone(d.Statements), selected: d.Selected}, disk: d,
+		lifetimes: map[record.Launch]*lifetime{}, seen: map[record.OriginStream]bool{}}
+	for _, l := range d.Lifetimes {
+		s.lifetimes[l] = &lifetime{}
+	}
+	s.out.Disk = selection.Disk{Node: d.Reporter.Node, Unread: d.Unread, Mark: d.Mark}
+	for _, j := range d.Journals {
+		if err := s.journalFrames(j); err != nil {
+			s.unread(err)
+		}
+	}
+	if s.unknown != nil {
+		s.unread(s.unknown)
+	}
+	s.out.Disk.Statements, s.out.Disk.Selected = s.statements, s.selected
+	return s.out, s.records(p)
+}
+
+// lifetime is what the node's own journals have of one of its launches.
+type lifetime struct {
+	frames     bool
+	issued     uint64
+	unresolved []record.NormalRef
+	retained   []record.NormalRef
+}
+
+type sealer struct {
+	sayings
+	disk      Disk
+	lifetimes map[record.Launch]*lifetime
+	seen      map[record.OriginStream]bool
+	granted   []selection.Grant // of the own fragments, and of A's own ledger
+	out       Report
+}
+
+func (s *sealer) unread(err error) {
+	if s.out.Disk.Unread == "" {
+		s.out.Disk.Unread = err.Error()
+	}
+}
+
+// journalFrames takes one journal. What it reads before an error counts.
+func (s *sealer) journalFrames(j Journal) error {
+	if !s.journal(j.Stream) {
+		return nil // another authority's; no slot of this one can be in it
+	}
+	if s.seen[j.Stream] {
+		return fmt.Errorf("journal %s is there twice", j.Stream.Journal)
+	}
+	s.seen[j.Stream] = true
+	own := j.Stream.Origin == s.disk.Reporter.Node
+	end := selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}
+	var last record.NormalRef
+	var err error
+	for i, raw := range j.Frames {
+		var ref record.NormalRef
+		if ref, err = s.frame(j.Stream, raw, own); err != nil {
+			err = fmt.Errorf("journal %s, frame %d of those there: %w", j.Stream.Journal, i+1, err)
+			break
+		}
+		if i == 0 {
+			end.First = ref.Sequence
+		} else if ref.Sequence != end.Through+1 {
+			err = fmt.Errorf("journal %s: frame %d follows frame %d", j.Stream.Journal, ref.Sequence, end.Through)
+			break
+		}
+		end.Through, end.Frames[ref.Sequence], last = ref.Sequence, ref, ref
+	}
+	if own {
+		s.out.Disk.Ends = append(s.out.Disk.Ends, end)
+	}
+	if end.Through > 0 && end.First == 1 {
+		s.out.sources = append(s.out.sources, record.SourceCoverage{Stream: j.Stream, Holder: s.disk.Reporter, Through: end.Through, Last: last})
+	}
+	return err
+}
+
+// frame takes one frame of a journal.
+func (s *sealer) frame(stream record.OriginStream, raw []byte, own bool) (record.NormalRef, error) {
+	r, ref, err := decode(raw)
+	if err != nil {
+		return ref, err
+	}
+	if ref.Stream != stream {
+		return ref, errors.New("it is of another journal")
+	}
+	if !own { // a copy: the frame was on its creator's disk before it was sent
+		s.statements = append(s.statements, selection.Statement{Stream: stream, Through: ref.Sequence, Frame: &ref})
+	} else if l := s.lifetimes[ref.Creator]; l == nil {
+		return ref, fmt.Errorf("launch %s wrote it, which is none of the lifetimes", ref.Creator.Incarnation)
+	} else {
+		l.frames = true
+	}
+	return ref, s.payload(ref, r, own)
+}
+
+func decode(raw []byte) (record.NormalRecord, record.NormalRef, error) {
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return r, record.NormalRef{}, err
+	}
+	ref, err := record.NormalReference(raw)
+	return r, ref, err
+}
+
+// payload takes what a frame says, and the frames enclosed in it.
+func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) error {
+	s.walk(reflect.ValueOf(r.Payload))
+	switch p := r.Payload.(type) {
+	case record.OriginFragment:
+		return s.enclosed(p.GrantBytes, own, func(g selection.Grant) { s.retain(own, g.Origin, ref) })
+	case record.ForwardedReport:
+		return s.enclosed(p.Frame, false, nil)
+	case record.OriginChoice:
+		if p.Slot.Authority == s.hash {
+			s.out.choices = append(s.out.choices, selection.ChoiceOf(ref, p))
+			s.retain(own, ref.Creator, ref)
+		}
+	case record.SlotSelection:
+		if p.Slot.Authority == s.hash {
+			s.out.selections = append(s.out.selections, selection.SelectionOf(ref, p))
+			s.selected = max(s.selected, p.Slot.Serial)
+		}
+	case record.NormalResult:
+		if p.Selected.Slot.Authority == s.hash {
+			s.out.results = append(s.out.results, selection.ResultOf(ref, p))
+			s.retain(own, ref.Creator, ref)
+		}
+	default:
+		s.grant(ref, r, own)
+	}
+	return nil
+}
+
+// enclosed takes a whole frame within another one.
+func (s *sealer) enclosed(raw []byte, own bool, granted func(selection.Grant)) error {
+	r, ref, err := decode(raw)
+	if err != nil {
+		return fmt.Errorf("the enclosed frame: %w", err)
+	}
+	s.ref(ref)
+	s.walk(reflect.ValueOf(r.Payload))
+	if g, ok := s.grant(ref, r, own); ok && granted != nil {
+		granted(g)
+	}
+	return nil
+}
+
+// grant takes a grant of the authority, of whatever kind.
+func (s *sealer) grant(ref record.NormalRef, r record.NormalRecord, own bool) (selection.Grant, bool) {
+	g, _, ok := selection.PhaseOf(ref, r)
+	if n, normal := r.Payload.(record.NormalGrant); normal {
+		g, ok = selection.GrantOf(ref, n), true
+	}
+	if !ok || !s.journal(ref.Stream) || ref.Creator != s.authority.Sequencer {
+		return g, false
+	}
+	s.out.grants = append(s.out.grants, g)
+	if own {
+		s.granted = append(s.granted, g)
+	}
+	return g, true
+}
+
+func (s *sealer) retain(own bool, l record.Launch, ref record.NormalRef) {
+	if t := s.lifetimes[l]; own && t != nil {
+		t.retained = append(t.retained, ref)
+	}
+}
+
+// records makes the close report of each lifetime.
+func (s *sealer) records(p record.TransitionPromise) error {
+	chosen := map[record.NormalRef]bool{}
+	for _, c := range s.out.choices {
+		chosen[c.Grant] = true
+	}
+	for _, g := range s.granted {
+		if t := s.lifetimes[g.Origin]; t != nil {
+			t.issued = max(t.issued, g.Serial)
+			if !chosen[g.Ref] {
+				t.unresolved = append(t.unresolved, g.Ref)
+			}
+		}
+	}
+	var frontiers []record.NormalFrontier
+	for _, e := range s.out.Disk.Ends {
+		f := record.NormalFrontier{Stream: e.Stream, Received: e.Through, Durable: e.Through}
+		if e.Through > 0 {
+			f.Sources = []record.SourceCoverage{{Stream: e.Stream, Holder: s.disk.Reporter, Through: e.Through, Last: e.Frames[e.Through]}}
+		}
+		frontiers = append(frontiers, f)
+	}
+	for _, l := range s.disk.Lifetimes {
+		t := s.lifetimes[l]
+		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: s.disk.LostRAM, Continuity: !s.disk.LostRAM}
+		switch {
+		case s.out.Disk.Mark != "" || s.out.Disk.Unread != "":
+			r.State, r.Continuity = 1, false
+		case !t.frames && t.issued == 0:
+			r.State = 2
+		}
+		if r.State != 2 {
+			r.Frontiers, r.Unresolved, r.Retained = frontiers, unique(t.unresolved), unique(t.retained)
+		}
+		if len(r.Frontiers) > most || len(r.Unresolved) > most || len(r.Retained) > most {
+			return fmt.Errorf("%w: lifetime %s", ErrTooLarge, l.Incarnation)
+		}
+		s.out.Records = append(s.out.Records, r)
+	}
+	return nil
+}
+
+func unique(refs []record.NormalRef) []record.NormalRef {
+	var out []record.NormalRef
+	seen := map[record.NormalRef]bool{}
+	for _, r := range refs {
+		if !seen[r] {
+			seen[r], out = true, append(out, r)
+		}
+	}
+	return out
+}
