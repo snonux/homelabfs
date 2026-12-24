@@ -1,8 +1,9 @@
 // Package smokeadapter is the deployment adapter of the Stage 2 smoke runner
-// (docs/Live-smoke-runner.md). So far it is only slice A1, the transport: bounded
+// (docs/Live-smoke-runner.md). So far it is slice A1, the transport: bounded
 // SSH to the two machines of a volume, with nothing taken from the operator's own
-// SSH configuration. No operation uses it yet: Serve refuses each one before
-// anything is sent.
+// SSH configuration, and slice A2, the reads of preflight and L01. Neither can pass
+// yet, because the daemon does not answer all they must prove; the receipt names what
+// is missing. Serve refuses every other operation before anything is sent.
 //
 // Rules it keeps:
 //

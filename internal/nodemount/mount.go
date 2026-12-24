@@ -225,7 +225,7 @@ func (m *Manager) absent(r Record, reason string) error {
 		return &Error{Code: CodeInternal, Reason: "mount-namespaces", Err: err}
 	}
 	for _, x := range all {
-		if x.ofExport(r.Source, r.Port) {
+		if ofExport(x, r.Source, r.Port) {
 			return fail(CodeUnavailable, reason, "%s port %d is mounted at %s in some mount namespace", r.Source, r.Port, x.Target)
 		}
 	}

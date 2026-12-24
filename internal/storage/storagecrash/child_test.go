@@ -261,6 +261,7 @@ func newChild(t *testing.T, spec childSpec) *child {
 	if ch.c.CutFrame != "" {
 		ch.cutFrame()
 	}
+	ch.n.c.Source = watchedSource{ch.n.c.Source, ch.report}
 	return ch
 }
 
@@ -491,6 +492,8 @@ type reports struct {
 	inFlight int // -1 for none
 	killed   bool
 	done     bool
+	// writing is the journal write that had not returned, nil for none.
+	writing *journalWrite
 	// output is the tail of a child's output when it finished without
 	// reaching its point, for the not-reached verdict.
 	output string
@@ -511,6 +514,12 @@ func readReports(r io.Reader) reports {
 		case "A":
 			i, _ := strconv.Atoi(f[1])
 			rep.acked[i], rep.inFlight = true, -1
+		case "W":
+			rep.writing = &journalWrite{name: f[1]}
+			rep.writing.off, _ = strconv.ParseInt(f[2], 10, 64)
+			rep.writing.length, _ = strconv.ParseInt(f[3], 10, 64)
+		case "w":
+			rep.writing = nil
 		}
 	}
 	return rep

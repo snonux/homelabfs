@@ -66,12 +66,12 @@ func runWithReceipt(t *testing.T, step string, change func(*SmokeReceipt)) error
 func TestSmokeMountRefusals(t *testing.T) {
 	m := readSmokeMounts(t)
 	v := SmokeVolume{NFSServer: m.Server, NFSPort: m.Port}
-	if err := checkSmokeMount(v, smokeMount(t, m, nil)); err != nil {
+	if err := CheckSmokeMount(v, smokeMount(t, m, nil)); err != nil {
 		t.Fatalf("the deployed mount is refused: %v", err)
 	}
 	for _, tc := range m.Refused {
 		t.Run(tc.Name, func(t *testing.T) {
-			if err := checkSmokeMount(v, smokeMount(t, m, tc.Set)); err == nil {
+			if err := CheckSmokeMount(v, smokeMount(t, m, tc.Set)); err == nil {
 				t.Fatal("accepted")
 			}
 		})
@@ -80,7 +80,7 @@ func TestSmokeMountRefusals(t *testing.T) {
 	for _, listen := range []string{"", "172.31.254.1:32050", "172.31.254.9:32049", "0.0.0.0:32049"} {
 		bad := smokeMount(t, m, nil)
 		bad.DaemonListen = listen
-		if err := checkSmokeMount(v, bad); err == nil {
+		if err := CheckSmokeMount(v, bad); err == nil {
 			t.Errorf("accepted a daemon that listens on %q", listen)
 		}
 	}
@@ -102,7 +102,7 @@ func TestSmokeMountOverIPv6(t *testing.T) {
 	if shown := strings.Join(mount.SuperOptions, ","); !strings.Contains(shown, ",proto=tcp6,") || !strings.Contains(shown, ",mountproto=tcp6,") {
 		t.Fatalf("not the kernel's form: %s", shown)
 	}
-	if err := checkSmokeMount(SmokeVolume{NFSServer: "fd00::1", NFSPort: m.Port}, mount); err == nil || !strings.Contains(err.Error(), "proto=tcp") {
+	if err := CheckSmokeMount(SmokeVolume{NFSServer: "fd00::1", NFSPort: m.Port}, mount); err == nil || !strings.Contains(err.Error(), "proto=tcp") {
 		t.Errorf("mount over IPv6: %v", err)
 	}
 }

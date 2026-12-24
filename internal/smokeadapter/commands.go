@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
@@ -111,33 +112,75 @@ func probeEnded(r Result) error {
 }
 
 // exactObject reads one JSON object and nothing after it. encoding/json takes the
-// last of several names that differ at most in case; here they are refused.
+// last of several names that differ at most in case; here they are refused, in every
+// object at any depth.
 func exactObject(raw []byte) (map[string]json.RawMessage, error) {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := d.Token(); err != nil || start != json.Delim('{') {
-		return nil, errors.New("not a JSON object")
-	}
-	object, seen := map[string]json.RawMessage{}, []string{}
-	for d.More() {
-		token, err := d.Token()
-		if err != nil {
-			return nil, err
-		}
-		name, _ := token.(string)
-		if slices.ContainsFunc(seen, func(other string) bool { return strings.EqualFold(other, name) }) {
-			return nil, fmt.Errorf("the name %q is there twice", name)
-		}
-		var value json.RawMessage
-		if err := d.Decode(&value); err != nil {
-			return nil, err
-		}
-		seen, object[name] = append(seen, name), value
-	}
-	if _, err := d.Token(); err != nil {
+	if err := exactNames(raw); err != nil {
 		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	var object map[string]json.RawMessage
+	if err := d.Decode(&object); err != nil {
+		return nil, err
+	}
+	if object == nil {
+		return nil, errors.New("not a JSON object")
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return nil, errors.New("more than one JSON object")
 	}
 	return object, nil
+}
+
+// exactNames reads the first JSON value of raw and refuses a name that an object has twice.
+func exactNames(raw []byte) error {
+	type level struct {
+		names map[string]bool // nil in an array
+		value bool            // the next token is a name's value
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	var open []level
+	for {
+		token, err := d.Token()
+		if err != nil {
+			return err
+		}
+		in := len(open) - 1
+		switch {
+		case token == json.Delim('}') || token == json.Delim(']'):
+			open = open[:in]
+		case in >= 0 && open[in].names != nil && !open[in].value:
+			name, _ := token.(string)
+			if open[in].names[folded(name)] {
+				return fmt.Errorf("the name %.100q is there twice", name)
+			}
+			open[in].names[folded(name)], open[in].value = true, true
+			continue
+		default:
+			if in >= 0 {
+				open[in].value = false
+			}
+			if token == json.Delim('{') {
+				open = append(open, level{names: map[string]bool{}})
+			} else if token == json.Delim('[') {
+				open = append(open, level{})
+			}
+		}
+		if len(open) == 0 {
+			return nil
+		}
+	}
+}
+
+// folded is the same for all names that encoding/json takes for one another.
+func folded(name string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, name)
 }
