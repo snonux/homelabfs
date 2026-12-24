@@ -18,11 +18,14 @@ type adapter struct {
 	ssh    string
 	stage1 func(labrunner.Plan) error
 	pause  time.Duration // before a daemon is asked again
+	// health says of L10's health-unchanged what it saw and why that is no proof. Nothing
+	// answers that yet: it is nil in Serve, so a real L10 unmounts and keeps the volume.
+	health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 }
 
-// Serve answers the one request on in with one receipt on out. Only preflight and L01
-// are built, and both only read; every other valid request gets a terminal failure and
-// nothing is sent. An invalid request, and a remote command whose end is unknown, get
+// Serve answers the one request on in with one receipt on out. Built are preflight and L01,
+// which only read, create, and L10 after a clean run; every other valid request gets a
+// terminal failure and nothing is sent. An invalid request, and a remote command whose end is unknown, get
 // no receipt but an error.
 func Serve(in io.Reader, out io.Writer) error {
 	req, err := labrunner.ReadSmokeRequest(in)
@@ -46,8 +49,16 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 	switch req.Operation {
 	case "preflight":
 		perform = a.preflight
+	case "create":
+		perform = a.create
 	case "L01":
 		perform = a.inventory
+	case "L10":
+		if req.PreserveFailedData {
+			receipt.Message = "L10 after a failed run is not built (cw3 A5, docs/Live-smoke-runner.md); nothing was sent"
+			return receipt, nil
+		}
+		perform = a.cleanup
 	default:
 		receipt.Message = req.Operation + " is not built (cw3, docs/Live-smoke-runner.md); nothing was sent"
 		return receipt, nil

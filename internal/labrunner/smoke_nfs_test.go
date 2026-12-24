@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"os"
 	"strings"
 	"testing"
@@ -195,5 +196,40 @@ func TestSmokeCleanupJudgesTheMountOnlyAfterACleanRun(t *testing.T) {
 	}
 	if got := run(failed, preservedReceipt, absent); got != "failed" {
 		t.Errorf("an absent volume with a mount: cleanup %s", got)
+	}
+}
+
+// The adapter writes both into the daemon's configuration, so a plan must not name what the
+// daemon refuses.
+func TestLivePlanHoldsClientAndQuotaToTheDaemon(t *testing.T) {
+	for _, client := range []string{"", "r0", "192.0.2.10", "127.0.0.1", "fd00::2", "::ffff:172.31.254.100", "172.31.254.1", "0.0.0.0"} {
+		p, _, _ := liveFixture(t)
+		p.Live.Volumes[0].NFSClient = client
+		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "live NFS client") {
+			t.Errorf("client %q: %v", client, err)
+		}
+	}
+	p, _, _ := liveFixture(t)
+	v := p.Live.Volumes[0]
+	for _, bytes := range []int64{1, 1 << 20, 4<<20 - 1, 4 << 20, 4<<20 + 1, 5 << 20, 64 << 20, 128 << 20, 129 << 20} {
+		v.MaxBytes = bytes
+		_, want := nfsbudget.New(bytes)
+		if err := checkSmokeServer(v); (err == nil) != (want == nil) {
+			t.Errorf("%d bytes: %v, the daemon says %v", bytes, err, want)
+		}
+	}
+}
+
+// The admin socket's name must fit (FreeBSD: 103 bytes), whatever the run is called.
+func TestSmokeControlDir(t *testing.T) {
+	dir := SmokeControlDir("live1", "hfs-smoke-live1-f0")
+	if want := "/var/run/homelabfs-smoke/281126dc7a8f"; dir != want {
+		t.Errorf("%s, want %s", dir, want)
+	}
+	if socket := dir + "/admin-" + strings.Repeat("x", 36) + ".sock"; len(socket) > 103 {
+		t.Errorf("%d bytes", len(socket))
+	}
+	if dir == SmokeControlDir("live1", "hfs-smoke-live1-f1") || dir == SmokeControlDir("live2", "hfs-smoke-live1-f0") {
+		t.Error("two volumes share a directory")
 	}
 }

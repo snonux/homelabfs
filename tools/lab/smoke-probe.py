@@ -270,14 +270,19 @@ class Probe:
 
     def bytes_io(self):
         data = hashlib.sha256(self.request["plan_hash"].encode()).digest() * 128
-        self.reserve(8, len(data) * 2)
+        self.reserve(10, len(data) * 2)
+        uid, gid = self.live["uid"], self.live["gid"]
         with open("payload", "xb", buffering=0) as out:
             out.write(data)
             os.fsync(out.fileno())
         with open("payload", "rb", buffering=0) as source:
             actual = source.read(len(data) + 1)
+            os.fchown(source.fileno(), uid, gid)
+        owner = os.stat("payload")
         self.check("write-fsync-reopen-checksum", actual == data)
-        self.history.append({"sha256": hashlib.sha256(actual).hexdigest(), "length": len(actual)})
+        # The first step that writes shows that numbers pass unchanged: no squash, no mapping.
+        self.check("numeric-identities", (owner.st_uid, owner.st_gid) == (uid, gid))
+        self.history.append({"sha256": hashlib.sha256(actual).hexdigest(), "length": len(actual), "uid": owner.st_uid, "gid": owner.st_gid})
 
     def semantics(self):
         self.reserve(28, 128)
