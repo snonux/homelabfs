@@ -247,7 +247,7 @@ func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	}
 	now := time.Now()
 	for _, at := range []time.Time{now, now.Add(time.Minute)} {
-		if err := cl.checkHolder(at, time.Second); err != nil {
+		if err := cl.checkHolder(clockAt(at), time.Second); err != nil {
 			t.Fatal(err)
 		}
 	}

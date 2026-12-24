@@ -176,30 +176,102 @@ func (f *fullLedger) Admits(frame []byte) error {
 	return f.fencedSource.Admits(frame)
 }
 
-// C's request waits at the head for room in A's journal: no grant is open. B's
-// waits behind it. Neither wait has a bound (docs/design/Core-client-io.md, "Still
-// open"); with room again both writes succeed by themselves.
-func TestClientBehindARequestWithoutRoom(t *testing.T) {
-	c := newHolderWorld(t, 3400)
-	c.writes(roleC, "before")
+// fillLedger leaves A's journal without room until its flag is cleared.
+func (c *clientWorld) fillLedger() *fullLedger {
 	ledger := &fullLedger{}
+	ledger.full.Store(true)
 	c.machine(func(cl *closure) {
-		inner := &fencedSource{source: cl.source.source}
-		ledger.fencedSource = inner
+		ledger.fencedSource = &fencedSource{source: cl.source.source}
 		cl.source.source = ledger
 	})
-	ledger.full.Store(true)
+	return ledger
+}
+
+// lookClock is the clock of A's looks at the open slot. It moves only when a test
+// moves it, and counts the looks: each one reads it once.
+type lookClock struct {
+	start  time.Time
+	passed atomic.Int64
+	looks  atomic.Int64
+}
+
+func (l *lookClock) now() time.Time {
+	l.looks.Add(1)
+	return l.start.Add(time.Duration(l.passed.Load()))
+}
+
+// C's request waits at the head for room in A's journal: no grant is open. B's
+// waits behind it. Neither wait has a bound (docs/design/Core-client-io.md, "Still
+// open"); with room again both writes succeed by themselves, if C ends its slot
+// within slotHolderWait. The clock stands from then on, so here it always does; for
+// a C that does not, see TestClientBehindASlotWaitsTheWholeBound.
+func TestClientBehindARequestWithoutRoom(t *testing.T) {
+	const wait = time.Second // it bounds each Send too, by the real clock, so it is not shorter
+	clock := &lookClock{start: time.Now()}
+	c := newClientWorldWith(t, 3400, ClientOptions{ReadTimeout: time.Second, HolderWait: wait, now: clock.now})
+	c.writes(roleC, "before")
+	ledger := c.fillLedger()
 	first := c.queue(roleC, "no room")
 	second := c.queue(roleB, "behind")
+	for range 5 {
+		clock.passed.Add(int64(4 * wait))
+		looks := clock.looks.Load()
+		c.until("A looks again", func() bool { return clock.looks.Load() >= looks+2 }) // the second began after the step
+	}
+	c.net.settle()
 	for i, r := range []*fsapi.Request{first, second} {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*testHolderWait)
+		ctx, cancel := context.WithTimeout(t.Context(), testHolderWait) // time for an answer that must not be there
 		result, err := r.Completion().Wait(ctx)
 		cancel()
-		t.Logf("write %d after 20 slotHolderWait: %v, %v; A says: %v", i, result.Code, err, c.nodes[roleA].r.SlotWait())
+		if err == nil {
+			t.Fatalf("write %d ended without room: %v", i, result.Code)
+		}
 	}
 	ledger.full.Store(false)
 	if a, b := c.code(first), c.code(second); a != fsapi.OK || b != fsapi.OK { // by A's own look: no message comes
 		t.Fatalf("with room again: %v, %v", a, b)
+	}
+}
+
+// The room comes back in a step of A that holds the stream lock for longer than
+// slotHolderWait, while A's look waits for that lock. The slot that C gets then is new:
+// B, behind it, is denied only after the whole wait, however old the look's tick is.
+// The denied write has no effect, and C's goes on. Load only makes the measured wait
+// longer, so it fails no sound run.
+func TestClientBehindASlotWaitsTheWholeBound(t *testing.T) {
+	const wait = time.Second
+	c := newClientWorldWith(t, 3450, ClientOptions{ReadTimeout: time.Second, HolderWait: wait})
+	c.writes(roleC, "before")
+	ledger := c.fillLedger()
+	c.net.settle()
+	held, resume := c.keepGrant(roleC)
+	first := c.queue(roleC, "no room")
+	second := c.queue(roleB, "behind")
+	cl := c.closureOfA()
+	var opened time.Time
+	if err := cl.serial.Sequence(t.Context(), func(ctx context.Context) error {
+		time.Sleep(2 * wait) // a look comes every tenth of wait
+		ledger.full.Store(false)
+		opened = time.Now()
+		_, err := cl.pump(ctx, record.UUID{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.until("C's grant", func() bool { return len(held) == 1 })
+	grant := <-held
+	code := c.code(second)
+	if waited := time.Since(opened); code != fsapi.Unavailable || waited < wait {
+		t.Fatalf("behind a slot that never ends: %v after %v, want %v after %v", code, waited, fsapi.Unavailable, wait)
+	}
+	resume(grant)
+	if code := c.code(first); code != fsapi.OK {
+		t.Fatalf("the write that A granted: %v", code)
+	}
+	c.until("the status ends", func() bool { return c.nodes[roleA].r.SlotWait() == nil })
+	c.writes(roleB, "after")
+	if names := c.slots(); !slices.Equal(names, []string{"before", "no room", "after"}) {
+		t.Fatalf("slots %q", names)
 	}
 }
 

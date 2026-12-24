@@ -371,8 +371,9 @@ func liveFixture(t *testing.T) (Plan, Approval, time.Time) {
 	}
 	root := t.TempDir()
 	p := Plan{Schema: 1, RunID: "live1", Stage: "stage2", Created: earlier.Created, Expires: earlier.Expires, Profile: "live-smoke", PreserveFailures: true, StateDir: filepath.Join(root, "state"), EvidenceDir: filepath.Join(root, "evidence"), Budget: Budget{HostHeadroomBytes: 1 << 30, DiskBytes: 32 << 20, IOBytes: 16 << 20, ArtifactBytes: 2 << 20, RetentionHours: 24, RuntimeSeconds: 120, CleanupSeconds: 30}}
-	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostDir: "/var/run/homelabfs/smoke/hfs-smoke-live1-f0", Export: "/", NFSServer: "172.31.254.1", NFSPort: 32049, MaxBytes: 16 << 20}}}
-	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "fake-address", InitialState: "Running", Kernel: "fake-kernel", Packages: "fake-packages"}}
+	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostDir: "/var/run/homelabfs/smoke/hfs-smoke-live1-f0", Export: "/", NFSServer: "172.31.254.1", NFSPort: 32049, MaxBytes: 16 << 20,
+		GuestSSH: SmokeSSH{Address: "192.0.2.10", Port: 22, User: "probe", HostKeyAlias: "r0"}, HostSSH: SmokeSSH{Address: "192.0.2.20", Port: 22, User: "operator", HostKeyAlias: "f0"}}}}
+	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "192.0.2.10", InitialState: "Running", Kernel: "fake-kernel", Packages: "fake-packages"}}
 	v := p.Live.Volumes[0]
 	p.Resources = []Resource{{Name: v.ID, Kind: "smoke-volume", Target: v.Guest, Location: v.GuestMount, MaxBytes: v.MaxBytes}}
 	for i := 1; i <= 9; i++ {

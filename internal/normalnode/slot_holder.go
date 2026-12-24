@@ -24,7 +24,7 @@ import (
 const slotHolderWait = 5 * time.Second
 
 // slotHold is what A knows about the age of the open slot. serial and since
-// belong to the stream lock.
+// belong to the stream lock, and since is a time that was read under it.
 type slotHold struct {
 	serial uint64 // of the slot seen last, 0: none was open
 	since  time.Time
@@ -34,8 +34,13 @@ type slotHold struct {
 // checkHolder denies what waits behind a slot that has been open for limit. The
 // slot stays: no clock is a proof that its write did not happen. Without an open
 // slot it dispatches what a withdrawn or failed request ahead has left waiting.
-func (c *closure) checkHolder(now time.Time, limit time.Duration) error {
+//
+// It reads clock only once it has the stream lock. A step of A may hold that lock for
+// as long as limit, and a slot may open meanwhile: with a time from before the wait
+// the slot would count as that much older, and what is behind it would be denied early.
+func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
 	return c.serial.Sequence(context.Background(), func(ctx context.Context) error {
+		now := clock()
 		h, open := c.machine.Holder()
 		switch {
 		case !open:
@@ -131,9 +136,9 @@ func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q rec
 }
 
 // checkSlotHolder runs checkHolder on A, and nothing on any other node.
-func (r *Replication) checkSlotHolder(now time.Time, limit time.Duration) error {
+func (r *Replication) checkSlotHolder(clock func() time.Time, limit time.Duration) error {
 	if cl := r.clientClosure(); cl != nil {
-		return cl.checkHolder(now, limit)
+		return cl.checkHolder(clock, limit)
 	}
 	return nil
 }
