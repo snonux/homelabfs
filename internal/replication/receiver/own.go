@@ -130,7 +130,8 @@ func (r *Receiver) Flush(ctx context.Context) error {
 // One pass goes once through every copy there is when it begins, in turns of
 // turnWork. exclusive runs each turn while every other append to r's own stream
 // waits; between two turns those appends and Ingest go on. An error of exclusive
-// or of a turn ends the pass, and what is left stays pending.
+// or of a turn ends the pass, and what is left stays pending. So does
+// ErrNotPermitted.
 func (r *Receiver) FlushIn(ctx context.Context, exclusive func(turn func() error) error) error {
 	var left []*copyState
 	begun := false
@@ -238,7 +239,7 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 		c.blocked = true
 		return nil
 	}
-	if _, err := r.cfg.Own.Append(ctx, data); err != nil {
+	if _, err := r.appendOwn(ctx, data); err != nil {
 		if trimmed(r.cfg.Own.Reserve()) && errors.Is(err, segment.ErrNoRoom) {
 			c.blocked = true // nothing written; a trim makes room
 			return nil
@@ -256,6 +257,20 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	return nil
 }
 
+// ErrNotPermitted ends a flush pass: Config.Permitted allows no more appends. What is
+// left stays pending.
+var ErrNotPermitted = errors.New("receiver: this node may not append to its own stream now")
+
+// appendOwn asks for permission before each frame, not once in a pass: a promise that
+// closes the authority during a pass of thousands of checkpoints is followed by the one
+// frame at most whose write it met.
+func (r *Receiver) appendOwn(ctx context.Context, data []byte) (record.NormalRef, error) {
+	if r.cfg.Permitted != nil && !r.cfg.Permitted() {
+		return record.NormalRef{}, ErrNotPermitted
+	}
+	return r.cfg.Own.Append(ctx, data)
+}
+
 func (r *Receiver) openOwn(ctx context.Context) error {
 	maxBytes := r.cfg.OwnLimits.Instance.Bytes
 	if maxBytes == 0 {
@@ -266,7 +281,7 @@ func (r *Receiver) openOwn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.cfg.Own.Append(ctx, data); err != nil {
+	if _, err := r.appendOwn(ctx, data); err != nil {
 		return err
 	}
 	return r.scanOwn(ctx)

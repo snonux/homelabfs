@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -136,15 +137,22 @@ func TestReviewDroppedStreamStaysOwed(t *testing.T) {
 	}
 }
 
-// A promise is asked once in a step. One that closes the authority during the first
-// write of a flush does not end it: every turn that is left still writes. Limit 11 of
-// Checkpoints-W3-daemon-wiring says that one checkpoint can. A change that asks in each
-// turn should turn this test around.
+// A promise that closes the authority during the first write of a flush, or a later one,
+// ends the flush (F2): that one write may still land, as limit 11 of
+// Checkpoints-W3-daemon-wiring says, and no other.
 func TestReviewFlushGoesOnAfterAPromise(t *testing.T) {
+	for _, at := range []uint64{0, 1, 5, 17, 39} {
+		t.Run(fmt.Sprint(at), func(t *testing.T) { flushAndPromise(t, at) })
+	}
+}
+
+// flushAndPromise closes the authority in the write behind done checkpoints.
+func flushAndPromise(t *testing.T, done uint64) {
 	const streams = 40
 	w := newCatchUpWorld(t, 8801)
 	n := &catchUpNet{socketNet: w.socketNet}
-	svc, own := w.svc[roleB], func() uint64 { return w.svc[roleB].current().own.Next() }
+	svc := w.svc[roleB]
+	own := func() uint64 { return svc.current().own.Next() }
 	floor := &promiseFloor{}
 	if err := svc.repl.auth.SetPromiseFloor(floor); err != nil {
 		t.Fatal(err)
@@ -157,18 +165,66 @@ func TestReviewFlushGoesOnAfterAPromise(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before, turns := own(), 0
-	step := func(string) error { floor.accepted.Store(true); turns++; return nil }
+	before, writes := own(), uint64(0)
+	step := func(op string) error { // each frame is a file of its own
+		if strings.HasPrefix(op, "create ") {
+			if writes == done {
+				floor.accepted.Store(true)
+			}
+			writes++
+		}
+		return nil
+	}
 	w.disks[roleB].step.Store(&step)
 	svc.step(t.Context())
 	w.disks[roleB].step.Store(nil)
 	after := own()
-	t.Logf("%d frames after the promise", after-before)
-	if after-before < streams {
-		t.Fatalf("%d frames in %d disk steps: the flush ends now, so change this test", after-before, turns)
+	if !floor.accepted.Load() || after != before+done+1 {
+		t.Fatalf("next frame %d before the flush, %d after it: a promise in write %d was followed by others", before, after, done)
+	}
+	if w.reported(roleB, "may not append") {
+		t.Fatal("a promise is reported as a fault")
 	}
 	svc.step(t.Context())
 	if own() != after {
 		t.Fatal("the next step writes too")
+	}
+	if n := len(slices.DeleteFunc(svc.current().receiver.Copies(), func(s record.OriginStream) bool { return !svc.current().receiver.Status(s).Pending })); n == 0 {
+		t.Fatal("nothing is pending: the flush wrote everything")
+	}
+}
+
+// After a new session the checkpoint of the journal that the peer writes now goes first,
+// wherever the turn is; the old ones go on where they were (F5).
+func TestPresentJournalIsPushedFirst(t *testing.T) {
+	n, _ := pushingPair(t, 87)
+	tr, cks := n.tr[roleB], n.manyCheckpoints(3*pushFrames)
+	present := 3*pushFrames - 1
+	for i := range cks {
+		if i != present {
+			cks[i].Last.Creator.Incarnation = id(77) // an earlier lifetime
+		}
+	}
+	sent := func() map[record.OriginStream]uint64 {
+		for _, s := range tr.pushed {
+			return s.sent
+		}
+		return nil
+	}
+	n.await("the first push", func() bool { tr.push(t.Context(), cks); return len(sent()) > 0 })
+	for round := range 3 {
+		got := sent()
+		if len(got) != pushFrames || got[cks[present].Stream] == 0 {
+			t.Fatalf("push %d: %d sent, the present journal: %v", round, len(got), got[cks[present].Stream] != 0)
+		}
+		for i := range pushFrames - 1 { // the others in turn, none left out
+			if got[cks[(round*(pushFrames-1)+i)%len(cks)].Stream] == 0 {
+				t.Fatalf("push %d leaves out stream %d", round, i)
+			}
+		}
+		clear(got) // as a new session
+		if round < 2 {
+			tr.push(t.Context(), cks)
+		}
 	}
 }

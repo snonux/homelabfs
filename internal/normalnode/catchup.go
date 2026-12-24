@@ -285,7 +285,8 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
 		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
-		CheckpointLoan: true}) // else a node that writes little stops confirming (task sc5)
+		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
+		Permitted:      func() bool { return c.repl.auth.Permitted(c.self) != 0 }})
 	if err != nil {
 		return err
 	}
@@ -380,9 +381,10 @@ func (r *catchUpRound) held() []delivery.Held {
 
 // flush writes the due checkpoints while no role appends. Roles get their turn
 // between two of its turns. A turn is not cut by ctx: an append that ends in the
-// middle closes the stream until a restart.
+// middle closes the stream until a restart. A promise that closes the authority ends
+// it, which is no fault: the next step appends nothing at all.
 func (r *catchUpRound) flush(ctx context.Context) error {
-	return r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
+	err := r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
 		return r.own.Exclusive(ctx, func() error {
 			if err := r.own.Err(); err != nil {
 				return err
@@ -390,6 +392,10 @@ func (r *catchUpRound) flush(ctx context.Context) error {
 			return turn()
 		})
 	})
+	if errors.Is(err, receiver.ErrNotPermitted) {
+		return nil
+	}
+	return err
 }
 
 // inventory lists every stream of the volume beside this node's current own one,

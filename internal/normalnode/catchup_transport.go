@@ -59,8 +59,8 @@ type catchUpTransport struct {
 	table   *progressTable
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
 	// last is, by peer node, the stream that a push cut by pushFrames sent last.
-	// The next one goes on behind it, also on a new session. It is of push's
-	// goroutine too.
+	// The next one goes on behind it, also on a new session. The one that went first
+	// out of turn (pushOne) does not count. It is of push's goroutine too.
 	last map[record.UUID]record.OriginStream
 
 	ctx    context.Context // of every reader; ends in close
@@ -354,22 +354,42 @@ func (t *catchUpTransport) takesProgress(l record.Launch) bool {
 	return t.takes[l.Node] == l
 }
 
+// pushOne sends in turn, but first the one of a stream that the peer's present lifetime
+// writes (the last frame's creator says so). After a new session that would otherwise
+// wait behind thousands of old ones, for whose frames nobody waits. Only one goes
+// ahead, so the others still have their turn.
 func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushedSession, checkpoints []receiver.Checkpoint) error {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	node, frames := l.launch.Node, 0
-	first := 1 + slices.IndexFunc(checkpoints, func(c receiver.Checkpoint) bool { return c.Stream == t.last[node] })
-	for i := range checkpoints {
-		c := checkpoints[(first+i)%len(checkpoints)]
-		again := s.sent[c.Stream] >= c.Ref.Sequence
-		if again && !t.ask(node, c.Stream) {
-			continue
+	// send sends c if the peer does not have it on this session.
+	send := func(c receiver.Checkpoint) (bool, error) {
+		if s.sent[c.Stream] >= c.Ref.Sequence && !t.ask(node, c.Stream) {
+			return false, nil
 		}
 		if err := t.carrier.send(ctx, l, transport.Progress, transport.Control, c.Frame); err != nil {
-			return err
+			return false, err
 		}
 		s.sent[c.Stream] = c.Ref.Sequence
-		if frames++; frames == pushFrames {
+		frames++
+		return true, nil
+	}
+	first := 1 + slices.IndexFunc(checkpoints, func(c receiver.Checkpoint) bool { return c.Stream == t.last[node] })
+	for i := range checkpoints {
+		if c := checkpoints[(first+i)%len(checkpoints)]; c.Last.Creator != l.launch {
+			continue
+		} else if done, err := send(c); err != nil {
+			return err
+		} else if done {
+			break
+		}
+	}
+	for i := range checkpoints {
+		c := checkpoints[(first+i)%len(checkpoints)]
+		if _, err := send(c); err != nil {
+			return err
+		}
+		if frames == pushFrames {
 			t.last[node] = c.Stream
 			return nil
 		}
