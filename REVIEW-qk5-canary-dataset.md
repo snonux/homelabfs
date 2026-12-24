@@ -4,7 +4,7 @@
 > `tools/lab/canary-dataset.sh` at `b4ca99fa`. When: before it is merged, before its first
 > `--apply` on f3, and when CN5 calls it. Sections: verdict with conditions; what `zfs destroy` can
 > reach; findings; hangs and empty answers; the model against real ZFS, with what to measure in a
-> VM; checks; not checked.
+> VM; checks; not checked; **second look at `29a0d6d9`** (the state that counts).
 
 Report only, no code of the branch was changed. My tests are
 `tools/lab/test_review_canary_dataset.py` on `qk5-canary-review-tests`. Class `Holds` is green.
@@ -155,3 +155,90 @@ script already show the sources of the properties, the mount, the snapshot, the 
 - `canary-dataset-vm.sh` I read only: its guards keep it off a lab host, and it destroys only the pool that it made.
   `canary-quota-client.py` I did not read.
 - The author's tests were not run again. The full quota is out of this review.
+
+## Second look: `29a0d6d9`
+
+**PASS with conditions.** K1 to K5 are cured: all 17 of my first tests are green, and they were not
+changed. K6 is done by your run in the VM (16 steps, no finding). K8 is cured inside the tool; its
+other half stays with CN5. I again found no way to another dataset. My new tests are
+`tools/lab/test_review2_canary_dataset.py` on `qk5-canary-review-2-tests`; its class `Asked` is red at
+`29a0d6d9` on purpose. Nothing ran on a host or on real ZFS.
+
+| # | Condition | Due |
+|---|---|---|
+| L1 | After the line is in `zrepl.yml`: `zrepl configcheck`, a restart of zrepl, and zrepl's own answer for `zroot/hfs-canary/RUN` (`zrepl test filesystems`) for **each** job, kept as evidence (11) | Before the first `--apply` on f3, by a person |
+| L2 | `create` and `verify` do not pass once a destroy of this dataset began and its end is not known (12) | Before the first `--apply` on f3 |
+| L3 | The list of the parent's snapshots: a hang is not "none" (13) | Before the first `--apply` on f3, one line |
+| L4 | A call that was ended by the time limit is told as that, and the way on is named (14) | With CN5 |
+| L5 | The documents say what the VM run showed (15) | Before the merge |
+| K7, K8, K9 | As before: the crontabs (zrepl's file is known now); the driver's own limit; the full dataset | As before |
+
+### Findings
+
+11. **Medium. The reader reads the file, not the zrepl that runs.** zrepl reads its file when it starts (from
+    memory; its documents that I found do not say it). If a person adds the line and does not restart it, the tool says
+    "not covered" while the running job goes on taking snapshots. The same with a line that has a wrong
+    indent: that is no valid YAML, zrepl would not start with it, and the reader takes it as an
+    exclusion. *Reproduce the second:* `Asked.test_an_exclusion_that_is_no_valid_yaml`.
+    *Fix:* L1 by hand. In the tool, if you want it: refuse when the file is newer than the start of
+    the zrepl process, and call every entry `UNREAD` whose indent differs from the first one's.
+    Nothing would be lost otherwise: `verify` and `destroy` refuse at the first snapshot.
+12. **Medium. `create` says PASS for a dataset whose destroy may still run.** The journal has
+    `intent destroy`, but `create` looks at that only when the dataset is absent. If a caller gave up on
+    a destroy that hangs and calls `create` or `verify`, both end with 0; the late destroy then takes the
+    dataset, with what was written and closed since. A file that is open stops it.
+    *Reproduce:* `Asked.test_no_pass_while_a_destroy_may_still_run`.
+    *Fix:* `create` refuses after any `intent destroy` for the dataset. `verify` refuses if no
+    result follows it, and a time limit is noted as "not known", not as `rc=1`.
+13. **Low, one line. K3 has one place left.** `[ -z "$(t zfs list ... -t snapshot PARENT 2>&1)" ]` drops the status.
+    A call that was ended after 60 s prints nothing, and nothing means "no snapshot".
+    *Reproduce:* `Asked.test_a_list_of_snapshots_that_hangs_is_not_none`.
+14. **Low. What the tool says after its time limit.** It refuses rightly, but the words mislead:
+    - `zfs destroy` that is in the kernel ends its work and the dataset is gone; the tool says `failed` and
+      notes `rc=1`. The next call puts it right. *Reproduce:* `Asked.test_a_cut_destroy_is_not_told_as_failed`.
+    - Ended between unmount and removal, the dataset is there and not mounted. `destroy` and `create` then
+      refuse for ever; only `zfs mount NAME` by a person helps, and nothing says so.
+      *Reproduce:* `Asked.test_a_cut_destroy_that_had_unmounted`.
+    - `zfs create` that was ended gives status 124 without a FAIL line; the header knows 0, 1 and 2.
+      *Reproduce:* `Asked.test_a_create_that_was_cut_says_so`.
+    - A `zfs get` that hangs in `mine` reads as "not made by this run" (by reading).
+15. **Low. Documents behind the facts.** `Canary-plan.md` still says that the form of today has not run and lists CN2 as
+    never on real ZFS; `USED_MAX` is still "to be measured".
+16. **Low. The mount table's match ends at ` (`.** A dataset that was mounted by hand at a directory named
+    `/var/tmp/hfs-nfs7-RUN (old)` passes as mounted at the run directory. If it holds less than 8 MiB it is destroyed.
+    *Reproduce:* `Asked.test_a_directory_whose_name_goes_on_with_a_bracket`. *Fix:* match ` (zfs,`.
+17. **Low. Two entries that the reader should call `UNREAD`:** the same pattern twice with both values, and a
+    backslash in a pattern. *Reproduce:* `Asked.test_the_same_pattern_twice`,
+    `Asked.test_a_pattern_with_an_escape`.
+
+### What held
+
+| Attack | Result |
+|---|---|
+| `"zroot<": true` with `"zroot/hfs-canary<": false`, in both orders | Not covered, as in zrepl |
+| Every set of up to three of nine patterns, in every order, with every value, against zrepl's rule written down a second time | The number of covering jobs is the same, no `UNREAD` |
+| A second job (`push` or `snap`), before or after | Covers unless it has an exclusion of its own. **Each job needs the line** |
+| `"zroot/hfs-canary": false` without `<` | Still covered, right: it excludes only the parent |
+| The line beside the filter, as a comment, in a hook, without a value, with a tab | Covered or `UNREAD` |
+| A destroy that ends after the limit | The tool waits for it, says FAIL; the next call ends with 0; `create` refuses |
+| A destroy that outlives the tool, with calls in between for the dataset and the parent, and another run's dataset beside it | The other run's dataset and the parent stay |
+| Mount lines that only look right: a longer dataset or directory, a device named like it, twice, below, none | Refused |
+| 8 MiB: one byte more, `-`, empty, exactly 8 MiB | Refused three times; exactly 8 MiB passes, as written |
+
+The 8 MiB rule can only refuse more, so it is safe. Two notes for CN5: 5 s after a removal is one measurement, so it
+should try again for about a minute. And after very many small files the emptied dataset may stay larger than after
+one large file: worth one measurement in the VM (100,000 files made and removed). If it stays above 8 MiB, a
+person looks; do not raise the limit for it without a number.
+
+### Checks of the second look
+
+| Check | Result |
+|---|---|
+| My first 17 tests at `29a0d6d9` | Green, file unchanged |
+| `Holds` (7) | Green |
+| `Asked` (9) | Red, as intended |
+| The two wrong indents, read with PyYAML | Both are refused as YAML |
+| `tools/quickset.py origin/main` | QUICKSET |
+
+Not checked: `canary-dataset-vm.sh` as it is now, your logs of the VM run, and the running zrepl. zrepl's rule for patterns is that of its
+[documentation](https://zrepl.github.io/configuration/filter_syntax.html), which I read as a search summary only.
