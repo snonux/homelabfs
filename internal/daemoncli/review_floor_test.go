@@ -264,3 +264,78 @@ func TestReviewLargestSlots(t *testing.T) {
 		}
 	}
 }
+
+// All three disks end near the floor at once and both clients write side by side. What was
+// granted is done, no slot stays open, and each disk keeps the room for granted writes. Then
+// room comes back in small steps, and writing begins only with the whole floor.
+func TestReviewThreeDisksAtTheFloor(t *testing.T) {
+	s := newCheckpointCluster(t)
+	var dirs [3]string
+	for m := range dirs {
+		dirs[m] = s.smallDisk(m, 64<<20)
+	}
+	s.run(ownDiskSlots())
+	var files [3]fsapi.ObjectID
+	for m := 1; m <= 2; m++ {
+		files[m] = s.must(m, createCommand(s.root(m), fmt.Sprint("file", m))).Attr.Object
+	}
+	floor := s.floorOf(0)
+	for _, dir := range dirs {
+		leave(t, dir, floor+1<<20)
+	}
+	var done sync.WaitGroup
+	for m := 1; m <= 2; m++ {
+		done.Go(func() {
+			wrote := 0
+			for refused := 0; refused < 20; {
+				_, err := s.call(m, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: files[m], Data: make([]byte, 16<<10)})
+				if errors.Is(err, fsapi.NoSpace) {
+					refused++
+				} else if err != nil {
+					t.Errorf("node %d: %v", m, err)
+					return
+				} else {
+					wrote++
+				}
+			}
+			t.Logf("node %d wrote %d", m, wrote)
+		})
+	}
+	done.Wait()
+	for m, dir := range dirs {
+		free := freeOf(t, dir)
+		t.Logf("node %d: %d bytes free of a floor of %d", m, free, floor)
+		if free < floor/2 {
+			t.Errorf("node %d went into what is kept", m)
+		}
+	}
+	if err := s.serves[0].node.Replication().SlotWait(); err != nil {
+		t.Error(err)
+	}
+	for _, free := range []uint64{floor / 2, floor - 64<<10} {
+		for _, dir := range dirs {
+			have := freeOf(t, dir)
+			f, err := os.Stat(filepath.Join(dir, "ballast"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(filepath.Join(dir, "ballast"), f.Size()-int64(free)+int64(have)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.try(1, "too early"); !errors.Is(err, fsapi.NoSpace) {
+			t.Errorf("with %d bytes: %v", freeOf(t, dirs[0]), err)
+		}
+	}
+	for _, dir := range dirs {
+		if err := os.Remove(filepath.Join(dir, "ballast")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for m := 1; m <= 2; m++ {
+		s.must(m, createCommand(s.root(m), fmt.Sprint("again", m)))
+	}
+	for m := 1; m <= 2; m++ {
+		s.converged(m, s.own(m), s.lastResult(m))
+	}
+}
