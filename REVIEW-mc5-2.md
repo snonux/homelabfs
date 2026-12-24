@@ -2,9 +2,9 @@
 
 > **What:** independent review, report only, of `80b1c69b` against `origin/main` `2be2a950` (it
 > merges cleanly). **Read it** before the merge, and before `nfs_restart_after_kill` is set
-> anywhere. **Sections:** verdict, the four questions, conditions, non-blocking, the seven points, what ran.
+> anywhere. **Sections:** verdict, the four questions, conditions, non-blocking, the seven points, what ran, **second look (`19a07fd9`): PASS**.
 
-## Verdict: PASS with conditions
+## Verdict of the first look, `80b1c69b`: PASS with conditions
 
 No attack got two daemons onto the volume, a second restart without SIGHUP, or a daemon serving
 without its claim. With the key off I found nothing that is wrong.
@@ -150,3 +150,86 @@ worked, or that a repeated REMOVE or RENAME can hit a name that was made anew.
 - `python3 tools/quickset.py` on `80b1c69b`: PASS in 246 s, with lint, both builds and the documentation checks.
 - Not run: the full suite, `-race`, FreeBSD, a real kernel mount, a pool that suspends, a real memory
   shortage. No lab host was used.
+
+# Second look: `19a07fd9`
+
+## Verdict: PASS
+
+C1 to C4 are met, and so are the non-blocking items 1 to 5. No new condition: from this review nothing
+stands in the way of the merge, or of the key for the steps on Rocky. Three small things are left
+below. The branch contains `origin/main` `2be2a950`.
+
+## C1. Configuration and program
+
+**Does the digest miss anything from outside? I found nothing that matters.**
+
+| What the daemon takes | Covered |
+|---|---|
+| Both files | Every value. `TestReviewDigestCoversEveryKey` changes each one by itself and fails if a new one does not count. The only field left out is `layout`, a fixture that is never read from a file |
+| Certificates and keys | The six files, by content. `nfs-serve` under `nfs_csi` reads no other file that the configuration names |
+| Command line, environment | Built by the supervisor, or inherited from it, so the same as for the killed daemon |
+| The claim, the records, the volume's own record | Not in the digest, and rightly: they are state. The daemon reads them under its own locks and decides |
+
+**The refusal comes before the volume.** With `trim` set in the gap, `TestReviewRefusedBeforeTheVolume`
+finds the volume and the control directory unchanged to the inode and the time. Only the records file is
+written anew, with the same content, as at every start. The second comparison comes after the
+opening. It catches a certificate that changed in between; `trim` was compared before.
+
+**The short moment of a replaced program is acceptable.** `TestReviewReplacedProgramRuns` swaps the file
+beside 1497 starts. In 378 the second look ended the program. In one of those it had written its first
+output, and from `exec` to SIGKILL it took at most 0.23 ms. No replaced program was taken for the old
+one. A daemon needs some milliseconds of configuration, certificates and locks before it opens the
+volume, and SIGKILL is an end that the volume has to survive anyway.
+
+- **An open file or a private copy: I would not.** Starting an open file needs `/proc/self/fd` on Linux
+  and a mounted `fdescfs` on FreeBSD. A copy is one more file to keep right.
+- **There is a small cure** (N1 below), if you want one.
+
+## C2. The store tells its end
+
+| Question | Answer |
+|---|---|
+| Deadlock? | None found. The callback takes neither the service's nor the store's lock. `TestReviewStopBesideReaders` asks the service and the store from six sides while the commit fails, then closes: five rounds with `-race`, everybody got an answer, and every acknowledged write was there afterwards |
+| A long wait? | Only through the log: N2 |
+| A store refused for reuse and replaced | Not told, rightly: the report is switched on for the final store only. By reading |
+| A stop between the opening and the switch | Told at once by `OnStop`, and `Serving` cannot cover it, since the stop reason wins. The daemon then starts as blocked, tells it behind its ready line and answers IO; `prove` ends it. By reading |
+| Told as stopped although it serves | No. It is told only where the store's error is set for good directly afterwards, or where `ready` goes false. By reading |
+| Durable, and refused | Possible. A command that finishes just when a background commit fails is durable and gets `NFS3ERR_IO`; before, only the next one did. That is allowed: the volume refuses everything from then on, the caller must take the result as unknown, and the next start keeps the write. The other checks beside the worker do the same |
+
+Without the key this is an improvement: a stopped store shows at once in the state, and the guest
+gets IO, also when nobody sends a command.
+
+## C3 and the new rule for an unstage
+
+- **SIGUSR1 at 16 moments** from 0 to 150 ms after the kill (`TestReviewFenceAtAnyMoment`, four
+  runs): the guest always ended with IO, and it stayed so. Either the supervisor ended the restart, or the
+  daemon already served and got the signal itself.
+- **Unstage, and a new stage at once** (`TestReviewNewStageWhileProving`): the new stage is served, the
+  daemon stays, the restart stays spent, and the next kill gives IO.
+- A stage that is marked as refused is still not taken for ended. That is right.
+- If the end of a stage hangs until the deadline, because the claim store is down for example, the
+  daemon is ended. Then the host API beside refuse-all finishes it. Acceptable. By reading.
+
+## Non-blocking
+
+- **N1. The second look at the program has no bound.** The 0.23 ms are from an idle machine. When memory
+  is short, which is when the kernel kills daemons, the supervisor may run much later. If the disk
+  hangs, `os.Stat` in `child.sameProgram` does not return, and signals and the deadline wait with it,
+  while the program runs. *Small cure:* the daemon of an automatic restart waits before `openVolume` for
+  one byte from the supervisor, sent after the second look. That closes the gap for every version that knows
+  it. Put the look into `within`. At least, "for less than its own start takes" in the design is
+  usual, not certain.
+- **N2. The log line is written under the store's lock.** `storeStopped` calls `s.logf` before `OnStop`'s
+  caller goes on. If the log hangs, everybody who then asks the store waits, also without the key. The
+  export can still answer IO, because the service is blocked first (`TestReviewStopWithASlowLog`).
+  Cure: write the line from a goroutine.
+- **N3. `killed.json` does not name the operator.** After SIGUSR1 it says "it was never ready" or "this
+  supervisor was ending it". The state and the log do name SIGUSR1.
+
+## What ran
+
+- On `mc5-review-2-tests`, on top of `19a07fd9`: two new files, `review_mc5_2b_test.go` in
+  `internal/daemoncli` and in `internal/fsservice`, seven tests, all green; those of `fsservice` with
+  `-race`. My tests of the first round are green too. `golangci-lint` on the new tests: no issue.
+- Not run: the author's tests, `quickset.py` and the full suite on this commit, FreeBSD, a real mount, a
+  real memory shortage. No lab host was used.
