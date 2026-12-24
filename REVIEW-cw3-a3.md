@@ -3,7 +3,7 @@
 > **What:** independent review of the conditions of A2, and of `create` and L10 after a clean
 > run. **Read it** before the adapter is used on a host, and to measure on FreeBSD.
 > **Sections:** verdicts, A2, conditions of A3, non-blocking, the four attacks, what to measure
-> on FreeBSD, tests, not checked.
+> on FreeBSD, tests, not checked; then the second look at `e1c170cb`, whose verdict counts.
 
 "Tried" means run by this review, on Linux, with the fake machines of the slice's own tests unless
 it says otherwise. "Read" means concluded from the source, FreeBSD's from releng/15.1. Nothing
@@ -170,5 +170,120 @@ and are skipped without it; here they ran as root.
   with the fake `mount` and `umount`.
 - The probe's new check `numeric-identities` was read, not attacked.
 - The parts of `main` that came with the merges, the full suite, the race detector and the lab.
+
+Host: `vm`.
+
+# Second look at A3: `e1c170cb`
+
+Tests: `cw3-review-a3-tests2`, on top of `e1c170cb`. "Measured" means: on FreeBSD 15.1 with ZFS, by
+the author's side with the scripts of this commit, and reported to this review, not run by it.
+
+## Verdict of the second look
+
+**PASS.** E1 to E6 are met, E2 with one gap, F1. F1 is no condition for this slice: a real L10
+cannot reach the removal, because nothing proves `health-unchanged` (E3). **It has to be cured
+before anything does**, so it belongs into the slice that brings the health at the latest.
+
+## E1 to E6
+
+| | Met | How it was seen |
+|---|---|---|
+| E1 mounts that stay | yes | tables of all tasks, any root, the server and port, superblocks, then no connection (tests read; the tables tried with real mount namespaces) |
+| E2 only what create made | yes, but F1 | the look comes first and refused all that was tried, on Linux here and on FreeBSD with nullfs, a dataset, links and second names (measured) |
+| E3 no removal if L10 fails | yes | without a proof of the health, daemon and volume stay (tests read) |
+| E4 the log is kept | yes | whole, compared by digest, before the removal (tried up to the limit; measured) |
+| E5 a daemon by hand | yes | by its command line, and by the volume's lock (tests read; measured) |
+| E6 last words | yes | attack 4 |
+
+## Findings, none a condition of this slice
+
+**F1. A removal that ends in the middle can never be ended by the tool (medium).** Measured: with
+`schg` on one file in the volume, everything else in the volume's directory goes, `run.json`
+first of all, and a second call says `recorded mark`. Tried here: after a kill following any of
+the first 12 names, and after a name that could not go, the script can never be repeated. Nothing
+foreign is lost: the log and the record are on the controller. But what is left on the host has
+no mark, and a flag is a doubt that can be seen beforehand. The author's two proposals, judged:
+
+- *Look for flags:* yes, but **not for any flag**. ZFS sets the archive flag (`uarch`) on each new
+  file (read), so that look would refuse every volume. Only those that forbid to unlink:
+  `-flags +schg,sappnd,sunlnk,uchg,uappnd,uunlnk`, for directories too, and also on the run's
+  directory and the control root, which `find` does not visit.
+- *`run.json` last:* yes, but **it is not enough**. The look asks for the exact contents, the
+  configuration, the lock's file and both directories, so a repetition fails at each of them. And
+  the control directory goes after the volume's: a kill between them leaves it without a mark.
+
+An order that can be repeated, tried here on Linux in a sketch that turns the red test green and
+passes all attack tests of the slice:
+
+1. The whole look, as it is.
+2. One `mv run.json run.json.removing`: the look passed, the removal has begun.
+3. The control directory; then all in the volume's directory but that file; then the file; then
+   the empty directory.
+4. With `run.json.removing` and the recorded digest in it, the look no longer asks for what may be
+   gone. It still asks for links, owners, flags, mounts, processes and plain files. An empty
+   directory of the user's own, or none, with no control directory, is a removal that only has to
+   be ended.
+
+The adapter should go on refusing to send `remove` twice. The repetition is for a person with the
+written scripts, or for A5.
+
+**F2. The look lets go before the removal (low, tried).** The lock is taken for a moment only, and
+the last part of the look reads the whole volume. What comes in that time is not seen: a daemon
+started by hand then serves while its volume goes, new evidence goes too, and if the run's
+directory becomes a link to a kept copy, the copy goes. It takes root on the host in the same
+moment. Cheap: put the lock and the processes last, and remove under `lockf`; step 2 above also
+takes the time out of it, if the names are compared once more after it.
+
+**F3. A name of blanks alone is not seen (low, tried).** `$(ls -A)` is split at blanks, so a file
+named with one space beside `run.json` passes the exact contents and goes. Count the lines too.
+
+**F4. The log is not compared again (low, tried).** A line that comes after the copy goes with the
+file. Give its digest to `remove`, as those of the mark and the configuration.
+
+## The five points
+
+1. **The look.** Each part alone refuses, and nothing goes. I took eight parts out one by one: three
+   were held by no test: the owner of the directories, the owner of the files, and the PID file.
+   My tests hold them now. After the look: F2.
+2. **Copies in other namespaces.** *Can a foreign mount pass as one?* Yes, before the unmount: a
+   mount in a private namespace with the same device, root, source and path cannot be told from a
+   copy (tried). It does no harm: it stays after the unmount, the second look finds it, and
+   daemon and volume stay. That costs a person a look. *Is "none left" enough?* The tables alone
+   are not: a mount outside the root directory of every task of its namespace is in none (tried).
+   The superblocks fill that gap, and they must have been seen before. That list belongs to one
+   network namespace (read, Linux 5.14): a mount made in another one, hidden in that way too, has
+   only `open_connections` as a witness, and an idle connection is closed after 5 minutes. I
+   call that enough for a guest that the run owns.
+3. **The log.** 245760 bytes with NUL, invalid UTF-8, forged last words and control characters
+   arrive whole; one byte more keeps the volume (tried). The receipt stays below its limits: the
+   check has 12581 of 16384 bytes at the worst. The copy does not count against the plan's
+   `artifact_bytes` (read): at most 240 KiB for each volume.
+4. **The last words.** An answer to the first attempt, given again to the second, makes the end
+   uncertain, and nothing more is sent (tried). The random number is new for each sending. The
+   plain reads, such as `nfs-status`, have no such words; a repeated answer there would again need
+   something on the machine that replays it.
+5. **The tests turned round.** They hold the cure; none became weaker. The removal itself is no
+   longer tried with links inside, because the look refuses them first.
+
+## Tests of the second look
+
+- `look_attack_test.go`, `views_kernel_linux_test.go`: green. Names with `Today` hold F2 to F4.
+- **Red on purpose**, in a commit of their own: `TestRemovalCanBeRepeated` (F1), and on FreeBSD
+  `TestLookSeesFlags`, which was only compiled here. Please run that one in the VM, as root:
+  `go test -count=1 -v -run LookSeesFlags ./internal/smokeadapter`. "archive" must pass today and
+  after the cure.
+- `python3 tools/quickset.py` with lint passed on `0ee895f6` (285 s), the commit before the red
+  one. On the red one, `b2b36b5a`, only vet and lint were run, and pass.
+
+To measure with the cure: M11 with `schg`, then `noschg` and the same call again, which must say
+`done`; `kill -9` of the script's shell during a removal, and the same call again; and a nullfs
+mount whose parent directory was renamed afterwards, `mkdir a a/in; mount -t nullfs KEEP $PWD/a/in;
+mv a $H/volume/source/a; mount -p`: if the table still has the old path, the look misses the mount.
+`find -xdev` then spares what is in it, but all else goes.
+
+## Not checked in the second look
+
+- FreeBSD and a real NFS mount by this review; the list of superblocks on Rocky's kernel.
+- The merges from `main`, the full suite, the race detector and the lab.
 
 Host: `vm`.
