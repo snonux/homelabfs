@@ -281,7 +281,8 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		earlier = append(earlier, j.OriginSource)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval})
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
+		CheckpointLoan: true}) // else a node that writes little stops confirming (task sc5)
 	if err != nil {
 		return err
 	}
