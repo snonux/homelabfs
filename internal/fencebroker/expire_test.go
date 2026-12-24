@@ -159,7 +159,7 @@ func TestEachProofIsLookedAt(t *testing.T) {
 		stored := len(proofs) == 1
 		met[stored]++
 		r.exec.inventoryErr = errGone
-		res, err := r.b.Submit(t.Context(), raw)
+		res, err := r.submitTwice(raw)
 		if err != nil || (res.Outcome == Completed) != stored {
 			t.Fatalf("%d writes, stored %v: %+v %v", writes, stored, res, err)
 		}
@@ -169,7 +169,7 @@ func TestEachProofIsLookedAt(t *testing.T) {
 		if stored {
 			continue
 		}
-		if proofs, err := r.store.List("attest/"); err != nil || len(proofs) != 0 || countEvents(r, EventRefused) != 1 {
+		if proofs, err := r.store.List("attest/"); err != nil || len(proofs) != 0 || countEvents(r, EventRefused) != 2 {
 			t.Errorf("%d writes: %v %v", writes, proofs, err)
 		}
 		r.exec.inventoryErr = nil

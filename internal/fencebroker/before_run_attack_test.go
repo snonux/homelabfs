@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,50 +13,80 @@ import (
 
 // Attacks of the review of mb5-before-run (REVIEW-mb5-before-run.md).
 
-// Finding J1: the exit of the guest is recorded, f3 starts again, and the broker process calls
-// EndExpired at its start, before the inventory can be read. That one refusal ends the
-// operation, seconds old. Nobody can observe the exit a second time, so the proof is
-// lost for good. When this fails the gap is closed: turn it round.
-func TestKnownGapOneEarlyRefusalLosesARecordedExit(t *testing.T) {
-	t.Parallel()
-	raw := encode(t, request(t, 0, 1))
-	met := false
+// observedRig was killed after the exit was recorded and before the proof was stored. f3
+// started again since: nobody can observe the exit a second time.
+func observedRig(t *testing.T, raw []byte) *rig {
+	t.Helper()
 	for writes := 1; writes < 12; writes++ {
 		r := newRig(t)
 		r.exec.exitAfter = 0
 		r.store.CrashAfter(writes)
-		if _, err := r.b.Submit(t.Context(), raw); err == nil {
-			break
-		}
+		_, _ = r.b.Submit(t.Context(), raw)
 		r.restart()
-		d := record.Hash(sha256.Sum256(raw))
-		if st, err := readState(r.store, d); err != nil || st.Step != StepObserved {
-			continue
+		st, err := readState(r.store, record.Hash(sha256.Sum256(raw)))
+		if proofs, listErr := r.store.List("attest/"); err == nil && listErr == nil && st.Step == StepObserved && len(proofs) == 0 {
+			r.exec.notContinuous = true
+			return r
 		}
-		if proofs, err := r.store.List("attest/"); err != nil || len(proofs) != 0 {
-			continue
-		}
-		met = true
-		r.exec.notContinuous = true // the supervisor's memory went with the restart of f3
-		r.exec.inventoryErr = errGone
-		if err := r.b.EndExpired(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if spent := r.clock.Now().Sub(t0); spent >= TotalBudget {
-			t.Fatalf("%v: not early", spent)
-		}
-		if st, err := readState(r.store, d); err != nil || st.Step != StepUnknown {
-			t.Errorf("%+v %v: the gap is closed", st, err)
-		}
-		r.exec.inventoryErr = nil // mounted a moment later
-		for nonce := byte(2); nonce < 5; nonce++ {
-			if res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, nonce))); err != nil || res.Outcome != Unknown {
-				t.Errorf("request %d: %v %v: the proof is not lost", nonce, res.Outcome, err)
+	}
+	t.Fatal("no kill left a recorded exit without its proof")
+	return nil
+}
+
+// Finding J1, closed: the broker process starts before the inventory can be read. A refusal
+// leaves the recorded exit open within its 120 s, whoever asks, and it is proven as soon as a look
+// says yes. If none does, it ends with the first refusal after them, and the guest is not blocked.
+func TestAnEarlyRefusalKeepsARecordedExit(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	for _, resubmit := range []bool{false, true} {
+		for _, after := range []time.Duration{0, 110 * time.Second, TotalBudget} { // the inventory is mounted
+			r := observedRig(t, raw)
+			r.exec.inventoryErr = errGone
+			ask := func() error {
+				if resubmit {
+					_, err := r.b.Submit(t.Context(), raw)
+					return err
+				}
+				return r.b.EndExpired(t.Context())
+			}
+			for spent := time.Duration(0); spent < after; spent += 10 * time.Second {
+				if err := ask(); !errors.Is(err, ErrCollateral) || !errors.Is(r.b.CheckLaunch(uid(0x10), freshLaunch()), ErrInhibited) {
+					t.Fatalf("%v: %v", spent, err)
+				}
+				r.clock.Advance(10 * time.Second)
+			}
+			want := StepUnknown
+			if after < TotalBudget {
+				r.exec.inventoryErr, want = nil, StepCompleted
+			}
+			if err := ask(); err != nil {
+				t.Error(err)
+			}
+			if st, err := readState(r.store, record.Hash(sha256.Sum256(raw))); err != nil || st.Step != want || len(r.b.seen) != 0 {
+				t.Errorf("resubmit %v, after %v: %+v %v", resubmit, after, st, err)
 			}
 		}
 	}
-	if !met {
-		t.Error("no kill left a recorded exit without its proof")
+}
+
+// The result names the clock when that is why the operation ended.
+func TestTheReasonNamesTheClock(t *testing.T) {
+	t.Parallel()
+	for _, by := range []time.Duration{0, time.Second} {
+		r := newRig(t)
+		r.exec.exitAfter = -1
+		cfg := r.config()
+		cfg.Executor = &backwards{Executor: r.exec, clock: r.clock, by: by}
+		b, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.exec.onLook = func() { r.clock.Advance(10 * time.Second) }
+		res, err := b.Submit(t.Context(), encode(t, request(t, 0, 1)))
+		if err != nil || res.Outcome != Unknown || strings.Contains(res.Reason, "clock") != (by > 0) {
+			t.Errorf("back by %v: %+v %v", by, res, err)
+		}
 	}
 }
 

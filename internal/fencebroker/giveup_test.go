@@ -29,12 +29,12 @@ func unproven(t *testing.T, hang bool) *rig {
 		r.exec.exitAfter = -1
 	} else {
 		r.exec.onLook = func() {
-			if looks++; looks == 4 { // admission, tombstone, stop, proof
+			if looks++; looks >= 4 { // admission, tombstone, stop, proof
 				r.exec.inventoryErr = errGone
 			}
 		}
 	}
-	res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 1)))
+	res, err := r.submitTwice(encode(t, request(t, 0, 1)))
 	if err != nil || res.Outcome != Unknown {
 		t.Fatalf("%v %v", res.Outcome, err)
 	}

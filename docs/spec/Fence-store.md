@@ -408,7 +408,7 @@ refusal. The end of the caller's context is neither. The broker looks:
 | the tombstone | is returned and audited. The operation stays open and its 120 s run on: the same request may ask again in them |
 | the first stop | the same, but the tombstone is there, and the launch stays revoked for good |
 | the second and third stop | only prevents these. What the first did is still observed |
-| **the proof is signed** | the operation ends UNKNOWN without a proof. The guest is down and its launch revoked |
+| **the proof is signed** | is returned and audited. The recorded exit stays open: each further request or `EndExpired` looks again. The first refusal after the 120 s ends it UNKNOWN without a proof. The guest is down and its launch revoked |
 
 **The look before the proof** is there because the proof closes every view of the request.
 If a view turned out to live in another guest, its clients go on there, and a proof would
@@ -421,7 +421,7 @@ bytes that are in the store already, after a yes, are completed without a look.
 
 **When an operation ends.** Its 120 s run from the stored start, whether a broker runs or
 not. **A clock that went back ends them at once** (F2): when it shows less than the start, or
-less than this broker saw while it worked on the operation, nobody knows how much is left. No answer
+less than this broker saw while it worked on the operation, nobody knows how much is left. The result names the clock. No answer
 of the host that came meanwhile counts. A broker that started again knows only the start: it can miss
 a jump that ends after the start, which lengthens the 120 s by that jump. After them no stop is sent. If the launch was not revoked by then, it **stays
 unrevoked**: the state is UNKNOWN with guard revision 0, no tombstone is written, and the guest
@@ -431,8 +431,11 @@ build opens, and what it revoked stays revoked.
 
 **Who ends it.** The same request, sent again, or the broker by itself: `EndExpired` ends every
 operation whose time is over, whatever plans are configured. A recorded exit does not wait for that:
-its proof is looked at and signed at once, before the authorization runs out. The broker process
-(mb5 step 8, not built) must call it at its start and then at least every 10 s. Neither
+its proof is looked at and signed at once, before the authorization runs out. A refusal ends it only after the 120 s (J1),
+because after a new start of f3 nobody can observe that exit again. **Limit:** if f3 was away for longer than
+these 120 s, the first look decides. So the broker process
+(mb5 step 8, not built) may call `EndExpired` only when the clock is set and the inventory and the Authorizer
+can be read. It must call it at its start and then at least every 10 s. Neither
 `CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch
 of the guest with them: an exit that is recorded but not yet proven, while its plan is not
 configured, because its look needs the plan; and records that contradict each other, which
@@ -444,8 +447,8 @@ grant would lose that proof for good. Two things end this:
 
 - a new request about that launch, with the right documents, that ends COMPLETED;
 - `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
-  the request that revoked the launch and the name. It counts for this launch only, until somebody asks for
-  the proof again. It permits no launch by itself, and a takeover that needs the proof then never gets
+  the request that revoked the launch and the name. It counts for this launch only, until a new request
+  about it is accepted; a grant that was given before that stays valid. It permits no launch by itself, and a takeover that needs the proof then never gets
   it. The broker cannot check the name; the caller has to know the person. No command calls it yet.
 
 It is decided from the stored states and not from the reason of the UNKNOWN: a kill can lose that. A grant

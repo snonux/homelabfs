@@ -310,6 +310,20 @@ func (r *rig) config() Config {
 
 // restart builds a new broker over the same durable store, as after a
 // broker process restart.
+// submitTwice submits raw, and once more after its 120 s if a refusal leaves it open.
+func (r *rig) submitTwice(raw []byte) (Result, error) {
+	r.t.Helper()
+	res, err := r.b.Submit(r.t.Context(), raw)
+	if !errors.Is(err, ErrCollateral) {
+		return res, err
+	}
+	if st, err := readState(r.store, sha256.Sum256(raw)); err != nil || st.Step.terminal() {
+		r.t.Errorf("ended by an early refusal: %+v %v", st, err)
+	}
+	r.clock.Advance(TotalBudget)
+	return r.b.Submit(r.t.Context(), raw)
+}
+
 func (r *rig) restart() {
 	r.t.Helper()
 	r.store.Restart()

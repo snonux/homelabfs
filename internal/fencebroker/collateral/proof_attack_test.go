@@ -19,20 +19,20 @@ func TestARecoveryLaunchDoesNotLoseTheProof(t *testing.T) {
 	r := newRig(t)
 	r.second(func(g string) string { return g })
 	good := string(must(r.source.read(r.inventory)))
-	once := true
+	once, at := true, &later{}
 	h := &corrected{exitAt: 1, correct: func() {
 		if once {
 			r.put(r.inventory, strings.Replace(good, `"complete":true`, `"complete":false`, 1))
 		}
 		once = false
 	}}
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: r.store(), Executor: h, Collateral: r.source, Authorizer: h, Clock: clock{},
+	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: r.store(), Executor: h, Collateral: r.source, Authorizer: h, Clock: at,
 		Key: r.key, HostBoot: uid(0x82), Boot: uid(0x83), Plans: []fencebroker.Plan{{Run: uid(run), Recovery: uid(recovery), Form: codec.Form1, PlanSHA256: record.Hash{9},
 			Targets: []fencebroker.PlanTarget{{VM: uid(vm), Collateral: want()}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := b.Submit(t.Context(), r.request()); err != nil || res.Outcome != fencebroker.Unknown || h.stops != 1 {
+	if res, err := submitTwice(t, b, at, r.request()); err != nil || res.Outcome != fencebroker.Unknown || h.stops != 1 {
 		t.Fatalf("%v %v", res.Outcome, err)
 	}
 	fresh := codec.NodeLaunch{Node: uid(node), Incarnation: uid(0xe0), Launch: uid(0xe8)}

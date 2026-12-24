@@ -382,8 +382,9 @@ ended. The way depends on the reason in the result:
 1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
    right and send a **new** request about the old launch, before f3 starts again. The guest is
    down already; the helper still shows its exit.
-2. *no positive completion within the 120 s budget*: see why the guest did not end, then the same. If f3 has
+2. *the 120 s budget ended without a positive completion*: see why the guest did not end, then the same. If f3 has
    started again since, no request can bring the proof any more.
+   *the clock of the host went back*: nothing is wrong with the guest. See that the clock is right, then the same.
 3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
    that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
    Then authorize the recovery launch.

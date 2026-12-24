@@ -259,7 +259,7 @@ func (c *corrected) Observe(ctx context.Context, call fencebroker.Call) (fencebr
 // and stays revoked, and a request with the right view gets its proof.
 func TestNoProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ exitAt, refusals int }{"looked at and refused": {2, 2}, "not looked at since the stop": {1, 1}} {
+	for name, c := range map[string]struct{ exitAt, refusals int }{"looked at and refused": {2, 3}, "not looked at since the stop": {1, 2}} {
 		r := newRig(t)
 		r.second(func(g string) string { return g })
 		h := &corrected{exitAt: c.exitAt}
@@ -267,14 +267,14 @@ func TestNoProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 			doc := string(must(r.source.read(r.inventory)))
 			r.put(r.inventory, strings.NewReplacer(text(uid(view)), text(uid(view+1)), text(uid(view+1)), text(uid(view))).Replace(doc))
 		}
-		s := r.store()
-		b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: clock{},
+		s, at := r.store(), &later{}
+		b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: at,
 			Key: r.key, HostBoot: uid(0x82), Boot: uid(0x83), Plans: []fencebroker.Plan{{Run: uid(run), Recovery: uid(recovery), Form: codec.Form1, PlanSHA256: record.Hash{9},
 				Targets: []fencebroker.PlanTarget{{VM: uid(vm), Collateral: want()}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := b.Submit(t.Context(), r.request())
+		res, err := submitTwice(t, b, at, r.request())
 		if err != nil || res.Outcome != fencebroker.Unknown || res.Attestation != nil || h.stops != 1 {
 			t.Errorf("%s: %v %v, %d stops", name, res.Outcome, err, h.stops)
 			continue
@@ -301,7 +301,7 @@ func TestNoProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 		// Another plan and request, with the view that is there. The guest is down already.
 		r.req.Views, r.req.Nonce = []record.UUID{uid(view + 1)}, record.Hash{0x77}
 		roles := append(want(), fencebroker.Role{Kind: fencebroker.RoleMount, Subject: uid(view + 1)})
-		if b, err = fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: clock{},
+		if b, err = fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: at,
 			Key: r.key, HostBoot: uid(0x82), Boot: uid(0x83), Plans: []fencebroker.Plan{{Run: uid(run), Recovery: uid(recovery), Form: codec.Form1, PlanSHA256: record.Hash{9},
 				Targets: []fencebroker.PlanTarget{{VM: uid(vm), Collateral: roles}}}}}); err != nil {
 			t.Fatal(err)

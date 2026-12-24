@@ -98,13 +98,17 @@ func (b *Broker) wentBack(st opState) bool {
 // revision 0. If the launch is revoked already, by a kill between tombstone and state or
 // by an earlier request, the state holds that revision.
 func (b *Broker) end(req codec.Request, st opState) (opState, error) {
+	reason := "the 120 s budget ended"
+	if b.wentBack(st) {
+		reason = "the clock of the host went back"
+	}
 	if st.Step == StepAccepted {
 		t, _, _, err := readTombstone(b.cfg.Store, req.Target.VM)
 		if err != nil {
 			return st, err
 		}
 		if !t.revokes(req.Target.Launch) {
-			return b.unknown(req, st, "the 120 s budget ended before the launch was revoked")
+			return b.unknown(req, st, reason+" before the launch was revoked")
 		}
 		if st, err = b.guard(req, st); err != nil { // writes no tombstone
 			return st, err
@@ -113,7 +117,7 @@ func (b *Broker) end(req codec.Request, st opState) (opState, error) {
 	if _, err := b.checkGuard(req, st); err != nil {
 		return st, err
 	}
-	return b.unknown(req, st, "no positive completion within the 120 s budget")
+	return b.unknown(req, st, reason+" without a positive completion")
 }
 
 // lookAgain is a look inside an operation. It audits a refusal. The end of the
@@ -299,13 +303,13 @@ func (b *Broker) observed(st opState, o Observation) (opState, error) {
 	}
 	st.Step, st.Ordinal, st.HostBoot, st.BrokerBoot = StepObserved, n, o.HostBoot, b.cfg.Boot
 	st.Stopped, st.Observed = wireTime(o.Stopped), wireTime(b.cfg.Clock.Now())
-	delete(b.seen, st.Request) // its time does not count any more
 	return st, b.putState(st)
 }
 
 // sign signs the attestation of a positive completion under the still current guard,
 // after one more look: the proof closes every view of the request, so none of them may
-// have been found elsewhere meanwhile. A refusal ends the operation UNKNOWN. Ed25519 is
+// have been found elsewhere meanwhile. A refusal leaves the operation open until its budget is
+// over, for the exit may be recorded nowhere else any more, and then ends it UNKNOWN. Ed25519 is
 // deterministic, so re-signing after a restart yields the same bytes. Bytes that are
 // stored already followed a look that said yes, and nothing can take them back: the
 // operation only completes then.
@@ -322,6 +326,9 @@ func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt Pla
 			return st, err
 		}
 		if refusal != nil {
+			if !b.over(st) {
+				return st, refusal // the same request or EndExpired asks again
+			}
 			return b.unknown(req, unobserved(st), "the guest ended, but the look before the proof refused")
 		}
 		if err := b.cfg.Store.Put(attestPath(ref), signed); err != nil {
@@ -334,6 +341,7 @@ func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt Pla
 	if err := b.putState(st); err != nil {
 		return st, err
 	}
+	delete(b.seen, st.Request)
 	return st, b.audit(EventCompleted, st.Request, req.Target.VM, st.Attempts, evidence)
 }
 
