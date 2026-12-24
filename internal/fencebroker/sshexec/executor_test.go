@@ -219,12 +219,7 @@ func fakeSSH(t *testing.T, body string) SSH {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ssh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeProgram(t, path, "#!/bin/sh\n"+body+"\n", 0o700)
 	return SSH{Address: "10.20.0.133", User: "fence", IdentityFile: "/k/id", KnownHosts: "/k/hosts", path: path}
 }
 

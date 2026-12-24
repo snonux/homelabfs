@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -257,11 +258,11 @@ func TestTheRunbooksStepKeepsTheFirstBackup(t *testing.T) {
 	}
 	dir := t.TempDir()
 	// sysrc -f FILE NAME=VALUE...: replaces a line or appends one.
-	must(t, os.WriteFile(filepath.Join(dir, "sysrc"), []byte(`#!/bin/sh
+	writeProgram(t, filepath.Join(dir, "sysrc"), `#!/bin/sh
 [ ! -e fail ] || exit 1
 f=$2; shift 2
 for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; cat t >"$f"; done
-`), 0o700)) //nolint:gosec // a program
+`)
 	run := func(want bool) {
 		t.Helper()
 		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
@@ -298,16 +299,12 @@ for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; ca
 // Step 3 of the window, as it stands in the runbook: it installs both programs once
 // and touches nothing that is there already.
 func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(root, "docs/lab/Fence-store.md"))
-	must(t, err)
-	_, script, _ := strings.Cut(string(b), "```sh\n(set -eu\nr="+InstalledStore+"\n")
-	script, _, ok := strings.Cut(script, ")\n```\n")
-	if !ok {
-		t.Fatal("no script in the runbook")
-	}
 	dir := t.TempDir()
 	store := filepath.Join(dir, "store")
 	must(t, os.Mkdir(store, 0o700))
+	installPrograms := runbookScript(t, "```sh\n(set -eu\nr="+InstalledStore+"\n", ")\n```\n")
+	replacePrograms := runbookScript(t, "   ```sh\n   (set -eu\n   b="+InstalledStore+"/bin\n", ")\n   ```\n")
+	wayBack := runbookScript(t, "```sh\n(set -eu\no="+InstalledStore+"/bin\n", ")\n```\n")
 	for name, text := range map[string]string{
 		// The owner needs root and FreeBSD's group; the rest is install(1).
 		"install":           "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '-o root -g wheel' ] || exit 64\nshift 4\nexec /usr/bin/install \"$@\"\n",
@@ -316,14 +313,15 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 		"hfs-fence-host.sh": "the helper\n",
 		"hfs-fence.f3":      "#!/bin/sh\necho \"$1 of the program\"\n",
 	} {
-		must(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700)) //nolint:gosec // programs
+		writeProgram(t, filepath.Join(dir, name), text)
 	}
-	run := func() (string, error) {
-		cmd := exec.Command("/bin/sh", "-euc", "r="+store+"\n"+script) //nolint:gosec // the runbook's own
+	call := func(script string) (string, error) {
+		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
 		cmd.Dir, cmd.Env = dir, []string{"PATH=" + dir + ":/usr/bin:/bin"}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	run := func() (string, error) { return call("r=" + store + "\n" + installPrograms) }
 	out, err := run()
 	if err != nil || strings.Count(out, "\n") != 3 || !strings.HasSuffix(out, "\nhelper-sha256 of the program\n") {
 		t.Fatalf("%v: %q", err, out)
@@ -340,6 +338,63 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(store, "bin/hfs-fence-host")); err != nil || string(b) != "the helper\n" {
 		t.Errorf("replaced: %q %v", b, err)
 	}
+	// "Replace the programs": the new ones stand, the old ones are kept, and a
+	// second call does not write over them.
+	replace := func() (string, error) { return call("b=" + store + "/bin\n" + replacePrograms) }
+	if out, err := replace(); err != nil || out != "" {
+		t.Fatalf("replace: %v %q", err, out)
+	}
+	if out, err := replace(); err == nil || !strings.Contains(out, "began already: stop") {
+		t.Errorf("replace again: %v %q", err, out)
+	}
+	checkPrograms(t, store, "another\n")
+	// The way back, from a finished replacement, once more, and from one that was cut
+	// between its two mv.
+	back := func() (string, error) { return call("o=" + store + "/bin\n" + wayBack) }
+	for _, cut := range []bool{false, false, true} {
+		if cut {
+			must(t, os.Remove(filepath.Join(store, "bin/hfs-fence-host")))
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence-host"), "another\n")
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence.new"), "half")
+		}
+		if out, err := back(); err != nil || out != "" {
+			t.Fatalf("way back: %v %q", err, out)
+		}
+		checkPrograms(t, store, "the helper\n")
+	}
+	must(t, os.Rename(filepath.Join(store, "bin/hfs-fence.old"), filepath.Join(dir, "moved")))
+	if out, err := back(); err == nil || !strings.Contains(out, "is missing: stop") {
+		t.Errorf("way back without the old program: %v %q", err, out)
+	}
+}
+
+// checkPrograms wants helper as the installed one, the first one kept beside it, and
+// nothing half done.
+func checkPrograms(t *testing.T, store, helper string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(store, "bin/*"))
+	must(t, err)
+	program := "#!/bin/sh\necho \"$1 of the program\"\n"
+	for name, want := range map[string]string{"hfs-fence-host": helper, "hfs-fence-host.old": "the helper\n", "hfs-fence": program, "hfs-fence.old": program} {
+		b, err := os.ReadFile(filepath.Join(store, "bin", name))
+		i, statErr := os.Stat(filepath.Join(store, "bin", name))
+		if err != nil || statErr != nil || string(b) != want || i.Mode().Perm() != 0o500 || len(names) != 4 {
+			t.Errorf("%s: %q %v %v, files %q", name, b, err, statErr, names)
+		}
+	}
+}
+
+// runbookScript is one script of the runbook, without its first lines.
+func runbookScript(t *testing.T, begin, end string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "docs/lab/Fence-store.md"))
+	must(t, err)
+	_, script, _ := strings.Cut(string(b), begin)
+	script, _, ok := strings.Cut(script, end)
+	if !ok {
+		t.Fatalf("no script %q in the runbook", begin)
+	}
+	return script
 }
 
 // The scan itself: each planted launch is found, in every kind of file.
@@ -391,4 +446,13 @@ func TestTheSpecListsTheLaunchPaths(t *testing.T) {
 			t.Errorf("the spec does not list %s", name)
 		}
 	}
+}
+
+// writeProgram: no child of another test may be forked while the file is open for
+// writing, for that child would hold it open and running it would fail.
+func writeProgram(t *testing.T, path, text string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	must(t, os.WriteFile(path, []byte(text), 0o700)) //nolint:gosec // a program
 }
