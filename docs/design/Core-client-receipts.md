@@ -4,7 +4,7 @@
 > verifies that, the format and what other software does with it, the bounds after it with their answers, the cost.
 > **When:** before changing `storage.Image`, `logicalview.Store.Retire` or the baseline format, and before 6e.
 > **Sections:** What leaves; The floor; Who verifies it; The format; Replay; The bounds; The cost; Tests;
-> Defaults taken; For 6e; The space of an object without a name (`tg5`, a design of its own, not built). This summary is not normative; the text below, and above it the specs, decide.
+> Defaults taken; For 6e; The space of an object without a name (`tg5`, a key of its own). This summary is not normative; the text below, and above it the specs, decide.
 
 2026-12-24. **Built**, with the key. It details the entry 6c6 of [Core-client-retirement.md](Core-client-retirement.md#sub-slices). Key:
 `all_origin_retirement`, off by default. Roles as there: **A** the sequencer, **O** the node with the call, **K** the cut of a checkpoint.
@@ -141,9 +141,10 @@ together read about 440 GB. That is the square of 6c4b, which 6c6 does not cure 
 frames after it, then A's floor was already higher than K0's, and a replay with the floor of K0 could refuse an acknowledged write. The rule for that way: the floor
 moves up with each replayed slot, as soon as its ID is in the ledger. Nobody replays from there today.
 
-## The space of an object without a name (tg5; design, not built)
+## The space of an object without a name (tg5)
 
 2026-12-24. Answers finding 1 of the second review of `tg5`: 29 saves by rename of a 1 KiB file fill 64 KiB for good.
+**Built** as the key `all_origin_nameless_end`, off by default (`internal/storage/nameless.go`, `internal/logicalview/nameless.go`); not run in the lab.
 "Seen" is from a throwaway prototype on `b3efd95a`; the rest was read, not run. **B**, **C** are the nodes whose guests write.
 
 **The proposal in three sentences.** On this path an object ends with its last name, in the same slot: the UNLINK, RMDIR or RENAME
@@ -246,7 +247,7 @@ the projection of A's view, before the sum of the payload sizes, so that a RENAM
 
 Rules of the slice (C1 to C5 of its review, `REVIEW-tg5-orphans.md`):
 
-- **C1, a switch of its own, off by default.** Not "on with a ledger": a baseline of version 2 or 3 also has one, and a replay over it with the rule would refuse
+- **C1, a switch of its own, off by default** (`all_origin_nameless_end`)**.** Not "on with a ledger": a baseline of version 2 or 3 also has one, and a replay over it with the rule would refuse
   acknowledged writes to a nameless file. It is a flag of the view, fixed when the authority begins on an empty volume, and carried in the
   baseline **and** in the view's recovery form. What was written with one setting is refused under the other, never read as if it did not matter.
 - **C2, not with transactions.** Their recovery replays outside the view, without the rule: after three cross-volume renames the service did not come back.

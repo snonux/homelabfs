@@ -138,7 +138,7 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 // position, through the layers, in key order; perObject runs for every
 // object. Callers hold s.mu.
 func (s *Store) catalogImage(perObject func(Object) error) (image Image, err error) {
-	image = Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position, ReceiptFloor: s.receiptFloor}
+	image = Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position, ReceiptFloor: s.receiptFloor, NamelessEnd: s.namelessEnd}
 	t := s.cat.catalogTotals()
 	workstats.Visited(t.Objects + t.Entries)
 	err = s.eachObject(func(o Object) error {
@@ -171,6 +171,9 @@ func (s *Store) catalogImage(perObject func(Object) error) (image Image, err err
 func EncodeImage(image Image, limits Limits) ([]byte, error) {
 	if image.ReceiptFloor != 0 {
 		return nil, errReceiptFloor
+	}
+	if image.NamelessEnd {
+		return nil, errNamelessEnd
 	}
 	return encodeImage(image, limits)
 }
@@ -391,6 +394,9 @@ type noopFS struct{ Filesystem }
 func (s *Store) loadImage(ctx context.Context, image Image) error {
 	if image.ReceiptFloor != 0 {
 		return errReceiptFloor
+	}
+	if image.NamelessEnd {
+		return errNamelessEnd
 	}
 	if image.Volume != s.config.Volume || image.Root != s.config.Root {
 		return fsapi.Invalid

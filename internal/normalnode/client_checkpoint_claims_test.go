@@ -115,7 +115,7 @@ func (w *claimWorld) newest() publishedCheckpoint {
 
 func (w *claimWorld) restore(b baseline.Baseline) (*logicalview.Store, error) {
 	return b.Restore(w.t.Context(), logicalview.Config{Authority: w.authority, Baseline: []storage.Snapshot{b.Snapshot}, Budget: viewBudget(w.t), Verifier: allowChecks{},
-		Limits: w.nodes[roleA].r.roles.cfg.Limits}, nil)
+		Limits: w.nodes[roleA].r.roles.cfg.Limits, NamelessEnd: w.namelessEnds()}, nil)
 }
 
 // lose damages or deletes the claim artifact of the current checkpoint that ends at last,

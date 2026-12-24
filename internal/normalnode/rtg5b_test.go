@@ -287,13 +287,13 @@ func (c *clientWorld) rtg5bStep(rng *rand.Rand, i int, root fsapi.ObjectID) fsap
 // A REQUEST that A denied, because the name had another object, reaches A once more when the
 // name has the first object again. It then fits, and A keeps nothing of a denial.
 func TestRtg5bOldRequestFitsAgain(t *testing.T) {
-	for _, ledger := range []bool{true, false} {
-		t.Run(fmt.Sprint(ledger), func(t *testing.T) {
-			n := 0
+	for _, k := range []struct{ ledger, ends bool }{{true, false}, {false, false}, {true, true}} {
+		t.Run(fmt.Sprintf("ledger %v, nameless objects end %v", k.ledger, k.ends), func(t *testing.T) {
+			ledger, n := k.ledger, 0
 			if ledger {
 				n = 64
 			}
-			c := newClientWorldLimited(t, 21100, ClientOptions{Retirement: ledger}, ledgerLimits(n))
+			c := newClientWorldLimited(t, 21100, ClientOptions{Retirement: ledger}, ledgerLimits(n), func(c *RoleConfig) { c.NamelessEnd = k.ends })
 			root := c.rootOf(roleC)
 			a, b := c.file(roleC, "a"), c.file(roleC, "b")
 			var once atomic.Bool
@@ -310,7 +310,7 @@ func TestRtg5bOldRequestFitsAgain(t *testing.T) {
 			}
 			c.net.lose = nil
 			c.does(roleB, c.renameOf(root, "kept", root, "a"))
-			c.links(b, 0)
+			c.nameless(b)
 			c.net.settle()
 			slots := c.published()
 			var old []sentWire
@@ -339,15 +339,19 @@ func TestRtg5bOldRequestFitsAgain(t *testing.T) {
 			again("on the next session")
 			c.sees(root, "a", a)
 			c.does(roleC, unlinkOf(root, "a"))
-			c.links(a, 0)
+			c.nameless(a)
 		})
 	}
 }
 
 // C renames a file over the one that B is writing. One of the two loses its connection at
 // each message in turn, and comes back or does not. No acknowledged byte is lost, the name
-// has what C was told, and the other node goes on, or A says why not.
-func TestRtg5bRenameOverAWrittenFile(t *testing.T) {
+// has what C was told, and the other node goes on, or A says why not. With the key
+// all_origin_nameless_end the written file ends where the RENAME was done: then the claims
+// have every acknowledged byte, and the new file has none of them.
+func TestRtg5bRenameOverAWrittenFile(t *testing.T) { bothEnds(t, rtg5bRenameOverAWrittenFile) }
+
+func rtg5bRenameOverAWrittenFile(t *testing.T, edit ...func(*RoleConfig)) {
 	var mu sync.Mutex
 	codes, stuck := map[string]int{}, 0
 	t.Run("cuts", func(t *testing.T) {
@@ -356,7 +360,7 @@ func TestRtg5bRenameOverAWrittenFile(t *testing.T) {
 				for k := int64(1); k <= 28; k += 2 - int64(who-roleB) { // each of C's messages, half of B's
 					t.Run(fmt.Sprintf("node %d back %v message %d", who, back, k), func(t *testing.T) {
 						t.Parallel()
-						write, rename, open := rtg5bCut(t, who, back, k)
+						write, rename, open := rtg5bCut(t, who, back, k, edit...)
 						mu.Lock()
 						defer mu.Unlock()
 						codes["write "+write.Error()]++
@@ -370,13 +374,13 @@ func TestRtg5bRenameOverAWrittenFile(t *testing.T) {
 		}
 	})
 	t.Logf("%v, %d slots open for good", codes, stuck)
-	if codes["rename "+fsapi.IO.Error()] == 0 || codes["write "+fsapi.IO.Error()] == 0 || stuck == 0 {
+	if codes["rename "+fsapi.IO.Error()] == 0 || codes["write "+fsapi.IO.Error()] == 0 || stuck == 0 || (codes["write "+fsapi.NotFound.Error()] == 0) != (len(edit) == 0) {
 		t.Error("the cuts hit too little")
 	}
 }
 
-func rtg5bCut(t *testing.T, who int, back bool, k int64) (write, rename fsapi.Errno, open bool) {
-	c := newLedgerWorld(t, 21200+uint64(who)*100+uint64(k), 200)
+func rtg5bCut(t *testing.T, who int, back bool, k int64, edit ...func(*RoleConfig)) (write, rename fsapi.Errno, open bool) {
+	c := newLedgerWorld(t, 21200+uint64(who)*100+uint64(k), 200, edit...)
 	root := c.rootOf(roleC)
 	file, other := c.file(roleC, "file"), c.file(roleC, "new")
 	c.net.settle()
@@ -428,7 +432,20 @@ func rtg5bCut(t *testing.T, who int, back bool, k int64) (write, rename fsapi.Er
 	if !applied && found.Attr.Object != file || rename == fsapi.OK && !applied || rename == fsapi.Unavailable && applied || rename != fsapi.OK && rename != fsapi.Unavailable && rename != fsapi.IO {
 		t.Errorf("the rename: %v, applied %v", rename, applied)
 	}
+	if write == fsapi.NotFound && !applied {
+		t.Error("the written file is gone and the rename was not done")
+	}
 	data := c.done(reader, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 64})
+	if applied && c.namelessEnds() {
+		m := c.endingModel()
+		if data.Code != fsapi.NotFound || m.late != 0 {
+			t.Errorf("read %v of the ended file, %d changes after its end", data.Code, m.late)
+		}
+		if r := c.done(reader, fsapi.Command{Operation: fsapi.Read, Object: other, Size: 64}); r.Code != fsapi.OK || len(r.Data) != 0 {
+			t.Errorf("the new file: %v %q", r.Code, r.Data)
+		}
+		data = fsapi.Result{Data: m.data[file]} // judged as the file is below
+	}
 	if data.Code != fsapi.OK || !bytes.HasPrefix(data.Data, acked) || len(data.Data) > len(acked)+1 || len(data.Data) > len(acked) && !doubt {
 		t.Errorf("read %v %q, acknowledged %q, then %v", data.Code, data.Data, acked, write)
 	}
@@ -509,8 +526,18 @@ func (c *retireWorld) rtg5bUse() (names, tombs, live, nameless, total int) {
 
 // One small document, saved again and again as programs do it: how many saves the volume
 // takes, and what is still possible afterwards. A makes its checkpoints and retires all
-// the time, so only the volume's own bytes count.
-func TestRtg5bSavesUntilFull(t *testing.T) {
+// the time, so only the volume's own bytes count. With the key all_origin_nameless_end they
+// never fill the volume: the saves go on until the ledger is full, here one of
+// savesLedger IDs. The journals roll, as the daemon's do; one that does not is full first.
+func TestRtg5bSavesUntilFull(t *testing.T) { bothEnds(t, rtg5bSavesUntilFull) }
+
+const savesLedger = 480 // 160 saves of three operations; without the key 131 at most fit
+
+func rtg5bSavesUntilFull(t *testing.T, edit ...func(*RoleConfig)) {
+	ends := len(edit) > 0
+	if ends {
+		edit = append(edit, rolls, func(c *RoleConfig) { c.Limits.Ledger = savesLedger })
+	}
 	const size = 1 << 10
 	type editor struct {
 		name string
@@ -550,7 +577,7 @@ func TestRtg5bSavesUntilFull(t *testing.T) {
 	} {
 		t.Run(e.name, func(t *testing.T) {
 			t.Parallel()
-			c := newRetireWorld(t, 21700+uint64(n), 8)
+			c := newRetireWorld(t, 21700+uint64(n), 8, edit...)
 			root := c.rootOf(roleC)
 			c.does(roleB, fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: "of B", Mode: 0o755}) // a pass wants a frame of each origin
 			do := func(x fsapi.Command) fsapi.Result {
@@ -562,13 +589,33 @@ func TestRtg5bSavesUntilFull(t *testing.T) {
 			}
 			c.does(roleC, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "log.0", Flags: clientFlags})
 			saves, code := 0, fsapi.OK
-			for ; code == fsapi.OK && saves < 400; saves++ {
-				code = e.save(c, root, saves, do)
+			early := 0 // the volume's bytes after 40 saves
+			for ; code == fsapi.OK && saves < savesLedger; saves++ {
+				if code = e.save(c, root, saves, do); saves == 40 && ends {
+					_, _, _, _, early = c.rtg5bUse()
+				}
 			}
 			names, tombs, live, nameless, total := c.rtg5bUse()
 			t.Logf("%d times, then %v: %d names, %d removed names, %d objects with a name, %d without, %d bytes", saves-1, code, names, tombs, live, nameless, total)
 			if code != fsapi.NoSpace {
 				t.Fatalf("%v", code)
+			}
+			if ends {
+				if u := c.use(); u.IDs != savesLedger && u.Objects != savesLedger || tombs+nameless > 0 || total > early+3<<10 {
+					t.Fatalf("ledger %+v, %d removed names, %d nameless objects, %d bytes after 40 saves and %d now", u, tombs, nameless, early, total)
+				}
+				if code := do(unlinkOf(root, "document")).Code; code != fsapi.NoSpace {
+					t.Fatalf("a full ledger ends all writing: %v", code)
+				}
+				k := c.newest()
+				view, err := c.restore(k.whole)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !k.whole.NamelessEnd() || view.Close() != nil {
+					t.Fatal("the checkpoint does not say it")
+				}
+				return
 			}
 			// Everything that has a name is removed.
 			image, _ := c.image()

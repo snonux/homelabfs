@@ -100,6 +100,11 @@ type Config struct {
 	Budget     *admission.Budget
 	Verifier   Verifier
 	Limits     Limits
+	// NamelessEnd, false by default, lets an object end with its last name, in the slot that
+	// takes it, and a removed name leave no trace (nameless.go). It is fixed when the view is
+	// new, and Restore refuses a state with another setting. It needs Limits.Ledger and
+	// excludes transactions.
+	NamelessEnd bool
 }
 
 // Stage binds immutable internal claim bytes to one exact ordered candidate.

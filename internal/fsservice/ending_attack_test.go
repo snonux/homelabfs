@@ -1,6 +1,8 @@
 package fsservice
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -46,5 +48,14 @@ func TestAttackEndingInATransactionView(t *testing.T) {
 	}
 	if o, e := use(); o != objects || e != entries {
 		t.Fatalf("%d objects and %d names before the restart, %d and %d after it", objects, entries, o, e)
+	}
+}
+
+// So a view in which nameless objects end takes no transactions: the service is refused by
+// name before it does anything.
+func TestNoTransactionsWithNamelessEnd(t *testing.T) {
+	_, err := newTxHarness(t, txconformance.DefaultFixture(), func(c *logicalview.Config) { c.Limits.Ledger, c.NamelessEnd = 256, true }, nil)
+	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "nameless end takes no transactions") {
+		t.Fatal(err)
 	}
 }

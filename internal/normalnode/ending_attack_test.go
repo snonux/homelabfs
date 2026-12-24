@@ -14,7 +14,7 @@ import (
 )
 
 // Review of the design "The space of an object without a name" (tg5). The first test holds
-// today and must hold with the rule. The second needs the rule, and is skipped without it.
+// without the key all_origin_nameless_end and with it. The second needs the key.
 
 // endingModel is what the claims say, by itself: names, contents, and the slot that took the
 // last name of an object.
@@ -72,13 +72,17 @@ func (m endingModel) targets() (out []fsapi.ObjectID) {
 // the claims after it, as a takeover would. No object that has a name is missing or has
 // other bytes, and the other view has A's files exactly.
 func TestAttackEndingTakesOnlyTheNameless(t *testing.T) {
+	bothEnds(t, attackEndingTakesOnlyTheNameless)
+}
+
+func attackEndingTakesOnlyTheNameless(t *testing.T, edit ...func(*RoleConfig)) {
 	var mu sync.Mutex
 	seen := map[string]int{}
 	t.Run("seeds", func(t *testing.T) {
 		for seed := range uint64(16) {
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
-				ended, late, nameless := endingRun(t, seed)
+				ended, late, nameless := endingRun(t, seed, edit...)
 				mu.Lock()
 				defer mu.Unlock()
 				seen["ended"] += ended
@@ -88,13 +92,13 @@ func TestAttackEndingTakesOnlyTheNameless(t *testing.T) {
 		}
 	})
 	t.Log(seen)
-	if seen["ended"] < 16 || seen["nameless"] == 0 && seen["changed after the end"] != 0 {
+	if seen["ended"] < 16 || (seen["nameless"] == 0) != (len(edit) > 0) || seen["nameless"] == 0 && seen["changed after the end"] != 0 {
 		t.Error("too little, or a change of an object that is gone")
 	}
 }
 
-func endingRun(t *testing.T, seed uint64) (ended, late, nameless int) {
-	w := newRetireWorld(t, 22000+seed, 2)
+func endingRun(t *testing.T, seed uint64, edit ...func(*RoleConfig)) (ended, late, nameless int) {
+	w := newRetireWorld(t, 22000+seed, 2, edit...)
 	volume, root := w.authority.Volumes[0].Volume, w.rootOf(roleC)
 	objects := []fsapi.ObjectID{w.file(roleC, "a"), w.file(roleB, "b"), w.file(roleC, "c")}
 	step := func(i int, rng *rand.Rand) {
@@ -249,15 +253,12 @@ func TestAttackEditorsKeepTheVolume(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := newRetireWorld(t, 22100+uint64(len(name)), 8)
+			w := newRetireWorld(t, 22100+uint64(len(name)), 8, namelessEnd, rolls)
 			c := calls{w, w.rootOf(roleC), roleC}
 			w.mkdir(roleB, c.root, "of B")
 			fresh(c, "document", 0)
 			fresh(c, "gone", 0)
 			do(c, unlinkOf(c.root, "gone"))
-			if _, _, _, nameless, _ := w.rtg5bUse(); nameless > 0 {
-				t.Skip("the rule is not built")
-			}
 			at := 0
 			for n := 1; n <= 60; n++ {
 				save(c, n)

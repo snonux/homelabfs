@@ -29,16 +29,23 @@ import (
 // Version 1 could not name the claims that only artifacts have.
 var errRetirementKey = errors.New("normalnode: the published checkpoint keeps its claims in artifacts of their own, and the key all_origin_retirement is missing: nothing is published")
 
-// ranged reports whether the producer writes version 2 or 3.
+// errNamelessKey is the end of every pass over a store that was made with the other setting
+// of all_origin_nameless_end. A checkpoint over it would mix the two histories.
+var errNamelessKey = errors.New("normalnode: the published checkpoint was made with the other setting of the key all_origin_nameless_end: nothing is published")
+
+// ranged reports whether the producer writes version 2, 3 or 4.
 func (p *checkpointer) ranged() bool { return p.slots > 0 && p.r.roles.cfg.Limits.Ledger > 0 }
 
-// understands refuses a current checkpoint of version 2 or 3 without the key, and lets the
-// status say so.
+// understands refuses a current checkpoint of version 2 to 4 without the key, and lets the
+// status say so. It also refuses one with the other setting of all_origin_nameless_end.
 func (p *checkpointer) understands(b baseline.Baseline) error {
 	missing := b.Ranged() && !p.ranged()
 	p.r.keyMissing.Store(missing)
 	if missing {
 		return errRetirementKey
+	}
+	if b.NamelessEnd() != p.r.roles.cfg.NamelessEnd {
+		return errNamelessKey
 	}
 	return nil
 }

@@ -171,6 +171,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	if err == nil && c.AllOriginRetirement {
 		err = retirementRoles(s.roles)
+		s.roles.NamelessEnd = c.AllOriginNamelessEnd
 	}
 	if err == nil && c.AllOriginRetention {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)

@@ -72,6 +72,7 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+	NamelessEnd    bool // logicalview.Config.NamelessEnd of A's view (key all_origin_nameless_end)
 
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.

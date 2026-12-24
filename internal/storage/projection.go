@@ -109,7 +109,7 @@ func projectionCatalog(image Image, limits Limits) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.position, s.receiptFloor = image.Position, image.ReceiptFloor
+	s.position, s.receiptFloor, s.namelessEnd = image.Position, image.ReceiptFloor, image.NamelessEnd
 	if err = s.cat.loadImage(image); err != nil {
 		return nil, err
 	}
