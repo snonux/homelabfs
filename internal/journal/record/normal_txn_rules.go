@@ -155,6 +155,23 @@ func txnAffinityOf(a TxnAffinity) txnAffinityBody {
 // protected affinity version on every member; the coordinator is the lowest
 // member and the participants are members.
 func verifyTxnBinds(x txnIndex) error {
+	if err := verifyTxnBindRoles(x); err != nil {
+		return err
+	}
+	return each(x, func(_ NormalRef, _ NormalRecord, b TxnBind) error {
+		a := payloadOf[TxnAffinity](x, b.Affinity)
+		for _, member := range a.Members {
+			if !txnAffinityProtected(x, a, member) {
+				return failure("normal transaction bind requires the affinity on every member")
+			}
+		}
+		return nil
+	})
+}
+
+// verifyTxnBindRoles is the part of the bind rule that needs only the affinity
+// copy the bind names.
+func verifyTxnBindRoles(x txnIndex) error {
 	return each(x, func(_ NormalRef, _ NormalRecord, b TxnBind) error {
 		if !x.protected(b.Claim) {
 			return failure("normal transaction bind requires a protected claim")
@@ -166,11 +183,6 @@ func verifyTxnBinds(x txnIndex) error {
 		for _, p := range b.Participants {
 			if !contains(a.Members, p) {
 				return failure("normal transaction bind participant outside the affinity members")
-			}
-		}
-		for _, member := range a.Members {
-			if !txnAffinityProtected(x, a, member) {
-				return failure("normal transaction bind requires the affinity on every member")
 			}
 		}
 		return nil

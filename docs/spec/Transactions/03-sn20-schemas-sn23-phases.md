@@ -366,6 +366,21 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    visible in one step at the cut of the protected `TxnComplete`, before
    `TxnResult` is issued. The view verifier checks those exact bytes in the
    `TransactionPublished` phase. Verifiers that do not know the phase refuse it.
+   `replication/verify` knows it when `Config.Transactions` is set (nothing sets
+   it yet). It then proves, with `record.VerifyTxnCommitted`:
+   - The slots from the committed claim to `TxnComplete` are one unbroken run
+     behind the last visible cut, all of this request, each with its
+     RESULT_ACCEPT, under the phase rules G-T4 to G-T7 and G-T11. The session
+     and the bound affinity copy are protected before the claim. No older frame
+     is needed. What only older history shows (an earlier claim, a floor, the
+     other affinity copies) stays with A and `VerifyTxnGraph`.
+   - The view's operations are the protected redo, one for each changed home.
+   - The protected barrier held exactly the view's cache domains, and the
+     caller's `Domain` check accepts the evidence of each. Without that check
+     only an empty inventory publishes (G-08). Under the
+     [cache domain rule](../../NFS-guest-path.md#cache-domain-rule) the domain of
+     an NFS export is the front end in the daemon.
+
    Readers then continue, but the view's reservation stays until the protected
    `TxnResult`, for ABORT and REJECTED too: no export and no next transaction
    before that. The chain takes the view's order for good
