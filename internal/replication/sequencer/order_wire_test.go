@@ -325,7 +325,7 @@ func TestBothAreSentAgainOverTwoSessions(t *testing.T) {
 				w.writes(3)
 				w.connect(launchA, launchB, 1+left) // the word of READY, and left more
 				w.log = nil
-				again := func() {}
+				var again func()
 				var o *origin
 				if phase {
 					over := w.intercept
@@ -469,7 +469,9 @@ func TestTheLostWordGoesBehindTheAcceptances(t *testing.T) {
 			}
 			frames := w.written()
 			w.write(launchO1)
-			w.advance()
+			if _, err := w.advance(); err != nil {
+				t.Fatal(err)
+			}
 			if w.machine.Stuck() != nil && w.written() != frames {
 				t.Errorf("%s: a frame behind a stuck run", name)
 			}
