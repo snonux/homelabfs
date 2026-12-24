@@ -106,8 +106,8 @@ slots, the most that one `NormalRecovery` lists as results.
 
 **A seal that ends too early** (F1). O's word alone is not enough: a disk that was set back, or lost its synced end, seals less than it once held, in good faith.
 Seen in the review: `selection.Select` then answered `NO_EFFECT` for an acknowledged write, even with an input that showed O's stream further on at another node.
-So the adapter (T4), before `Select`, holds each seal against every durable statement about that stream elsewhere: receiver checkpoints, copies,
-`DurableThrough` in choices and results, the slots that A released. If the seal ends below one of them, or one answers "unknown" or LOST: wait.
+So `Select`, with what the adapter (T4) hands it, holds each seal against every durable statement about that stream elsewhere: receiver checkpoints, copies,
+`DurableThrough` in choices and results, the slots that A released. If the seal ends below one of them: `QUARANTINED`; if one answers "unknown" or LOST: wait.
 If every such trace is gone as well, nobody can notice.
 
 ## Crashes and lost messages
@@ -227,7 +227,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T1 | The daemon reads its grant and activation regularly; a failure or another authority goes to log and status. **It gates nothing yet** | nothing | built on `ad5-etcd-watch`, in review | loopback: etcd stopped, slow, back; a higher epoch |
 | T2 | Spec text for the ten points of the next section, F4 and F5 among them, and the rules of F2 (bytes of P first) and F6 (one nonce, one operation), with an independent safety review | nothing | now | review; simulation of F01 step 8 with the real `fencebroker` guard |
 | T3 | `takeover-plan`, read only: `Discoverer` for `D1`, and a list of what would block, the check of F3 and the slots that B and C know included | nothing | now | loopback, with each refusal; no file and no key changes |
-| T4 | Pure adapter: frames of real journals to sealed reports and `selection.Input`; `L1`, `L2`; **the check of F1, without which it is not done** | T2 for the report's promise and F1; `hb5` for a torn or lost end | now, as a library, the parts that need neither | O's synced end cut off, with a trace at each kind of place: waits; journals of three loopback daemons, killed in the six states of R10; same cut as the simulation |
+| T4 | Pure adapter: frames of real journals to sealed reports and `selection.Input`; `L1`, `L2`; **the check of F1, without which it is not done** | T2 for the report's promise and F1; `hb5` for a torn or lost end | now, as a library, the parts that need neither | O's synced end cut off, with a trace at each kind of place: waits; journals of three loopback daemons, killed in the six states of R10; same cut as the simulation. **Built as a library** (`recovery/survey`, 2026-12-24): reports, `L1`, `L2`, the check of F1. Open: reading a real disk and its marks (`hb5`), a journal that was trimmed, the loopback daemons |
 | T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code |
 | T6 | The messages on the carrier, offered by nobody without the key, and the recovery-only session | T5; after `r15`'s new kinds | after r15 | lost, doubled, late; mixed versions |
 | T7 | A view for another authority: baseline or slot 1, replay, ledger, answers, floor (`6e`, first half) | [conditions](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) 2, 3, 6 (built) and 7 | now, as a library | seeded model: kill at every step, then no ID twice and every acknowledged write there |

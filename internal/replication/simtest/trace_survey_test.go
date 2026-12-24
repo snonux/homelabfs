@@ -16,7 +16,7 @@ import (
 // off, a copy on another disk keeps it from selecting.
 func TestSurveyReportsSelectTheSameCut(t *testing.T) {
 	t.Parallel()
-	for _, class := range []string{"staged", "decline", "result", "replied"} {
+	for _, class := range []string{"staged", "decline", "pending", "b1", "published", "result", "replied"} {
 		t.Run(class, func(t *testing.T) {
 			t.Parallel()
 			for _, seed := range []uint64{1, 2, 3} {
