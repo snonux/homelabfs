@@ -96,7 +96,8 @@ primary"). Cure: `s=$(wc -c <"$f") || no whole segment`, then the arithmetic.
 - `kept_attack_test.go`: green.
 - **Red on purpose**, in the last commit, alone: `TestDatabasesCanLeaveAnNFSName` (S1) and
   `TestStepThatWritesElsewhere` (S3).
-- QUICKSET
+- `python3 tools/quickset.py` with lint passed on `fa0bf8ce`, the commit before the red one: 356 s in all,
+  so still over the 5 minutes of the rule, and 216 s of 280 s for this package. The red commit, `464c8d08`, was only vetted.
 
 ## Not checked
 
