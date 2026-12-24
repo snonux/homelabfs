@@ -120,7 +120,16 @@ client was here to ask:
 | rename, unlink | RENAME, REMOVE; perhaps LOOKUP | - |
 | O_DIRECT read | LOOKUP or GETATTR, then **two** READ of 64 KiB, the second empty | one READ of 4 KiB |
 
-The measurement with these calls and the idle release is still running; its numbers follow here.
+**Measured with these calls** against a real `nfs-serve`, with the Go test client (`TestReviewCanaryKernelRound`):
+
+| | Operations |
+|---|---|
+| A round, no wait between rounds | at most 11, as the author has it |
+| A check right after the rounds | 0 |
+| A round **with the periodic check**, after 335 s of quiet (one sample) | **28** |
+
+So every twelfth round is over the budget of 25, and the plan does not count the check. For a day it matters little:
+24 checks with about 12 more each are about 290 operations on top of 4,608. The plan should name them (with C6).
 
 **Measure in CN9**, for one round after 300 s of quiet, one round with a check, and the smoke:
 
@@ -135,7 +144,8 @@ If a round needs more than 25 operations, the pace goes down, as the plan says.
 ## What ran
 
 - `sk5-review-1-tests`, on top of `39046a9d`: `tools/lab/test_canary_review.py` (24 tests, 18 of them marked `expectedFailure`: each
-  shows a gap above, and says so when it is closed) and `internal/daemoncli/review_canary_round_test.go`.
-- `python3 tools/quickset.py origin/main` on that branch: PASS, 157 s.
+  shows a gap above, and says so when it is closed) and `internal/daemoncli/review_canary_round_test.go`. With
+  `HFS_CANARY_IDLE=1` the Go test takes 11 minutes and is **red on purpose**: 28 operations against 25.
+- `python3 tools/quickset.py origin/main` on that branch: PASS, 157 s (on `1e0bd6dd`; one more Python test came after it).
 - Not run: the author's tests by themselves, the full suite, FreeBSD, a real mount, a kernel client. No lab host was used, no
   product code changed.
