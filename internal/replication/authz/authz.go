@@ -44,8 +44,12 @@ const (
 )
 
 // runtimeCapability is the only descriptor advertised and required: normal
-// records plus normal control (features 3).
-var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 3}
+// records plus normal control (features 3). After AdmitTransactionRequests it
+// is transactionCapability instead (features 7).
+var (
+	runtimeCapability     = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 3}
+	transactionCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 7}
+)
 
 type installed struct {
 	authority record.NormalAuthority
@@ -58,6 +62,7 @@ type binding struct {
 	peer                  record.Launch
 	localRoles, peerRoles Role
 	declared, ready       bool
+	transactions          bool // negotiated with the transaction feature
 }
 
 // Authorizer is a concurrency-safe normal-role transport.Authorizer and
@@ -82,6 +87,9 @@ type Authorizer struct {
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool
+	// transactions offers and requires the transaction kinds (r15); false by
+	// default.
+	transactions bool
 }
 
 var _ interface {
@@ -124,6 +132,24 @@ func (a *Authorizer) AdmitPlacementSummaries() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.placement = true
+}
+
+// AdmitTransactionRequests offers the transaction control kinds in every later
+// HELLO and requires them of the peer (r15). It says that this node knows the
+// kinds, not that it serves them. No daemon calls it: a node that does has no
+// session with one that does not, because a capability is never lowered
+// (Versioning rule 3). It cannot be undone.
+func (a *Authorizer) AdmitTransactionRequests() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.transactions = true
+}
+
+func (a *Authorizer) capabilityLocked() transport.NormalCapability {
+	if a.transactions {
+		return transactionCapability
+	}
+	return runtimeCapability
 }
 
 // Install replaces the installed authority after canonical validation. Every
@@ -273,16 +299,17 @@ func memoryFor(in *installed, o record.Launch) record.Launch {
 	return in.authority.Sequencer
 }
 
-// Advertise returns the exact runtime HFSNCAP descriptor (features 3). Without
-// installed authority nothing is offered.
+// Advertise returns the exact runtime HFSNCAP descriptor (features 3, or 7
+// after AdmitTransactionRequests). Without installed authority nothing is
+// offered.
 func (a *Authorizer) Advertise() ([]byte, error) {
 	a.mu.Lock()
-	ok := a.auth != nil && a.closedLocked(a.auth.authority) == nil
+	ok, c := a.auth != nil && a.closedLocked(a.auth.authority) == nil, a.capabilityLocked()
 	a.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("no installed normal authority")
 	}
-	return transport.EncodeNormalCapability(runtimeCapability)
+	return transport.EncodeNormalCapability(c)
 }
 
 // SetEventHook installs the optional security-event hook (EM22). Nil, the
@@ -323,16 +350,16 @@ func (a *Authorizer) Negotiate(peer cluster.Identity, session fsapi.UUID, descri
 }
 
 func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descriptor []byte) error {
-	want, err := transport.EncodeNormalCapability(runtimeCapability)
+	l := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	want, err := transport.EncodeNormalCapability(a.capabilityLocked())
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(descriptor, want) {
 		return fmt.Errorf("peer lacks the runtime normal capability")
 	}
-	l := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch {
 	case a.auth == nil:
 		return fmt.Errorf("no installed normal authority")
@@ -348,7 +375,7 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return nil // the same launch repeats an undeclared session's binding
 	}
 	a.dropNodeLocked(l.Node)
-	a.sessions[session] = &binding{peer: l}
+	a.sessions[session] = &binding{peer: l, transactions: a.transactions}
 	return nil
 }
 
