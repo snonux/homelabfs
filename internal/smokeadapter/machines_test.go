@@ -3,12 +3,16 @@ package smokeadapter
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,7 +39,30 @@ func TestMain(m *testing.M) {
 		fakeDaemon(dir, os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(sideBySide(m))
+}
+
+// atOnce is how many tests and cases run side by side, whatever the number of processors:
+// they wait for the scripts' sleeps for most of their time.
+const atOnce = 12
+
+// sideBySide gives all tests one agent, so that those with machines can be parallel, which
+// t.Setenv forbids, and runs them. -parallel still decides if it is given.
+func sideBySide(m *testing.M) int {
+	flag.Parse()
+	given := false
+	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+	dir, err := os.MkdirTemp("", "hfs-agent-")
+	fail(err)
+	defer func() { _ = os.RemoveAll(dir) }()
+	agent, err := net.Listen("unix", filepath.Join(dir, "s"))
+	fail(err)
+	defer func() { _ = agent.Close() }()
+	fail(os.Setenv("SSH_AUTH_SOCK", agent.Addr().String()))
+	if !given {
+		fail(flag.Set("test.parallel", strconv.Itoa(max(atOnce, runtime.GOMAXPROCS(0)))))
+	}
+	return m.Run()
 }
 
 // superblocks is an empty /proc/fs/nfsfs/volumes, and superblock the row of the mount in "line".

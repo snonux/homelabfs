@@ -111,7 +111,7 @@ func begun(t *testing.T) *machines {
 // The states that a kill can leave where no find runs, and a boot in between, which takes
 // all below /var/run: the second call ends each of them, and a third has nothing to do.
 func TestRemovalIsEndedFromEveryState(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, left := range map[string][]string{
 		"begun":                      nil,
 		"a boot after it":            {"run"},
@@ -137,7 +137,7 @@ func TestRemovalIsEndedFromEveryState(t *testing.T) {
 
 // That a removal has begun excuses only what is gone, nothing that is there.
 func TestBegunRemovalStillLooks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	put := func(name string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) { m.file(t, strings.Replace(name, "CONTROL", m.control(), 1), "x") }
 	}
@@ -165,7 +165,7 @@ func TestBegunRemovalStillLooks(t *testing.T) {
 			must(t, os.RemoveAll(m.path(m.control())))
 			must(t, os.Remove(m.path(volumeAt, "run.json.removing")))
 		}, "own directory"},
-	}) {
+	}, "two marks") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := begun(t)
@@ -180,12 +180,12 @@ func TestBegunRemovalStillLooks(t *testing.T) {
 
 // F1: a flag that keeps a name is seen before anything goes, wherever it is.
 func TestFlagsStopTheRemoval(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, want := range sample(t, 3, map[string]string{
 		"db/run": "directory without flags", "run": "directory without flags",
 		volumeAt: "plain files", volumeAt + "/run.json": "plain files", volumeAt + "/volume/source": "plain files", volumeAt + "/volume/source/data": "plain files",
 		"CONTROL": "plain files", "CONTROL/node.json": "plain files",
-	}) {
+	}, "db/run") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)

@@ -17,7 +17,7 @@ import (
 )
 
 func TestSecondLookAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, attack := range map[string]func(*testing.T){
 		"OwnersThatDiffer":    ownersThatDiffer,
 		"AfterTheLook":        afterTheLook,

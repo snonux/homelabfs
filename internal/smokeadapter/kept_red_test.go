@@ -20,7 +20,7 @@ func TestDatabasesCanLeaveAnNFSName(t *testing.T) {
 
 // S3: the frames of the step also say what it changed outside its own directory.
 func TestStepThatWritesElsewhere(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	m := writing(t, "\nplain = Probe.semantics\ndef more(self):\n    plain(self)\n    os.mkdir('../elsewhere')\nProbe.semantics = more\n")
 	r, err := m.step(t, "L03")
 	if !m.exists("mirrored.elsewhere") {

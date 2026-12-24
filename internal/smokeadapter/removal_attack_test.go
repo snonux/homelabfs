@@ -124,7 +124,7 @@ func (r *removal) left() bool { return r.exists(volumeAt) || r.exists(r.control(
 const killScript = `kill -9 $PPID; exit 1`
 
 func TestRemovalAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, attack := range map[string]func(*testing.T){
 		"KilledTwice":        killedTwice,
 		"SecondRunMeanwhile": secondRunMeanwhile,

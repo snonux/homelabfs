@@ -37,6 +37,7 @@ func withAddress(command []string) error {
 // The same against the daemon as it is built. It wants a private address of its own, so it
 // gets a network namespace. A skip is not a pass; HFS_REQUIRE_NETNS=1 cannot skip.
 func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,6 @@ func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	m := newMachines(t, labWithAgent(t, "create"), program, "exec "+unshare+" "+self+" with-address")
 	for i := range m.req.Plan.Artifacts {
 		if m.req.Plan.Artifacts[i].ID == "candidate" {

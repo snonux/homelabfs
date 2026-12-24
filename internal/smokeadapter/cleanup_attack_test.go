@@ -21,7 +21,7 @@ import (
 
 // All of them wait more than they work, so they run beside one another.
 func TestCleanupAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, attack := range map[string]func(*testing.T){
 		"StopSignalsOnlyTheRunsDaemon": stopSignalsOnlyTheRunsDaemon,
 		"ChangedRecord":                changedRecord,
@@ -90,7 +90,7 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 		"the words in a longer line": func(_ *testing.T, m *machines) *exec.Cmd {
 			return exec.Command("sh", "-c", "sleep 60; :", m.path("bin/homelabfs"), "nfs-serve", "--config", m.path(volumeAt, "config.json"), "--disposable-validation")
 		},
-	}) {
+	}, "the daemon of another volume") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -372,7 +372,7 @@ func removalTakesWhatCreateMade(t *testing.T) {
 			must(t, os.Symlink(m.path("elsewhere"), m.path("run")))
 		}, "directory but a link"},
 		"the run is a link to a kept copy": {keptCopy, "directory but a link"},
-	}) {
+	}, "mounted in the control") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -419,7 +419,7 @@ func noRemovalIfL10Fails(t *testing.T) {
 		"it changed": {func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) {
 			return "worse", refused("worse")
 		}, "health-unchanged (f0: worse)"},
-	}) {
+	}, "nobody can say") {
 		m := fakeMachinesWithAgent(t)
 		m.adapter.health = tc.health
 		m.mustCreate(t)

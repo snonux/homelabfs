@@ -69,7 +69,7 @@ func (m *machines) recorded(t *testing.T) operation {
 // Each step passes with the real probe's own code, and leaves exactly what the controller
 // wrote down before. L09 names what is missing.
 func TestProbeWritesWhatTheRecordSays(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for operation, checks := range probeChecks {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
@@ -133,7 +133,7 @@ func (m *machines) compare(t *testing.T, o operation) {
 
 // Without the plan's word nothing is sent, also not over a volume that is ready for it.
 func TestGuestWritesAreOff(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	m := writing(t, "")
 	m.req.Plan.Live.GuestWrites = false
 	before := len(m.calls(t))
@@ -155,7 +155,7 @@ func TestGuestWritesAreOff(t *testing.T) {
 
 // Whatever differs before the probe keeps it from being sent.
 func TestWorkloadStopsBeforeTheProbe(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	table := func(from, to string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) {
 			raw, err := os.ReadFile(m.path("mountinfo"))
@@ -204,7 +204,7 @@ func TestWorkloadStopsBeforeTheProbe(t *testing.T) {
 // What the probe says is held to the plan and to the record, and what is not certified is
 // uncertain: then neither another step nor L10 sends anything with effects.
 func TestWorkloadJudgesTheProbe(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	const run = "\nplain = Probe.run\ndef run(self):\n    said = plain(self)\n    %s\n    return said\nProbe.run = run\n"
 	for name, tc := range sample(t, 3, map[string]struct {
 		more, want string
@@ -224,7 +224,7 @@ func TestWorkloadJudgesTheProbe(t *testing.T) {
 		"another device":      {fmt.Sprintf(run, `said["nfs"]["device"] = "0:53"`), "is now on", false},
 		"a child left":        {fmt.Sprintf(run, `said["uncertain_children"] = [42]`), "all its processes ended", true},
 		"it dies":             {"\ndef dies(*_):\n    os._exit(1)\nProbe.bytes_io = dies\n", "status 1", true},
-	}) {
+	}, "another device", "another owner", "no operations", "too many operations") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := writing(t, tc.more)
@@ -255,7 +255,7 @@ func TestWorkloadJudgesTheProbe(t *testing.T) {
 // The daemon is asked again when the probe has ended: a step over two of its lives, or with
 // one that is gone, proves nothing.
 func TestDaemonAfterTheProbe(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, tc := range map[string]struct{ then, want string }{
 		"gone":    {"os.unlink(%q)", "f0 after: nfs-status"},
 		"another": {"open(%q, 'w').write('later')", "started again during the step"},
@@ -282,7 +282,8 @@ func TestWorkloadsAndCleanup(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("NOT TESTED: L04 needs root")
 	}
-	m := func() *machines { t.Setenv("SSH_AUTH_SOCK", fakeAgent(t)); return writing(t, "") }()
+	t.Parallel()
+	m := writing(t, "")
 	for _, operation := range probeOperations[1:] {
 		if r, err := m.step(t, operation); err != nil || !r.Success && operation != "L09" {
 			t.Fatalf("%s: %q, %v", operation, r.Message, err)

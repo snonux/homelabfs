@@ -17,7 +17,7 @@ import (
 
 // The probe is content in every step, but the owner kept other bytes: no step passes.
 func TestOwnerKeptOtherBytes(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for operation := range probeChecks {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
@@ -36,7 +36,7 @@ func TestOwnerKeptOtherBytes(t *testing.T) {
 
 // A name that an NFS client makes of a removed open file gets time to go, and no more than that.
 func TestOwnerKeepsAnNFSName(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	m := writing(t, "\nplain = Probe.semantics\ndef more(self):\n    plain(self)\n    open('.nfs0001', 'x').close()\nProbe.semantics = more\n")
 	r, err := m.step(t, "L03")
 	n := 0
@@ -98,7 +98,7 @@ func frames(t *testing.T, out []byte, change func(record.Record, []byte) []byte)
 }
 
 func TestReplayRefusals(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	out, from, to, o := journalOf(t)
 	kept, err := replay(out, from, to, o)
 	if err != nil || o.matches(kept) != nil {

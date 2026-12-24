@@ -12,7 +12,7 @@ import (
 
 func fakeMachines(t *testing.T) *machines {
 	t.Helper()
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	return fakeMachinesWithAgent(t)
 }
 
@@ -85,7 +85,7 @@ func createAndCleanup(t *testing.T, m *machines, created ...func()) {
 
 // What a failed create leaves stays, and nothing more is sent.
 func TestCreateStops(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, tc := range sample(t, 3, map[string]struct {
 		before    func(*testing.T, *machines)
 		sent      int
@@ -145,7 +145,7 @@ func TestCreateStops(t *testing.T) {
 
 // L10 takes away only what create recorded, and stops at the first thing that differs.
 func TestCleanupStops(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	const target = "mnt/hfs-smoke-run-f0"
 	table := func(from, to string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) {

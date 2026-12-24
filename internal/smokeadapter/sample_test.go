@@ -22,15 +22,21 @@ func every(n int) int {
 }
 
 // sample takes each n-th case of a table, in the order of their names, always the same ones,
-// and says so in the test's log.
-func sample[V any](t *testing.T, n int, cases map[string]V) map[string]V {
+// and says so in the test's log. It never leaves out those named in always: each holds a guard
+// of the adapter that no other case does.
+func sample[V any](t *testing.T, n int, cases map[string]V, always ...string) map[string]V {
 	t.Helper()
+	for _, name := range always {
+		if _, ok := cases[name]; !ok {
+			t.Fatalf("no case %q, which always has to run", name)
+		}
+	}
 	if every(n) == 1 {
 		return cases
 	}
 	some := map[string]V{}
 	for i, name := range slices.Sorted(maps.Keys(cases)) {
-		if i%n == 0 {
+		if i%n == 0 || slices.Contains(always, name) {
 			some[name] = cases[name]
 		}
 	}
@@ -42,6 +48,9 @@ func TestSample(t *testing.T) {
 	cases := map[string]int{"a": 1, "b": 2, "c": 3, "d": 4}
 	t.Setenv(allCases, "")
 	if some := sample(t, 3, cases); !maps.Equal(some, map[string]int{"a": 1, "d": 4}) || every(3) != 3 {
+		t.Error(some)
+	}
+	if some := sample(t, 3, cases, "c", "a"); !maps.Equal(some, map[string]int{"a": 1, "c": 3, "d": 4}) {
 		t.Error(some)
 	}
 	t.Setenv(allCases, "1")

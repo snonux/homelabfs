@@ -73,7 +73,7 @@ PATH=/usr/bin:/bin exec %[4]s "$@"
 }
 
 func TestJournalCopyAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	out, from, to, o := journalOf(t)
 	judge := func(said string) error {
 		kept, err := replay([]byte(said), from, to, o)
@@ -133,7 +133,7 @@ func TestJournalCopyAttacks(t *testing.T) {
 // Each frame in turn is the last that the daemon's position names, and each is taken away: no
 // state but the last one passes, and none that is not whole.
 func TestReplayAtEachPosition(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	out, from, to, o := journalOf(t)
 	kinds := map[uint64]string{}
 	frames(t, out, func(f record.Record, raw []byte) []byte {
