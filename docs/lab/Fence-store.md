@@ -1,10 +1,11 @@
 # Fence broker store: installation and incidents (lb5)
 
 > **What:** how the fence broker's store, copy and key are installed on f3, and what to
-> do in an incident, with a launch guard that waits, or with an open operation (lb5, mb5).
+> do in an incident, with a launch guard that waits, a vmm context that stays or an open
+> operation (lb5, mb5).
 > **When:** before installing, and when a check or a guest start says so.
-> **Sections:** Install; Incident; A launch that does not end; Close the guests'
-> configurations; Plans while an operation is open. This summary is not normative; the
+> **Sections:** Install; Incident; A launch that does not end; A vmm context that
+> stays; Close the guests' configurations; Plans while an operation is open. This summary is not normative; the
 > text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
@@ -137,12 +138,63 @@ and waits for good. If Rocky runs already, leave both and stop Rocky cleanly fir
    (`ps -ax -ww -o pid,args`), `/dev/vmm` has no entry of it and `vm list` says
    `Stopped`, in two looks a minute apart, end **the guard**, and nothing else,
    with `kill -9`. That is the way out: it catches every signal of a terminal.
+   If an entry in `/dev/vmm` is all that is left, make the looks of
+   [the next section](#a-vmm-context-that-stays) first; if they show no user, end
+   the guard and then go on there. Until the entry is gone it blocks every start.
 4. In any other case leave it and preserve the state. The guests stay
    unavailable for the policy until then.
 
 After a `kill -9` the guest's permit file can be left. It lets anyone start the
 guest, so look (`ls /var/db/homelabfs-fence/permit-*`) and, with no guard running,
 remove it with `rm`. The next `hfs-fence launch` of that guest removes it too.
+
+**A refusal because a process names the guest** is most often an open
+`vm console NAME`, or an `ssh` or `doas` command with the name in it. Close it and
+try again. Never end a process that you do not know.
+
+## A vmm context that stays
+
+`/dev/vmm/NAME` without a guest: `bhyveload` made it, and neither bhyve nor
+vm-bhyve destroyed it. The guard, the proof and vm-bhyve itself then refuse the
+guest. That is safe and does not end by itself. The context still holds the
+guest's memory. **Do not start Rocky beside it:** `vms.sh start-rocky` does not
+see it.
+
+`bhyvectl --destroy` on a context **in use kills that guest**. So look first, as
+root on f3, for one of hfs-test0 to hfs-test2 and never for another VM:
+
+```sh
+g=hfs-test0
+vm list; ls -l /dev/vmm; ls /var/db/homelabfs-fence/permit-*
+ps -ax -ww -o pid,ppid,lstart,args
+fstat /dev/vmm/$g
+tail -n 30 /zroot/bhyve/homelabfs-lab/$g/vm-bhyve.log
+```
+
+Nothing uses it only if **all** of this is true, in two looks a minute apart:
+
+| Look | Must show |
+|---|---|
+| `vm list` | the guest is `Stopped`; not `Bootloader`, `Locked` or `Running` |
+| `ps` | no line with the guest's name, no `hfs-fence launch`, and no `vm` command that starts or runs anything. A start under way always has such a process, and later one with the guest's name |
+| `fstat` | only its header line. A bhyve keeps its context open. If another VM runs, `fstat /dev/vmm/THAT-VM` must show its bhyve: else `fstat` does not answer this question here, so stop |
+| `permit-*` | no file of this guest |
+| `vm-bhyve.log` | the last run has ended, and no new line between the two looks |
+
+If one is not true, or you are not sure, leave the context and preserve the
+state. Otherwise keep the output of both looks with the run's evidence and destroy
+exactly this one, under the helper's lock, so that no guard and no helper call
+runs meanwhile:
+
+```sh
+lockf -kn -t 0 /var/db/homelabfs-fence/lock bhyvectl --destroy --vm=$g
+ls /dev/vmm
+```
+
+If `lockf` says that the lock is taken, somebody works: stop. If there is no lock
+file, nothing is installed yet: then run `bhyvectl` alone. The entry must be gone;
+if not, leave it, and the guest stays unavailable until f3 is restarted. `fstat` on
+`/dev/vmm` was not tried on f3 or on FreeBSD.
 
 ## Close the guests' configurations
 
@@ -165,15 +217,27 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
    sysrc -n vm_list
    ```
 
-3. Keep the old files and add the two lines. The `grep` must then print six:
+3. Keep the old files and add the two lines. It stops at the first error and can be
+   run again: a backup that is there is never written again. The last `grep` must
+   print six lines, two for each guest. After a stop repeat this step, not step 2:
 
    ```sh
+   (set -eu
+   cd /zroot/bhyve/homelabfs-lab
    for g in hfs-test0 hfs-test1 hfs-test2; do
-     cp -p $g/$g.conf $g/$g.conf.before-guard
-     sysrc -f $g/$g.conf on_restart="shutdown" bhyve_options="-k /var/db/homelabfs-fence/permit-$g"
+     c=$g/$g.conf
+     if [ ! -e $c.before-guard ]; then
+       if grep -E 'on_restart|on_fault|bhyve_options' $c; then echo "$c: changed, and no backup: stop"; exit 1; fi
+       cp -p $c $c.new
+       mv $c.new $c.before-guard
+     fi
+     sysrc -f $c on_restart="shutdown" bhyve_options="-k /var/db/homelabfs-fence/permit-$g"
    done
-   grep -E 'on_restart|on_fault|bhyve_options' hfs-test?/hfs-test?.conf
+   grep -E 'on_restart|on_fault|bhyve_options' hfs-test?/hfs-test?.conf)
    ```
+
+   From here `vms.sh` still **looks successful** for a guest that does not come up:
+   `vm start` returns before bhyve ends. Only `vm list` and the guest's ssh count.
 
 4. **Show that a typed start ends without a guest.** `ls
    /var/db/homelabfs-fence/permit-*` finds nothing. Then:
@@ -193,17 +257,35 @@ starts by the scripts.** An enrolment or allowlist from before no longer matches
    touch /var/db/homelabfs-fence/permit-hfs-test0 /var/db/homelabfs-fence/permit-hfs-test1 /var/db/homelabfs-fence/permit-hfs-test2
    ```
 
-   Run `vms.sh --approved-action start-lab` from the workstation. Once `vm list` shows
-   all three as `Running`, remove the three files with `rm`. Go on with step 6 of the
-   installation.
+   Run `vms.sh --approved-action start-lab` from the workstation and wait until `vm
+   list` shows all three as `Running`, at most 5 minutes. **Then remove the three
+   files in every case,** also if `start-lab` refused, a guest did not come up or you
+   break off here, and look: `ls` must find none.
+
+   ```sh
+   rm -f /var/db/homelabfs-fence/permit-hfs-test0 /var/db/homelabfs-fence/permit-hfs-test1 /var/db/homelabfs-fence/permit-hfs-test2
+   ls /var/db/homelabfs-fence/permit-*
+   ```
+
+   If not all three run: shut down from inside those that do, look for
+   [a context that stays](#a-vmm-context-that-stays), find the cause and begin step 5
+   again. If all run, go on with step 6 of the installation. A permit that was
+   forgotten all the same makes the helper refuse `arm` and `stop`, so no guest is
+   stopped for it.
 6. **Show that a reboot ends the guest:** after the enrolment run `shutdown -r now`
    inside hfs-test0. It must become `Stopped` and stay so.
 
 From then on nobody types a `bhyve` command for a guest, makes a permit file or
 edits these three files: nothing on f3 stops root from it.
 
-Way back, only before a fence or together with turning the guard off: put the three
-old files back.
+The `disktype` step of [Power-cut](Power-cut.md) changes `hfs-test0.conf` too. Once the
+allowlist is installed the guard refuses that guest until the step is undone.
+
+**Way back:** with all three guests `Stopped`, copy each `.conf.before-guard` over its
+`.conf`. Only before the first fence. **Once any fence proof exists it is forbidden,**
+also together with turning the guard off: the proof says that the old launch cannot
+come back, and with the old file `vm start` brings the guest back. `observe` denies
+a proof while the file is changed, but it cannot take back one that was given.
 
 ## Plans while an operation is open
 
@@ -212,3 +294,9 @@ the same request can finish it, and only while its plan is configured. **Keep a
 plan configured until its operations are COMPLETED or UNKNOWN.** If it was
 removed, put the same plan back and send the same request; nothing else unblocks
 the VM.
+
+**Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
+meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
+the open operation could not be finished with it. Look for open operations first. If
+it was replaced, put back exactly the old helper and build, whose digest the
+enrolment names, and send the same request.

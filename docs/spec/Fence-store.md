@@ -226,7 +226,8 @@ bhyve_options="-k /var/db/homelabfs-fence/permit-hfs-test0"
 - **The permit file.** vm-bhyve hands `bhyve_options` to bhyve, whose `-k FILE` reads
   a configuration file. Without the file bhyve ends with status 4 before it opens
   the VM, so the guest's kernel runs no instruction; vm-bhyve then stops. Only the
-  boot loader (`bhyveload`, a program of f3) has read the guest's first disk. The
+  boot loader (`bhyveload`, a program of f3) runs; it opens the guest's system disk,
+  also for writing, and never the data disk. The
   guard makes the empty file just before its `vm start` and removes it once the
   bhyve is visible. bhyve has read it by then: it takes the title that `vm list`
   looks for only at the end of its preparation.
@@ -244,15 +245,29 @@ bhyve_options="-k /var/db/homelabfs-fence/permit-hfs-test0"
 **Nobody has to remember it.** `inspect` reports `closed=yes` only for exactly these
 lines and no `on_fault`. Else the guard refuses to start the guest, and the helper
 enrols it with `launch_guard=none`, whatever `GUARD` says. The digest of the
-configuration is in the allowlist and in every enrolment, so a later change
-refuses as well.
+configuration is in the allowlist and in every enrolment. After a later change the
+guard, `arm` and `stop` refuse, and `observe` denies `no_replacement`; with a guard
+enrolled it also demands `closed` itself. A change after a proof was given stays
+possible, so the runbook forbids the way back from then on.
 
 **A permit that stays** after SIGKILL of the guard, or a crash of f3 in that moment, opens
-the paths again for that guest. `observe` then denies `no_replacement`, so no
-attestation is possible, and the next guard removes the file before anything else.
+the paths again for that guest, `vm restart` included. `arm` and `stop` then refuse,
+so no guest is stopped in vain, `observe` denies `no_replacement`, and the next guard
+removes the file before anything else.
+
+**The order in `observe`:** permit and configuration first, then the processes, the
+contexts and `vm list`. With no permit and a closed file at the first look, no later
+start succeeds, and an earlier one names the guest in the process table. Read
+last, they would miss a start between the two looks whose permit is gone again. A
+second look at the end closes nothing more: only root by hand could have made a permit
+in between, and could as well do it just after the answer.
 
 **What this rests on.** The sources of vm-bhyve 1.7.5 and of bhyve in FreeBSD's
-releng/15.1, and a run of the real vm-bhyve loop on Linux with a fake bhyve. Nothing ran
+releng/15.1, and a run of the real vm-bhyve loop on Linux with a fake bhyve. Reported
+from FreeBSD 15.1 in a VM: `bhyve -k` with a missing file exits 4 and makes no
+context, and a context that `bhyvectl --create` made before stays after that exit. So
+vm-bhyve has to destroy the one of `bhyveload`; if it does not, everything refuses
+until [a person does](../lab/Fence-store.md#a-vmm-context-that-stays). Nothing ran
 on f3. The [step for a person](../lab/Fence-store.md#close-the-guests-configurations)
 has the test that shows it there.
 

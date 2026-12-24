@@ -5,11 +5,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 )
 
 const root = "../../.."
@@ -192,6 +195,56 @@ func TestThePermitIsOneFile(t *testing.T) {
 			t.Errorf("%s has no %q", name, want)
 		}
 	}
+}
+
+// Step 3 of the runbook, as it stands there: twice in a row, or after a stop half
+// way, it keeps the first backup and ends with the closed files.
+func TestTheRunbooksStepKeepsTheFirstBackup(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "docs/lab/Fence-store.md"))
+	must(t, err)
+	_, script, _ := strings.Cut(string(b), "   (set -eu\n   cd /zroot/bhyve/homelabfs-lab\n")
+	script, _, ok := strings.Cut(script, ")\n   ```\n")
+	if !ok {
+		t.Fatal("no script in the runbook")
+	}
+	dir := t.TempDir()
+	// sysrc -f FILE NAME=VALUE...: replaces a line or appends one.
+	must(t, os.WriteFile(filepath.Join(dir, "sysrc"), []byte(`#!/bin/sh
+[ ! -e fail ] || exit 1
+f=$2; shift 2
+for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; cat t >"$f"; done
+`), 0o700)) //nolint:gosec // a program
+	run := func(want bool) {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
+		cmd.Dir, cmd.Env = dir, []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); (err == nil) != want {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	const old = "uuid=\"x\"\n"
+	conf := func(g string) string { return filepath.Join(dir, g, g+".conf") }
+	for _, g := range codec.EnrolledNames {
+		must(t, os.Mkdir(filepath.Join(dir, g), 0o700))
+		must(t, os.WriteFile(conf(g), []byte(old), 0o600))
+	}
+	must(t, os.WriteFile(filepath.Join(dir, "fail"), nil, 0o600))
+	run(false) // stops after the first backup
+	must(t, os.Remove(filepath.Join(dir, "fail")))
+	for range 2 {
+		run(true)
+		for _, g := range codec.EnrolledNames {
+			kept, err := os.ReadFile(conf(g) + ".before-guard")
+			must(t, err)
+			now, err := os.ReadFile(conf(g))
+			must(t, err)
+			if want := old + "on_restart=\"shutdown\"\nbhyve_options=\"-k " + (Guard{Store: InstalledStore}).permitPath(g) + "\"\n"; string(kept) != old || string(now) != want {
+				t.Errorf("%s: backup %q, now %q", g, kept, now)
+			}
+		}
+	}
+	must(t, os.Remove(conf("hfs-test1")+".before-guard"))
+	run(false) // a closed file is never taken for the old one
 }
 
 // The scan itself: each planted launch is found, in every kind of file.
