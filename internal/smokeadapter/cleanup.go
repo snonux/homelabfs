@@ -49,7 +49,7 @@ func readMade(req labrunner.SmokeRequest) (made, error) {
 // is stopped and the volume removed only if every other check of L10 is proven by then.
 func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	if a.health == nil {
-		f.lacks("health-unchanged", noHostHealth)
+		f.lacks("health-unchanged", noFacts)
 	}
 	v, _ := volumeOf(req)
 	m, err := readMade(req)
@@ -59,6 +59,9 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	commands, err := ledgerOf(req).ended()
 	if err != nil {
 		return f.note("clients-stopped", "commands", nil, err)
+	}
+	if err := cleanRun(req); err != nil { // before anything is sent, so that preservation finds all as it was
+		return f.note("volume-deleted", "records of the run", nil, err)
 	}
 	t, err := a.connect(ctx, req, v, "connection", f)
 	if t == nil {

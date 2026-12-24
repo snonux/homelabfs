@@ -114,9 +114,22 @@ not, and the adapter does not send it again; `"sent": false` allows one new try.
 All four members must be there. If one is missing, L10 names it and sends nothing. That the clients are stopped is said only
 after a look in the same L10: no connection, or by `kept` no daemon.
 
-**What a real L10 cannot prove yet**, so it fails even if all of this worked, and says why: `health-unchanged` (nothing
-reports a host's health) and `retained-inventory` (the daemon does not name a volume's used bytes; disk space is
-not the quota's measure). An L10 that finds the mount already gone cannot show it in `nfs` and fails for that too.
+Without `daemon_facts` (below) a real L10 fails even if all of this worked: `health-unchanged` and the used bytes of
+`retained-inventory` are open. An L10 that finds the mount already gone cannot show it in `nfs` and always fails.
+
+## What the daemon says (`daemon_facts`)
+
+**Off** unless the plan's `live` object has `"daemon_facts": true`, which is part of the approved hash, as is `min_free_bytes`. **With it a clean L10 can
+pass, and then it removes the volume.** The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
+
+| Check | Proven if |
+|---|---|
+| `health-unchanged`, `health-after` | Since `create`: the same boot, the same run of the daemon, which serves, and at most the plan's `disk_bytes` less free space; at least `live.min_free_bytes` are left, and without that key the check fails. The daemon must have looked at the file system again since; the adapter waits up to 24 s for it |
+| `bounded-resources` | Used bytes within the volume's limit, its disk space with the history within its share of `disk_bytes`, the daemon's peak memory within `host_headroom_bytes`. The look at the disk may be up to 3 minutes old, so older than the probe |
+| `retained-inventory` | The used bytes, asked after the last client is gone and before the stop, of a daemon that serves. A later L10 cannot ask |
+
+**The daemon does not know**, and the evidence says so under `not_known`: other services of the host, the health of the pool, the
+rest of the memory, who used the space, anything before its first start or between the two answers. `health-before` stays open: before `create` there is no daemon to ask.
 
 ## Completion and escalation
 

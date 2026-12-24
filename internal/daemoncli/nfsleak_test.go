@@ -51,9 +51,12 @@ func TestNFSServeReportsLeakedReferences(t *testing.T) {
 	}
 	slices.Sort(keys)
 	// binary_sha256 comes a moment after the start; checkRootAndBinary waits for it.
-	keys = slices.DeleteFunc(keys, func(k string) bool { return k == "binary_sha256" })
-	want := []string{"accepted_connections", "calls", "client", "domain_closed", "dropped_replies", "enabled", "epoch", "jukebox_replies",
-		"leaked_references", "limited_connections", "listen", "logical_bytes", "max_connections", "open_connections", "refused_connections", "root_file_id", "serving"}
+	// So do the answers of the disk; TestSelfReportOfNFSServe waits for them.
+	keys = slices.DeleteFunc(keys, func(k string) bool {
+		return slices.Contains([]string{"binary_sha256", "disk_bytes", "history_disk_bytes", "disk_age_seconds"}, k)
+	})
+	want := []string{"accepted_connections", "calls", "client", "domain_closed", "dropped_replies", "enabled", "epoch", "host", "jukebox_replies",
+		"leaked_references", "limited_connections", "listen", "logical_bytes", "max_connections", "open_connections", "refused_connections", "root_file_id", "serving", "used_bytes"}
 	if !slices.Equal(keys, want) || status["leaked_references"] != float64(0) {
 		t.Fatalf("nfs-status keys %v (want %v), leaked_references %v", keys, want, status["leaked_references"])
 	}

@@ -11,7 +11,7 @@
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
 
-Status 2026-12-24: code only. No command opens the store for writing, the daemon
+Status 2026-12-24: code only. One command opens the store for writing, [`broker-end`](Takeover/11-broker-process.md), the daemon
 does not import it, and nothing has run on FreeBSD or the lab. Decided under the
 owner's delegation; the owner may override. The
 [runbook](../lab/Fence-store.md) has the installation and incident steps.
@@ -58,8 +58,8 @@ These are manual incidents, with no stop, no result and no launch:
   has fewer recovery grants than the audit;
 - the stored ordinal is below that of an operation (checked for requests).
 
-**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt and refuses for all three guests, but nothing
-is recorded: the name says which bytes were there, so the same file can be put back. `sign` compares too, before it completes.
+**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt. If COMPLETED operations of exactly one guest name the file, it refuses for that guest only (P5, Q2);
+else it may be about any guest and refuses for all three. Nothing is recorded: the name says which bytes were there, so the same file can be put back. `sign` compares too, before it completes.
 
 An audit record whose frame and checksum are right but whose kind this build does not know gives
 `ErrNewer`, "written by a newer build" (J2). It refuses the same, for it may forbid a launch, but it is neither
@@ -154,7 +154,7 @@ tombstone or the newest confirmed grant for exactly that launch. A readable
 guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 **`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a
-run of the broker process, not built yet, would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
+run of `broker-end` would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
 

@@ -4,9 +4,9 @@
 // SSH configuration, slice A2, the reads of preflight and L01, slice A3, create and
 // L10 after a clean run, slice A4, the steps in which the probe writes, which are off
 // unless the plan sets live.guest_writes, and slice A5, L10 after a failed run, which is off
-// unless it sets live.failed_run and deletes nothing. Preflight, L01, L09 and L10 cannot pass yet, because the daemon does
-// not answer all they must prove; the receipt names what is missing. L10 therefore unmounts
-// and then keeps daemon and volume. Serve refuses every other operation before anything is
+// unless it sets live.failed_run and deletes nothing. Preflight, L01 and L09 cannot pass yet, because nothing
+// answers all they must prove; the receipt names what is missing. L10 can pass only if the
+// plan sets live.daemon_facts; else it unmounts and then keeps daemon and volume. Serve refuses every other operation before anything is
 // sent.
 //
 // Rules it keeps:

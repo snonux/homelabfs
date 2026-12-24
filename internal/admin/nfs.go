@@ -42,6 +42,44 @@ type NFS struct {
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
 	// CSI is what nfs-supervise asks a daemon under nfs_csi; absent without that key.
 	CSI *NFSCSI `json:"csi,omitempty"`
+	// Usage is what the volume uses.
+	Usage
+	// Host is what the daemon knows of its host and of itself.
+	Host *Host `json:"host,omitempty"`
+}
+
+// Usage is what a volume uses. No question scans the volume or waits for a disk
+// (docs/spec/Observability-daemon-wiring.md, "What the daemon says of its use and its host").
+// A member that is not known is absent, never 0.
+type Usage struct {
+	// UsedBytes is what counts against logical_bytes (fsservice.Service.UsedBytes).
+	UsedBytes *uint64 `json:"used_bytes,omitempty"`
+	// DiskBytes is what the volume's directories took on disk at the last look, without the
+	// journal's history, and HistoryDiskBytes what that took.
+	DiskBytes        *uint64 `json:"disk_bytes,omitempty"`
+	HistoryDiskBytes *uint64 `json:"history_disk_bytes,omitempty"`
+	// DiskAgeSeconds is how long ago that look began.
+	DiskAgeSeconds *uint64 `json:"disk_age_seconds,omitempty"`
+}
+
+// Host is what the daemon knows itself, by asking the kernel. It judges nothing, and says
+// nothing about other services, the pool or the rest of the memory.
+type Host struct {
+	// BootID is the kernel's random ID of this boot, 32 hexadecimal digits.
+	BootID string `json:"boot_id,omitempty"`
+	// UptimeSeconds is how long this daemon runs, not its host.
+	UptimeSeconds uint64 `json:"daemon_uptime_seconds"`
+	// MemoryBytes is what the daemon's Go runtime holds of the host's memory now, and
+	// MemoryPeakBytes the most that the kernel ever saw the process use.
+	MemoryBytes     uint64 `json:"daemon_memory_bytes"`
+	MemoryPeakBytes uint64 `json:"daemon_memory_peak_bytes,omitempty"`
+	// FSTotalBytes and FSFreeBytes are of the file system that holds the journal, as the
+	// daemon may use it. On ZFS the total is what the data set uses and may still use, so a
+	// quota is in it, and so is what others take from the pool.
+	FSTotalBytes *uint64 `json:"fs_total_bytes,omitempty"`
+	FSFreeBytes  *uint64 `json:"fs_free_bytes,omitempty"`
+	// FSAgeSeconds is how long ago the file system was asked.
+	FSAgeSeconds *uint64 `json:"fs_age_seconds,omitempty"`
 }
 
 // NFSCSI is read without the volume's worker or a disk, so it is answered while they hang.

@@ -170,7 +170,7 @@ intended. **No incident:** *record written by a newer build*. Nothing is damaged
 | copy unreadable, `no such file` at its root, not its own dataset | copy not mounted or its pool is missing | import or mount it, check again |
 | `the store is older` | the store was put back, for example by a boot environment | nothing: store is damaged |
 | `the copy is older`, `differ at revision` | the copy was put back or replaced | nothing: copy is damaged |
-| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
+| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded. If one guest alone says so, the proof is of its completed stop, and the others start | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
 | audit gap, missing request, state, tombstone or attestation, ordinal behind, corrupt record | a record was lost or changed | nothing: store is damaged |
 
 **Finish an interrupted write.** Only with the first line, for exactly one VM,
@@ -411,8 +411,8 @@ enrolment names, and send the same request.
 
 ## What is open
 
-`hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of the broker process, which is not
-built yet, would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
+`hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of `broker-end`
+would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
 and the kernel's word on the clock.
 
 | Exit | Meaning |
@@ -427,7 +427,13 @@ and the kernel's word on the clock.
 places, lets a recorded exit be completed. *ANOTHER policy* means that this program is not the build that accepted the operation: end it with that build.
 *The proof is stored* means that only the plan of the named run is needed.
 
-It can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
+**To end it:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`, as root on f3. **Not run yet, and not without a reviewed run sheet.**
+It stops no guest and allows none. It ends what is over, waits up to 120 s for the rest and completes an exit whose proof is stored; meanwhile every start of the three guests is refused.
+Run `broker-show` first: where that says *would refuse to start*, this refuses too and changes nothing. An obstacle of one guest is named, and the others are ended. It prints each operation that ended, also beside an error:
+if the clock goes back in the wrong moment, one can end UNKNOWN before its 120 s. It exits with 0 if nothing is open and nothing is wrong, else with 1 and the reason. If it says that the clock *may be wrong by* more than the limit, look at `ntpd`: if it runs and has its servers, try again after its next sample, at most some 20 to 40 minutes. No path may
+contain the name of a guest. The [plans file](../spec/Takeover/11-broker-process.md#the-broker-process-before-it-is-built) must hold the plan of each recorded exit, and one plan in any case.
+
+`broker-show` can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
 
 ## A proof that the first check refuses
 
