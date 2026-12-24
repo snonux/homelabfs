@@ -31,6 +31,7 @@
 // publication into one stay refused until gap G-08 is decided.
 //
 // Records are typed values behind the RecordLog and CompletionLog
-// interfaces; their on-disk encoding is not defined here. Nothing in this
-// package is wired into fsservice, normalnode or a daemon.
+// interfaces; internal/recovery/participant encodes them and keeps the answers
+// of a node. Nothing in this package is wired into fsservice, normalnode or a
+// daemon.
 package fence
