@@ -1,0 +1,445 @@
+package participant
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+type noGrants struct{}
+
+func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
+	return coord.Allocation{}, coord.ErrNotFound
+}
+
+// ledger is a node's own stream: one pending frame that Preserve syncs.
+type ledger struct {
+	node  byte
+	calls int
+	err   error
+}
+
+func (l *ledger) Preserve(context.Context) ([]record.NormalRef, bool, error) {
+	l.calls++
+	return []record.NormalRef{ref(l.node, 8)}, false, l.err
+}
+
+func (l *ledger) Last(context.Context) (*record.NormalRef, error) {
+	l.calls++
+	last := ref(l.node, 9)
+	return &last, l.err
+}
+
+// daemon is one launch of a node over two closures, with the real promise store.
+type daemon struct {
+	node     *Node
+	promises *promise.Store
+	rights   []*fence.Participant
+	ledger   *ledger
+}
+
+func start(t testing.TB, root Root, self record.Launch) daemon {
+	t.Helper()
+	d, err := tryStart(t, root, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func tryStart(t testing.TB, root Root, self record.Launch) (d daemon, err error) {
+	t.Helper()
+	if d.promises, err = promise.Open(t.Context(), root, promise.Config{Cluster: cluster, Generation: id(3)}); err != nil {
+		return d, err
+	}
+	d.ledger = &ledger{node: self.Node[15]}
+	cfg := Config{Self: self}
+	for _, v := range []byte{0x20, 0x30} {
+		a := authority(v)
+		if st, err := d.promises.Startup(t.Context(), promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(v)}, nil, noGrants{}); err != nil || st != promise.StartupReady {
+			return d, fmt.Errorf("startup %v: %w", st, err)
+		}
+		c := Closure{Authority: a, Ledger: d.ledger}
+		for _, k := range rightsOf(a, hashOf(t, a), self) {
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: noGrants{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Rights = append(c.Rights, p)
+		}
+		d.rights = append(d.rights, c.Rights...)
+		cfg.Closures = append(cfg.Closures, c)
+	}
+	if cfg.Store, err = OpenStore(t.Context(), root, cluster, self.Node); err != nil {
+		return d, err
+	}
+	d.node, err = NewNode(cfg)
+	return d, err
+}
+
+// open says how many rights still admit work.
+func (d daemon) open() (n int) {
+	for _, r := range d.rights {
+		if done, err := r.Admit(); err == nil {
+			done()
+			n++
+		}
+	}
+	return n
+}
+
+// closed says how many predecessors the promise floor closes.
+func (d daemon) closed() (n int) {
+	for _, v := range []byte{0x20, 0x30} {
+		if errors.Is(d.promises.Closed(authority(v)), promise.ErrClosed) {
+			n++
+		}
+	}
+	return n
+}
+
+var steps = []uint16{StepGate, StepPreserve, StepPromise, StepRights}
+
+func requestTo(t testing.TB, step uint16, to record.Launch) Request {
+	r := rightsRequest(t)
+	r.To, r.Key.Instance, r.Key.Code = to, to.Node, step
+	if !hasPromise(step) {
+		for i := range r.Closes {
+			r.Closes[i].Promise = nil
+		}
+	}
+	return r
+}
+
+func handle(t testing.TB, d daemon, r Request) Answer {
+	t.Helper()
+	raw, err := d.node.Handle(t.Context(), r)
+	if err != nil {
+		t.Fatalf("step %d: %v", r.Key.Code, err)
+	}
+	a, err := DecodeAnswer(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// TestStepsPowerCutAtEveryOperation cuts the power before each operation of the
+// four steps. An answer that was given comes back byte for byte, its effect is
+// there, and the steps can be finished.
+func TestStepsPowerCutAtEveryOperation(t *testing.T) {
+	self := launch(nodeC, life1)
+	for _, mode := range []vfs.LossMode{vfs.Lose, vfs.Keep, vfs.Tear} {
+		for at := 1; ; at++ {
+			disk := newDisk(t, uint64(at), mode)
+			d := start(t, disk, self)
+			given := map[uint16][]byte{}
+			fired := disk.crashAt(at)
+			for _, step := range steps {
+				raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+				if err != nil {
+					break
+				}
+				given[step] = raw
+			}
+			disk.set(nil)
+			if !*fired {
+				if len(given) != 4 {
+					t.Fatalf("%d answers without a cut", len(given))
+				}
+				break
+			}
+			d = start(t, disk, self)
+			if given[StepPromise] != nil && d.closed() != 2 {
+				t.Fatalf("mode %d, cut %d: C1 was answered and %d of 2 predecessors are closed", mode, at, d.closed())
+			}
+			if given[StepGate] != nil && d.open() != 0 {
+				t.Fatalf("mode %d, cut %d: D3 was answered and %d rights are open", mode, at, d.open())
+			}
+			for _, step := range steps {
+				raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+				if err != nil {
+					t.Fatalf("mode %d, cut %d, step %d: %v", mode, at, step, err)
+				}
+				if given[step] != nil && !bytes.Equal(raw, given[step]) {
+					t.Fatalf("mode %d, cut %d, step %d: another answer", mode, at, step)
+				}
+				if _, err := ReadAnswer(requestTo(t, step, self), raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func TestAnswersOfTheSteps(t *testing.T) {
+	for _, c := range []struct {
+		node  byte
+		kinds []fence.Kind
+	}{{nodeA, []fence.Kind{fence.SequencerGate, fence.OriginChoice}}, {nodeB, []fence.Kind{fence.OriginChoice, fence.PartnerMemory}}, {nodeC, []fence.Kind{fence.OriginChoice}}} {
+		self := launch(c.node, life1)
+		d := start(t, newDisk(t, 1, vfs.Lose), self)
+		if d.open() != 2*len(c.kinds) {
+			t.Fatalf("%d rights open at the start", d.open())
+		}
+		handle(t, d, requestTo(t, StepGate, self))
+		if d.open() != 0 || d.closed() != 0 {
+			t.Fatalf("after D3: %d rights open, %d predecessors closed", d.open(), d.closed())
+		}
+		for _, r := range handle(t, d, requestTo(t, StepPreserve, self)).Results {
+			if r.LostRAM || !slices.Equal(r.Frames, []record.NormalRef{ref(c.node, 8)}) {
+				t.Fatalf("D4: %+v", r)
+			}
+		}
+		handle(t, d, requestTo(t, StepPromise, self))
+		if d.closed() != 2 {
+			t.Fatalf("after C1 %d predecessors closed", d.closed())
+		}
+		for _, r := range handle(t, d, requestTo(t, StepRights, self)).Results {
+			var kinds []fence.Kind
+			for _, right := range r.Rights {
+				kinds = append(kinds, right.Kind)
+			}
+			if !slices.Equal(kinds, c.kinds) || r.Last == nil || *r.Last != ref(c.node, 9) {
+				t.Fatalf("C2: %+v", r)
+			}
+		}
+	}
+}
+
+// A later launch hands on what is stored and makes nothing in the name of the
+// earlier one. What it says of its own is that the RAM is lost.
+func TestLaterLaunch(t *testing.T) {
+	for _, node := range []byte{nodeA, nodeB, nodeC} {
+		before, now := launch(node, life1), launch(node, life2)
+		disk := newDisk(t, 1, vfs.Lose)
+		first, err := start(t, disk, before).node.Handle(t.Context(), requestTo(t, StepGate, before))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := start(t, disk, now)
+		if d.open() != 0 {
+			t.Fatalf("the gate that D3 closed is open for the later launch: %d", d.open())
+		}
+		if raw, err := d.node.Handle(t.Context(), requestTo(t, StepGate, before)); err != nil || !bytes.Equal(raw, first) {
+			t.Fatalf("stored answer: %v", err)
+		}
+		if _, err := d.node.Handle(t.Context(), requestTo(t, StepGate, now)); !errors.Is(err, ErrOtherRequest) {
+			t.Fatalf("the same key for another launch: %v", err)
+		}
+		if _, err := d.node.Handle(t.Context(), requestTo(t, StepRights, before)); !errors.Is(err, ErrOtherLaunch) || d.closed() != 0 {
+			t.Fatalf("an answer in the name of the earlier launch: %v, %d closed", err, d.closed())
+		}
+		for _, r := range handle(t, d, requestTo(t, StepPreserve, now)).Results {
+			if r.LostRAM != (node != nodeC) { // A and B held RAM under the authority
+				t.Fatalf("node %d: lost RAM %v", node, r.LostRAM)
+			}
+		}
+		for _, r := range handle(t, d, requestTo(t, StepRights, now)).Results {
+			if len(r.Rights) != 1 || r.Rights[0].Kind != fence.OriginChoice {
+				t.Fatalf("a later launch closed %+v", r.Rights)
+			}
+		}
+	}
+}
+
+// Every refusal comes before the first effect.
+func TestRefusalsHaveNoEffect(t *testing.T) {
+	self := launch(nodeC, life1)
+	other := authority(0x40)
+	h := hashOf(t, other)
+	for name, c := range map[string]struct {
+		change func(*Request)
+		want   error
+	}{
+		"other launch":  {func(r *Request) { r.To = launch(nodeC, life2) }, ErrOtherLaunch},
+		"other node":    {func(r *Request) { r.To, r.Key.Instance = launch(nodeA, life1), id(nodeA) }, ErrInvalid},
+		"other cluster": {func(r *Request) { r.Cluster = id(77) }, ErrInvalid},
+		"malformed":     {func(r *Request) { r.Closes = nil }, ErrInvalid},
+		"one predecessor unknown": {func(r *Request) {
+			r.Closes = append(r.Closes, Close{Predecessor: h, Promise: promiseBytes(t, h, 9, 2)})
+			slices.SortFunc(r.Closes, func(a, b Close) int { return bytes.Compare(a.Predecessor[:], b.Predecessor[:]) })
+		}, ErrUnknownPredecessor},
+	} {
+		d := start(t, newDisk(t, 1, vfs.Lose), self)
+		r := requestTo(t, StepRights, self)
+		c.change(&r)
+		if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, c.want) || d.open() != 2 || d.closed() != 0 || d.ledger.calls != 0 {
+			t.Errorf("%s: %v; %d rights open, %d predecessors closed, %d ledger calls", name, err, d.open(), d.closed(), d.ledger.calls)
+		}
+	}
+
+	// C2 with other promises than C1 had, although they are higher.
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	handle(t, d, requestTo(t, StepPromise, self))
+	r := requestTo(t, StepRights, self)
+	for i, c := range r.Closes {
+		r.Closes[i].Promise = promiseBytes(t, c.Predecessor, 9, 3)
+	}
+	if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrOtherRequest) || d.ledger.calls != 0 {
+		t.Errorf("C2 with another promise: %v", err)
+	}
+	if e, _ := floor(t, d); e != 2 {
+		t.Errorf("floor %d after the refusal", e)
+	}
+
+	defer func(n int) { maxAnswers = n }(maxAnswers)
+	maxAnswers = 0
+	d = start(t, newDisk(t, 1, vfs.Lose), self)
+	if _, err := d.node.Handle(t.Context(), requestTo(t, StepRights, self)); !errors.Is(err, ErrFull) || d.open() != 2 || d.closed() != 0 {
+		t.Errorf("full store: %v", err)
+	}
+}
+
+func floor(t *testing.T, d daemon) (uint64, uint64) {
+	t.Helper()
+	f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.Effective()
+}
+
+// A higher promise, and another one at the same counters, are answers too: they
+// are stored, close nothing and come back.
+func TestPromiseRefused(t *testing.T) {
+	self := launch(nodeC, life1)
+	for _, step := range []uint16{StepPromise, StepRights} {
+		for counter, want := range map[uint64]Outcome{5: Superseded, 2: Conflict} {
+			disk := newDisk(t, 1, vfs.Lose)
+			d := start(t, disk, self)
+			held := requestTo(t, StepPromise, self) // of attempt 8
+			held.Key.Attempt = id(8)
+			for i, c := range held.Closes {
+				held.Closes[i].Promise = promiseBytes(t, c.Predecessor, 8, counter)
+			}
+			handle(t, d, held)
+			raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, _ := DecodeAnswer(raw)
+			for i, r := range a.Results {
+				switch {
+				case r.Outcome != want || len(a.Replies()) != 0:
+					t.Fatalf("step %d against %d: %+v", step, counter, r)
+				case want == Superseded && (r.Epoch != 5 || r.Term != 5):
+					t.Fatalf("floor (%d,%d)", r.Epoch, r.Term)
+				case want == Conflict && !bytes.Equal(r.Existing, held.Closes[i].Promise):
+					t.Fatal("the promise that is held is not named")
+				}
+			}
+			disk.Crash()
+			if again, err := start(t, disk, self).node.Handle(t.Context(), requestTo(t, step, self)); err != nil || !bytes.Equal(raw, again) {
+				t.Fatalf("again: %v", err)
+			}
+		}
+	}
+}
+
+// D4 and C2 wait for work that was admitted before; meanwhile there is no
+// answer and nothing new is admitted, under any of the predecessors.
+func TestStepsWaitForAdmittedWork(t *testing.T) {
+	self := launch(nodeA, life1)
+	for _, step := range []uint16{StepPreserve, StepRights} {
+		d := start(t, newDisk(t, 1, vfs.Lose), self)
+		done, err := d.rights[len(d.rights)-1].Admit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		_, err = d.node.Handle(short, requestTo(t, step, self))
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || d.open() != 0 {
+			t.Fatalf("step %d: %v, %d rights open", step, err, d.open())
+		}
+		if _, ok := d.node.store.get(requestTo(t, step, self).Key); ok {
+			t.Fatal("an answer was stored")
+		}
+		done()
+		handle(t, d, requestTo(t, step, self))
+	}
+}
+
+// Without an answer from the ledger or room on the disk there is none, and the
+// same request then gets the whole answer: the frames of D4 are named again.
+func TestStepAgainAfterAnError(t *testing.T) {
+	self := launch(nodeC, life1)
+	for _, step := range []uint16{StepPreserve, StepRights} {
+		disk := newDisk(t, 1, vfs.Lose)
+		d := start(t, disk, self)
+		d.ledger.err = errCut
+		if _, err := d.node.Handle(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) {
+			t.Fatal(err)
+		}
+		d.ledger.err = nil
+		disk.set(func(_ int, op, name string) error {
+			if op == "write" && len(name) > len(Directory) && name[:len(Directory)] == Directory {
+				return errCut
+			}
+			return nil
+		})
+		if _, err := d.node.Handle(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) || errors.Is(err, ErrFailed) {
+			t.Fatalf("no room: %v", err)
+		}
+		disk.set(nil)
+		for _, r := range handle(t, d, requestTo(t, step, self)).Results {
+			if step == StepPreserve && len(r.Frames) != 1 || step == StepRights && r.Last == nil {
+				t.Fatalf("step %d again: %+v", step, r)
+			}
+		}
+	}
+}
+
+func TestNewNodeRefusals(t *testing.T) {
+	self := launch(nodeA, life1)
+	a := authority(0x20)
+	right := func(k fence.Kind, l record.Launch) *fence.Participant {
+		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: fence.Key{Kind: k, Launch: l, Predecessor: hashOf(t, a)}}, Predecessor: a, Store: &promise.Store{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	gate, choice := right(fence.SequencerGate, self), right(fence.OriginChoice, self)
+	good := func() Config {
+		s, err := OpenStore(t.Context(), newDisk(t, 1, vfs.Lose), cluster, id(nodeA))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Config{Self: self, Store: s, Closures: []Closure{{Authority: a, Rights: []*fence.Participant{choice, gate}, Ledger: &ledger{}}}}
+	}
+	if _, err := NewNode(good()); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Config){
+		"no store":         func(c *Config) { c.Store = nil },
+		"store of another": func(c *Config) { c.Self = launch(nodeB, life1) },
+		"no closure":       func(c *Config) { c.Closures = nil },
+		"closure twice":    func(c *Config) { c.Closures = append(c.Closures, c.Closures[0]) },
+		"no ledger":        func(c *Config) { c.Closures[0].Ledger = nil },
+		"a right missing":  func(c *Config) { c.Closures[0].Rights = []*fence.Participant{choice} },
+		"a right twice":    func(c *Config) { c.Closures[0].Rights = []*fence.Participant{gate, choice, choice} },
+		"right of a launch": func(c *Config) {
+			c.Closures[0].Rights = []*fence.Participant{gate, right(fence.OriginChoice, launch(nodeA, life2))}
+		},
+		"other cluster": func(c *Config) { c.Closures[0].Authority.Cluster = id(77) },
+	} {
+		c := good()
+		change(&c)
+		if _, err := NewNode(c); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

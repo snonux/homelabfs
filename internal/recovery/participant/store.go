@@ -194,8 +194,23 @@ func (s *Store) get(k transition.Key) (stored, bool) {
 	return a, ok
 }
 
-// writable tells why no answer can be added. Callers hold mu.
+// all calls f with every answer.
+func (s *Store) all(f func(Answer)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.answers {
+		f(a.answer)
+	}
+}
+
+// writable tells why no answer can be added.
 func (s *Store) writable() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writableLocked()
+}
+
+func (s *Store) writableLocked() error {
 	if s.failed != nil {
 		return fmt.Errorf("%w: %w", ErrFailed, s.failed)
 	}
@@ -217,7 +232,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.writable(); err != nil {
+	if err := s.writableLocked(); err != nil {
 		return nil, err
 	}
 	if a.Cluster != s.cluster || a.Key.Instance != s.node {

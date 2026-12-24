@@ -1,6 +1,5 @@
-// Package participant keeps a node's answers to the first takeover steps, D3,
-// D4, C1 and C2, so that they outlive the process (slice T5 of
-// docs/design/Takeover-in-the-daemon.md, first half; the formats are in
+// Package participant is a node's side of the first takeover steps, D3, D4, C1
+// and C2 (slice T5 of docs/design/Takeover-in-the-daemon.md; the formats are in
 // docs/spec/Takeover, part 7, "Stored answers and record codecs").
 //
 //   - Request, Answer and their bytes. An answer names the launch that made
@@ -9,9 +8,12 @@
 //   - Store keeps each answer under its idempotency key (attempt, step, node).
 //     An answer is durable before it may be given, so a repeat gets the same
 //     bytes, also after a restart, and never another answer.
+//   - Node answers the steps for one launch, over one fence.Participant for each
+//     right that the launch holds. It stops the rights of every predecessor
+//     that is named before the first effect, and never starts one again.
 //   - The codecs also give the P7 records and FENCE_COMPLETED of package fence
 //     their bytes. No log for them is here.
 //
-// The steps themselves are not here yet, so nothing makes an answer outside of
-// tests, and no daemon imports this package.
+// Views close at C3, which is not here. No message brings a request yet (T6), so
+// outside of tests nothing makes a Node, and no daemon imports this package.
 package participant
