@@ -58,19 +58,38 @@ called retired, and a live ID whose claim is lost. Without the key it refuses st
 
 ## What must stay, and for whom
 
-- **`ad5` (another authority) and `6e` (data served after a restart).** All IDs and objects go over to the next view unchanged, each object with its
-  operation. The ledger is in RAM, and a checkpoint at K has it only up to K. So who builds the next view
-  must enter the ID and the object of **every grant after K** found in the journals too, declined and
-  undecided ones included, before the first new grant. `TestLedgerKilledAtEveryStep` shows that the checkpoint alone does not know them.
-- **`6d` (A alone comes back)**: the same; a new launch does not start a new ledger.
+- **`ad5` (another authority), `6e` (data served after a restart) and `6d` (A alone comes back; a new launch does
+  not start a new ledger).** All IDs and objects go over to the next view unchanged, each object with its
+  operation. The ledger is in RAM, and a checkpoint at K has it only up to K. So who builds the next view must
+  enter the ID and the object of **every grant after K** too, before the first new grant.
+  `TestLedgerKilledAtEveryStep` shows that the checkpoint alone does not know them.
+  - *In which state.* A grant that is decided without effect, or whose effect will not be applied: retired (3).
+    One that is **undecided, or whose effect must still be applied: reserved (1), its object with its own
+    operation**, or it is entered by its own replay. `Stage` refuses an ID in state 2 or 3, and an object that no
+    or another operation owns: entered so, an acknowledged write could not be replayed
+    (`TestR9d56c3EnteredGrantCanStillBeApplied`). That fails closed, but it blocks the recovery.
+  - *From which journals.* Not from A's stream alone: it can be lost, or its copy behind. The grants inside the
+    origins' fragments (`GrantBytes`) count as well, in every copy, gated and quarantined ones included. If one stream
+    cannot be read to its end, the ledger is not known to be complete, and no new grant may follow.
+  - *How.* No function hands a ledger over to another authority yet: `Restore` wants the same authority hash,
+    and `New` knows only what is in a baseline. `ad5` must build one.
+  - *Transactions* are not in it. Their claims are derived from the transaction's ID and are not the operation of a
+    grant. They exclude the client path today; who lifts that must enter them as well.
 - **`6c4`**: `Restore` still refuses more claims than the view takes; and a checkpoint writes the whole ledger as JSON,
   about 14 MB each time at a full one, while the producer's encoding is in no budget. The compact form is part of 6c4.
+  So is **a checkpoint at the stop**: one is due only after 16 new slots, and a full ledger gives no more.
+  Up to 15 published slots, and their IDs, then stay out of the last checkpoint for good. They are in the
+  journals, so nothing is lost, but this volume is about to be copied away. With a full ledger any published slot above
+  the current checkpoint's makes one due. Test: a ledger that fills 1, 15 and 16 slots after a checkpoint; the
+  last checkpoint has every ID, and no further one is written.
 - **`6c5`**: until the view retires, it takes at most 63 claims, so the daemon cannot fill this ledger yet. No limit falls with
   6c3; only refused requests stop costing one.
-- **The key** must stay on for a volume with more than 128 entries: a view without it refuses that ledger.
+- **The key, once on, stays on for good for that volume**, however few entries it has. Without it `Restore` refuses more
+  than 128 entries, and also any checkpoint that carries a retired claim. Nothing is lost then, but A cannot restore until the key is on again.
 
 **Tests.** `ledger_test.go` and `ledger_internal_test.go` (the ledger against the three maps it replaced, limits, Restore, room),
 `logical_ledger_test.go` (the planner's order), `client_ledger_test.go` (a client that retries on a full volume
 and a full view, a full ledger beside readers, the session lost at every message, A killed at every step of a
-publication, the seeded model, the answers table), `ledgerlog_test.go` (levels, three real daemons, the
+publication, the seeded model, the answers table), `r9d56c3_test.go` (the review's: the key off as before, a queue at the
+bound, one ID one effect, a hung copy), `ledgerlog_test.go` (levels, three real daemons, the
 daemon's budget with a full ledger).

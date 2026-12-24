@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
@@ -551,6 +553,73 @@ func TestReleaseNotBesideAReservation(t *testing.T) {
 	}
 	cl.copies.holds = holds
 	w.releases("all six at the catch-up's step", false)
+}
+
+// A read of A's copy that hangs stops the catch-up's step. It is reported while it
+// hangs, again each hour, and once more with its end, before the release's own result.
+func TestReleaseHangIsReported(t *testing.T) {
+	w := newReleaseWorld(t, 9076)
+	w.writes(roleC, "one")
+	w.feedAll()
+	a := w.nodes[roleA]
+	cl, volume := w.closureOfA(), w.authority.Volumes[0]
+	_, _, generation, _ := a.r.installedAt()
+	var mu sync.Mutex
+	var told []string
+	list := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(told)
+	}
+	c := &CatchUp{self: a.launch, repl: a.r, late: 20 * time.Millisecond, o: CatchUpOptions{Report: func(op string, _ record.UUID, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, fmt.Sprint(op, ": ", err))
+	}}}
+	c.round = &catchUpRound{generation: generation, volume: volume, replicas: c.replicas(volume)}
+	holds, answer := cl.copies.holds, make(chan struct{})
+	cl.copies.holds = func(ctx context.Context, frames []record.NormalRef) error {
+		<-answer
+		return holds(ctx, frames)
+	}
+	stepped := make(chan struct{})
+	go func() { c.step(t.Context()); close(stepped) }()
+	late, ended, result := fmt.Sprint(releaseHang, ": ", errReleaseLate), releaseHang+": <nil>", "memory role: <nil>"
+	w.until("the report", func() bool { return slices.Equal(list(), []string{late}) })
+	time.Sleep(3 * c.late)
+	if got := list(); !slices.Equal(got, []string{late}) {
+		t.Errorf("told %q", got)
+	}
+	close(answer)
+	<-stepped
+	if got := list(); !slices.Equal(got, []string{late, ended, result}) || len(w.held()) != 0 {
+		t.Errorf("told %q, held %v", got, w.held())
+	}
+	c.late = time.Hour
+	if c.step(t.Context()); !slices.Equal(list()[3:], []string{ended, result}) {
+		t.Errorf("a quick one: told %q", list())
+	}
+}
+
+// What hangs on is told again each hour, and never after its end.
+func TestWhileLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var told atomic.Int64
+		end := whileLate(clientPassLimit, func() { told.Add(1) })
+		for _, s := range []struct {
+			wait time.Duration
+			want int64
+		}{{clientPassLimit - time.Second, 0}, {2 * time.Second, 1}, {lateAgain, 2}, {lateAgain, 3}} {
+			time.Sleep(s.wait)
+			if synctest.Wait(); told.Load() != s.want {
+				t.Fatalf("told %d times, want %d", told.Load(), s.want)
+			}
+		}
+		end()
+		if time.Sleep(3 * lateAgain); told.Load() != 3 {
+			t.Fatalf("told %d times after the end", told.Load()-3)
+		}
+	})
 }
 
 // Two calls may release the same slot at once. The one that comes second has nothing to report.
