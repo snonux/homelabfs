@@ -21,8 +21,10 @@ A's frame store keeps its copy of the frames until 6c5. Without the key A holds 
 
 So the bytes that were on O's disk and in A's memory are on O's disk and on A's.
 
-**When A looks.** At each step of the catch-up, and before it takes a new fragment. The disk is
-read without the memory role's lock and outside A's stream lock, so a slow disk holds up no other slot.
+**When A looks.** At each step of the catch-up, and nowhere else. The disk is read without the memory
+role's lock, outside A's stream lock and not on the worker that handles A's sessions, so a slow disk
+holds up no slot and no node. No write needs the release first: until 6c5 the role has room for every
+claim of the view.
 
 **What keeps a slot.** A copy that is behind or has a gap is no fault: A asks again. A copy in
 conflict, failed, full or with other bytes is reported in A's log as `memory role`, and the slot stays.
@@ -43,6 +45,34 @@ that it released. A frame that the evidence of a resolved slot names is therefor
 **Not in it.** A restart: the memory role is in RAM and starts empty, as before. The trims of A's copy
 are those of the [retention](../spec/Checkpoints-W3-daemon-wiring.md), which need a checkpoint that
 covers the frames; a release adds no reason to trim.
+
+**Before 6c5: a torn end must not close the copy (U1, decided, not built).** If A is killed while its copy
+takes a later frame, the copy does not open again, and `Holds` refuses the released frames in it although they
+are whole on the disk. Until 6c5 A's frame store still has them; after it A's copy is one of only two
+places. So this is a step of its own, and 6c5 does not start without it:
+
+- *What is whole counts.* At the open, the frames of the open instance before the torn end are checked one by
+  one (length, checksum, sequence, predecessor), and file and directory are synced again. Then
+  they are served by `Holds` and counted in the copy's end, as after a clean stop.
+- *The torn end is never a frame.* It is not served, counted, confirmed to its origin or read by a recovery.
+- *Nothing acknowledged is cut.* A frame is confirmed only after its sync, so a file that is too short was
+  never confirmed. Only the last one can be. It is set aside under another name, not deleted, and A's log says so; the origin,
+  which still has the frame, sends it again.
+- *Full length, wrong bytes* can be a power loss or a confirmed frame that went bad later, and after a restart A
+  cannot tell. So the frames before it are served, but it is reported as damage until the origin sends the
+  frame of that very sequence; only then is the bad file set aside and the good one written.
+- *Anything behind the bad frame* is damage in the middle: what is before it is served, and the copy takes no new
+  frame and says so.
+- *Setting aside is itself a step that can be killed:* rename, then sync the directory, then take new frames. A second
+  open after a kill at any of them comes to the same result.
+- *Its test exists:* `TestR9d56c2TornTailAfterARelease`, skipped as `tornTailOpen` in its three torn cases.
+  Also needed: a kill at each step of the setting aside, damage in the middle, and O's own stream unchanged.
+
+**For 6c5: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
+in the memory role for ever and is reported at each step. Nothing trims today, and holding is the safe side.
+Once limits fall, such slots fill the role. Decided for 6c5: a trim of A's copy waits until the
+memory role and the view have released the slot. The other way, to take the checkpoint that covered
+the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy` of the design goes with it.
 
 **Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:
