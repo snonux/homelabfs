@@ -11,6 +11,7 @@ import (
 // line of every host script there as NAME.sh, which takes the script's arguments:
 //
 //	sh DIR/stop.sh CONFIG PID_FILE PID
+//	sh DIR/kept.sh HOST_DIR PID_FILE MARK_SHA256 CONFIG_SHA256
 //	sh DIR/log.sh LOG 245760
 //	sh DIR/remove.sh RUN VOLUME MARK_SHA256 CONFIG_SHA256 CONTROL_NAME VOLUME_UUID LOG_SHA256
 func TestWriteHostScripts(t *testing.T) {
@@ -19,7 +20,7 @@ func TestWriteHostScripts(t *testing.T) {
 		dir = t.TempDir()
 	}
 	for name, body := range map[string]string{"host-dir": hostDirBody, "node-init": nodeInitBody, "config": configBody, "volume-init": volumeInitBody,
-		"serve": serveBody, "stop": stopBody, "log": logBody, "remove": removeBody, "residue": residueBody, "journal": journalBody} {
+		"serve": serveBody, "stop": stopBody, "log": logBody, "remove": removeBody, "residue": residueBody, "journal": journalBody, "kept": keptBody} {
 		c, err := script{name: name, body: body}.command()
 		if err != nil || !strings.HasSuffix(c.line, "hfs-smoke") {
 			t.Fatalf("%s: %v", name, err)

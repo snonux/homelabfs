@@ -38,6 +38,10 @@ type TransactionHistory struct {
 	images      []storage.Snapshot
 }
 
+// Unledgered lists the authorities of which nobody had the sequencer's ledger, see
+// origintxn.Recovered.Unledgered: the operator must hear of each.
+func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
+
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
 // commit replayed in the closure's order. It decides nothing. fsapi.Unavailable

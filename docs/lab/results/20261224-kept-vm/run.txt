@@ -1,0 +1,26 @@
+FreeBSD 15.1-RELEASE-p8
+host-dir                                                   exit 0: hfs-smoke host-dir done|
+node-init                                                  exit 0: {"format_version":1,"node_id":"26dab70d-b6f3-4b74-bafe-c20d38482f32"}|hfs-smoke node-init done|
+config                                                     exit 0: hfs-smoke config done|
+volume-init                                                exit 0: {"format_version":1,"profile":"homelabfs-cli-disposable-self-client-v1","node_id":"26dab70d-b6f3-4b74-bafe-c20d38482f32","volume_id":"b0a46ef3-ffe4-11
+kept before the first start                                exit 0: 2 6|hfs-smoke kept done|
+serve                                                      exit 0: 1910|hfs-smoke serve done|
+kept beside the daemon                                     exit 10: hfs-smoke kept failed: stopped daemon|
+the same, PID file unknown to it                           exit 10: hfs-smoke kept failed: end of all processes with this configuration|
+stop with another PID                                      exit 10: hfs-smoke stop failed: recorded PID|
+  closing: before the look alive=yes: hfs-smoke kept done
+kept after the end                                         exit 0: 6 14|hfs-smoke kept done|
+kept twice changes nothing                                 exit 0: 6 14|hfs-smoke kept done|
+wrong mark                                                 exit 10: hfs-smoke kept failed: recorded mark|
+wrong configuration                                        exit 10: hfs-smoke kept failed: recorded configuration|
+a link for the directory                                   exit 10: hfs-smoke kept failed: directory but a link: /var/db/homelabfs-smoke/1798149310a/link|
+  second daemon: /usr/local/bin/homelabfs nfs-serve --config /tmp/other.1820 --disposable-validation
+a daemon with a copy of the configuration                  exit 10: hfs-smoke kept failed: free volume, its lock is taken|
+after its end                                              exit 0: 10 133|hfs-smoke kept done|
+serve again                                                exit 0: 2105|hfs-smoke serve done|
+stop                                                       exit 0: hfs-smoke stop done|
+kept after stop                                            exit 0: 14 185|hfs-smoke kept done|
+config.json
+daemon.log
+run.json
+volume

@@ -71,15 +71,20 @@ func New(cfg Config) (*Broker, error) {
 		return nil, fmt.Errorf("%w: key is not the allowlist attestation key", ErrConfig)
 	}
 	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow, started: cfg.Clock.Now().Round(0), seen: map[record.Hash]time.Time{}}
-	if err := b.checkPlans(); err != nil {
+	if err := CheckPlans(cfg.Plans, allow); err != nil {
 		return nil, err
 	}
 	return b, nil
 }
 
-func (b *Broker) checkPlans() error {
+// CheckPlans says whether a broker takes these plans over this allowlist: there is one at least, each is whole and of
+// a run of its own, and it names only enrolled guests.
+func CheckPlans(plans []Plan, allow codec.Allowlist) error {
+	if len(plans) == 0 {
+		return fmt.Errorf("%w: no plan", ErrConfig)
+	}
 	runs := map[record.UUID]bool{}
-	for _, p := range b.cfg.Plans {
+	for _, p := range plans {
 		pin := p.Form == codec.Form1 && p.PlanSHA256 != (record.Hash{}) && p.Plan == (codec.ObjectRef{}) ||
 			p.Form == codec.Form2 && p.PlanSHA256 == (record.Hash{}) && p.Plan.Kind == 2
 		if !p.Run.Valid() || !p.Recovery.Valid() || !pin || runs[p.Run] || len(p.Targets) == 0 {
@@ -88,7 +93,7 @@ func (b *Broker) checkPlans() error {
 		runs[p.Run] = true
 		vms := map[record.UUID]bool{}
 		for _, t := range p.Targets {
-			if _, ok := b.enrolled(t.VM); !ok || vms[t.VM] || !validCollateral(t.Collateral) {
+			if _, ok := enrolledIn(allow, t.VM); !ok || vms[t.VM] || !validCollateral(t.Collateral) {
 				return fmt.Errorf("%w: plan %v target %v", ErrConfig, p.Run, t.VM)
 			}
 			vms[t.VM] = true
@@ -109,7 +114,11 @@ func validCollateral(v []Role) bool {
 }
 
 func (b *Broker) enrolled(vm record.UUID) (codec.EnrolledTarget, bool) {
-	for _, t := range b.allow.Targets {
+	return enrolledIn(b.allow, vm)
+}
+
+func enrolledIn(allow codec.Allowlist, vm record.UUID) (codec.EnrolledTarget, bool) {
+	for _, t := range allow.Targets {
 		if t.VM == vm {
 			return t, true
 		}
@@ -181,8 +190,11 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 }
 
 // refused audits a refusal; contradictory records are an incident, unless eventOf says so.
-// Nothing is written beside a record of a newer build.
+// Nothing is written beside a record of a newer build or a damaged proof.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
+	if errors.Is(err, ErrDamagedProof) {
+		return err
+	}
 	if _, newer := readAudits(b.cfg.Store); errors.Is(newer, ErrNewer) {
 		return errors.Join(err, newer)
 	}
@@ -267,11 +279,16 @@ func (b *Broker) bind(req codec.Request) (PlanTarget, error) {
 	if !ok || t.Node != req.Target.Launch.Node {
 		return PlanTarget{}, fmt.Errorf("%w: VM %v node %v", ErrTarget, req.Target.VM, req.Target.Launch.Node)
 	}
-	i := slices.IndexFunc(b.cfg.Plans, func(p Plan) bool { return p.Run == req.Run })
+	return planned(b.cfg.Plans, req)
+}
+
+// planned returns what the approved plan of the request's run says of its guest.
+func planned(plans []Plan, req codec.Request) (PlanTarget, error) {
+	i := slices.IndexFunc(plans, func(p Plan) bool { return p.Run == req.Run })
 	if i < 0 {
 		return PlanTarget{}, fmt.Errorf("%w: run %v not approved", ErrBinding, req.Run)
 	}
-	p := b.cfg.Plans[i]
+	p := plans[i]
 	if p.Recovery != req.Recovery || p.Form != req.Form || p.PlanSHA256 != req.Form1.PlanSHA256 || p.Plan != req.Form2.Plan {
 		return PlanTarget{}, fmt.Errorf("%w: recovery, form or plan digest", ErrBinding)
 	}

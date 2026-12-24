@@ -29,9 +29,6 @@ var probeChecks = map[string][]string{
 var contentCheck = map[string]string{"L02": "write-fsync-reopen-checksum", "L03": "truncate", "L04": "uid-gid-mode",
 	"L05": "mmap-flush-sync", "L06": "sqlite-reopen-integrity", "L09": "bounded-mix"}
 
-// noUsedBytes is why bounded-resources is never proven yet.
-const noUsedBytes = "neither status nor metrics of the daemon names the used bytes of a volume"
-
 // operation is the controller's record of one step that writes: what the probe is about to
 // leave in the volume if it passes. It is written before the probe is sent, from the plan
 // alone, so it does not depend on what a guest, a daemon or a replica says later. It says
@@ -74,6 +71,9 @@ func operationPath(req labrunner.SmokeRequest) string {
 // nfsNames are what an NFS client makes of a removed file that is still open.
 const nfsNames = ".nfs*"
 
+// cutDirectory is the only directory in an only_if_cut.
+const cutDirectory = "directory"
+
 // operationOf follows tools/lab/smoke-probe.py; TestProbeWritesWhatTheRecordSays compares.
 func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) operation {
 	o := operation{PlanHash: req.PlanHash, Step: req.Step.ID, Operation: req.Operation, Volume: req.Volume, Directory: "hfs-smoke-" + req.Plan.RunID + "-" + req.Operation,
@@ -89,7 +89,7 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, f)
 	case "L03":
 		o.Files = append(o.Files, file("b", "fi"))
-		o.OnlyIfCut = append(o.OnlyIfCut, "directory", "a", "link", nfsNames)
+		o.OnlyIfCut = append(o.OnlyIfCut, cutDirectory, "a", "link", nfsNames)
 	case "L04":
 		f := file("private", "private")
 		f.Owner, f.Mode = own, "0600"
@@ -116,7 +116,7 @@ func (a adapter) workload(ctx context.Context, req labrunner.SmokeRequest, f fin
 	v, _ := volumeOf(req)
 	checks := probeChecks[req.Operation]
 	first := checks[0] // carries what is seen on the owner
-	a.workloadNeeds(req.Operation, v, f)
+	a.workloadNeeds(req, v, f)
 	m, err := readMade(req)
 	if err == nil {
 		_, err = ledgerOf(req).ended()
@@ -152,7 +152,8 @@ func (a adapter) workload(ctx context.Context, req labrunner.SmokeRequest, f fin
 }
 
 // workloadNeeds names who must be seen for what, and what nothing answers yet.
-func (a adapter) workloadNeeds(operation string, v labrunner.SmokeVolume, f findings) {
+func (a adapter) workloadNeeds(req labrunner.SmokeRequest, v labrunner.SmokeVolume, f findings) {
+	operation := req.Operation
 	checks := probeChecks[operation]
 	for _, check := range checks {
 		f.needs(check, v.Guest)
@@ -161,9 +162,11 @@ func (a adapter) workloadNeeds(operation string, v labrunner.SmokeVolume, f find
 	f.needs(contentCheck[operation], v.Owner+" journal")
 	if operation == "L09" {
 		f.lacks("bounded-lag", noReplicas)
-		f.lacks("bounded-resources", noUsedBytes)
+		if !req.Plan.Live.DaemonFacts {
+			f.lacks("bounded-resources", noUsedBytes)
+		}
 		if a.health == nil {
-			f.lacks("health-after", noHostHealth)
+			f.lacks("health-after", noFacts)
 		}
 	}
 }
@@ -224,11 +227,18 @@ func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.Smoke
 			return err
 		}
 	}
-	if t.req.Operation == "L09" && a.health != nil {
-		seen, err := a.health(ctx, t, v)
-		return f.note("health-after", v.Owner, seen, err)
+	if t.req.Operation != "L09" {
+		return nil
 	}
-	return nil
+	if t.req.Plan.Live.DaemonFacts {
+		seen, err := resourcesOf(t.req.Plan, v, before, after)
+		_ = f.note("bounded-resources", v.Owner, seen, err)
+	}
+	if a.health == nil {
+		return nil
+	}
+	seen, err := a.health(ctx, t, v)
+	return f.note("health-after", v.Owner, seen, err)
 }
 
 // asPlanned says why a passed probe's report does not fit the budget or the record that was

@@ -93,3 +93,57 @@ func TestGuestWritesKey(t *testing.T) {
 		}
 	}
 }
+
+// The same for failed_run, the switch of L10 after a failed run.
+func TestFailedRunKey(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	path := buildAdapter(t, p)
+	t.Setenv("SSH_AUTH_SOCK", path)
+	raw, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(raw), "failed_run") {
+		t.Fatalf("the key is in a plan that does not set it: %v", err)
+	}
+	before := mustHash(p)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	last := p.Steps[len(p.Steps)-1]
+	parts := strings.Split(last.Contract, ":")
+	if parts[1] != "L10" {
+		t.Fatalf("the last step is %s", last.Contract)
+	}
+	for _, on := range []bool{false, true} {
+		live := *p.Live
+		live.FailedRun = on
+		p.Live = &live
+		if err := p.Validate(); err != nil || (mustHash(p) != before) != on {
+			t.Fatalf("failed_run %v: %v", on, err)
+		}
+		want := map[bool]string{false: "is off: the plan does not set live.failed_run", true: "not proven"}[on]
+		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: last, Operation: "L10", Volume: parts[2], PreserveFailedData: true})
+		if err != nil || !r.Terminal || r.Success || !strings.Contains(r.Message, want) {
+			t.Errorf("failed_run %v: %+v, %v", on, r, err)
+		}
+	}
+}
+
+// daemon_facts and min_free_bytes, too, are in no hash of a plan that does not set them.
+func TestDaemonFactsKey(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	raw, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(raw), "daemon_facts") || strings.Contains(string(raw), "min_free_bytes") {
+		t.Fatalf("a key is in a plan that does not set it: %v", err)
+	}
+	before, live := mustHash(p), *p.Live
+	live.DaemonFacts = true
+	p.Live = &live
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("the key is not part of the hash: %v", err)
+	}
+	before, live.MinFreeBytes = mustHash(p), 1<<30
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("min_free_bytes is not part of the hash: %v", err)
+	}
+	if live.MinFreeBytes = -1; p.Validate() == nil {
+		t.Fatal("a floor below nothing")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"golang.org/x/sys/unix"
@@ -38,6 +39,50 @@ func withAddress(command []string) error {
 // gets a network namespace. A skip is not a pass; HFS_REQUIRE_NETNS=1 cannot skip.
 func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
 	t.Parallel()
+	m := realDaemon(t)
+	createAndCleanup(t, m, func() { realJournal(t, m) })
+}
+
+// realJournal reads the journal of the built daemon with the script of the probe's steps. Its
+// first frames are not a step's, but they are of the volume that status names.
+func realJournal(t *testing.T, m *machines) {
+	t.Helper()
+	config := m.path(volumeAt, "config.json")
+	out, err := exec.Command(m.path("bin/homelabfs"), "status", "--config", config).Output()
+	must(t, err)
+	var status admin.Status
+	must(t, json.Unmarshal(out, &status))
+	to := status.Volumes[0].SourcePosition
+	if to == nil || to.Sequence < 2 {
+		t.Fatalf("position %+v", to)
+	}
+	c, err := script{name: "journal", body: journalBody, args: []string{m.req.Plan.Live.Volumes[0].HostDir, "100000"}}.command()
+	must(t, err)
+	calls, err := os.ReadFile(m.log) // of the adapter; this one is the test's
+	must(t, err)
+	out, err = exec.Command(m.adapter.ssh, "HostKeyAlias=f0", "timeout -k 5 20 "+c.line).Output()
+	must(t, err)
+	must(t, os.WriteFile(m.log, calls, 0o600))
+	said, last := lastLine(string(out))
+	from := *to
+	from.Sequence = 1
+	if _, err := replay([]byte(said), &from, to, operation{Directory: "none"}); last != "hfs-smoke journal done" || err == nil || !strings.Contains(err.Error(), "frame 2 is record.VolumeInit") {
+		t.Errorf("%q, %v", last, err)
+	}
+}
+
+// L10 after a failed run stops the built daemon, and its volume can be opened again.
+func TestFailedRunWithTheRealDaemon(t *testing.T) {
+	t.Parallel()
+	m := realDaemon(t)
+	m.mustCreate(t)
+	m.preserves(t)
+	m.withdrawn(t)
+}
+
+// realDaemon is a lab with the program as it is built.
+func realDaemon(t *testing.T) *machines {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -68,33 +113,24 @@ func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
 			m.req.Plan.Artifacts[i].Version = string(version[:len(version)-1])
 		}
 	}
-	createAndCleanup(t, m, func() { realJournal(t, m) })
+	return m
 }
 
-// realJournal reads the journal of the built daemon with the script of the probe's steps. Its
-// first frames are not a step's, but they are of the volume that status names.
-func realJournal(t *testing.T, m *machines) {
-	t.Helper()
-	config := m.path(volumeAt, "config.json")
-	out, err := exec.Command(m.path("bin/homelabfs"), "status", "--config", config).Output()
-	must(t, err)
-	var status admin.Status
-	must(t, json.Unmarshal(out, &status))
-	to := status.Volumes[0].SourcePosition
-	if to == nil || to.Sequence < 2 {
-		t.Fatalf("position %+v", to)
-	}
-	c, err := script{name: "journal", body: journalBody, args: []string{m.req.Plan.Live.Volumes[0].HostDir, "100000"}}.command()
-	must(t, err)
-	calls, err := os.ReadFile(m.log) // of the adapter; this one is the test's
-	must(t, err)
-	out, err = exec.Command(m.adapter.ssh, "HostKeyAlias=f0", "timeout -k 5 20 "+c.line).Output()
-	must(t, err)
-	must(t, os.WriteFile(m.log, calls, 0o600))
-	said, last := lastLine(string(out))
-	from := *to
-	from.Sequence = 1
-	if _, err := replay([]byte(said), &from, to, operation{Directory: "none"}); last != "hfs-smoke journal done" || err == nil || !strings.Contains(err.Error(), "frame 2 is record.VolumeInit") {
-		t.Errorf("%q, %v", last, err)
-	}
+// Both ends of a run with what the built daemon really says of its use and its host.
+func TestDaemonFactsWithTheRealDaemon(t *testing.T) {
+	t.Parallel()
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		createAndCleanup(t, m)
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		m.mustCreate(t)
+		m.preserves(t)
+		m.keptWith(t, 0)
+	})
 }

@@ -358,3 +358,34 @@ func TestDependencyRequiresExactBytesAndSourceCoverage(t *testing.T) {
 		t.Fatal("borrowed dependency bytes")
 	}
 }
+
+// A candidate without a grant is dropped: the next one takes its place, and the same
+// operation never comes again. A selected one stays.
+func TestUnstage(t *testing.T) {
+	f := newViewFixture(t)
+	g := f.stage(t, 50, []byte("dropped"))
+	digest, err := f.view.Stage(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.view.Unstage(uid(51), digest) == nil || f.view.Unstage(g.Claim, record.Hash{}) == nil {
+		t.Fatal("another candidate was dropped")
+	}
+	if err := f.view.Unstage(g.Claim, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.view.Unstage(g.Claim, digest); err == nil {
+		t.Fatal("dropped twice")
+	}
+	if _, err := f.view.Stage(t.Context(), g); err == nil {
+		t.Fatal("the same operation again")
+	}
+	next := f.stage(t, 52, []byte("next"))
+	e := f.selectStage(t, next)
+	if err := f.view.Unstage(next.Claim, e.Digest); err == nil {
+		t.Fatal("a selected candidate was dropped")
+	}
+	if err := f.view.Publish(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+}

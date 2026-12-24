@@ -73,6 +73,8 @@ type made struct {
 	MountID      int    `json:"mount_id"`
 	Device       string `json:"device"`
 	Source       string `json:"source"`
+	// Before is there only under live.daemon_facts.
+	Before *hostBefore `json:"before,omitempty"`
 }
 
 func madePath(req labrunner.SmokeRequest) string {
@@ -130,6 +132,9 @@ func (a adapter) create(ctx context.Context, req labrunner.SmokeRequest, f findi
 	daemon, err := a.serving(ctx, t, v, m, f, r)
 	if err != nil || f.open("dedicated-volume", "quota", "local-primary") {
 		return err
+	}
+	if req.Plan.Live.DaemonFacts {
+		m.Before = &hostBefore{daemon.Status.Volumes[0].Generation, daemon.NFS.Host}
 	}
 	return t.publish(ctx, v, m, daemon, f, r)
 }

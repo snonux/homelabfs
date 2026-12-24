@@ -40,9 +40,10 @@ func (t *Transport) views(ctx context.Context, name string, v labrunner.SmokeVol
 	return s, nil
 }
 
-// readViews takes a mount for one of v's export if it has the recorded device, whatever
-// its root is, or if it is an NFS mount from the server's address that does not show
-// another port.
+// readViews takes an NFS mount for one of v's export if it has the recorded device, whatever
+// its root is, or if it is from the server's address and does not show another port. A mount
+// of another type is none: the kernel gives the device number of a mount that is gone to the
+// next one, often within seconds.
 func readViews(out string, v labrunner.SmokeVolume, m made) (guestViews, error) {
 	var s guestViews
 	table, rows, ok := strings.Cut("\n"+out, "\n--\n")
@@ -57,7 +58,7 @@ func readViews(out string, v labrunner.SmokeVolume, m made) (guestViews, error) 
 		return s, err
 	}
 	for _, e := range entries {
-		if e.Device != m.Device && !fromServer(e, v) {
+		if !strings.HasPrefix(e.FSType, "nfs") || e.Device != m.Device && !fromServer(e, v) {
 			continue
 		}
 		seen := fmt.Sprintf("%d %s %s at %s from %s", e.ID, e.Device, e.Root, e.Target, e.Source)
@@ -71,10 +72,8 @@ func readViews(out string, v labrunner.SmokeVolume, m made) (guestViews, error) 
 	return s, s.superblocks(rows, v, m)
 }
 
+// fromServer is for an NFS mount.
 func fromServer(e guestmount.Entry, v labrunner.SmokeVolume) bool {
-	if !strings.HasPrefix(e.FSType, "nfs") {
-		return false
-	}
 	port := slices.IndexFunc(e.SBOptions, func(o string) bool { return strings.HasPrefix(o, "port=") })
 	if port >= 0 && e.SBOptions[port] != fmt.Sprintf("port=%d", v.NFSPort) {
 		return false

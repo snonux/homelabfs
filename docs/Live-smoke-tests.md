@@ -59,6 +59,78 @@ For L07/L08, define the necessary administrative observability API during implem
 
 The Stage 2 baseline profile targets real Rocky guests through adapter-managed probes; the controller and pinned deployment adapter run locally. It does not depend on changing any application deployment. Kubernetes smoke profiles are unsupported and rejected by the runner. A future optional profile would need to run a disposable pod using only a smoke PVC, verify the published path, and remove its own resources before it could claim Kubernetes publication coverage.
 
+## After a failed run (slice A5)
+
+Design of 2026-12-24 for L10 with `preserve_failed_data` in the [adapter](Live-smoke-runner.md). Built, and **off** unless
+the plan's `live` object has `"failed_run": true`; the key is part of the approved hash and, left out, changes none.
+It deletes nothing, on no machine: its only two effects are one normal unmount and one SIGTERM.
+
+**What it may do.** Reads first; each effect needs all before it proven:
+
+1. Controller: every command on the volume has a recorded end, no removal was ever sent, `create`'s record is there.
+2. Rocky (`names`): list names, types and sizes in the mounted root and compare them with the records of the steps.
+3. Rocky (`unmount`): one `umount -i` of the recorded mount (ID, device, source), only while the recorded daemon
+   serves, and with no other view of the export; then look that no mount, copy or superblock is left.
+4. f3 (`stop`): when the daemon has no connection left, SIGTERM to the recorded PID if it is this daemon; at most 15 s.
+5. f3 (`kept`): no process has the configuration, the volume's lock is free, mark and configuration have the recorded
+   digests, `inspect` names the recorded volume; count its files and the disk space they use.
+   Measured beside a real daemon on [FreeBSD in a VM](lab/results/20261224-kept-vm/about.txt).
+
+So the volume, `daemon.log`, `config.json`, `run.json`, the control directory and the empty mount point all stay.
+If `create` never sent a command for the volume, it only looks that no path of it exists: a proven absence.
+
+**What it refuses**, and then leaves the rest as it is:
+
+- A command with an open end: nothing at all is sent, until a person has looked and recorded the end.
+- A volume whose removal was begun, or a `create` that stopped before its mount was recorded. The second may leave a
+  serving daemon that was never mounted. The protocol has no receipt for that; the message says so, a person ends it.
+- A mount that is not the recorded one, or in use (one try for each L10), or another view of the export.
+- A mounted volume whose daemon does not answer or serve, as after a boot of f3: `umount` could block. Both stay.
+- Never: `umount -f` or `-l`, SIGKILL, removing or renaming a file, another volume, starting a daemon again.
+
+A wrong mount option does not stop it: that may be what failed. Names are only judged, never touched: a foreign one
+keeps `retained-inventory` open, and the unmount goes on, as it does not harm the file.
+
+**`only_if_cut`.** A step whose probe ended with 0 must have left exactly `files` and `unpredicted`, with their sizes. If it ended
+with 10, or a person recorded another end, its directory may be missing, and any of these names and of `only_if_cut` may
+be there in any size (`.nfs*` as a pattern). Its `directory` may be a directory; all others are plain files. A name in the
+root that is no step's directory, or a step's directory without a record, is foreign.
+
+**After a kill.** The adapter or its connection can die at any point. A read changes nothing. For the rest:
+
+| Killed in or after | What is left | Next L10 |
+|---|---|---|
+| A step's probe | Its directory with the names above; mount and daemon as before. The probe may still run | Open end: nothing is sent |
+| `names`, `views-before` | Everything as before | Starts again |
+| `unmount`, no end recorded | Mounted or not; if not, perhaps a superblock until its last write is through. The daemon serves | Open end: nothing is sent |
+| `unmount`, end recorded | No mount, an empty mount point, a serving daemon | Does not unmount again; looks for views, goes on at 4 |
+| `stop`, no end recorded | A daemon that ends or has ended; the data whole, as after any clean stop | Open end: nothing is sent |
+| `stop`, end recorded; `kept` | No daemon; the volume at rest | Only looks (5) |
+| `stop` that ended with "no end after 15 s" | A daemon that ends later, or not | If it gives no answer: only looks (5), which refuses while it is there. If it answers: no second SIGTERM, a person ends it |
+
+To record an end, a person writes `smoke-ended.KEY.json` beside `smoke-sent.KEY.json`, with what they saw:
+`{"sent": true, "exit": 0, "busy": false, "at": "TIME"}` if the command did its work. Any other exit means that it did
+not, and the adapter does not send it again; `"sent": false` allows one new try.
+All four members must be there. If one is missing, L10 names it and sends nothing. That the clients are stopped is said only
+after a look in the same L10: no connection, or by `kept` no daemon.
+
+Without `daemon_facts` (below) a real L10 fails even if all of this worked: `health-unchanged` and the used bytes of
+`retained-inventory` are open. An L10 that finds the mount already gone cannot show it in `nfs` and always fails.
+
+## What the daemon says (`daemon_facts`)
+
+**Off** unless the plan's `live` object has `"daemon_facts": true`, which is part of the approved hash, as is `min_free_bytes`. **With it a clean L10 can
+pass, and then it removes the volume.** The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
+
+| Check | Proven if |
+|---|---|
+| `health-unchanged`, `health-after` | Since `create`: the same boot, the same run of the daemon, which serves, and at most the plan's `disk_bytes` less free space; at least `live.min_free_bytes` are left, and without that key the check fails. The daemon must have looked at the file system again since; the adapter waits up to 24 s for it |
+| `bounded-resources` | Used bytes within the volume's limit, its disk space with the history within its share of `disk_bytes`, the daemon's peak memory within `host_headroom_bytes`. The look at the disk may be up to 3 minutes old, so older than the probe |
+| `retained-inventory` | The used bytes, asked after the last client is gone and before the stop, of a daemon that serves. A later L10 cannot ask |
+
+**The daemon does not know**, and the evidence says so under `not_known`: other services of the host, the health of the pool, the
+rest of the memory, who used the space, anything before its first start or between the two answers. `health-before` stays open: before `create` there is no daemon to ask.
+
 ## Completion and escalation
 
 Scripts capture a per-guest/per-volume result, versions, checksums, operation history, replication positions, health before/after, and cleanup status. Success requires all selected checks and cleanup to pass. A failure stops acceptance of that canary profile and preserves evidence; do not automatically repair live storage or restart workloads.

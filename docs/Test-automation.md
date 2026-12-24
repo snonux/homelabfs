@@ -345,7 +345,9 @@ W0, `undo-w3` and the step walk from window r5's end state (B6,
 (fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
 jails, epairs, bridge and pf that nobody recorded: each assumption is listed
 with its source and the lab check that fails if it is wrong
-([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). `test_canary_dataset.py` runs
+`canary-dataset.sh` (canary dataset with a quota) on `canary_zfsmodel.py`, an assumed model of ZFS, and
+`canary-quota-client.py` against a fake server; `test_review_canary_dataset.py` holds its review's attacks ([Canary-plan](design/Canary-plan.md#the-dataset-tool-cn2-task-qk5)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
