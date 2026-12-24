@@ -49,40 +49,42 @@ type Request struct {
 
 func hasPromise(step uint16) bool { return step == StepPromise || step == StepRights }
 
-// check returns the decoded promises, in the order of Closes.
-func (r Request) check() ([]record.TransitionPromise, error) {
+// check refuses what no controller sends.
+func (r Request) check() error {
 	bad := func(what string) error { return fmt.Errorf("%w: request %s", ErrInvalid, what) }
 	switch {
 	case !r.Cluster.Valid() || !r.Key.Attempt.Valid() || !validLaunch(r.To) || r.Key.Instance != r.To.Node:
-		return nil, bad("identity")
+		return bad("identity")
 	case !slices.Contains([]uint16{StepGate, StepPreserve, StepPromise, StepRights}, r.Key.Code):
-		return nil, bad("step")
+		return bad("step")
 	case r.Trigger != transition.TriggerSequencer && r.Trigger != transition.TriggerCold:
-		return nil, bad("trigger") // PARTNER gives these steps another scope (RC02b)
+		return bad("trigger") // PARTNER gives these steps another scope (RC02b)
 	case len(r.Closes) == 0 || len(r.Closes) > maxCloses:
-		return nil, bad("predecessors")
+		return bad("predecessors")
 	}
-	var out []record.TransitionPromise
+	var first *record.TransitionPromise
 	for i, c := range r.Closes {
 		if c.Predecessor == (record.Hash{}) || i > 0 && bytes.Compare(r.Closes[i-1].Predecessor[:], c.Predecessor[:]) >= 0 {
-			return nil, bad("predecessors")
+			return bad("predecessors")
 		}
 		if !hasPromise(r.Key.Code) {
 			if len(c.Promise) != 0 {
-				return nil, bad("promise at a step without one")
+				return bad("promise at a step without one")
 			}
 			continue
 		}
 		p, err := record.DecodeTransitionPromise(c.Promise)
 		if err != nil || p.PredecessorAuthority != c.Predecessor || p.Transition != r.Key.Attempt {
-			return nil, bad("promise")
+			return bad("promise")
 		}
-		if len(out) > 0 && (p.Epoch != out[0].Epoch || p.Term != out[0].Term || p.RegistryRevision != out[0].RegistryRevision) {
-			return nil, bad("promises without common counters")
+		if first == nil {
+			first = &p
 		}
-		out = append(out, p)
+		if p.Epoch != first.Epoch || p.Term != first.Term || p.RegistryRevision != first.RegistryRevision {
+			return bad("promises without common counters")
+		}
 	}
-	return out, nil
+	return nil
 }
 
 // digest names the whole request.
@@ -285,6 +287,9 @@ func (r *reader) refs() []record.NormalRef {
 // ReadAnswer is the asker's check: raw is an answer to exactly this request,
 // made by the launch that it was meant for.
 func ReadAnswer(r Request, raw []byte) (Answer, error) {
+	if err := r.check(); err != nil {
+		return Answer{}, err
+	}
 	a, err := DecodeAnswer(raw)
 	if err != nil {
 		return Answer{}, err

@@ -70,28 +70,6 @@ func (p *Participant) Admit() (done func(), err error) {
 	return func() { once.Do(p.release) }, nil
 }
 
-// Domain returns the domain this participant closes.
-func (p *Participant) Domain() Domain { return p.cfg.Domain }
-
-// Stop admits nothing more under the predecessor, for good. It waits for
-// nothing and writes nothing.
-func (p *Participant) Stop() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.stopped = true
-}
-
-// Promise is the first half of Close: it stops admissions and hands pr to the
-// promise store. It closes nothing; its result is no CLOSED(P).
-func (p *Participant) Promise(ctx context.Context, pr record.TransitionPromise) (promise.Result, error) {
-	p.Stop()
-	res, err := p.cfg.Store.Promise(ctx, p.cfg.Predecessor, pr, p.cfg.Grants)
-	if err != nil {
-		return promise.Result{}, fmt.Errorf("persist promise: %w", err)
-	}
-	return res, nil
-}
-
 func (p *Participant) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,9 +88,12 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 		r.Answer = AnswerUnknownPredecessor
 		return r, nil
 	}
-	res, err := p.Promise(ctx, pr) // no new admission under the predecessor from here on
+	p.mu.Lock()
+	p.stopped = true // no new admission under the predecessor from here on
+	p.mu.Unlock()
+	res, err := p.cfg.Store.Promise(ctx, p.cfg.Predecessor, pr, p.cfg.Grants)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, fmt.Errorf("persist promise: %w", err)
 	}
 	switch res.Outcome {
 	case promise.Accepted, promise.Duplicate:
@@ -125,7 +106,7 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	default:
 		return Reply{}, fmt.Errorf("persist promise: %v", res.Outcome)
 	}
-	if err := p.Drain(ctx); err != nil {
+	if err := p.drain(ctx); err != nil {
 		return Reply{}, err
 	}
 	if p.cfg.Domain.Kind == View && p.cfg.Domain.Mounted {
@@ -144,8 +125,8 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	return r, nil
 }
 
-// Drain waits until every operation admitted before Stop finished.
-func (p *Participant) Drain(ctx context.Context) error {
+// drain waits until every operation admitted before the close finished.
+func (p *Participant) drain(ctx context.Context) error {
 	p.mu.Lock()
 	if p.inflight == 0 {
 		p.mu.Unlock()

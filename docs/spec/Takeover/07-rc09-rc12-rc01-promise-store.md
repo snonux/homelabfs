@@ -7,8 +7,8 @@
 > **When:** for the RC09 controller skeleton, RC12 materialize and
 > install, and where a participant persists its promise (RC01 P1).
 > **Sections:** RC09 controller skeleton decisions; RC12 materialize and
-> install decisions; Where a participant persists its promise (P1). This
-> summary is not normative; the text below decides.
+> install decisions; Where a participant persists its promise (P1); Stored
+> answers and record codecs (T5). This summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ### RC09 controller skeleton decisions
@@ -477,3 +477,47 @@ trim and replacement domain: no checkpoint install, trim or restore reads,
 lowers or replaces it. Whether the all-origin closure checkpoint manifest
 also embeds floors as evidence is left to RC05 (closure checkpoint layout).
 
+### Stored answers and record codecs (T5)
+
+*Decided 2026-12-24 under the owner's delegation (task `ad5`, T5); the owner may
+override.* **Built as a library** in `internal/recovery/participant`: formats and
+store. The steps that make the answers are not built, and nothing calls it.
+
+**One key, one answer.** A node keeps its answer to `D3`, `D4`, `C1` and `C2` under
+the key (attempt, step, node) and syncs it **before** it gives it. A repeat of the
+identical request gets the same bytes, also after a restart. Another request under an
+answered key is refused. The answer names the request by its SHA-256, and the request
+includes the launch it is meant for, the trigger, and each predecessor with the exact
+bytes of its promise.
+
+**Who made it.** The answer names the launch that made it. A later launch of the node
+may hand on what is stored; those bytes still speak for the earlier launch only. It
+makes no answer in the earlier launch's name. So a `CLOSED(P)` that was not stored
+leaves that launch to [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch).
+
+**Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root,
+written like a promise file (temporary file, sync, rename, sync of the directory), never
+rewritten or removed, at most 4,096. When it is opened, each directory is synced before
+its names are trusted: otherwise an answer whose writer ended before that sync could be
+given, lost by a power cut and made again with other bytes. A leftover
+`<valid name>.tmp` was never given and is ignored. Any other unknown entry, and a file that is torn, damaged or
+of another cluster, node, attempt or step, refuses the **whole store**; it stays as it is and
+a person decides. Without room on the disk no answer is given, and the same request may be
+tried again. After an error from the rename on, only opening the store again may tell.
+
+**Bytes.** Each record has the frame of a promise file: magic, version 1.0, reserved,
+total and body length, body, CRC32C. Integers are big-endian, `bytes` and lists have a
+`u32` length or count, `Launch` is node and incarnation, a ref is a canonical `NormalRef`.
+Only the bytes that the encoder writes are accepted.
+
+| Magic | Body |
+| --- | --- |
+| `HFSNTPA\0` answer | `Cluster`, `Attempt`, step `u16`, node, `Launch`, request SHA-256, list of results (1 to 32, rising by predecessor) |
+| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, lost RAM `u8`, list of refs, list of (right `u8`, frontier `u64`), list of at most one ref: the last frame |
+| `HFSNFRQ\0` P7 record | kind `u8` (1 detected, 2 requested, 3 withdrawn), ordinal, closure, authority hash, `Launch`, cause `bytes` (UTF-8, at most 1,024), ordinal referred to, time `i64` |
+| `HFSNFCL\0` `FENCE_COMPLETED` | domain (kind `u8`, `Launch`, view, predecessor hash), promise `bytes`, method `u8` (1 cooperative, 2 fenced), attestation hash, frontier, ordinal |
+
+A field that does not belong to the step or the outcome is zero or empty. A promise is there
+exactly at `C1` and `C2`. Refs are frames of the node's own stream. Rights are those of
+`C2`; a view is not among them, as it closes at `C3`. `PARTNER` gives these steps another
+scope and is refused.
