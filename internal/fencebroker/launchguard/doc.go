@@ -6,7 +6,7 @@
 // Beside the start it gives the guest a permit file, without which the guest's
 // bhyve ends at once: that closes the starts that no script sees (permit.go).
 //
-// The guard is off: the scripts have the switch launch_guard=off and run vm
-// start as before, the daemon does not import this package, and the host helper
-// still reports launch_guard=none, so that no Executor accepts an enrolment.
+// The guard is on: the scripts have the switch launch_guard=on, and the host
+// helper reports the digest of these sources (paths_test.go) for a guest whose
+// configuration is closed. The daemon does not import this package.
 package launchguard

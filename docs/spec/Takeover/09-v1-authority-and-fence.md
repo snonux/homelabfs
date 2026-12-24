@@ -511,10 +511,10 @@ the matching `allowlist.bin`. The policy also asks the preflight to
 demonstrate management access while the guests are partitioned. It does not do
 that yet; the path uses only f3's own SSH, but this stays open.
 
-**Launch guard, off.** It [exists](../Fence-store.md#launch-guard), but no
-launch path uses it and some cannot yet. The helper therefore reports `launch_guard=none` and the
+**Launch guard, on** ([rules](../Fence-store.md#launch-guard)). The helper reports its digest, but
+`launch_guard=none` for a guest whose configuration is not closed; the
 `Executor` refuses such an enrolment. An enrolment that claims a guard is
-refused by the host on every call, unless the guard is the host's own. So by the restart-inhibition row above
+refused by the host on every call, unless the guard is the host's own. Without a broker process
 the policy stays unavailable. The exercise may run without the guard; its
 result always says `fence_proof: false`. What remains open is listed in
 [Remaining slices](#remaining-slices-of-8b5).
@@ -550,7 +550,7 @@ procedure, external copy and reader (lb5) exist as code and documents only.
      permit file of the guard, and two lines in each guest's configuration, which a
      person [sets on f3](../../lab/Fence-store.md#close-the-guests-configurations).
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
-     Prepared on the branch `mb5-5c-on`; merged only in the
+     Merged in the
      [window](../../lab/Fence-store.md#one-window-for-all-of-it).
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
@@ -566,7 +566,7 @@ independent fencing review before the next:
 | 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, review pending** |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
-| 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
+| 5 | 8, the process | joins 4, 6 and 7 |
 | next | 5b, the code | before 5c in any case. **Built;** review 2 passed, its N1 to N5 closed |
 | 6 | 1, 2 with the step of 5b on f3, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
 

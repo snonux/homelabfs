@@ -28,7 +28,8 @@ const (
 	otherVM               // starts a VM that is no fence target, by its literal name
 	onlyText              // prints or matches the words
 	proof                 // a person types it once to see it fail
-	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
+	open                  // starts an enrolled guest without the guard
+	closedOnF3            // does so only with an open configuration; those on f3 are closed
 )
 
 // inventory is every launch path in the repository: the file, the exact line
@@ -46,9 +47,9 @@ var inventory = map[string]kind{
 	`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`:                                                      onlyText,
 	// The person's proof that a typed start ends without a guest.
 	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
-	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
-	// guest's configuration on f3 is closed. The case then starts it by vms.sh.
-	`tools/lab/guest-vm-window.sh: watched "$end" guest_ssh 'shutdown -r now' || return 1`: open,
+	// A reboot from inside: with the closed configuration on f3 vm-bhyve does not
+	// start bhyve again, and the case starts the guest by vms.sh.
+	`tools/lab/guest-vm-window.sh: watched "$end" guest_ssh 'shutdown -r now' || return 1`: closedOnF3,
 }
 
 // guardBlock stands, byte for byte, in every script that starts a guest.
@@ -153,7 +154,7 @@ func TestEveryLaunchPathIsKnown(t *testing.T) {
 // guardIsOn says what the scripts and the helper have to say. It, the switches and
 // GUARD change in one commit (slice 5c), merged only once f3 is changed: no path of
 // the inventory is open then.
-const guardIsOn = false
+const guardIsOn = true
 
 // guardDigest is what GUARD must be once the guard is on: SHA-256 over the guard's
 // own sources and the lines that call it (docs/spec/Fence-store.md, "Launch guard").

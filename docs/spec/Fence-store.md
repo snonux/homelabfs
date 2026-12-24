@@ -147,7 +147,8 @@ guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 ## Launch guard
 
-Task mb5, 2026-12-24; code and fakes only, **off**, never run on FreeBSD.
+Task mb5; **on** since slice 5c, whose [window](../lab/Fence-store.md#one-window-for-all-of-it)
+changed f3.
 `hfs-fence launch -store DIR -copy DIR -name NAME`, as root on f3, starts one
 enrolled guest or refuses. `DIR` can only be the installed
 `/var/db/homelabfs-fence` and `/var/db/homelabfs-fence-copy`: a copy of both from
@@ -185,7 +186,7 @@ or other launch is possible. It catches every signal that it can, `Ctrl-\`
 only a `kill` by hand sends. The
 [runbook](../lab/Fence-store.md#a-launch-that-does-not-end) has the way out.
 
-**The switch.** `launch_guard=off` stands with the same lines in each script that
+**The switch.** `launch_guard=on` stands with the same lines in each script that
 starts a guest; `off` runs `vm start` as before. It is a constant that a reviewed
 commit changes, not an option or a file on f3 that could be missing. It, and
 `GUARD` of the host helper, may change only together and only when no path below
@@ -211,17 +212,17 @@ records. It reads text: a command put together at run time can escape it.
 | `vms.sh`: `start-rocky` | starts Rocky by its literal name, no fence target |
 | `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above | only text or help |
 | `Fence-store.md`, the runbook | hfs-test0, typed once by a person to see that it ends without a guest |
-| `guest-vm-window.sh`: `shutdown -r now` in hfs-test0 | **open until f3 is changed.** Then hfs-test0 stays down, and the case starts it through `vms.sh` |
-| not in the repository: any other reboot from inside, `vm restart` typed on f3 | **open until f3 is changed** |
-| not in the repository: `vm start` typed on f3 | **open until f3 is changed** |
-| not in the repository: start of f3 (`vm_list`) | names only Rocky today, and `inspect` refuses autostart of a guest; **open until f3 is changed** |
+| `guest-vm-window.sh`: `shutdown -r now` in hfs-test0 | closed on f3: hfs-test0 stays down, and the case starts it through `vms.sh` |
+| not in the repository: any other reboot from inside, `vm restart` typed on f3 | closed on f3 |
+| not in the repository: `vm start` typed on f3 | closed on f3 |
+| not in the repository: start of f3 (`vm_list`) | names only Rocky, and `inspect` refuses autostart of a guest; closed on f3 |
 
-While one is open the guard proves nothing, `GUARD` stays `none` and
+If one is opened again, the helper reports `launch_guard=none` for that guest and
 `sshexec.New` refuses.
 
 ### Closing the open paths
 
-Slice 5b, 2026-12-24: the code is there, **f3 is not changed**. All of it is in the
+Slice 5b, set on f3 in the window of 5c. All of it is in the
 guests' own configuration files. vm-bhyve, `rc.conf` and Rocky stay as they are.
 Each of the three guests gets two lines, exactly so and once:
 

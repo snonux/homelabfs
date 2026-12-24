@@ -25,9 +25,9 @@ LAB=/zroot/bhyve/homelabfs-lab
 VMM=/dev/vmm
 SELF=$ROOT/bin/hfs-fence-host
 DATASET=zroot/bhyve/homelabfs-lab
-# The guard on every launch path of the guests: its digest, or none. No
-# vm-bhyve launch path calls the broker's guard yet.
-GUARD=none
+# The guard on every launch path of the guests: its digest, or none. The digest is
+# that of its sources; paths_test.go computes it.
+GUARD=450bcf79b0ef797033ba68903911801fda51c368f83bc1f8da52e44d06f21bc6
 
 refuse() {
 	echo "refused: $*" >&2

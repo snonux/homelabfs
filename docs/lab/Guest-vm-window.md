@@ -263,7 +263,7 @@ waiting is right. Leave Ctrl-\ alone.
 | `guest-end` | `the end is decided and not complete`, `PASS the next daemon finished the end` | The daemon lost or never saw the end: the key stays refused |
 | `two-guests` | Four `PASS VM ...`: 0-0 and 1-1 right, 0-1 and 1-0 wrong | A proved wrong VM is the worst result: the proof is not usable |
 | `duplicate` | `the wrong proof was seen`, then right and wrong as before | See below |
-| `end-reboot` | `ended=true` with another launch, `PASS ... again`. Once the [launch guard's lines](../spec/Fence-store.md#closing-the-open-paths) are on f3: `runs=none`, `PASS ... gone`, then a new start | An end is reported too early, never, or an old PID keeps the tap |
+| `end-reboot` | `runs=none`, `PASS ... gone`, then a new start through the guard: the [launch guard's lines](../spec/Fence-store.md#closing-the-open-paths) are on f3. Without them: another launch, `PASS ... again` | An end is reported too early, never, or an old PID keeps the tap |
 | `end-shutdown`, `end-stop` | `ended=true runs=none`, `PASS ... gone` | The same |
 | `finish` | `PASS Rocky is healthy` | Section 6 |
 | After Rocky's return | `PASS the new boot gets IO or JUKEBOX`, `PASS one stage of the new boot, one unproven stage` | The new boot is served without a stage, or gets none |
@@ -348,7 +348,7 @@ tools/lab/guest-vm-window.sh owed
 | `another driver holds` | One lives, or the last call of a dead one still runs: up to 5 min after a watched end. Follow the log, then again |
 | `hfs-test1 does not stop; it is not forced` | Rocky stays down. Look at the guest's console on f3 (`doas vm console hfs-test1`), let it shut down, then `finish --apply` |
 | `hfs-test1 not stopped, and not this run's` | Ask who started it |
-| A guest start says `both locks stay held`, or does not return for 11 min | [A waiting launch guard](Fence-store.md#a-launch-that-does-not-end) (off today). Do not start Rocky and kill nothing; look there first |
+| A guest start says `both locks stay held`, or does not return for 11 min | [A waiting launch guard](Fence-store.md#a-launch-that-does-not-end). Do not start Rocky and kill nothing; look there first |
 | `a guest is not proven down` | Rocky stays down. Tell Paul, keep everything; the same command once the guest is down |
 | `Rocky is down and was not started` | The lines above say why: memory, swap, another VM, replication, a session that names a VM. Clear that, then the same command |
 | `NOTE the canary was not seen to end on f3`, `NOTE ... does not run as the canary` | It does not hold up Rocky. It ends by itself after 4 h. `uninstall --apply` later |

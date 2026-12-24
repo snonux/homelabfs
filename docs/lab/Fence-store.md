@@ -15,7 +15,7 @@ attestation key.
 
 ## One window for all of it
 
-**Not done.** The order from nothing to a guard that is on, in one lab window. The
+**This text is part of ON:** once it is on `main`, the window is done. The order from nothing to a guard that is on, in one lab window. The
 steps themselves are in the sections below; this table has their order, the check
 after each, and the way back. Go on only if the check holds. Every state in between is
 safe: at worst a guest does not start.
@@ -199,7 +199,7 @@ guests would not know which launches were revoked. So:
 
 ## A launch that does not end
 
-`hfs-fence launch` (off, see [Launch guard](../spec/Fence-store.md#launch-guard))
+`hfs-fence launch` (see [Launch guard](../spec/Fence-store.md#launch-guard))
 ends only when it sees the new bhyve. It says `both locks stay held` after 60
 looks: a minute, or up to 11 if f3 answers badly.
 
@@ -276,7 +276,7 @@ context, and shows only its header for a context that bhyve left behind.
 
 ## Close the guests' configurations
 
-**Not done; a step for a person, once,** as root on f3, in a window with Rocky
+**A step for a person, once,** as root on f3, in a window with Rocky
 stopped. Why: [Closing the open paths](../spec/Fence-store.md#closing-the-open-paths).
 
 **When:** in the installation above, after step 5 and before step 6, because the

@@ -290,10 +290,10 @@ admit_second() {
 	[ "$free" -ge 6442450944 ] || refuse "free memory $free bytes, want 6 GiB"
 	ok "admitted: $free bytes free"
 }
-# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
-# or on. Every script that starts one has these lines, and paths_test.go in
+# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): on,
+# or off. Every script that starts one has these lines, and paths_test.go in
 # internal/fencebroker/launchguard compares them and finds other launches.
-launch_guard=off
+launch_guard=on
 start_guest() {
 case $launch_guard in
 off) vm start "$1" ;;

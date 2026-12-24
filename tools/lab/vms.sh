@@ -156,10 +156,10 @@ set -eu
 action=$1
 state() { vm list | awk -v n="$1" '$1==n {print $NF}'; }
 stopped() { test "$(state "$1")" = Stopped; }
-# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
-# or on. Every script that starts one has these lines, and paths_test.go in
+# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): on,
+# or off. Every script that starts one has these lines, and paths_test.go in
 # internal/fencebroker/launchguard compares them and finds other launches.
-launch_guard=off
+launch_guard=on
 start_guest() {
 case $launch_guard in
 off) vm start "$1" ;;

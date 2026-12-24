@@ -26,8 +26,8 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > `tools/lab/fence-window.sh owed` must name no run. After a crash of the workstation look
 > at Rocky on f3 first (`vm list`), then at `owed`.
 
-> **A launch guard that waits (mb5, 2026-12-24; the guard is off, so today none can).** Once
-> it is on, `start-lab` and `start-guest0` return only when the bhyve of the guest is seen. A
+> **A launch guard that waits (mb5; the guard is on).**
+> `start-lab` and `start-guest0` return only when the bhyve of the guest is seen. A
 > start that says `both locks stay held`, or says nothing for 11 minutes, is such a guard.
 > **Do not start Rocky then, by no tool and not by hand.** `vms.sh start-rocky` does not see the
 > guard, and beside a running Rocky the guard never sees its guest and waits for good. Kill
