@@ -406,3 +406,75 @@ round.
 
 Not run: the full suite, anything on f3 or on FreeBSD, `zpool` itself, the author's own runs.
 No test was written for (3).
+
+---
+
+# Third addition: results from FreeBSD, and the author's change for F1 and F2
+
+| Slice | Verdict |
+|---|---|
+| `mb5-local-fd` at `22d44144` | **PASS.** F1 and F2 are closed; one small remark, F3 |
+| `mb5-5c-on` at `2de16de2` | **PASS** as before, for the parser and `GUARD`. It stays unmerged until the second device is there |
+
+**`close_range` on FreeBSD 15.1-RELEASE-p8 (amd64),** run by the owner on the tests of `2548532d`: both
+passed (0.61 s and 0.03 s). So the local call passes nothing on there, and F1 was real there too.
+
+## `zpool list`, real output
+
+`zpool list -H -v -L -P -o name POOL | cat -vet` on the same system:
+
+```
+hfsdata0$
+^I/dev/gpt/hfs-data0$
+
+zroot$
+^I/dev/vtbd0p5$
+
+tpool$
+^Imirror-0$
+^I/dev/md91$
+^I/dev/md92$
+logs$
+^I/dev/md93$
+```
+
+It is what the source said: only names, one tab at every depth, and headings without a tab. `parseDevices`
+with exactly these bytes:
+
+| Pool | Parser | `store-check` |
+|---|---|---|
+| `hfsdata0` | its one device | refused by name: a label does not tell the disk |
+| `zroot` | its one device | refused by name: `vtbd` is a VM's disk; f3's `ada0p4` passes |
+| `tpool` | refused: `unknown device line "logs"`; no device is returned | refused with the pool's name |
+| `tpool` without the log | both halves of the mirror | refused by name (`md`); with `ada0p4` and `ada1p4` the mirror passes, and a second pool on **either** half is refused |
+
+No pool is read as fewer disks, also not one that is itself named `logs`. The tests are in
+`zpool_attack_test.go` on the new branch `mb5-review-5c-on-tests`, on top of `2de16de2`: the
+parser exists only on `mb5-5c-on`, so they do not compile on the other test branches.
+For the sheet: a second pool must be made on the plain device name, as it says; on a `gpt/`
+label like that of `hfsdata0`, `store-check` stays at `FAIL`.
+
+## The change for F1 and F2 (`22d44144`)
+
+- **F1 is closed.** `Start` marks the descriptors before `vm start`. If that fails, nothing was started, and the
+  guard takes the permit back as after a missing command. `keepDescriptors` now stands
+  in `launch.go`, so `GUARD` covers it. The turned test passes three times with `-race`.
+  On FreeBSD the turned test has not run yet; its name is `TestTheGuardGivesTheGuestNoDescriptor`.
+- **`GUARD` on `2de16de2`** (`ff2a5088…`) is right, computed with an own program; the pin of
+  `vms.sh` is unchanged and right.
+- **F2 is closed.** I cut the new way back with `kill -9` before each of its commands, from a finished
+  replacement and from one that was cut between its two `mv` (26 runs), and ran it again: always both
+  old programs, both `.old` files and nothing half done.
+- **F3, small, no condition.** If a replacement stops before its first `mv`, its `.new` and `.old` files
+  stay, and the next try says "a replacement began already: stop". The text names only the `.old` files to be
+  moved away. Add the `.new` ones.
+
+## Checks of the third addition
+
+| Check | Result |
+|---|---|
+| My 2 parser tests, with `-race`, three times | pass |
+| The turned F1 test, the local-call test and `TestStartRunsVMStartOnce`, the same way | pass |
+| `python3 tools/quickset.py` on the tests branch | running when this was pushed |
+
+Not run: the full suite, anything on f3, the author's other runs.
