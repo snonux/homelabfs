@@ -49,6 +49,7 @@
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (L): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (S): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
+- [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
@@ -171,9 +172,6 @@
 - [docs/Native-single-node.md](Native-single-node.md) (M): Native single-node behavior driver.
 - [docs/Portable-behavior.md](Portable-behavior.md) (M): Portable single-node behavior runner (hfs-behavior).
 - [docs/Private-etcd-and-native-scenarios.md](Private-etcd-and-native-scenarios.md) (M): Private offline etcd and native R/F scenario definitions.
-- [docs/PoC-runbook.md](PoC-runbook.md) (M): Reproducing the Rocky, bhyve and FUSE PoC setup (9p era).
-- [docs/PoC-f3-rocky.md](PoC-f3-rocky.md) (S): f3 and Rocky compatibility findings (9p era).
-- [docs/PoC-fuse-and-benchmarks.md](PoC-fuse-and-benchmarks.md) (S): Go FUSE plus bhyve 9p initial results (9p era).
 - [tools/lab/native-txn-plan.md](../tools/lab/native-txn-plan.md) (S): Native multi-mount transaction lab plan (not executed).
 - [tools/experiments/fuse-library/README.md](../tools/experiments/fuse-library/README.md) (M): Linux FUSE binding experiment behind ADR 0001.
 
@@ -194,6 +192,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/](./) (4 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755).
+- [docs/](./) (3 files): The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks.
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (31 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

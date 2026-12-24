@@ -421,7 +421,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 |---|---|---|
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
-| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
+| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
 
