@@ -16,7 +16,9 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
+	takeover "git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/authz"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -436,7 +438,14 @@ func (fw *FenceWorld) resolve(pred record.Hash) (record.NormalAuthority, record.
 // down or paused node answers nothing: its domains become UNKNOWN.
 func (fw *FenceWorld) CloseRound(nodes ...Node) {
 	for _, n := range nodes {
+		answered := !(fw.cut[n] || fw.paused[n] || fw.machines[n].down) && len(fw.domainsOf(n)) > 0
+		if answered {
+			fw.answerSteps(n)
+		}
 		for _, d := range fw.domainsOf(n) {
+			if answered && d.Kind != fence.View {
+				continue
+			}
 			_ = fw.Closer.Request(d.Key)
 			if fw.cut[n] || fw.paused[n] || fw.machines[n].down {
 				_ = fw.Closer.Unknown(d.Key, "no reply")
@@ -454,6 +463,92 @@ func (fw *FenceWorld) CloseRound(nodes ...Node) {
 			}
 			if err := fw.Closer.Reply(fw.Ctx, r); err != nil && !errors.Is(err, fence.ErrG08) {
 				fw.fatal("reply %s: %v", d.Key, err)
+			}
+		}
+	}
+}
+
+type draftLedger struct {
+	fw *FenceWorld
+	n  Node
+}
+
+func (l draftLedger) Preserve(context.Context) ([]record.NormalRef, bool, error) { return nil, false, nil }
+func (l draftLedger) Last(context.Context) (*record.NormalRef, error) {
+	return &record.NormalRef{Stream: l.fw.Stream(l.n), Sequence: 1, Creator: l.fw.Launch(l.n), Kind: record.NormalCloseKind, SHA256: sha256.Sum256([]byte("last"))}, nil
+}
+
+// answerSteps runs D3, D4, C1 and C2 at n, each twice: once, and again after
+// a power cut of its control root and a new store.
+func (fw *FenceWorld) answerSteps(n Node) {
+	type pp struct {
+		a record.NormalAuthority
+		p record.TransitionPromise
+	}
+	preds := []pp{{fw.Authority, fw.P2}}
+	if fw.joined && !fw.halfJoin {
+		preds = append(preds, pp{fw.authB, fw.P2b})
+	}
+	slices.SortFunc(preds, func(a, b pp) int { x, y := fw.hashOf(a.a), fw.hashOf(b.a); return bytes.Compare(x[:], y[:]) })
+	node := func() *takeover.Node {
+		st, err := takeover.OpenStore(fw.Ctx, fw.roots[n], fw.Authority.Cluster, fw.machines[n].id)
+		if err != nil {
+			fw.fatal("answers %s: %v", n, err)
+		}
+		cfg := takeover.Config{Self: fw.Launch(n), Store: st}
+		for _, p := range preds {
+			h := fw.hashOf(p.a)
+			kinds := []fence.Kind{fence.OriginChoice}
+			if p.a.Sequencer == fw.Launch(n) {
+				kinds = append(kinds, fence.SequencerGate)
+			}
+			if p.a.OwnerPartner == fw.Launch(n) {
+				kinds = append(kinds, fence.PartnerMemory)
+			}
+			c := takeover.Closure{Authority: p.a, Ledger: draftLedger{fw, n}}
+			for _, k := range kinds {
+				fp, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: fence.Key{Kind: k, Launch: fw.Launch(n), Predecessor: h}}, Predecessor: p.a, Store: fw.Stores[n], Grants: fw.reader})
+				if err != nil {
+					fw.fatal("participant: %v", err)
+				}
+				c.Rights = append(c.Rights, fp)
+			}
+			cfg.Closures = append(cfg.Closures, c)
+		}
+		nd, err := takeover.NewNode(cfg)
+		if err != nil {
+			fw.fatal("node %s: %v", n, err)
+		}
+		return nd
+	}
+	for _, step := range []uint16{19, 20, 33, 34} {
+		r := takeover.Request{Cluster: fw.Authority.Cluster, Key: transition.Key{Attempt: fw.P2.Transition, Code: step, Instance: fw.machines[n].id}, To: fw.Launch(n), Trigger: transition.TriggerSequencer}
+		for _, p := range preds {
+			c := takeover.Close{Predecessor: fw.hashOf(p.a)}
+			if step > 32 {
+				c.Promise, _ = record.EncodeTransitionPromise(p.p)
+			}
+			r.Closes = append(r.Closes, c)
+		}
+		raw, err := node().Handle(fw.Ctx, r)
+		if err != nil {
+			fw.fatal("step %d %s: %v", step, n, err)
+		}
+		fw.roots[n].Crash()
+		again, err := node().Handle(fw.Ctx, r)
+		if err != nil || !bytes.Equal(raw, again) {
+			fw.fatal("step %d %s again: %v", step, n, err)
+		}
+		a, err := takeover.ReadAnswer(r, again)
+		if err != nil {
+			fw.fatal("read: %v", err)
+		}
+		for _, rep := range a.Replies() {
+			if fw.Closer.State(rep.Domain) == 0 {
+				continue
+			}
+			if err := fw.Closer.Reply(fw.Ctx, rep); err != nil {
+				fw.fatal("reply: %v", err)
 			}
 		}
 	}
