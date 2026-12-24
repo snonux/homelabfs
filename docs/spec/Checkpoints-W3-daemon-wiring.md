@@ -167,8 +167,10 @@ release frame always goes into the current own stream.
 
 What a person can do today about a lost copy: start the creator with its journals if it is down, and keep all files of both nodes. Nothing else ends it.
 
-To fit one 16 KiB frame a reply has at most 20 lag entries, 6 streams and 3 refused copies. Those entries and streams
-that need attention come first, and `omitted` (`refused_copies_omitted`) counts the rest.
+To fit one 16 KiB frame a reply has at most 18 lag entries, 6 streams and 3 refused copies. Those entries and streams
+that need attention come first, and `omitted` (`refused_copies_omitted`) counts the rest. If it is still too large, since an odd byte of an
+error takes six in JSON, the longest list loses its last element until the reply fits, and says how many are missing (also `disconnected_omitted`, `refused_omitted`).
+So the reply is never refused for its size.
 
 ## A denied request
 

@@ -17,9 +17,9 @@ import (
 )
 
 // Bounds of one reply. An entry takes at most about 450 bytes and a stream
-// about 700.
+// about 700. With plain text the largest reply fits; fitLag sees to any other.
 const (
-	adminLagEntries       = 20
+	adminLagEntries       = 18
 	adminRetentionStreams = 6
 	adminBlockedReasons   = 2
 	adminRefusedCopies    = 3 // earlier launches of a node have copies too
@@ -50,7 +50,39 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 		c.mu.RUnlock()
 		lag.Retirement = c.repl.adminRetirement(refused)
 	}
+	fitLag(&lag)
 	return lag, nil
+}
+
+// fitLag makes l fit one admin frame, whatever its texts are: a byte of an error can take six
+// in JSON. A reply that does not fit is refused as a whole, and then a node in trouble would say
+// nothing. The longest list loses its last element, which needs attention least, until l fits,
+// and each list says how many it lost. Without any element l always fits, since each text left
+// is cut (cutText).
+func fitLag(l *admin.ReplicationLag) {
+	for !l.Fits() {
+		longest, shorten := len(l.Entries), func() { l.Entries, l.Omitted = l.Entries[:len(l.Entries)-1], l.Omitted+1 }
+		longer := func(n int, f func()) {
+			if n > longest {
+				longest, shorten = n, f
+			}
+		}
+		longer(len(l.Copies), func() { l.Copies, l.CopiesOmitted = l.Copies[:len(l.Copies)-1], l.CopiesOmitted+1 })
+		longer(len(l.Disconnected), func() {
+			l.Disconnected, l.DisconnectedOmitted = l.Disconnected[:len(l.Disconnected)-1], l.DisconnectedOmitted+1
+		})
+		if r := l.Retention; r != nil {
+			longer(len(r.Streams), func() { r.Streams, r.Omitted = r.Streams[:len(r.Streams)-1], r.Omitted+1 })
+			longer(len(r.Refused), func() { r.Refused, r.RefusedOmitted = r.Refused[:len(r.Refused)-1], r.RefusedOmitted+1 })
+		}
+		if r := l.Retirement; r != nil {
+			longer(len(r.Refused), func() { r.Refused, r.Omitted = r.Refused[:len(r.Refused)-1], r.Omitted+1 })
+		}
+		if longest == 0 {
+			return
+		}
+		shorten()
+	}
 }
 
 // adminCopies says of each refused copy which journal it is, how far it goes and what it
