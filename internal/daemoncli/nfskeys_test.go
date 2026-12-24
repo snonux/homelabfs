@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -585,6 +586,9 @@ func TestNFSServeRequiresReservedPorts(t *testing.T) {
 // serve path's body to match it while started and both to return to the
 // same files after close.
 func TestNFSKeysAbsentChangeNothing(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	_, file := nfsFixture(t, func(*Config) {})
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -694,6 +698,28 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if g1 != gMain || len(f1) != len(fMain) || g2 != g0 || !slices.Equal(f2, f0) {
 		t.Fatalf("goroutines %d -> %d (main %d) -> %d, files %d -> %d (main %d) -> %d", g0, g1, gMain, g2, len(f0), len(f1), len(fMain), len(f2))
 	}
+}
+
+// ownProcess reports whether this process runs t alone, and else runs t in one that does.
+// Open files and goroutines are counted for the whole process: what the tests before left
+// behind (an embedded etcd, its connections) goes away while t counts.
+func ownProcess(t *testing.T) bool {
+	t.Helper()
+	const alone = "HFS_TEST_ALONE"
+	if os.Getenv(alone) == t.Name() {
+		return true
+	}
+	c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1")
+	c.Env = append(os.Environ(), alone+"="+t.Name())
+	out, err := c.CombinedOutput()
+	t.Logf("%s", out)
+	switch said := string(out); {
+	case err == nil && strings.Contains(said, "--- SKIP: "+t.Name()):
+		t.Skip("in a process of its own")
+	case err != nil || !strings.Contains(said, "--- PASS: "+t.Name()):
+		t.Errorf("in a process of its own: %v", err)
+	}
+	return false
 }
 
 // stableFDs returns the open-file list once it has not changed for 300 ms
