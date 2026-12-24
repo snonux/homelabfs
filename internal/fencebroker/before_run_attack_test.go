@@ -366,3 +366,24 @@ func TestARefusedRequestTakesNothingBack(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A broker that has been running for long counts from the operation's start, the later one.
+func TestAnOldBrokerKeepsARecordedExit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.clock.Advance(24 * time.Hour)
+	r.exec.exitAfter = 0
+	looks := 0
+	r.exec.onLook = func() {
+		if looks++; looks == 4 { // admission, tombstone, stop, proof
+			r.exec.inventoryErr = errGone
+		}
+	}
+	raw := encode(t, request(t, 0, 1))
+	if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCollateral) || looks != 4 {
+		t.Fatalf("%v, %d looks", err, looks)
+	}
+	r.clock.Advance(TotalBudget - time.Second)
+	r.exec.inventoryErr = nil
+	mustComplete(t, r, raw)
+}
