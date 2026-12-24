@@ -70,7 +70,7 @@ func (w *coveredWorld) refuses(before map[string]string, reason string) {
 func (w *coveredWorld) noted() {
 	w.t.Helper()
 	name := "replica-lost-v3" + strings.TrimPrefix(segment.OriginDirectory(w.copies.streamOfC()), "origin-v3") + "/lost"
-	if _, err := w.disk.Simulator.Stat(w.t.Context(), name); err != nil {
+	if _, err := w.disk.Stat(w.t.Context(), name); err != nil {
 		w.t.Fatal("no note of the loss: ", err)
 	}
 }
