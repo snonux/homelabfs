@@ -65,7 +65,9 @@ func checkVM(s Reader, vm record.UUID) (v vmRecords, err error) {
 // does, it may be the proof of any guest whose state is behind, and all are refused.
 func (v vmRecords) checkDamaged(vm record.UUID, damaged []string) error {
 	for _, name := range damaged {
-		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.state.Step == StepCompleted && attestPath(op.state.Attestation) == name })
+		i := slices.IndexFunc(v.ops, func(op stored) bool {
+			return op.state.Step == StepCompleted && attestPath(op.state.Attestation) == name
+		})
 		if i < 0 || v.ops[i].req.Target.VM == vm {
 			return damagedProof(name)
 		}

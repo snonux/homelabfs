@@ -13,15 +13,15 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/brokerend"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 )
 
 // Attacks of the review of mb5-broker-end (REVIEW-mb5-authorizer.md, tenth part).
 
-// Finding P2: the clock goes back after a look and before EndExpired. Below the start of the operation, the broker ends it
-// UNKNOWN at once, long before its 120 s, and the run says only that it refuses: not that something ended.
-// When this fails the gap is closed: turn it round.
-func TestKnownGapAClockSetBackAfterTheLookEndsAnOperation(t *testing.T) {
+// Finding P2, closed: the clock goes back after a look and before EndExpired. Below the start of the operation, the broker ends it
+// UNKNOWN at once, long before its 120 s. The run refuses afterwards, and it says what ended.
+func TestAClockSetBackAfterTheLookEndsAnOperationAndItIsSaid(t *testing.T) {
 	t.Parallel()
 	e := newEnding(killedAs(t, saysWaits))
 	e.onKey = func() { e.Advance(-time.Hour) }
@@ -30,10 +30,10 @@ func TestKnownGapAClockSetBackAfterTheLookEndsAnOperation(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	if out, _ := e.show(); !strings.Contains(out, "open        nothing") || e.sleeps != 0 {
-		t.Errorf("the gap is closed: %d waits\n%s", e.sleeps, out)
+		t.Errorf("%d waits\n%s", e.sleeps, out)
 	}
-	if strings.Contains(e.out.String()+err.Error(), "UNKNOWN") {
-		t.Errorf("it is said: the gap is closed\n%s%v", &e.out, err)
+	if strings.Count(e.out.String(), "ended UNKNOWN") != 1 {
+		t.Errorf("not said, or not once:\n%s", &e.out)
 	}
 	e.free("afterwards")
 }
@@ -199,29 +199,138 @@ func TestTwoGuestsAndAKillAtEachWrite(t *testing.T) {
 	}
 }
 
-// Finding P4: guest 0 waits only for its operation to end UNKNOWN, and the exit of guest 1 waits for an Authorizer that nobody
-// has built. broker-end refuses for both, for as long as that lasts. EndExpired by itself ends the one and
-// keeps the exit, whose proof can still be made afterwards. When this fails the gap is closed: turn it round.
-func TestKnownGapOneExitKeepsAnotherGuestDown(t *testing.T) {
+// Finding P4, closed: guest 0 waits only for its operation to end UNKNOWN, and the exit of guest 1 waits for an Authorizer that
+// nobody has built. The run ends the one, however long it waits, and leaves the other alone: its proof can still
+// be made afterwards.
+func TestOneExitKeepsNoOtherGuestDown(t *testing.T) {
 	t.Parallel()
-	s, _ := both(t, saysMissing)
+	for _, over := range []bool{true, false} {
+		s, _ := both(t, saysMissing)
+		e := newEnding(s)
+		if over {
+			e.Advance(time.Hour)
+		}
+		e.InventoryGone()
+		for range 3 { // the next runs find nothing that they can end
+			if err := e.end(); !errors.Is(err, brokerend.ErrRefused) || !strings.Contains(err.Error(), "its proof is not stored") || !strings.Contains(err.Error(), "hfs-test1") {
+				t.Errorf("over %v: %v", over, err)
+			}
+			e.Advance(time.Hour)
+		}
+		if n := strings.Count(e.out.String(), " ended "); n != 1 || e.opens != 1 || (e.sleeps == 0) != over {
+			t.Errorf("over %v: %d locks, %d waits\n%s", over, e.opens, e.sleeps, &e.out)
+		}
+		if out, _ := e.show(); strings.Count(out, "\nopen  ") != 1 || !strings.Contains(out, saysMissing) {
+			t.Errorf("over %v: guest 0 is not free, or the exit is gone\n%s", over, out)
+		}
+		e.InventoryBack()
+		if res, err := e.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
+			t.Errorf("over %v: the proof: %+v %v", over, res, err)
+		}
+		e.close()
+	}
+}
+
+// Other obstacles of guest 1: a lost plan, and records that contradict each other. broker-show says how many
+// a run would end, guest 0 is freed, and nothing about guest 1 changes.
+func TestNoObstacleKeepsAnotherGuestDown(t *testing.T) {
+	t.Parallel()
+	guard := fencebroker.TombstonePath(fencebroker.NewStoreRig(t).VM(1))
+	for name, c := range map[string]struct {
+		change func(*ending)
+		say    string
+		shown  bool // broker-show has no plans file
+	}{
+		"lost plan": {func(e *ending) { e.plans[0].Run[1] ^= 1 }, "not approved", false},
+		"contradicting records": {func(e *ending) {
+			if err := errors.Join(os.Remove(filepath.Join(e.dir, guard)), os.Remove(filepath.Join(e.copyDir, guard))); err != nil {
+				t.Error(err)
+			}
+		}, "has no tombstone", true},
+	} {
+		s, _ := both(t, saysProven)
+		e := newEnding(s)
+		c.change(e)
+		if out, _ := e.show(); strings.Contains(out, "and end 1 of 2") != c.shown {
+			t.Errorf("%s:\n%s", name, out)
+		}
+		if err := e.end(); !errors.Is(err, brokerend.ErrRefused) || !strings.Contains(err.Error(), c.say) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if n := strings.Count(e.out.String(), "ended UNKNOWN"); n != 1 {
+			t.Errorf("%s: %d ended\n%s", name, n, &e.out)
+		}
+		before := e.files()
+		if err := e.end(); !errors.Is(err, brokerend.ErrRefused) || e.files() != before || e.opens != 1 {
+			t.Errorf("%s, once more: %v, %d locks", name, err, e.opens)
+		}
+	}
+}
+
+// Guest 1 has an operation that was accepted under another allowlist, or by a build with another policy. It stays as it is,
+// and guest 0 is freed.
+func TestAnotherAllowlistOfOneGuestKeepsNoOtherDown(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*codec.Request){
+		"another allowlist": func(r *codec.Request) { r.AllowlistSHA256[0] ^= 1 },
+		"another policy":    func(r *codec.Request) { r.PolicySHA256[0] ^= 1 },
+	} {
+		e := newEnding(killedAs(t, saysWaits))
+		req, err := codec.DecodeRequest(e.RequestOn(1, e.Old(1), 9), codec.Form1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(&req)
+		raw, err := codec.EncodeRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := filestore.OpenCopiedUnprivileged(e.dir, e.copyDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(s.Put(fmt.Sprintf("ops/%x/request.bin", sha256.Sum256(raw)), raw), s.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.end(); !errors.Is(err, brokerend.ErrRefused) || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if out, _ := e.show(); strings.Count(e.out.String(), "ended UNKNOWN") != 1 || strings.Count(out, "\nopen  ") != 1 || !strings.Contains(out, "no step stored") {
+			t.Errorf("%s:\n%s\n%s", name, &e.out, out)
+		}
+	}
+}
+
+// The writes about one guest fail. That guest is left alone, the other one is still ended, and what failed is in the error.
+func TestAFailureOfOneGuestIsNoneOfTheOther(t *testing.T) {
+	t.Parallel()
+	s, _ := both(t, saysProven)
 	e := newEnding(s)
-	e.Advance(time.Hour)
-	e.refuses("both", "its proof is not stored")
-	e.InventoryGone()
-	b := e.open(-1)
-	if err := b.EndExpired(t.Context()); !errors.Is(err, fencebroker.ErrStopped) {
-		t.Fatalf("one call: %v", err)
+	d := sha256.Sum256(s.RequestOn(1, s.Old(1), 0x31))
+	e.wrap = func(s fencebroker.Store) fencebroker.Store { return failing{s, fmt.Sprintf("ops/%x/state", d)} }
+	if err := e.end(); !errors.Is(err, errKilled) || e.sleeps == 0 {
+		t.Errorf("%d waits: %v", e.sleeps, err)
 	}
-	e.close()
-	if out, _ := e.show(); strings.Count(out, "\nopen  ") != 1 || !strings.Contains(out, saysMissing) {
-		t.Errorf("guest 0 is not free, or the exit is gone\n%s", out)
+	if out, _ := e.show(); strings.Count(e.out.String(), "ended UNKNOWN") != 1 || strings.Count(out, "\nopen  ") != 1 || !strings.Contains(out, saysProven) {
+		t.Errorf("%s\n%s", &e.out, out)
 	}
-	e.InventoryBack()
-	if res, err := e.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
-		t.Errorf("the proof: %+v %v", res, err)
+	e.wrap = nil
+	if err := e.end(); err != nil || !strings.Contains(e.out.String(), "ended COMPLETED") {
+		t.Errorf("the next run: %v\n%s", err, &e.out)
 	}
-	e.close()
+}
+
+// failing refuses each write of one name.
+type failing struct {
+	fencebroker.Store
+	name string
+}
+
+func (f failing) Put(name string, data []byte) error {
+	if name == f.name {
+		return errKilled
+	}
+	return f.Store.Put(name, data)
 }
 
 // Finding P5, closed: a damaged proof of an operation that was COMPLETED long ago refuses the launch of its own guest and of

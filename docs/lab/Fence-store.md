@@ -429,7 +429,8 @@ places, lets a recorded exit be completed. *ANOTHER policy* means that this prog
 
 **To end it:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`, as root on f3. **Not run yet, and not without a reviewed run sheet.**
 It stops no guest and allows none. It ends what is over, waits up to 120 s for the rest and completes an exit whose proof is stored; meanwhile every start of the three guests is refused.
-Run `broker-show` first: where that says *would refuse to start*, this refuses too and changes nothing. It exits with 0 if nothing is open any more, else with 1 and the reason. No path may
+Run `broker-show` first: where that says *would refuse to start*, this refuses too and changes nothing. An obstacle of one guest is named, and the others are ended. It prints each operation that ended, also beside an error:
+if the clock goes back in the wrong moment, one can end UNKNOWN before its 120 s. It exits with 0 if nothing is open and nothing is wrong, else with 1 and the reason. If it says that the clock *may be wrong by* more than 1 s, look at `ntpd`. No path may
 contain the name of a guest. The [plans file](../spec/Takeover/11-broker-process.md#the-broker-process-before-it-is-built) must hold the plan of each recorded exit, and one plan in any case.
 
 `broker-show` can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).

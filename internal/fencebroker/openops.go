@@ -44,6 +44,24 @@ func (o OpenOperation) Planned(plans []Plan) error {
 	return err
 }
 
+// Obstacle says why a run that has no Authorizer and no inventory must leave the operation alone, or nothing. That the
+// records of the guest agree and that the plan of an exit is there is asked elsewhere.
+func (o OpenOperation) Obstacle() string {
+	switch {
+	case o.Other != "":
+		return "it was accepted under another " + o.Other
+	case o.Exit && !o.Proof:
+		return "its exit is recorded and its proof is not stored: a run would lose the proof, because there is no Authorizer yet"
+	}
+	return ""
+}
+
+// StepOf returns the step of a stored operation, for whoever only looks.
+func StepOf(s Reader, request record.Hash) (Step, error) {
+	op, err := readOperation(s, request)
+	return op.state.Step, err
+}
+
 // What OpenOperation.Other says. The allowlist is part of the store, the policy of the build.
 const (
 	OtherAllowlist = "allowlist"

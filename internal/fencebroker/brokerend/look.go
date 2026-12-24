@@ -18,37 +18,57 @@ func refusal(err error) error {
 	return fmt.Errorf("%w: %w%s", ErrRefused, err, hint)
 }
 
-// look is steps 1 and 2: the clock, the records and the plans. It returns what is open, or everything that
-// refuses. broker-show says the same of a store.
-func (e *end) look(s fencebroker.Reader) ([]fencebroker.OpenOperation, error) {
+// sight is what one look found: the open operations that this run can end, and what it has to leave, each with its guest.
+type sight struct {
+	can   []fencebroker.OpenOperation
+	stays []error
+}
+
+// look is steps 1 and 2: the clock, the records and the plans. The error refuses the whole run: a clock, a store or a plans file
+// that cannot be used. An obstacle of one guest is only in what stays. broker-show says the same of a store.
+func (e *end) look(s fencebroker.Reader) (sight, error) {
 	if err := e.Synchronized(); err != nil {
-		return nil, refusal(fmt.Errorf("clock: %w", err))
+		return sight{}, refusal(fmt.Errorf("clock: %w", err))
 	}
 	now := e.Clock.Now().Round(0)
 	open, newest, err := fencebroker.OpenOperations(s, now)
 	if err != nil {
-		return nil, refusal(err)
+		return sight{}, refusal(err)
 	}
-	why := []error{e.clock(now, newest)}
 	raw, err := s.Get(fencebroker.AllowlistPath)
 	if err != nil {
-		return nil, refusal(err)
+		return sight{}, refusal(err)
 	}
 	allow, err := codec.DecodeAllowlist(raw)
 	if err != nil {
-		return nil, refusal(err)
+		return sight{}, refusal(err)
 	}
-	why = append(why, fencebroker.CheckPlans(e.Plans, allow))
-	why = append(why, e.records(s, allow, open)...)
+	if err := errors.Join(e.clock(now, newest), fencebroker.CheckPlans(e.Plans, allow)); err != nil {
+		return sight{}, refusal(err)
+	}
+	bad, stays := e.records(s, allow, open)
+	found := sight{stays: stays}
 	for _, o := range open {
-		if err := ends(o, e.Plans); err != nil {
-			why = append(why, fmt.Errorf("%s operation %x of run %v: %w", e.names[o.Target.VM], o.Request[:8], o.Run, err))
+		if err := e.obstacle(o, bad[o.Target.VM]); err != nil {
+			found.stays = append(found.stays, fmt.Errorf("%s operation %x of run %v stays open: %w", e.names[o.Target.VM], o.Request[:8], o.Run, err))
+			continue
 		}
+		found.can = append(found.can, o)
 	}
-	if err := errors.Join(why...); err != nil {
-		return nil, refusal(err)
+	return found, nil
+}
+
+// obstacle says why this run must not touch o.
+func (e *end) obstacle(o fencebroker.OpenOperation, bad bool) error {
+	switch {
+	case bad:
+		return errors.New("the records of its guest fail, or it could not be ended")
+	case o.Obstacle() != "":
+		return errors.New(o.Obstacle())
+	case o.Exit:
+		return o.Planned(e.Plans)
 	}
-	return open, nil
+	return nil
 }
 
 func (e *end) clock(now, newest time.Time) error {
@@ -62,15 +82,18 @@ func (e *end) clock(now, newest time.Time) error {
 	return nil
 }
 
-// records checks every enrolled guest and every other one with an open operation.
-func (e *end) records(s fencebroker.Reader, allow codec.Allowlist, open []fencebroker.OpenOperation) (why []error) {
+// records checks every enrolled guest and every other one with an open operation. It returns the guests that this run must
+// leave alone and why.
+func (e *end) records(s fencebroker.Reader, allow codec.Allowlist, open []fencebroker.OpenOperation) (bad map[record.UUID]bool, why []error) {
+	bad = map[record.UUID]bool{}
 	seen := map[record.UUID]bool{}
 	check := func(vm record.UUID, name string) {
 		if seen[vm] {
 			return
 		}
 		seen[vm], e.names[vm] = true, name
-		if err := fencebroker.CheckRecords(s, vm); err != nil {
+		if err := errors.Join(fencebroker.CheckRecords(s, vm), e.failed[vm]); err != nil {
+			bad[vm] = true
 			why = append(why, fmt.Errorf("%s: %w", name, err))
 		}
 	}
@@ -80,18 +103,5 @@ func (e *end) records(s fencebroker.Reader, allow codec.Allowlist, open []fenceb
 	for _, o := range open {
 		check(o.Target.VM, fmt.Sprintf("VM %v (not enrolled)", o.Target.VM))
 	}
-	return why
-}
-
-// ends says why this command must not begin while o is open.
-func ends(o fencebroker.OpenOperation, plans []fencebroker.Plan) error {
-	switch {
-	case o.Other != "":
-		return fmt.Errorf("it was accepted under another %s", o.Other)
-	case o.Exit && !o.Proof:
-		return errors.New("its exit is recorded and its proof is not stored: a run would lose the proof, because there is no Authorizer yet")
-	case o.Exit:
-		return o.Planned(plans)
-	}
-	return nil
+	return bad, why
 }
