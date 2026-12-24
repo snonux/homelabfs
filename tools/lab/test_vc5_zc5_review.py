@@ -657,6 +657,36 @@ args = cmd.split(' -- ', 1)""", 1))
         h.bash('main "$@"', *again)
         self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
 
+    def power_loss_at_the_stop(self, h, *args):
+        """ARGS until Rocky is down; then the operator's machine loses power, and of
+        the journal only what was synced is left (steps before this call are)."""
+        e = Path(args[args.index('--evidence') + 1])
+        durable = h.t / 'durable'
+        if (e / 'journal').exists():
+            shutil.copy(e / 'journal', durable)
+        p = h.bash('sync() { command sync "$@"; [ ! -e "$E/journal" ] || case " $* " in "  "|*"$E/journal "*) cp "$E/journal" "$HOME/durable" ;; esac; }\n'
+                   'eval "real_$(declare -f f3_snapshot)"\n'
+                   'f3_snapshot() { ! grep -q " intent rocky-stopped$" "$E/journal" 2>/dev/null || kill -KILL $$; real_f3_snapshot; }\nmain "$@"', *args)
+        self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
+        self.assertIn('intent rocky-stopped', (e / 'journal').read_text())
+        if durable.exists():
+            shutil.copy(durable, e / 'journal')
+        else:
+            (e / 'journal').unlink()
+        r = self.owed(h)
+        self.assertIn(args[args.index('--run') + 1], r.stdout, 'this run is not named; the lock: ' + (h.t / LOCK).read_text())
+        self.assertEqual(r.returncode, 1, 'Rocky is down and owed says: %s\nthe lock: %s' % (r.stdout, (h.t / LOCK).read_text()))
+
+    def test_a_power_loss_while_w1b_stops_rocky(self):
+        """W1a, on the disk since long, keeps the run named (guard)."""
+        h = self.hosts()
+        self.power_loss_at_the_stop(h, 'run', '--step', 'W1b', '--apply', '--run', nw.RUN, '--evidence', str(h.e))
+
+    def test_j4_a_power_loss_while_undo_w3_stops_rocky(self):
+        """A run of its own: nothing of it was on the disk before."""
+        h = self.hosts()
+        self.power_loss_at_the_stop(h, *self.undo_run(h))
+
     def test_a_closed_line_that_was_the_stop_of_rocky(self):
         """Closed without a look: the step that asked for the stop was cut off too, so
         the run still owes, and no tool starts Rocky or says that all is well (guard)."""
