@@ -25,6 +25,12 @@ import (
 // The plan's sum for 24 hours rests on it; a round over it lowers the pace.
 const canaryRoundBudget = 25
 
+// canaryCheckRoundBudget is the plan's limit for a round with the periodic
+// full check, one in twelve: the check reads the ledger and every kept file,
+// and the release of those handles is paid for 300 s later. The review's
+// sample was 28 operations (TestReviewCanaryKernelRound, 2026-12-24).
+const canaryCheckRoundBudget = 40
+
 // canaryIdleSurcharge is what a round costs more at the real pace: between two
 // rounds the front end releases the handles it kept (300 s idle), and the next
 // round pays for that and opens them again. TestCanaryRoundAfterIdleRelease

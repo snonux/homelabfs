@@ -120,9 +120,11 @@ fixed at the start, is not over. If it dies or hangs, the dead-man fails the vol
 
 The history is the tight one: with trim off nothing is given back ([Trim-runbook](../Trim-runbook.md)). CN4 measured
 **16 operations a round** at the pace of 5 minutes ([CN4 as built](#cn4-as-built-task-sk5)); the plan had assumed at
-most 25. 288 rounds are 4,608; with smoke (2,000) and the failures (1,000) that is 7,608, 46% of 16,384 (before the
-measurement: 7,200 and 10,200, 62%). The budget of a round stays 25, and a test holds the round to it. If a
-kernel client is seen to need more than 25, the pace is lowered, not the limit raised.
+most 25. 288 rounds are 4,608. Every twelfth round also runs the full check, which reads the ledger and every kept
+file: **28 operations** for such a round in the review's sample, 12 more than a plain one, so the 24 checks of a day
+add about 290. With smoke (2,000) and the failures (1,000) that is about 7,900, 48% of 16,384 (before the measurement:
+7,200 and 10,200, 62%). The budgets are 25 for a plain round and 40 for a round with a check, and tests hold both. If
+a kernel client is seen to need more, the pace is lowered, not the limit raised.
 
 The volume itself refuses growing commands from 14,336 operations (87.5%, its `growth_limit`), so the 90% of the
 table is reached only by removals and releases; the workload reads only from 80% and never gets there by writing.
@@ -256,29 +258,51 @@ Off the lab, 2026-12-24. Nothing here starts by itself, and both tools refuse a 
 | `tools/lab/canary_smoke.py` | The fixed smoke list (step 2): six workloads, the clean restart, three checks after it; 15 min and 2,000 operations. `list`, `commands`, `evaluate` |
 | `tools/lab/canary-client.py` | `paced`: the round every 5 min (step 3). `check`: the volume against the log outside it |
 | `tools/lab/test_canary_smoke.py`, `test_canary_client.py` | Their tests, with the real workloads on a local directory |
-| `internal/daemoncli/canary_round_test.go` | The cost of a round in history operations, against `nfs-serve` |
+| `tools/lab/test_canary_review.py` | The review's attacks (`REVIEW-sk5.md` on the branch `sk5-review-1`), ordinary tests since its conditions C1 to C5 were met |
+| `internal/daemoncli/canary_round_test.go`, `review_canary_round_test.go` | The cost of a round, and of a round with a check, in history operations, against `nfs-serve` |
 
-Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py'` (3 s). The Go test of the round's cost
-runs with its package; the one that waits for the idle release takes 17 min and needs `HFS_CANARY_IDLE=1`.
+Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py'` (15 s); the quick set does not run them. The
+Go tests of the round's cost run with their package; the two that wait for the idle release take 17 and 11 min and need
+`HFS_CANARY_IDLE=1`.
 
 **The round.** In a directory of its own on the volume: append one line to `ledger` and fsync; write 4 KiB to `tmp-N`,
 fsync, rename to `f-N`; remove the oldest when more than 8 files are kept; read one older file back with O_DIRECT. The
 4 KiB come from the seed and N alone. A ledger line carries N, the name, the SHA-256 of the 4 KiB and a hash over
-itself and the line before, so a line that is removed, changed or moved breaks the chain.
+itself and the line before, so a line that is removed, changed or moved breaks the chain. The chain starts from a
+random identity of the run, so no two runs have the same ledger, whatever their seed.
 
-**The log outside the volume** gets `INTENT` before a round, `ACK` after each step that the volume acknowledged (ledger,
-file, remove), `END` after the round; every line has its own checksum, every lifetime begins with `START`.
+**Never beside the mount.** The directory and the root of its mount are opened once and held. Every call goes to the
+held directory and follows no symbolic link. Before each round both are compared, by device and inode, with what the
+paths lead to now; if they differ, the lifetime ends as `unknown` before the round begins. `--dir` may not be the mount
+point itself, and of two mounts on one point the later one counts.
+
+**The log outside the volume** begins with the run's identity. It gets `INTENT` before a round, `ACK` after each step
+that the volume acknowledged (ledger, file, remove), `END` after the round, and `FAILED` when a check in a lifetime
+fails; every line has its own checksum, every lifetime begins with `START`. Beside it, `LOG.run` keeps the identity and
+`LOG.lock` is held by the workload: a second one on the same log is refused (exit 2) before it writes anything.
+
+**Starts.** `--first`: the run begins, no log may be there. `--resume`: the run goes on, and a missing log is a lost
+one. With neither, the identity file decides, which does not help if log and file are lost together: **CN5 always gives
+one of the two.** A lost log is `unknown`, and nothing is written.
+
+**The pace.** A round whose time has passed, because the one before it waited, is not run late: it is skipped,
+counted (`skipped_rounds`, `SKIP` in the log) and taken off the lifetime's rounds.
 
 **The verdict** of `check`, and of `paced` at its start, every 12 rounds and at its end:
 
 | Verdict, exit status | When |
 |---|---|
-| `fail`, 1 | An acknowledged entry or file is missing from the volume, changed, or in another place. The volume has an entry or a file that the log does not know. The log has a damaged line, a gap in the rounds, a round without its lines or its `END` inside a lifetime, or a read-back of other bytes |
-| `unknown`, 3 | A round was cut off before its `END`: what it had not acknowledged may or may not be on the volume. The log, the ledger or a file cannot be read. An I/O error ended the workload |
+| `fail`, 1 | An acknowledged entry or file is missing from the volume, changed, or in another place; so is a file that a later line read back, and an entry that the next round went on from. The volume has an entry or a file that the log does not know. The directory is gone. The log has a damaged line, a gap in the rounds, a round without its lines or its `END` inside a lifetime, a read-back of other bytes, or a `FAILED` of an earlier check |
+| `unknown`, 3 | A round was cut off before its `END`: what it had not acknowledged may or may not be on the volume. No round was completed. The log is lost, or it, the ledger or a file cannot be read. An I/O error ended the workload. The directory is no longer the one that was opened. The log changed each time the volume was read |
 | `pass`, 0 | Everything else. A cut round is never counted as passed, and a failure outweighs unknown |
 
 After `fail`, after a volume that cannot be read and after a cut ledger line `paced` writes nothing more. After a cut
-round the next lifetime goes on, and the cut stays `unknown` in every later check. Smoke: `pass` needs exactly one
+round the next lifetime goes on, and the cut stays `unknown` in every later check. A round removes the old file only
+after `ACK file`, so a round cut before it leaves the old file certain: its loss is `fail`, not hidden by the cut.
+None of these is a failure of the volume, and none is told as one: a log line torn while it was written and ended by
+the next `START`, an error while a round only reads (`RERR`), a check beside the running workload (it reads the log
+before and after the volume, and again if it changed), a second workload. Smoke: a workload whose operations took
+longer than its limit is `fail`; `pass` needs exactly one
 `RESULT` line per workload, the last, with `"ok": true`, the hashes read after the restart equal to the written ones, and
 the measured use of the history within 2,000; a missing or cut output and a use that was not given are `unknown`.
 
@@ -297,6 +321,27 @@ the status of a real `nfs-serve` with `metrics`:
 
 The difference is the front end's idle release: it keeps a handle for 300 s, the pace is 300 s, so every round pays
 for the release of the last round's handles and opens the ledger again. The quick test adds these 6 to what it measures.
+
+The review sent the calls it expects of Linux' client instead (GETATTR and ACCESS at each open, the ledger's WRITE
+from the start of its last page, SETATTR with the times, two READ of 64 KiB): at most 11 without a wait as well, 0
+for a check right after the rounds, and **28 for a round with the check after 335 s of quiet**
+(`TestReviewCanaryKernelRound`).
+
+**For CN5 and CN9.** Names and lists may come from the client's memory while the directory's times do not change, so
+the **last check of a run uses a fresh mount** (unmount, mount, `check`), and one check follows a restart of the
+daemon. CN6 asks for `"direct": true` in the result. The unit's stop time must be longer than one call may wait on a
+hard mount, or SIGKILL cuts the round. CN8 kills the daemon between two rounds: a REMOVE or RENAME whose answer is
+lost is sent again and gets ENOENT, which ends the workload with a cut round.
+
+CN9 measures on Rocky's kernel client, for one round after 300 s of quiet, one round with a check, and the smoke:
+
+1. The calls by procedure, from `/proc/self/mountstats` before and after; also `retrans` and the longest wait.
+2. A packet capture on the host-only interface of one round: offset, length and stability of each WRITE, the mode of
+   CREATE, the fields of SETATTR, the count of READ. A WRITE that begins before the end of the acknowledged ledger?
+3. `operations` from `homelabfs_history_use` before the round, after it, and 335 s later.
+4. The mount options as the kernel has them (`/proc/self/mountinfo`): `hard`, no `nocto`.
+
+A plain round over 25 or a round with a check over 40 lowers the pace.
 
 ## Where older documents disagree
 
@@ -324,6 +369,10 @@ Open points, each with the safest default taken. A review may change them.
 | D12 | A round that was cut off (CN4) | `unknown`, for this check and every later one of the volume; CN6 and CN8 decide what a canary with a cut round is. The clean stops of F3 and of the unit (SIGTERM) end after the round and cut nothing |
 | D13 | Rounds on one volume (CN4) | at most 300 that write; then, and while the watcher's flag file exists, a round only reads |
 | D14 | Smoke without a measured use of the history (CN4) | `unknown`: the estimates in the list are not a measurement |
+| D15 | A start with neither `--first` nor `--resume` (CN4) | the identity file beside the log decides; CN5 never relies on it |
+| D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
+| D17 | A log line that is damaged right before a `START` (CN4) | taken as torn while written: the round is cut, `unknown`; anywhere else it is `fail` |
+| D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
 
