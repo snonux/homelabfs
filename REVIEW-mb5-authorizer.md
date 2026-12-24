@@ -904,5 +904,8 @@ By the runbook there is no store on f3 yet (*not run*). So the first look comes 
 ## Checks
 
 - My eight tests pass, once also with `-race`. `go vet` for FreeBSD passes for the changed packages.
-- Quick set: see the last line.
+- `python3 tools/quickset.py` on `ed406db3`, which holds `b31ae22b`: PASS, 256 s. Two notes: the renamed test of the seventh part, and
+  `brokershow` has no test in its own package. Its tests are in `internal/fencebroker` and `sshexec`, so a later change to it alone may not
+  run them; name them by hand then.
+- Trial merge with `main` at `e9be9f0e`: no conflict.
 - Not run: the full suite, anything on FreeBSD or f3, the built command.
