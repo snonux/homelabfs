@@ -38,8 +38,9 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # whose launch guard is off, so the commands on f3 are the same; the a55 pin was
 # c22bafb3. The fencing review of mb5 before the merge has to cover this pin.
 # Re-pinned for slice 5c (mb5): the launch guard is on, so start_guest calls
-# hfs-fence launch on f3; nothing else changed. The pin with the guard off was 47ca4a3e.
-GUARDED_VMS_SHA256 = "01cd89e0d24fc1e7b6fe6d6fa1eb3339163e2828e456493200ce73701f40f624"
+# hfs-fence launch on f3, and start-rocky says which guest is not Stopped before it
+# ends with 1 as before. The pin with the guard off was 47ca4a3e.
+GUARDED_VMS_SHA256 = "3683f97fa9c4480e13a0ff552c80b55621c302a217abefb5d0ccd2864dd7183c"
 
 
 class Blocked(Exception):

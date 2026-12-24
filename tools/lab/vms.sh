@@ -261,7 +261,13 @@ case "$action" in
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
     start-rocky)
         refuse_zq3_launch
-        for i in 0 1 2; do stopped "hfs-test$i"; done
+        for i in 0 1 2; do
+            stopped "hfs-test$i" || {
+                echo "Refusing $action: hfs-test$i is not Stopped (vm list: '$(state "hfs-test$i")'). Rocky never runs beside a lab guest: stop-lab first." >&2
+                echo 'Nothing was started.' >&2
+                exit 1
+            }
+        done
         if stopped rocky; then vm start rocky; fi
         ;;
     start-lab)

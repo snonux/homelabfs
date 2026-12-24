@@ -23,13 +23,13 @@ const root = "../../.."
 type kind int
 
 const (
-	viaSwitch kind = iota // the line inside guardBlock: guarded once the switch is on
-	theGuard              // the guard's own start
-	otherVM               // starts a VM that is no fence target, by its literal name
-	onlyText              // prints or matches the words
-	proof                 // a person types it once to see it fail
-	open                  // starts an enrolled guest without the guard
-	closedOnF3            // does so only with an open configuration; those on f3 are closed
+	viaSwitch  kind = iota // the line inside guardBlock: guarded once the switch is on
+	theGuard               // the guard's own start
+	otherVM                // starts a VM that is no fence target, by its literal name
+	onlyText               // prints or matches the words
+	proof                  // a person types it once to see it fail
+	open                   // starts an enrolled guest without the guard
+	closedOnF3             // does so only with an open configuration; those on f3 are closed
 )
 
 // inventory is every launch path in the repository: the file, the exact line
