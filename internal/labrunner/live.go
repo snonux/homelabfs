@@ -1,6 +1,8 @@
 package labrunner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -44,7 +46,10 @@ type SmokeVolume struct {
 	Export     string   `json:"export"`
 	NFSServer  string   `json:"nfs_server"`
 	NFSPort    int      `json:"nfs_port"`
-	MaxBytes   int64    `json:"max_bytes"`
+	// NFSClient is the one address of the guest from which the daemon takes calls.
+	NFSClient string `json:"nfs_client"`
+	// MaxBytes is the daemon's logical budget (nfs_logical_bytes).
+	MaxBytes int64 `json:"max_bytes"`
 	// GuestSSH and HostSSH are how the adapter reaches Guest and Owner.
 	GuestSSH SmokeSSH `json:"guest_ssh"`
 	HostSSH  SmokeSSH `json:"host_ssh"`
@@ -177,6 +182,16 @@ const SmokeHostRoot = "/var/db/homelabfs-smoke"
 
 // SmokeHostDir is the run-owned directory of a volume on its owner.
 func SmokeHostDir(runID, volume string) string { return SmokeHostRoot + "/" + runID + "/" + volume }
+
+// SmokeControlRoot holds the control directories, with the sockets, of all smoke volumes.
+// It may vanish at a boot. SmokeHostRoot is too long for a socket's name.
+const SmokeControlRoot = "/var/run/homelabfs-smoke"
+
+// SmokeControlDir is a volume's control directory: 12 digits of the SHA-256 of RUN/VOLUME.
+func SmokeControlDir(runID, volume string) string {
+	sum := sha256.Sum256([]byte(runID + "/" + volume))
+	return SmokeControlRoot + "/" + hex.EncodeToString(sum[:6])
+}
 
 // packagesDigest is the form in which this repository's plans name a package list.
 var packagesDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

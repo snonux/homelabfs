@@ -3,6 +3,8 @@ package sshexec
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
@@ -287,6 +289,40 @@ func TestStoreCheckCommand(t *testing.T) {
 	for _, args := range [][]string{{"store-check"}, {"store-check", "-store", dir}, {"store-check", "-store", dir, "-copy", dir, "-install"}} {
 		if err := c.run(t.Context(), args); err == nil || errors.Is(err, filestore.ErrInstall) {
 			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+// The check prints what is installed: no other look does after the installation.
+func TestStoreCheckShowsTheProgramsDigests(t *testing.T) {
+	t.Parallel()
+	helper, err := os.ReadFile("hfs-fence-host.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("a build"))
+	build := "ok    program bin/hfs-fence: SHA-256 " + hex.EncodeToString(sum[:]) + "\n"
+	for name, c := range map[string]struct {
+		helper, program []byte
+		differs         bool
+		want            string
+	}{
+		"nothing yet":    {nil, nil, false, "none  program bin/hfs-fence-host: not installed\nnone  program bin/hfs-fence: not installed\n"},
+		"this one":       {helper, []byte("a build"), false, "ok    program bin/hfs-fence-host: SHA-256 " + HelperSHA256() + "\n" + build},
+		"another helper": {[]byte("a build"), []byte("a build"), true, "FAIL  program bin/hfs-fence-host: SHA-256 " + hex.EncodeToString(sum[:]) + ", this program's helper is " + HelperSHA256() + "\n" + build},
+	} {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for file, b := range map[string][]byte{"hfs-fence-host": c.helper, "hfs-fence": c.program} {
+			if b != nil {
+				writeProgram(t, filepath.Join(dir, "bin", file), string(b), 0o500)
+			}
+		}
+		var out bytes.Buffer
+		if differs, err := (cli{out: &out}).programs(dir); err != nil || differs != c.differs || out.String() != c.want {
+			t.Errorf("%s: %v %v\n%s", name, differs, err, &out)
 		}
 	}
 }

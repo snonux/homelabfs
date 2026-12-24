@@ -115,8 +115,8 @@ holder's checkpoint covers the finished slots.
   of room from B before it grants.
 - **Transactions** are classed but not counted. Nothing writes them to an own
   stream yet; whoever does must add their steps to `classify`.
-- An operation that A denies keeps its room until its `Origin` is replaced,
-  because denials do not reach the origin yet.
+- An operation that A denies gives its room back
+  ([a denied request](Checkpoints-W3-daemon-wiring.md#a-denied-request)).
 - A lease holder that names a new checkpoint in every pass uses up the 16
   frames: each release is discharged and then not reused. The holder must keep a
   checkpoint for two passes (stated at `RetentionLease`); `CheckpointLeaser` does
@@ -588,13 +588,8 @@ the names of the copies it found.
 7. Removing the directory of an earlier journal that holds nothing any more. Its
    last instance is never sealed, so it is never trimmed. Until then an epoch ends
    at 4096 streams.
-8. **Denials do not reach the origin** (review round 2, N5). Each denied request
-   keeps its announced room until the `Origin` is replaced. On an empty stream
-   with 64 MiB instances 4 of them fill 2 instances, 9 fill 4 and 37 fill 16;
-   then every `Submit` is `ErrFull`. A denial is an everyday answer, so this is
-   **required before roles run with retention**. It is not a small change: it
-   needs a final state for a denied operation, the reply routed from the carrier
-   (`Observe` drops it today) and bound to its session, and a rule for `BUSY`,
-   after which A may still grant a repeated request.
+8. Denials reach the origin: done
+   ([a denied request](Checkpoints-W3-daemon-wiring.md#a-denied-request)). Before, each kept
+   its announced room: on an empty stream with 64 MiB instances 37 of them filled 16.
 9. Counted room for a snapshot set that an earlier lifetime began (Room for a
    snapshot set).

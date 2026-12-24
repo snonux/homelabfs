@@ -38,7 +38,7 @@ func TestBuiltAdapterRefusesEveryStep(t *testing.T) {
 		parts := strings.Split(s.Contract, ":")
 		req := SmokeRequest{Protocol: smokeProtocol, PlanHash: mustHash(p), Plan: p, Step: s, Operation: parts[1], Volume: parts[2]}
 		want := "is not built"
-		if req.Operation == "preflight" || req.Operation == "L01" {
+		if contains([]string{"preflight", "create", "L01", "L10"}, req.Operation) {
 			want = "not proven" // the fixture has no authorization, and there is no agent
 		}
 		r, err := (ProcessSmokeAdapter{}).Invoke(ctx, req)
