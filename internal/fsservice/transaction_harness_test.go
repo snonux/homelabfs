@@ -61,6 +61,16 @@ func (l *txLog) Empty() (bool, error) {
 	return len(l.volatile)+len(l.durable) == 0, l.unreadable
 }
 
+// Holds reads the unsynced frames too.
+func (l *txLog) Holds(authority record.Hash) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.unreadable != nil {
+		return false, l.unreadable
+	}
+	return origintxn.HoldsAuthority(slices.Concat(l.durable, l.volatile), authority)
+}
+
 // txBarrier is one cache domain.
 type txBarrier struct {
 	mu      sync.Mutex
@@ -151,6 +161,12 @@ type txHarness struct {
 	barriers []*txBarrier
 	verifier *txVerifier
 	memory   *origintxn.Memory
+	gate     *txGate
+	base     logicalview.Config // of the first authority
+	lineage  []record.NormalAuthority
+	launches uint64
+	copies   []origintxn.Equivalent // what every B so far had retained
+	gone     []record.Launch
 
 	mu      sync.Mutex
 	cond    *sync.Cond
@@ -163,6 +179,7 @@ type txHarness struct {
 	// at runs before message n (from 1, both directions) moves and reports
 	// whether to lose it. count is n; errs collects refused deliveries.
 	at    func(n int) bool
+	next  func(n int) bool // at, from the next reopen on
 	count int
 	twice bool
 	errs  []error
@@ -257,6 +274,12 @@ func txBaseline(v txconformance.VolumeSpec, position fsapi.Position) storage.Sna
 	return out
 }
 
+func (v *txVerifier) count() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.published
+}
+
 func newTxHarness(t testing.TB, fx txconformance.Fixture, configureView func(*logicalview.Config), configure func(*TransactionConfig)) (*txHarness, error) {
 	view, viewConfig, verifier, err := txView(fx, configureView)
 	if err != nil {
@@ -264,10 +287,9 @@ func newTxHarness(t testing.TB, fx txconformance.Fixture, configureView func(*lo
 	}
 	h := &txHarness{t: t, fx: fx, view: view, verifier: verifier, log: &txLog{}}
 	h.cond = sync.NewCond(&h.mu)
-	journals := func(node, volume record.UUID) record.OriginStream {
-		return record.OriginStream{Cluster: viewConfig.Authority.Cluster, Volume: volume, Generation: uid(2), Configuration: uid(3), Epoch: 1, Origin: node, Journal: uid(420)}
-	}
-	h.config = TransactionConfig{View: view, Authority: viewConfig.Authority, Baseline: sha256.Sum256([]byte("baseline")), Journals: journals, Log: h.log, Carrier: h, FreshHistory: true, Clock: fixedClock{}}
+	h.base, h.gate, h.launches = viewConfig, &txGate{}, 600
+	h.lineage = []record.NormalAuthority{viewConfig.Authority}
+	h.config = TransactionConfig{View: view, Authority: viewConfig.Authority, Baseline: sha256.Sum256([]byte("baseline")), Journals: txJournals(viewConfig.Authority), Log: h.log, Carrier: h, FreshHistory: true, Clock: fixedClock{}, Gate: h.gate}
 	for _, v := range fx.Volumes {
 		h.config.Views = append(h.config.Views, TransactionView{ID: v.RWView, Volume: v.Volume}, TransactionView{ID: v.ROView, Volume: v.Volume, ReadOnly: true})
 	}
@@ -282,7 +304,7 @@ func newTxHarness(t testing.TB, fx txconformance.Fixture, configureView func(*lo
 	if h.TransactionService, err = NewTransactionService(h.config); err != nil {
 		return nil, err
 	}
-	h.memory = origintxn.NewMemory(origintxn.NewStreams(viewConfig.Authority.OwnerPartner, journals), viewConfig.Authority)
+	h.memory = origintxn.NewMemory(origintxn.NewStreams(viewConfig.Authority.OwnerPartner, h.config.Journals), viewConfig.Authority)
 	done := make(chan struct{})
 	go func() { defer close(done); h.wire() }()
 	t.Cleanup(func() {
@@ -327,17 +349,18 @@ func (h *txHarness) wire() {
 			continue
 		}
 		crash := h.crash && m.Grant.Kind == record.TxnInstallKind
+		service, memory := h.TransactionService, h.memory
 		h.mu.Unlock()
 		var errs []error
 		if crash {
-			h.Close()
+			service.Close()
 		} else {
 			if !h.lost() {
-				errs = append(errs, h.memory.Handle(m))
+				errs = append(errs, memory.Handle(m))
 			}
-			for _, reply := range h.memory.Outbox() {
+			for _, reply := range memory.Outbox() {
 				if !h.lost() {
-					errs = append(errs, h.Deliver(reply))
+					errs = append(errs, service.Deliver(reply))
 				}
 			}
 		}
@@ -462,7 +485,15 @@ func (h *txHarness) CrashAfterDecision() {
 	h.crash = true
 }
 
-var errNoResume = errors.New("the transaction chain cannot be resumed after a restart")
-
-// Restart is the named gap of this slice.
-func (h *txHarness) Restart() error { return errNoResume }
+// Restart restarts A and waits until it serves again.
+func (h *txHarness) Restart() error {
+	if err := h.reopen(uid(6), uid(8)); err != nil {
+		return err
+	}
+	select {
+	case <-h.Resumed():
+		return nil
+	case <-h.t.Context().Done():
+		return h.t.Context().Err()
+	}
+}

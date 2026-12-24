@@ -3,6 +3,7 @@ package fsservice
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -35,12 +36,12 @@ func (f *txFixture) ordinaryStage(file fsapi.ObjectID) logicalview.Stage {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	a := f.config.Authority
+	a := f.TransactionService.config.Authority
 	serial := uint64(1)
 	if p.Cut != nil {
 		serial = p.Cut.Slot.Serial + 1
 	}
-	return logicalview.Stage{Slot: record.OrderedSlot{Authority: f.view.AuthorityHash(), Sequencer: a.Sequencer, Serial: serial}, Previous: p.Cut, Origin: f.config.Journals(a.Sequencer.Node, file.Home), OriginLaunch: a.Sequencer, Recipient: a.OwnerPartner,
+	return logicalview.Stage{Slot: record.OrderedSlot{Authority: f.view.AuthorityHash(), Sequencer: a.Sequencer, Serial: serial}, Previous: p.Cut, Origin: f.TransactionService.config.Journals(a.Sequencer.Node, file.Home), OriginLaunch: a.Sequencer, Recipient: a.OwnerPartner,
 		Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
 }
 
@@ -108,6 +109,72 @@ func ordinaryStageAt(t *testing.T, at string) {
 	w.drain(nil)
 	if out := wait(t, c); out.State != fsapi.Committed || f.Err() != nil {
 		t.Fatalf("%+v %v", out, f.Err())
+	}
+}
+
+// After a restart the reservation is held again until the successor has
+// protected the result, wherever behind the decision A stopped.
+func TestTransactionSuccessorHoldsTheReservation(t *testing.T) {
+	for _, kind := range []uint16{record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.TxnResultKind} {
+		for _, abort := range []bool{false, true} {
+			t.Run(fmt.Sprintf("kind %d, abort %v", kind, abort), func(t *testing.T) {
+				f, w := openLoose(t)
+				w.register()
+				before := f.before()
+				w.stopAt(kind, abort)
+				if err := f.reopen(uid(6), uid(8)); err != nil {
+					t.Fatal(err)
+				}
+				terminal := func() bool {
+					s := f.TransactionService
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return s.requests[f.identity(1).ID()].terminal != nil
+				}
+				held := 0
+				var ordinary logicalview.Stage
+				if abort { // a COMMIT admits no planner yet
+					ordinary = f.ordinaryStage(before.Entries[one("d/f")])
+				}
+				check := func() {
+					if terminal() {
+						return
+					}
+					held++
+					if err := f.view.WriteRecovery(t.Context(), &bytes.Buffer{}); !errors.Is(err, fsapi.Busy) {
+						t.Fatalf("message %d: exported before the result is protected again: %v", held, err)
+					}
+					if abort {
+						if _, err := f.view.Stage(t.Context(), ordinary); !errors.Is(err, fsapi.Unsupported) {
+							t.Fatalf("message %d: an ordinary write: %v", held, err)
+						}
+					}
+				}
+				check()
+				w.drain(func(origintxn.Message) bool { check(); return false })
+				if !terminal() || held < 10 {
+					t.Fatalf("terminal %v after %d messages, %v", terminal(), held, f.Err())
+				}
+				if done, shut := f.effect(before); done == abort || shut {
+					t.Fatalf("done %v, shut %v", done, shut)
+				}
+				if err := f.view.WriteRecovery(t.Context(), &bytes.Buffer{}); err != nil {
+					t.Fatal(err)
+				}
+				if !abort {
+					ordinary = f.ordinaryStage(before.Entries[one("d/f")])
+				}
+				if _, err := f.view.Stage(t.Context(), ordinary); !errors.Is(err, fsapi.Unsupported) {
+					t.Fatalf("an ordinary write: %v", err)
+				}
+				// The next request gets the view.
+				c := f.Execute(f.request(2, fsapi.Rename, one("d/s"), two("t/s"), txconformance.User, nil))
+				w.drain(nil)
+				if out := wait(t, c); out.State != fsapi.Committed || f.Err() != nil {
+					t.Fatalf("%+v, %v", out, f.Err())
+				}
+			})
+		}
 	}
 }
 

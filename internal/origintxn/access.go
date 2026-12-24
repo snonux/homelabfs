@@ -21,20 +21,24 @@ func (s *Sequencer) Cut() *record.SelectedRef {
 	return &cut
 }
 
-// Frame returns a copy of one exact frame A retains.
+// Frame returns a copy of one exact frame A retains, or of the receipt of a
+// transaction that an earlier authority finished.
 func (s *Sequencer) Frame(ref record.NormalRef) ([]byte, bool) {
 	raw, ok := s.frames[ref]
+	if !ok {
+		raw, ok = s.past[ref]
+	}
 	return bytes.Clone(raw), ok
 }
 
-// SessionOpen reports a protected OPEN session.
-func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool {
-	_, ok := s.sessions[session]
-	return ok
-}
+// SessionOpen reports a protected OPEN session that is not closing or CLOSED.
+func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool { return s.Session(session).Open }
+
+// AffinityOpen reports a protected affinity on every member.
+func (s *Sequencer) AffinityOpen() bool { return len(s.affinity) == len(s.members()) }
 
 // Progress is how far one known request has come. Claimed is false until its
-// claim is protected. Stage is zero then and once the reply is terminal.
+// claim is protected, by this chain or an earlier one. Stage is zero then and once the reply is terminal.
 // Commit reports a protected COMMIT that is not terminal yet.
 type Progress struct {
 	Reply   Reply
@@ -49,9 +53,19 @@ func (s *Sequencer) Progress(id record.RequestID) (Progress, bool) {
 	if !ok {
 		return Progress{}, false
 	}
-	p := Progress{Reply: t.lookup(t.id), Claimed: t.claim != nil}
+	p := Progress{Reply: t.lookup(t.id), Claimed: t.claim != nil || t.recovered}
 	switch {
-	case t.result != nil || t.claim == nil:
+	case t.result != nil:
+	case t.adopted != nil:
+		p.Claimed, p.Commit = true, t.adopted.commit
+		p.Stage = fsapi.Deciding
+		if p.Commit {
+			p.Stage = fsapi.Installing
+		}
+	case t.claim == nil:
+		if t.recovered {
+			p.Stage = fsapi.Claimed
+		}
 	case t.decision != nil && t.commit:
 		p.Stage, p.Commit = fsapi.Installing, true
 	case t.decided:

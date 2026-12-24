@@ -58,6 +58,7 @@ const (
 	Committed              // protected COMMIT, published
 	Aborted                // protected ABORT
 	Conflict               // the identity already claims other request bytes
+	Retired                // at or below a durable floor, or the session is CLOSED
 )
 
 // Reply answers one Execute. Origin is the original durable origin, never

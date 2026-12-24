@@ -4,7 +4,8 @@
 > lines 626-961 of the old single file, moved unchanged except rebased links
 > (task v55). **When:** for the byte schemas and phase rules (SN20) and the
 > phase machine (SN23). **Sections:** Byte schemas and phase rules (SN20
-> addendum); Phase machine (SN23 addendum). This summary is not normative; the
+> addendum); Phase machine (SN23 addendum); Filesystem service (W7 addendum);
+> Restart, resume and takeover (W7 addendum). This summary is not normative; the
 > text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
@@ -305,12 +306,12 @@ owner may override.*
    path resolution: the result, `PENDING`, or `ID_CONFLICT` for other bytes.
    The original origin and the single effect stay fixed. A request without a
    protected OPEN session reserves nothing.
-8. **Not issued.** Kinds 41, CLOSED 40, 46 and 47, closure joins (a request
+8. **Not issued.** Kinds 46 and 47, closure joins (a request
    outside the installed closure or its affinity is REJECTED with
-   `PLACEMENT_CONFLICT`), anchor retirement, and terms above 1. Affinity is
-   one fixed manifest version 1 over all members of the installed authority.
-9. **Recovery boundary.** `origintxn.Survey` reads what one origin's durable
-   journal proves. A durable decision whose selection is unknown is reported
+   `PLACEMENT_CONFLICT`) and anchor retirement. Terms above 1 are issued only
+   by a successor for adopted transactions. Affinity is one fixed manifest version 1 over all members of the installed authority.
+9. **Recovery boundary** (resume itself: the last section below).
+   `origintxn.Survey` reads what one origin's durable journal proves. A durable decision whose selection is unknown is reported
    unresolved, never ABORT; adopting it is SN24
    ([Takeover](../Takeover.md#sn24-implementation-decisions)): closure takeover
    selects one verdict per transaction from the recovered cut, and a
@@ -348,7 +349,7 @@ in-memory log with an explicit sync.
 
 ## Filesystem service (W7 addendum)
 
-Status: slice 1 of task W7 (`r15`), 2026-12-22: `fsservice.TransactionService`
+Status: task W7 (`r15`), 2026-12-22: `fsservice.TransactionService`
 implements `fsapi.TransactionService` over `origintxn` and one reservation of
 the owner RAM view (`logicalview.ReserveTransaction`). **No daemon path builds
 it and no configuration key exists**; `TestNoProductionPathBuildsATransactionService`
@@ -384,15 +385,114 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
    message again, and a late duplicate never takes its place.
 6. **Outcome positions.** Positions and the decision record carry the closure's
    slot serial as their sequence: the one order all members share.
-7. **Empty history.** The constructor asks the log itself (`TransactionLog.Empty`)
-   and refuses one with any frame or one it cannot read. The caller still asserts
-   what the service cannot see (`FreshHistory`): no other log of this authority
-   and no other writer.
-8. **Not done yet.** Before anything is wired, a new session or request must pass
-   the closure gate of the snapshot barrier (`normalnode/snapshot_gate.go`),
-   which must not refuse already accepted work. Restart and takeover adoption,
-   session retirement (REJECTED with
-   `UNSUPPORTED_OPERATION`), ordinary operations on the same chain, shared
+7. **Closure gate.** The service requires a `TransactionGate`, the admission
+   gate of the snapshot barrier. While it is closed, a new session or request is
+   REJECTED with `AUTHORITY_UNAVAILABLE` before anything is claimed, so its
+   identity stays unused. Known requests and a resumption go on. `Quiescent`
+   reports that all of them have ended; a failed service never is.
+8. **Session retirement.** One call advances the floor by at most 1024 numbers
+   (one `TxnFloor`) and, with Close, protects the CLOSED record behind it. It
+   changes nothing and answers PENDING while a covered request is open, a close
+   would leave a request above the floor, or another retirement runs. While a
+   floor is under way a new number below it is INDETERMINATE; once it is
+   protected, and for every number of a CLOSED session, the answer is
+   `RETIRED_ID`. A floor frees the requests' index entries, not their frames,
+   and names the results of its own chain only: the `Baseline` binds older ones.
+   CLOSED sessions count against the session limit for good, over restarts too,
+   because every successor protects their records again. A restart with a higher
+   limit admits new ones; forgetting tombstones needs a checkpoint.
+9. **Empty history.** The constructor of a new chain asks the log itself
+   (`TransactionLog.Empty`) and refuses one with any frame or one it cannot read;
+   `ResumeTransactionService` serves the others. The caller still asserts what
+   the service cannot see (`FreshHistory`): no other log of this authority and
+   no other writer.
+10. **Not done yet.** Before anything is wired, `TransactionGate` must be the
+   closure gate of the snapshot barrier (`normalnode/snapshot_gate.go`); only a
+   test gate implements it today. Ordinary operations on the same chain, shared
    locks and handles at a foreign home, and reclaim: a replaced object without
    other names stays in the image as an orphan. The view keeps every published
    version until it is retired, so `Limits.Versions` bounds the transactions.
+
+## Restart, resume and takeover (W7 addendum)
+
+Status: task W7 (`r15`), 2026-12-22: `origintxn.Recover` and `NewSuccessor`,
+`fsservice.RecoverTransactions` and `ResumeTransactionService`. A restart of A
+and a takeover by another node are the same procedure. Nothing is wired. Each
+choice is *decided 2026-12-22 under the owner's delegation; the owner may
+override.*
+
+1. **No second journal, no new record.** The evidence is the origin streams:
+   fragment (it encloses the exact grant), choice and result. A's selections and
+   M's acceptances are RAM and are not needed: a selected slot has a durable
+   choice, so with the journal of every admitted origin the chosen slots are
+   complete exactly when they have no gap.
+2. **A new chain, not a continued one.** A slot names one authority, and a graph
+   accepts a phase only behind fully protected parents. The successor therefore
+   issues each unfinished record again in its own chain at serial 1, with the
+   claimed identity, operation, bound plan, prepared redo and decided outcome
+   unchanged, in a term above every term seen. It is the origin of these records
+   itself, so resumption waits for no third node.
+3. **All authorities are read.** A successor that dies while it protects records
+   again leaves a chain that shows "bound, no decision" where an older chain
+   holds a durable COMMIT. `Recover` folds the verdicts of
+   [SN24](../Takeover/10-v1-controller-and-validation.md) over every authority,
+   oldest first. The control root supplies their list: a journal cannot show
+   that a journal is missing.
+4. **History binding.** The `Baseline` of a successor's chain is the hash of the
+   previous baseline, the previous authority and each of its resolved slots with
+   the outcome. The next recovery computes it again. Evidence that was lost,
+   rolled back or added since is a contradiction and quarantines the closure.
+5. **Successor authority.** The same closure and members, a later registry
+   revision, no lower manifest version, and a higher epoch on every member.
+6. **The memory holder's copy** (`Memory.Seal`), one per authority and origin.
+   It is asked for even if the journal is readable: a journal that lost its end
+   reads like a shorter one, and an answered COMMIT would become an ABORT. A
+   holder that cannot be asked is not gone, so recovery waits. Only a launch that
+   is positively ended, or a holder that reports its RAM lost, is listed in
+   `Gone`; its origins' journals are then taken at the caller's word. A copy
+   names the launch that sealed it. A launch that is not A or B of the authority,
+   such as a holder that restarted with empty RAM, has nothing to seal
+   (`ErrLost`), and its copy does not count. A copy without the choice of a known
+   result is not whole and is refused: M accepts a choice before its result
+   exists. A result
+   without its choice, or a choice without its fragment, is a visible hole and
+   waits as well, unless the copy fills it.
+7. **A lost journal.** The copy replaces it. The caller vouches that the
+   node is excluded and that the holder kept everything since the authority was
+   installed. These frames may exist in RAM only, so `RecoverTransactions` hands
+   them to a required `Retain` hook before anything is served, completed with
+   each choice that only the journal had: the new baseline includes those too, so
+   the kept copies alone give the same history. A disk that
+   returns with a choice its holder never accepted does not match the baseline:
+   it must rejoin, never supply evidence.
+8. **Waiting and quarantine.** Missing evidence decides nothing
+   (`UNAVAILABLE`). Conflicting evidence is `STALE` and quarantines. A chain with
+   kind 46, kind 47 or an ordinary kind 3 grant is refused (`UNSUPPORTED`).
+   Floors and tombstones hold from the successor's first moment, and it issues
+   each of them again.
+9. **Reads.** The successor's view starts at the first baseline with every
+   finished commit replayed. A COMMIT without a result may already have been
+   read, so the view admits no reader from the constructor's return until the
+   effect is published again. The visibility generation never goes back. An
+   adopted transaction, an ABORT too, holds the view's reservation until its
+   result is protected again, and the successor's view refuses ordinary stages.
+   A view with the permanent ledger (`Limits.Ledger`) refuses an ID it knows; the
+   replayed images have no receipt of the open request, so its COMMIT passes and
+   takes its place in the ledger again. A ledger that is smaller than before can
+   be full then: the constructor fails, and a new recovery needs a larger one.
+10. **Receipts.** The result, positions and decision of a finished request name
+   the authority that protected them, so its answer is the same after every
+   restart.
+11. **One start.** A recovered history starts one service, and
+    `ResumeTransactionService` refuses a log that already holds a frame of the
+    successor's authority (`TransactionLog.Holds`): a second service would not
+    know what the first one answered. After a failure the way on is a new
+    recovery for a new authority.
+12. **Limits.** Recovery replays the whole history from the first baseline; a
+    checkpoint of it is not implemented. The history before the last authority
+    is on the disks of its origins only, unless `Retain` kept a copy: if the only
+    disk is lost after a restart, recovery answers `UNAVAILABLE` for good. The
+    caller wires what this code only states: the journals are complete and
+    synced, their writers are sealed or fenced, `Gone` is true, a launch builds
+    one memory holder for an authority and never a second, the images are
+    those of the first baseline, and the list of authorities is complete.
