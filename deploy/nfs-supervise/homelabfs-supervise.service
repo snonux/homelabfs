@@ -34,6 +34,9 @@ Restart=no
 # The default stops the whole unit when the kernel kills the daemon for memory; the
 # supervisor must then answer in its place.
 OOMPolicy=continue
+# The kernel should not take the supervisor itself: then nobody would answer. The supervisor
+# starts the daemon with the normal value.
+OOMScoreAdjust=-900
 # A file has no reader that can die. The directory must exist, on another disk than the
 # volume. Rotate with copytruncate only; never signal this service for it.
 StandardOutput=append:/var/log/homelabfs/supervise.log

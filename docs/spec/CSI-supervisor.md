@@ -3,7 +3,7 @@
 > **What:** the process that keeps a hard mount's address answering when the daemon is
 > gone (summary; the text below decides). **When:** before running, stopping or changing
 > `nfs-supervise`, or writing its service file. **Sections:** what it does on each event,
-> would it restart after a kill, the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
+> one restart after a kill, the host API while it refuses, how long nobody answers, a daemon that hangs, never two servers, the stale admin socket, what the operator
 > sees, the alarms, the service files, open points.
 
 Part of [CSI](CSI.md#servingready-and-what-the-export-answers), whose rule "Always
@@ -27,7 +27,7 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 
 | Event | Result |
 |---|---|
-| The daemon exits or is killed, also cleanly but unasked | Refuse-all at once. It is **not** restarted by itself |
+| The daemon exits or is killed, also cleanly but unasked | Refuse-all at once. It is **not** restarted by itself, but for [one case](#one-restart-after-a-kill) that is off by default |
 | The daemon does not start, the volume cannot be opened, or a parent directory is missing (a pool that is not mounted) | Refuse-all |
 | The `nfs_csi` file or its directory is missing or broken | Refuse-all: the main file names the address and client. No daemon can be started and a stop is refused until SIGHUP finds it repaired |
 | `view` or `read_only` is not the recorded stage's | Refuse-all, with a reason that names the key; no daemon is started. The node can still [unstage](CSI-views.md#read-only-views). Restore the key and send SIGHUP, also if this supervisor was started with the wrong one |
@@ -84,27 +84,40 @@ nothing else is started, and the log says so every minute, with its PID.
 keep its unwritten pages; with `NFS3ERR_IO` it drops them and reports the error to
 `fsync`. Data that `fsync` confirmed is safe either way. But a daemon that died has shown
 that something is wrong, and a loop of crashes would let writes through between
-them. Default taken: refuse, tell, and let an operator decide. **The refusal is not
-durable:** a new supervisor process starts the daemon. So a service manager must not
+them. Default taken: refuse, tell, and let an operator decide; a
+[kill from outside](#one-restart-after-a-kill) can be the exception. **The refusal is not
+durable** without that key: a new supervisor process starts the daemon. So a service manager must not
 restart the supervisor by itself (`Restart=no`); that would be this loop again.
 
-## Would it restart after a kill
+## One restart after a kill
 
-**Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`, slice 1,
-`supervise_verdict.go`). With it, the log gets one line for each daemon that ended, except when it stopped
-cleanly for a SIGHUP or an accepted stop. **It only says so:** nothing is restarted, and the export answers IO first.
+**Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`,
+`supervise_restart.go`). **Not run on any host yet:** leave it off until the
+[steps on Rocky](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill) have passed. With it, the supervisor
+starts a daemon again by itself, **once**, if a SIGKILL from outside ended it and nothing speaks
+against it. The guest's calls wait meanwhile and get no `NFS3ERR_IO`. The log has one line for each
+daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted stop:
 
-| Log line | Meaning |
+| Log line | What follows |
 |---|---|
-| "would restart the daemon by itself" | It was killed by a SIGKILL from outside, and nothing speaks against a restart |
-| "would not restart the daemon by itself", with `because` | The first reason against it |
+| "restarting the daemon by itself, once" | The state is `starting`, then `serving` once the daemon answers the guest from the volume. If it does not within 120 s of the kill, or answers IO, it is ended and the export refuses |
+| "not restarting the daemon by itself", with `because` | Refuse-all, as without the key. The first reason against it is also in `reason` |
 
-The conditions and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). Two
-things to know: the daemon also writes a second line on its standard output,
-`{"no_restart":"<reason>"}`, before it refuses for a reason that only its memory holds; and the
-answer is always "would not" unless the whole volume is on ZFS pools with `failmode=wait`, on FreeBSD.
-The looks take milliseconds. If a disk or the claim store hangs, the host API below begins to answer up
-to 31 s later; the IO does not wait.
+- **All conditions** and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). What
+  is not known counts as a no. So the answer is always no unless the whole volume is on ZFS pools
+  with `failmode=wait`, on FreeBSD, and also after a change of the configuration or of the
+  program since the last start: only SIGHUP takes that over.
+- **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send
+  SIGHUP. Until a daemon that was started by SIGHUP serves, no other kill is followed by a restart,
+  however much time has passed. The log then says "one automatic restart after a kill is allowed again".
+- **`killed.json`** in the `nfs_csi` directory holds the last verdict. With `restarted`, a new supervisor
+  starts the daemon as ever, but the restart is spent. With `refused`, or if the file cannot be read, a new
+  supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written.
+- **No alarm yet** for a restart that worked (slice 3): only the log and `killed.json` show it.
+- The daemon also writes a second line on its standard output, `{"no_restart":"<reason>"}`, before it
+  refuses for a reason that only its memory holds, and `nfs-status` shows its `answer`.
+- The decision comes before refuse-all, so after a kill the IO comes some milliseconds later than without
+  the key, and up to 51 s later if disks or the claim store hang. The state is `ending` meanwhile.
 
 The supervisor reads the key at each start of the daemon. Like the daemon's other output, the second line
 needs a reader: `nfs-serve` run by hand into a pipe that nobody reads could wait on it.
@@ -150,6 +163,7 @@ While its refuse-all server listens, the supervisor also runs the
 | The checks at a start or after the stop of a restart | 10 s for the records' disk and 10 s for the rest | Refuse-all |
 | The look at the volume's lock before refuse-all | 10 s | Refuse-all |
 | The daemon starts | 2 min, or [`nfs_ready_timeout_ms`](Configuration.md#nfs-csi) as the file has it at that start | It is ended |
+| [One restart after a kill](#one-restart-after-a-kill), only with its key | 120 s from the kill until the new daemon serves; then its end, 70 s | It serves, or refuse-all |
 | The daemon ends | 30 s to SIGQUIT, 30 s more to SIGKILL | Reaped: refuse-all, or the new daemon |
 | The daemon [hangs](#a-daemon-that-hangs) or survives SIGKILL; another daemon hangs; the port is taken | **No bound** | The operator, told every minute |
 
@@ -307,6 +321,9 @@ What they do, and any other service file must do:
   the kernel killed the daemon for memory (`OOMPolicy=continue`).
 - **Give it a session of its own** (`daemon(8)`, `setsid`). The kernel sends SIGHUP when a
   terminal is lost, and here that means "start the daemon". `nohup` does not help.
+- **Protect the supervisor when memory is short:** if the kernel took it, nobody would answer.
+  systemd: `OOMScoreAdjust`; it starts the daemon with the normal value. `rc.d`: `protect(1)`,
+  without `-i`, so the daemon is not protected. If that fails, the script only warns.
 - **Log to a file, without a reader.** If the reader of a pipe dies, the supervisor goes on,
   but the daemon writes to the same place: its next line, at the latest in a planned restart,
   ends it with "broken pipe", and the guest gets `NFS3ERR_IO`. A new start then fails the

@@ -557,7 +557,7 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	if h.launches != nil {
 		l.local.guestRefused = d.backend.GuestRefused
 	}
-	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend), provisionHook(d.backend), endRefusedHook(d.backend))
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth), l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
 	return err
 }
 
@@ -634,12 +634,18 @@ func (d *csiServe) wait(ctx context.Context, sigs <-chan os.Signal) error {
 	}
 }
 
-// csiObservation adds what the supervisor asks to the "nfs" observation.
-func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend) func(context.Context) (admin.NFS, error) {
+// csiObservation adds what the supervisor asks to the "nfs" observation. What the export
+// answers is there only with nfs_restart_after_kill.
+func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend, answer bool) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		n, err := nfs(ctx)
 		stage, _ := backend.ClaimIO()
 		n.CSI = &admin.NFSCSI{OperationMS: service.OperationAge().Milliseconds(), ClaimIOStage: stage}
+		if answer {
+			st, failed := backend.Status(ctx, csirecord.ID{}, "")
+			n.CSI.Answer = string(st.Answer)
+			err = errors.Join(err, failed)
+		}
 		return n, err
 	}
 }

@@ -69,6 +69,10 @@ supervise_start()
 		warn "$name has ended; see $homelabfs_supervise_log"
 		return 1
 	fi
+	# When memory is short the kernel should not take the supervisor: then nobody would
+	# answer. Without -d and -i this protects neither the daemon that runs nor a later one.
+	/usr/bin/protect -p "$(check_pidfile "$pidfile" "$command")" ||
+		warn "$name is not protected when memory is short"
 }
 
 # supervise_stop signals the supervisor alone and never kills: it may refuse the stop, and

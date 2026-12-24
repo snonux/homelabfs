@@ -27,7 +27,9 @@ package daemoncli
 //
 // A supervisor that refuses starts the daemon only on SIGHUP. That is not durable: a
 // new supervisor process starts the daemon, whatever the last one did. So nothing may
-// restart the supervisor by itself. The kernel also sends SIGHUP when the terminal of a
+// restart the supervisor by itself. With nfs_restart_after_kill (off by default) the refusal is
+// durable, and a daemon that was killed from outside is started again once
+// (supervise_restart.go). The kernel also sends SIGHUP when the terminal of a
 // supervisor started by hand is lost; give it a session of its own.
 //
 // Nothing here waits for a disk without a bound (within) or for the reader of its
@@ -124,6 +126,13 @@ type supervisor struct {
 	judges    bool   // nfs_restart_after_kill, as of the last start
 	tells     bool   // the last daemon that got ready says what speaks against a restart
 	last      *ended // the daemon that ended last, until the verdict on it; only if judges
+
+	// supervise_restart.go; all but begun and program only if judges.
+	begun    checked       // the configuration that the last daemon was started with
+	program  os.FileInfo   // its program, or nil if that is not known
+	deadline time.Time     // until when the next daemon must serve; zero unless nobody asked for it
+	asked    bool          // the next daemon is one that an operator asked for with SIGHUP
+	no       *killedRecord // a refusal that is not in killedFile yet
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
@@ -356,16 +365,9 @@ func (s *supervisor) run(ctx context.Context) {
 				return
 			}
 		}
+		s.decide(ctx)
 		if s.start {
-			s.tell("starting", "", 0)
-			err := s.prepare(ctx)
-			if err == nil && !s.started {
-				// The supervisor before this one may have refused and been killed
-				// without a usable nfs_csi file, so "clean" proves nothing. After an
-				// accepted stop no stage exists that needs it.
-				err = s.markKilled()
-			}
-			if err != nil {
+			if err := s.begin(ctx); err != nil {
 				s.start, s.reason = false, err.Error()
 			}
 		}
@@ -377,6 +379,32 @@ func (s *supervisor) run(ctx context.Context) {
 		}
 		s.serve(ctx)
 	}
+}
+
+// begin does what comes before a start that is not the answer to a SIGHUP while refusing.
+func (s *supervisor) begin(ctx context.Context) error {
+	if s.deadline.IsZero() {
+		s.tell("starting", "", 0)
+	} else {
+		s.tell("starting", "the only automatic restart: "+s.reason, 0)
+	}
+	err := s.prepare(ctx)
+	if err == nil && !s.started {
+		err = s.recall()
+	}
+	if err == nil && s.startLimit() <= 0 {
+		err = errors.New("the looks took all the time that the guest is to wait")
+	}
+	if err == nil && (!s.started || !s.deadline.IsZero()) {
+		// The supervisor before this one may have refused and been killed
+		// without a usable nfs_csi file, so "clean" proves nothing. After an
+		// accepted stop no stage exists that needs it.
+		err = s.markKilled()
+	}
+	if err != nil && !s.deadline.IsZero() {
+		err = s.notAfterAll(err)
+	}
+	return err
 }
 
 func (s *supervisor) tell(state, reason string, pid int) {
@@ -611,6 +639,9 @@ func (s *supervisor) checkKeys(ctx context.Context, c Config, h *csiHost) error 
 
 // prepare makes a start of the daemon possible, or says why there is none. The
 // caller holds the records' lock, unless there is none yet.
+//
+// It can still refuse an automatic restart that decide allowed, for the same reasons: what
+// decide saw may have changed since.
 func (s *supervisor) prepare(ctx context.Context) error {
 	if s.rec == nil {
 		if err := s.attach(ctx); err != nil {
@@ -625,11 +656,17 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		if volumeHeld(c.Config) {
 			return c, errVolumeHeld
 		}
+		if !s.deadline.IsZero() {
+			if err := s.asStarted(c); err != nil {
+				return c, err
+			}
+		}
 		return c, removeStaleSocket(c.Config)
 	}, nil)
 	if err != nil {
 		return err
 	}
+	s.begun = c
 	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
 	s.judges = c.NFSRestartAfterKill
 	s.ready = superviseReadyTimeout
