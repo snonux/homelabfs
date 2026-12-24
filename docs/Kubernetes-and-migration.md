@@ -32,7 +32,7 @@ Partner roles (memory recipient M and replica partner B) are relative to A and t
 
 The f3s workloads run in Rocky Linux bhyve guests r0/r1/r2 on FreeBSD f0/f1/f2. Existing persistent paths are predominantly hostPath PVs below `/data/nfs/k3svolumes`, backed by NFS. A FreeBSD FUSE mount alone is not visible inside the guests.
 
-Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes each view from its own staged mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. The NFS guest gate passed on f3 on 2026-12-23; r0 to r2 have not run it.
+Selected transport since 2026-12-17: the colocated Rocky guest mounts HomelabFS over a host-only NFS connection, served by the HomelabFS daemon on its own FreeBSD host ([plan](NFS-guest-path.md)). It replaces virtio-9p. Kubernetes publishes each view from its own staged mount only after the colocated host reports ServingReady; publication never requests ownership. The existing CARP-backed remote NFS path is not the intended HomelabFS data path. Exporting raw ZFS backing directories would bypass coordination and is forbidden. Pass the NFS guest gate on a host pair before deploying workloads there: it passed on f3 on 2026-12-23; f0 to f2 with r0 to r2 have not run it.
 
 Compatibility testing must cover the full path from a Linux pod through the guest transport to HomelabFS and ZFS, including credentials, locks, caching, sync, and workload rescheduling. Existing ReadWriteOnce hostPath declarations are not a replacement for storage-level fencing. Keep k3s and HomelabFS coordination storage independently bootstrappable.
 
@@ -59,8 +59,8 @@ existing workload PV, backing path or replication identity. Use synthetic test
 data only. Cleanup acts on a durable run-owned manifest and checks identities.
 Keep existing NFS, stunnel, CARP, mount monitors and workload mappings unchanged.
 Canary installation on shared hosts needs a separately reviewed plan that
-accounts for resources and possible effects on existing services. The guest
-keeps its stock kernel.
+accounts for resources and possible effects on existing services, and waits for
+the NFS guest gate on that host. The guest keeps its stock kernel.
 
 ## Canary acceptance
 
