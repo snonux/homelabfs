@@ -567,7 +567,7 @@ func TestCertificatesGoAhead(t *testing.T) {
 	w.connect(launchA, launchB, -1)
 	ahead()
 	w.run()
-	if len(w.log) != n+1 || w.log[n] != "word" {
+	if got := fmt.Sprint(w.log[n:]); got != fmt.Sprintf("[word phase %d phase %d]", record.TxnSessionKind, record.NormalAcceptanceKind) { // the grant comes again
 		t.Fatalf("beside an open slot: %q", w.log[n:])
 	}
 }

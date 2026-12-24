@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -49,8 +50,8 @@ type Config struct {
 	// Deliver takes a message for a phase role of this node other than B's memory.
 	Deliver func(context.Context, origintxn.Message) error
 	// Said is called on A after each word of B, so also after each READY with B: a run may
-	// begin now, A must send again what B did not answer, and what is Stuck gets its
-	// answer. err is a failure to read certificates back, which may pass. Nil: nobody asks.
+	// begin now, A must send again the fragment that B did not answer, and what is Stuck
+	// gets its answer. The messages of a phase slot go again by themselves (Ready). err is a failure to read certificates back, which may pass. Nil: nobody asks.
 	Said func(ctx context.Context, err error)
 }
 
@@ -60,11 +61,22 @@ type End struct {
 	hash  record.Hash
 	book  book
 	order sync.Mutex // on B: held from taking what goes out until it is sent
+	sends sync.Mutex // on A: orders sent and what goes over a new session
+	sent  []sent     // on A: all that went to other nodes for the newest phase grant
 
 	mu    sync.Mutex
 	grant record.NormalRef // on A: the last grant whose M is B
 	row   [][]byte         // what B lacked then
 	asked *record.SelectedRef
+	fresh bool // B gave no word on this session yet
+}
+
+// sent is a message of A, as it went or was to go.
+type sent struct {
+	kind   origintxn.Kind
+	grant  record.NormalRef
+	to     record.Launch
+	frames [][]byte
 }
 
 // New returns this node's end.
@@ -87,16 +99,59 @@ func New(c Config) (*End, error) {
 func (e *End) IsSequencer(l record.Launch) bool { return l == e.c.Authority.Sequencer }
 
 // Ready begins a session with peer: B gives its word, and A forgets what it asked before.
+// A sends the peer all its messages of the newest phase slot again, in their order. The
+// newest one alone would not do: a peer that never got the grant cannot take what follows
+// it. Each role answers a repeat with its first answer, so that brings back what the other
+// side sent and lost as well. To B they go behind its first word, which says what B has.
 func (e *End) Ready(ctx context.Context, peer record.Launch, s Sender) error {
 	e.mu.Lock()
 	if peer == e.c.Authority.OwnerPartner {
-		e.asked = nil
+		e.asked, e.fresh = nil, true
 	}
 	e.mu.Unlock()
+	if e.c.Machine != nil && peer != e.c.Authority.OwnerPartner {
+		return e.repeat(ctx, peer, s)
+	}
 	if e.c.Partner == nil || peer != e.c.Authority.Sequencer {
 		return nil
 	}
 	return e.Say(ctx, s)
+}
+
+func (e *End) repeat(ctx context.Context, peer record.Launch, s Sender) error {
+	e.sends.Lock()
+	defer e.sends.Unlock()
+	for _, m := range e.sent {
+		if m.to != peer {
+			continue
+		}
+		if err := e.all(ctx, m, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keep notes m for repeat. A new grant ends the slot before it; a late answer about an
+// older slot, or one that is there already, changes nothing.
+func (e *End) keep(m sent) {
+	same := func(x sent) bool { return x.kind == m.kind && x.grant == m.grant && x.to == m.to }
+	switch {
+	case slices.ContainsFunc(e.sent, same):
+	case len(e.sent) > 0 && e.sent[0].grant == m.grant:
+		e.sent = append(e.sent, m)
+	case m.kind == origintxn.MsgGrant:
+		e.sent = []sent{m}
+	}
+}
+
+func (e *End) all(ctx context.Context, m sent, s Sender) error {
+	for _, f := range m.frames {
+		if err := e.Data(ctx, m.to, f, s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Control takes an OrderKnown or OrderCertificates of from. An error is one of the
@@ -168,10 +223,27 @@ func (e *End) flush(ctx context.Context, s Sender, word bool) error {
 
 // heard hands B's word to the Machine. If it answers the last part, the next one follows.
 func (e *End) heard(ctx context.Context, from record.Launch, p record.OrderKnown, s Sender) error {
+	e.mu.Lock()
+	fresh := e.fresh && !p.Lost
+	e.fresh = false
+	e.mu.Unlock()
 	if err := e.c.Locked(ctx, func() error {
-		return e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost})
+		if err := e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost}); err != nil || !fresh {
+			return err
+		}
+		e.sends.Lock()
+		defer e.sends.Unlock()
+		if len(e.sent) > 0 && e.sent[0].to == from {
+			e.Opened(e.sent[0].grant) // the word may have made the row shorter
+		}
+		return nil
 	}); err != nil {
 		return err
+	}
+	if fresh {
+		if err := e.repeat(ctx, from, s); err != nil {
+			return err
+		}
 	}
 	e.mu.Lock()
 	next := e.asked == nil || p.Last != nil && *p.Last == *e.asked // else B did not take it: no answer to an answer
@@ -288,7 +360,8 @@ func opening(m record.Launch, frame []byte) (record.NormalRef, bool, error) {
 }
 
 // Send sends a message of this node's phase engine or origin to m.To. The caller holds the
-// lock, under which the message was made. An error leaves the message to be sent again.
+// lock, under which the message was made. What A sends goes again over the next session
+// (Ready), also after an error. s is nil if there is no session now.
 func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
 	frames, err := e.book.out(m)
 	if err != nil {
@@ -297,12 +370,16 @@ func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
 	if m.Kind == origintxn.MsgGrant && m.Memory && e.c.Machine != nil && m.To == e.c.Authority.OwnerPartner {
 		e.Opened(m.Grant)
 	}
-	for _, f := range frames {
-		if err := e.Data(ctx, m.To, f, s); err != nil {
-			return err
-		}
+	out := sent{m.Kind, m.Grant, m.To, frames}
+	if e.c.Machine != nil {
+		e.sends.Lock()
+		defer e.sends.Unlock()
+		e.keep(out)
 	}
-	return nil
+	if s == nil {
+		return nil
+	}
+	return e.all(ctx, out, s)
 }
 
 // Frame takes a frame about a phase grant (Phase) that from created, and hands on the
