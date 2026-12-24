@@ -136,7 +136,8 @@ The questions asked:
 - **Red on purpose**, in the last commit, alone: `TestRemovalOfANeighboursControl` (R1),
   `TestRemovalLinkAfterTheMark` (R2), `TestProbeReadsBackFromTheServer` (P1). Do not merge that commit before the
   cures.
-- QUICKSET
+- `python3 tools/quickset.py` with lint passed on `b687971d`, the commit before the red one, in 342 s,
+  with 279 s for the package (P4). On the red one, `08f19f98`, vet and lint pass.
 
 ## Not checked
 
