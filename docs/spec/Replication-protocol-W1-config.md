@@ -154,7 +154,8 @@ is one node lifetime's side of the RC12 Installer's I3 and V1
   dropped, role state reset, closure statuses forgotten), then reports
   INSTALLING under the successor's hash. Before task 255 nothing routed it,
   and a caller handing InstallLocal the bare `authz.Authorizer` left
-  `Replication` on the predecessor.
+  `Replication` on the predecessor. With the client path, data on this
+  node's disk refuses I3 before anything is touched: the predecessor stays.
 - **V1** reports SERVING for the install its attempt's I3 made, only for
   a manifest that installation lists and this launch created. It is bound
   to `Replication`'s install generation, not only the hash:

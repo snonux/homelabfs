@@ -118,6 +118,8 @@ the producer. A read may come from the machine's cache; no step here can tell.
   view makes a pass due**, with or without new slots.
 - **A frame** goes from A's `FrameStore` if its claim is retired, its slot is *below* K, and its exact reference (stream, number, hash) is among
   those that the capture of *this* pass read from A's disk (E2, E3). A frame that is not among them stays.
+- **A pass without a new checkpoint** (Z1: claims left over, no new slot) has no capture. It reads the same streams up to K in the same way
+  before the turn, and what it read counts as E2 and E3. The release's own read is not enough: it does not see A's stream.
 - **An entry of the memory role** goes as in 6c2. **An entry of the ledger or the answers table never goes**; a claim's ID gets state 3.
 
 Hashes are made before the turn: published claims and kept versions never change. A claim that is left for a later pass lies in an artifact that is
@@ -135,6 +137,8 @@ who asks later how far a copy goes, and nobody does. They stand, with their text
   state remembers that a view of this lifetime published, and `build` refuses from then on, until 6e. The normal exit still ends without `Busy`.
   *Another node* that a transition makes A never published in this lifetime. So 6a's check also runs in `installChanging`, on the way of every
   install: with the client path no node installs a new authority over data. No daemon wires a transition today. 6a lets the *same* authority pass.
+  Such a refusal is known before anything is touched: it leaves the running authority alone, and it is kept, so a repeat does not read the disk
+  again. If only this second look meets a read error at the start, the daemon runs unready, reports it and looks again, as 6a does.
 - **7. Trimmed frames (U3; built, 6c5a).** There are two ways to a trim: `StartCatchUp` with `Retention`, and `ReplicationConfig.Retention`. Each is
   an error together with `Retirement`, until a trim waits for memory role and view. The daemon's key `all_origin_retention` alone supplies no trim.
 - **8. A damaged newest checkpoint of a full view (D7; built, 6c5c).** *Cure:* the right bytes under the name, see "When the view is full".
@@ -567,4 +571,5 @@ Each is the one that fails closed or does less.
    its own copy, where they join it without a gap. Until then: `ad5`.
 6. *Slice 3 (O is A):* then B is the memory role. It must release by its own copy of A's stream, and
    before a reservation as well; A must know that B has room before it grants. Until
-   that is designed, a claim with O = A is not retired.
+   that is designed, a claim with O = A is not retired. And since a turn takes all claims at or below K or none (Z1), one such
+   claim would stop every retirement from then on, and the view fills up. So slice 3 needs that design before A takes calls.

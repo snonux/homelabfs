@@ -3,14 +3,18 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Task 9d5, slice 6c5a: what must be refused before the view may retire (conditions 1 and
@@ -108,13 +112,14 @@ func TestTheSameViewAgainAfterRetirement(t *testing.T) {
 }
 
 // Condition 1 for a node that never published in this lifetime: with the client path the
-// disk is asked on every way to an authority. A node that is refused has none installed.
+// disk is asked on every way to an authority. A refusal leaves the installed one alone (V2).
 // The same authority passes, and so does an empty disk.
 func TestTransitionOverEarlierData(t *testing.T) {
 	c, _, ofC := written(t, 9832)
 	successor := another(c.authority)
 	look := func(disk segment.Backend) *Replication {
 		n := c.hosts[roleC]
+		n.earlier = earlierFinding{} // another disk: another daemon
 		if err := n.takeJournal(&ClientOptions{Journal: disk}); err != nil {
 			t.Fatal(err)
 		}
@@ -127,14 +132,120 @@ func TestTransitionOverEarlierData(t *testing.T) {
 	if err := overTransition(t, r, successor, c.authority); err == nil || !strings.Contains(err.Error(), ErrEarlierData.Error()) {
 		t.Fatalf("over data: %v", err)
 	}
-	if r.Installed() {
-		t.Fatal("an authority is left")
-	}
 	if err := r.Install(successor); !errors.Is(err, ErrEarlierData) {
 		t.Fatalf("over data, without a transition: %v", err)
 	}
+	if a, _, _, _ := r.installedAt(); a.ManifestVersion != c.authority.ManifestVersion || !r.Installed() {
+		t.Fatal("the installed authority is gone")
+	}
 	if err := look(diskWith(t, nil)).Install(successor); err != nil {
 		t.Fatalf("an empty disk: %v", err)
+	}
+}
+
+// V2: the refusal is known before anything is touched, so A goes on with its view, its
+// sessions and its writers.
+func TestRefusedInstallLeavesTheRunningOne(t *testing.T) {
+	c, _, _ := written(t, 9833)
+	n := c.hosts[roleA]
+	if err := n.takeJournal(&ClientOptions{Journal: c.disks[roleA]}); err != nil {
+		t.Fatal(err)
+	}
+	view := n.repl.clientClosure()
+	_, _, before, _ := n.repl.installedAt()
+	for range 2 {
+		if err := n.repl.Install(another(c.authority)); !errors.Is(err, ErrEarlierData) {
+			t.Fatal(err)
+		}
+	}
+	if _, _, now, _ := n.repl.installedAt(); now != before || n.repl.clientClosure() != view || n.repl.Ready() != nil {
+		t.Fatal("something of the running authority changed")
+	}
+	r, err := c.create(roleC, "after the refusal")
+	if err != nil || c.code(r) != fsapi.OK {
+		t.Fatalf("a write after the refusal: %v", err)
+	}
+}
+
+// looks counts the scans of a disk and fails that of number bad.
+type looks struct {
+	segment.Backend
+	n, bad int
+}
+
+func (l *looks) OpenDir(ctx context.Context, name string) (vfs.Dir, error) {
+	if name == "." {
+		if l.n++; l.n == l.bad {
+			return nil, errors.New("input/output error")
+		}
+	}
+	return l.Backend.OpenDir(ctx, name)
+}
+
+// V1: whoever asks, a finding is kept for its authority, and a pass of another authority
+// does not take it away.
+func TestEverySecondLookIsKept(t *testing.T) {
+	c, _, ofC := written(t, 9834)
+	disk := &looks{Backend: diskWith(t, ofC)}
+	n := c.hosts[roleC]
+	if err := n.takeJournal(&ClientOptions{Journal: disk}); err != nil {
+		t.Fatal(err)
+	}
+	next := another(c.authority)
+	want := func(scans int, a record.NormalAuthority, refused bool, ask func(record.NormalAuthority) error) {
+		t.Helper()
+		if err := ask(a); errors.Is(err, ErrEarlierData) != refused || !refused && err != nil {
+			t.Fatal(err)
+		}
+		if disk.n != scans {
+			t.Fatalf("%d scans, not %d", disk.n, scans)
+		}
+	}
+	node := func(a record.NormalAuthority) error { return n.refuseEarlierData(t.Context(), a) }
+	want(1, next, true, n.repl.Install)
+	want(1, next, true, n.repl.Install)
+	want(1, next, true, node)
+	want(2, c.authority, false, n.repl.Install)
+	want(2, next, true, n.repl.Install)
+	other := another(next)
+	want(3, other, true, node)
+	want(3, other, true, n.repl.Install)
+}
+
+// V1: a disk that fails only the look of the install itself does not stop the daemon. It
+// starts unready, says why, and looks again after the pause.
+func TestStartWithAReadErrorInTheSecondLook(t *testing.T) {
+	c, _, _ := written(t, 9835)
+	r, err := NewReplication(c.nodes[roleC].r.local, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := record.EncodeNormalAuthority(c.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := &looks{Backend: diskWith(t, nil), bad: 2}
+	n := &Node{repl: r, authorityFile: filepath.Join(t.TempDir(), "authority")}
+	if err := errors.Join(os.WriteFile(n.authorityFile, raw, 0o600), n.takeJournal(&ClientOptions{Journal: disk})); err != nil {
+		t.Fatal(err)
+	}
+	start := func() {
+		t.Helper()
+		if err := n.installAtStart(t.Context(), c.authority.Cluster); err != nil {
+			t.Fatalf("the daemon does not start: %v", err)
+		}
+	}
+	start()
+	if disk.n != 2 || r.Installed() {
+		t.Fatalf("%d looks, installed %v", disk.n, r.Installed())
+	}
+	if err := n.refuseEarlierData(t.Context(), c.authority); !errors.Is(err, ErrEarlierData) || !strings.Contains(err.Error(), "the daemon looks again") || disk.n != 2 {
+		t.Fatalf("what the next tick reports, after %d looks: %v", disk.n, err)
+	}
+	n.earlier.next = time.Time{} // the pause ends
+	start()
+	if disk.n != 4 || !r.Installed() {
+		t.Fatalf("%d looks, installed %v", disk.n, r.Installed())
 	}
 }
 

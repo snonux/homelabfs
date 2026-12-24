@@ -222,8 +222,8 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
   `sequencer/holder.go` (who holds the slot, the denial of those behind it),
   `normalnode/slot_holder.go` (the bounded wait, repeated frames, CANCEL, the status),
   `answers.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
-- 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`,
-  `InstallAuthority` and `daemoncli/authority.go`; `earlier_report.go` (what the nodes tell
+- 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`, `InstallAuthority`,
+  `daemoncli/authority.go` and each install (`installChanging`); `earlier_report.go` (what the nodes tell
   A, and A's wait for it).
 - 6b: `normalnode/client_checkpoint.go` over `checkpoint.go`, `CatchUp.inventory`,
   `Machine.Between`, `Receiver.Copy`; `daemoncli/clientio.go` gives it disk and log.
@@ -423,7 +423,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
 | 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
-| 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
+| 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b; [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) |
 
 ### The checkpoint producer beside the clients (6b)
 
@@ -550,7 +550,7 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 
 1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
    order: 6c, `ad5` with 6e; 6d can go beside them.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
-   **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
+   **For 6e:** first [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim): what a copy may be said to hold. A transition asks 6a too (`installChanging`), so over data it is refused; a node that it installed does not tell A that it looked (`selfChecked`), so A would grant nothing. Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
