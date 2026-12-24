@@ -32,8 +32,10 @@ type Order interface {
 // order. Slots bounds its grants, reissues included, and Bytes what all their frames
 // take in one stream of any role (room.go). Session is the connection that all of it
 // came on, or zero: such a run belongs to the closure. First is a successor's
-// run: the first turn of a fresh Order, which waits for room and is never
-// refused. Transaction is false for setup records only, which change no image.
+// run: the first turn of a fresh Order, which waits for room and is refused only for
+// want of B's word. Decided is one with a COMMIT decision that has no protected result:
+// it is never refused. Transaction is false for setup records only, which change no image.
+// Partner is a run with work of A's own at any place, whose M is B.
 type RunRequest struct {
 	Origin      record.Launch
 	Volume      record.UUID
@@ -42,7 +44,9 @@ type RunRequest struct {
 	Bytes       int
 	Session     record.UUID
 	First       bool
+	Decided     bool
 	Transaction bool
+	Partner     bool
 }
 
 // TurnState is what became of a submitted run.
@@ -65,6 +69,8 @@ type Placer func(volume record.UUID, encode Encode) error
 // Turn is one run's hold of the closure.
 type Turn interface {
 	State() TurnState
+	// Err says why the State is TurnFailed.
+	Err() error
 	// Next is the slot of the next grant, and its predecessor.
 	Next() (record.OrderedSlot, *record.SelectedRef)
 	Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error
@@ -118,14 +124,13 @@ func checkOrder(cfg Config) error {
 // Advance goes on after the Order moved: a turn came, was refused, or the Order
 // is poisoned. Without an Order it does nothing that Handle does not do.
 func (s *Sequencer) Advance() {
-	s.dropRefused()
 	if s.err == nil && s.active != nil && s.active.turn.State() == TurnFailed {
-		s.fail(errFailed)
+		s.fail(fmt.Errorf("%w: %w", errFailed, s.active.turn.Err()))
 	}
 	s.pump()
 }
 
-var errFailed = errors.New("origintxn: the closure's order is poisoned")
+var errFailed = errors.New("origintxn: the closure's order goes no further")
 
 // fail latches the first internal failure, for the Order too.
 func (s *Sequencer) fail(err error) {
@@ -200,8 +205,11 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		r.Slots += s.phaseLimit()
 		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
 		r.Transaction = true
+		r.Partner = r.Partner || w.req.Origin == s.cfg.Authority.Sequencer
+		r.Decided = r.Decided || w.adopted != nil && w.adopted.commit
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
+		r.Partner = r.Partner || w.ordinary.Origin == s.cfg.Authority.Sequencer
 		r.Slots += maxReissue
 		r.Bytes += maxReissue * s.slotBytes(setupContent+w.content)
 	case *barrier:
@@ -231,6 +239,10 @@ func (r *run) refuse(s *Sequencer) {
 
 func (t *txn) refused(s *Sequencer) {
 	delete(s.txns, t.id.Request)
+	if planner, ok := s.cfg.Planner.(Adopter); ok && t.adopted != nil {
+		planner.Abandon(t.id)
+	}
+	s.resuming = slices.DeleteFunc(s.resuming, func(x *txn) bool { return x == t })
 	s.reply(t.req.Origin, Reply{ID: t.id, State: Unknown})
 }
 
@@ -309,7 +321,7 @@ func (s *Sequencer) activate() bool {
 			continue
 		}
 		if state == TurnFailed {
-			s.fail(errFailed)
+			s.fail(fmt.Errorf("%w: %w", errFailed, r.turn.Err()))
 			return false
 		}
 		if state == TurnHeld {
