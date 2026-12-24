@@ -2,43 +2,33 @@ package smokeadapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
-	"strings"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// The scripts of L10 after a clean run. Each looks once more, on its machine, at what it is
-// about to take away.
+// The scripts of L10 after a clean run, beside those of views.go and remove.go. Each looks
+// once more, on its machine, at what it is about to take away.
 const (
 	// $1 guest mount, $2 mount ID, $3 device, $4 source. The rule is docs/spec/CSI.md,
 	// "Unmounting": umount -i, never forced or detached.
 	unmountBody = `n=0; while read -r id up dev root at rest; do if [ "$at" = "$1" ]; then n=$((n+1)); [ "$id $dev $root" = "$2 $3 /" ] || no recorded mount; ` +
 		`case "$rest" in *" - nfs $4 "*) ;; *) no recorded source;; esac; fi; done </proc/self/mountinfo; [ $n = 1 ] || no single mount; ` +
 		`e=$(LC_ALL=C umount -i "$1" 2>&1) && s=0 || s=$?; [ $s = 0 ] || { echo "$e" >&2; case "$e" in *"target is busy"*) busy;; esac; no unmount: $s; }`
-	// $1 device: how many mounts of it are left, in all mount namespaces.
-	viewsBody = `cat /proc/[0-9]*/mountinfo 2>/dev/null | grep -cF " $1 / "; :`
-	// $1 configuration, $2 PID file, $3 PID. The daemon ends by itself after SIGTERM and is
-	// never killed.
-	stopBody = `[ "$(cat "$2")" = "$3" ] || no recorded PID; [ "$(ps -ww -o command= -p "$3")" = "` + serveCommand + `" ] || no such daemon; kill -TERM "$3" || no signal; ` +
-		`i=0; while kill -0 "$3" 2>/dev/null || [ -e "$2" ]; do [ $i -lt 15 ] || no end after 15 s; i=$((i+1)); sleep 1; done`
-	// $1 run, $2 volume, $3 and $4 SHA-256 of its mark and configuration, $5 control
-	// directory's name. find crosses no mount and follows no link. The run's directory goes
-	// with its last volume.
-	removeBody = `cd ` + labrunner.SmokeHostRoot + `/"$1" || no run directory; [ -L "$2" ] && no link; [ -O "$2" ] || no volume directory; ` +
-		`[ "$(sha256 -q "$2/run.json")" = "$3" ] || no recorded mark; [ "$(sha256 -q "$2/config.json")" = "$4" ] || no recorded configuration; ` +
-		`[ -e ` + labrunner.SmokeControlRoot + `/"$5.pid" ] && no stopped daemon; ` +
-		`find "$2" -xdev -delete; [ -e "$2" ] && no complete removal; cd ` + labrunner.SmokeControlRoot + ` || no control root; ` +
-		`[ -L "$5" ] && no control directory; find "$5" -xdev -delete; [ -e "$5" ] && no complete removal of the control directory; rmdir ` + labrunner.SmokeHostRoot + `/"$1" 2>/dev/null; :`
 	// $1 guest mount. rmdir takes only an empty directory that is no mount point.
 	rmdirBody = `rmdir "$1" || no empty directory`
 	// $@ paths: which of them are there.
 	residueBody = `for p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi; done`
 )
 
-var deviceText = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+var (
+	deviceText = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+	digestText = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 // readMade reads create's record and refuses one of another plan or volume.
 func readMade(req labrunner.SmokeRequest) (made, error) {
@@ -46,16 +36,20 @@ func readMade(req labrunner.SmokeRequest) (made, error) {
 	if err := labrunner.ReadJSON(madePath(req), &m); err != nil {
 		return m, refused("no record of what create made: %w", err)
 	}
-	if m.PlanHash != req.PlanHash || m.Volume != req.Volume || m.VolumeID != volumeID(req.PlanHash, req.Volume) || m.MountID == 0 || m.DaemonPID < 2 || !deviceText.MatchString(m.Device) {
+	if m.PlanHash != req.PlanHash || m.Volume != req.Volume || m.VolumeID != volumeID(req.PlanHash, req.Volume) || m.MountID == 0 || m.DaemonPID < 2 || !deviceText.MatchString(m.Device) ||
+		!digestText.MatchString(m.MarkSHA256) || !digestText.MatchString(m.ConfigSHA256) {
 		return m, refused("the record of what create made is about something else")
 	}
 	return m, nil
 }
 
 // cleanup is L10 after a clean run: unmount, stop, remove, each only if all before it is
-// proven, and only what create recorded.
+// proven, and only what create recorded. A run that fails keeps its volume, so the daemon
+// is stopped and the volume removed only if every other check of L10 is proven by then.
 func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
-	f.lacks("health-unchanged", noHostHealth)
+	if a.health == nil {
+		f.lacks("health-unchanged", noHostHealth)
+	}
 	v, _ := volumeOf(req)
 	m, err := readMade(req)
 	if err != nil {
@@ -78,15 +72,77 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 		return err
 	}
 	// Every probe has a certified end, and a mount in use cannot be unmounted normally.
-	r.ClientsStopped = true
 	_ = f.note("clients-stopped", "commands", commands, nil)
+	if err := a.disconnected(ctx, t, v, f); err != nil || f.open("clients-stopped") {
+		return err
+	}
+	r.ClientsStopped = true
+	if a.health != nil {
+		seen, err := a.health(ctx, t, v)
+		if err := f.note("health-unchanged", v.Owner, seen, err); err != nil {
+			return err
+		}
+	}
+	if !f.provenBut(req, "volume-deleted", "no-residue") {
+		f.lacks("volume-deleted", "kept with its daemon, because another check is not proven")
+		return nil
+	}
 	if err := t.removeVolume(ctx, v, m, f, r); err != nil || f.open("volume-deleted") {
 		return err
 	}
 	return t.residue(ctx, v, f, r)
 }
 
-// unmountable looks at the daemon and the mount. The export must answer: over one that
+// provenBut reports whether nothing speaks against any finding and every check of the
+// operation was looked at, except for those named.
+func (f findings) provenBut(req labrunner.SmokeRequest, except ...string) bool {
+	for check, why := range f.missing {
+		if len(why) != 0 && !slices.Contains(except, check) {
+			return false
+		}
+	}
+	for _, check := range labrunner.SmokeChecks(req) {
+		if len(f.observed[check]) == 0 && !slices.Contains(except, check) {
+			return false
+		}
+	}
+	return true
+}
+
+// disconnected waits a little until the daemon has no connection left: one that stays is a
+// client that no mount table of this guest shows.
+func (a adapter) disconnected(ctx context.Context, t *Transport, v labrunner.SmokeVolume, f findings) error {
+	open, err := t.connections(ctx, v)
+	for range maxAsks {
+		if err != nil || open == 0 || !pauseFor(ctx, a.pause) {
+			break
+		}
+		open, err = t.connections(ctx, v)
+	}
+	if err == nil && open != 0 {
+		err = refused("the daemon still has %d connections", open)
+	}
+	return f.note("clients-stopped", v.Owner, map[string]uint64{"open_connections": open}, err)
+}
+
+// connections is the daemon's open_connections, which it must say.
+func (t *Transport) connections(ctx context.Context, v labrunner.SmokeVolume) (uint64, error) {
+	out, err := t.read(ctx, Host, "nfs-status", daemonBinary+" nfs-status --config "+v.HostDir+"/config.json")
+	if err != nil {
+		return 0, err
+	}
+	object, err := says("nfs-status", []byte(out))
+	if err != nil {
+		return 0, refused("%w", err)
+	}
+	var open *uint64
+	if err := json.Unmarshal(object["open_connections"], &open); err != nil || open == nil {
+		return 0, refused("nfs-status: open_connections is %.100q", object["open_connections"])
+	}
+	return *open, nil
+}
+
+// unmountable looks at the daemon, at the mount and for every other view of the export. The export must answer: over one that
 // does not, umount could block.
 func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, f findings, r *labrunner.SmokeReceipt) error {
 	host, err := t.hostVersions(ctx, candidate(t.req.Plan))
@@ -114,7 +170,14 @@ func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.Smok
 	}
 	seen, err := t.wholeMount(ctx, v, daemon, tableMount(g))
 	r.Filesystem, r.NFS = seen.Type, &seen
-	return f.note("normal-unpublish", v.Guest, seen, err)
+	if err := f.note("normal-unpublish", v.Guest, seen, err); err != nil || f.open("normal-unpublish") {
+		return err
+	}
+	views, err := t.views(ctx, "views-before", v, m)
+	if err == nil {
+		err = views.only()
+	}
+	return f.note("normal-unpublish", v.Guest+" views before", views, err)
 }
 
 // unpublish unmounts once. The rule allows more attempts only after a restart of the server,
@@ -124,14 +187,14 @@ func (t *Transport) unpublish(ctx context.Context, v labrunner.SmokeVolume, m ma
 	if err != nil {
 		return f.note("normal-unpublish", v.Guest+" unmount", nil, err)
 	}
-	views, err := t.script(ctx, Guest, script{name: "views", body: viewsBody, args: []string{m.Device}})
-	if err == nil && views != "0\n" {
-		err = refused("the guest still has mounts of device %s: %.100q", m.Device, views)
+	views, err := t.views(ctx, "views-after", v, m)
+	if err == nil {
+		err = views.gone()
 	}
 	if err == nil {
 		err = t.unmounted(ctx, v)
 	}
-	return f.note("normal-unpublish", v.Guest+" unmount", map[string]string{"mounts_left": strings.TrimSpace(views)}, err)
+	return f.note("normal-unpublish", v.Guest+" views after", views, err)
 }
 
 func (t *Transport) unmounted(ctx context.Context, v labrunner.SmokeVolume) error {
@@ -140,36 +203,6 @@ func (t *Transport) unmounted(ctx context.Context, v labrunner.SmokeVolume) erro
 		err = refused("%d mounts at %s that create did not make", len(mounts), v.GuestMount)
 	}
 	return err
-}
-
-// removeVolume stops the daemon, looks once more that the volume is the run's and that
-// nothing is mounted at its place in the guest, and removes it.
-func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m made, f findings, r *labrunner.SmokeReceipt) error {
-	const check = "volume-deleted"
-	control, config := labrunner.SmokeControlDir(t.req.Plan.RunID, v.ID), v.HostDir+"/config.json"
-	_, err := t.script(ctx, Host, script{name: "stop", body: stopBody, args: []string{config, pidFile(control), strconv.Itoa(m.DaemonPID)}, effects: true})
-	if err != nil {
-		return f.note(check, v.Owner, nil, err)
-	}
-	out, err := t.read(ctx, Host, "inspect", daemonBinary+" inspect --config "+config)
-	if err != nil {
-		return f.note(check, v.Owner, nil, err)
-	}
-	volume, verr := identity(out, "volume_id")
-	node, nerr := identity(out, "node_id")
-	if verr != nil || nerr != nil || volume != m.VolumeID || node != m.NodeID {
-		return f.note(check, v.Owner, nil, refused("the directory holds another volume: %.300q", out))
-	}
-	if err := t.unmounted(ctx, v); err != nil {
-		return f.note(check, v.Guest, nil, err)
-	}
-	name := control[len(labrunner.SmokeControlRoot)+1:]
-	_, err = t.script(ctx, Host, script{name: "remove", body: removeBody, args: []string{t.req.Plan.RunID, v.ID, m.MarkSHA256, m.ConfigSHA256, name}, effects: true})
-	if err != nil {
-		return f.note(check, v.Owner, nil, err)
-	}
-	r.VolumeDeleted = true
-	return f.note(check, v.Owner, m, nil)
 }
 
 // residue removes the empty mount point and looks at every path that create made.

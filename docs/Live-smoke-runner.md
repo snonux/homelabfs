@@ -280,23 +280,48 @@ daemon PID, mount ID, device, source). The second is written before the mount's 
 A failed step ends `create` and undoes nothing. L10 without the controller's record
 contacts nobody.
 
-**L10 after a clean run** goes on only while all before it is proven:
+**L10 after a clean run** goes on only while all before it is proven. What it cannot prove
+stays as it is, and the runner then asks for preservation, which is A5:
 
 1. No command on the volume has an open end; the daemon serves the recorded volume; the one
    mount has the recorded ID, device and source and passes the mount check.
-2. `unmount` compares them once more in the guest and runs one `umount -i`. In use: L10
-   fails and nothing else is touched. The [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced)
-   allows more attempts only after a restart of the server. The runner then asks for
-   preservation, which is A5. After success no mount of that device is left in any
-   namespace and none at the guest mount.
-3. `stop`: SIGTERM to the recorded PID if it is this daemon, at most 15 s, never killed.
-4. `remove`: `inspect` still names the volume, `run.json` and `config.json` have the recorded
-   digests; then exactly `HOST_DIR` and the control directory go, across no mount. The
-   daemon has no operation that deletes a volume. The run's directory goes with its last
-   volume; the empty mount point goes too. The three fixed roots stay.
+2. `views-before` reads the mount tables of all tasks in the guest and the kernel's list of
+   NFS superblocks. A mount counts if it has the recorded device, whatever its root, or
+   comes from the server's address without showing another port. Beside the recorded mount
+   only its copies may be there: same device, root `/`, source and path. The guest's
+   services with a mount namespace of their own get one, and it goes with the mount.
+3. `unmount` compares ID, device and source once more in the guest and runs one `umount -i`.
+   In use: L10 fails and nothing else is touched. The
+   [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced) allows more attempts
+   only after a restart of the server.
+4. `views-after`: no such mount, copy or superblock is left, nothing is mounted at the guest
+   mount, and `open_connections` of `nfs-status` is 0: `clients-stopped`.
+5. **If any other check of L10 is open or failed, it ends here**, before the daemon is
+   stopped. Nothing proves `health-unchanged` today, for the reason of `health-before`: so a
+   real L10 unmounts, fails, and keeps the daemon and the volume. The rest runs only in
+   tests, which bring the health.
+6. `stop`: SIGTERM to the recorded PID if it is this daemon, at most 15 s, never killed.
+7. `log`: the whole `daemon.log` goes to `smoke-daemon.VOLUME.log` in the plan's evidence
+   directory; its digest, size and end go into the receipt. One over 240 KiB, or one that
+   does not arrive whole, is not removed, and neither is the volume.
+8. `remove` first looks at everything, and one doubt ends it before anything goes: the run's,
+   the volume's and the control directories are no links and the login user's; `run.json` and
+   `config.json` have the recorded digests; no process has this configuration in its command
+   line, and the volume's lock is free (so a daemon started by hand is seen); the host's mount
+   table names neither the run's nor the control directory; host directory, `volume/` and
+   control directory hold exactly the names that create and its daemon make; below them are
+   only directories and files of the login user, each file with one name. A foreign plain
+   file deeper in `volume/` cannot be told from the daemon's own. Then exactly `HOST_DIR` and
+   the control directory go. The daemon has no operation that deletes a volume. The run's
+   directory goes with its last volume.
+9. The empty mount point goes too. The three fixed roots stay.
 
-`health-unchanged` is not proven, for the reason of `health-before`: L10 does its work and
-still fails. **After a boot of the owner** the control directory with `node.json`, the PID
+The last words of each script begin with plan hash, step, volume and a random number, so an
+answer to another sending is not taken for this one. For measurements by hand,
+`HFS_WRITE_SCRIPTS=DIR go test -count=1 -run WriteHostScripts ./internal/smokeadapter` writes
+the host's scripts as files.
+
+**After a boot of the owner** the control directory with `node.json`, the PID
 file and the audit log are gone: the data stays, the daemon does not start, L10 touches
 nothing, and the guest's `hard` mount waits. An operator can write `node.json` again from the
 `node_id` in `config.json`.
@@ -491,7 +516,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 |---|---|---|
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
 | A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
-| A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. No health of a host, for `health-unchanged` |
+| A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. No health of a host, for `health-unchanged`, so a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
 | A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |

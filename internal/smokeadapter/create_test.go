@@ -39,7 +39,7 @@ func (m *machines) mustCreate(t *testing.T) {
 
 var (
 	createScripts  = []string{"host-dir", "node-init", "config", "volume-init", "serve", "mount"}
-	cleanupScripts = []string{"unmount", "views", "stop", "remove", "mount-point", "residue", "residue"}
+	cleanupScripts = []string{"views-before", "unmount", "views-after", "stop", "log", "remove", "mount-point", "residue", "residue"}
 )
 
 func TestCreateAndCleanup(t *testing.T) { createAndCleanup(t, fakeMachines(t)) }
@@ -60,8 +60,7 @@ func createAndCleanup(t *testing.T, m *machines) {
 		t.Errorf("again: %q, %v, %q", r.Message, err, m.sent(t))
 	}
 	r, err := m.step(t, "L10")
-	if err != nil || r.Success || !slices.Equal(r.Checks, []string{"clients-stopped", "normal-unpublish", "volume-deleted", "no-residue"}) ||
-		r.Message != "not proven: health-unchanged ("+noHostHealth+")" || !r.ClientsStopped || !r.VolumeDeleted || !r.NoResidue || r.PreservedFailedData {
+	if err != nil || !r.Success || !slices.Equal(r.Checks, []string{"clients-stopped", "normal-unpublish", "volume-deleted", "no-residue", "health-unchanged"}) || r.Message != "" || !r.ClientsStopped || !r.VolumeDeleted || !r.NoResidue || r.PreservedFailedData {
 		t.Fatalf("L10: %+v, %v", r, err)
 	}
 	if err := labrunner.CheckSmokeMount(m.req.Plan.Live.Volumes[0], r.NFS); err != nil {
@@ -94,7 +93,7 @@ func TestCreateStops(t *testing.T) {
 			if err := os.MkdirAll(m.path("db/run/hfs-smoke-run-f0"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-		}, 1, "hfs-smoke host-dir failed: volume directory", false},
+		}, 1, "host-dir failed: volume directory", false},
 		"run is a link": {func(t *testing.T, m *machines) {
 			if err := os.Symlink(m.dir, m.path("db/run")); err != nil {
 				t.Fatal(err)
@@ -171,24 +170,24 @@ func TestCleanupStops(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, 0, "nfs-status on the host: status 1"},
-		"in use": {func(t *testing.T, m *machines) { m.file(t, "busy", "") }, 1, "in use"},
+		"in use": {func(t *testing.T, m *machines) { m.file(t, "busy", "") }, 2, "in use"},
 		"a view is left": {func(t *testing.T, m *machines) {
 			m.file(t, "view", "70 22 0:52 / /elsewhere rw - nfs 172.31.254.1:/ rw\n")
-		}, 2, "still has mounts"},
+		}, 3, "still has views"},
 		"foreign mount afterwards": {func(t *testing.T, m *machines) {
 			m.file(t, "view", "71 22 0:60 / "+m.path(target)+" rw - tmpfs t rw\n")
-		}, 2, "that create did not make"},
+		}, 3, "that create did not make"},
 		"another daemon": {func(t *testing.T, m *machines) {
 			m.file(t, strings.Replace(pidFile(labrunner.SmokeControlDir("run", "hfs-smoke-run-f0")), labrunner.SmokeControlRoot, "run", 1), "1\n")
-		}, 3, "failed: recorded PID"},
-		"another mark": {func(t *testing.T, m *machines) { m.file(t, "db/run/hfs-smoke-run-f0/run.json", "{}") }, 4, "failed: recorded mark"},
+		}, 4, "failed: recorded PID"},
+		"another mark": {func(t *testing.T, m *machines) { m.file(t, "db/run/hfs-smoke-run-f0/run.json", "{}") }, 6, "failed: recorded mark"},
 		"another configuration": {func(t *testing.T, m *machines) {
 			raw, err := os.ReadFile(m.path("db/run/hfs-smoke-run-f0/config.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			m.file(t, "db/run/hfs-smoke-run-f0/config.json", string(raw)+"\n")
-		}, 4, "failed: recorded configuration"},
+		}, 6, "failed: recorded configuration"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -199,10 +198,10 @@ func TestCleanupStops(t *testing.T) {
 			if err != nil || r.Success || r.VolumeDeleted || r.NoResidue || !strings.Contains(r.Message, tc.want) || !slices.Equal(m.sent(t)[len(createScripts):], cleanupScripts[:tc.sent]) {
 				t.Errorf("%q, %v, sent %q", r.Message, err, m.sent(t)[len(createScripts):])
 			}
-			if r.ClientsStopped != (tc.sent > 2) {
+			if r.ClientsStopped != (tc.sent > 3) {
 				t.Errorf("clients stopped: %v", r.ClientsStopped)
 			}
-			if !m.exists("db/run/hfs-smoke-run-f0/volume/data") || !m.exists(target) || name != "daemon is gone" && m.exists("serving") != (tc.sent < 4) {
+			if !m.exists("db/run/hfs-smoke-run-f0/volume/source/data") || !m.exists(target) || name != "daemon is gone" && m.exists("serving") != (tc.sent < 5) {
 				t.Error("something was taken away")
 			}
 		})
@@ -273,7 +272,7 @@ func TestScriptProof(t *testing.T) {
 // Every script is one that any login shell hands to sh unchanged, and that sh can read.
 func TestScriptsArePlain(t *testing.T) {
 	for name, body := range map[string]string{"host-dir": hostDirBody, "node-init": nodeInitBody, "config": configBody, "volume-init": volumeInitBody, "serve": serveBody,
-		"mount": mountBody, "unmount": unmountBody, "views": viewsBody, "stop": stopBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody} {
+		"mount": mountBody, "unmount": unmountBody, "views-before": viewsBody, "stop": stopBody, "log": logBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody} {
 		c, err := script{name: name, body: body}.command()
 		if err != nil || strings.ContainsAny(body, "'\\!\n") || strings.ContainsAny(rootQuery, "\\!\n") {
 			t.Errorf("%s: %v, %q", name, err, body)

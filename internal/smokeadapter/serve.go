@@ -18,6 +18,9 @@ type adapter struct {
 	ssh    string
 	stage1 func(labrunner.Plan) error
 	pause  time.Duration // before a daemon is asked again
+	// health says of L10's health-unchanged what it saw and why that is no proof. Nothing
+	// answers that yet: it is nil in Serve, so a real L10 unmounts and keeps the volume.
+	health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 }
 
 // Serve answers the one request on in with one receipt on out. Built are preflight and L01,

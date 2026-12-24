@@ -1,6 +1,7 @@
 package smokeadapter
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ import (
 
 // moved are the fixed paths and their places below the directory.
 var moved = [][2]string{{"/var/db/homelabfs-smoke", "db"}, {"/var/run/homelabfs-smoke", "run"}, {"/mnt/hfs-smoke", "mnt"},
-	{"/usr/local/bin/homelabfs", "bin/homelabfs"}, {"/usr/sbin/daemon", "bin/daemon"}, {"/proc/[0-9]*/mountinfo", "mountinfo"}, {"/proc/self/mountinfo", "mountinfo"}}
+	{"/usr/local/bin/homelabfs", "bin/homelabfs"}, {"/usr/sbin/daemon", "bin/daemon"}, {"/proc/[0-9]*/task/[0-9]*/mountinfo", "mountinfo*"}, {"/proc/fs/nfsfs/volumes", "nfsfs"}, {"/proc/self/mountinfo", "mountinfo"}}
 
 const daemonEnv = "HFS_SMOKE_TEST_DAEMON"
 
@@ -34,6 +35,12 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// superblocks is an empty /proc/fs/nfsfs/volumes, and superblock the row of the mount in "line".
+const (
+	superblocks = "NV SERVER   PORT DEV          FSID                              FSC\n"
+	superblock  = "v3 ac1ffe01 7d31 0:52         1:0                               no"
+)
 
 // machines is a lab whose two machines do what they are told.
 type machines struct {
@@ -60,6 +67,8 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 		t.Fatal(err)
 	}
 	m := &machines{l, dir}
+	m.adapter.health = func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) { return "the test says so", nil }
+	m.req.Plan.EvidenceDir = t.TempDir()
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(m.path("pid")); err == nil {
 			_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
@@ -88,6 +97,7 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	m.authorize(t)
 	m.req.Plan.Live.Volumes[0].NFSClient, m.req.Plan.Live.Volumes[0].MaxBytes = "172.31.254.2", 16<<20
 	m.file(t, "mountinfo", otherLine)
+	m.file(t, "nfsfs", superblocks)
 	m.file(t, "line", strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1))
 	m.programs(t, start)
 	return m
@@ -107,8 +117,10 @@ func (m *machines) programs(t *testing.T, start string) {
 		// Digests are those of the text before its paths were moved.
 		"sha256": `case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
 		"daemon": `[ "$1 $2" = "-f -p" ] || exit 1; export f="$3"; shift 3; setsid sh -c '` + start + ` "$@" & echo $! >"$f"; echo $! >"$T/pid"; wait; unlink "$f"' x "$@" </dev/null >/dev/null 2>&1 &`,
-		"mount":  `[ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"`,
-		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
+		// On the host it is only asked for the table, which Linux writes the same way.
+		"mount":  `[ "$M $1" = "host -p" ] && { cat /proc/self/mounts "$T/hostmounts" 2>/dev/null; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
+		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/copy" ] && unlink "$T/mountinfo.copy"; [ -e "$T/superblock-stays" ] || head -n 1 "$T/nfsfs" >"$T/new" && mv "$T/new" "$T/nfsfs"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
+		"lockf":  `[ "$1 $2 $3 $4 $5" = "-k -n -s -t 0" ] && [ -e "$6" ] || exit 69; flock -n "$6" "$7" || exit 75`,
 		// The one use is rootQuery.
 		"python3": `id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
 	} {
@@ -150,7 +162,7 @@ func (m *machines) sent(t *testing.T) []string {
 	t.Helper()
 	var names []string
 	for _, c := range m.calls(t) {
-		if _, rest, ok := strings.Cut(c, `echo "hfs-smoke `); ok {
+		if _, rest, ok := strings.Cut(c, `echo "$0 `); ok {
 			name, _, _ := strings.Cut(rest, " ")
 			names = append(names, name)
 		}
@@ -191,6 +203,7 @@ func fakeDaemon(dir string, args []string) {
 		NodeID   string `json:"node_id"`
 		VolumeID string `json:"volume_id"`
 		Volume   string `json:"volume_dir"`
+		Control  string `json:"control_dir"`
 		Listen   string `json:"nfs_listen"`
 		Bytes    int64  `json:"nfs_logical_bytes"`
 	}
@@ -198,8 +211,11 @@ func fakeDaemon(dir string, args []string) {
 	ready := filepath.Join(dir, "serving")
 	switch args[0] {
 	case "volume-init":
-		fail(os.Mkdir(c.Volume, 0o700))
-		fail(os.WriteFile(filepath.Join(c.Volume, "data"), nil, 0o600))
+		for _, d := range []string{"", "reservations", "source", "workspaces"} {
+			fail(os.Mkdir(filepath.Join(c.Volume, d), 0o700))
+		}
+		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
+		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
 	case "inspect":
 		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":\"g\"}\n", c.NodeID, c.VolumeID)
@@ -207,11 +223,17 @@ func fakeDaemon(dir string, args []string) {
 		if _, err := os.Stat(filepath.Join(dir, "dies")); err == nil {
 			fail(io.ErrUnexpectedEOF)
 		}
+		lock, err := os.Open(filepath.Join(c.Volume, "volume.json"))
+		fail(err)
+		fail(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+		fail(os.WriteFile(filepath.Join(c.Control, "admin-"+c.VolumeID+".audit.jsonl"), nil, 0o600))
 		end := make(chan os.Signal, 1)
 		signal.Notify(end, syscall.SIGTERM)
 		fail(os.WriteFile(ready, nil, 0o600))
+		fmt.Println("serving")
 		<-end
 		_ = os.Remove(ready)
+		fmt.Println("closed")
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
@@ -219,8 +241,12 @@ func fakeDaemon(dir string, args []string) {
 			fmt.Println(strings.NewReplacer(`"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
 			return
 		}
+		connections, err := os.ReadFile(filepath.Join(dir, "connections"))
+		if err != nil {
+			connections = []byte("0")
+		}
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
-		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, digest(string(program)))
+		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, connections, digest(string(program)))
 	}
 }

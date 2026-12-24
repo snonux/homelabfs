@@ -1,7 +1,9 @@
 package smokeadapter
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,8 +17,11 @@ type script struct {
 	// body is a constant of this package and goes to sh in single quotes, whatever the
 	// login shell is: it has no such quote, no backslash, exclamation mark or line break
 	// (csh). "no WHERE" ends it as failed, "busy" as having changed nothing.
-	body    string
-	args    []string // $1 and so on; checked by plainArgument
+	body string
+	args []string // $1 and so on; checked by plainArgument
+	// tag is $0 and begins the last words. script makes one for each time that something is
+	// sent, so an answer of another run, volume, step or attempt is not taken for this one.
+	tag     string
 	stdin   []byte
 	effects bool
 	daemon  bool // command.daemon
@@ -31,16 +36,30 @@ const scriptDone, scriptFailed, scriptBusy = 0, 10, 11
 // plainArgument is what every shell takes literally.
 var plainArgument = regexp.MustCompile(`^[A-Za-z0-9/:=,._-]+$`)
 
-func (s script) words(end string) string { return "hfs-smoke " + s.name + " " + end }
+func (s script) words(end string) string {
+	return cmp.Or(s.tag, plainTag) + " " + s.name + " " + end
+}
+
+// plainTag is the tag of a script that is written out to be run by hand.
+const plainTag = "hfs-smoke"
+
+// newTag is for one sending of a script: whose it is, and a number that no other has.
+func (t *Transport) newTag() (string, error) {
+	once := make([]byte, 8)
+	if _, err := rand.Read(once); err != nil {
+		return "", refused("%w", err)
+	}
+	return fmt.Sprintf("%s:%.12s:%s:%s:%x", plainTag, t.req.PlanHash, t.req.Step.ID, t.req.Volume, once), nil
+}
 
 func (s script) command() (command, error) {
-	for _, a := range s.args {
+	for _, a := range append([]string{cmp.Or(s.tag, plainTag)}, s.args...) {
 		if !plainArgument.MatchString(a) {
 			return command{}, refused("%s: not a plain argument: %q", s.name, a)
 		}
 	}
-	line := fmt.Sprintf(`sh -c 'no() { echo "%s $*"; exit %d; }; busy() { echo "%s"; exit %d; }; %s; echo "%s"' hfs-smoke`,
-		s.words("failed:"), scriptFailed, s.words("busy"), scriptBusy, s.body, s.words("done"))
+	line := fmt.Sprintf(`sh -c 'no() { echo "$0 %[1]s failed: $*"; exit %[2]d; }; busy() { echo "$0 %[1]s busy"; exit %[3]d; }; %[4]s; echo "$0 %[1]s done"' %[5]s`,
+		s.name, scriptFailed, scriptBusy, s.body, cmp.Or(s.tag, plainTag))
 	return command{name: s.name, line: strings.Join(append([]string{line}, s.args...), " "), ends: []int{scriptDone, scriptFailed, scriptBusy},
 		effects: s.effects, daemon: s.daemon, proof: s.proof, busy: func(r Result) bool { return r.Exit == scriptBusy }}, nil
 }
@@ -75,6 +94,11 @@ var errBusy = errors.New("in use")
 
 // script runs s and returns what it printed before its last words.
 func (t *Transport) script(ctx context.Context, m Machine, s script) (string, error) {
+	tag, err := t.newTag()
+	if err != nil {
+		return "", err
+	}
+	s.tag = tag
 	c, err := s.command()
 	if err != nil {
 		return "", err
@@ -88,7 +112,7 @@ func (t *Transport) script(ctx context.Context, m Machine, s script) (string, er
 	case scriptBusy:
 		return said, refused("%s on the %s: %w", s.name, m, errBusy)
 	case scriptFailed:
-		return said, refused("%s on the %s: %.300s: %q", s.name, m, last, r.Stderr[max(0, len(r.Stderr)-500):])
+		return said, refused("%s on the %s: %.300s: %q", s.name, m, strings.TrimPrefix(last, tag+" "), r.Stderr[max(0, len(r.Stderr)-500):])
 	}
 	return said, nil
 }

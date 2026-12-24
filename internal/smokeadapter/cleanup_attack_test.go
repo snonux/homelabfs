@@ -1,9 +1,10 @@
 package smokeadapter
 
 // Attacks of the review of slice A3: what L10 can take away, and when it is asked again.
-// A name that ends in Today holds a finding as it is now.
+// The findings E1 to E6 of that review are cured; the tests that held them are turned round.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -27,9 +28,11 @@ func TestCleanupAttacks(t *testing.T) {
 		"RemovalFollowsNoLink":         removalFollowsNoLink,
 		"LostAnswerEndsCleanup":        lostAnswerEndsCleanup,
 		"CleanupsAtTheSameTime":        cleanupsAtTheSameTime,
-		"MountsThatStayToday":          mountsThatStayToday,
-		"RemovalTakesWhatIsThereToday": removalTakesWhatIsThereToday,
-		"RemovalThoughL10FailsToday":   removalThoughL10FailsToday,
+		"MountsThatStay":               mountsThatStay,
+		"RemovalTakesWhatCreateMade":   removalTakesWhatCreateMade,
+		"NoRemovalIfL10Fails":          noRemovalIfL10Fails,
+		"DaemonStartedByHand":          daemonStartedByHand,
+		"LogIsKept":                    logIsKept,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -99,7 +102,7 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, "stop failed: such daemon") {
 				t.Errorf("%q, %v", r.Message, err)
 			}
-			if err := exec.Command("kill", "-0", strconv.Itoa(c.Process.Pid)).Run(); err != nil || !m.exists(volumeAt+"/volume/data") || !m.exists("serving") {
+			if err := exec.Command("kill", "-0", strconv.Itoa(c.Process.Pid)).Run(); err != nil || !m.exists(volumeAt+"/volume/source/data") || !m.exists("serving") {
 				t.Errorf("something ended or is gone: %v", err)
 			}
 		})
@@ -125,9 +128,9 @@ func changedRecord(t *testing.T) {
 		"device as a net": {func(r *made) { r.Device = "0:52 / /" }, 0},
 		"source":          {func(r *made) { r.Source = "172.31.254.9:/" }, 0},
 		"source as a net": {func(r *made) { r.Source = "*" }, 0},
-		"no mark":         {func(r *made) { r.MarkSHA256 = "" }, 3},
-		"mark":            {func(r *made) { r.MarkSHA256 = sum(nil) }, 4},
-		"configuration":   {func(r *made) { r.ConfigSHA256 = sum(nil) }, 4},
+		"no mark":         {func(r *made) { r.MarkSHA256 = "" }, 0},
+		"mark":            {func(r *made) { r.MarkSHA256 = sum(nil) }, 6},
+		"configuration":   {func(r *made) { r.ConfigSHA256 = sum(nil) }, 6},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -135,14 +138,15 @@ func changedRecord(t *testing.T) {
 			m.mustCreate(t)
 			m.record(t, tc.change)
 			r, err := m.step(t, "L10")
-			if err != nil || r.Success || r.VolumeDeleted || !slices.Equal(m.sent(t)[len(createScripts):], cleanupScripts[:tc.sent]) || !m.exists(volumeAt+"/volume/data") {
+			if err != nil || r.Success || r.VolumeDeleted || !slices.Equal(m.sent(t)[len(createScripts):], cleanupScripts[:tc.sent]) || !m.exists(volumeAt+"/volume/source/data") {
 				t.Errorf("%q, %v, sent %q", r.Message, err, m.sent(t)[len(createScripts):])
 			}
 		})
 	}
 }
 
-// The removal follows no link, wherever it is, and a file with a second name keeps it.
+// The removal follows no link, and a link or a file with a second name in what it would take
+// stops it before anything goes.
 func removalFollowsNoLink(t *testing.T) {
 	outside := func(t *testing.T, m *machines) string {
 		dir := m.path("outside")
@@ -161,17 +165,21 @@ func removalFollowsNoLink(t *testing.T) {
 	}{
 		"links in the volume": {func(t *testing.T, m *machines) {
 			out := outside(t, m)
-			must(t, os.Symlink(out, m.path(volumeAt, "volume/link")))
-			must(t, os.Symlink("../../../../outside", m.path(volumeAt, "volume/up")))
-			must(t, os.Link(out+"/deep/kept", m.path(volumeAt, "volume/second")))
-			must(t, os.Symlink(out, m.path(m.control(), "link")))
-		}, true, "outside/deep/kept"},
-		"the volume's directory is a link": {func(t *testing.T, m *machines) { swap(t, m, volumeAt) }, false, "elsewhere/volume/data"},
+			must(t, os.Symlink(out, m.path(volumeAt, "volume/source/link")))
+			must(t, os.Symlink("../../../../../outside", m.path(volumeAt, "volume/source/up")))
+		}, false, "outside/deep/kept"},
+		"a file with a second name": {func(t *testing.T, m *machines) {
+			must(t, os.Link(outside(t, m)+"/deep/kept", m.path(volumeAt, "volume/source/second")))
+		}, false, volumeAt + "/volume/source/data"},
+		"a link in the control directory": {func(t *testing.T, m *machines) {
+			must(t, os.Symlink(outside(t, m), m.path(m.control(), "link")))
+		}, false, volumeAt + "/volume/source/data"},
+		"the volume's directory is a link": {func(t *testing.T, m *machines) { swap(t, m, volumeAt) }, false, "elsewhere/volume/source/data"},
 		"the control directory is a link":  {func(t *testing.T, m *machines) { swap(t, m, m.control()) }, false, "elsewhere/node.json"},
 		"another volume of the run is there": {func(t *testing.T, m *machines) {
-			must(t, os.MkdirAll(m.path("db/run/hfs-smoke-run-f1/volume"), 0o700))
-			m.file(t, "db/run/hfs-smoke-run-f1/volume/data", "")
-		}, true, "db/run/hfs-smoke-run-f1/volume/data"},
+			must(t, os.MkdirAll(m.path("db/run/hfs-smoke-run-f1/volume/source"), 0o700))
+			m.file(t, "db/run/hfs-smoke-run-f1/volume/source/data", "")
+		}, true, "db/run/hfs-smoke-run-f1/volume/source/data"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -191,7 +199,7 @@ func (m *machines) losing(t *testing.T, name string) {
 	t.Helper()
 	raw, err := os.ReadFile(m.adapter.ssh)
 	must(t, err)
-	lose := "case \"$remote\" in *'echo \"hfs-smoke " + name + " done\"'*) exit 255;; esac\n"
+	lose := "case \"$remote\" in *'echo \"$0 " + name + " done\"'*) exit 255;; esac\n"
 	i := strings.LastIndex(string(raw), "exit $s")
 	j := strings.Index(string(raw), `s=$?`)
 	if i < 0 || j < 0 {
@@ -201,9 +209,9 @@ func (m *machines) losing(t *testing.T, name string) {
 }
 
 // After a lost answer the end is unknown, and nobody goes on: not this L10 and none later,
-// also not with whole answers.
+// also not with whole answers. Only views-before is not among them: nothing was changed yet.
 func lostAnswerEndsCleanup(t *testing.T) {
-	for i, name := range []string{"unmount", "views", "stop", "remove", "mount-point"} {
+	for _, name := range []string{"unmount", "views-after", "stop", "log", "remove", "mount-point"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -214,7 +222,7 @@ func lostAnswerEndsCleanup(t *testing.T) {
 			if _, err := m.step(t, "L10"); !isUncertain(err) {
 				t.Fatalf("%v", err)
 			}
-			want := cleanupScripts[:i+1]
+			want := cleanupScripts[:slices.Index(cleanupScripts, name)+1]
 			must(t, writeProgram(m.adapter.ssh, string(whole)))
 			for range 2 {
 				if r, err := m.step(t, "L10"); err == nil && r.VolumeDeleted {
@@ -224,7 +232,7 @@ func lostAnswerEndsCleanup(t *testing.T) {
 			if got := m.sent(t)[len(createScripts):]; !slices.Equal(got, want) {
 				t.Errorf("sent %q, want %q", got, want)
 			}
-			if i < 3 && !m.exists(volumeAt+"/volume/data") {
+			if name != "remove" && name != "mount-point" && !m.exists(volumeAt+"/volume/source/data") {
 				t.Error("the data are gone")
 			}
 		})
@@ -270,70 +278,264 @@ func cleanupsAtTheSameTime(t *testing.T) {
 	}
 }
 
-// E1: after the unmount L10 looks only for the whole export with the mount's own device
-// number. A bind mount of a directory in it, or a second mount of the export with other
-// options, stays, and the daemon is stopped and the volume removed under it.
-func mountsThatStayToday(t *testing.T) {
-	for name, line := range map[string]string{
-		"a directory of it": "70 22 0:52 /a /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049\n",
-		"a second mount":    "71 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049\n",
-	} {
-		m := fakeMachinesWithAgent(t)
-		m.mustCreate(t)
-		m.file(t, "view", line)
-		if r, err := m.step(t, "L10"); err != nil || !r.VolumeDeleted || !r.ClientsStopped {
-			t.Errorf("fixed: %s: %q, %v; turn this test round", name, r.Message, err)
+// E1: any view of the export but the recorded mount and its copies stops L10 before the
+// unmount, and any view at all after it. The daemon and the volume stay.
+func mountsThatStay(t *testing.T) {
+	const (
+		directory = "70 22 0:52 /a /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
+		second    = "71 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
+		byName    = "72 22 0:53 / /elsewhere rw - nfs4 server:/ rw,port=32049,addr=172.31.254.1\n"
+		noPort    = "73 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw\n"
+		other     = "74 22 0:54 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32050,addr=172.31.254.1\n" +
+			"75 22 0:55 / /elsewhere rw - nfs 172.31.254.10:/ rw,port=32049,addr=172.31.254.10\n"
+	)
+	add := func(name, line string) func(*testing.T, *machines) {
+		return func(t *testing.T, m *machines) {
+			raw, _ := os.ReadFile(m.path(name))
+			m.file(t, name, string(raw)+line)
 		}
+	}
+	copied := func(t *testing.T, m *machines) { // what a service with a namespace of its own has
+		m.file(t, "mountinfo.copy", strings.Replace(strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1), "40 22 ", "90 80 ", 1))
+	}
+	for name, tc := range map[string]struct {
+		before func(*testing.T, *machines)
+		sent   int
+		want   string
+	}{
+		"a directory before":    {add("mountinfo.other", directory), 1, "another view"},
+		"a second mount before": {add("mountinfo.other", second), 1, "another view"},
+		"a directory at the same place": {func(t *testing.T, m *machines) {
+			m.file(t, "mountinfo.other", strings.Replace(directory, "/elsewhere", m.path("mnt/hfs-smoke-run-f0"), 1))
+		}, 1, "another view"},
+		"by a name before":            {add("mountinfo.other", byName), 1, "another view"},
+		"no port shown":               {add("mountinfo.other", noPort), 1, "another view"},
+		"a detached one before":       {add("nfsfs", strings.Replace(superblock, "0:52", "0:53", 1)+"\n"), 1, "another view"},
+		"no superblock of the mount":  {func(t *testing.T, m *machines) { m.file(t, "nfsfs", superblocks) }, 1, "does not find the recorded mount"},
+		"unknown list of superblocks": {func(t *testing.T, m *machines) { m.file(t, "nfsfs", "x\n") }, 1, "unknown header"},
+		"a directory after":           {add("view", directory), 3, "still has views"},
+		"a second mount after":        {add("view", second), 3, "still has views"},
+		"a detached one after":        {add("superblock-stays", ""), 3, "still has views"},
+		"a copy that stays":           {copied, 3, "still has views"},
+		"a connection that stays":     {add("connections", "1"), 3, "still has 1 connections"},
+		"a copy that goes":            {func(t *testing.T, m *machines) { copied(t, m); m.file(t, "copy", "") }, len(cleanupScripts), ""},
+		"other exports":               {add("mountinfo.other", other), len(cleanupScripts), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := fakeMachinesWithAgent(t)
+			m.mustCreate(t)
+			tc.before(t, m)
+			r, err := m.step(t, "L10")
+			done := tc.want == ""
+			if err != nil || !strings.Contains(r.Message, tc.want) || r.Success != done || r.ClientsStopped != done || r.VolumeDeleted != done || m.exists(volumeAt) == done || m.exists("serving") == done {
+				t.Errorf("%q, %v", r.Message, err)
+			}
+			if got := m.sent(t)[len(createScripts):]; !slices.Equal(got, cleanupScripts[:tc.sent]) {
+				t.Errorf("sent %q", got)
+			}
+		})
 	}
 }
 
-// E2: the removal takes whatever is in the volume's directory, also what create did not
-// make, and goes through a link in the place of the run's directory.
-func removalTakesWhatIsThereToday(t *testing.T) {
+// E2: whatever create and its daemon did not make stops the removal before anything goes.
+func removalTakesWhatCreateMade(t *testing.T) {
+	put := func(name string) func(*testing.T, *machines) {
+		return func(t *testing.T, m *machines) { m.file(t, strings.Replace(name, "CONTROL", m.control(), 1), "x") }
+	}
 	for name, tc := range map[string]struct {
 		before func(*testing.T, *machines)
-		gone   string
+		want   string
 	}{
-		"evidence beside the volume": {func(t *testing.T, m *machines) { m.file(t, volumeAt+"/evidence.tar", "x") }, volumeAt + "/evidence.tar"},
+		"evidence beside the volume": {put(volumeAt + "/evidence.tar"), "exact contents of the host directory"},
+		"a hidden file":              {put(volumeAt + "/.x"), "exact contents of the host directory"},
+		"an option as a name":        {put(volumeAt + "/-n"), "exact contents of the host directory"},
+		"a name like all four":       {put(volumeAt + "/config.json daemon.log run.json volume"), "exact contents of the host directory"},
+		"a pattern as a name":        {put(volumeAt + "/*"), "exact contents of the host directory"},
+		"a file in the volume":       {put(volumeAt + "/volume/evidence.tar"), "exact contents of the volume"},
+		"a file in the control":      {put("CONTROL/x"), "exact contents of the control directory"},
+		"the log is gone":            {func(t *testing.T, m *machines) { must(t, os.Remove(m.path(volumeAt, "daemon.log"))) }, "log failed: log"},
+		"a pipe in the volume": {func(t *testing.T, m *machines) {
+			must(t, exec.Command("mkfifo", m.path(volumeAt, "volume/source/p")).Run())
+		}, "plain files"},
+		"mounted in the volume": {func(t *testing.T, m *machines) {
+			m.file(t, "hostmounts", "x "+m.path(volumeAt, "volume/in")+" nullfs rw 0 0\n")
+		}, "place without mounts"},
+		"the volume mounted elsewhere": {func(t *testing.T, m *machines) {
+			m.file(t, "hostmounts", m.path(volumeAt)+" /elsewhere nullfs rw 0 0\n")
+		}, "place without mounts"},
+		"mounted in the control": {func(t *testing.T, m *machines) { m.file(t, "hostmounts", "x "+m.path(m.control())+" tmpfs rw 0 0\n") }, "place without mounts"},
+		"the control root is a link": {func(t *testing.T, m *machines) {
+			must(t, os.Rename(m.path("run"), m.path("elsewhere")))
+			must(t, os.Symlink(m.path("elsewhere"), m.path("run")))
+		}, "directory but a link"},
 		"the run is a link to a kept copy": {func(t *testing.T, m *machines) {
 			must(t, exec.Command("cp", "-a", m.path("db/run"), m.path("evidence")).Run())
 			must(t, os.Rename(m.path("db/run"), m.path("first")))
 			must(t, os.Symlink(m.path("evidence"), m.path("db/run")))
-		}, "evidence/hfs-smoke-run-f0/volume/data"},
+		}, "directory but a link"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := fakeMachinesWithAgent(t)
+			m.mustCreate(t)
+			tc.before(t, m)
+			before := m.tree(t)
+			r, err := m.step(t, "L10")
+			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) {
+				t.Errorf("%q, %v", r.Message, err)
+			}
+			// Only the daemon's PID file goes, by its own end.
+			if after := m.tree(t); after != strings.Replace(before, "./"+m.control()+".pid\n", "", 1) {
+				t.Errorf("something is gone:\n%s\nbefore:\n%s", after, before)
+			}
+		})
+	}
+}
+
+// tree lists all that is below the two roots of the host.
+func (m *machines) tree(t *testing.T) string {
+	t.Helper()
+	c := exec.Command("sh", "-c", "find ./db/ ./run/ | sed s,//*,/,g | sort")
+	c.Dir = m.dir
+	out, err := c.Output()
+	must(t, err)
+	return string(out)
+}
+
+// E3: a run that fails keeps its volume and its daemon. Today nothing proves
+// health-unchanged, so this is what a real L10 does.
+func noRemovalIfL10Fails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
+		want   string
+	}{
+		"nobody can say": {nil, "health-unchanged (" + noHostHealth + ")"},
+		"it changed": {func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) {
+			return "worse", refused("worse")
+		}, "health-unchanged (f0: worse)"},
 	} {
 		m := fakeMachinesWithAgent(t)
+		m.adapter.health = tc.health
 		m.mustCreate(t)
-		tc.before(t, m)
-		if !m.exists(tc.gone) {
-			t.Fatalf("%s: %s is not there", name, tc.gone)
-		}
-		if r, err := m.step(t, "L10"); err != nil || !r.VolumeDeleted || m.exists(tc.gone) {
-			t.Errorf("fixed: %s: %q, %v; turn this test round", name, r.Message, err)
+		r, err := m.step(t, "L10")
+		if err != nil || r.Success || !r.ClientsStopped || r.VolumeDeleted || r.NoResidue || !strings.Contains(r.Message, tc.want) || !strings.Contains(r.Message, "kept with its daemon") ||
+			!m.exists(volumeAt+"/volume/source/data") || !m.exists("serving") || !slices.Equal(m.sent(t)[len(createScripts):], cleanupScripts[:3]) {
+			t.Errorf("%s: %q, %v, sent %q", name, r.Message, err, m.sent(t))
 		}
 	}
 }
 
-// E3: L10 cannot prove health-unchanged and knows it before it contacts anybody. It still
-// removes the volume of a run that fails by that.
-func removalThoughL10FailsToday(t *testing.T) {
-	m := fakeMachinesWithAgent(t)
-	m.mustCreate(t)
-	r, err := m.step(t, "L10")
-	if err != nil || r.Success || !strings.Contains(r.Message, noHostHealth) || !r.VolumeDeleted || m.exists(volumeAt) {
-		t.Errorf("fixed: %q, %v; turn this test round", r.Message, err)
+// E5: somebody starts a daemon again after stop. The look sees it by its configuration, and
+// by the volume's lock if it has the same volume from another configuration.
+func daemonStartedByHand(t *testing.T) {
+	for name, tc := range map[string]struct{ config, want string }{
+		"same configuration": {volumeAt + "/config.json", "end of all processes with this configuration"},
+		"a copy of it":       {"copy.json", "its lock is taken"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := fakeMachinesWithAgent(t)
+			m.mustCreate(t)
+			// Between stop and remove: when the log is read, the daemon is there again.
+			raw, err := os.ReadFile(m.path(volumeAt, "config.json"))
+			must(t, err)
+			moved := strings.NewReplacer(labrunner.SmokeHostRoot, m.path("db"), labrunner.SmokeControlRoot, m.path("run")).Replace(string(raw))
+			m.file(t, "copy.json", moved)
+			ssh, err := os.ReadFile(m.adapter.ssh)
+			must(t, err)
+			start := `case "$remote" in *'echo "$0 log done"'*) "$T/bin/homelabfs" nfs-serve --config "$T/` + tc.config + `" --disposable-validation </dev/null >/dev/null 2>&1 & echo $! >"$T/byhand"; sleep 1;; esac` + "\nline="
+			must(t, writeProgram(m.adapter.ssh, strings.Replace(string(ssh), "\nline=", "\n"+start, 1)))
+			t.Cleanup(func() { _ = exec.Command("sh", "-c", "kill $(cat "+m.path("byhand")+")").Run() })
+			r, err := m.step(t, "L10")
+			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) || !m.exists("serving") || !m.exists(volumeAt+"/volume/source/data") {
+				t.Errorf("%q, %v", r.Message, err)
+			}
+		})
 	}
 }
 
-// E6: the last words name neither run, volume nor attempt.
-func TestLastWordsAreTheSameForAllToday(t *testing.T) {
-	var lines []string
-	for _, volume := range []string{"hfs-smoke-run-f0", "hfs-smoke-run-f1"} {
-		c, err := script{name: "remove", body: removeBody, args: []string{"run", volume}}.command()
-		must(t, err)
-		lines = append(lines, strings.TrimSuffix(c.line, volume))
+// E4: the whole log of the daemon is on the controller before it goes on the host, and one
+// that cannot be copied is not removed.
+func logIsKept(t *testing.T) {
+	const name = "smoke-daemon.hfs-smoke-run-f0.log"
+	for what, tc := range map[string]struct {
+		before func(*testing.T, *machines)
+		want   string
+	}{
+		"copied":       {func(*testing.T, *machines) {}, ""},
+		"no last line": {func(t *testing.T, m *machines) { m.appendLog(t, "\n\nhalf a line") }, ""},
+		"too large":    {func(t *testing.T, m *machines) { m.appendLog(t, strings.Repeat("x", maxLog)) }, "small enough"},
+		"changed on the way": {func(t *testing.T, m *machines) {
+			must(t, os.Rename(m.path("bin/sha256"), m.path("bin/sha256.true")))
+			must(t, writeProgram(m.path("bin/sha256"), "#!/bin/sh\ncase \"$2\" in *daemon.log) echo 0;; *) exec sha256.true \"$@\";; esac\n"))
+		}, "did not arrive whole"},
+		"copy is there": {func(t *testing.T, m *machines) {
+			must(t, os.WriteFile(filepath.Join(m.req.Plan.EvidenceDir, name), []byte("old"), 0o600))
+		}, "file exists"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			m := fakeMachinesWithAgent(t)
+			m.mustCreate(t)
+			tc.before(t, m)
+			r, err := m.step(t, "L10")
+			kept, _ := os.ReadFile(filepath.Join(m.req.Plan.EvidenceDir, name))
+			if tc.want != "" {
+				if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) || !m.exists(volumeAt+"/daemon.log") || len(kept) > 3 {
+					t.Errorf("%q, %v, kept %d bytes", r.Message, err, len(kept))
+				}
+				return
+			}
+			var seen map[string]json.RawMessage
+			var k keptLog
+			must(t, json.Unmarshal(r.Evidence["volume-deleted"], &seen))
+			must(t, json.Unmarshal(seen["f0 daemon log"], &k))
+			if err != nil || !r.VolumeDeleted || !strings.HasPrefix(string(kept), "serving\n") || !strings.HasSuffix(string(kept), "closed\n") || k != (keptLog{name, sum(kept), len(kept), string(kept)}) {
+				t.Errorf("%q, %v, kept %q, %+v", r.Message, err, kept, k)
+			}
+		})
 	}
-	if lines[0] != lines[1] {
-		t.Error("fixed: turn this test round")
+}
+
+func (m *machines) appendLog(t *testing.T, text string) {
+	t.Helper()
+	f, err := os.OpenFile(m.path(volumeAt, "daemon.log"), os.O_WRONLY|os.O_APPEND, 0)
+	must(t, err)
+	_, err = f.WriteString(text)
+	must(t, err)
+	must(t, f.Close())
+}
+
+// E6: the last words are one sending's own: those of the same script for another plan, step
+// or volume, or of an earlier attempt, prove nothing.
+func TestLastWordsAreOneSendingsOwn(t *testing.T) {
+	req := labrunner.SmokeRequest{PlanHash: strings.Repeat("a", 64), Volume: "hfs-smoke-run-f0", Step: labrunner.Step{ID: "L10-0"}}
+	mine := &Transport{req: req}
+	tag, err := mine.newTag()
+	must(t, err)
+	s := script{name: "remove", body: ":", tag: tag}
+	c, err := s.command()
+	must(t, err)
+	out, err := exec.Command("sh", "-c", c.line).Output()
+	must(t, err)
+	if err := s.proof(Result{Stdout: out}); err != nil || !strings.HasPrefix(string(out), "hfs-smoke:aaaaaaaaaaaa:L10-0:hfs-smoke-run-f0:") {
+		t.Errorf("its own words %q: %v", out, err)
+	}
+	for name, change := range map[string]func(*labrunner.SmokeRequest){
+		"attempt": func(*labrunner.SmokeRequest) {},
+		"plan":    func(r *labrunner.SmokeRequest) { r.PlanHash = strings.Repeat("b", 64) },
+		"step":    func(r *labrunner.SmokeRequest) { r.Step.ID = "L10-1" },
+		"volume":  func(r *labrunner.SmokeRequest) { r.Volume = "hfs-smoke-run-f1" },
+	} {
+		other := req
+		change(&other)
+		if s.tag, err = (&Transport{req: other}).newTag(); err != nil || s.proof(Result{Stdout: out}) == nil {
+			t.Errorf("another %s takes them: %v", name, err)
+		}
+	}
+	if s.tag = ""; s.proof(Result{Stdout: out}) == nil {
+		t.Error("no tag takes them")
 	}
 }
 

@@ -4,21 +4,22 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
 
-// E2: something is mounted inside the volume's directory. The removal does not go into it,
-// but takes everything else away before it says that it could not finish. Linux's find
-// stands in for FreeBSD's here.
-func TestRemovalAroundAMountToday(t *testing.T) {
+// E2: something is mounted inside the volume's directory. L10 sees it in the host's mount
+// table and removes nothing, neither in it nor around it. Linux's table stands in for
+// FreeBSD's here.
+func TestNoRemovalAroundAMount(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("NOT TESTED against a mount: needs root")
 	}
 	m := fakeMachines(t)
 	m.mustCreate(t)
-	inside := m.path(volumeAt, "volume/mounted")
+	inside := m.path(volumeAt, "volume/source/mounted")
 	must(t, os.Mkdir(inside, 0o700))
 	type end struct{ message, err string }
 	done := make(chan end)
@@ -33,7 +34,7 @@ func TestRemovalAroundAMountToday(t *testing.T) {
 		}
 		r, err := m.step(t, "L10")
 		_, ferr := os.Stat(inside + "/foreign")
-		foreign, data = ferr == nil, m.exists(volumeAt+"/volume/data")
+		foreign, data = ferr == nil, m.exists(volumeAt+"/volume/source/data")
 		if err != nil {
 			done <- end{r.Message, err.Error()}
 			return
@@ -44,8 +45,7 @@ func TestRemovalAroundAMountToday(t *testing.T) {
 	if e.err != "" || !foreign {
 		t.Fatalf("%+v, the foreign file is there: %v", e, foreign)
 	}
-	if data {
-		t.Errorf("fixed: %q; turn this test round", e.message)
+	if !data || !strings.Contains(e.message, "remove failed: place without mounts") {
+		t.Errorf("the data are there: %v, %q", data, e.message)
 	}
-	t.Log(e.message)
 }
