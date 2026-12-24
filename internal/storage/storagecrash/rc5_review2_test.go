@@ -20,7 +20,7 @@ import (
 // Review of rc5, round 2: N1. A start now accepts a journal without its beginning
 // although the kept record has no floor.
 
-// moment is a copy of a volume between two commands, with nothing in flight.
+// moment is a copy of a volume between two commands, with nothing in flight (quiet).
 type moment struct {
 	name                 string
 	v                    volume
@@ -31,25 +31,22 @@ type moment struct {
 
 func (m moment) firstTrimLost() bool { return m.floor == 0 && m.next != 0 }
 
-// quiet waits until no commit and no trim changes the volume any more.
-func quiet(n *node) storage.Committed {
-	last, since := n.service.Status().Catalog, time.Now()
-	removed := n.service.Trim().Removed
-	for time.Since(since) < 12*time.Millisecond {
-		time.Sleep(time.Millisecond)
-		if c, r := n.service.Status().Catalog, n.service.Trim().Removed; c.Epoch != last.Epoch || r != removed {
-			last, removed, since = c, r, time.Now()
-		}
-	}
-	return last
-}
-
-// grow runs a workload on v and copies it after every step at which the record
-// changed. want follows along.
+// grow runs a workload on v, in step with its committer, and copies it after every
+// step at which the record changed. want follows along. The seed alone decides which
+// moments there are.
 func grow(t *testing.T, name string, v volume, seed uint64, ops int, want map[string][]byte) []moment {
 	t.Helper()
-	n := attach(t, v, nil)
+	return growSlowed(t, name, v, seed, ops, want, 0)
+}
+
+// growSlowed is grow on a disk that is slower by d (slowed).
+func growSlowed(t *testing.T, name string, v volume, seed uint64, ops int, want map[string][]byte, d time.Duration) []moment {
+	t.Helper()
+	n, ctl := attachInStep(t, v)
 	defer n.close()
+	if d > 0 {
+		slowed(t, ctl, d)
+	}
 	n.v.Reuse = true
 	if err := n.start(0); err != nil {
 		t.Fatalf("%s: %v", name, err)
@@ -62,7 +59,10 @@ func grow(t *testing.T, name string, v volume, seed uint64, ops int, want map[st
 			t.Fatalf("%s op %d: %v", name, i, err)
 		}
 		o.applyTo(want)
-		c := quiet(n)
+		if err := quiet(n); err != nil {
+			t.Fatalf("%s op %d: %v", name, i, err)
+		}
+		c := n.service.Status().Catalog
 		if c.Epoch == epoch {
 			continue
 		}
@@ -133,7 +133,8 @@ func TestRC5Review2MixedParts(t *testing.T) {
 				}
 			}
 			if fork == nil {
-				t.Skip("no record with a next_floor and no floor between two commands")
+				// Not a skip: the seed alone decides it, and without it this tests nothing.
+				t.Fatal("fixture: no record with a next_floor and no floor between two commands")
 			}
 			b := grow(t, "b", copyVolume(t, fork.v), seed+100, 60, clone(fork.want))
 			// A volume that the new rule lets in, run on with the key off: many records
@@ -354,8 +355,7 @@ func TestRC5Review2AfterFirstTrimLostThenKill(t *testing.T) {
 			t.Run(fmt.Sprintf("first trim %v, trim=%v", first, on), func(t *testing.T) {
 				v, want := lostCommit(t, first)
 				v.Trim = on
-				reg, ctl := failpoint.NewForTesting()
-				n := attach(t, v, reg)
+				n, ctl := attachInStep(t, v)
 				defer n.close()
 				n.v.Reuse = true
 				if err := n.start(0); err != nil {
@@ -375,8 +375,9 @@ func TestRC5Review2AfterFirstTrimLostThenKill(t *testing.T) {
 						run(op{Kind: "create", Name: fmt.Sprintf("later%d", i)})
 					}
 				}
-				quiet(n)
-				// Killed between the write of the block and its checksum.
+				// Killed between the write of the block and its checksum. The commit and
+				// the trim of the open before it are over (attachInStep), so nothing else
+				// changes the volume while it is copied.
 				held, err := ctl.Enable(failpoint.StoragePayloadWritten, failpoint.Rule{Action: failpoint.Block})
 				if err != nil {
 					t.Fatal(err)
@@ -384,7 +385,11 @@ func TestRC5Review2AfterFirstTrimLostThenKill(t *testing.T) {
 				o := op{Kind: "write", Name: "file", Off: 100, Data: []byte("bbbb")}
 				done := make(chan error, 1)
 				go func() { done <- n.run(o, func(string) {}, func() {}) }()
-				<-held.Triggered()
+				select {
+				case <-held.Triggered():
+				case err := <-done:
+					t.Fatalf("the write did not get to its block: %v", err)
+				}
 				rec := n.service.Status().Catalog
 				killed := copyVolume(t, v)
 				held.Release()

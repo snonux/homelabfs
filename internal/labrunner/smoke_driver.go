@@ -294,8 +294,8 @@ func SmokeChecks(req SmokeRequest) []string {
 	checks := map[string][]string{
 		"preflight": {"stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom", "health-before"},
 		"create":    {"dedicated-volume", "quota", "local-primary", "run-ownership"},
-		"L01":       {"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions", "numeric-identities"},
-		"L02":       {"write-fsync-reopen-checksum"}, "L03": {"mkdir-rmdir", "rename-replace", "truncate", "hardlink", "unlink-open"},
+		"L01":       {"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions"},
+		"L02":       {"write-fsync-reopen-checksum", "numeric-identities"}, "L03": {"mkdir-rmdir", "rename-replace", "truncate", "hardlink", "unlink-open"},
 		"L04": {"uid-gid-mode", "allowed-access", "denied-access"}, "L05": {"flock-contention", "fcntl-contention", "mmap-flush-sync"},
 		"L06": {"sqlite-delete-full", "sqlite-wal-full", "sqlite-reopen-integrity"},
 		"L07": {"sync-contract", "async-catchup"}, "L08": {"checkpoint-inspection", "content-metadata-match"},

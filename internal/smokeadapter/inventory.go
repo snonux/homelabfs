@@ -12,17 +12,10 @@ import (
 
 // inventory is L01: it compares the guest's mount and the owner's daemon with the plan.
 // Then the guest probe opens the mount and compares its root with the inode number that
-// the daemon gives. L01 still fails: nothing proves its other two checks yet.
+// the daemon gives. L01 still fails: nothing proves replicas-ready yet.
 func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
-	f.lacks("numeric-identities", noIdentities)
 	f.lacks("replicas-ready", noReplicas)
-	var v labrunner.SmokeVolume
-	var target labrunner.Target
-	for i := range req.Plan.Live.Volumes {
-		if req.Plan.Live.Volumes[i].ID == req.Volume {
-			v, target = req.Plan.Live.Volumes[i], req.Plan.Targets[i]
-		}
-	}
+	v, target := volumeOf(req)
 	f.needs("live-mount-chain", v.Guest, v.Owner, v.Guest+" mounted root")
 	f.needs("versions", v.Guest, v.Owner, v.Owner+" running daemon")
 	f.needs("owner-ready", v.Owner)
@@ -32,7 +25,7 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 		return err
 	}
 	defer func() { _ = t.Close() }()
-	r.Guest, r.Owner, r.Mount, r.HostDir, r.Export = v.Guest, v.Owner, v.GuestMount, v.HostDir, v.Export
+	identify(r, v)
 	guest, err := t.guestVersions(ctx, target)
 	if err := f.note("versions", v.Guest, guest, err); err != nil {
 		return err
@@ -60,15 +53,7 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 
 // inventoryDaemon asks the running daemon what it serves and which program it runs.
 func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunner.SmokeRequest, v labrunner.SmokeVolume, f findings, r *labrunner.SmokeReceipt) (daemonFacts, error) {
-	daemon, err := t.daemon(ctx, v)
-	// Its digest comes a moment after its first answers. Take all answers again, so that
-	// they are of one daemon.
-	for range maxAsks {
-		if err != nil || daemon.NFS.BinarySHA256 != "" || !pauseFor(ctx, a.pause) {
-			break
-		}
-		daemon, err = t.daemon(ctx, v)
-	}
+	daemon, err := a.askDaemon(ctx, t, v, func(err error) bool { return err != nil })
 	if err == nil {
 		r.Epoch, r.HostFilesystem = daemon.NFS.Epoch, labrunner.SmokeHostFilesystem
 		if err := f.note("versions", v.Owner+" running daemon", daemon.NFS.BinarySHA256, daemon.build(candidate(req.Plan))); err != nil {
@@ -77,6 +62,33 @@ func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunne
 		err = daemon.ready(v)
 	}
 	return daemon, f.note("owner-ready", v.Owner, daemon, err)
+}
+
+// askDaemon asks again while the daemon answers but does not know its program yet, and
+// after an error that enough does not take. All answers are taken again, so that they are
+// of one daemon.
+func (a adapter) askDaemon(ctx context.Context, t *Transport, v labrunner.SmokeVolume, enough func(error) bool) (daemonFacts, error) {
+	daemon, err := t.daemon(ctx, v)
+	for range maxAsks {
+		if isUncertain(err) || err != nil && enough(err) || err == nil && daemon.NFS.BinarySHA256 != "" || !pauseFor(ctx, a.pause) {
+			break
+		}
+		daemon, err = t.daemon(ctx, v)
+	}
+	return daemon, err
+}
+
+// volumeOf is the volume of a request about one, and its guest.
+func volumeOf(req labrunner.SmokeRequest) (labrunner.SmokeVolume, labrunner.Target) {
+	i := slices.IndexFunc(req.Plan.Live.Volumes, func(v labrunner.SmokeVolume) bool { return v.ID == req.Volume })
+	if i < 0 {
+		return labrunner.SmokeVolume{}, labrunner.Target{} // openVolume refuses it
+	}
+	return req.Plan.Live.Volumes[i], req.Plan.Targets[i]
+}
+
+func identify(r *labrunner.SmokeReceipt, v labrunner.SmokeVolume) {
+	r.Guest, r.Owner, r.Mount, r.HostDir, r.Export = v.Guest, v.Owner, v.GuestMount, v.HostDir, v.Export
 }
 
 // maxAsks is how often a daemon is asked again for what it does not know yet, and

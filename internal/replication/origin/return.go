@@ -78,7 +78,9 @@ func (o *Origin) block(err error) {
 
 // Refused notes A's final denial of a request it never granted. The operation
 // keeps its state, but is not in doubt when the session ends, and gives its
-// room back.
+// room back. That ends its Wait, and Status has the first denial from then on
+// (docs/spec/Checkpoints-W3-daemon-wiring.md, "A denied request"). One that was
+// withdrawn before stays withdrawn: both say that it had no grant.
 func (o *Origin) Refused(c record.NormalControl) {
 	r, ok := c.Payload.(record.RequestReply)
 	if !ok || r.State != replyDenied && r.State != replyBusy && r.State != replyUnsupported {
@@ -86,9 +88,13 @@ func (o *Origin) Refused(c record.NormalControl) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if op := o.ops[r.Operation]; op != nil && c.Header == o.peerHeader() && op.grantFrame == nil {
+	if op := o.ops[r.Operation]; op != nil && c.Header == o.peerHeader() && op.grantFrame == nil && !op.refused {
 		op.refused = true
+		if !op.withdrawn {
+			op.denial = &r
+		}
 		o.giveRoom(op)
+		op.finish()
 	}
 }
 

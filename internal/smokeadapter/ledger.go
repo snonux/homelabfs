@@ -22,6 +22,10 @@ type ledger struct {
 	dir, volume, step, planHash string
 }
 
+func ledgerOf(req labrunner.SmokeRequest) ledger {
+	return ledger{dir: req.Plan.StateDir, volume: req.Volume, step: req.Step.ID, planHash: req.PlanHash}
+}
+
 // maxAttempts bounds how often one command is tried in one step. The unmount rule
 // (docs/spec/CSI.md) tries once a second for at most 15 s.
 const maxAttempts = 20
@@ -117,6 +121,28 @@ func (l ledger) admit(r sentRecord) (string, error) {
 		return "", refused("operation record: %w", err)
 	}
 	return key, nil
+}
+
+// ended lists the commands with effects on the volume, of all steps, by the end on record.
+// It is uncertain if one has none.
+func (l ledger) ended() (map[string]endedRecord, error) {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return nil, refused("operation record: %w", err)
+	}
+	all := map[string]endedRecord{}
+	for _, e := range entries {
+		key, ok := strings.CutPrefix(e.Name(), sentPrefix)
+		if !ok || !strings.HasPrefix(key, l.volume+".") {
+			continue
+		}
+		var end endedRecord
+		if err := labrunner.ReadJSON(filepath.Join(l.dir, endedPrefix+key), &end); err != nil {
+			return nil, uncertain("the end of an earlier command is unknown: %w", err)
+		}
+		all[strings.TrimSuffix(strings.TrimPrefix(key, l.volume+"."), ".json")] = end
+	}
+	return all, nil
 }
 
 func (s *sending) end(r endedRecord) error {

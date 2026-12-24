@@ -1,0 +1,69 @@
+package smokeadapter
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// withAddress gives lo of its own network namespace the address of the plan and becomes
+// the command.
+func withAddress(command []string) error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	address, err := unix.NewIfreq("lo")
+	if err != nil {
+		return err
+	}
+	flags, err := unix.NewIfreq("lo")
+	if err != nil {
+		return err
+	}
+	flags.SetUint16(unix.IFF_UP)
+	if err := errors.Join(address.SetInet4Addr([]byte{172, 31, 254, 1}), unix.IoctlIfreq(fd, unix.SIOCSIFADDR, address), unix.IoctlIfreq(fd, unix.SIOCSIFFLAGS, flags)); err != nil {
+		return err
+	}
+	return unix.Exec(command[0], command, os.Environ())
+}
+
+// The same against the daemon as it is built. It wants a private address of its own, so it
+// gets a network namespace. A skip is not a pass; HFS_REQUIRE_NETNS=1 cannot skip.
+func TestCreateAndCleanupWithTheRealDaemon(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unshare := "unshare -n"
+	if os.Getuid() != 0 {
+		unshare = "unshare -r -n"
+	}
+	try := exec.Command("sh", "-c", unshare+" "+self+" with-address /bin/true")
+	try.Env = append(os.Environ(), daemonEnv+"=/")
+	if out, err := try.CombinedOutput(); err != nil {
+		if os.Getenv("HFS_REQUIRE_NETNS") != "" {
+			t.Fatalf("%v: %s", err, out)
+		}
+		t.Skipf("NOT TESTED against the real daemon: %v: %s", err, out)
+	}
+	program := t.TempDir() + "/homelabfs"
+	if out, err := exec.Command("go", "build", "-o", program, "../../cmd/homelabfs").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	version, err := exec.Command(program, "-version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	m := newMachines(t, labWithAgent(t, "create"), program, "exec "+unshare+" "+self+" with-address")
+	for i := range m.req.Plan.Artifacts {
+		if m.req.Plan.Artifacts[i].ID == "candidate" {
+			m.req.Plan.Artifacts[i].Version = string(version[:len(version)-1])
+		}
+	}
+	createAndCleanup(t, m)
+}

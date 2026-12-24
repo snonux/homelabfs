@@ -21,6 +21,7 @@ import (
 const (
 	restartNow   = "restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a restart"
 	noRestartNow = "not restarting the daemon by itself"
+	restartReady = "the restarted daemon says that it is ready: it still has to serve the export"
 )
 
 // superviseRestart is the time from the end of a killed daemon until the new one has to
