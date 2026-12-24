@@ -141,3 +141,128 @@ Green: `MoveFailsAtEachStep`, `EvidenceIsNotReplaced`, `ChangedBetweenPlanAndCon
 
 `quickset.py 7439188e` on the tests branch: builds, vet and lint for the new lines pass, the fixed
 tests pass; its result is FAIL because of the red tests above. The full suite was not run.
+
+# Second look: 4272ac32
+
+Reviewed: `4272ac32` against F1 to F9 above. Tests: branch `hb5-review-torn-tests2` on top of it,
+`review2_hb5_torn_test.go` in `internal/daemoncli` and `internal/recovery/tornwitness`. No lab, no real host.
+
+## Verdict: PASS with conditions
+
+Both blockers are cured. One condition, before the merge:
+
+- **N1:** a witness is accepted although the origin's own disk shows that the witness's disk lost data. The cure
+  is small, and I tried it.
+
+N2 to N6 are no condition: they cost a look or a refusal too many, or need a case that harms nobody. N5 must be
+decided before `9d5-6c5b-45` is used with `all_origin_checkpoints`.
+
+## F1 to F9
+
+| | Result | |
+|---|---|---|
+| F1 replaced node | met | asked if the cluster file, the authority or any journal on any of the disks knows it. Rest: N2 |
+| F2 stale witness | met | see "The two differences" |
+| F3 promise store | met | read and checked file by file; an unknown name in `control_dir` refuses |
+| F4 `CURRENT` | met | same function as the daemon (`ReadCurrent`) |
+| F5 emptied disk | **in part** | only if a word of that node on *this* journal is on some disk: N1 |
+| F6 anchor | met | |
+| F7 cut records | met | listed. Rest: N3 |
+| F8 second repair | met | also for two journals torn at once. Rest: N4, the same frame number |
+| F9 text | met | kinds are named; the need for archives is in the spec |
+
+## The two differences
+
+**F2, number and hash of all incarnations: right, and better than what I asked for.** The files have no order, so
+"the latest" could only come from their times. Each start adds a name and nothing removes one (read), so every start changes the
+text. It proves more than it seems: the question is printed only while the origin's replication is stopped, so a witness
+that has it was made after the origin's last run. What stays open is a *peer* that ran later; the spec says so.
+
+**F7, listed instead of refused: right.** My first review said that this is the cure, and that the tests should then change. The
+changed test still wants every length to refuse or to be listed with the right journal, frame and kind. Nothing is checked less.
+
+## New findings
+
+**N1, medium: a disk that was set back or emptied, and another disk shows it (tried).** `lost()` compares only what a
+node *confirmed of the torn journal*. That word reaches other disks some time after the frame itself. But a daemon sends only
+frames that are durable, so another disk with more of node P's *own* journal than P has is proof as well.
+`TestReview2Hb5WitnessOfADiskThatWasSetBack`, two cases:
+
+- *Set back:* P has its own journal up to 6, the origin has a copy up to 7. P's witness says "up to frame 5",
+  "1 starts" and "18 frames", as a healthy one does. The plan is made. No line of it gives the operator a hint.
+- *Emptied:* P has nothing, the origin has a journal of P. The plan is made; it shows "0 frames in 0 files".
+
+If P had frame n, it is set aside although a node was told of it. *Reach:* two faults, as for F5: the origin's disk lost synced
+bytes, and P's disk was set back to a snapshot or replaced under the same ID.
+*Cure, tried on a copy:* the result has the last frame of each journal; `lost()` refuses if any other disk has more of a journal of P than
+P's witness (about 12 lines). Both cases then refuse. The author's tests of both commands pass, and so do my older ones. In
+a witness only P's own journals are needed, which keeps the file small.
+
+**N2, low: the note knows a node that nobody asks (tried).** The note of an earlier repair has the witnesses of that time. If one of
+these nodes was replaced since and left no journal on any disk, the next repair does not ask it. The spec's exception is for a node "of which no disk has anything", and
+here a disk has something. It needs a node that never delivered a frame to the others.
+`TestReview2Hb5NoteKnowsANode`. *Cure:* `note()` adds the nodes of the plan's witnesses to `nodes`.
+
+**N3, low: a cut frame says less once it was set aside (tried).** In place it goes through `cutFrame` and is listed. In
+`torn-evidence` it is read as "a file": it is no longer listed (all of 1314 lengths), and 256 lengths that
+refuse in place are clear. These are a coverage whose holder is the origin. The start of a daemon with 6c5b sets the cut ends of *copies* aside by
+itself, so the list of F7 will often be empty when it matters. No harm: such a frame was never durable.
+`TestReview2Hb5SetAsideSaysTheSame`. *Cure, tried:* read `s*.partial` below `torn-evidence` as `cutFrame` and list it.
+
+**N4, low: the same number cut twice is refused for good (tried).** After a repair the release of a trim takes the number n
+again. If that write is cut too, the evidence of the first repair is "the beginning of frame n, set aside", and the
+journal stops all trims again. Safe, but without a way out. `TestReview2Hb5SameNumberIsCutAgain`.
+*Cure:* on the origin's own disk, evidence that has its own note beside it is settled, whatever its number.
+
+**N5, low now, more with 9d5-6c5b-45: the repair and the copy wait for each other (tried).** A confirmed frame 5 and lost it; the
+origin has 1 to 5 whole and half of 6. The repair refuses, since A has less than it confirmed. A could get frame 5 only from
+the origin, and a torn journal is not opened, so it sends nothing. With a whole journal A has frame 5 again within the
+test's time; with the torn one it does not. `TestReview2Hb5LostCopyOfATornJournal`; the same on a trial merge with 9d5-6c5b-45.
+To refuse is right. *Cure:* let a start send the whole frames of a torn earlier journal, without writing to it; or say in the spec that
+this pair has no way out.
+
+**N6, low: eight lengths too many (tried).** A cut older frame of the torn journal, set aside from a copy, refuses if it
+was cut within its own sequence number (128 to 135 bytes): "a way that this version does not know".
+`TestReview2Hb5OlderEvidenceOfACopy`. *Cure:* the name of the evidence has the sequence; use it.
+
+## The questions
+
+1. **The name lists.** Nothing on them is passed unread that holds a frame reference (read): identities, launches, formation members,
+   sockets, audit logs, and files that the configuration names. `volume_dir` is not read, and no code that writes there has such references.
+   One place is neither read nor named: the four directories of the emergency binding lie outside
+   `control_dir`, and their format can hold references. The daemon only reads them today. *Cure:* one line in the plan if
+   `all_origin_emergency_control` is set.
+2. **The note.** It hides no finding about a frame: what the scan needs is parsed, not skipped, and a note in another place or for
+   another journal counts as text. It hides a node (N2). The block of two torn journals is cured:
+   `TestReview2Hb5TwoTornJournalsOfOneNode` repairs both in either order with real daemons, and the next start knows both.
+3. **`lost()`.** Yes, a node can have confirmed more than its witness holds with no *word* of it on any disk: between the sync of the
+   frame and the delivery of its checkpoint. Often another disk shows it all the same: N1. If nothing was
+   delivered since, no disk can show it, and only the operator's check is left.
+   A checkpoint manifest on A's disk that covers more than A's copy is not used either (read). Normally A's own checkpoints say the same.
+4. **A change before the confirmed command.** On the origin everything is read again, and the digest covers it. Tried: a book, half an
+   installed authority, an unknown name, another node in the cluster file; all refuse and nothing moves
+   (`TestReview2Hb5ConfirmSeesTheControlDirectory`). On a peer nothing is seen; that is the limit that the spec names. A frame n can
+   get there only from a node that has it, and the witness of that node finds it.
+5. **One rule or two.** For the cut end itself one: `surelyCutOff` and `findCutSeal` serve copies and own streams, a copy with its
+   confirmed frames, an own stream with none, and then the scan decides. `CURRENT`: one, `ReadCurrent`. Two remain, both harmless today:
+   `cut` in `scan.go` is a second text of `partialNormalFrame` (equal now; export one), and "a node lost something" counts the
+   closure checkpoint in 6c5b-6 but not in `lost()` (question 3).
+
+**What will clash in meaning with 9d5-6c5b-45** (it merges without a text conflict; build, the tests of `tornwitness` and `segment`, and those of
+both commands pass on the trial merge):
+
+- *The end of a loss.* Before it, the next checkpoint ended the loss of a copy. After it, the copy is LOST until the frame is back, and for a
+  torn journal that is never (N5). On A no closure checkpoint is then published, and the volume stops taking writes once its
+  view is full (finding F2 of that review; not run here in this combination). So this repair becomes the way back to writing, and it refuses.
+- *A cut frame that stays in place.* A copy can now keep a cut, once confirmed frame behind its end. The scan lists it as cut and counts the copy up to the frame
+  before. That is right, but "a last frame that is itself cut was never durable" in the spec is then no longer true for copies.
+- *Its way to the evidence* leads through the same path, so N3 and N6 apply to it.
+- *`Confirmed`* is a type in `segment`, a field of the scan and a function in the receiver, with three meanings. `ErrCutConfirmed` cannot arise for an own stream.
+
+## What I ran
+
+Red until cured: `WitnessOfADiskThatWasSetBack` (N1), `NoteKnowsANode` (N2), `SetAsideSaysTheSame` (N3), `SameNumberIsCutAgain`
+(N4), `LostCopyOfATornJournal` (N5), `OlderEvidenceOfACopy` (N6). Green: `TwoTornJournalsOfOneNode`,
+`ConfirmSeesTheControlDirectory`. If N5 is only written down, change what its test asks. The trial cures are not pushed.
+`quickset.py 4272ac32` on the tests branch: builds, vet, lint and the fixed tests pass; its result is FAIL because of the six red tests alone.
+Not run: the full suite, the lab, FreeBSD, a real power cut.
