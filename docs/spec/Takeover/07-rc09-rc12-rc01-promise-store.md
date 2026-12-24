@@ -562,7 +562,8 @@ copy that a person put by must not have such a name.
 
 - *Damage:* start a new attempt that supersedes the blocked one. It has another UUID, so the file does not concern
   it. Leave the file; it may be copied out for inspection.
-- *Newer format*, of a file or a directory: start the newer build again. Nothing is broken.
+- *Newer format*, of a file or a directory: start the newer build again. Nothing is broken. **A newer build that was
+  started once bars the way back**, also if it never answered: its directory is enough. So decide on the upgrade before its first start, node by node.
 - *Unknown name:* find out who made it. Only what is certainly no answer may be moved out.
 - **Never** remove, edit, move or replace an answer, and never put back or remove `participant-v1` alone, without the
   `promise-v1` of the same moment beside it: the node would answer a key a second time.

@@ -285,9 +285,9 @@ func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
 	}
 }
 
-// Finding 8. Whoever closes a right by Close itself, as a view at C3 will, hears nothing of the new outcome. Before the cure the
-// same promise got SUPERSEDED, which makes the controller rediscover; now it is an error, which the controller takes for silence.
-func TestReviewT53ShowsCloseIsSilentOnALowRevision(t *testing.T) {
+// Finding 8. Whoever closes a right by Close itself, as a view at C3 will, hears the name of the refusal and the floor. It is no
+// error, which the controller takes for silence, and not the refusal of a mounted view, which wants a fence.
+func TestReviewT53CloseNamesALowRevision(t *testing.T) {
 	first, a := launch(nodeC, life1), authority(0x20)
 	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, a)
 	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
@@ -296,8 +296,7 @@ func TestReviewT53ShowsCloseIsSilentOnALowRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply, err := d.rights[0].Close(t.Context(), pr)
-	t.Logf("%d, %v", reply.Answer, err)
-	if err == nil || reply.Answer != 0 || errors.Is(err, ErrNever) {
-		t.Fatalf("cured? turn this test round: %+v, %v", reply, err)
+	if err != nil || reply.Answer != fence.AnswerLowRevision || reply.Epoch != 2 || reply.Term != 2 || len(reply.Promise) != 0 {
+		t.Fatalf("%+v, %v", reply, err)
 	}
 }

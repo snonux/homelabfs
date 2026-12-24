@@ -133,10 +133,10 @@ Rules common to all rows:
 - **Persist before acknowledge.** A participant replies `CLOSED(P)` only after
   `P` is synced for every volume of its predecessor (P1). The P2 table
   decides the other answers: `SUPERSEDED(Ef, Tf)` when the floor's effective
-  counters are higher, so the attempt must rediscover; `CONFLICT` for a
-  different promise with the same counters, so the attempt goes to
-  `QUARANTINED`; `UNKNOWN_PREDECESSOR` when the predecessor authority cannot
-  be resolved.
+  counters are higher, or `REFUSED(registry-revision)` when `P`'s revision is too
+  low, so the attempt must rediscover; `CONFLICT` for a different promise with the
+  same counters, so the attempt goes to `QUARANTINED`; `UNKNOWN_PREDECESSOR` when
+  the predecessor authority cannot be resolved.
 - **Idempotent retry.** A lost reply is retried with the same `P` and gets the
   same answer.
 - **Fence is an input, not data.** A fence attestation is verified as in the
@@ -448,7 +448,7 @@ delegation; the owner may override**:
 - **All or nothing across volumes.** Every volume of the predecessor is
   decided first. If any volume refuses, nothing is written, and the answer is
   the strongest refusal: `CONFLICT`, then `NEEDS_OPERATOR`, then
-  `SUPERSEDED`. Volumes that already hold the identical bytes are skipped.
+  `SUPERSEDED`, then `REFUSED(registry-revision)`. Volumes that already hold the identical bytes are skipped.
   The answer is `ACCEPTED` if anything was written, and `DUPLICATE` if not.
 - **Duplicate only at the top.** "Byte-identical to the highest promise
   file" counts as a duplicate only while that file is also at the effective
@@ -498,9 +498,9 @@ the owner may override**:
   the promise, then persists it through the RC07 store, then waits for every
   operation it had already admitted, then flushes (sequencer), and only then
   answers `CLOSED(P)`. Stopping early only narrows the window; persist before
-  acknowledge holds as written. A refused promise (`SUPERSEDED`, `CONFLICT`)
-  leaves the domain stopped, because a higher floor closes the predecessor
-  anyway. A store failure, `WAITING(coordination)` or `NEEDS_OPERATOR` gives
+  acknowledge holds as written. A refused promise (`SUPERSEDED`, `CONFLICT`, `REFUSED(registry-revision)`)
+  leaves the domain stopped: a higher floor closes the predecessor anyway, and after a refused revision, where the floor
+  may still allow it, the domain waits for the next transition. A store failure, `WAITING(coordination)` or `NEEDS_OPERATOR` gives
   no reply at all, so the controller sees silence (`UNKNOWN`). A request whose
   predecessor is not the domain's answers `UNKNOWN_PREDECESSOR` and stops
   nothing.
@@ -520,7 +520,7 @@ the owner may override**:
 - **Mounted cache domains (G-08 still open).** An inventory view domain
   carries a `Mounted` flag. A mounted domain closes only by a covering
   attestation: its participant persists the promise and stops admissions but
-  answers `REFUSED`, and the controller refuses a cooperative close of it.
+  answers `REFUSED` (without a reason; another answer than the one for a revision), and the controller refuses a cooperative close of it.
   `fence.CheckPublication` refuses publication into a mounted domain. Empty
   (unmounted) view domains close cooperatively. In the simulator A's view is
   mounted (its client holds cached owner reads) and the views of B to E are
