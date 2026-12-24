@@ -278,17 +278,19 @@ func cleanupsAtTheSameTime(t *testing.T) {
 	}
 }
 
+// Lines of a mount table that are there beside the recorded mount, or not of the export.
+const (
+	viewDirectory = "70 22 0:52 /a /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
+	viewSecond    = "71 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
+	viewByName    = "72 22 0:53 / /elsewhere rw - nfs4 server:/ rw,port=32049,addr=172.31.254.1\n"
+	viewNoPort    = "73 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw\n"
+	viewsOfOthers = "74 22 0:54 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32050,addr=172.31.254.1\n" +
+		"75 22 0:55 / /elsewhere rw - nfs 172.31.254.10:/ rw,port=32049,addr=172.31.254.10\n"
+)
+
 // E1: any view of the export but the recorded mount and its copies stops L10 before the
 // unmount, and any view at all after it. The daemon and the volume stay.
 func mountsThatStay(t *testing.T) {
-	const (
-		directory = "70 22 0:52 /a /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
-		second    = "71 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32049,addr=172.31.254.1\n"
-		byName    = "72 22 0:53 / /elsewhere rw - nfs4 server:/ rw,port=32049,addr=172.31.254.1\n"
-		noPort    = "73 22 0:53 / /elsewhere rw - nfs 172.31.254.1:/ rw\n"
-		other     = "74 22 0:54 / /elsewhere rw - nfs 172.31.254.1:/ rw,port=32050,addr=172.31.254.1\n" +
-			"75 22 0:55 / /elsewhere rw - nfs 172.31.254.10:/ rw,port=32049,addr=172.31.254.10\n"
-	)
 	add := func(name, line string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) {
 			raw, _ := os.ReadFile(m.path(name))
@@ -303,23 +305,23 @@ func mountsThatStay(t *testing.T) {
 		sent   int
 		want   string
 	}{
-		"a directory before":    {add("mountinfo.other", directory), 1, "another view"},
-		"a second mount before": {add("mountinfo.other", second), 1, "another view"},
+		"a directory before":    {add("mountinfo.other", viewDirectory), 1, "another view"},
+		"a second mount before": {add("mountinfo.other", viewSecond), 1, "another view"},
 		"a directory at the same place": {func(t *testing.T, m *machines) {
-			m.file(t, "mountinfo.other", strings.Replace(directory, "/elsewhere", m.path("mnt/hfs-smoke-run-f0"), 1))
+			m.file(t, "mountinfo.other", strings.Replace(viewDirectory, "/elsewhere", m.path("mnt/hfs-smoke-run-f0"), 1))
 		}, 1, "another view"},
-		"by a name before":            {add("mountinfo.other", byName), 1, "another view"},
-		"no port shown":               {add("mountinfo.other", noPort), 1, "another view"},
+		"by a name before":            {add("mountinfo.other", viewByName), 1, "another view"},
+		"no port shown":               {add("mountinfo.other", viewNoPort), 1, "another view"},
 		"a detached one before":       {add("nfsfs", strings.Replace(superblock, "0:52", "0:53", 1)+"\n"), 1, "another view"},
 		"no superblock of the mount":  {func(t *testing.T, m *machines) { m.file(t, "nfsfs", superblocks) }, 1, "does not find the recorded mount"},
 		"unknown list of superblocks": {func(t *testing.T, m *machines) { m.file(t, "nfsfs", "x\n") }, 1, "unknown header"},
-		"a directory after":           {add("view", directory), 3, "still has views"},
-		"a second mount after":        {add("view", second), 3, "still has views"},
+		"a directory after":           {add("view", viewDirectory), 3, "still has views"},
+		"a second mount after":        {add("view", viewSecond), 3, "still has views"},
 		"a detached one after":        {add("superblock-stays", ""), 3, "still has views"},
 		"a copy that stays":           {copied, 3, "still has views"},
 		"a connection that stays":     {add("connections", "1"), 3, "still has 1 connections"},
 		"a copy that goes":            {func(t *testing.T, m *machines) { copied(t, m); m.file(t, "copy", "") }, len(cleanupScripts), ""},
-		"other exports":               {add("mountinfo.other", other), len(cleanupScripts), ""},
+		"other exports":               {add("mountinfo.other", viewsOfOthers), len(cleanupScripts), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -369,11 +371,7 @@ func removalTakesWhatCreateMade(t *testing.T) {
 			must(t, os.Rename(m.path("run"), m.path("elsewhere")))
 			must(t, os.Symlink(m.path("elsewhere"), m.path("run")))
 		}, "directory but a link"},
-		"the run is a link to a kept copy": {func(t *testing.T, m *machines) {
-			must(t, exec.Command("cp", "-a", m.path("db/run"), m.path("evidence")).Run())
-			must(t, os.Rename(m.path("db/run"), m.path("first")))
-			must(t, os.Symlink(m.path("evidence"), m.path("db/run")))
-		}, "directory but a link"},
+		"the run is a link to a kept copy": {keptCopy, "directory but a link"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -391,6 +389,13 @@ func removalTakesWhatCreateMade(t *testing.T) {
 			}
 		})
 	}
+}
+
+// keptCopy puts a link to a copy of the run in the run's place.
+func keptCopy(t *testing.T, m *machines) {
+	must(t, exec.Command("cp", "-a", m.path("db/run"), m.path("evidence")).Run())
+	must(t, os.Rename(m.path("db/run"), m.path("first")))
+	must(t, os.Symlink(m.path("evidence"), m.path("db/run")))
 }
 
 // tree lists all that is below the two roots of the host.

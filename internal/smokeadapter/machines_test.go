@@ -175,14 +175,25 @@ func (m *machines) exists(name string) bool {
 	return err == nil
 }
 
+func fail(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// fakeConfig is what the fake daemon reads of its configuration.
+type fakeConfig struct {
+	NodeID   string `json:"node_id"`
+	VolumeID string `json:"volume_id"`
+	Volume   string `json:"volume_dir"`
+	Control  string `json:"control_dir"`
+	Listen   string `json:"nfs_listen"`
+	Bytes    int64  `json:"nfs_logical_bytes"`
+}
+
 // fakeDaemon answers like the daemon, as far as the adapter reads it.
 func fakeDaemon(dir string, args []string) {
-	fail := func(err error) {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-	}
 	const node = "11111111-1111-4111-8111-111111111111"
 	if args[0] == "node-init" {
 		fail(os.Mkdir(args[2], 0o700))
@@ -199,14 +210,7 @@ func fakeDaemon(dir string, args []string) {
 	}
 	raw, err := os.ReadFile(args[2])
 	fail(err)
-	var c struct {
-		NodeID   string `json:"node_id"`
-		VolumeID string `json:"volume_id"`
-		Volume   string `json:"volume_dir"`
-		Control  string `json:"control_dir"`
-		Listen   string `json:"nfs_listen"`
-		Bytes    int64  `json:"nfs_logical_bytes"`
-	}
+	var c fakeConfig
 	fail(json.Unmarshal(raw, &c))
 	ready := filepath.Join(dir, "serving")
 	switch args[0] {
@@ -220,20 +224,7 @@ func fakeDaemon(dir string, args []string) {
 	case "inspect":
 		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":\"g\"}\n", c.NodeID, c.VolumeID)
 	case "nfs-serve":
-		if _, err := os.Stat(filepath.Join(dir, "dies")); err == nil {
-			fail(io.ErrUnexpectedEOF)
-		}
-		lock, err := os.Open(filepath.Join(c.Volume, "volume.json"))
-		fail(err)
-		fail(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
-		fail(os.WriteFile(filepath.Join(c.Control, "admin-"+c.VolumeID+".audit.jsonl"), nil, 0o600))
-		end := make(chan os.Signal, 1)
-		signal.Notify(end, syscall.SIGTERM)
-		fail(os.WriteFile(ready, nil, 0o600))
-		fmt.Println("serving")
-		<-end
-		_ = os.Remove(ready)
-		fmt.Println("closed")
+		c.serve(dir, ready)
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
@@ -249,4 +240,22 @@ func fakeDaemon(dir string, args []string) {
 		fail(err)
 		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, connections, digest(string(program)))
 	}
+}
+
+// serve holds the volume's lock like the daemon and leaves what it leaves.
+func (c fakeConfig) serve(dir, ready string) {
+	if _, err := os.Stat(filepath.Join(dir, "dies")); err == nil {
+		fail(io.ErrUnexpectedEOF)
+	}
+	lock, err := os.Open(filepath.Join(c.Volume, "volume.json"))
+	fail(err)
+	fail(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	fail(os.WriteFile(filepath.Join(c.Control, "admin-"+c.VolumeID+".audit.jsonl"), nil, 0o600))
+	end := make(chan os.Signal, 1)
+	signal.Notify(end, syscall.SIGTERM)
+	fail(os.WriteFile(ready, nil, 0o600))
+	fmt.Println("serving")
+	<-end
+	_ = os.Remove(ready)
+	fmt.Println("closed")
 }
