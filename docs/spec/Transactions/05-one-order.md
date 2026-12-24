@@ -1,7 +1,7 @@
 # Cross-volume transactions, part 5: one order for ordinary and phase grants (r15 slice 4)
 
-Status: text of 2026-12-24 with the wording of its review (F1 to F8); part 4a is
-built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
+Status: text of 2026-12-24 with the wording of its reviews (F1 to F8, C1 to C5);
+part 4a is built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
 holds. Each choice is
 *decided under the owner's delegation; the owner may override.*
 
@@ -21,8 +21,9 @@ holds. Each choice is
    that it brings.
 2. **Head and visible cut.** The *head* is the last protected slot. After a run it
    is above the visible cut. The next grant and a barrier name the head, never
-   the visible cut. A run, queued or holding, makes `Quiescent` false, and one that
-   holds makes `Between` false. Until they can carry phase slots, a checkpoint, a
+   the visible cut. A run, queued or holding, makes `Quiescent` false, and one that has
+   a grant makes `Between` false. One that has its turn but no grant can be taken back,
+   except a successor's first. Until they can carry phase slots, a checkpoint, a
    snapshot cut and a transfer export refuse once this Machine has given out a run;
    none of them may leave one out. So nothing with a bounded stream is wired before
    the checkpoint can. The view plans on its visible image and accepts the head as
@@ -89,16 +90,32 @@ holds. Each choice is
      A close beside a floor under way is refused, as two runs could change places.
      Several setup records become one run through `Sequencer.Together`; the service
      must use it for a session and its affinity copies.
+     Cured after the review: a run without a grant is taken back by `DenyWaiting`
+     and by the end of its session (`RunRequest.Session`); one of several sessions
+     belongs to none. A run that is taken back is answered at once, also behind a
+     stuck one, and `Gate.Leave` then ends a wait too. The room is counted in bytes
+     by what the frames say (`origintxn/room.go`), not by `MaxFrame`: about 2 MiB in
+     each stream for a small rename over two volumes. A plan that needs more is
+     rejected with `ResourceLimit` before it is bound, and the Machine refuses a frame
+     beyond the room.
+     *Whoever builds `Reserver`* counts these bytes, with the largest frame of each
+     kind and not `MaxFrame`, and answers `ErrNeverFits` for a run that is larger than
+     the whole stream: a successor whose first run can never fit says so as an error
+     and does not wait.
    - *4b, who reads the visible cut:* the proof of item 2 in the verifier, up to
      the claim's own predecessor, and the view's `Previous`; the refusals of
-     `closure.Capture`, checkpoint and snapshot; `normalnode` never builds a second
-     Machine after a run (item 5), and its two copies of the generation take the
+     `closure.Capture`, checkpoint and snapshot; `normalnode`
+     asks `Spent()` before it lets a Machine go, remembers a yes for the life of the
+     process, and builds no second Machine under that authority, after any slot and also
+     when the closure was dropped (item 5); its two copies of the generation take the
      base. Needs 4a. Without a run each keeps today's result.
    - *4c, M:* item 6 in both memory roles, and B's word that it knows it. Needs 4a.
      `memory.checkOrder` stays as it is with runs disabled.
    - *4d, the joining:* the exported switch, `ClaimTransactionOrder` no longer shuts
      out ordinary writes, and the engine's own serials go in the same merge; the
-     simulation of mixed histories. Needs 4b and 4c.
+     simulation of mixed histories. The service names the session of each request, and
+     4d says who keeps a successor's Machine from granting a write before its first run
+     is submitted. Needs 4b and 4c.
    - *Slice 5:* `Recover` reads a mixed chain, chooses its one `Baseline` and gives
      the successor's base. Until then a base below the recovered generation is
      refused.

@@ -3,6 +3,7 @@ package sequencer_test
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -20,16 +21,21 @@ var second = uid(9) // the closure's other member volume
 // append before it happens.
 type roomLedger struct {
 	*ledger
-	room, kept int
+	room, kept int  // bytes
+	most       int  // the largest reservation
+	never      bool // no reservation can ever fit
 	next       func() error
 }
 
-func (l *roomLedger) Reserve(frames int) (func(), error) {
-	if frames > l.room-l.kept {
+func (l *roomLedger) Reserve(bytes int) (func(), error) {
+	if l.never {
+		return nil, sequencer.ErrNeverFits
+	}
+	if bytes > l.room-l.kept {
 		return nil, segment.ErrNoRoom
 	}
-	l.kept += frames
-	return func() { l.kept -= frames }, nil
+	l.kept, l.most = l.kept+bytes, max(l.most, bytes)
+	return func() { l.kept -= bytes }, nil
 }
 
 func (l *roomLedger) Install(ctx context.Context, ref record.NormalRef, raw []byte) error {
@@ -52,16 +58,26 @@ func (headView) Select(context.Context, logicalview.Evidence) error  { return ni
 func (headView) Publish(context.Context, logicalview.Evidence) error { return nil }
 
 // renames plans every request as one rename from the first volume to the second.
-type renames struct{ published []uint64 }
+// extra makes the redo of the first volume that much longer.
+type renames struct {
+	published []uint64
+	extra     int
+}
 
-func (*renames) Plan(record.TxnID, record.OriginalRequest, record.Credentials) (origintxn.Plan, fsapi.TransactionCode) {
+func (p *renames) Plan(record.TxnID, record.OriginalRequest, record.Credentials) (origintxn.Plan, fsapi.TransactionCode) {
 	object := record.ObjectID{Home: volume, Allocation: uid(71)}
 	from, to := record.ObjectID{Home: volume, Allocation: uid(72)}, record.ObjectID{Home: second, Allocation: uid(73)}
-	return origintxn.Plan{Participants: []record.UUID{volume, second}, Source: object,
+	plan := origintxn.Plan{Participants: []record.UUID{volume, second}, Source: object,
 		Intent: record.Intent{Kind: 7, Arguments: record.Rename{SourceParent: from, SourceName: "a", Source: object, DestinationParent: to, DestinationName: "b", Policy: 1, Noop: true}},
 		Redo: map[record.UUID]record.Redo{
 			volume: {Entries: []record.EntryEdit{{Parent: from, Name: "a", Before: record.EntryState{Revision: 1, Target: &object}, After: record.EntryState{Revision: 2}}}},
-			second: {Entries: []record.EntryEdit{{Parent: to, Name: "b", Before: record.EntryState{}, After: record.EntryState{Revision: 1, Target: &object}}}}}}, 0
+			second: {Entries: []record.EntryEdit{{Parent: to, Name: "b", Before: record.EntryState{}, After: record.EntryState{Revision: 1, Target: &object}}}}}}
+	redo := plan.Redo[volume]
+	for i := 1; i < p.extra; i++ {
+		redo.Entries = append(redo.Entries, record.EntryEdit{Parent: from, Name: fmt.Sprintf("b%0200d", i), Before: record.EntryState{}, After: record.EntryState{Revision: 1, Target: &object}})
+	}
+	plan.Redo[volume] = redo
+	return plan, 0
 }
 func (*renames) Install(record.TxnID, record.UUID, record.Redo) {}
 func (p *renames) Publish(_ record.TxnID, generation uint64) {
@@ -75,17 +91,27 @@ type gate struct {
 	refuse  error
 	asked   []origintxn.RunRequest
 	entered int
+	waiting map[record.UUID]bool // runs that Enter told to wait
 }
 
 func (g *gate) Enter(r origintxn.RunRequest) (bool, error) {
 	g.asked = append(g.asked, r)
+	if g.waiting == nil {
+		g.waiting = map[record.UUID]bool{}
+	}
+	g.waiting[r.Operations[0]] = g.wait && g.refuse == nil
 	if g.wait || g.refuse != nil {
 		return false, g.refuse
 	}
 	g.entered++
 	return true, nil
 }
-func (g *gate) Leave(origintxn.RunRequest) { g.entered-- }
+func (g *gate) Leave(r origintxn.RunRequest) {
+	if !g.waiting[r.Operations[0]] {
+		g.entered--
+	}
+	delete(g.waiting, r.Operations[0])
+}
 
 type frameLog struct{}
 
@@ -119,7 +145,7 @@ func newMixed(t *testing.T) *mixed {
 	v := x.authority.Volumes[0]
 	v.Volume = second
 	x.authority.Volumes = append(slices.Clone(x.authority.Volumes), v)
-	x.ledgers = map[record.UUID]*roomLedger{volume: {ledger: x.ledger, room: 10000}, second: {ledger: &ledger{}, room: 10000}}
+	x.ledgers = map[record.UUID]*roomLedger{volume: {ledger: x.ledger, room: 1 << 30}, second: {ledger: &ledger{}, room: 1 << 30}}
 	var err error
 	x.machine, err = sequencer.New(sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
 		Planner: x.planner, View: headView{x.view}, Verifier: allow{}, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget})
@@ -180,7 +206,7 @@ func (x *mixed) setup(o record.Launch) {
 func (x *mixed) rename(o record.Launch, number uint64) {
 	x.t.Helper()
 	view := uid(55)
-	x.seq.Execute(origintxn.Request{Origin: o, Operation: x.op(o), Credentials: record.Credentials{UID: 1000, GID: 1000},
+	x.seq.Execute(origintxn.Request{Origin: o, Session: uid(o.Node[15] + 208), Operation: x.op(o), Credentials: record.Credentials{UID: 1000, GID: 1000},
 		Original: record.OriginalRequest{Version: 1, ID: record.RequestID{Session: x.session, Number: number}, Operation: 1, Replacement: 1,
 			Source: record.Endpoint{Volume: volume, View: view, Components: []string{"a"}}, Destination: record.Endpoint{Volume: second, View: view, Components: []string{"b"}}}})
 }

@@ -169,13 +169,17 @@ func (t *txn) step(s *Sequencer) (stepState, error) {
 		return t.rejected(s)
 	case t.bind == nil:
 		return t.phase(s, anchor, func(h record.TxnSlot) any {
-			return record.TxnBind{Header: h, ID: t.id, Claim: t.claim.ref, Affinity: s.affinity[anchor], Coordinator: s.members()[0], Participants: t.participants,
-				Intent: t.plan.Intent, Authorizations: t.plan.Authorizations, Credentials: t.req.Credentials}
+			return t.bindGrant(s, h)
 		}, func(p *protected) { t.bound(s, p) })
 	case t.decision == nil:
 		return t.prepare(s)
 	}
 	return t.finish(s)
+}
+
+func (t *txn) bindGrant(s *Sequencer, h record.TxnSlot) record.TxnBind {
+	return record.TxnBind{Header: h, ID: t.id, Claim: t.claim.ref, Affinity: s.affinity[t.id.Request.Session.Anchor], Coordinator: s.members()[0], Participants: t.participants,
+		Intent: t.plan.Intent, Authorizations: t.plan.Authorizations, Credentials: t.req.Credentials}
 }
 
 // resolve runs the single path resolution after the protected claim. A
@@ -207,6 +211,10 @@ func (t *txn) resolve(s *Sequencer) {
 		}
 	}
 	slices.SortFunc(t.participants, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if s.cfg.Order != nil && !t.fits(s) {
+		t.reject = uint16(fsapi.ResourceLimit)
+		return
+	}
 	if s.cfg.Bug == BugPrepare {
 		t.skip = &t.participants[len(t.participants)-1]
 	}

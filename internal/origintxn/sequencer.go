@@ -48,25 +48,27 @@ type work interface {
 
 // Sequencer is A: the closure's single order and its one reservation.
 type Sequencer struct {
-	cfg        Config
-	hash       record.Hash
-	serial     uint64
-	prev       *record.SelectedRef
-	frames     map[record.NormalRef][]byte
-	issued     []record.NormalRef
-	finished   map[record.NormalRef]bool
-	accepted   map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
-	cur        *slot
-	holder     work
-	queue      []work
-	sessions   map[fsapi.SessionID]record.NormalRef
-	affinity   map[record.UUID]record.NormalRef
-	retired    map[fsapi.SessionID]*retirement
-	txns       map[record.RequestID]*txn
-	barriers   []*barrier
-	generation uint64
-	out        []Message
-	err        error
+	cfg  Config
+	hash record.Hash
+	// authorityBytes is the encoded size of cfg.Authority (room.go).
+	authorityBytes int
+	serial         uint64
+	prev           *record.SelectedRef
+	frames         map[record.NormalRef][]byte
+	issued         []record.NormalRef
+	finished       map[record.NormalRef]bool
+	accepted       map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
+	cur            *slot
+	holder         work
+	queue          []work
+	sessions       map[fsapi.SessionID]record.NormalRef
+	affinity       map[record.UUID]record.NormalRef
+	retired        map[fsapi.SessionID]*retirement
+	txns           map[record.RequestID]*txn
+	barriers       []*barrier
+	generation     uint64
+	out            []Message
+	err            error
 	// A successor's own: the chain it follows, the old frames its receipts
 	// are read from, and the adopted transactions it has not finished.
 	predecessors []record.Hash
@@ -94,7 +96,11 @@ func NewSequencer(cfg Config) (*Sequencer, error) {
 	// The barrier's domain set is canonical: sorted by domain.
 	cfg.Domains = slices.Clone(cfg.Domains)
 	slices.SortFunc(cfg.Domains, func(a, b Domain) int { return bytes.Compare(a.ID[:], b.ID[:]) })
-	return &Sequencer{cfg: cfg, hash: hash, frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
+	authority, err := record.EncodeNormalAuthority(cfg.Authority)
+	if err != nil {
+		return nil, err
+	}
+	return &Sequencer{cfg: cfg, hash: hash, authorityBytes: len(authority), frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
 		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, retired: map[fsapi.SessionID]*retirement{}, txns: map[record.RequestID]*txn{}}, nil
 }
 
@@ -183,11 +189,17 @@ func (s *Sequencer) pump() {
 	}
 }
 
+// header is the slot header of the next grant.
+func (s *Sequencer) header(o record.Launch, volume record.UUID) record.TxnSlot {
+	place, previous := s.slot()
+	return record.TxnSlot{Authority: s.cfg.Authority, Slot: place, Predecessor: previous,
+		Baseline: s.cfg.Baseline, Origin: s.cfg.Journals(o.Node, volume), OriginLaunch: o, Recipient: s.recipient(o), NoEffectResult: record.GrantResult{Code: 1}}
+}
+
 // issue is P1: A builds the grant in the next serial and sends it to M and O.
 func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build func(record.TxnSlot) (any, error), done func(protected, bool) error) error {
-	place, previous := s.slot()
-	h := record.TxnSlot{Authority: s.cfg.Authority, Slot: place, Predecessor: previous,
-		Baseline: s.cfg.Baseline, Origin: s.cfg.Journals(o.Node, volume), OriginLaunch: o, Recipient: s.recipient(o), NoEffectResult: record.GrantResult{Code: 1}}
+	h := s.header(o, volume)
+	place := h.Slot
 	payload, err := build(h)
 	if err != nil {
 		return err
@@ -342,6 +354,7 @@ type single struct {
 	finished bool
 	after    func(protected)
 	undo     func() // when an Order gives it no turn
+	content  int    // bytes of its grant beyond setupContent (room.go)
 }
 
 func (w *single) step(s *Sequencer) (stepState, error) {

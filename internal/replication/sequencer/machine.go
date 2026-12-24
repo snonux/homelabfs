@@ -179,12 +179,13 @@ func (m *Machine) cancel(operation fsapi.UUID, by func(Request) bool) record.Can
 // not granted. Nobody waits for an answer on it any more, and a grant for a node
 // that is gone would hold the closure's one slot. The dispatched request goes
 // too while nothing of it is staged; once the view holds its candidate it stays,
-// as a granted one does. The next Step dispatches what is left.
+// as a granted one does. Runs of the session go in the same way (run.go). The next
+// Step dispatches what is left.
 func (m *Machine) Withdraw(session record.UUID) error {
 	if !session.Valid() {
 		return nil
 	}
-	var errs []error
+	errs := []error{m.withdrawRuns(session)}
 	for lease, r := range m.queued {
 		if r.Session == session {
 			delete(m.queued, lease)

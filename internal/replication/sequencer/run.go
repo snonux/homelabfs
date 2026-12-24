@@ -28,12 +28,16 @@ import (
 // certificate, and three frames more as M or as O.
 const framesPerSlot = 5
 
-// Reserver is a Ledger that can keep room for frames to come, each as large as a
-// frame can be. The run's frames use it up; nobody else's may. segment.ErrNoRoom
-// refuses, and then nothing is kept.
+// Reserver is a Ledger that can keep room for bytes of frames to come. The run's
+// frames use it up; nobody else's may. segment.ErrNoRoom refuses, and then nothing is
+// kept; ErrNeverFits says that no trim will help.
 type Reserver interface {
-	Reserve(frames int) (release func(), err error)
+	Reserve(bytes int) (release func(), err error)
 }
+
+// ErrNeverFits is a run that is larger than a whole stream of A. A successor whose first
+// run is one cannot go on, and Step says so each time.
+var ErrNeverFits = fmt.Errorf("%s: a run that no stream of A can hold: %w", errPrefix, fsapi.NoSpace)
 
 // runs is the part of a Machine that exists only when runs are allowed.
 type runs struct {
@@ -57,6 +61,7 @@ type turn struct {
 	slot     record.OrderedSlot  // of its last grant
 	open     bool                // that grant has no certificate yet
 	granted  int
+	written  map[record.UUID]int // bytes in A's stream of each volume
 }
 
 var (
@@ -103,8 +108,9 @@ func (m *Machine) allowRuns(ctx context.Context, ledgers map[record.UUID]Ledger,
 // any reports a queued or holding run.
 func (r *runs) any() bool { return r != nil && (r.held != nil || len(r.queued) != 0) }
 
-// holds reports a run that has the closure.
-func (r *runs) holds() bool { return r != nil && r.held != nil }
+// granted reports a run that has the closure and was granted something. One without a
+// grant left nothing behind, like a request that waits for room.
+func (r *runs) granted() bool { return r != nil && r.held != nil && r.held.granted > 0 }
 
 // gave reports that a phase grant went out: the visible cut alone no longer says
 // what this Machine did.
@@ -172,7 +178,7 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, reject(fsapi.Unsupported, "runs are disabled")
 	case m.poisoned:
 		return nil, ErrPoisoned
-	case len(r.Operations) == 0 || r.Slots < 0 || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
+	case len(r.Operations) == 0 || r.Slots < 0 || r.Bytes < 0 || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
 		return nil, reject(fsapi.Invalid, "malformed run")
 	case !slices.Contains(m.config.Authority.Admitted, r.Origin.Node):
 		return nil, reject(fsapi.Permission, "origin not admitted")
@@ -193,7 +199,10 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, fmt.Errorf("%s: admission: %w", errPrefix, err)
 	}
 	r.Operations = slices.Clone(r.Operations)
-	t := &turn{m: m, lease: lease, request: r}
+	if r.Bytes == 0 { // it does not say: count each frame as the largest
+		r.Bytes = r.Slots * framesPerSlot * record.MaxFrame
+	}
+	t := &turn{m: m, lease: lease, request: r, written: map[record.UUID]int{}}
 	if !r.First {
 		m.runs.queued[lease] = t
 		return t, nil
@@ -229,10 +238,16 @@ func (m *Machine) stepRun(lease *admission.Lease) (Event, bool, error) {
 		return event, true, nil
 	}
 	if err := t.reserve(); err != nil {
+		if t.request.First && errors.Is(err, ErrNeverFits) {
+			return event, true, err
+		}
 		if t.request.First {
 			return event, true, nil // nobody may go before it
 		}
 		event.Kind, event.Code = Denied, fsapi.Busy
+		if errors.Is(err, ErrNeverFits) {
+			event.Code = fsapi.NoSpace
+		}
 		return event, true, t.refuse()
 	}
 	t.ready, t.last = true, r.head
@@ -240,13 +255,13 @@ func (m *Machine) stepRun(lease *admission.Lease) (Event, bool, error) {
 	return event, true, nil
 }
 
-// reserve keeps room for all the run's frames in every stream of A.
+// reserve keeps room for all the run's bytes in every stream of A.
 func (t *turn) reserve() error {
 	if t.request.Slots == 0 {
 		return nil
 	}
 	for _, v := range t.m.config.Authority.Volumes {
-		release, err := t.m.runs.ledgers[v.Volume].(Reserver).Reserve(t.request.Slots * framesPerSlot)
+		release, err := t.m.runs.ledgers[v.Volume].(Reserver).Reserve(t.request.Bytes)
 		if err != nil {
 			t.release()
 			return err
@@ -273,17 +288,18 @@ func (t *turn) refuse() error {
 	if r.held == t {
 		r.held = nil
 	}
-	t.refused = true
+	t.release()
+	t.refused, t.ready = true, false
 	return nil
 }
 
 // State implements origintxn.Turn.
 func (t *turn) State() origintxn.TurnState {
 	switch {
+	case t.refused: // also at a poisoned Machine: it had no effect
+		return origintxn.TurnRefused
 	case t.m.poisoned:
 		return origintxn.TurnFailed
-	case t.refused:
-		return origintxn.TurnRefused
 	case t.ready:
 		return origintxn.TurnHeld
 	}
@@ -388,8 +404,48 @@ func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.Nor
 	if err != nil {
 		return ref, err
 	}
+	if t := m.runs.held; t != nil {
+		if t.written[volume]+len(raw) > t.request.Bytes {
+			return ref, reject(fsapi.Invalid, "phase frame beyond the run's room")
+		}
+		t.written[volume] += len(raw)
+		defer func() {
+			if err != nil {
+				t.written[volume] -= len(raw)
+			}
+		}()
+	}
 	// Not cut short by a caller that goes away: a half-done append would poison.
-	return ref, m.installIn(context.Background(), ledger, ref, raw)
+	err = m.installIn(context.Background(), ledger, ref, raw)
+	return ref, err
+}
+
+// denyHeldRun takes back the run that has the closure while nothing of it was
+// granted. A successor's first run stays: nobody may go before it, and it does not keep
+// a checkpoint waiting (Between).
+func (m *Machine) denyHeldRun() (bool, error) {
+	if m.poisoned || m.runs == nil || m.runs.held == nil || m.runs.granted() || m.runs.held.request.First {
+		return false, nil
+	}
+	return true, m.runs.held.refuse()
+}
+
+// withdrawRuns takes back what came on an ended session and was granted nothing.
+func (m *Machine) withdrawRuns(session record.UUID) error {
+	if m.runs == nil {
+		return nil
+	}
+	var errs []error
+	for _, t := range m.runs.queued {
+		if t.request.Session == session {
+			errs = append(errs, t.refuse())
+		}
+	}
+	if t := m.runs.held; t != nil && t.request.Session == session {
+		_, err := m.denyHeldRun()
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // denyRuns takes back every queued run. The one that has the closure stays.
@@ -405,12 +461,12 @@ func (m *Machine) denyRuns() error {
 }
 
 // Reserve implements Reserver when the source does.
-func (s *StreamAllocator) Reserve(frames int) (func(), error) {
+func (s *StreamAllocator) Reserve(bytes int) (func(), error) {
 	if gated := s.gated.Load(); gated != nil {
 		return nil, *gated
 	}
 	if r, ok := s.source.(Reserver); ok {
-		return r.Reserve(frames)
+		return r.Reserve(bytes)
 	}
 	return nil, fmt.Errorf("%s: a source that keeps no room for runs: %w", errPrefix, segment.ErrNoRoom)
 }

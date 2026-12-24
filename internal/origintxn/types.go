@@ -71,8 +71,11 @@ type Reply struct {
 	Result  record.NormalRef
 }
 
-// Request is one Execute as A receives it from the origin that took it.
+// Request is one Execute as A receives it from the origin that took it. Session is
+// the connection it came on, if the caller knows one: under an Order the end of that
+// session takes the request back while nothing of it was granted.
 type Request struct {
+	Session     record.UUID
 	Origin      record.Launch
 	Operation   record.UUID
 	Original    record.OriginalRequest

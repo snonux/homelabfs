@@ -18,7 +18,7 @@ type Holder struct {
 // Holder returns who holds the closure's one slot, or false while no grant is
 // outstanding.
 func (m *Machine) Holder() (Holder, bool) {
-	if m.runs.holds() && m.runs.held.granted > 0 {
+	if m.runs.granted() {
 		return Holder{Slot: m.runs.held.slot, Launch: m.runs.held.request.Origin}, true
 	}
 	s := m.slot

@@ -59,7 +59,7 @@ func TestOrdinaryAndPhaseGrantsHaveOneOrder(t *testing.T) {
 			}
 			for v, l := range x.ledgers {
 				if l.kept != 0 {
-					t.Fatalf("%d frames of room are still kept in the stream of %v", l.kept, v)
+					t.Fatalf("%d bytes of room are still kept in the stream of %v", l.kept, v)
 				}
 			}
 			requireGenerations(t, x, chain)
@@ -202,7 +202,7 @@ func TestTheFirstRunGoesFirst(t *testing.T) {
 			t.Fatalf("waiting on %+v", e)
 		}
 	}
-	x.ledgers[second].room = 100
+	x.ledgers[second].room = 1 << 30
 	x.step(sequencer.RunStarted)
 
 	y := newMixed(t)
@@ -218,8 +218,8 @@ func TestTheFirstRunGoesFirst(t *testing.T) {
 func TestARefusedRunClaimsNothing(t *testing.T) {
 	for name, deny := range map[string]func(*mixed) func(){
 		"a stream of A": func(x *mixed) func() {
-			x.ledgers[second].room = 10
-			return func() { x.ledgers[second].room = 10000 }
+			x.ledgers[second].room = 1 << 20
+			return func() { x.ledgers[second].room = 1 << 30 }
 		},
 		"the gate": func(x *mixed) func() { x.gate.refuse = fsapi.Busy; return func() { x.gate.refuse = nil } },
 		"taken back": func(x *mixed) func() {

@@ -100,7 +100,8 @@ func (s *Sequencer) queueFloor(o record.Launch, operation record.UUID, id fsapi.
 	build := func(h record.TxnSlot) (any, error) {
 		return record.TxnFloor{Header: h, Session: s.sessions[id], Previous: s.sessionTail(id), PreviousFloor: r.issued, NewFloor: through, Terminal: s.terminals(id, r.issued, through)}, nil
 	}
-	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
+	terminals := int(min(through-min(through, r.issued), FloorStep))
+	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, content: terminals * refBytes, after: func(p protected) {
 		r.latest, r.issued, r.floor = &p, through, max(r.floor, through)
 		r.pending--
 		for rid := range s.txns {

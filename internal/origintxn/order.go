@@ -29,7 +29,9 @@ type Order interface {
 }
 
 // RunRequest describes a run: works that hold the closure as one, in their
-// order. Slots bounds its grants, reissues included. First is a successor's
+// order. Slots bounds its grants, reissues included, and Bytes what all their frames
+// take in one stream of any role (room.go). Session is the connection that all of it
+// came on, or zero: such a run belongs to the closure. First is a successor's
 // run: the first turn of a fresh Order, which waits for room and is never
 // refused. Transaction is false for setup records only, which change no image.
 type RunRequest struct {
@@ -37,6 +39,8 @@ type RunRequest struct {
 	Volume      record.UUID
 	Operations  []record.UUID
 	Slots       int
+	Bytes       int
+	Session     record.UUID
 	First       bool
 	Transaction bool
 }
@@ -77,7 +81,8 @@ type Turn interface {
 // Slots slots in every stream of O and M that the run writes, in M's credits and in
 // the view, and for a transaction each cache domain has confirmed that it holds no
 // dirty data (it stopped and drained before the run was submitted). An error refuses
-// the run, and nothing was claimed. Leave ends both.
+// the run, and nothing was claimed. Leave ends both, also for a run that is taken back
+// while Enter still says false.
 type Gate interface {
 	Enter(RunRequest) (bool, error)
 	Leave(RunRequest)
@@ -88,6 +93,7 @@ type run struct {
 	request RunRequest
 	works   []work
 	turn    Turn
+	asked   bool // the gate, which did not refuse
 	entered bool
 	last    *record.SelectedRef
 	sources map[record.OriginStream]record.SourceCoverage
@@ -109,6 +115,7 @@ func checkOrder(cfg Config) error {
 // Advance goes on after the Order moved: a turn came, was refused, or the Order
 // is poisoned. Without an Order it does nothing that Handle does not do.
 func (s *Sequencer) Advance() {
+	s.dropRefused()
 	if s.err == nil && s.active != nil && s.active.turn.State() == TurnFailed {
 		s.fail(errFailed)
 	}
@@ -182,20 +189,26 @@ func (s *Sequencer) submitRun(r *run) error {
 // key.
 func (s *Sequencer) describe(r *RunRequest, w work) {
 	origin, volume := s.cfg.Authority.Sequencer, s.members()[0]
-	var operation record.UUID
+	var operation, session record.UUID
 	switch w := w.(type) {
 	case *txn:
 		origin, volume, operation = w.req.Origin, w.id.Request.Session.Anchor, w.req.Operation
+		session = w.req.Session
 		r.Slots += s.phaseLimit()
+		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
 		r.Transaction = true
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
 		r.Slots += maxReissue
+		r.Bytes += maxReissue * s.slotBytes(setupContent+w.content)
 	case *barrier:
 		operation = w.b.Operation
 	}
 	if len(r.Operations) == 0 {
-		r.Origin, r.Volume = origin, volume
+		r.Origin, r.Volume, r.Session = origin, volume, session
+	}
+	if r.Session != session {
+		r.Session = record.UUID{}
 	}
 	r.Operations = append(r.Operations, operation)
 }
@@ -244,6 +257,7 @@ func (s *Sequencer) take() bool {
 		r := s.active
 		if !r.entered {
 			ok, err := s.cfg.Gate.Enter(r.request)
+			r.asked = err == nil
 			if err != nil && !r.request.First {
 				r.refuse(s)
 				s.leave()
@@ -263,7 +277,28 @@ func (s *Sequencer) take() bool {
 	return false
 }
 
-// activate finds the run whose turn it is, and drops the refused ones.
+// dropRefused answers for every run that the Order took back, also behind a run that
+// is stuck, and for the active one if nothing of it was granted yet.
+func (s *Sequencer) dropRefused() {
+	if r := s.active; r != nil && r.turn.State() == TurnRefused {
+		if s.holder != nil { // it found no room for its first grant
+			r.works = append([]work{s.holder}, r.works...)
+		}
+		s.active, s.holder = nil, nil
+		if r.asked {
+			s.cfg.Gate.Leave(r.request)
+		}
+		r.refuse(s)
+	}
+	for _, r := range slices.Clone(s.runs) {
+		if r.turn.State() == TurnRefused {
+			s.runs = slices.DeleteFunc(s.runs, func(x *run) bool { return x == r })
+			r.refuse(s)
+		}
+	}
+}
+
+// activate finds the run whose turn it is.
 func (s *Sequencer) activate() bool {
 	for _, r := range slices.Clone(s.runs) {
 		state := r.turn.State()
@@ -274,12 +309,11 @@ func (s *Sequencer) activate() bool {
 			s.fail(errFailed)
 			return false
 		}
-		s.runs = slices.DeleteFunc(s.runs, func(x *run) bool { return x == r })
 		if state == TurnHeld {
+			s.runs = slices.DeleteFunc(s.runs, func(x *run) bool { return x == r })
 			s.active = r
 			return true
 		}
-		r.refuse(s)
 	}
 	return false
 }
@@ -296,7 +330,7 @@ func (s *Sequencer) leave() {
 		return
 	}
 	s.active = nil
-	if r.entered {
+	if r.asked {
 		s.cfg.Gate.Leave(r.request)
 	}
 }
