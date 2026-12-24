@@ -21,7 +21,7 @@ after each, and the way back. Go on only if the check holds. Every state in betw
 safe: at worst a guest does not start.
 
 Two checkouts: **OFF** is `main`, **ON** is the commit of `mb5-5c-on`, reviewed and
-rebased on exactly that `main`. Do not merge ON before step 10 has passed.
+rebased on exactly that `main`. Do not merge ON before step 11 has passed.
 
 **Before the window,** changing nothing on f3:
 
