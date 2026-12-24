@@ -7,7 +7,8 @@
 2. every test that the change adds or edits, in slow packages too;
 3. all tests of the changed packages with -short, except the packages in SLOW,
    which alone would take longer than the whole quick set;
-4. FIXED: a write, restart, read back and a few crash points over the real daemon.
+4. FIXED: a write, restart, read back and a few crash points over the real daemon,
+   and the rule that no other command links the CSI driver.
 
 It is not the full suite: that runs once per ten merges. A NOTE is no failure
 but something the reviewer has to look at. Exit status: 0 PASS, 1 FAIL, 2 usage.
@@ -30,6 +31,8 @@ FIXED = [
                             "TestTornSourceRefusedAndPreserved", "TestNFSServeEndToEnd"]),
     ("internal/storage/storagecrash", ["TestCrashCoverage", "TestCrashSeeds"]),
     ("internal/powercut", ["TestKillKeepsEveryAcknowledgement"]),
+    # A rule about what every command links: a change anywhere can break it, as on 2026-12-24.
+    ("internal/csidriver", ["TestNoCommandLinksTheDriver"]),
 ]
 LIMIT = 280  # seconds for one step; a step that needs more is a FAIL, not a wait
 
