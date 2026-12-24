@@ -74,25 +74,6 @@ func (c *closure) releasePublished() error {
 	return first
 }
 
-// afterRelease returns the refusal of a fragment or a choice that A still retains and
-// whose slot the memory role released, or nil if err is anything else. Such a frame is
-// evidence of its slot, so it is not dropped. A correct origin never sends it: after its
-// result it repeats only that, and the table answers.
-func (c *closure) afterRelease(ref record.NormalRef, err error) error {
-	if c.copies == nil || !errors.Is(err, memory.ErrState) && !errors.Is(err, memory.ErrOrder) {
-		return nil
-	}
-	frame, held := c.frames.Frame(ref)
-	if !held {
-		return nil
-	}
-	slot, bad := originSlot(frame)
-	if a := c.published.complete(slot.Serial); bad != nil || a == nil || a.cut().Slot != slot {
-		return nil
-	}
-	return fmt.Errorf("normalnode: a frame of kind %d for the released slot %d: %w: %w", ref.Kind, slot.Serial, fsapi.Stale, err)
-}
-
 // releasing returns A's closure if its memory role releases slots, else nil.
 func (r *Replication) releasing() *closure {
 	if cl := r.clientClosure(); cl != nil && cl.copies != nil {

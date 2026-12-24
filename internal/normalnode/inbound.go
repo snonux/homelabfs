@@ -1,7 +1,6 @@
 package normalnode
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -214,9 +213,9 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 		_ = c.releasePublished()
 		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
 			if !held { // one from before may be a slot's evidence
-				return c.dropRefused(ref, err)
+				err = c.dropRefused(ref, err)
 			}
-			return cmp.Or(c.afterRelease(ref, err), err)
+			return err
 		}
 	}
 	if d, waited := c.early.take(header, ref); waited {
@@ -231,9 +230,10 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 var refusals = []error{memory.ErrState, memory.ErrInvalid, memory.ErrConflict, memory.ErrCapacity,
 	memory.ErrOrder, memory.ErrRole, memory.ErrAuthority, memory.ErrDependency}
 
-// dropRefused forgets a frame that A's memory role refused, and returns err. The role
-// holds no such bytes then, so nothing in the slot's evidence names them. The session
-// ends with err; an origin that goes on sends the frame again.
+// dropRefused forgets a frame that A's memory role refused, and returns err. The session
+// ends with err; an origin that goes on sends the frame again. The role also refuses a
+// slot that it released, so its refusal does not say that nobody needs the frame: the
+// caller asks that first (held in data, isEvidence in durable).
 func (c *closure) dropRefused(ref record.NormalRef, err error) error {
 	for _, refusal := range refusals {
 		if c.clients && errors.Is(err, refusal) {
@@ -241,6 +241,37 @@ func (c *closure) dropRefused(ref record.NormalRef, err error) error {
 		}
 	}
 	return err
+}
+
+// isEvidence reports whether the evidence of a slot that has its result names ref, an
+// origin's frame that A retains: as the fragment, the choice or the result. If A cannot
+// tell, it is evidence. It does not ask the memory role.
+func (c *closure) isEvidence(ref record.NormalRef) bool {
+	frame, _ := c.frames.Frame(ref)
+	slot, err := originSlot(frame)
+	if err != nil {
+		return true
+	}
+	for _, claim := range c.view.Claims() {
+		if claim.Stage.Slot != slot || claim.Evidence == nil {
+			continue
+		}
+		result, err := record.NormalReference(claim.Evidence.Result)
+		if err != nil || result == ref {
+			return true
+		}
+		selection, err := record.DecodeNormal(claim.Evidence.Proof)
+		p, ok := selection.Payload.(record.SlotSelection)
+		if err != nil || !ok || p.Choice == ref {
+			return true
+		}
+		chosen, _ := c.frames.Frame(p.Choice)
+		choice, err := record.DecodeNormal(chosen)
+		q, ok := choice.Payload.(record.OriginChoice)
+		return err != nil || !ok || slices.Contains(q.Fragment, ref)
+	}
+	cut, published := c.published.PublishedAt(slot.Serial) // a claim that the view retired
+	return published && cut.Slot == slot
 }
 
 // accept runs one memory-recipient step and the Machine step that follows it
@@ -300,11 +331,10 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 	if waits || err != nil {
 		return err
 	}
-	err = c.asserted(ctx, from, d)
-	if stale := c.afterRelease(d.Last, err); stale != nil {
-		return stale
+	if err = c.asserted(ctx, from, d); err != nil && !c.isEvidence(d.Last) {
+		err = c.dropRefused(d.Last, err)
 	}
-	return c.dropRefused(d.Last, err)
+	return err
 }
 
 // asserted takes O's DURABLE for a frame that A retains.

@@ -374,6 +374,37 @@ func TestReleaseOnlyPublished(t *testing.T) {
 	}
 }
 
+// The evidence of a resolved slot is exactly its fragment, choice and result, also while
+// it is not published. Other bytes for it that A retained are none, so they can go.
+func TestWhatIsEvidence(t *testing.T) {
+	c := newHolderWorld(t, 9045)
+	c.writes(roleC, "one")
+	cl := c.closureOfA()
+	_, refs := c.framesOf(1)
+	if len(refs) != 3 {
+		t.Fatalf("%d frames", len(refs))
+	}
+	for _, ref := range refs {
+		frame, _ := cl.frames.Frame(ref)
+		if ref.Kind == record.NormalResultKind { // A keeps it in the claim
+			frame = c.talks()[1].result
+		}
+		other, otherRef := remade(t, frame, ref.Sequence+100)
+		if err := errors.Join(cl.frames.Retain(ref, frame), cl.frames.Retain(otherRef, other)); err != nil {
+			t.Fatal(err)
+		}
+		if !cl.isEvidence(ref) || cl.isEvidence(otherRef) {
+			t.Errorf("kind %d: %v, other bytes %v", ref.Kind, cl.isEvidence(ref), cl.isEvidence(otherRef))
+		}
+	}
+	c.retire(1, 1)
+	for _, ref := range refs {
+		if !cl.isEvidence(ref) {
+			t.Errorf("kind %d is none once the view retired the claim", ref.Kind)
+		}
+	}
+}
+
 // The table must have the whole answer, and about this very slot, grant and result.
 func TestReleaseNeedsTheWholeAnswer(t *testing.T) {
 	w := newReleaseWorld(t, 9050)
@@ -458,7 +489,7 @@ func (w *releaseWorld) refusesFrames(cl *closure, serial uint64) {
 			continue
 		}
 		tried++
-		if !errors.Is(err, fsapi.Stale) {
+		if !errors.Is(err, memory.ErrState) && !errors.Is(err, memory.ErrOrder) {
 			w.t.Errorf("slot %d, kind %d: %v", serial, ref.Kind, err)
 		}
 		if _, kept := cl.frames.Frame(ref); !kept {

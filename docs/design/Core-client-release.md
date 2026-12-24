@@ -34,7 +34,11 @@ conflict, failed, full or with other bytes is reported in A's log as `memory rol
 | The result again, or its DURABLE | the first PUBLISHED and RESULT_ACCEPT, byte for byte, from the table |
 | A read that names its cut | served |
 | CANCEL | as before the release |
-| The fragment or the choice again | `Stale`, and the session ends; nothing is dropped. A correct origin repeats only its result |
+| The fragment or the choice again | refused, and the session ends. A correct origin repeats only its result |
+
+**A refusal by the memory role** no longer says that nobody needs the frame: the role also refuses a slot
+that it released. A frame that the evidence of a resolved slot names is therefore never dropped
+(`isEvidence`, with or without the key). No other step of A takes the role's refusal for more than an error.
 
 **Not in it.** A restart: the memory role is in RAM and starts empty, as before. The trims of A's copy
 are those of the [retention](../spec/Checkpoints-W3-daemon-wiring.md), which need a checkpoint that
