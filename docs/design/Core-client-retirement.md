@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c4 are built, 6c5 (the first that gives frames up) is a
+> and the sub-slices with their tests. 6c0 to 6c5a are built, the rest of 6c5 (the first that gives frames up) is a
 > design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
@@ -130,12 +130,12 @@ refusing, and a wrapper built only with the key accepts exactly the cut, the cla
 who asks later how far a copy goes, and nobody does. They stand, with their text, in
 [the release](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), and bind whichever of the three comes first.
 
-- **1. No second view over published data (new; 6c5a).** `reset` holds a closure that cannot close, and `build` refuses beside it. With every
+- **1. No second view over published data (built, 6c5a).** `reset` holds a closure that cannot close, and `build` refuses beside it. With every
   claim retired it closes, and then `build` would make a new view for the same authority: no claims, no cut, slots from 1. *Cure:* the role
   state remembers that a view of this lifetime published, and `build` refuses from then on, until 6e. The normal exit still ends without `Busy`.
   *Another node* that a transition makes A never published in this lifetime. So 6a's check also runs in `installChanging`, on the way of every
   install: with the client path no node installs a new authority over data. No daemon wires a transition today. 6a lets the *same* authority pass.
-- **7. Trimmed frames (U3; 6c5a).** There are two ways to a trim: `StartCatchUp` with `Retention`, and `ReplicationConfig.Retention`. Each is
+- **7. Trimmed frames (U3; built, 6c5a).** There are two ways to a trim: `StartCatchUp` with `Retention`, and `ReplicationConfig.Retention`. Each is
   an error together with `Retirement`, until a trim waits for memory role and view. The daemon's key `all_origin_retention` alone supplies no trim.
 - **8. A damaged newest checkpoint of a full view (D7).** *Cure:* the right bytes under the name, see "When the view is full".
 - **9. Only a proven checkpoint (6c4),** and only what D itself has. The "last whole" one is good for building the next, never for retiring.
@@ -468,8 +468,8 @@ under someone else's slot.
 | Each pass reads A's whole stream | grows with the history | as the 256 MiB |
 | One volume per authority; a killed holder; data not served after a restart | as before | `ad5`, 6d, 6e |
 
-After full retirement the view holds no claims, so its `Close` no longer ends in `Busy` (W3, item 16). 6a alone does **not** refuse an empty view
-over the data then: condition 1 of "The view retires" does.
+After full retirement the view holds no claims, so its `Close` no longer ends in `Busy` (W3, item 16). An empty view over the data is
+refused all the same: condition 1 of "The view retires".
 
 ## Sub-slices
 
@@ -503,7 +503,7 @@ baseline of version 2 for whole without its claims).
 **6c5: the view retires,** in four slices, in this order. The first two retire nothing and lift no limit; each can stay alone on `main`.
 There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e must come before 6c6, since `FrameStore` grows until then.
 
-- **6c5a, the refusals** (conditions 1 and 7). Small.
+- **6c5a, the refusals** (conditions 1 and 7). **Built.** Nothing retires.
   `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a
   transition: each refused; the exit is clean. `TestTransitionOverEarlierData`: a node that never published. `TestRetirementRefusesTheTrim`: both ways.
 - **6c5c, the store heals the newest checkpoint** (8, 10, with Z2 to Z4).
