@@ -1,5 +1,7 @@
 package storage
 
+import "git.buetow.org/homelabfs/internal/fsapi"
+
 // PayloadUse bounds what the payload files take on disk, by the sizes of all objects, holes
 // included: now, and the most at once since the store was built or reopened.
 type PayloadUse struct{ Now, Peak int64 }
@@ -23,13 +25,22 @@ const (
 
 // PayloadDisk bounds what the payload file of an object of size bytes takes on disk: whole
 // blocks of 4 KiB, whole records once it has more than one, as ZFS has them, and what the
-// file system keeps for the file. An object without a file counts as an empty one.
+// file system keeps for the file.
 func PayloadDisk(size int64) int64 {
 	size = min(max(size, 0), payloadMost)
 	if size <= payloadRecord {
 		return payloadFile + roundUp(size, payloadBlock)
 	}
 	return payloadFile + roundUp(size, payloadRecord) + payloadIndirect + size/payloadPointers
+}
+
+// PayloadOf is PayloadDisk for an object: a directory has no payload file. The text of a
+// symlink is in the index, and counts as if it were in one.
+func PayloadOf(a fsapi.Attr) int64 {
+	if a.Kind == fsapi.Directory {
+		return 0
+	}
+	return PayloadDisk(a.Size)
 }
 
 // MostPayloadDisk is the most that PayloadDisk can say for that many objects with that many

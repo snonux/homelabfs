@@ -222,7 +222,7 @@ func (t *layerTotals) change(root fsapi.ObjectID, bucket string, old, value []by
 				return err
 			}
 			t.bytes = moveBytes(t.bytes, sign, o.Attr.Size)
-			t.payload.Now += int64(sign) * PayloadDisk(o.Attr.Size)
+			t.payload.Now += int64(sign) * PayloadOf(o.Attr)
 			if o.Attr.Object != root && o.Attr.Nlink == 0 && len(o.References) == 0 {
 				t.orphanBytes = moveBytes(t.orphanBytes, sign, o.Attr.Size)
 			}

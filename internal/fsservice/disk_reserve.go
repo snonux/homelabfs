@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -24,11 +25,13 @@ import (
 //	stop    the commit of both layers, the journal's end, all that is owed (releases, reclaims)
 //	start   one start with a new workspace; nothing with Storage.Reuse, which has no new one
 //	removes one remove of every name
+//	aside   for some names, an NFS client's rename of a file that it still has open
+//	free    1 MiB for commands that neither grow the volume nor free anything
 //
-// Growing commands leave all of it and freeSlack, for commands that free nothing and grow
-// nothing (setattr) and for pins, which leave the three. Removes stop only at the first part:
-// growing commands left the room for them, and if others filled the disk, a remove is the
-// client's only way out. A remove that is refused there would have blocked the volume.
+// Each command may use some of them and must leave the rest (diskLine). A remove may use all
+// but the first: if others filled the disk, it is the client's only way out, and there are no
+// more removes than names. What can be repeated without end and gives nothing back, such as
+// cutting a file byte by byte, never gets into the part for the start (review of el5, F1).
 //
 // The bounds below are for a file system with blocks of 4 KiB, and for ZFS with records of
 // 128 KiB and no compression.
@@ -47,6 +50,10 @@ const (
 	indexPerFrame = 2 << 10
 	// objectDisk bounds the directory and the identity of an object. Both stay after its end.
 	objectDisk = 16 << 10
+	// asideDisk bounds one rename: its frames (two) and their index, twice. asideNames is for
+	// how many names there is room: a client removes far fewer files that it has open.
+	asideDisk  = 12 << 10
+	asideNames = 256
 	// removeDisk bounds one remove: its frames (three, 2 KiB) and their index, twice.
 	removeDisk = 14 << 10
 	// commandDisk: a frame and a payload block that begin or end within a record.
@@ -66,6 +73,49 @@ type diskReserve struct {
 	now atomic.Uint64
 	low bool // the last growing command was refused
 }
+
+// diskLine is how much of the reserve a command must leave.
+type diskLine uint8
+
+const (
+	growingLine  diskLine = iota // leaves all: more bytes, objects or names
+	standingLine                 // leaves all but free: setattr, pins, renames, writes in place, small cuts
+	asideLine                    // leaves stop, start and removes
+	removingLine                 // leaves stop: a name goes, or a cut gives back more than it takes
+)
+
+// lineOf judges the plan, as 5.3 does: only what raises the bytes or the names grows.
+func lineOf(c fsapi.Command, p *plan, cost diskCost) diskLine {
+	names := 0
+	for k, e := range p.entries {
+		if e.Target != nil {
+			names++
+		}
+		if p.inSource[k].Target != nil {
+			names--
+		}
+	}
+	if len(p.created) != 0 || names > 0 {
+		return growingLine
+	}
+	for id, o := range p.objects {
+		if old, ok := p.original[id]; ok && o.Attr.Size > old.Attr.Size {
+			return growingLine
+		}
+	}
+	switch {
+	case names < 0 || -cost.grows >= removeDisk:
+		return removingLine
+	case c.Operation == fsapi.RenameOp && setAside(c.NewName) && !setAside(c.Name):
+		return asideLine
+	}
+	return standingLine
+}
+
+// setAside: an NFS client makes a rename to such a name of the unlink of a file that it has
+// open, and unlinks that name at the last close. The way back to another name is an ordinary
+// rename, so each name gets here once.
+func setAside(name string) bool { return strings.HasPrefix(name, ".nfs") }
 
 // diskCost is what a command takes beside its frames.
 type diskCost struct {
@@ -101,8 +151,8 @@ func (s *Service) diskFree(ctx context.Context) (uint64, error) {
 	return free, nil
 }
 
-// diskNeed is what must stay free for tier after a command of that cost.
-func (s *Service) diskNeed(ctx context.Context, tier journalTier, cost diskCost) (int64, error) {
+// diskNeed is what must stay free at line after a command of that cost.
+func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (int64, error) {
 	totals, err := s.applied.Store.Totals(ctx)
 	if err != nil {
 		return 0, err
@@ -118,7 +168,7 @@ func (s *Service) diskNeed(ctx context.Context, tier journalTier, cost diskCost)
 		indexed = int64(totals.Objects + totals.Retired + totals.Entries + totals.Pins + totals.Receipts)
 	}
 	need := diskSlack + indexed*indexPerFrame + owed.bytes + cost.bytes + cost.objects*objectDisk + max(0, cost.grows)
-	if tier == removingTier {
+	if line == removingLine {
 		return need, nil
 	}
 	if !s.config.Storage.Reuse {
@@ -127,7 +177,10 @@ func (s *Service) diskNeed(ctx context.Context, tier journalTier, cost diskCost)
 		need += startDisk(frames, int64(totals.Objects+totals.Retired)+cost.objects, max(use.Peak, use.Now+cost.grows))
 	}
 	need += int64(totals.Names) * removeDisk
-	if tier == growingTier {
+	if line <= standingLine && totals.Names > 0 {
+		need += commandDisk + createDisk + min(int64(totals.Names), asideNames)*asideDisk
+	}
+	if line == growingLine {
 		need += freeSlack
 	}
 	return need, nil
@@ -138,13 +191,13 @@ func startDisk(frames, objects, payload int64) int64 {
 	return frames*indexPerFrame + objects*objectDisk + payload
 }
 
-// admitDisk refuses a command with NoSpace that would not leave what its tier must leave.
+// admitDisk refuses a command with NoSpace that would not leave what its line must leave.
 // Nothing of it may be written before.
-func (s *Service) admitDisk(ctx context.Context, tier journalTier, cost diskCost) error {
-	if !s.config.DiskReserve || tier == serviceTier {
+func (s *Service) admitDisk(ctx context.Context, line diskLine, cost diskCost) error {
+	if !s.config.DiskReserve {
 		return nil
 	}
-	need, err := s.diskNeed(ctx, tier, cost)
+	need, err := s.diskNeed(ctx, line, cost)
 	if err != nil {
 		return err
 	}
@@ -153,7 +206,7 @@ func (s *Service) admitDisk(ctx context.Context, tier journalTier, cost diskCost
 		return err
 	}
 	enough := free >= uint64(need)
-	if tier == growingTier && s.disk.low == enough {
+	if line == growingLine && s.disk.low == enough {
 		s.disk.low = !enough
 		if enough {
 			s.logf("the disk has room again: %d bytes are free", free)
@@ -172,9 +225,9 @@ func (s *Service) admitDisk(ctx context.Context, tier journalTier, cost diskCost
 func planCost(p *plan, data int) diskCost {
 	c := diskCost{bytes: 2*int64(data) + commandDisk + createDisk, objects: int64(len(p.created))}
 	for id, o := range p.objects {
-		c.grows += storage.PayloadDisk(o.Attr.Size)
+		c.grows += storage.PayloadOf(o.Attr)
 		if old, ok := p.original[id]; ok {
-			c.grows -= storage.PayloadDisk(old.Attr.Size)
+			c.grows -= storage.PayloadOf(old.Attr)
 		}
 	}
 	return c
@@ -185,7 +238,7 @@ func (s *Service) publishDisk(ctx context.Context) {
 	if !s.config.DiskReserve || s.State() == Blocked {
 		return
 	}
-	if need, err := s.diskNeed(ctx, growingTier, diskCost{}); err == nil {
+	if need, err := s.diskNeed(ctx, growingLine, diskCost{}); err == nil {
 		s.disk.now.Store(uint64(need))
 	}
 }
@@ -230,7 +283,7 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 		sizes[id] = disk
 		peak = max(peak, now)
 	}
-	resize(c.Storage.Root, storage.PayloadDisk(0))
+	resize(c.Storage.Root, 0)
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
@@ -243,7 +296,11 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 		switch p := e.Record.Payload.(type) {
 		case record.Mutation:
 			for _, o := range p.Redo.Objects {
-				resize(o.Object, storage.PayloadDisk(int64(o.After.Size)))
+				disk := int64(0)
+				if fsapi.Kind(o.After.Type) != fsapi.Directory {
+					disk = storage.PayloadDisk(int64(o.After.Size))
+				}
+				resize(o.Object, disk)
 			}
 		case record.Reclaim:
 			resize(p.Object, 0) // its directory stays, and so it still counts

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Attacks of the independent review of el5 (790eac20). TestReviewEl5F<N>_* are its
@@ -191,11 +192,7 @@ func (f *filled) onDisk() (sum, blocks int64) {
 		if err != nil {
 			return err
 		}
-		unit := int64(4 << 10)
-		if i.Size() > 128<<10 {
-			unit = 128 << 10
-		}
-		sum += (i.Size() + unit - 1) / unit * unit
+		sum += storage.PayloadDisk(i.Size())
 		blocks += i.Sys().(*syscall.Stat_t).Blocks * 512
 		return nil
 	}); err != nil {
@@ -428,7 +425,7 @@ func TestReviewEl5CostOfTheQuestion(t *testing.T) {
 		const n = 1000
 		begin := time.Now()
 		for range n {
-			if err := f.service.admitDisk(t.Context(), growingTier, diskCost{bytes: 1}); err != nil {
+			if err := f.service.admitDisk(t.Context(), growingLine, diskCost{bytes: 1}); err != nil {
 				t.Fatal(err)
 			}
 			f.service.publishDisk(t.Context())

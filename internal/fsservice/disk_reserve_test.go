@@ -488,3 +488,70 @@ func TestFullDiskWithTrim(t *testing.T) {
 		}
 	}
 }
+
+// What can be repeated without end and frees nothing never uses the room of the next start,
+// whoever repeats it (review of el5, F1). When it is all used up, a file that a client has
+// open can still be removed, which is a rename and later an unlink (F4), and a real cut goes on.
+func TestFullDiskLines(t *testing.T) {
+	disk := smallDisk(t, 48<<20)
+	f := newFilled(t, disk)
+	f.start()
+	f.fill("large", 300<<10)
+	root := f.c.Storage.Root
+	object := func(name string) fsapi.Attr {
+		t.Helper()
+		return *f.ok(fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true}).Attr
+	}
+	first := object("large0")
+	h := f.ok(fsapi.Command{Operation: fsapi.Open, Object: first.Object, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite}}).Handle
+	rename := func(from, to string) fsapi.Errno {
+		return f.request(fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: from, Destination: root, NewName: to}).Code
+	}
+	names := []string{"large1", "other"}
+	for what, again := range map[string]func(i int) fsapi.Errno{
+		"write in place": func(int) fsapi.Errno {
+			return f.request(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte{f.files["large0"][0]}}).Code
+		},
+		"same size": func(int) fsapi.Errno {
+			return f.request(fsapi.Command{Operation: fsapi.Truncate, Object: first.Object, Size: first.Size}).Code
+		},
+		"rename": func(i int) fsapi.Errno { return rename(names[i%2], names[1-i%2]) },
+	} {
+		n := 0
+		for ; ; n++ {
+			if code := again(n); code == fsapi.NoSpace {
+				break
+			} else if code != fsapi.OK || n == 20000 {
+				t.Fatalf("%s %d: %v", what, n, code)
+			}
+		}
+		if n%2 == 1 && what == "rename" {
+			f.files["other"] = f.files["large1"]
+			delete(f.files, "large1")
+		}
+		t.Logf("%s: %d until NO_SPACE", what, n)
+		f.startFits(what)
+	}
+	f.holds("used up", "")
+	for name := range maps.Clone(f.files) {
+		if code := rename(name, ".nfs"+name); code != fsapi.OK {
+			t.Fatalf("the unlink of an open file, %s: %v", name, code)
+		}
+		if code := rename(".nfs"+name, name); code != fsapi.NoSpace {
+			t.Fatalf("the way back: %v", code)
+		}
+		f.files[".nfs"+name] = f.files[name]
+		delete(f.files, name)
+	}
+	f.startFits("every file renamed as by a client that has it open")
+	if code := f.request(fsapi.Command{Operation: fsapi.Truncate, Object: first.Object, Size: 0}).Code; code != fsapi.OK {
+		t.Fatalf("a real cut: %v", code)
+	}
+	f.files[".nfslarge0"] = nil
+	for name := range maps.Clone(f.files) {
+		if code := f.remove(name); code != fsapi.OK {
+			t.Fatal(code)
+		}
+	}
+	f.startFits("empty")
+}

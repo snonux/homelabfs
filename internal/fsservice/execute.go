@@ -384,7 +384,7 @@ func (s *Service) pin(ctx context.Context, id fsapi.ObjectID) (fsapi.UUID, error
 	if err := s.pinRoom(); err != nil {
 		return fsapi.UUID{}, err
 	}
-	if err := s.admitDisk(ctx, pinTier, diskCost{bytes: commandDisk}); err != nil {
+	if err := s.admitDisk(ctx, standingLine, diskCost{bytes: commandDisk}); err != nil {
 		return fsapi.UUID{}, err
 	}
 	op, err := s.newUUID()

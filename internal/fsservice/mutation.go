@@ -59,7 +59,7 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 			return op, fsapi.ObjectID{}, nil
 		}
 		// Before the reservation file.
-		if err = s.admitDisk(ctx, growingTier, diskCost{bytes: int64(len(c.Data)) + commandDisk + createDisk, objects: 1, grows: storage.PayloadDisk(int64(len(c.Data)))}); err != nil {
+		if err = s.admitDisk(ctx, growingLine, diskCost{bytes: int64(len(c.Data)) + commandDisk + createDisk, objects: 1, grows: storage.PayloadDisk(int64(len(c.Data)))}); err != nil {
 			return op, fsapi.ObjectID{}, err
 		}
 		id, err := s.reserve(ctx, op)
@@ -82,12 +82,12 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		refused()
 		return result, err
 	}
-	tier := mutationTier(c, p)
-	if err = s.admitDisk(ctx, tier, planCost(p, len(c.Data))); err != nil {
+	cost := planCost(p, len(c.Data))
+	if err = s.admitDisk(ctx, lineOf(c, p, cost), cost); err != nil {
 		refused()
 		return result, err
 	}
-	if err = s.protectTier(ctx, tier, prepared.Operation, later, *prepared.Mutation); err != nil {
+	if err = s.protectTier(ctx, mutationTier(c, p), prepared.Operation, later, *prepared.Mutation); err != nil {
 		refused()
 		return result, err
 	}
