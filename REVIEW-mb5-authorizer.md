@@ -975,7 +975,7 @@ Test: `TestKnownGapADamagedProofIsCompleted`.
 # Tenth part: `mb5-broker-end` at `41e93b85` (the first command that writes)
 
 **Verdict: PASS with conditions.** It can merge: it is off without `-apply`, and nothing in it can reach a guest. It must not run on f3 before P1 and P2
-are done. O1 and O2 are cured. My tests are on `mb5-review-broker-end-tests` (`c008c30d`). No product code was changed.
+are done. O1 and O2 are cured. My tests are on `mb5-review-broker-end-tests` (`89191476`). No product code was changed.
 
 | | What | Due |
 |---|---|---|
@@ -1068,5 +1068,6 @@ Small: the text of the first slice still says that the format of the plans file 
 ## Checks
 
 - My nine tests pass with `-race`; `go vet` for FreeBSD passes. Trial merge with `main` at `b968371b`: no conflict.
-- `python3 tools/quickset.py` on `c008c30d`, which holds `41e93b85`: not finished when this was pushed.
+- `python3 tools/quickset.py` on `89191476`, which holds `41e93b85`: PASS, 245 s. A first run
+  failed on a style remark about one of my own tests. The two renamed tests that it notes are those of the ninth part (M1, M2).
 - Not run: the full suite, the built command, anything on FreeBSD or f3.
