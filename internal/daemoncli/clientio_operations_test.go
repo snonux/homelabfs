@@ -1,6 +1,8 @@
 package daemoncli
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -8,9 +10,9 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Task tg5, slice 1: the operations whose intent is their arguments, through three
-// real daemons on loopback. Daemon 0 is A, 1 is B, 2 is C. Every errno is in
-// normalnode (client_operations_test.go).
+// Task tg5: every mutation through three real daemons on loopback. Daemon 0 is A, 1 is
+// B, 2 is C. Every errno is in normalnode (client_operations_test.go for the operations
+// whose intent is their arguments, client_names_test.go for UNLINK, RMDIR and RENAME).
 
 // Each operation from C and from B: both read it back at once, from A's view, and
 // after a clean stop A and B hold C's grants of it.
@@ -19,6 +21,9 @@ func TestClientIOOperations(t *testing.T) {
 	s.run(retentionServeOptions)
 	root := s.root(2)
 	var want []uint16
+	named := func(reader int, parent fsapi.ObjectID, name string) fsapi.ObjectID {
+		return s.must(reader, fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: name, Unreferenced: true}).Attr.Object
+	}
 	for _, m := range []int{2, 1} {
 		at := []string{1: "b-", 2: "c-"}[m]
 		both := func(what string, check func(reader int) bool) {
@@ -31,9 +36,6 @@ func TestClientIOOperations(t *testing.T) {
 		}
 		attr := func(reader int, id fsapi.ObjectID) fsapi.Attr {
 			return *s.must(reader, fsapi.Command{Operation: fsapi.Getattr, Object: id}).Attr
-		}
-		named := func(reader int, parent fsapi.ObjectID, name string) fsapi.ObjectID {
-			return s.must(reader, fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: name, Unreferenced: true}).Attr.Object
 		}
 
 		dir := s.must(m, fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: at + "dir", Mode: 0o777, Umask: 0o027}).Attr
@@ -70,8 +72,43 @@ func TestClientIOOperations(t *testing.T) {
 			a := attr(r, file)
 			return a == *set && a.Mode == mode && a.UID == uid && a.GID == gid && a.Atime == atime && a.Mtime == mtime && a.Size == 6
 		})
+
+		rename := func(from fsapi.ObjectID, name string, to fsapi.ObjectID, newName string) fsapi.Command {
+			return fsapi.Command{Operation: fsapi.RenameOp, Parent: from, Name: name, Destination: to, DestinationMount: uuidN(7), NewName: newName}
+		}
+		gone := func(what string, parent fsapi.ObjectID, name string) {
+			t.Helper()
+			for _, reader := range []int{1, 2} {
+				_, err := s.call(reader, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: name, Unreferenced: true})
+				refused(t, what, err, fsapi.NotFound)
+			}
+		}
+		// Over the symlink, which loses its only name; then onto another name of the same file.
+		moved := s.must(m, rename(dir.Object, "file", dir.Object, "symlink")).Attr
+		both("RENAME", func(r int) bool {
+			return named(r, dir.Object, "symlink") == file && attr(r, file) == *moved && moved.Nlink == 2 && attr(r, link.Object).Nlink == 0
+		})
+		gone("the old name", dir.Object, "file")
+		s.must(m, rename(dir.Object, "symlink", root, at+"link"))
+		both("RENAME onto itself", func(r int) bool {
+			return named(r, dir.Object, "symlink") == file && named(r, root, at+"link") == file && attr(r, file) == *moved
+		})
+		// The file's names go; its bytes can still be read by its ID.
+		s.must(m, fsapi.Command{Operation: fsapi.Unlink, Parent: dir.Object, Name: "symlink"})
+		s.must(m, fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: at + "link"})
+		gone("the unlinked name", root, at+"link")
+		both("UNLINK", func(r int) bool {
+			return attr(r, file).Nlink == 0 && string(s.must(r, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 64}).Data) == "0123\x00\x00"
+		})
+		s.must(m, rename(root, at+"dir", root, at+"moved"))
+		both("RENAME of a directory", func(r int) bool { return named(r, root, at+"moved") == dir.Object })
+		dirs := attr(m, root).Nlink
+		s.must(m, fsapi.Command{Operation: fsapi.Rmdir, Parent: root, Name: at + "moved"})
+		gone("the removed directory", root, at+"moved")
+		both("RMDIR", func(r int) bool { return attr(r, dir.Object).Nlink == 0 && attr(r, root).Nlink == dirs-1 })
+		s.must(m, fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: at + "dir", Mode: 0o755})
 		if m == 2 {
-			want = []uint16{2, 1, 8, 3, 4, 9, 9, 10}
+			want = []uint16{2, 1, 8, 3, 4, 9, 9, 10, 7, 7, 5, 5, 7, 6, 2}
 		}
 	}
 
@@ -79,13 +116,36 @@ func TestClientIOOperations(t *testing.T) {
 	refused(t, "MKDIR of a name that exists", err, fsapi.Exists)
 	_, err = s.call(1, clientRoot, fsapi.Command{Operation: fsapi.LinkOp, Object: s.root(1), Destination: root, DestinationMount: uuidN(7), NewName: "loop"})
 	refused(t, "LINK of a directory", err, fsapi.Unsupported)
-	for what, c := range map[string]fsapi.Command{
-		"UNLINK": {Operation: fsapi.Unlink, Parent: root, Name: "c-link"},
-		"RMDIR":  {Operation: fsapi.Rmdir, Parent: root, Name: "c-dir"},
-		"RENAME": {Operation: fsapi.RenameOp, Parent: root, Name: "c-link", Destination: root, DestinationMount: uuidN(7), NewName: "new"},
+	for what, x := range map[string]struct {
+		command fsapi.Command
+		want    fsapi.Errno
+	}{
+		"UNLINK of a directory":    {fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "b-dir"}, fsapi.IsDirectory},
+		"RMDIR of nothing":         {fsapi.Command{Operation: fsapi.Rmdir, Parent: root, Name: "nothing"}, fsapi.NotFound},
+		"RENAME into itself":       {fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "b-dir", Destination: named(2, root, "b-dir"), DestinationMount: uuidN(7), NewName: "x"}, fsapi.Invalid},
+		"RENAME to another volume": {fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "b-dir", Destination: root, DestinationMount: uuidN(8), NewName: "x"}, fsapi.CrossDevice},
 	} {
-		_, err = s.call(2, clientRoot, c)
-		refused(t, what, err, fsapi.Unsupported)
+		_, err = s.call(2, clientRoot, x.command)
+		refused(t, what, err, x.want)
+	}
+
+	// B and C rename and unlink one name at once: one of them does it, and A goes on.
+	for n := range 6 {
+		s.must(2, createCommand(root, "raced"))
+		errs := make(chan error, 2)
+		go func() {
+			_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: "raced", Destination: root, DestinationMount: uuidN(7), NewName: fmt.Sprint("won ", n)})
+			errs <- err
+		}()
+		_, err := s.call(2, clientRoot, fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: "raced"})
+		other := <-errs
+		if (err == nil) == (other == nil) || err != nil && !errors.Is(err, fsapi.NotFound) || other != nil && !errors.Is(other, fsapi.NotFound) {
+			t.Fatalf("round %d: unlink %v, rename %v", n, err, other)
+		}
+		want = append(want, 1)
+		if err == nil {
+			want = append(want, 5)
+		}
 	}
 
 	stream, last := s.own(2), s.lastResult(2)

@@ -73,7 +73,11 @@ func failed(err error) fsapi.Result {
 }
 
 // mutate runs one mutation from the REQUEST to the reply.
-func (c *Client) mutate(call clientCall) fsapi.Result {
+func (c *Client) mutate(call clientCall) fsapi.Result { return c.send(call, nil) }
+
+// send is mutate; seen is what the origin found under the names of the call, if its
+// intent says so. Unavailable means that this REQUEST had no effect and never will.
+func (c *Client) send(call clientCall, seen *namedObjects) fsapi.Result {
 	if c.ctx.Err() != nil {
 		return fsapi.Result{Code: fsapi.Unavailable} // closed before it was sent
 	}
@@ -86,7 +90,7 @@ func (c *Client) mutate(call clientCall) fsapi.Result {
 		return failed(err)
 	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
-	request, object, err := c.claim(call, stream)
+	request, object, err := c.claim(call, stream, seen)
 	if err != nil {
 		return failed(err)
 	}
@@ -150,6 +154,9 @@ func outcome(command fsapi.Command, object fsapi.ObjectID, out origin.Outcome) f
 	if out.NoEffect || out.Result.Code != 0 { // no effect: cancelled by drain
 		return fsapi.Result{Code: errnoOf(out.Result.Code)}
 	}
+	if command.Operation == fsapi.RenameOp && len(out.After) == 0 {
+		return fsapi.Result{} // both names are the same object: a success that changes nothing
+	}
 	i := slices.IndexFunc(out.After, func(e record.ObjectEdit) bool { return e.Object == object })
 	if i < 0 || command.Operation == fsapi.Write && out.Result.AcceptedBytes != uint64(len(command.Data)) {
 		return fsapi.Result{Code: fsapi.IO} // committed, but not what was asked for
@@ -161,7 +168,7 @@ func outcome(command fsapi.Command, object fsapi.ObjectID, out origin.Outcome) f
 
 // claim builds the REQUEST of a call under fresh IDs, and names the object that
 // it creates or changes.
-func (c *Client) claim(call clientCall, stream record.OriginStream) (record.Request, fsapi.ObjectID, error) {
+func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedObjects) (record.Request, fsapi.ObjectID, error) {
 	operation, err := newCorrelation()
 	if err != nil {
 		return record.Request{}, fsapi.ObjectID{}, err
@@ -174,7 +181,11 @@ func (c *Client) claim(call clientCall, stream record.OriginStream) (record.Requ
 		}
 		object = fsapi.ObjectID{Home: stream.Volume, Allocation: allocation}
 	}
-	intent, err := intentOf(call.command, object)
+	var replaced *fsapi.ObjectID
+	if seen != nil {
+		object, replaced = seen.object, seen.replaced
+	}
+	intent, err := intentOf(call.command, object, replaced)
 	if err != nil {
 		return record.Request{}, object, err
 	}
@@ -186,7 +197,9 @@ func (c *Client) claim(call clientCall, stream record.OriginStream) (record.Requ
 }
 
 // read serves one read from A's committed view.
-func (c *Client) read(call clientCall) fsapi.Result {
+func (c *Client) read(call clientCall) fsapi.Result { return c.readUntil(c.ctx, call) }
+
+func (c *Client) readUntil(ctx context.Context, call clientCall) fsapi.Result {
 	a, _, err := c.repl.clientAuthority()
 	if err != nil {
 		return failed(err)
@@ -205,7 +218,7 @@ func (c *Client) read(call clientCall) fsapi.Result {
 		return failed(err)
 	}
 	call.command.Size = min(call.command.Size, int64(c.limit)) // A reads no more at once: a short read
-	r, err := adapter.Dispatch(c.ctx, call.request.Credentials(), call.command)
+	r, err := adapter.Dispatch(ctx, call.request.Credentials(), call.command)
 	if err != nil {
 		return failed(err)
 	}

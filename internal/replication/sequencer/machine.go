@@ -254,7 +254,7 @@ func (m *Machine) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := m.config.Planner.Plan(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation)
+	p, err := m.planned(ctx, o, r)
 	if closeErr := o.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}
@@ -275,6 +275,15 @@ func (m *Machine) plan(ctx context.Context) error {
 	s.plan = p
 	s.grantRaw, s.grant, err = m.grantFrame(s.stage, r, p)
 	return err
+}
+
+// planned asks the planner. An ExactPlanner compares before it reserves the
+// operation's ID; plan compares again, whatever the planner did.
+func (m *Machine) planned(ctx context.Context, o *logicalview.Observation, r Request) (fsservice.Planned, error) {
+	if exact, ok := m.config.Planner.(ExactPlanner); ok && m.config.Exact {
+		return exact.PlanExact(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation, func(planned record.Intent) error { return sameIntent(r.Wire.Document, planned) })
+	}
+	return m.config.Planner.Plan(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation)
 }
 
 // deny answers a planning refusal. A refused request was never granted, so it

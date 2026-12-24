@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -22,9 +23,18 @@ const (
 	intentMkdir    uint16 = 2
 	intentSymlink  uint16 = 3
 	intentLink     uint16 = 4
+	intentUnlink   uint16 = 5
+	intentRmdir    uint16 = 6
+	intentRename   uint16 = 7
 	intentWrite    uint16 = 8
 	intentTruncate uint16 = 9
 	intentSetattr  uint16 = 10
+)
+
+// record.Rename policies.
+const (
+	renameReplace   uint8 = 1
+	renameNoReplace uint8 = 2
 )
 
 // Bits of record.Setattr's Mask.
@@ -51,13 +61,17 @@ func creates(op fsapi.Operation) bool {
 	return op == fsapi.Create || op == fsapi.Mkdir || op == fsapi.SymlinkOp
 }
 
-// intentOf returns the intent of c; allocation names the object that c creates. A
-// command with any field that the intent does not carry is refused, so that
+// finds reports whether the intent of op also names what A finds under its names.
+// The origin looks that up first (client_names.go).
+func finds(op fsapi.Operation) bool {
+	return op == fsapi.Unlink || op == fsapi.Rmdir || op == fsapi.RenameOp
+}
+
+// intentOf returns the intent of c. object is the one that c creates, or for UNLINK,
+// RMDIR and RENAME the one that has c.Name; replaced is the one that has c.NewName, or
+// nil. A command with any field that the intent does not carry is refused, so that
 // nothing the caller asked for is dropped in silence.
-//
-// Only operations whose intent is their arguments are here. That of UNLINK,
-// RMDIR and RENAME also names the objects that A finds under the names.
-func intentOf(c fsapi.Command, allocation fsapi.ObjectID) (record.Intent, error) {
+func intentOf(c fsapi.Command, object fsapi.ObjectID, replaced *fsapi.ObjectID) (record.Intent, error) {
 	var intent record.Intent
 	for _, id := range []fsapi.ObjectID{c.Object, c.Parent, c.Destination} {
 		if id.Valid() && id.Home != c.Mount {
@@ -67,22 +81,39 @@ func intentOf(c fsapi.Command, allocation fsapi.ObjectID) (record.Intent, error)
 	if len(c.Name) > maxName || len(c.NewName) > maxName {
 		return intent, fsapi.NameTooLong // no wire form, for the name or for this errno
 	}
+	if finds(c.Operation) && (!component(c.Name) || c.Operation == fsapi.RenameOp && !component(c.NewName)) {
+		return intent, fmt.Errorf("normalnode: not the name of an entry: %w", fsapi.Invalid) // a LOOKUP takes "."
+	}
 	switch c.Operation {
 	case fsapi.Create:
 		if !c.Flags.Create || !c.Flags.Exclusive || c.Flags.Validate() != nil {
 			return intent, fmt.Errorf("normalnode: only an exclusive CREATE: %w", fsapi.Unsupported)
 		}
 		c.Flags.Access = clientFlags.Access // no handle results
-		intent = record.Intent{Kind: intentCreate, Arguments: record.Create{Parent: c.Parent, Name: c.Name, Object: allocation, Exclusive: true, RequestedMode: c.Mode, Umask: c.Umask}}
+		intent = record.Intent{Kind: intentCreate, Arguments: record.Create{Parent: c.Parent, Name: c.Name, Object: object, Exclusive: true, RequestedMode: c.Mode, Umask: c.Umask}}
 	case fsapi.Mkdir:
-		intent = record.Intent{Kind: intentMkdir, Arguments: record.Mkdir{Parent: c.Parent, Name: c.Name, Object: allocation, RequestedMode: c.Mode, Umask: c.Umask}}
+		intent = record.Intent{Kind: intentMkdir, Arguments: record.Mkdir{Parent: c.Parent, Name: c.Name, Object: object, RequestedMode: c.Mode, Umask: c.Umask}}
 	case fsapi.SymlinkOp:
-		intent = record.Intent{Kind: intentSymlink, Arguments: record.Symlink{Parent: c.Parent, Name: c.Name, Object: allocation, Text: c.Data}}
+		intent = record.Intent{Kind: intentSymlink, Arguments: record.Symlink{Parent: c.Parent, Name: c.Name, Object: object, Text: c.Data}}
 	case fsapi.LinkOp:
 		if c.DestinationMount != c.Mount {
 			return intent, fmt.Errorf("normalnode: LINK to another volume: %w", fsapi.CrossDevice)
 		}
 		intent = record.Intent{Kind: intentLink, Arguments: record.Link{Source: c.Object, TargetParent: c.Destination, TargetName: c.NewName}}
+	case fsapi.Unlink:
+		intent = record.Intent{Kind: intentUnlink, Arguments: record.Unlink{Parent: c.Parent, Name: c.Name, Removed: object}}
+	case fsapi.Rmdir:
+		intent = record.Intent{Kind: intentRmdir, Arguments: record.Rmdir{Parent: c.Parent, Name: c.Name, Removed: object}}
+	case fsapi.RenameOp:
+		if c.DestinationMount != c.Mount {
+			return intent, fmt.Errorf("normalnode: RENAME to another volume: %w", fsapi.CrossDevice)
+		}
+		policy := renameReplace
+		if c.NoReplace {
+			policy = renameNoReplace
+		}
+		intent = record.Intent{Kind: intentRename, Arguments: record.Rename{SourceParent: c.Parent, SourceName: c.Name, Source: object, DestinationParent: c.Destination, DestinationName: c.NewName,
+			Policy: policy, Replaced: replaced, Noop: replaced != nil && *replaced == object}}
 	case fsapi.Write:
 		if c.Offset < 0 || len(c.Data) == 0 {
 			return intent, fmt.Errorf("normalnode: write range: %w", fsapi.Invalid)
@@ -110,6 +141,11 @@ func intentOf(c fsapi.Command, allocation fsapi.ObjectID) (record.Intent, error)
 		return intent, fmt.Errorf("normalnode: operation %d with arguments that are not carried: %w", c.Operation, fsapi.Unsupported)
 	}
 	return intent, nil
+}
+
+// component reports whether name can be that of an entry.
+func component(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
 }
 
 // setattrOf returns the arguments of a SETATTR. A time of "now" is refused: the
@@ -162,7 +198,8 @@ func attributesOf(s record.Setattr) (a fsapi.Attributes, ok bool) {
 }
 
 // commandOf returns the command and the allocation that intent stands for on
-// volume. An intent outside this path is an error.
+// volume. An intent outside this path is an error. The objects that an UNLINK, RMDIR or
+// RENAME names are not in the command: A looks for itself, and compares (sameIntent).
 func commandOf(intent record.Intent, volume fsapi.UUID) (fsapi.Command, fsapi.ObjectID, error) {
 	c := fsapi.Command{Mount: volume}
 	if len(intent.SelectedMetadata) != 0 {
@@ -182,6 +219,16 @@ func commandOf(intent record.Intent, volume fsapi.UUID) (fsapi.Command, fsapi.Ob
 	case record.Link:
 		kind = intentLink
 		c.Operation, c.Object, c.Destination, c.DestinationMount, c.NewName = fsapi.LinkOp, a.Source, a.TargetParent, volume, a.TargetName
+	case record.Unlink:
+		kind = intentUnlink
+		c.Operation, c.Parent, c.Name = fsapi.Unlink, a.Parent, a.Name
+	case record.Rmdir:
+		kind = intentRmdir
+		c.Operation, c.Parent, c.Name = fsapi.Rmdir, a.Parent, a.Name
+	case record.Rename:
+		kind, ok = intentRename, a.Policy == renameReplace || a.Policy == renameNoReplace
+		c.Operation, c.Parent, c.Name, c.NoReplace = fsapi.RenameOp, a.SourceParent, a.SourceName, a.Policy == renameNoReplace
+		c.Destination, c.DestinationMount, c.NewName = a.DestinationParent, volume, a.DestinationName
 	case record.Write:
 		kind, ok = intentWrite, a.Offset <= math.MaxInt64
 		c.Operation, c.Object, c.Offset, c.Data = fsapi.Write, a.Object, int64(a.Offset), a.Data
