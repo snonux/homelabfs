@@ -143,8 +143,9 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 // round could not tell. It looks at every copy that ends before its checkpoint, not only at
 // those that the receiver calls lost: one in conflict gets the lower checkpoint too. It also
 // looks at what this node's closure checkpoint covers, which the receiver asks only about a
-// cut end: if the file of the last frame is gone, nothing is cut. A closure checkpoint that
-// cannot be read is no matter here, since CopyExtent reads it again each time. The
+// cut end: if the file of the last frame is gone, nothing is cut. If a closure checkpoint cannot be
+// read, CopyExtent reads it again each time, but for the repair of a torn journal every copy
+// counts as one that may have lost frames (receiver.NoteDoubt). The
 // mark is not one per copy, since a copy can be made after the round began. The receiver
 // ends a loss once the confirmed frames are back; here it lasts longer, since the receiver
 // does not know what a closure checkpoint covers of a copy without a cut end. The next
@@ -152,7 +153,10 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 // frame, with its hash, or the loss again.
 func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver) {
 	covered := map[record.OriginStream]uint64{}
-	cuts, _ := closureCuts(ctx, c.journals.backend, a)
+	cuts, err := closureCuts(ctx, c.journals.backend, a)
+	if err != nil {
+		c.o.Report("note of a lost copy", record.UUID{}, errors.Join(fmt.Errorf("normalnode: whether a copy lost frames is not known: %w", err), rcv.NoteDoubt(ctx)))
+	}
 	for _, cut := range cuts {
 		covered[cut.Stream] = cut.Through
 		if cut.Stream.Origin == c.self.Node || !slices.Contains(a.Admitted, cut.Stream.Origin) {

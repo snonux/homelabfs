@@ -267,3 +267,89 @@ func TestNoteIsDurableAfterAKilledStart(t *testing.T) {
 		}
 	}
 }
+
+// Finding 1 of the review of way 1. The disk lost confirmed frames of one journal. The power
+// goes at every step of the next start: when a lost frame is there again, every journal that lay
+// on the disk has its note, whichever of the two copies lost something, and the own journal too.
+func TestLossIsNotedForEveryJournal(t *testing.T) {
+	for _, order := range [][2]int{{0, 1}, {1, 0}} {
+		var f, other *foreign
+		var between int
+		all := func(t *testing.T, c *vfstest.Cut) int {
+			own := ownStream()
+			own.Journal = id(61)
+			return notes(t, c, f.stream) + notes(t, c, other.stream) + notes(t, c, own)
+		}
+		vfstest.Sweep(t, func(t *testing.T, c *vfstest.Cut) {
+			f, other = newForeign(t, origins[order[0]]), newForeign(t, origins[order[1]])
+			r, err := starts(t, c, 61)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, frame := range [][]byte{f.next(), f.next(), other.next()} {
+				if _, err := r.Ingest(t.Context(), id(30), frame); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Simulator.Unlink(t.Context(), copyFile(f.stream, 2)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Simulator.SyncDir(t.Context(), replicaDirectory(f.stream)); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, c *vfstest.Cut) error {
+			r, err := starts(t, c, 62, 61)
+			if err == nil {
+				_, err = r.Ingest(t.Context(), id(30), f.frames[1])
+			}
+			return err
+		}, func(t *testing.T, c *vfstest.Cut) {
+			_, err := c.Simulator.Stat(t.Context(), copyFile(f.stream, 2))
+			n := all(t, c)
+			if err == nil && n != 3 {
+				t.Fatalf("frame 2 is back with %d of 3 notes", n)
+			}
+			if n == 1 || n == 2 {
+				between++
+			}
+			r, err := starts(t, c, 63, 61, 62)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Ingest(t.Context(), id(30), f.frames[1]); err != nil || all(t, c) != 3 {
+				t.Fatalf("the start after it: %d notes, %v", all(t, c), err)
+			}
+		})
+		if between == 0 {
+			t.Fatal("no cut came between two notes")
+		}
+	}
+}
+
+// Finding 2. If the caller cannot tell what was confirmed, every journal is noted, also one
+// whose copy is made later. If a note fails, no copy takes a frame.
+func TestDoubtIsNotedLikeALoss(t *testing.T) {
+	l, f := lostLab(t, 5, 5, 0)
+	c := &vfstest.Cut{Simulator: l.sim, Left: 0}
+	l.rcv.cfg.Backend = c
+	if err := l.rcv.NoteDoubt(t.Context()); err == nil {
+		t.Fatal("no error")
+	}
+	c.Left = -1
+	if _, err := l.rcv.Ingest(t.Context(), id(30), f.frames[5]); err == nil || !strings.Contains(err.Error(), "cannot be noted") {
+		t.Fatalf("a frame came in without the note: %v", err)
+	}
+	l, f = lostLab(t, 5, 5, 0)
+	if err := l.rcv.NoteDoubt(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	later := newForeign(t, origins[1])
+	l.ingest(later.next())
+	l.ingest(f.frames[5])
+	if notes(t, l.sim, f.stream) != 1 || notes(t, l.sim, later.stream) != 1 {
+		t.Fatal("a journal without a note")
+	}
+}

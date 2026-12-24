@@ -52,34 +52,64 @@ func (s *catchUpCluster) repair(stream record.OriginStream) (planned bool, said 
 	return true, out
 }
 
-// Finding 1. A's disk lost the end of two copies at once: frame 6 of B's journal, which no
-// checkpoint named yet, and frame 5 of C's, which one did. A notes the loss, but for C's journal
-// alone. So A's word about B's journal counts as clean, and frame 6 is set aside, although A's
-// own disk says that it lost data. This states what the code does today; with the cure the
-// repair refuses, and the last check turns round.
+// noteOf is A's note of a loss for stream.
+func (s *catchUpCluster) noteOf(stream record.OriginStream) string {
+	return filepath.Join(filepath.Dir(s.framePath(0, "replica-lost-v3", stream, 1)), "lost")
+}
+
+// Finding 1, cured. A's disk lost the end of two copies at once: frame 6 of B's journal, which
+// no checkpoint named yet, and frame 5 of C's, which one did. The repair of B's journal refuses
+// before a daemon has seen the loss, after a start that died between any two notes, and for
+// good once frame 5 is back. Frame 6 stays in its place. (The test stated the fault before.)
 func TestRway1LossInAnotherJournal(t *testing.T) {
 	s, b, c := rway1(t)
 	s.drop(0, b, 6)
 	s.drop(0, c, 5)
-	if planned, said := s.repair(b); !planned { // no daemon has seen the loss yet
-		t.Fatalf("the first half of finding 1 is cured; turn this check round: %s", said)
+	refused := func(when, reason string) {
+		t.Helper()
+		if planned, said := s.repair(b); planned || !strings.Contains(said, reason) {
+			t.Fatalf("%s: planned %v, %s", when, planned, said)
+		}
+		if _, err := os.Stat(s.framePath(1, "origin-v3", b, 6)); err != nil {
+			t.Fatalf("%s: frame 6: %v", when, err)
+		}
+	}
+	const short = "up to frame 4, and confirmed it up to frame 5"
+	refused("no daemon has seen it", short)
+	for _, only := range []record.OriginStream{b, c} { // the start died after this note
+		if err := os.MkdirAll(filepath.Dir(s.noteOf(only)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.noteOf(only), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused("one note", short)
+		if err := os.RemoveAll(filepath.Join(s.configs[0].ControlDir, "normal-journal", "replica-lost-v3")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s.restart(retentionServeOptions)
 	s.await("frame 5 of C's journal again", func() bool { return s.hasFrame(0, c, 5) })
 	s.stop()
-	if _, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(0, "replica-lost-v3", c, 1)), "lost")); err != nil {
-		t.Fatal("A did not note its loss: ", err)
+	for _, stream := range []record.OriginStream{b, c} {
+		if _, err := os.Stat(s.noteOf(stream)); err != nil {
+			t.Fatal("A did not note its loss: ", err)
+		}
 	}
-	planned, said := s.repair(b)
-	if !planned {
-		t.Fatalf("finding 1 is cured; turn this test round: %s", said)
+	refused("frame 5 is back", "once lost frames")
+}
+
+// The disk of the origin itself lost data, in its copy of another journal: then the cut end can
+// be a frame that was whole, and the repair refuses too.
+func TestRway1LossOnTheOriginsDisk(t *testing.T) {
+	s, b, c := rway1(t)
+	s.drop(0, b, 6)
+	if planned, said := s.repair(b); !planned {
+		t.Fatal(said)
 	}
-	digest := confirmPattern.FindStringSubmatch(said)
-	if out, err := s.command(1, "journal-repair-tail", append(s.witnesses(b, 6), "--confirm", digest[1])...); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if _, err := os.Stat(s.framePath(1, "origin-v3", b, 6)); !os.IsNotExist(err) {
-		t.Fatalf("frame 6 is still in B's journal: %v", err)
+	s.drop(1, c, 5)
+	if planned, said := s.repair(b); planned || !strings.Contains(said, "up to frame 4, and confirmed it up to frame 5") {
+		t.Fatalf("planned %v, %s", planned, said)
 	}
 }
 
@@ -204,5 +234,28 @@ func TestRway1WitnessOfTheOlderFormat(t *testing.T) {
 	}
 	if planned, said := s.repair(b); !planned {
 		t.Fatal(said)
+	}
+}
+
+// Healthy disks do not look as if they lost data: A has published closure checkpoints over its
+// own journal and its copies, and each node has confirmed frames of the two others.
+func TestRway1NothingIsShortBesideCheckpoints(t *testing.T) {
+	s := newCheckpointCluster(t)
+	s.run(everyFourSlots())
+	for n := range 10 {
+		s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
+	}
+	s.await("two checkpoints", func() bool { return s.checkpoints(0).Published >= 2 })
+	b := s.own(1)
+	s.stop()
+	last := s.lastFrame(1, b)
+	s.tear(1, b, last+1, nextFrame(t, b, last+1), 150)
+	for _, m := range []int{0, 2} {
+		if _, w := s.witness(m, b, last+1); w.Disk.Lost != "" || len(w.Disk.Short) != 0 {
+			t.Errorf("daemon %d: %+v", m, w.Disk)
+		}
+	}
+	if len(s.stored(0)) == 0 {
+		t.Fatal("A has no checkpoint")
 	}
 }

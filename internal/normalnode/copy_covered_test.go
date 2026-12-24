@@ -88,9 +88,9 @@ func (w *coveredWorld) unchanged(before map[string]string, reason string) {
 		if _, had := before[name]; !had && strings.HasPrefix(name, "origin-v3/") {
 			delete(after, name) // the empty own stream of the new lifetime
 		}
-		if strings.HasPrefix(name, "replica-lost-v3") {
-			delete(after, name)
-		}
+	}
+	for _, files := range []map[string]string{before, after} {
+		maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasPrefix(name, "replica-lost-v3") })
 	}
 	if !maps.Equal(before, after) {
 		w.t.Fatal("the disk was changed")

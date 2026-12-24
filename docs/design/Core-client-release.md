@@ -383,7 +383,7 @@ trims one fault of A's disk is enough, since the origin lets frames go on A's wo
   Never a time, a number of tries, a restart, or a node that does not answer.
 - **The confirmed hash proves frame n and no other** (P1, `TestReview2R45ConfirmedHashProvesOneFrame`). Frames have no link to the one before. A frame that
   its origin does not send itself needs a proof of its own: its hash in some receiver checkpoint, or the same bytes from a second node. Else it waits for the origin.
-- **A disk that lost frames of a journal once is no clean witness for its later frames, also after the loss ended** (P3, `TestReview2R45RepairForgetsTheLoss`). See below.
+- **A disk that lost frames of any journal once is no clean witness for the later frames of the journals that it had then, also after the loss ended** (P3, `TestReview2R45RepairForgetsTheLoss`). See below.
 - **Nothing sets aside, gives up or numbers anew a frame that any node has whole.** It is fetched. This holds for P's copy and for the origin's own journal.
 - Until one way is through, everything stays as it is now: refused, named in the status, nothing deleted.
 
@@ -402,8 +402,8 @@ frame is refused, before it changes any copy.
 
 **After a loss: no clean witness (P3).** A lost frame 5 and gets it back by way 1. Its disk had lost its end, so frame 6 with an acknowledged COMMIT can have been on it too.
 Before, the repair of the origin's cut frame 6 refuses, because A has less than it confirmed; after, nothing would say so any more, and 6 would be set aside. So the
-node keeps a durable note of each journal of which it lost confirmed frames, *before* its copy takes the first frame again (built: `receiver/lostnote.go`). Its witness for that journal is never clean from then on, whatever the
-copy has. The journal then stays torn: that stops the trims of its node, not the writes. Or a person decides, as in way 4. A lower checkpoint after a higher one shows a loss too, but is no
+node keeps a durable note for *each journal on the disk*, whichever of them lost confirmed frames, *before* that copy takes the first frame again (built: `receiver/lostnote.go`). Its witness for those journals is never clean from then on, whatever the
+copy has. And a loss that no daemon has seen yet refuses as well, in any journal of any disk that is asked. A torn journal then stays torn: that stops the trims of its node, not the writes. Or a person decides, as in way 4. A lower checkpoint after a higher one shows a loss too, but is no
 substitute for the note: a frame can come back before it is written, and the journals of several starts have no order.
 
 **Way 4 is always the acceptance of a loss**, never a repair (P4), by the rules of [accept-loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md). An acknowledged write needs only O's synced COMMIT and A's memory, so

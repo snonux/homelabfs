@@ -328,15 +328,12 @@ func (p journalPlan) named() error {
 // lost refuses if a node has less of the journal than some disk shows it to have confirmed:
 // its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
 // that was trimmed has the confirmed frames behind it (Held counts them). The same goes for
-// a journal of the node itself, of which another disk has more than the node. A node that
-// noted such a loss is refused for good: the frames that came back hide it, and frames behind
-// them, which nobody sent again, can have been lost with them.
+// a journal of the node itself, of which another disk has more than the node. A loss
+// in any other journal of a disk counts as well (faulty).
 func (p journalPlan) lost() error {
-	var all []error
+	all := faulty(p.Node, p.Own)
 	for _, w := range p.Witnesses {
-		if w.Disk.Lost != "" {
-			all = append(all, fmt.Errorf("node %s once lost frames of this journal that it had confirmed (%s), also if it has them again", w.Node, w.Disk.Lost))
-		}
+		all = append(all, faulty(w.Node, w.Disk)...)
 		var confirmed uint64
 		for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
 			confirmed = max(confirmed, r.Confirmed[w.Node])
@@ -350,6 +347,20 @@ func (p journalPlan) lost() error {
 		return nil
 	}
 	return fmt.Errorf("%w: a disk lost data, so its witness cannot say what it was told. Keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
+}
+
+// faulty says what shows that node's disk r lost frames that it had synced, of whichever
+// journal. The same fault can have taken the frame in question: on another node the copy of it,
+// which no checkpoint named yet, and on the origin the rest of the cut frame itself. It is
+// refused for good once it was noted, since frames that came back hide the loss.
+func faulty(node string, r tornwitness.Result) (all []error) {
+	if r.Lost != "" {
+		all = append(all, fmt.Errorf("node %s once lost frames that it had confirmed, also if it has them again (%s)", node, r.Lost))
+	}
+	for _, c := range r.Short {
+		all = append(all, fmt.Errorf("node %s has journal %s up to frame %d, and confirmed it up to frame %d", node, c.Journal, c.Held, c.Confirmed))
+	}
+	return all
 }
 
 // shorter names each journal of w's node of which another disk has more than w's.

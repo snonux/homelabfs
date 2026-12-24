@@ -259,7 +259,8 @@ set aside, for good. It only [sends](#what-is-whole-is-sent) what is whole. The 
 (`daemoncli/repair_journal.go`, `journal_witness.go`, `journal_control.go`, `internal/recovery/tornwitness`,
 `segment/origin_source_cut_own.go`):
 
-1. Stop replication on **every** node, and leave it stopped until step 4 is done.
+1. Stop replication on **every** node, and leave it stopped until step 4 is done. Never copy files into
+   `normal-journal`, from a snapshot either: a frame that was put back by hand hides that the disk lost it.
 2. On the node with the torn journal: `homelabfs journal-repair-tail --config FILE
    --disposable-validation`. It names the cut end and prints the exact
    `journal-witness` command. Run that on each other node and bring its output back.
@@ -301,8 +302,9 @@ of date, of another node, cut or changed; a witness that has less of the journal
 disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
 its own node than another disk (a copy is made of synced frames only, so that node lost data); a
 running replication, here or where the witness is made; a file on any of the disks that
-cannot be read, decoded or placed; a witness whose node once lost frames of the journal that it
-had confirmed ([the note](#what-is-whole-is-sent)); a last frame that is itself cut excepted; a name in
+cannot be read, decoded or placed, a last frame that is itself cut excepted; a disk, the origin's too, that has
+less of *any* journal than its own node confirmed or than its closure checkpoints cover, whether a daemon has seen that or not; a
+disk that once lost confirmed frames of any journal while it had this one ([the note](#what-is-whole-is-sent)); a name in
 `control_dir` that is on no list of the command; a checkpoint store without the manifest
 that `CURRENT` names, or without `CURRENT`; a trimmed
 journal whose frames are in no archive on the same disk; a node without the journal
@@ -333,8 +335,8 @@ restart driver finds it.
   prints when and after how many starts each was asked.
 - **A cut frame says less once it was set aside**, by a repair or by the next open of a copy: it is
   no longer listed, and a coverage whose holder is the origin no longer refuses. It was never durable.
-- **If a node ever lost a confirmed frame of the journal, the journal stays torn for good**, also once
-  the frame is back. That stops the trims of its own node, not the writes. The other ways out are
+- **If a node ever lost a confirmed frame of any journal while it had this one, this one stays torn for good**, also once
+  the frame is back. The same if a node could not read its closure store when its copies were opened. That stops the trims of its own node, not the writes. The other ways out are
   [designed](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal), not built.
 - The directories of an emergency binding (`all_origin_emergency_control`) are not read. The daemon writes nothing there.
 - A node that is gone for good cannot answer, so the torn journals of the others stay
@@ -359,22 +361,29 @@ the others (`SharedJournals.Torn`, `segment.OpenCutOwn`). It writes nothing to i
 seal stays in its place, and no frame can be appended. The node also reads its own receiver checkpoints
 there, to see its own losses. For all else the journal stays unknown: no trim, no release, no cut copy set aside. Any other damage keeps it closed.
 
-**The note of a loss.** The disk that lost frame 5 can have lost frame 6 too. So the receiver writes
-`replica-lost-v3/<stream>/lost`, durably, before a copy that lost confirmed frames takes one again; if it
-cannot, the copy takes none until the next round. It also does so for frames that only a closure
-checkpoint covers. One note for each journal, and nothing removes it. `journal-witness` reports it as `lost` (format 3; one
+**The note of a loss.** The disk that lost frame 5 of one journal can have lost frame 6 of another in the same
+moment, and no checkpoint names that one yet. So before a copy that lost confirmed frames takes one again, the receiver writes
+`replica-lost-v3/<stream>/lost`, durably, for *every* journal on the disk, its own ones too; if it
+cannot, the copy takes none until the next round. A start that dies between two notes has no lost frame back, so the
+next one finds the loss again. It also does so for frames that only a closure
+checkpoint covers. If the closure store cannot be read at the open, a loss is possible and not known, and all journals are
+noted the same way, with those whose copy is made later in that round. Nothing removes a note. `journal-witness` reports it as `lost` (format 3; one
 of format 2, which does not look, is refused), and the repair of that journal refuses.
 
-**Defaults taken** (2026-12-24, not reviewed): no key of its own, since a replica takes no frame that it
+**All nodes need this program before one of them sends.** A node with an older one takes the frames back and notes nothing,
+and after its update its witness looks clean. No node checks the version of another. So replication stands
+still on all nodes until each of them has the new program. Nothing runs that way today.
+
+**Defaults taken** (2026-12-24; the review's four findings are cured, the cures not yet reviewed): no key of its own, since a replica takes no frame that it
 did not take before and all of it needs `all_origin_retention`, which is off by default.
-The note counts for its journal only, whatever the frame, and has no way to be cleared.
+A note counts for its journal, whatever the frame, and has no way to be cleared. A journal that begins after the loss
+has none, so one loss does not stop every later repair.
 
-**Limits.** A frame that somebody puts back into a stopped node's copy by hand, before a daemon saw the loss, leaves no note. If the
-closure store cannot be read at the open, a loss that only it shows is not noted. A replica with more
-than the torn origin has never counts as current, and gets the whole frames once in each session. A note
-about another journal does not refuse, though the same disk lost it: *still open* whether it should.
+**Limits.** A frame that somebody puts back into a stopped node's copy by hand, before a daemon saw the loss, leaves no note. A copy that is gone with its
+directory, and of which nothing was confirmed, gets none: the node has no word of it. A replica with more
+than the torn origin has never counts as current, and gets the whole frames once in each session.
 
-Tests: `daemoncli/lost_way1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
+Tests: `daemoncli/lost_way1_test.go`, `daemoncli/rway1_test.go`, `normalnode/rway1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
 during the first), `segment/origin_source_cut_own_test.go`.
 
 ## What retains

@@ -57,10 +57,20 @@ type Result struct {
 	// Cut are the last frames of other journals that a cut write left. They count for what
 	// their bytes name; what the rest would have named nobody can say.
 	Cut []CutRecord `json:"cut"`
-	// Lost is the note that this node once lost frames of the journal in question which it had
-	// confirmed (receiver, lostnote.go). It stays when they are back: what else was lost with
-	// them nobody can say, so the disk is no witness for a later frame.
+	// Lost is the note that this disk once lost confirmed frames, of whichever journal, while it
+	// had the journal in question (receiver, lostnote.go). It stays when they are back: what else
+	// was lost with them nobody can say, so the disk is no witness for a later frame.
 	Lost string `json:"lost,omitempty"`
+	// Short are the journals of which this disk has less than its own node confirmed: such a
+	// loss, whether a daemon has seen it or not.
+	Short []ShortCopy `json:"short,omitempty"`
+}
+
+// ShortCopy is a journal that ends at Held on this disk, and which its node had up to Confirmed.
+type ShortCopy struct {
+	Journal   string `json:"journal"`
+	Held      uint64 `json:"held"`
+	Confirmed uint64 `json:"confirmed"`
 }
 
 // CutRecord is the beginning of a last frame.
@@ -84,6 +94,7 @@ type Extra struct {
 // file of the stream at or past the question's frame is a finding.
 func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.OwnCutEnd, extra ...Extra) (Result, error) {
 	s := &scan{root: root, q: q, own: own, archived: map[record.OriginStream][]span{}, trimmed: map[record.OriginStream]uint64{}, nodes: map[fsapi.UUID]bool{}, settled: map[string]bool{},
+		here: map[fsapi.UUID]bool{}, covered: map[record.OriginStream]uint64{},
 		out: Result{Confirmed: map[string]uint64{}, Journals: map[string]uint64{}}}
 	if err := s.directory(ctx, "."); err != nil {
 		return Result{}, err
@@ -97,11 +108,30 @@ func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.Ow
 	if err := s.trimsArchived(); err != nil {
 		return Result{}, err
 	}
+	s.short()
 	for node := range s.nodes {
 		s.out.Nodes = append(s.out.Nodes, node.String())
 	}
 	slices.Sort(s.out.Nodes)
 	return s.out, nil
+}
+
+// short lists the journals that this disk has less of than its node confirmed. The words of
+// other nodes, in the copies of their journals, say nothing about this disk.
+func (s *scan) short() {
+	confirmed := maps.Clone(s.covered)
+	for _, w := range s.words {
+		if s.here[w.node] {
+			confirmed[w.stream] = max(confirmed[w.stream], w.through)
+		}
+	}
+	for stream, n := range confirmed {
+		text := StreamText(stream)
+		if held := s.out.Journals[text]; held < n {
+			s.out.Short = append(s.out.Short, ShortCopy{text, held, n})
+		}
+	}
+	slices.SortFunc(s.out.Short, func(x, y ShortCopy) int { return strings.Compare(x.Journal, y.Journal) })
 }
 
 func unread(name string, err error) error { return fmt.Errorf("%w: %s: %w", ErrUnread, name, err) }
@@ -117,7 +147,10 @@ type scan struct {
 	archived map[record.OriginStream][]span
 	trimmed  map[record.OriginStream]uint64 // the first frame that is still there
 	nodes    map[fsapi.UUID]bool
-	settled  map[string]bool // what an earlier repair of the journal set aside, without "partial"
+	here     map[fsapi.UUID]bool // the node of this disk, by its own journals
+	words    []word
+	covered  map[record.OriginStream]uint64 // by the closure checkpoints on this disk
+	settled  map[string]bool                // what an earlier repair of the journal set aside, without "partial"
 }
 
 // has notes that frames of stream up to n are on this disk, or were until a trim.
@@ -147,6 +180,7 @@ func (s *scan) take(file string, look func(*names) error) error {
 	}
 	s.out.Named = max(s.out.Named, n.highest)
 	maps.Copy(s.nodes, n.nodes)
+	s.words = append(s.words, n.words...)
 	for node, sequence := range n.confirmed {
 		s.out.Confirmed[node.String()] = max(s.out.Confirmed[node.String()], sequence)
 	}
@@ -342,6 +376,9 @@ func (s *scan) stream(ctx context.Context, dir string, entries []vfs.Entry) erro
 		return unread(dir, errors.New("frames outside of a stream's directory"))
 	}
 	s.nodes[stream.Origin] = true
+	if dir == segment.OriginDirectory(stream) {
+		s.here[stream.Origin] = true
+	}
 	var frames []vfs.Entry
 	for _, e := range entries {
 		kind, _, ok := streamFile(e.Name)
