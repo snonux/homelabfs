@@ -53,6 +53,7 @@
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
 - [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (S): 9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs.
+- [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, not built): a new sequencer after A is lost, in the real daemon: what exists, the steps with their crashes, safety, restarts, slices, open decisions.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
@@ -82,7 +83,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (4 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (5 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -111,7 +112,7 @@
 - [docs/spec/Handles-and-locks.md](spec/Handles-and-locks.md) (M): Handles and local advisory locks.
 - [docs/spec/Admission.md](spec/Admission.md) (M): Bounded admission and owned resources.
 - [docs/spec/FUSE-adapter.md](spec/FUSE-adapter.md) (M): Restricted local FUSE adapter.
-- [docs/spec/Configuration.md](spec/Configuration.md) (M): Local daemon configuration and lifecycle CLI.
+- [docs/spec/Configuration.md](spec/Configuration.md) (L): Local daemon configuration and lifecycle CLI.
 - [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.
@@ -193,8 +194,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (8 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat).
+- [docs/](./) (10 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reviews and task reconciliation of 2026-10-30.
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
-- [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.

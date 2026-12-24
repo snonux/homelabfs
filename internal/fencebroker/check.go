@@ -62,14 +62,15 @@ func (v vmRecords) checkAudited(vm record.UUID) error {
 		if a.VM != vm || a.Event == EventRefused || a.Event == EventIncident {
 			continue // neither presumes a stored operation
 		}
-		if a.Event != EventAccepted && !v.exists {
+		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.digest == a.Request })
+		unguarded := a.Event == EventAccepted || a.Event == EventUnknown && i >= 0 && v.ops[i].state.GuardRevision == 0
+		if !unguarded && !v.exists {
 			return fmt.Errorf("%w: VM %v was guarded (audit %d) but has no tombstone", ErrIncident, vm, a.Sequence)
 		}
 		if a.Event == EventRecoveryLaunch {
 			grants++
 			continue
 		}
-		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.digest == a.Request })
 		if i < 0 || !v.ops[i].state.reached(a) {
 			return fmt.Errorf("%w: operation %x is behind audit %d", ErrIncident, a.Request[:8], a.Sequence)
 		}
@@ -87,6 +88,9 @@ func (s opState) reached(a AuditRecord) bool {
 	step := StepAccepted
 	switch a.Event {
 	case EventGuarded:
+		if s.Step == StepUnknown && s.GuardRevision == 0 {
+			return false // ended without a tombstone
+		}
 		step = StepGuarded
 	case EventStopSignalled, EventStopFailed:
 		step = StepStopping
@@ -122,7 +126,7 @@ func (v vmRecords) checkGuarded(s Reader, vm record.UUID) error {
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if err != nil || op.state.Step == 0 || op.req.Target.VM != vm || op.req.Target.Launch != r.Launch {
+		if err != nil || op.state.Step == 0 || op.state.Step == StepUnknown && op.state.GuardRevision == 0 || op.req.Target.VM != vm || op.req.Target.Launch != r.Launch {
 			return fmt.Errorf("%w: tombstone of VM %v names operation %x, whose record is missing or differs", ErrIncident, vm, r.Request[:8])
 		}
 	}

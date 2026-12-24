@@ -120,8 +120,10 @@ func (m *Machine) Protect(ctx context.Context, p Protected) error {
 	s.evidence = e
 	m.cover(e.Sources)
 	// Generation is the visible view generation. This machine publishes one
-	// generation per slot, so it equals the published slot's serial.
-	s.published = record.Published{Grant: s.grant, Selected: e.Selected, Result: result, Visible: e.Selected, Generation: e.Selected.Slot.Serial}
+	// generation per slot, so it equals the published slot's serial, counted from
+	// the base of the authority.
+	s.published = record.Published{Grant: s.grant, Selected: e.Selected, Result: result, Visible: e.Selected, Generation: m.Base() + e.Selected.Slot.Serial}
+	m.advanceHead(e.Selected)
 	s.phase = finished
 	return m.announce(ctx)
 }

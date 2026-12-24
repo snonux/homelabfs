@@ -12,7 +12,7 @@ import (
 //
 //	sh DIR/stop.sh CONFIG PID_FILE PID
 //	sh DIR/log.sh LOG 245760
-//	sh DIR/remove.sh RUN VOLUME MARK_SHA256 CONFIG_SHA256 CONTROL_NAME VOLUME_UUID
+//	sh DIR/remove.sh RUN VOLUME MARK_SHA256 CONFIG_SHA256 CONTROL_NAME VOLUME_UUID LOG_SHA256
 func TestWriteHostScripts(t *testing.T) {
 	dir := os.Getenv("HFS_WRITE_SCRIPTS")
 	if dir == "" {

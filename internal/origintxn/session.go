@@ -89,18 +89,19 @@ func (s *Sequencer) RetireSession(o record.Launch, operation record.UUID, id fsa
 			return ErrUnresolved
 		}
 	}
-	s.queueFloor(o, operation, id, through)
-	return nil
+	return s.queueFloor(o, operation, id, through)
 }
 
-func (s *Sequencer) queueFloor(o record.Launch, operation record.UUID, id fsapi.SessionID, through uint64) {
+func (s *Sequencer) queueFloor(o record.Launch, operation record.UUID, id fsapi.SessionID, through uint64) error {
 	r := s.retirement(id)
+	target := r.target
 	r.target = max(r.target, through)
 	r.pending++
 	build := func(h record.TxnSlot) (any, error) {
 		return record.TxnFloor{Header: h, Session: s.sessions[id], Previous: s.sessionTail(id), PreviousFloor: r.issued, NewFloor: through, Terminal: s.terminals(id, r.issued, through)}, nil
 	}
-	s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
+	terminals := int(min(through-min(through, r.issued), FloorStep))
+	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, content: terminals * refBytes, after: func(p protected) {
 		r.latest, r.issued, r.floor = &p, through, max(r.floor, through)
 		r.pending--
 		for rid := range s.txns {
@@ -108,7 +109,7 @@ func (s *Sequencer) queueFloor(o record.Launch, operation record.UUID, id fsapi.
 				delete(s.txns, rid)
 			}
 		}
-	}})
+	}, undo: func() { r.target, r.pending = target, r.pending-1 }})
 }
 
 // CloseSession protects the session's permanent tombstone. The floor must
@@ -118,16 +119,18 @@ func (s *Sequencer) CloseSession(o record.Launch, operation record.UUID, id fsap
 	if !status.Open || status.Closed {
 		return ErrSessionState
 	}
+	if err := s.orderedClose(id); err != nil {
+		return err
+	}
 	for rid := range s.txns {
 		if rid.Session == id && rid.Number > max(status.Floor, status.Target) {
 			return ErrUnresolved
 		}
 	}
-	s.queueClose(o, operation, id)
-	return nil
+	return s.queueClose(o, operation, id)
 }
 
-func (s *Sequencer) queueClose(o record.Launch, operation record.UUID, id fsapi.SessionID) {
+func (s *Sequencer) queueClose(o record.Launch, operation record.UUID, id fsapi.SessionID) error {
 	r := s.retirement(id)
 	r.closing = true
 	r.pending++
@@ -144,10 +147,10 @@ func (s *Sequencer) queueClose(o record.Launch, operation record.UUID, id fsapi.
 		p.Header, p.State, p.Floor, p.Previous = h, record.TxnSessionClosed, r.issued, &tail
 		return p, nil
 	}
-	s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
+	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
 		r.latest, r.closed = &p, true
 		r.pending--
-	}})
+	}, undo: func() { r.closing, r.pending = false, r.pending-1 }})
 }
 
 func (s *Sequencer) sessionTail(id fsapi.SessionID) record.NormalRef {

@@ -51,7 +51,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginEtcdCA != "" || c.AllOriginEtcdCert != "" || c.AllOriginEtcdKey != "" || c.AllOriginAdmin || c.AllOriginTransition || c.AllOriginAcceptLoss ||
 		c.AllOriginAdminPolicy != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
-		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO || c.AllOriginCheckpoints || c.AllOriginRetirement
+		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginRetention || c.AllOriginClientIO || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginEtcdWatch
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -94,6 +94,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("the all_origin_etcd keys require all_origin_promises")
 	case etcd && (len(c.AllOriginEtcdEndpoints) == 0 || c.AllOriginEtcdCA == "" || c.AllOriginEtcdCert == "" || c.AllOriginEtcdKey == ""):
 		return fmt.Errorf("all_origin_etcd_endpoints, all_origin_etcd_ca, all_origin_etcd_cert and all_origin_etcd_key go together")
+	case c.AllOriginEtcdWatch && !etcd:
+		return fmt.Errorf("all_origin_etcd_watch requires the all_origin_etcd keys")
 	case len(c.AllOriginEtcdEndpoints) > 16:
 		return fmt.Errorf("at most 16 all_origin_etcd_endpoints")
 	}
@@ -176,12 +178,16 @@ func openGrants(ctx context.Context, c Config, cluster fsapi.UUID, timeout time.
 	if !c.AllOriginPromises || len(c.AllOriginEtcdEndpoints) == 0 {
 		return nil, nil
 	}
-	client, err := coord.NewEtcd(ctx, coord.EtcdConfig{Cluster: cluster, Capability: coord.Daemon, Endpoints: c.AllOriginEtcdEndpoints,
-		CAFile: c.AllOriginEtcdCA, CertFile: c.AllOriginEtcdCert, KeyFile: c.AllOriginEtcdKey, DialTimeout: timeout, RequestTimeout: timeout})
+	client, err := coord.NewEtcd(ctx, etcdConfig(c, cluster, timeout))
 	if err != nil {
 		return nil, fmt.Errorf("all_origin_etcd: %w", err)
 	}
 	return client, nil
+}
+
+func etcdConfig(c Config, cluster fsapi.UUID, timeout time.Duration) coord.EtcdConfig {
+	return coord.EtcdConfig{Cluster: cluster, Capability: coord.Daemon, Endpoints: c.AllOriginEtcdEndpoints,
+		CAFile: c.AllOriginEtcdCA, CertFile: c.AllOriginEtcdCert, KeyFile: c.AllOriginEtcdKey, DialTimeout: timeout, RequestTimeout: timeout}
 }
 
 // grantReader is client as a GrantReader, and a nil interface (not a typed
@@ -197,7 +203,7 @@ func grantReader(client *coord.Client) promise.GrantReader {
 // all_origin_admin is set. Status names the node and no volume (the serve
 // path serves no filesystem); readiness and transition are admitted only
 // with their keys. The target generation is this lifetime's incarnation.
-func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp) (_ *adminService, retErr error) {
+func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, installed *hostreg.Installed, boot *hostreg.Boot, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch) (_ *adminService, retErr error) {
 	if !c.AllOriginAdmin {
 		return nil, nil
 	}
@@ -217,7 +223,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 			}
 			return admin.Status{NodeID: c.NodeID, Volumes: []admin.VolumeStatus{}, EnabledFaults: []string{}}, nil
 		}}
-	addServeHooks(&config, c, node, snapshot, catchUp)
+	addServeHooks(&config, c, node, snapshot, catchUp, watch)
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
 	}
@@ -234,7 +240,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 }
 
 // addServeHooks admits the operations whose keys are set.
-func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp) {
+func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapshot *snapshotServe, catchUp *normalnode.CatchUp, watch *etcdWatch) {
 	if c.AllOriginReadiness {
 		config.Readiness = node.AdminReadiness
 	}
@@ -249,6 +255,6 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 		config.BackupRelease = &admin.BackupReleaseHook{Service: snapshot} // its policy admits nobody until applyAdminPolicy
 	}
 	if catchUp != nil {
-		config.ReplicationLag = catchUp.AdminReplicationLag
+		config.ReplicationLag = watch.lag(catchUp.AdminReplicationLag)
 	}
 }

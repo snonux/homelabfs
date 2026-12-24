@@ -35,7 +35,7 @@ import (
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
 	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
-	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement"}
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_etcd_watch"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -220,6 +220,9 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 	if started := newGoroutines(before, 2); len(started) != 2 {
 		t.Fatalf("%d new goroutines while started, want 2:\n%s", len(started), strings.Join(started, "\n\n"))
 	}
+	if serve.watch != nil {
+		t.Fatal("etcd watch built without its key")
+	}
 	if serve.catchUp != nil {
 		t.Fatal("catch-up built without its key")
 	}
@@ -286,6 +289,7 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"client io":   func(c *Config) { off(c); c.AllOriginClientIO = true },
 		"checkpoints": func(c *Config) { off(c); c.AllOriginCheckpoints = true },
 		"retirement":  func(c *Config) { off(c); c.AllOriginRetirement = true },
+		"etcd watch":  func(c *Config) { off(c); c.AllOriginEtcdWatch = true },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
 	})
@@ -324,6 +328,7 @@ func TestW1KeysCombinations(t *testing.T) {
 		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },
 		"generation without promises":     func(c *Config) { c.AllOriginPromiseGeneration = uuidN(11).String() },
 		"etcd without promises":           func(c *Config) { withEtcd(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = false, "" },
+		"etcd watch without etcd":         func(c *Config) { withRetention(c); c.AllOriginEtcdWatch = true },
 		"etcd without a key file":         func(c *Config) { withEtcd(c); c.AllOriginEtcdKey = "" },
 		"etcd files without endpoints":    func(c *Config) { withEtcd(c); c.AllOriginEtcdEndpoints = nil },
 	})

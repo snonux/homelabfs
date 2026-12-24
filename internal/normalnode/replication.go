@@ -144,9 +144,12 @@ type Replication struct {
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh       bool          // sessions with every admitted node (joinMesh)
 	clients    bool          // the client path runs (startClient)
-	retired    retiredState  // what A's view gave up, for the status (client_retire.go)
-	keyMissing atomic.Bool   // A's checkpoints need all_origin_retirement (checkpointer.understands, keyMissingFor)
-	closed     bool
+	// roomRefused is why this node's producer had no room for its last checkpoint, or nil
+	// (archive_room.go).
+	roomRefused atomic.Pointer[roomRefusal]
+	retired     retiredState // what A's view gave up, for the status (client_retire.go)
+	keyMissing  atomic.Bool  // A's checkpoints need all_origin_retirement (checkpointer.understands, keyMissingFor)
+	closed      bool
 
 	lease authorityLease // excludes a retention pass; taken before mu
 }

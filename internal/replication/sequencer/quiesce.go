@@ -9,19 +9,20 @@ import (
 
 // Quiescent reports that no accepted work is left: nothing queued, no grant
 // or barrier outstanding and no PUBLISHED still to be handed to the network.
-// Only Submit and SubmitBarrier end it.
+// Only Submit, SubmitBarrier and SubmitRun end it.
 func (m *Machine) Quiescent() bool {
-	return m.slot == nil && m.barrier == nil && len(m.queued) == 0 && len(m.barriers) == 0
+	return m.slot == nil && m.barrier == nil && len(m.queued) == 0 && len(m.barriers) == 0 && !m.runs.any()
 }
 
 // Between reports that the closure is between two slots: the view shows every
 // slot that was ever granted. Unlike Quiescent it allows queued requests, and
-// one at the head that waits for a plan or for room, as none of them changed the
+// one at the head that waits for a plan or for room, and a run that has its turn but
+// no grant (it waits for its gate, or for room), as none of them changed the
 // view or A's stream. A poisoned Machine is never between: what its last frame
 // left in the stream is unknown.
 func (m *Machine) Between() bool {
 	s := m.slot
-	return !m.poisoned && m.barrier == nil && (s == nil || s.phase <= planned && !s.staged)
+	return !m.poisoned && m.barrier == nil && !m.runs.granted() && (s == nil || s.phase <= planned && !s.staged)
 }
 
 // InUse reports whether operation is queued or outstanding.
@@ -35,8 +36,12 @@ func (m *Machine) Coverage() []record.SourceCoverage { return m.coverage() }
 // ledger, and reports whether there was one. Nothing of it was granted or
 // staged; its identity stays reserved, so it comes again as a new operation, as
 // after any BUSY. A closed closure needs this: room comes only from a trim, a
-// trim needs a checkpoint, and a checkpoint needs a Quiescent Machine.
+// trim needs a checkpoint, and a checkpoint needs a Quiescent Machine. A run that has
+// its turn and no grant is taken back in the same way; its engine answers for it.
 func (m *Machine) DenyWaiting(ctx context.Context) (bool, error) {
+	if denied, err := m.denyHeldRun(); denied {
+		return true, err
+	}
 	if s := m.slot; m.poisoned || s == nil || s.phase != planned || !s.waited || s.staged {
 		return false, nil
 	}

@@ -57,8 +57,8 @@ func TestEarlierCheckpointShowsLostCopy(t *testing.T) {
 				t.Fatalf("lost: %+v", got)
 			}
 			l.flush() // this launch confirms 2
-			if got := l.rcv.Lost(); len(got) != 0 {
-				t.Fatalf("still lost after the new checkpoint: %+v", got)
+			if got := l.rcv.Lost(); !slices.Equal(got, want) || l.rcv.Status(f.stream).CheckpointThrough != 2 {
+				t.Fatalf("after the new, lower checkpoint: %+v, %+v", got, l.rcv.Status(f.stream))
 			}
 			earlier := []*segment.OriginSource{first, l.own}
 			if reversed {

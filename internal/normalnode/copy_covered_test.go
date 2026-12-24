@@ -56,13 +56,22 @@ func (w *coveredWorld) whole(n uint64, cut bool) map[string]string {
 	return before
 }
 
-// refuses wants the copy to be closed and no byte on the disk to have changed.
+// refuses wants the copy to be closed, and unchanged.
 func (w *coveredWorld) refuses(before map[string]string, reason string) {
 	w.t.Helper()
-	if st := w.copies.rcv.Status(w.copies.streamOfC()); st.State != receiver.StateFailed || len(w.copies.rcv.SetAside()) != 0 {
-		w.t.Fatalf("%+v, set aside %v", st, w.copies.rcv.SetAside())
+	if st := w.copies.rcv.Status(w.copies.streamOfC()); st.State != receiver.StateFailed {
+		w.t.Fatalf("%+v", st)
 	}
-	w.copies.unknown("a copy that is not opened", w.c, reason)
+	w.unchanged(before, reason)
+}
+
+// unchanged wants the copy to be unknown for reason, and no byte on the disk to have changed.
+func (w *coveredWorld) unchanged(before map[string]string, reason string) {
+	w.t.Helper()
+	if aside := w.copies.rcv.SetAside(); len(aside) != 0 {
+		w.t.Fatalf("set aside %v", aside)
+	}
+	w.copies.unknown("a copy that nobody may rest on", w.c, reason)
 	after := diskFiles(w.t, w.disk)
 	for name := range after {
 		if _, had := before[name]; !had && strings.HasPrefix(name, "origin-v3/") {
@@ -87,7 +96,19 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 	}
 	t.Run("a covered frame", func(t *testing.T) {
 		w := newCoveredWorld(t, 9980)
-		w.refuses(w.whole(w.covered.Sequence-1, true), "this node confirmed it")
+		before := w.whole(w.covered.Sequence-1, true)
+		if l := w.copies.rcv.Lost(); len(l) != 1 || l[0].Through != w.covered.Sequence-1 || l[0].Confirmed != w.covered.Sequence || !l[0].Cut {
+			t.Fatalf("lost %+v", l)
+		}
+		w.unchanged(before, "it lost frames that it had")
+		w.copies.feedAll()
+		if l, aside := w.copies.rcv.Lost(), w.copies.rcv.SetAside(); len(l) != 0 || len(aside) != 1 || aside[0].Sequence != w.covered.Sequence {
+			t.Fatalf("lost %+v, set aside %+v", l, aside)
+		}
+		if err := w.copies.rcv.Holds(t.Context(), w.covered); err != nil {
+			t.Fatal(err)
+		}
+		w.copies.knows("the next lifetime", w.copies.lifetime(153), w.covered.Sequence)
 	})
 	t.Run("the frame behind the covered ones", func(t *testing.T) {
 		w := newCoveredWorld(t, 9981)

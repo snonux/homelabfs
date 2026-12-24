@@ -179,8 +179,9 @@ func TestR9d5U1AnotherFrameForThePlace(t *testing.T) {
 }
 
 // A copy lost whole frames that an earlier launch confirmed. It goes on, gets them again,
-// and a kill cuts one of those writes: the next launch refuses the copy, because the
-// earlier launch confirmed a frame of that number.
+// and a kill cuts one of those writes. The review found that the next launch refused the
+// copy, because the earlier launch confirmed a frame of that number. Now it opens as lost and
+// the cut frame stays (condition 4 of slice 6c5b; lost_test.go has the way back).
 func TestR9d5U1CutWhileALostCopyIsFilled(t *testing.T) {
 	l, f := cutLab(t, 5, segment.OriginLimits{})
 	l.flush() // confirmed: 5
@@ -200,8 +201,11 @@ func TestR9d5U1CutWhileALostCopyIsFilled(t *testing.T) {
 	l.relaunch(62, first, second)
 	st := l.rcv.Status(f.stream)
 	t.Logf("%+v, set aside %d: %v", st, len(l.rcv.SetAside()), l.rcv.streams[f.stream].err)
-	if st.State != StateFailed || len(l.rcv.SetAside()) != 0 {
-		t.Error("it opens now; correct the review")
+	if st.State != StateLost || st.Through != 3 || len(l.rcv.SetAside()) != 0 {
+		t.Error("it is not open as lost")
+	}
+	if _, err := l.sim.Stat(t.Context(), copyFile(f.stream, 4)); err != nil {
+		t.Error(err)
 	}
 }
 

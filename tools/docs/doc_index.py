@@ -85,6 +85,7 @@ LIVE = [
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
         ("docs/design/Core-client-receipts.md", "9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs."),
+        ("docs/design/Takeover-in-the-daemon.md", "Design (ad5, not built): a new sequencer after A is lost, in the real daemon: what exists, the steps with their crashes, safety, restarts, slices, open decisions."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -256,9 +257,10 @@ HISTORY = [
     # and the specs. The PoC used the 9p guest path, removed on 2026-12-17.
     # The lab was set up once and must not be again (AGENTS.md).
     # One line for all of them keeps the index under INDEX_MAX_LINES.
-    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md", "docs/reviews/"],
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). "
-     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
+     "In `docs/reviews/`: reviews and task reconciliation of 2026-10-30."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two and the LAN pin; r8 passed with all four.
@@ -266,7 +268,6 @@ HISTORY = [
      "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
      "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
-    ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
 ]
 
 

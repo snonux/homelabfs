@@ -71,8 +71,11 @@ type Reply struct {
 	Result  record.NormalRef
 }
 
-// Request is one Execute as A receives it from the origin that took it.
+// Request is one Execute as A receives it from the origin that took it. Session is
+// the connection it came on, if the caller knows one: under an Order the end of that
+// session takes the request back while nothing of it was granted.
 type Request struct {
+	Session     record.UUID
 	Origin      record.Launch
 	Operation   record.UUID
 	Original    record.OriginalRequest
@@ -128,7 +131,8 @@ const (
 )
 
 // Config is A's installed closure and its seams. Streams are A's creator
-// positions; a Memory colocated with A shares them.
+// positions; a Memory colocated with A shares them. Order and Gate are nil by
+// default: the engine then owns the closure's order itself (order.go).
 type Config struct {
 	Authority record.NormalAuthority
 	Streams   *Streams
@@ -137,6 +141,8 @@ type Config struct {
 	Planner   Planner
 	Domains   []Domain
 	Bug       Bug
+	Order     Order
+	Gate      Gate
 }
 
 // Ordinary is one single-slot operation outside any transaction. Build

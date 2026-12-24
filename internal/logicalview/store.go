@@ -410,8 +410,8 @@ func (s *Store) Close() error {
 	return nil
 }
 
-func configure(c *Config) error {
-	l := &c.Limits
+// WithDefaults is l with the default for each bound that is zero. Ledger and Storage stay.
+func (l Limits) WithDefaults() Limits {
 	if l.MaxSnapshotBytes == 0 {
 		l.MaxSnapshotBytes = 128 << 10
 	}
@@ -436,6 +436,12 @@ func configure(c *Config) error {
 	if l.Dependencies == 0 {
 		l.Dependencies = 256
 	}
+	return l
+}
+
+func configure(c *Config) error {
+	c.Limits = c.Limits.WithDefaults()
+	l := &c.Limits
 	if c.Verifier == nil || c.Budget == nil || !c.Generation.Valid() || len(c.Baseline) == 0 || len(c.Baseline) > 64 || len(c.Sources) > l.Dependencies || len(c.Domains) > l.Dependencies {
 		return fsapi.Invalid
 	}
