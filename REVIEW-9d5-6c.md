@@ -15,6 +15,7 @@
 - **6c4b (`18dfba63`): PASS, may be merged (off by default).** Y1 to Y4 are closed. No finding; one rule for 6c5c. See "6c4b".
 - **6c5a (`3f228b1d`): PASS, may be merged (off by default).** Z1 to Z6 are in the design. V1 and V2 are small, V3 is text for 6c5d. See "6c5a".
 - **6c5c (`3f61e786`): PASS, may be merged (off by default).** V1 to V3 are closed. B1 (a file that cannot be read is never healed, and ZFS shows damage only so) is to be decided before 6c5d. See "6c5c".
+- **6c5c2 (`6132cadd`): PASS, may be merged.** B1 to B3 are closed; C1 and C2 are small. Without the key one thing changes, on purpose: a foreign pointer refuses a publication. See "6c5c2".
 
 # Design 6c
 
@@ -902,3 +903,27 @@ Such a pass does not count as one that wrote, so its pause does not double, and 
 - The healing wants the cut that the view still has. Heal before the turn, never after it.
 
 Mine are green with `-race`; the branch has 4 of the 12 histories, to stay short. Not done: the full suite, the lab, a real ZFS error (B1 injects one), a transition through a daemon.
+
+# 6c5c2
+
+`6132cadd` against main `2a3dd6b6`. Tests: branch `9d5-review-6c5c2-tests` (`32f3cfa2`), `internal/checkpoint/closurestore/r9d56c5c2_test.go`.
+
+**Verdict: PASS, may be merged.** B1 to B3 are closed, and nothing blocks. 6c5d can be built on it.
+
+**C1 (small). A healed file inherits the count of the old one.** `mend` does not clear it after the rename. So one failed read of the *new* file, in the proof of the same pass or in the next, is `ErrUnreadable` at once, and it is written again without three passes (`TestR9d56c5c2HealedFileInheritsTheCount`).
+The bytes are right each time and the copies are bounded, so nothing is lost. But on a disk that gives `EIO` for everything a full view then writes the file up to twice in a pass, every 2 s, instead of once in three passes. *Cure:* delete the count when the rename is done.
+
+**C2 (text or one condition). A publication writes over an unknown pointer.** The spec says that a whole pointer which names a checkpoint that this lifetime does not know "stays and is refused, by a publication too". `Publish` asks only for another cluster or closure (`TestR9d56c5c2PublishOverAnUnknownPointer`).
+Nobody can put one there while the store is locked, so the sentence is the easier cure.
+
+1. *The errors.* Right. OpenZFS turns a bad checksum into `EIO` in `zfs_read` on both systems; `EBADE` (Linux) and `EINTEGRITY` (FreeBSD) are its own names for it and harmless extras. The value is compared, not the text. `EINTR`, a full table, a closed file, a canceled context and `ENXIO` (a device that is gone) do not count, nor does an open that fails.
+   A sound file on a disk that fails for a while can give `EIO` too; then the right bytes replace the right bytes. The packages pass `go vet` for FreeBSD. *Limit, stated in the spec:* if ZFS cannot give the file's own metadata, the open fails and nothing is healed. ZFS keeps that twice, so it is rare.
+2. *The count.* Three passes: many reads in one pass count once, a whole read ends it, each file has its own. It **does** go over to a store that is opened again in the same process. That is right: the open itself reads the manifest, and would never reach three otherwise. An open is one pass, not two.
+   A new process and another closure start at zero. "In a row" means the passes that read the file; one that did not read it does not count either way.
+3. *A read error in the check of the new bytes:* not proven, and healed again, see C1. Nothing rests on it.
+4. *A kill at each step.* The author's test has all six steps, with loss of names; I read it and add nothing. A second link that a crash left is taken back at the next healing open, before anything is read.
+   *For 6e:* `ReadCurrent` and a plain `Open` do not do that and refuse the file for its two links.
+5. *Copies of an earlier lifetime* count, of both kinds, and none is deleted (`TestR9d56c5c2CopiesOfAnEarlierLifetime`). So four old ones mean that no new damage is kept, only logged, until somebody moves them away. The spec says so.
+6. *Without the key* nothing is counted, healed or linked. **Not unchanged:** `Publish` now reads `CURRENT` first, and refuses if it is of another closure, where main wrote over it. That is B3 as decided; any other pointer, also one that cannot be read, is replaced as before.
+
+Mine are green with `-race`. Not done: the full suite, the lab, a real ZFS error, a run on FreeBSD.
