@@ -464,7 +464,14 @@ func TestEndNeedsThePlanOfAnExit(t *testing.T) {
 		t.Error(err)
 	}
 	e = newEnding(killedAs(t, saysWaits))
-	e.plans = other(e.plans[0])
+	for name, plans := range map[string][]fencebroker.Plan{"no exit, no plan": nil, "no exit, a guest that is not enrolled": {unknown}} {
+		e.plans = plans
+		e.refuses(name)
+	}
+	if e.opens != 0 {
+		t.Errorf("no exit: %d locks", e.opens)
+	}
+	e.plans = other(own[0])
 	if err := e.end(); err != nil {
 		t.Errorf("no exit, any plan: %v", err)
 	}

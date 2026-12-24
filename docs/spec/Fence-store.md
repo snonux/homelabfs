@@ -11,7 +11,7 @@
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
 
-Status 2026-12-24: code only. No command opens the store for writing, the daemon
+Status 2026-12-24: code only. One command opens the store for writing, [`broker-end`](Takeover/11-broker-process.md), the daemon
 does not import it, and nothing has run on FreeBSD or the lab. Decided under the
 owner's delegation; the owner may override. The
 [runbook](../lab/Fence-store.md) has the installation and incident steps.
@@ -154,7 +154,7 @@ tombstone or the newest confirmed grant for exactly that launch. A readable
 guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
 **`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a
-run of the broker process, not built yet, would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
+run of `broker-end` would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
 
