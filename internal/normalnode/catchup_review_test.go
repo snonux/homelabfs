@@ -37,6 +37,40 @@ func TestCatchUpReportsLostCopyAfterRelaunch(t *testing.T) {
 	}
 }
 
+// A write into B's copy was cut off (task 9d5, U1). B's next lifetime sets it aside, but
+// not if one of its earlier journals does not open: what B confirmed is not known then.
+func TestCatchUpCutCopyNeedsEveryEarlierJournal(t *testing.T) {
+	for i, known := range []bool{true, false} {
+		w := newTrimWorld(t, 370+uint64(i))
+		s := w.kind(kindCopy)
+		src, err := w.svc[roleB].current().receiver.Copy(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.svc[roleB].Close(); err != nil {
+			t.Fatal(err)
+		}
+		disk, cut := w.disks[roleB].Simulator, copyFrame(s, src.Next())
+		f, err := disk.Open(t.Context(), cut, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			_, err = f.WriteAt(t.Context(), ownFrame(t, s, src.Next())[:150], 0)
+		}
+		if err == nil && !known {
+			err = disk.Unlink(t.Context(), fmt.Sprintf("%s/s%020d.hfsn", segment.OriginDirectory(w.earlier), 2))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.relaunch(false)
+		if got := w.reported(roleB, "copy cut short: "); got != known {
+			t.Fatalf("every journal known %v, set aside %v: %q", known, got, w.reports[roleB])
+		}
+		if _, err := disk.Stat(t.Context(), cut); (err == nil) == known {
+			t.Fatalf("every journal known %v, the cut frame: %v", known, err)
+		}
+	}
+}
+
 func copyFrame(s record.OriginStream, n uint64) string {
 	return fmt.Sprintf("%s/s%020d.hfsn", copyDirectory(s), n)
 }

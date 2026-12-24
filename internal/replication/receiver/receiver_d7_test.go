@@ -1,6 +1,7 @@
 package receiver
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"testing"
@@ -38,10 +39,11 @@ func TestTornCopyBlocksOnlyThatStream(t *testing.T) {
 	l.ingest(f.next())
 	l.ingest(g.next())
 	l.flush()
-	// A crash during ingest left half of f's frame 2; a stray name sits in
-	// the volume's copy tree.
-	two := f.next()
-	writeRaw(t, l, replicaDirectory(f.stream), "s00000000000000000002.hfsn", two[:len(two)/2])
+	// f's frame 2 has its full length and a wrong second half (one that is only cut
+	// off is set aside: cut_test.go); a stray name sits in the volume's copy tree.
+	two := bytes.Clone(f.next())
+	clear(two[len(two)/2:])
+	writeRaw(t, l, replicaDirectory(f.stream), "s00000000000000000002.hfsn", two)
 	writeRaw(t, l, volumeDirectory(f.stream), "stray", []byte("x"))
 	l.self.Incarnation = id(61)
 	l.open()

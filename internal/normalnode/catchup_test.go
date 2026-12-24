@@ -228,6 +228,38 @@ func TestCatchUpFailedCopyAlone(t *testing.T) {
 	c.until("C's stream after the reinstall", func() bool { return c.through(roleC, roleB) >= 6 })
 }
 
+// A write into B's copy of C's stream is cut off (task 9d5, U1). The next install opens the
+// copy again and says so, and C sends from the frame that was cut.
+func TestCatchUpCopyCutShort(t *testing.T) {
+	c := newCatchUpWorld(t, 62)
+	c.openAll()
+	c.write(roleC, 2)
+	c.until("C's first frames at B", func() bool { return c.through(roleC, roleB) >= 2 })
+	inCopy := fmt.Sprintf("/%s/", c.w.nodes[roleC].launch.Node)
+	var next atomic.Bool
+	cut := func(op string) error {
+		if strings.HasPrefix(op, "create replica-v3/") && strings.Contains(op, inCopy) {
+			next.Store(true)
+		} else if op == "write" && next.Swap(false) {
+			return errInjected // half of it is in the file
+		}
+		return nil
+	}
+	c.disks[roleB].step.Store(&cut)
+	c.write(roleC, 3)
+	c.until("the failure's report", func() bool { return c.reported(roleB, errInjected.Error()) })
+	c.disks[roleB].step.Store(nil)
+	c.w.install()
+	for _, s := range c.svc {
+		s.step(t.Context())
+	}
+	if !c.reported(roleB, "copy cut short: ") || !c.reported(roleB, "ended within frame 3, ") || !c.reported(roleB, "kept as replica-v3/torn-evidence/") {
+		t.Fatalf("B says %q", c.reports[roleB])
+	}
+	c.openAll()
+	c.until("C's stream after the reinstall", func() bool { return c.through(roleC, roleB) >= 5 })
+}
+
 // Whatever step of B's disk fails, and with a crash after it: a checkpoint
 // that another node got names only frames that B still has, and is itself still
 // in B's own stream.
