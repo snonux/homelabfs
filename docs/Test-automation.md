@@ -5,7 +5,7 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
 > packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
+> local NFS runs, storage crash harness runs, torn tail repair and small files on real ZFS,
 > documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
