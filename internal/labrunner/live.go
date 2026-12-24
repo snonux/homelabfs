@@ -36,6 +36,10 @@ type LivePlan struct {
 	// FailedRun switches on L10 after a failed run, which unmounts, stops the daemon and keeps
 	// the volume. Without it the adapter refuses that. Left out, it changes no plan's hash.
 	FailedRun bool `json:"failed_run,omitempty"`
+	// DaemonFacts lets the adapter hold what the daemon says of its use and its host to the
+	// plan and to what it said after create (docs/Live-smoke-tests.md). With it a clean L10
+	// can pass, and then it removes the volume.
+	DaemonFacts bool `json:"daemon_facts,omitempty"`
 }
 
 // SmokeVolume describes one local-primary dedicated volume and its guest mount.

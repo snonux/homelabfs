@@ -297,9 +297,9 @@ stays as it is, and the runner then asks for preservation, which is [slice A5](L
 4. `views-after`: no such mount, copy or superblock is left, nothing is mounted at the guest
    mount, and `open_connections` of `nfs-status` is 0: `clients-stopped`.
 5. **If any other check of L10 is open or failed, it ends here**, before the daemon is
-   stopped. Nothing proves `health-unchanged` today, for the reason of `health-before`: so a
-   real L10 unmounts, fails, and keeps the daemon and the volume. The rest runs only in
-   tests, which bring the health.
+   stopped. `health-unchanged` is proven only with
+   [`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts): without it a
+   real L10 unmounts, fails, and keeps the daemon and the volume.
 6. `stop`: SIGTERM to the recorded PID if it is this daemon, at most 15 s, never killed.
 7. `log`: the whole `daemon.log` goes to `smoke-daemon.VOLUME.log` in the plan's evidence
    directory; its digest, size and end go into the receipt. One over 240 KiB, or one that
@@ -408,8 +408,8 @@ out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and
    adapter does not know fails the step, and so does a change of any name or object outside that directory, which
    must be in the root that is mounted. Of L06's files it looks only at names and SQLite's first bytes. A `.nfs*` name gets two more tries.
 
-L09 proves only `bounded-mix`. `bounded-lag` has no replicas, `bounded-resources` no used bytes, and
-`health-after` no health of a host; the receipt names all three.
+L09 proves only `bounded-mix`, and `bounded-resources` and `health-after` with
+[`live.daemon_facts`](Live-smoke-tests.md#what-the-daemon-says-daemon_facts). `bounded-lag` has no replicas; the receipt names what is open.
 
 ### The NFS mount check
 
@@ -560,8 +560,8 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 |---|---|---|
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
 | A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
-| A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. No health of a host, for `health-unchanged`, so a real L10 keeps the volume |
-| A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
+| A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. `health-unchanged` needs `live.daemon_facts`; without it a real L10 keeps the volume |
+| A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | `bounded-resources` and the used bytes of the retained inventory need `live.daemon_facts` |
 | A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 names it and touches nothing |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
 

@@ -114,3 +114,22 @@ func realDaemon(t *testing.T) *machines {
 	}
 	return m
 }
+
+// Both ends of a run with what the built daemon really says of its use and its host.
+func TestDaemonFactsWithTheRealDaemon(t *testing.T) {
+	t.Parallel()
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.adapter.health = true, nil
+		createAndCleanup(t, m)
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.adapter.health = true, nil
+		m.mustCreate(t)
+		m.preserves(t)
+		m.keptWith(t, 0)
+	})
+}

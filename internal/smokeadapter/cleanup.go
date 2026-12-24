@@ -49,7 +49,7 @@ func readMade(req labrunner.SmokeRequest) (made, error) {
 // is stopped and the volume removed only if every other check of L10 is proven by then.
 func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	if a.health == nil {
-		f.lacks("health-unchanged", noHostHealth)
+		f.lacks("health-unchanged", noFacts)
 	}
 	v, _ := volumeOf(req)
 	m, err := readMade(req)

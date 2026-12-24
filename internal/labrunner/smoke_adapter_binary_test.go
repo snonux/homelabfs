@@ -125,3 +125,18 @@ func TestFailedRunKey(t *testing.T) {
 		}
 	}
 }
+
+// daemon_facts, too, is in no hash of a plan that does not set it.
+func TestDaemonFactsKey(t *testing.T) {
+	p, _, _ := liveFixture(t)
+	raw, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(raw), "daemon_facts") {
+		t.Fatalf("the key is in a plan that does not set it: %v", err)
+	}
+	before, live := mustHash(p), *p.Live
+	live.DaemonFacts = true
+	p.Live = &live
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("the key is not part of the hash: %v", err)
+	}
+}
