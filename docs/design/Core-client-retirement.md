@@ -3,11 +3,11 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and eight sub-slices with their tests. A full ledger ends all writing on a volume, without a way
-> out: for tests only until sessions have a floor. Design; what is built, Core-client-io.md says.
+> and the sub-slices with their tests. 6c0 to 6c4 are built, 6c5 (the first that gives frames up) is a
+> design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
-> findings; What is retired and by whose word; What a retired claim still answers; The
+> findings; What is retired and by whose word; The view retires (6c5); What a retired claim still answers; The
 > ledger; Checkpoint and Restore; Each step and its failures; When the view is full;
 > Limits that stay; Sub-slices; Defaults taken; Still open. This summary is not normative;
 > the text below, and above it the specs, decide.
@@ -50,37 +50,17 @@ Measured on 2026-12-24 with throwaway tests in memory, not in the repository.
 
 Nothing was found that loses or falsifies acknowledged data in what is built.
 
-**What the review of 6b asks before a retirement** (its findings F1 to F4; F5, a new
-authority over an old store, waits for 6e). Sub-slice 6c0 does it, and retires nothing:
+**What the review of 6b asked before a retirement** (F1 to F4, built in 6c0; F5, a new authority over an old store, waits for 6e):
 
-- *F1: published is not readable.* `closurestore.Open` compares an artifact's size only.
-  One changed byte goes unnoticed, and once the view gave its claims up by that file, every
-  later checkpoint is refused. So a checkpoint counts only when it is **proven**: its manifest,
-  its predecessor's (without it nobody can verify the manifest), the baseline and, last, `CURRENT`
-  were read back from the disk and verified, in this lifetime. That happens
-  after each publication and for the one found at the first open. One that fails is reported, and
-  the next slot makes a new one due: the view still has every claim, so the new one has all that
-  the damaged one had (from 6c4 on see D6, "Claims written once"). 6c5 reads it back once more right
-  before it retires.
-- *F2: the pause is blind.* Only a failure that began to write doubles the pause; "a slot is
-  under way", "the copy is behind" and "no catch-up round yet" wrote nothing and
-  are tried again after one interval. And with 32 published slots that no proven checkpoint has,
-  each new slot allows one more try within a second, whatever the pause. A full view makes no new
-  slot, so after a failure of the store's disk there is also a try every 2 s while the room is low.
-- *F2, second half: an origin that is gone right after its acknowledged write.* A's copy of its
-  stream never reaches the cut. **Answer: fail closed.** A does not checkpoint past the
-  gap, does not retire, and names the node and how far its copy is. The view fills up
-  and refuses before a grant. Nothing is lost: the frames are on O's disk and in A's memory,
-  which is why A must not give that memory up. It goes on when O's frames arrive; if O never comes
-  back, the way out is `ad5`. A checkpoint below the gap would free room once and end
-  at the same slot. That A writes the frames it retains into its own copy is
-  possible only if they join it without a gap, and O's stream also has frames that A never
-  got (O's checkpoints of other copies). It stays open, item 5.
-- *F3: a hang is silent.* A pass that takes longer than 30 s (its own waits are 2 s and 10 s) is
-  reported while it runs, and again every hour; the observation shows since when. Each new hang has a
-  line in the log, whatever used up the log's limit before.
-- *F4:* the current checkpoint is taken from the store, never from the counter of the
-  publications: after an uncertain rename the two differ.
+- *F1: published is not readable.* A checkpoint counts only when it is **proven**: its manifest, its predecessor's (without it
+  nobody can verify the manifest), the baseline with its claim artifacts and, last, `CURRENT` were read back from the disk and verified, in this
+  lifetime. One that fails is reported, and the next slot makes a new one due.
+- *F2: pauses.* Only a failure that began to write doubles the pause. A full view makes no new slot, so after a failure of the store's disk there is
+  also a try every 2 s while the room is low.
+- *F2: an origin that is gone right after its acknowledged write.* A's copy of its stream never reaches the cut. **Fail closed:** A does not
+  checkpoint past the gap, does not retire, and names the node. The view fills up and refuses before a grant. Nothing is lost: the frames are on
+  O's disk and in A's memory, which is why A must not give that up. If O never comes back, the way out is `ad5` (Still open, item 5).
+- *F3: a hang is reported,* after 30 s and each hour. *F4:* the current checkpoint is taken from the store, never from a counter.
 
 ## What is retired and by whose word
 
@@ -110,41 +90,137 @@ A releases in two places: after its receiver synced frames, and before it takes 
 reservation. The second makes the first an optimisation: what may go is gone
 before the room is needed.
 
-**Retirement 2.** One pass of the producer goes on after `Publish`:
+**Retirement 2** is the next section.
 
-1. *Outside the lock:* the store's `Current` names D; the baseline and the
-   claim artifacts are read back and decoded, in this pass (6c0); the manifest verifies against
-   its inputs. The result is a list in memory: slot, claim ID and the hash of the *whole claim* in its
-   encoded form, for each claim up to K; and the hash of the image at K.
-2. *In one turn under A's stream lock:* the authority is the same; K is still a cut the view
-   keeps, and its version there has the image's hash; each claim to retire is in the list, the view's
-   claim in encoded form has the same hash, and its memory holding is gone. Then `MarkBacking(K, installed)`, `MarkBacking(K, durable)`,
-   `Retire(K, claims)`.
-3. Claims that fail a condition stay for the next pass. A hash that *differs* is not "later":
-   it is a contradiction, the producer stops for good and says so.
+## The view retires (6c5)
 
-`Claim.Digest` is not enough for this: it covers slot, intent and redo (`digestStage`), but not the
-result, the evidence and the sources. A checkpoint with the right stage and another certificate would pass, and
-the view's copy is the last one in memory.
+**Is it safe without 6d and 6e? Yes, if condition 1 below is built first.** 6c5 frees memory only: no disk has less after
+it. A restarted A serves nothing today and serves nothing then (6e), and an O with a new launch gets no answer for its old one (6d).
+But one guard of today goes with the claims: a released view that still has claims answers `Busy`, and *only that* keeps A from
+building a second, empty view over the data in the same lifetime.
 
-The turn is memory only, as the capture of 6b. The view's side is encoded and hashed before it, on
-what the capture took: a published claim and a kept version never change. It needs no moment between two slots:
-an open slot K+n builds on the visible cut, which the view keeps.
+### 1. When a frame, a claim and an entry may go
 
-*The proof* is D. The view asks its trust delegate; today `clientTrust` refuses all three
-phases. A wrapper in `normalnode`, built only with the new key, accepts exactly the cut, the
-claims and the D of the pass that is running, and refuses everything else. It reads no disk
-in the lock. `clientTrust` itself stays as it is.
+A **pass** is one run of the producer on the A that sequenced the slots, in the same lifetime. "Read in the pass" means from A's disk, by
+the producer. A read may come from the machine's cache; no step here can tell.
 
-*Again after a half pass:* the three calls each change everything or nothing. The marks may be
-repeated. A second `Retire` through the same K answers `Stale` if K is no longer kept, so the
-pass asks the view what is still there; it does not repeat a call blindly.
+| Evidence | On whose disk | Read back by whom, when |
+|---|---|---|
+| E1 The slot is published, with a complete entry in the answers table | nobody's: A's memory, which made it | the memory role's release (6c2); again in the turn |
+| E2 O's fragment, choice and result | A's, in its copy of O's stream. O's own disk had them first; its word is not asked | A's receiver, each file and hash, at the release; the capture, in the pass |
+| E3 A's grant, three acceptances and selection | A's, in its own stream | the capture, in the pass |
+| E4 The checkpoint D with cut K at or above the slot: claims, baseline, manifest, the predecessor's manifest, `CURRENT` | A's, in the store | the producer, in the pass, every byte, after the last artifact was written (5) |
+| E5 The *whole* claim in encoded form has the hash of the one in D; the image at K has the hash of the view's version | A's, in D | decoded from the bytes of E4 |
 
-**What goes with it.** Versions below K that no reader pins; the claims; in A's `FrameStore`
-the frames of slots below the newest retired one (today it never forgets, 6 to 38 KB per
-mutation). The verifier needs only the frames of the slot in work.
+- **A claim** goes if E1, E2, E4 and E5 hold, the memory role has released the slot, the slot is at or below K, its origin is not A, and in
+  *one turn* under A's stream lock the authority is the same, A is not fenced, K is still a cut the view keeps, and the pass's store has no
+  `ErrUncertain`. Then `MarkBacking(K, installed)`, `MarkBacking(K, durable)`, `Retire(K, claims)`. Older versions go with it, unless pinned.
+- **A frame** goes from A's `FrameStore` if its claim is retired, its slot is *below* K, and its exact reference (stream, number, hash) is among
+  those that the capture of *this* pass read from A's disk (E2, E3). A frame that is not among them stays.
+- **An entry of the memory role** goes as in 6c2. **An entry of the ledger or the answers table never goes**; a claim's ID gets state 3.
 
-**What stays in memory:** the selected and visible cut, K, the ledger, the answers table.
+Hashes are made before the turn: published claims and kept versions never change. The turn reads no disk. A failed condition means "next pass".
+A hash that *differs* is a contradiction: the producer stops for good and says so. `Claim.Digest` is not enough for E5: it leaves out result,
+evidence and sources. The view asks its trust delegate; `clientTrust` goes on refusing, and a wrapper built only with the key accepts
+exactly the cut, the claims and the D of the running pass.
+
+**The conditions, numbered.** Each has a test that fails without its guard.
+
+1. **No second view over published data (new).** Today `reset` holds a closure that cannot close, and `build` refuses beside it. With every
+   claim retired it closes. A throwaway test then built a new view for the same authority: no claims, no cut, slots from 1. 6a does not stop it:
+   its check passes the *same* authority, and the way over a transition does not call it. The daemon does not get there today, since it wires
+   no transition and never replaces an installed authority. *Cure:* the role state remembers that a view of this lifetime published, and
+   `build` refuses from then on, until 6e. The normal exit still ends without `Busy`.
+2. **A's own stream is cut (W1).** Then A does not know what it confirmed. *Cure:* the producer refuses already; the memory role's release
+   asks the same question. A cannot sequence in that state anyway: it is a new launch.
+3. **"Unknown" is an answer (X1).** *Cure:* one function says how far a copy goes: a number, or *unknown* (own stream cut, copy failed,
+   refused, lost or not listed). "None" does not exist. Whoever asks waits on *unknown*, as `recovery/selection` does with a report `UNKNOWN`.
+   Nobody in the daemon asks yet.
+4. **A lost copy is cut while it fills again (W3).** *Cure:* it opens up to its last whole frame n-1 as *lost* and moves nothing. Frame n is set
+   aside only when O has sent it, the bytes on the disk are its beginning, and its hash is the confirmed one where n was confirmed.
+   Until O sends it, or if it differs, nothing changes. The lower checkpoint that this node writes tells O where to begin.
+5. **That repair does not end the loss (X2).** The highest frame ever confirmed is looked up over all checkpoints in this node's own journals.
+   The copy is *lost* until that frame is back with its hash, and `Holds` refuses for it. Today the first lower checkpoint ends the loss for
+   the rest of the launch; that changes for every lost copy, on every node. A cut **seal** in a lost copy stays refused: default.
+6. **A closure checkpoint rests on the copy too (W4).** *Cure:* what the current manifest covers of a stream counts as confirmed, as in 4.
+   If the store does not open, no cut end of A's copies is set aside.
+7. **Trimmed frames (U3).** The daemon has no lease holder, so nothing trims. *Cure:* `StartCatchUp` with a trim (`Retention`) and
+   `Retirement` together is an error, until a trim waits for memory role and view. The daemon's key `all_origin_retention` alone supplies no trim.
+8. **A damaged newest checkpoint of a full view (D7).** *Cure:* the right bytes under the name, see "When the view is full".
+9. **Only a proven checkpoint (6c4),** and only what D itself has. The "last whole" one is good for building the next, never for retiring.
+10. **A damaged newest baseline after a full retirement (new).** The list of claim artifacts is in the baseline. If one bit of it goes bad when the
+    view has no claim left, 6c4 can never publish again, though every claim is whole: tried, three new slots, three refusals. *Cure:*
+    A keeps the list of the proven checkpoint in memory. The next checkpoint takes it from there and still reads each artifact.
+11. **Memory role first (D1, third finding).** Otherwise a full memory role refuses after a grant.
+
+### 2. The steps, and a kill between them
+
+After a kill of A its memory is gone in every row, and A does not serve (6e). So the question is what the disk has.
+
+| # | Step | A killed right after it | Failure instead of a kill |
+|---|---|---|---|
+| 1 | Capture: cut K, A's stream and all copies up to K | nothing new | a copy is behind: pass ends, node named |
+| 2 | Claim artifact, then baseline, written and synced | files that nobody names; `CURRENT` is the old one | nothing published, nothing retired |
+| 3 | All artifacts read back | as 2 | a new file is damaged: put again (D7) or the next slot. An old one: stop, file and range named |
+| 4 | Manifest written, `CURRENT` moved | the old or the new checkpoint, both complete and both read | `ErrUncertain`: nothing retired; the next pass opens the store anew and reads everything |
+| 5 | Both manifests and `CURRENT` read back: **proven** | the new one | not proven, nothing retired |
+| 6 | Compare, marks, `Retire`, in one turn | the new one. Slots after K: only journals, as today | each call does all or nothing. Marks may be repeated; the next pass asks the view what is left |
+| 7 | `FrameStore` forgets | as 6 | frames stay until the next pass that reads the streams |
+
+If the memory role had not released a slot in 6, a later pass retires it without a new checkpoint, but reads D again. O killed: its slot is
+published, or open, and then no cut is taken. B or C killed: enough that A has their copies.
+
+### 3. What can be recovered
+
+"Files" are the contents; "claims" are the proofs with IDs and results. Slot s is retired, K at or above it. X is the third node; its copies
+usually exist, but nobody proves it, so they count as nothing. No tool rebuilds a volume from any of this before 6e and `ad5`.
+
+| Lost | Before 6c5 | After 6c5 |
+|---|---|---|
+| O's disk | A's disk: all frames, checkpoint. A's memory too | A's disk: the same. **Less:** the frames and the claim are no more in A's memory, so it is one place |
+| A's disk | O's disk: data, choice, result, grant; not A's selection. A's memory: everything | O's disk: the same. **Less:** claim and selection are gone, unless X has a copy of A's stream |
+| O's and A's | A's memory while A runs, but no tool writes it out | **Less:** only the current files, readable until A stops. Then slot s is lost, unless X has copies |
+| O's and X's | as O's | as O's |
+| A's and X's | as A's | as A's, and the selection is gone for certain |
+
+So the *disks* give the same before and after. What goes is a copy in the memory of one running process, which any restart of A ends today.
+**Less in one more case:** a file of the store goes bad later. Today the view has the claims and the next checkpoint
+heals it. After a retirement a damaged *old* claim artifact ends publishing, and with a full view all writing; the frames are in the journals.
+
+### 4. What it does not give up
+
+| Not given up | How the code refuses | Until |
+|---|---|---|
+| Anything on a disk | no call that deletes; trims refused (7) | W3's trim with a wait |
+| Ledger, answers table | no function forgets an entry | a floor per session |
+| Slots above K, open or only selected; K's version; pinned versions; frames of K itself | `Retire` and the forget rule | stays |
+| Slots of an O that is gone before A has its frames | no checkpoint past the gap | `ad5` |
+| The slot of a holder that is gone | open slot: no cut | `ad5`, 6d |
+| Anything after a restart of A | not the sequencer; 6a refuses an empty view | 6e |
+| The view itself, for another or the same authority | condition 1 | 6e |
+| Claims with O = A | the wrapper refuses them | slice 3 |
+
+### 5. Reading all claims twice
+
+Measured in memory with 20 artifacts, 4.2 MB: bytes and hash 5.6 ms, with decoding and checks 69 ms. For 430 MB that is 0.6 s and 7.1 s per read, *plus
+the disk*, which was not measured. Over a full ledger, 2,048 checkpoints, the two reads add up to about 880 GB (calculated).
+
+- **Once per pass instead of twice,** at step 3: after the last artifact was written and before `CURRENT` moves. So `CURRENT` never names
+  an unread checkpoint, and a retirement rests on a read of the same pass. Only the two manifests and `CURRENT` are written or read later.
+- **Decode an artifact once per lifetime of A's view.** Later the hash over all its bytes is enough: equal bytes decode to equal claims. A
+  keeps for each artifact its first predecessor, last cut and IDs, and compares the IDs with the ledger in each new baseline. About 1 MB at
+  a full ledger, reserved with the pass.
+
+No byte is skipped in any pass. Damage between step 3 and step 6 is found one pass later, when the claims may be gone; a second read leaves the
+same gap, only shorter. 440 GB remain, and a pass near the end reads 430 MB; it still grows with the square. *Not chosen:* reading a part per pass, since the
+retirement would rest on an old read. Merging small artifacts does not help either: the bytes are the same.
+
+### 6. The limit of 63
+
+The view takes 63 claims. Retired claims count no more, so **63 becomes the bound of the unretired ones**, and stays, on purpose.
+The bound of the total is then about **460 mutations** with one small file, less with more: the receipts fill the 64 KiB image. With 6c6 it is
+**32,768 IDs and 32,768 objects**, or before that 256 MiB of A's own stream (about 7,000 writes of 16 KiB). All of it holds for one
+authority in one lifetime of A.
 
 ## What a retired claim still answers
 
@@ -311,10 +387,7 @@ version 1 writes that one's claims into its first artifact.
 |---|---|---|---|
 | O's frames reach A's copy | sent again by delivery; no release until then | the copy continues from its disk | no copy, no release, no checkpoint; at the end requests are refused before a grant |
 | Memory role releases | no message is involved | RAM is gone anyway; the frames are on O's and A's disk | needs no disk |
-| Claim artifact and baseline written | none | unnamed files stay; CURRENT is the old one | the pass fails; nothing is retired |
-| CURRENT moves | none | old or new, both complete | `ErrUncertain`: the store refuses everything, and this pass retires nothing. The next pass opens it again, in the same lifetime. That is safe: `Open` syncs the directory before it reads `CURRENT`, so what it finds is durable, and it is proven anew |
-| Read back and verified, `CURRENT` too | none | nothing retired yet | a wrong byte: not proven, nothing retired; the next slot makes a whole new one (D6). With a full view there is none: the files are put back (D7) |
-| Marks and `Retire` | none | RAM only; the checkpoint is on the disk | needs no disk |
+| The checkpoint and the view's retirement | none | "The steps, and a kill between them" | there too |
 | `Publish` after an accepted result | none | A is fenced after a restart, as today | needs no disk. It fails behind a long read: the slot stays selected and its holding stays (D1); O's repeat ends it |
 | Table answers a repeated result | the answer is lost: O repeats on the next session, same answer | A is fenced after a restart; O stays in doubt, as today (6e) | needs no disk |
 | A new request | REQUEST lost: O withdraws, as today | as today | no room in the journal: waits before the grant, as today |
@@ -345,7 +418,7 @@ short. The producer looks once a minute, too seldom for that:
 - *A damaged checkpoint at the last slot of a full view* is not cured by that: nothing newer can replace it,
   and the producer only reads it again. Then the writes stop, and nothing is lost: the view has every
   claim. It needs a disk that takes a checkpoint, damages it, and did not deliver a proven one in the 31 slots
-  before. **To be cured in 6c5, before it retires anything** (D7), see below. Until then it is reported.
+  before. **6c5c cures it, before anything retires** (D7), see below. Until then it is reported.
 
 **The cure (D7): the store puts the right bytes back under the name.** A second checkpoint at the same cut with
 a new ID does not help. The ID is in the manifest alone; the baseline and the claim artifact of the same
@@ -370,7 +443,8 @@ Instead:
 - A damaged `CURRENT` has no such name. It is written again from the current checkpoint that the open
   store knows, once its files are proven. After a restart that knowledge is gone: the store stays shut, as today.
 - *Only while the view still has every claim that the file holds.* The producer never asks for it for an
-  artifact from before the last proven checkpoint. An old artifact stays as decided under "Restore".
+  artifact from before the last proven checkpoint. An old artifact stays as decided under "Restore". A baseline holds no claims;
+  if the ledger has grown since, its bytes come out with another name, and the next slot heals it (condition 10).
 - The damaged bytes are gone then. The log first names the file, its length and the hash that it had.
   Today's rule "never replaced" in Checkpoints-W3-producer.md changes with this, for this one case, and so does the
   test that holds it.
@@ -389,7 +463,7 @@ under someone else's slot.
 | Limit | Value | Falls with |
 |---|---|---|
 | Volume; one write | 64 KiB; 16 KiB | not in slice 6 |
-| Mutations between 6c5 and 6c6 | about 460, less with more files | 6c6 |
+| Mutations between 6c5e and 6c6 | about 460, less with more files | 6c6 |
 | **IDs; objects, deleted ones too** | 32,768 each, then **every write and delete is refused for ever, without a way out, not even `ad5`**; about nine hours at one write a second ("The ledger") | IDs: a floor per session, open. Objects: nothing yet |
 | Objects that exist | 4,096 per volume | stays |
 | A named node without a copy of its stream at A | all writes stop at 63, also if it never wrote | its frames, or `ad5` |
@@ -400,8 +474,8 @@ under someone else's slot.
 | Each pass reads A's whole stream | grows with the history | as the 256 MiB |
 | One volume per authority; a killed holder; data not served after a restart | as before | `ad5`, 6d, 6e |
 
-After full retirement the view holds no claims, so `Close` and the install of another authority
-no longer end in `Busy` (W3, item 16). 6a still refuses an empty view over the data.
+After full retirement the view holds no claims, so its `Close` no longer ends in `Busy` (W3, item 16). 6a alone does **not** refuse an empty view
+over the data then: condition 1 of "The view retires" does.
 
 ## Sub-slices
 
@@ -412,102 +486,52 @@ how A stores what it knows, not what it answers; 6c1 lies below the key of the c
 (`all_origin_client_io`, off by default). The ledger's 32,768 of 6c3 come only with the new key. 6c0 changes
 the producer of 6b, below its key. 6c0 to 6c4 lift no limit.
 
-The two reviews of this page (findings D1 to D7) are worked in: D1 in 6c2, D2 in 6c3, D3, D5 and D6 in
-6c4, D4 and D7 in 6c5. None touches 6c1.
+The findings of the reviews: D1 is in 6c2, D2 in 6c3, D3, D5 and D6 in 6c4; D4, D7, W1, W3, W4, X1, X2 and U3 are for 6c5.
 
-**6c0: a checkpoint one may rely on.** F1 to F4 of the review of 6b. Retires nothing.
-- `TestClientCheckpointProven`, `TestClientCheckpointProvesThePointer`: one changed byte in the baseline,
-  manifest or `CURRENT`, found after the publication and at the first open; reported; the next slot replaces it.
-- `TestClientCheckpointPauses`, `TestClientCheckpointRetryWhileTheRoomIsLow`: which failures double the
-  pause, and that room running out ends it, also without a new slot.
-- `TestClientCheckpointLostOrigin`: the report names the node; nothing is published past the gap;
-  it goes on when the frames come.
-- `TestClientCheckpointHangIsReported`, `TestClientCheckpointCurrentAfterUncertainRename`.
-- In the daemon: each new hang is in A's log, after any number of other failures.
+**6c0 to 6c4 are built**; their tests are in the code, some under other names than planned, and what differs from this page is in
+[Core-client-io.md](Core-client-io.md), [the release](Core-client-release.md) and [the ledger](Core-client-ledger.md).
 
-**6c1: the answers table.** Replaces the maps of `published.go`; nothing is released.
-- `TestAnswersRepeatedResultIsTheSame`: PUBLISHED and RESULT_ACCEPT equal the first ones byte for byte.
-- `TestAnswersOtherBytesConflict`, `TestAnswersOldCutOfAReader`, `TestAnswersUnknownSerial`.
-- `TestAnswersAcceptanceUnreadable`: A's journal cannot be read, and the answer is the same. An entry that
-  does not give the exact bytes ends the session and invents nothing.
-- `TestAnswersRepeatIsNotKept`: a repeated frame of a published slot brings nothing back into memory.
-- `TestAnswersOnlyPublished`: a slot whose `Publish` failed is not in the table.
-- The seeded model of slice 2a runs unchanged.
+- **6c0, a checkpoint one may rely on:** F1 to F4 of the review of 6b. `client_checkpoint_loop.go`.
+- **6c1, the answers table:** replaces the maps of `published.go`. `answers.go`.
+- **6c2, the memory role releases.** Needs 6c1. `client_release.go`.
+- **6c3, the compact ledger,** with Restore for state 3 and the order "ledger first".
+- **6c4, claims written once:** baseline version 2, claim artifacts, Restore. Needs 6c3; with the key.
+  The bytes are in [the producer's spec](../spec/Checkpoints-W3-producer.md#version-2-and-its-claim-artifacts). What differs from the text above, or was decided:
+  - *The last whole one instead of the last proven one.* The range starts after the newest checkpoint whose baseline and
+    claims are read back whole **in this very pass**. Its manifest need not be provable: a damaged manifest also keeps the one *after* it
+    from being proven, and with D6 to the letter it would have ended the store after a retirement, with every claim whole
+    (`TestClaimsBehindADamagedManifest`). What may be *retired* does not change: only what a proven checkpoint holds.
+  - *A checkpoint that goes bad after its proof* loses the proof at the next pass that builds on it, and the log says so once.
+  - *The claims in Restore* are checked as the view would check them, and only those of K's own authority: the limits and rules of an
+    earlier one are not known there. The answers table is built by `restoreAnswers`; nobody but tests calls it.
+  - *The receipt floor* is in the format and must be zero. The rule of D3 is `Baseline.ReplayFloor`.
+  - *Without the key* the producer refuses a store of version 2 by name and writes nothing.
 
-**6c2: the memory role releases.** The `CoverageVerifier` and the key. Needs 6c1.
-- `TestReleaseOnlyOnOwnDurableCopy`: received but not synced, another stream, another hash,
-  a failed copy, O's or B's word: each refuses.
-- `TestReleaseOnlyPublished` (D1): a `Publish` that fails once after the result was accepted, with O's frame
-  already in A's copy: nothing is released, O's repeat ends the slot, and only then is it released.
-- `TestReleaseBeforeReservation`: the memory role is never full while the view has room.
-- `TestReleaseKeepsTheCopy`: a retention pass does not trim a copy that no checkpoint covers; after
-  the release it is one of two.
-- `TestReleasedSlotRepeats`: result, choice, fragment, CANCEL and DURABLE after the release.
-- `TestReleaseKeyOff`: the role holds everything, as today.
+**6c5: the view retires,** in six slices, in this order. The first four retire nothing and lift no limit; each can stay alone on `main`.
 
-**6c3: the compact ledger.** In `logicalview`, with Restore for state 3. Independent of 6c2.
-- `TestLedgerKnowsEveryReservedID`: selected, refused, declined and retired ones, after any mix.
-- `TestLedgerRefusedRequestCostsNothing` (D2): with a full view, a full volume and a full ledger, any number of
-  refused writes and creates leaves the ledger as it was; a delete still works on the full volume.
-- `TestLedgerAskedFirst`: a repeated create of an existing file gets `Stale`, not `Exists`.
-- `TestLedgerNeverGivesAnObjectTwice`, `TestLedgerFullRefusesBeforePlanning`: deletes are refused, reads go on.
-- `TestLedgerLevels`: each level once in the log, the states in the status, also after a start above it.
-- `TestLedgerKeyOff`: without the key the limit is 128.
-- The look of the capture under the stream lock copies up to 65,536 entries: measured at a full ledger.
-- `TestLedgerAgainstTheOldMaps`: random steps against a plain map as the model.
-- `TestLedgerFitsTheArena`, with the limits of the daemon; `TestRestoreRetiredIdentities`.
-
-**6c4: claims written once. Built.** Baseline version 2, claim artifacts, Restore. Needs 6c3; with the key.
-The bytes are in [the producer's spec](../spec/Checkpoints-W3-producer.md#version-2-and-its-claim-artifacts). What differs from the text above, or was decided:
-- *The last whole one instead of the last proven one.* The range starts after the newest checkpoint whose baseline and
-  claims are read back whole **in this very pass**, also if it was proven before. Its manifest need not be provable: a
-  damaged manifest also keeps the one *after* it from being proven (6c0), and nobody can walk back past it. With D6 to the letter
-  one damaged manifest after a retirement would have ended the store, with every claim whole on the disk
-  (`TestClaimsBehindADamagedManifest`). What may be *retired* does not change: only what a proven checkpoint holds.
-- *A checkpoint that goes bad after its proof* loses the proof at the next pass that builds on it, and the log says so once.
-- *Each pass reads all claim artifacts twice*, before it writes and in the proof: 20 artifacts of 210 KB in 0.07 s. It grows
-  with the history: near a full ledger, about 430 MB each time (calculated).
-- *The claims in Restore* are checked as the view would check them, and only those of K's own authority: the limits and rules of an
-  earlier one are not known there. The answers table is built by `restoreAnswers`; nobody but tests calls it.
-- *The receipt floor* is in the format and must be zero. The rule of D3 is `Baseline.ReplayFloor`.
-- *The memory of a pass* is reserved, and V3 is in: [the ledger's page](Core-client-ledger.md).
-
-Its tests, beside those for the memory, V3 and the seeded model:
-- `TestBaselineV2RoundTrip`, `TestBaselineV1StillReads`, `TestBaselineChainOfBothVersions`.
-- `TestProducerWithoutTheKeyOverV2`: it refuses the store by name and writes nothing; 6b's format could not
-  carry the earlier claims. The status says that the key is missing.
-- `TestClaimArtifactMissing`, `TestClaimArtifactOtherBytes`, `TestClaimRangesGap`: publishing and Restore refuse.
-- `TestClaimRangeAfterTheLastProven` (D6): proven at 16, the artifact of 17 to 32 damaged, slot 33: the new one has
-  17 to 33, is proven, and Restore works from it. The same with two damaged checkpoints in a row, with none
-  proven yet, and with a new lifetime of the producer in between.
-- `TestClaimRangesOfTwoAuthorities` (D5): both start at slot 1 in one chain; a gap in either is refused.
-- `TestRestoreDropsReceiptsUpToK` (D3): the rule in the format, tried with a floor that the test sets.
-- `TestCheckpointCostStaysFlat`: a checkpoint writes the new claims only, at slot 32 and at 320.
-- `TestClientCheckpointKilledAtEachWrite` with the new file: CURRENT is always complete.
-- `TestRestoreMoreClaimsThanTheView`: 200 mutations, equal files, ledger and answers.
-
-**6c5: the view retires.** Trust wrapper, marks, `Retire`, `FrameStore`, the wake-up and
-`Unavailable`. Needs 6c1 to 6c4. **63 and 128 fall.**
-- `TestRetireOnlyPublished`: written but not current, `ErrUncertain`, not read back, another D,
-  another cut: nothing is retired.
-- `TestRetireComparesTheWholeClaim` (D4): the same stage with another result, certificate, evidence or source, and
-  another image at K: each is a contradiction.
-- `TestRetireAfterReopenedStore`: `ErrUncertain`, the store opened again and proven, then it retires.
-- `TestClientCheckpointAgainAtTheSameCut` (D7): a damaged baseline, claim artifact, manifest or `CURRENT` of the
-  checkpoint at the last slot of a full view: it is whole and proven again without a new slot, and then it retires.
-- `TestPutReplacesDamagedBytes` (D7): only other bytes than the name says; a read error, a wrong mode, a second link and
-  whole bytes change nothing; a failure and a kill at each step leave the damaged file or the right one.
-- `TestCheckpointBytesAreTheSameAgain`: baseline and claims of one cut, encoded twice, have the same names.
-- `TestOldClaimArtifactDamaged`: publishing stops, file and range are named, nothing is written again.
-- Each pass reads every artifact back: measured at 1,000 mutations.
-- `TestRetireWaitsForTheMemoryRole`, `TestRetireBesideAnOpenSlot`, `TestRetireContradictionStops`.
-- `TestRetireKeepsTheReadersVersion`, `TestRetireRepeatedAfterHalfAPass`.
-- `TestClientBeyond63`: 300 mutations with 200 creates and deletes; every file correct, memory flat.
-- `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
-- `TestRetirementModel`: the seeded model of 2a and 6b, and in addition at random: retirement, repeats
-  of old frames, lost sessions, disk errors, kills. After each seed: each acknowledged
-  mutation once, no second effect, each checkpoint complete.
-- `TestRetirementKeyOff`; the exit without `Busy`.
+- **6c5a, the refusals** (conditions 1, 2, 3, 7). Small.
+  `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a
+  transition: each refused; the exit is clean. `TestReleaseAsksForTheOwnTail`: one power loss cuts A's own stream and a copy; no release, no repair.
+  `TestCopyExtentUnknown`: each cause gives *unknown*, never a number. `TestRetirementRefusesTheTrim`; `TestReleaseKeepsTheCopy` comes with the trim.
+- **6c5b, the lost copy fills again** (4, 5, 6), in the receiver, for every node.
+  `TestLostCopyCutFrameWaitsForO`: other bytes, another hash, O without the frame: not a byte changes. `TestLostCopyStaysLost`: 4 is back, 5 not yet.
+  `TestCutFrameOfAClosureCheckpoint`, `TestLostCopyRepairKilledAtEachStep`; the two tests of U1 that pin the refusal: the one of the frame changes, that of the seal stays.
+- **6c5c, the store heals the newest checkpoint** (8, 10).
+  `TestPutReplacesDamagedBytes`: only other bytes than the name says; a read error, a wrong mode, a second link and whole bytes change
+  nothing; a kill at each step leaves the damaged file or the right one. `TestClientCheckpointAgainAtTheSameCut`: baseline, claim artifact, manifest, `CURRENT`.
+  `TestCheckpointBytesAreTheSameAgain`. `TestRangesFromMemory`: no claim in the view, the newest baseline damaged, the next slot publishes.
+  `TestOldClaimArtifactDamaged`: publishing stops, file and range are named, nothing is written again.
+- **6c5d, one read per pass** (part 5). `TestPassReadsEveryByteOnce`: counted, and all before `CURRENT` moves. `TestKnownArtifactOneByte`: one changed
+  byte in a known one is found. `TestKnownIDsAgainstTheNewBaseline`. Time and bytes measured at 1,000 mutations, on a file system.
+- **6c5e, the view retires** (9, 11). **63 falls here.** Without 6c5f a full view answers `NoSpace` until the pass is done.
+  `TestRetireOnlyProven`: written but not current, `ErrUncertain`, not read in this pass, another D, another cut. `TestRetireComparesTheWholeClaim` (D4): another
+  result, certificate, evidence, source or image. `TestRetireWaitsForTheMemoryRole`, `TestRetireBesideAnOpenSlot`, `TestRetireContradictionStops`,
+  `TestRetireKeepsTheReadersVersion`, `TestRetireRepeatedAfterHalfAPass`, `TestRetireAfterReopenedStore`, `TestRetireNotForA`, `TestRetireKilledAtEachStep`, `TestRetirementKeyOff`.
+  `TestClientBeyond63`: 300 mutations with 200 creates and deletes, every file correct.
+  `TestRetirementModel`: the seeded model of 2a and 6b with retirement, repeats of old frames, lost sessions, disk errors and kills: each
+  acknowledged mutation once, no second effect, each checkpoint complete, and after a power loss the frames of every retired slot on O's and on A's disk.
+- **6c5f, the frames go and a full view says "later".** `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
+  `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
 
 **6c6: receipts leave the volume's bytes.** An image gets a receipt floor: receipts up to the
 floor are left out, and their number is sequence minus floor. The floor is at most the K of the last
@@ -525,7 +549,7 @@ ever. After PUBLISHED it keeps only the newest cut; a late message for an older 
 dropped quietly, not `ErrRefused`. Needs nothing of 6c, and is last because it lifts no limit.
 - `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`.
 
-Each slice also proves its guards: with the condition removed, the named test fails. 6c5 and 6c6
+Each slice also proves its guards: with the condition removed, the named test fails. 6c5a to 6c5f and 6c6
 are storage-critical and get an independent review.
 
 ## Defaults taken
@@ -544,6 +568,8 @@ Each is the one that fails closed or does less.
 - A damaged old claim artifact stops A; it is not written again. Damaged files of the newest checkpoint are,
   as long as the view has all they hold.
 - A read error is not damage: nothing is replaced for it.
+- 6c5: once a view of this lifetime published, no other is built, not even for the same authority. A cut seal in a lost copy stays
+  refused. A trim and a retirement exclude each other. The frames of K stay until the next K. All bytes are read in each pass.
 - A node that never wrote is not left out of a checkpoint.
 - `Unavailable` only when a retirement is under way; otherwise today's `NoSpace`.
 - The table is per authority and in RAM; it is no new file.
@@ -554,7 +580,7 @@ Each is the one that fails closed or does less.
 
 0. *From 6c4.* The order of two authorities in the ranges, and whether an earlier one had more slots than its ranges say,
    cannot be checked: the lineage has fence hashes, not authority hashes. For 6e; until then the producer refuses another
-   authority's store. And reading everything twice in each pass is for 6c5 to weigh against its measurement.
+   authority's store. Reading all claims in each pass grows with the square of the history, also with 6c5d.
 1. *Request IDs* of the clients: `RETIRED_ID` on the wire, and a floor per session. Without the floor a
    volume ends at 32,768 mutations: a condition for any use beyond tests.
 2. *A capture from the checkpoint before* instead of A's whole stream (the 256 MiB).
