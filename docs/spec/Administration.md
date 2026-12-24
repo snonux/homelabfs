@@ -115,8 +115,8 @@ hook. The reply carries `nfs`: `enabled`, `listen`, `client`,
 guest's page cache) and the front end's counters (`open_connections`,
 `accepted_connections`, `refused_connections` (`nfs-supervise` adds 6 a minute by its own question), `limited_connections`,
 `calls`, `jukebox_replies`, `dropped_replies`), and `leaked_references`
-(service references the front end failed to drop, task q55; added, no key
-changed). Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
+(service references the front end failed to drop, task q55; added, no key changed). So were `root_file_id`, the inode number a client sees for the export's root, and `binary_sha256`, the digest of the program this daemon runs
+(`cw3`): taken in the background once the export answers, for at most a minute, and absent until then; for good, with a warning in the log, if it could not be taken. Under `nfs_csi` only, `csi` holds what [`nfs-supervise`](CSI-supervisor.md#a-daemon-that-hangs) asks. `status` is unchanged.
 Observation only: no field opens a gate or moves the authority. Under `nfs_csi` alone the
 Control operations [`csi-claim-provision`](CSI-records.md#provisioning-a-claim-yb5) and [`csi-refused-end`](CSI-records.md#ending-a-refused-stage-fc5) exist too. `metrics` (p15), also opt-in and Read level, may reply up to 1 MiB: [daemon wiring](Observability-daemon-wiring.md).
 

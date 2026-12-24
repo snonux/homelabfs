@@ -77,7 +77,7 @@ func probeVerdicts(t *testing.T, cases []judged) []string {
 
 // driverFault is the driver's answer in the same form.
 func driverFault(c judged) string {
-	if err := checkSmokeMount(SmokeVolume{NFSServer: c.Server, NFSPort: c.Port}, c.Mount); err != nil {
+	if err := CheckSmokeMount(SmokeVolume{NFSServer: c.Server, NFSPort: c.Port}, c.Mount); err != nil {
 		return err.Error()
 	}
 	return ""
@@ -258,7 +258,7 @@ func twoVolumes(t *testing.T) Plan {
 	p, _, _ := liveFixture(t)
 	v, target, resource := p.Live.Volumes[0], p.Targets[0], p.Resources[0]
 	v.ID, v.Guest = "hfs-smoke-live1-f0b", "r1"
-	v.GuestMount, v.HostDir = "/mnt/hfs-smoke/"+v.ID, "/var/run/homelabfs/smoke/"+v.ID
+	v.GuestMount, v.HostDir = "/mnt/hfs-smoke/"+v.ID, SmokeHostDir(p.RunID, v.ID)
 	target.Name, target.Address = v.Guest, "192.0.2.11"
 	v.GuestSSH.Address, v.GuestSSH.HostKeyAlias = target.Address, v.Guest
 	resource.Name, resource.Target, resource.Location = v.ID, v.Guest, v.GuestMount
@@ -268,6 +268,26 @@ func twoVolumes(t *testing.T) Plan {
 	p.Budget.RuntimeSeconds, p.Budget.CleanupSeconds = 1000, 100
 	p.Steps = SmokeSteps(p, 5)
 	return p
+}
+
+// The host directory must survive a boot and belong to the run, and a package list is
+// named as everywhere in this repository; both are refused before any contact.
+func TestSmokePlanRefusesHostDirAndPackages(t *testing.T) {
+	for name, change := range map[string]func(*Plan){
+		"emptied at boot": func(p *Plan) { p.Live.Volumes[0].HostDir = "/var/run/homelabfs/smoke/" + p.Live.Volumes[0].ID },
+		"another run":     func(p *Plan) { p.Live.Volumes[0].HostDir = SmokeHostDir("live2", p.Live.Volumes[0].ID) },
+		"no run":          func(p *Plan) { p.Live.Volumes[0].HostDir = SmokeHostRoot + "/" + p.Live.Volumes[0].ID },
+		"bare digest":     func(p *Plan) { p.Targets[0].Packages = strings.TrimPrefix(p.Targets[0].Packages, "sha256:") },
+		"upper case":      func(p *Plan) { p.Targets[0].Packages = strings.ToUpper(p.Targets[0].Packages) },
+		"short digest":    func(p *Plan) { p.Targets[0].Packages = "sha256:0a" },
+		"two lines":       func(p *Plan) { p.Targets[0].Packages += "\n" },
+	} {
+		p, _, _ := liveFixture(t)
+		change(&p)
+		if p.Validate() == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
 }
 
 // Review 1 of cw3, finding "shared endpoint", cured: server and port tell volumes

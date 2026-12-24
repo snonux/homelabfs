@@ -12,54 +12,15 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
-// mountEntry is one line of a mountinfo file.
-type mountEntry struct {
-	ID        int
-	Device    string // major:minor
-	Root      string
-	Target    string
-	Options   []string // per mount
-	FSType    string
-	Source    string
-	SBOptions []string // per superblock
-}
+// mountEntry is one line of a mountinfo file; the parser is in guestmount, which other
+// programs than the driver may link.
+type mountEntry = guestmount.Entry
 
-func parseMountinfo(raw string) ([]mountEntry, error) {
-	var out []mountEntry
-	for line := range strings.Lines(raw) {
-		line = strings.TrimSuffix(line, "\n")
-		left, right, ok := strings.Cut(line, " - ")
-		l, r := strings.Split(left, " "), strings.Split(right, " ")
-		if !ok || len(l) < 6 || len(r) < 3 {
-			return nil, fmt.Errorf("malformed mountinfo line %q", line)
-		}
-		id, err := strconv.Atoi(l[0])
-		if err != nil {
-			return nil, fmt.Errorf("malformed mountinfo line %q", line)
-		}
-		out = append(out, mountEntry{ID: id, Device: l[2], Root: unescape(l[3]), Target: unescape(l[4]),
-			Options: strings.Split(l[5], ","), FSType: r[0], Source: unescape(r[1]), SBOptions: strings.Split(r[2], ",")})
-	}
-	return out, nil
-}
-
-// unescape undoes the kernel's octal escapes (space, tab, newline, backslash, #).
-func unescape(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+3 < len(s) {
-			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
-				b.WriteByte(byte(v))
-				i += 3
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
+func parseMountinfo(raw string) ([]mountEntry, error) { return guestmount.ParseMountinfo(raw) }
 
 // option returns the value of key in opts ("" for a bare flag).
 func option(opts []string, key string) (string, bool) {
@@ -74,7 +35,7 @@ func option(opts []string, key string) (string, bool) {
 // ofExport reports whether e is a mount of source and port. Every view of one
 // host has the same source, so the port tells views apart. An entry that shows
 // no port counts as a match (fail closed).
-func (e mountEntry) ofExport(source string, port uint16) bool {
+func ofExport(e mountEntry, source string, port uint16) bool {
 	p, shown := option(e.SBOptions, "port")
 	return e.Source == source && (!shown || p == strconv.Itoa(int(port)))
 }

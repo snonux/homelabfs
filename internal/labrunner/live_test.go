@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -362,6 +363,28 @@ func TestLiveStage1CandidateGate(t *testing.T) {
 	}
 }
 
+// The gate judges the bytes whose digest is in the plan, not what the path holds by now.
+func TestLiveStage1FilesChangedAfterTheCheck(t *testing.T) {
+	for _, id := range []string{"stage1-plan", "stage1-evidence"} {
+		p, _, _ := liveFixture(t)
+		if err := errors.Join(p.VerifyArtifacts(), verifyStage1(p)); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(p.Artifacts, func(a Artifact) bool { return a.ID == id })
+		f, err := os.OpenFile(p.Artifacts[i].Path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString("\n") // the same JSON value, other bytes
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyStage1(p); err == nil || !strings.Contains(err.Error(), "changed") {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+}
+
 func liveFixture(t *testing.T) (Plan, Approval, time.Time) {
 	t.Helper()
 	earlier, approval, now := fixture(t)
@@ -371,9 +394,9 @@ func liveFixture(t *testing.T) (Plan, Approval, time.Time) {
 	}
 	root := t.TempDir()
 	p := Plan{Schema: 1, RunID: "live1", Stage: "stage2", Created: earlier.Created, Expires: earlier.Expires, Profile: "live-smoke", PreserveFailures: true, StateDir: filepath.Join(root, "state"), EvidenceDir: filepath.Join(root, "evidence"), Budget: Budget{HostHeadroomBytes: 1 << 30, DiskBytes: 32 << 20, IOBytes: 16 << 20, ArtifactBytes: 2 << 20, RetentionHours: 24, RuntimeSeconds: 120, CleanupSeconds: 30}}
-	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostDir: "/var/run/homelabfs/smoke/hfs-smoke-live1-f0", Export: "/", NFSServer: "172.31.254.1", NFSPort: 32049, MaxBytes: 16 << 20,
+	p.Live = &LivePlan{Driver: "driver", Adapter: "adapter", Probe: "probe", Candidate: "candidate", KnownHosts: "keys", Stage1Plan: "stage1-plan", Stage1Evidence: "stage1-evidence", DeploymentEvidence: "deployment", UID: 2001, GID: 2001, DeniedUID: 2002, MaxOperations: 1000, Volumes: []SmokeVolume{{ID: "hfs-smoke-live1-f0", Guest: "r0", Owner: "f0", Epoch: 4, Replicas: []string{"f0", "f1", "f2"}, GuestMount: "/mnt/hfs-smoke/hfs-smoke-live1-f0", HostDir: "/var/db/homelabfs-smoke/live1/hfs-smoke-live1-f0", Export: "/", NFSServer: "172.31.254.1", NFSPort: 32049, MaxBytes: 16 << 20,
 		GuestSSH: SmokeSSH{Address: "192.0.2.10", Port: 22, User: "probe", HostKeyAlias: "r0"}, HostSSH: SmokeSSH{Address: "192.0.2.20", Port: 22, User: "operator", HostKeyAlias: "f0"}}}}
-	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "192.0.2.10", InitialState: "Running", Kernel: "fake-kernel", Packages: "fake-packages"}}
+	p.Targets = []Target{{Name: "r0", Host: "f0", Address: "192.0.2.10", InitialState: "Running", Kernel: "fake-kernel", Packages: "sha256:" + strings.Repeat("0a", 32)}}
 	v := p.Live.Volumes[0]
 	p.Resources = []Resource{{Name: v.ID, Kind: "smoke-volume", Target: v.Guest, Location: v.GuestMount, MaxBytes: v.MaxBytes}}
 	for i := 1; i <= 9; i++ {

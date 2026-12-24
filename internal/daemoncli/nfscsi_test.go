@@ -350,8 +350,13 @@ func TestCSIServeSignals(t *testing.T) {
 			t.Fatal("never blocked")
 		}
 	}
-	if n := readNFS(t, r.c); !n.Serving {
+	if n := readNFS(t, r.c); !n.Serving || n.RootFileID == 0 {
 		t.Fatal("SIGUSR2 revoked the authority")
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(readNFS(t, r.c).BinarySHA256) != 64; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no digest of the own program")
+		}
 	}
 	r.wantNFS("failed for good", nfs3StatusIO)
 	_ = stop()
