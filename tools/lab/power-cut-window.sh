@@ -40,8 +40,8 @@ TRACE=${HFS_POWERCUT_TRACE:-60}     # one trace of "flush"; its appends begin wi
 GONE=${HFS_POWERCUT_GONE:-60}      # from the call of the cut until the guest is gone
 ASK=${HFS_POWERCUT_ASK:-300}       # how long a question without an answer is repeated
 APPENDS=200
-# What a run writes on f3, in quarters of a GiB (room_wanted).
-ROUND=1 TRIMMED=1 UNDONE=1 MEASURED=22 FLOORED=1 SERVED=1
+# What a run may write on f3, in sixteenths of a GiB (room_wanted).
+ROUND=8 TRIMMED=8 UNDONE=8 MEASURED=176 FLOORED=5 SERVED=5
 CLEAN=()   # the older runs whose datasets are removed before setup
 LEFTOUT='' # what a slow disk left no time for
 LASTCUT='' LOST=0 # the last round whose cut was logged; 1 once a loss was judged
@@ -227,32 +227,32 @@ fence_plan() {
 # --- facts ------------------------------------------------------------------------
 
 pc_host() { f3_tool power-cut-host.sh "$@"; }
-# room_wanted: GiB that must be free on f3 for the guest's disk: twice what the cases
-# write there, and the 5 GiB that every case wants free before it begins.
-# Measured in r4 (driver.log, bytes free before each case), rounded up:
-#   ROUND     a plain round: 5.9 GB for 24, so 0.23 GiB each
+# room_wanted: GiB that must be free on f3 for the guest's disk: what the planned rounds
+# and cases need, a margin, and the 5 GiB that every case wants free before it begins.
+# Each number below is in sixteenths of a GiB and has its margin in it. Measured on f3 as
+# bytes free before each case (docs/lab/Power-cut-room.md has the table):
+#   ROUND     a plain round: 0.33 GiB in the r4 of 2026-12-24, 0.45 the worst; 0.5 wanted
 #   MEASURED  j0 and bench: 4.2 GiB; and full, which ends after the last reading:
-#             5 volumes of about 200 MB
-# Measured on FreeBSD 15.1 in a VM of its own (2026-12-23):
-#   TRIMMED   what --trim adds: two rounds with the trim, pace and pointer jobs grew the
-#             disk image by 460 and 440 MB, so 0.43 GiB each, and two quarters in all
-# Not measured, so assumed:
+#             5 volumes of about 200 MB; twice that is wanted
+#   TRIMMED   what --trim adds: a round of r5 took 0.40 GiB, 0.63 the worst; 1.0 wanted
+# Not measured on f3:
 #   UNDONE    what --undo adds: one volume that fills a journal dataset of 96 MiB, as in
 #             full, where that is about 200 MB, so one more plain round
-#   FLOORED   what --trimmed adds: one volume of 700 small writes, and 390 more in the one
-#             that is left: less than the three volumes of --trim
-#   SERVED    what --daemon adds: up to 300 writes of 64 KiB, each in the journal and
-#             in the file: 40 MB, and what ZFS adds to synced writes
-# flush and bound (12 MB) write next to nothing. The 15 GiB before j0 are below 2 * MEASURED + 5.
+#   FLOORED   what --trimmed adds, and
+#   SERVED    what --daemon adds. A round with both needs 0.75 GiB: the commands that r92
+#             counted in the VM at the price that r4 and r5 paid for theirs give 0.48 GiB,
+#             and 0.75 with the most frames and the worst error of that sum. Half of the
+#             need is the margin, so 1.125 GiB are wanted for a round, never less
+# flush and bound (12 MB) write next to nothing. The 15 GiB before j0 are below MEASURED + 5.
 room_wanted() {
-	local each=$ROUND quarters
+	local each=$ROUND parts
 	! with --trim || each=$((each + TRIMMED))
 	! with --undo || each=$((each + UNDONE))
 	! with --trimmed || each=$((each + FLOORED))
 	! with --daemon || each=$((each + SERVED))
-	quarters=$(((LAST - FIRST + 1) * each))
-	[ "$ONLYCUTS$SHORT" != 00 ] || quarters=$((quarters + MEASURED))
-	echo $(((2 * quarters + 3) / 4 + 5))
+	parts=$(((LAST - FIRST + 1) * each))
+	[ "$ONLYCUTS$SHORT" != 00 ] || parts=$((parts + MEASURED))
+	echo $(((parts + 15) / 16 + 5))
 }
 host_facts() {
 	room_wanted >"$E/facts/room-wanted" || return 1

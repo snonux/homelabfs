@@ -68,8 +68,8 @@ New, and to be looked at in the review:
 from which it differs only in what the review found to need no repeat (section 8):
 `power-cut-vm.sh --trimmed --daemon --last 5 cuts`
 ([how](Power-cut.md#53-in-a-vm-outside-the-lab-power-cut-vmsh)); round 5 is the first that stops
-a start at `recover.l0-committed`. No FAIL and no FINDING there, and all 5 rounds count. **Run
-r92 is of `21c7c9f7` and does not cover a later `main`** (section 8). The fill has passed its review. Look at f2's free space by hand
+a start at `recover.l0-committed`. No FAIL and no FINDING there, and all 5 rounds count. **For
+this fill they are repeated once on the final commit** (section 8). The fill has passed its review. Look at f2's free space by hand
 ([Power-cut.md, section 2](Power-cut.md#2-rules-and-defaults)). The full suite has passed on
 exactly the commit that is built (AGENTS.md).
 
@@ -88,10 +88,10 @@ guest's pool has no room.
 ```sh
 RUN=power-cut-YYYYMMDD-rN
 W=tools/lab/power-cut-window.sh
-OPTS="--trimmed --daemon --short --last 12"
+OPTS="--trimmed --daemon --short --last 12"    # as many rounds as section 5 allows today
 $W plan   --run "$RUN" --bin /tmp/hfs-powercut --guest-bin /tmp/hfs-powercut.freebsd \
           --daemon-bin /tmp/homelabfs.freebsd
-$W facts  --run "$RUN" $OPTS          # read-only; asks f3 for 23 GiB
+$W facts  --run "$RUN" $OPTS          # read-only; asks f3 for 19 GiB
 $W window --run "$RUN" $OPTS          # RESULT DRY RUN, exit 3
 ```
 
@@ -187,7 +187,8 @@ No sample, and no failure:
 
 **After INCONCLUSIVE** for want of samples, or after a STOP whose cause is known and that `judge` does
 not call a FAIL: a new run with a new name, from step 3 on, with `--first 13 --last 24`, which has every
-point as often as this one (rounds 14 to 20 have each once), the same binaries and otherwise the
+point as often as this one. If f3 has less than the 19 GiB for it, `--last 20` (14 GiB; rounds 14 to
+20 have each point once) or better `--last 21` (16 GiB; `payload-written` twice). The same binaries and otherwise the
 same options, judged together with this one. A FAIL of the first stays one in both. **After FAIL:**
 stop, keep everything, no second window. The key stays off either way until the result is reviewed.
 
@@ -204,8 +205,36 @@ stop, keep everything, no second window. The key stays off either way until the 
 Plan 40 minutes without Rocky. The driver's own bounds: no new round later than 90 min after
 Rocky's stop, no step in the guest longer than 15 min.
 
-On f3 the run may write about 9 GiB, and `facts` asks for 23 GiB. In the guest it stays below its
-quota of 11 GiB.
+### The room on f3, and which window fits
+
+`facts` asks for 1.125 GiB for each planned round and 5 GiB: 0.75 GiB that a round needs, half of it
+as margin, and what every case wants free before it begins
+([the numbers behind it](Power-cut-room.md#the-room-on-f3)). If a run takes more than that, the driver
+stops before the next round with 5 GiB still free.
+
+| Window | Need, expected | `facts` asks for | Can it pass? |
+|---|---|---|---|
+| **`--last 12`** | 9 GiB, 5.6 | **19 GiB** | yes: 11 trimmed starts, 8 needed; three chances at `payload-written` |
+| `--last 10` | 7.5 GiB, 4.7 | 17 GiB | yes, with little to spare: 9 starts, two chances |
+| `--last 8` | 6 GiB, 3.8 | 14 GiB | **never alone**: the first round starts no volume, so 7 starts, and 8 are needed |
+| `--last 8`, a day later `--first 9 --last 16` | twice that | 14 GiB each time | yes, judged together: 14 starts, three chances |
+
+`hfs-test0` had 16.4 GiB of its 40 GiB quota free on 2026-12-24. 3.8 GiB more come back when one hourly
+snapshot goes on 2026-12-25 at noon, so about 20.2; about 8 GiB may stay in the daily snapshots for up
+to 14 days. No snapshot is deleted by hand, and the quota stays. So:
+
+- **Recommended: one window, `--last 12`, after that snapshot is gone.** 20.2 GiB against 19, and Rocky
+  stops once. Nothing else may write to `hfs-test0` before it.
+- **If `facts` then says BAD:** fewer than 19 GiB but at least 17: `--last 10`. At least 14: the
+  two windows of 8. Give the option to `facts` and `window` alike.
+- **Two windows before noon** would fit into the 16.4 GiB as well, but the second one only if the first
+  took no more than expected and the 3.8 GiB have come. They stop Rocky twice.
+- **A second window after 12 rounds** finds about 14.6 GiB if the first took what is expected, which is
+  enough for `--first 13 --last 20` and no more. If it took the whole need, wait for the daily
+  snapshots. What a window wrote comes back only as snapshots go, and what the guest's pool keeps
+  comes back not at all.
+
+In the guest the run stays below its quota of 11 GiB.
 
 ## 6. What is cleaned
 
@@ -283,9 +312,9 @@ bhyve or its disk.
 FAIL, no finding, 0 of 35 starts refused, INCONCLUSIVE only for the number of samples. Round 5
 stopped its start at `recover.l0-committed`; one of the two cuts of `daemon.starts` met a start. Its
 evidence is `docs/lab/results/20261224-power-cut-r92-vm`. After that commit, in the tool only the judge
-and the writer's end when nobody reads it any more have changed. The second does run in the guest,
-but not in a round that is cut; so the review asked for no repeat for these.
-**The merge of `main` after it is more than that:** `fsservice.New` now registers `Store.OnStop` at
-the end of every start, and a store that fails blocks its service at once. By reading, this changes
-nothing that is written nor its order, but the binaries are others than those of r92. So the
-cuts are repeated with the commit that is built, unless a review says that they need not be.
+and the writer's end when nobody reads it any more have changed, but the merge of `main` also
+brought product code that every start runs (`Store.OnStop` in `fsservice.New`).
+**So the cuts ran again** as r93 on that merge (`0b46ca4b`): 5 of 5 rounds count, no finding. Since then
+the writer polls its output twice a second and ends its daemon if nobody reads it. That
+runs in the guest, so the cuts are repeated once more on the final commit; its run and evidence
+belong here.

@@ -5,16 +5,33 @@ What a run of [the power-cut test](Power-cut.md) needs on f3 and in the guest, a
 
 ## The room on f3
 
-`facts` asks for twice what the cases write, and the 5 GiB that every case wants free before
-it begins (`room_wanted` in the driver):
+`facts` asks for what the planned rounds and cases need, a margin of at least half of that, and
+the 5 GiB that every case wants free before it begins (`room_wanted` in the driver). So the
+limit follows `--first` and `--last`; `window` refuses more rounds than `facts` asked for.
 
-| Part | Counted as |
-|---|---|
-| a plain round | 0.25 GiB: 0.23 measured in r4 |
-| a round with `--trim` | 0.5 GiB: 0.43 measured. Two rounds with the trim, pace and pointer jobs grew the disk image by 460 and 440 MB (FreeBSD 15.1 in a VM, 2026-12-23) |
-| what `--trimmed` adds to a round, and what `--daemon` adds | 0.25 GiB each: **assumed**, they write less than the jobs of `--trim` |
-| what `--undo` adds to a round (no window in the lab has it) | 0.25 GiB: **assumed**, it fills one journal dataset of 96 MiB |
-| `j0`, `bench` and `full` | 5.5 GiB: 4.2 measured in r4 for the first two; `full` ended after the last reading, so its 5 volumes of about 200 MB are added |
+| Part | Wanted, margin included | Need, from bytes free before each case |
+|---|---|---|
+| a plain round | 0.5 GiB | r4 of 2026-12-23: 0.23, the worst 0.28. r4 of 2026-12-24: **0.33, the worst 0.45** |
+| what `--trim` adds | 0.5 GiB, so 1.0 for the round | r5: the round 0.40, the worst 0.63 |
+| what `--trimmed` and `--daemon` add | 5/16 GiB each, so **1.125** for the round | **0.75 for the round, estimated** (below) |
+| what `--undo` adds (no window in the lab has it) | 0.5 GiB | 0.25 **assumed**: it fills one journal dataset of 96 MiB |
+| `j0`, `bench` and `full` | 11 GiB | 4.2 in r4 of 2026-12-23 for the first two; `full` ended after the last reading, so its 5 volumes of about 200 MB are added |
+
+**The round of the trim window** has not run on f3. Its need comes from what the rounds did: over
+the 48 rounds of r3, r4, r4 and r5, f3 lost 1.04 MiB for each MiB of tear frames and 0.046 MiB for
+each small command (least squares; the three longer runs come out at 254, 324 and 401 MiB a
+round, measured 235, 337 and 411). The most that a round took beyond that sum is 179 MiB. The
+trim window's commands are those that r92 counted in the VM; the frames are those of r4 and r5
+on f3, because the VM writes fewer; the daemon's 64 KiB writes count twice, for journal and file.
+
+| | Frames | Small commands | Daemon | GiB |
+|---|---|---|---|---|
+| a usual round | 270 MiB | 3,155 | 507 | **0.47** |
+| the worst round | 347 MiB | 3,537 | 675 | 0.60, and 0.77 with the 179 MiB |
+
+12 rounds are expected to take 5.6 GiB, 8 rounds 3.8. The need is counted as 0.75 for *every* round,
+9 and 6 GiB, and the margin is half of that: 4.5 and 3 GiB. What f3 really takes replaces the
+estimate after the first window.
 
 | Run | Wants |
 |---|---|
@@ -22,7 +39,7 @@ it begins (`room_wanted` in the driver):
 | 12 rounds with every case; 24 rounds | 22 GiB; 28 GiB |
 | `--trim --short`, 12 rounds; 24 | 17 GiB; 29 GiB |
 | `--trim`, 24 rounds with every case | 40 GiB |
-| `--trimmed --daemon --short`, 12 rounds | 23 GiB |
+| `--trimmed --daemon --short`, 8 rounds; 10; 12; 24 | 14 GiB; 17 GiB; 19 GiB; 32 GiB |
 | `--undo --short`, 12 rounds | 17 GiB |
 
 The quota is 40 GiB and about 37 GiB were free before r4, so 24 rounds with `--trim` need

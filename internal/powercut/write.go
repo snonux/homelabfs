@@ -127,11 +127,18 @@ func (w *writer) say(format string, args ...any) {
 func (w *writer) listen(in io.Reader) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	look := time.NewTicker(gonePoll)
+	defer look.Stop()
 	for ch, open := lines(ctx, in), true; open; {
 		var line string
 		select {
 		case line, open = <-ch:
 		case <-w.deaf:
+			open = false
+		case <-look.C:
+			if !gone(w.out) {
+				continue
+			}
 			open = false
 		}
 		f := strings.Fields(line)

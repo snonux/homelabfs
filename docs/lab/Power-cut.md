@@ -69,7 +69,7 @@ Defaults chosen, for the reviewer:
 | One step in the guest | 15 min; 30 min in `full` | the guest ends it itself. A measurement that takes longer is left out, any other step is a STOP |
 | One trace of `flush` | 60 s | no append begins after 45 s |
 | Dataset quota | 11 GiB of the 16 GiB disk | the pool never runs full. A stream ends at 128 MiB, so that 12 rounds fit; a round that meets the quota has an error in its log and does not count |
-| Free space on f3 | in `facts` twice what the cases write, and 5 GiB ([numbers](Power-cut-room.md#the-room-on-f3)); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
+| Free space on f3 | in `facts` what the planned rounds and cases need, a margin of at least half of that, and 5 GiB ([numbers](Power-cut-room.md#the-room-on-f3)); before each case 5 GiB, before `j0` 15 GiB | the images grow, and the snapshots every 10 minutes keep what was written over. The guest's own quota of 40 GiB counts too |
 | Volumes | record size 16K for payload and index, default for the journal | the design's D9 |
 | Segments and interval | 64 KiB and 16 KiB | a few hundred commands rotate and commit many times |
 | Order | `flush`, cuts, `left`, `j0`, `bench`, `full` | the gate first; a FAIL of `full` would end the window before the measurements |

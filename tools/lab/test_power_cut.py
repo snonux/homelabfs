@@ -690,8 +690,9 @@ class Clean(Lab):
         for args, gib in (((), 22), (('--last', '24'), 28), (('--short', '--last', '24'), 17), (('--only-cuts', '--last', '2'), 6),
                           (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
                           (('--trim', '--short'), 17), (('--trim', '--short', '--last', '24'), 29), (('--trim', '--undo', '--short'), 23),
-                          (('--trim', '--last', '24'), 40), (('--trimmed', '--daemon', '--short', '--last', '10'), 20),
-                          (('--trimmed', '--daemon', '--short', '--last', '12'), 23)):
+                          (('--trim', '--last', '24'), 40), (('--trimmed', '--daemon', '--short', '--last', '8'), 14),
+                          (('--trimmed', '--daemon', '--short', '--last', '10'), 17), (('--trimmed', '--daemon', '--short', '--last', '12'), 19),
+                          (('--trimmed', '--daemon', '--short', '--first', '13', '--last', '20'), 14)):
             self.assertEqual(self.wanted(*args), gib, args)
         # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
         log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
@@ -699,6 +700,26 @@ class Clean(Lab):
         self.assertGreaterEqual(28, 2 * (free[0] - free[-1]) / 2**30 + 5)
         # The check before each case holds as well: 15 GiB before j0.
         self.assertGreaterEqual(28 - 2 * 24 / 4, 15)
+
+    def used(self, run):
+        """GiB that each round of a run took on f3."""
+        log = (REPO / 'docs/lab/results' / run / 'driver.log').read_text()
+        free = dict(re.findall(r'(?m)^== case (\S+)\nOK (\d+) bytes free$', log))
+        cuts = [c for c in free if c.startswith('cut-')]
+        return [(int(free[c]) - int(free[n])) / 2**30 for c, n in zip(cuts, cuts[1:] + ['left'])]
+
+    def test_the_room_is_never_less_than_the_need_and_its_margin(self):
+        # Of what f3 measured: half as much again for the whole run, and the worst round.
+        for run, args in (('20261223-power-cut-r4', ()), ('20261224-power-cut-r4', ()), ('20261224-power-cut-r5', ('--trim',))):
+            used = self.used(run)
+            rounds = self.wanted(*args, '--short', '--last', str(len(used))) - 5
+            self.assertGreaterEqual(rounds, 1.5 * sum(used), run)
+            self.assertGreaterEqual(rounds, len(used) * max(used), run)
+        # Of the trim window, which f3 has not seen: 0.75 GiB a round, and half as much again.
+        for first, last in ((1, 1), (1, 8), (9, 16), (1, 12), (13, 20), (13, 24), (1, 24)):
+            got = self.wanted('--trimmed', '--daemon', '--short', '--first', str(first), '--last', str(last))
+            self.assertGreaterEqual(got, 1.5 * 0.75 * (last - first + 1) + 5)
+            self.assertLess(got, 1.5 * 0.75 * (last - first + 1) + 6)
 
     def test_facts_ask_f3_for_that_room(self):
         self.ok(self.plan())

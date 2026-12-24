@@ -117,6 +117,47 @@ func trimmedRound(t *testing.T, n, logged int, seen map[string]int) {
 
 // chances: how often the 12 rounds from first on come to each point. A start can pass
 // some of them without a fault.
+// trimWindow is the evidence of rounds first to last in a run of their own, without a fault.
+func trimWindow(run string, first, last int) []RoundEvidence {
+	o := Options{Trimmed: true, Daemon: true}
+	e := madeUp(last, o)[first-1:]
+	for i := range e {
+		n := first + i
+		e[i].Round = PlanRound(run, "/"+run, n, min(i, 1)*500, o)
+		e[i].Cut.BootBefore, e[i].Cut.BootAfter = fmt.Sprint(run, n), fmt.Sprint(run, n+1)
+		x := result(e, i, "first")
+		e[i].Acks.Count["first"], x.Logged, x.At = firstAcks, firstAcks, firstAcks
+	}
+	if first > 1 { // the first round of a run has no volume to start
+		delete(e[0].Acks.Held, "start")
+		e[0].Results = slices.DeleteFunc(e[0].Results, func(r Result) bool { return r.Job == "start" })
+	}
+	return e
+}
+
+// TestWindowsForTheRoomOnF3: which windows can pass at all, as the run sheet says (section 5):
+// 8 rounds hold only 7 starts of a trimmed volume, one less than the judge wants.
+func TestWindowsForTheRoomOnF3(t *testing.T) {
+	for name, x := range map[string]struct {
+		e    []RoundEvidence
+		want string
+	}{
+		"8 rounds":               {trimWindow("a", 1, 8), Inconclusive},
+		"10 rounds":              {trimWindow("a", 1, 10), Pass},
+		"12 rounds":              {trimWindow("a", 1, 12), Pass},
+		"8 and 8 more":           {append(trimWindow("a", 1, 8), trimWindow("b", 9, 16)...), Pass},
+		"12 and a second with 8": {append(trimWindow("a", 1, 12), trimWindow("b", 13, 20)...), Pass},
+	} {
+		vs := JudgeCuts(x.e, Options{})
+		if v := verdictOf(t, vs, "all"); v.Verdict != x.want {
+			t.Errorf("%s: %+v", name, v)
+		}
+		if v := verdictOf(t, vs, CaseTrimmedStart); v.Verdict != x.want {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+}
+
 func chances(t *testing.T, first int, seen map[string]int) {
 	t.Helper()
 	least := map[string]int{string(failpoint.StoragePayloadWritten): 3, string(failpoint.RecoverRedoWrite): 2, string(failpoint.RecoverL0Committed): 2}

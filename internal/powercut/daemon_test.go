@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -475,12 +476,45 @@ func TestOnlyADeadSocketGoes(t *testing.T) {
 // TestDaemonEndsWithItsWriter: no daemon outlives a round whose recorder is gone, whichever
 // of the two pipes ends first. The other one stays open.
 func TestDaemonEndsWithItsWriter(t *testing.T) {
-	for _, first := range []string{"input", "output"} {
-		t.Run(first, func(t *testing.T) { endOfAPipe(t, first == "output") })
+	for _, first := range []string{"input", "output early", "output late"} {
+		t.Run(first, func(t *testing.T) { endOfAPipe(t, first) })
 	}
 }
 
-func endOfAPipe(t *testing.T, output bool) {
+// TestGone: an open pipe that is read, idle or full is not gone; one without a reader is.
+func TestGone(t *testing.T) {
+	r, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = out.Close() }()
+	if gone(out) || gone(io.Discard) {
+		t.Error("gone with its reader there")
+	}
+	if err := out.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Write(make([]byte, 4<<20)); err == nil {
+		t.Fatal("the pipe takes 4 MiB")
+	}
+	if gone(out) {
+		t.Error("gone because it is full")
+	}
+	_ = r.Close()
+	if !gone(out) {
+		t.Error("not gone without a reader")
+	}
+	file, err := os.Create(filepath.Join(t.TempDir(), "lines"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if gone(file) {
+		t.Error("a file is gone")
+	}
+}
+
+func endOfAPipe(t *testing.T, first string) {
 	useStandIn(t)
 	r := only(PlanRound("rehearsal", t.TempDir(), 1, 0, Options{Daemon: true}), CaseDaemon)
 	if err := Init(t.Context(), r); err != nil {
@@ -508,9 +542,21 @@ func endOfAPipe(t *testing.T, output bool) {
 	for end := time.Now().Add(20 * time.Second); len(kids) == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
 		kids = children(cmd.Process.Pid)
 	}
-	if output {
+	switch first {
+	case "output early":
 		_ = out.Close() // the job still has a line to say: D daemon ready
-	} else {
+	case "output late":
+		// Nobody confirms a command, so this is the job's last line.
+		last := fmt.Sprintf("A daemon %d", Window)
+		lines := bufio.NewScanner(out)
+		for lines.Scan() && lines.Text() != last {
+		}
+		if lines.Text() != last {
+			t.Fatal("the writer ended before its last line")
+		}
+		time.Sleep(200 * time.Millisecond) // it waits for the recorder now
+		_ = out.Close()
+	default:
 		_ = in.Close()
 		go func() { _, _ = io.Copy(io.Discard, out) }()
 	}
