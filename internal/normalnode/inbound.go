@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -208,11 +209,14 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 		}
 	}
 	if ref.Kind == record.NormalFragmentKind {
+		// What may go is gone before the room is needed. What keeps a slot is reported
+		// by the catch-up, which asks again.
+		_ = c.releasePublished()
 		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
 			if !held { // one from before may be a slot's evidence
-				err = c.dropRefused(ref, err)
+				return c.dropRefused(ref, err)
 			}
-			return err
+			return cmp.Or(c.afterRelease(ref, err), err)
 		}
 	}
 	if d, waited := c.early.take(header, ref); waited {
@@ -296,7 +300,11 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 	if waits || err != nil {
 		return err
 	}
-	return c.dropRefused(d.Last, c.asserted(ctx, from, d))
+	err = c.asserted(ctx, from, d)
+	if stale := c.afterRelease(d.Last, err); stale != nil {
+		return stale
+	}
+	return c.dropRefused(d.Last, err)
 }
 
 // asserted takes O's DURABLE for a frame that A retains.

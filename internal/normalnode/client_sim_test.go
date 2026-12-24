@@ -23,6 +23,7 @@ type clientWorld struct {
 	*simWorld
 	net     *memNet
 	clients [roles]*Client
+	hosts   [roles]*Node           // with the client path alone
 	disks   [roles]segment.Backend // each node's journal root
 	ac      fsapi.UUID             // the session A-C
 }
@@ -35,7 +36,6 @@ func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWor
 func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clientWorld {
 	t.Helper()
 	c := &clientWorld{}
-	var nodes [roles]*Node
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
 		c.disks[i] = rc.Journals.(SegmentJournals).Backend
@@ -47,10 +47,10 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 		}
 		*rc = *cfg.Roles
 		carrier.planner, carrier.observe = cfg.Carrier.Planner, cfg.Carrier.Observe
-		nodes[i] = n
+		c.hosts[i] = n
 	})
 	c.install()
-	for i, n := range nodes {
+	for i, n := range c.hosts {
 		n.journal = c.disks[i]
 		if err := n.refuseEarlierData(t.Context(), c.authority); err != nil { // as before an install
 			t.Fatal(err)

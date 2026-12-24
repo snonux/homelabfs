@@ -5,8 +5,9 @@ package normalnode
 // request, grant, frames and claim are gone from memory: the cut for a reader that
 // names it, and PUBLISHED and RESULT_ACCEPT for an origin that missed them. An entry
 // has no payload, and none is ever dropped: several mutations of one origin can be in
-// doubt at once, so no later message shows that an earlier answer arrived. Nothing is
-// released yet; the memory role and the view still hold all they held.
+// doubt at once, so no later message shows that an earlier answer arrived. The memory
+// role releases a slot only over its complete entry (client_release.go); the view and the
+// frame store still hold all they held.
 
 import (
 	"context"
