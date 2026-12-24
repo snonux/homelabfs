@@ -14,7 +14,7 @@ import (
 //
 // An operation whose exit nobody recorded ends UNKNOWN, whatever plan is configured. One
 // with a recorded exit is completed as by its own request. That needs its plan for the
-// look; without it, it stays open, and after a refusal it does until its 120 s are over. An operation whose state never landed gets one, and
+// look; without it, it stays open, and after a refusal it does until 120 s after its start or that of this broker process, whichever is later. An operation whose state never landed gets one, and
 // with it its 120 s. The error names each operation that it could not end; the others
 // are ended all the same.
 func (b *Broker) EndExpired(ctx context.Context) error {

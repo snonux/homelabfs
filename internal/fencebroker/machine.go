@@ -78,6 +78,21 @@ func (b *Broker) over(st opState) bool {
 	return b.wentBack(st) || !b.cfg.Clock.Now().Before(goTime(st.Started).Add(TotalBudget))
 }
 
+// exitOver is over for a recorded exit whose proof is refused: its budget counts from the
+// start of this broker process if that is later, so that a long restart of the host does not lose the
+// proof. It only keeps the guest blocked for longer: nothing is sent after an exit. A
+// broker start that is later than now was read from a wrong clock and does not count.
+func (b *Broker) exitOver(st opState) bool {
+	if b.wentBack(st) {
+		return true
+	}
+	now, from := b.cfg.Clock.Now().Round(0), goTime(st.Started)
+	if b.started.After(from) && !b.started.After(now) {
+		from = b.started
+	}
+	return !now.Before(from.Add(TotalBudget))
+}
+
 // wentBack reports whether the clock shows less than the operation's start, or less than
 // this process saw while it worked on the operation. Nobody knows then how much of the
 // budget is left, so none is: once true it stays true. A broker that started
@@ -308,8 +323,8 @@ func (b *Broker) observed(st opState, o Observation) (opState, error) {
 
 // sign signs the attestation of a positive completion under the still current guard,
 // after one more look: the proof closes every view of the request, so none of them may
-// have been found elsewhere meanwhile. A refusal leaves the operation open until its budget is
-// over, for the exit may be recorded nowhere else any more, and then ends it UNKNOWN. Ed25519 is
+// have been found elsewhere meanwhile. A refusal leaves the operation open until exitOver,
+// for the exit may be recorded nowhere else any more, and then ends it UNKNOWN. Ed25519 is
 // deterministic, so re-signing after a restart yields the same bytes. Bytes that are
 // stored already followed a look that said yes, and nothing can take them back: the
 // operation only completes then.
@@ -326,7 +341,7 @@ func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt Pla
 			return st, err
 		}
 		if refusal != nil {
-			if !b.over(st) {
+			if !b.exitOver(st) {
 				return st, refusal // the same request or EndExpired asks again
 			}
 			return b.unknown(req, unobserved(st), "the guest ended, but the look before the proof refused")
