@@ -394,7 +394,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | --- | --- |
 | `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | the producer's wiring ("Not done" 2), after the next rows |
 | "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | `all_origin_retention` (gb5) has rolling journals, delivery and copies. The inventory and the promise still have to be connected |
-| "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline | the REQUEST mapping (G-09) and a trust delegate over a real committed store (RC21/W1). **No task on main names them** |
+| "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline. `all_origin_client_io` lifts both for CREATE, WRITE and reads, but only over an empty baseline, and it excludes the barrier (`all_origin_snapshot_holder`) | a trust delegate over a real committed store (RC21/W1; `9d5` 6e with `ad5`), and an end of that exclusion |
 | No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
 
 Also required before wiring: 7, 10, 12, 14, 15 and 16 of "Not done". The way of a
