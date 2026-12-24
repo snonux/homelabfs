@@ -53,7 +53,7 @@ func TestParseMountinfo(t *testing.T) {
 	if got[1].Target != "/var/tmp/a b" || got[1].ID != 31 || got[1].Options[0] != "ro" {
 		t.Fatalf("%+v", got[1])
 	}
-	if !got[0].ofExport("127.0.0.1:/", 20490) || got[0].ofExport("127.0.0.1:/", 2049) || got[0].ofExport("127.0.0.2:/", 20490) {
+	if !ofExport(got[0], "127.0.0.1:/", 20490) || ofExport(got[0], "127.0.0.1:/", 2049) || ofExport(got[0], "127.0.0.2:/", 20490) {
 		t.Fatal("ofExport")
 	}
 	for _, bad := range []string{"x", "1 2 0:1 / /a rw nfs s rw", "a 2 0:1 / /a rw - nfs s rw"} {

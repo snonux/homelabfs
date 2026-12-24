@@ -186,6 +186,12 @@ func TestRealSSHD(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantRefused(t, tr.CheckSystem(within(t, time.Minute), other), "says that it is")
+		if same == Guest {
+			found, err := tr.guestMounts(within(t, time.Minute), labrunner.SmokeVolume{GuestMount: "/"})
+			if err != nil || len(found) == 0 {
+				t.Errorf("the mount table has no root: %v, %v", found, err)
+			}
+		}
 	})
 	t.Run("probe", func(t *testing.T) {
 		if _, err := exec.LookPath("python3"); err != nil {
