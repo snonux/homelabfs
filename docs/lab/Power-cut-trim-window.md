@@ -224,7 +224,8 @@ In a container, on 2026-12-24, without the lab:
 - `test_power_cut.py`: the driver with fakes of f3 and the guest: the new window as a whole, a
   bound that does not hold, a daemon that does not run, binaries that were not planned.
 
-**In a FreeBSD VM** (15.1-RELEASE, ZFS, under qemu on a workstation), with the binaries of `2e603792`:
+**In a FreeBSD VM** (15.1-RELEASE, ZFS, under qemu on a workstation;
+[evidence](results/20261224-power-cut-r91-vm/about.txt)), with the binaries of `2e603792`:
 `power-cut-vm.sh --trimmed --daemon --last 3 cuts bound`. 3 of 3 rounds count, no finding, no refused
 start; every case INCONCLUSIVE only for too few samples. So the reserved ports, the aliases on `lo0`,
 the real `homelabfs` and both tests of `bound` work there. `TestRepeatedRedoBounded` took 9 s and
