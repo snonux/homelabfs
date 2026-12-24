@@ -12,11 +12,22 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
+
+// writeProgram writes a script that a test then starts. No other test of this process may
+// fork while the file is open for writing: its child would have a copy of the file until it
+// executes its own program, and the kernel refuses to start a program that is open for
+// writing ("text file busy").
+func writeProgram(path, script string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, []byte(script), 0o700)
+}
 
 // isUncertain reports whether err leaves open what a remote command did.
 func isUncertain(err error) bool {
@@ -87,7 +98,7 @@ func newFake(t *testing.T, operation, body string) fake {
 	f := fake{log: filepath.Join(dir, "calls")}
 	script := "#!/bin/sh\n{ echo CALL; printf '%s\\n' \"$@\"; env | sort | sed 's/^/ENV /'; } >> '" + f.log + "'\nfor remote; do :; done\n" + body + "\n"
 	path := filepath.Join(dir, "ssh")
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+	if err := writeProgram(path, script); err != nil {
 		t.Fatal(err)
 	}
 	tr, err := open(path, fakeAgent(t), []byte("pinned"), []byte("print()"), testMachines(), testRequest(t, operation))
@@ -228,7 +239,7 @@ func TestKnownEndIsRecordedAndNotSentAgain(t *testing.T) {
 func TestCommandIsRecordedBeforeItIsSent(t *testing.T) {
 	f := newFake(t, "L02", "exit 0")
 	script := "#!/bin/sh\nls '" + f.ledger.dir + "'\n"
-	if err := os.WriteFile(f.ssh, []byte(script), 0o700); err != nil {
+	if err := writeProgram(f.ssh, script); err != nil {
 		t.Fatal(err)
 	}
 	r, err := f.run(within(t, time.Minute), Guest, testCommand, nil)
@@ -425,7 +436,7 @@ func TestSecondAdapterWaitsForTheRecordedEnd(t *testing.T) {
 	f := newFake(t, "L09", "")
 	hold := filepath.Join(t.TempDir(), "hold")
 	script := "#!/bin/sh\necho CALL >> '" + f.log + "'\nwhile [ ! -e '" + hold + "' ]; do sleep 0.05; done\n"
-	if err := os.WriteFile(f.ssh, []byte(script), 0o700); err != nil {
+	if err := writeProgram(f.ssh, script); err != nil {
 		t.Fatal(err)
 	}
 	second := *f.Transport
@@ -472,7 +483,7 @@ func TestBusyMayBeTriedAgainWithItsOwnNumber(t *testing.T) {
 					t.Fatalf("attempt %d: %+v, %v", n, r, err)
 				}
 			}
-			if err := os.WriteFile(f.ssh, []byte("#!/bin/sh\necho CALL >> '"+f.log+"'\n"+tc.third+"\n"), 0o700); err != nil {
+			if err := writeProgram(f.ssh, "#!/bin/sh\necho CALL >> '"+f.log+"'\n"+tc.third+"\n"); err != nil {
 				t.Fatal(err)
 			}
 			_, _ = f.run(within(t, time.Minute), Guest, unmount, nil)
