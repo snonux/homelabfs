@@ -58,7 +58,7 @@ func TestR9d56c5bLossBehindACutOwnStream(t *testing.T) {
 			if c.round.unknown != nil {
 				t.Fatal(c.round.unknown)
 			}
-			if n, err := c.CopyExtent(w.streamOfC()); err == nil {
+			if n, err := c.CopyExtent(t.Context(), w.streamOfC()); err == nil {
 				t.Errorf("the copy goes to %d without a doubt, but this node confirmed %d", n, last)
 			}
 			if refused := c.refusedCopies(c.round); len(refused) == 0 || !errors.Is(refused[0].Err, errOwnWasUnknown) {
@@ -91,7 +91,7 @@ func TestR9d56c5bLossBehindAConflict(t *testing.T) {
 		t.Fatalf("%d files of the conflict", gone)
 	}
 	w.opens(c)
-	if n, err := c.CopyExtent(w.streamOfC()); err == nil {
+	if n, err := c.CopyExtent(t.Context(), w.streamOfC()); err == nil {
 		t.Errorf("the copy goes to %d without a doubt, but this node confirmed %d", n, last)
 	}
 	w.unknown("the next lifetime", w.lifetime(153), "lost")
@@ -152,7 +152,7 @@ func (m *r9dModel) ruins() {
 
 func (m *r9dModel) holds(what string) {
 	m.t.Helper()
-	n, err := m.c.CopyExtent(m.streamOfC())
+	n, err := m.c.CopyExtent(m.t.Context(), m.streamOfC())
 	if err != nil {
 		if !errors.Is(err, ErrCopyUnknown) || n != 0 {
 			m.t.Fatalf("%s: %d, %v", what, n, err)
@@ -232,7 +232,7 @@ func TestR9d56c5bBesideArrivals(t *testing.T) {
 	}()
 	var before uint64
 	for {
-		n, err := c.CopyExtent(stream)
+		n, err := c.CopyExtent(t.Context(), stream)
 		if err != nil || n < before {
 			t.Fatalf("%d after %d, %v", n, before, err)
 		}
