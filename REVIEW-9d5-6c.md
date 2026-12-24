@@ -247,3 +247,67 @@ today: O sends a REQUEST once, on one session. The table "What a retired claim s
 clients' own request IDs will change it.
 
 Not done: the author's tests, the full suite, 6c1, the lab. The design was checked by reading, except D7.
+
+# 6c1
+
+Branch `9d5-6c1`, `b83c4e19`, against main `6925d7e4`. **PASS: it may be merged, off by default.** No wrong, missing or
+changed answer was found. Three small findings (T1 to T3), none blocks; T1 is one line and also reaches a node without the key,
+so it is best cured before the merge. Tests: `9d5-review-6c1-tests`, three red on purpose, one for each finding.
+
+## The questions
+
+**1. The answers are those of before.** `TestR9d56c1SameAnswersAsBefore` uses nothing of the slice, so it ran on main and on 6c1. C loses
+its session at envelope 1 to 14 of a create, or not at all, comes back and ends the slot (once as a slot without effect). Then A
+gets every message of C again: in order, backwards, and with a DURABLE that claims more than before. All 45
+transcripts (error, kind of each answer, and whether A had sent exactly that before) are equal on both commits. Every PUBLISHED and
+acceptance is one that A had sent before, byte for byte.
+- *The same authority installed again:* A keeps the table, and the answers on the new session are the first ones
+  (`TestR9d56c1TheSameAuthorityAgain`).
+- *Another authority:* the table belongs to its closure and goes with it. No session of the old authority is admitted. As before.
+- *Changed on purpose:* a new fragment, choice or result for a published slot now gets `Stale` and is not kept. Before, it was
+  kept and the memory role refused it later. The session ends either way.
+
+**2. The rebuilt acceptance.** It cannot differ and pass: the whole reference is compared, with the SHA-256 over all bytes of the
+frame, and A journals the same bytes that it retains. It cannot be refused when it is right: `finish` encodes it once
+at the publication with the same function and only then marks the entry complete; after that it never changes. By
+reading, every field that the entry leaves out follows from the checks of the memory role (origin, slot, recipient, the one dependency).
+
+**3. Size.** Measured 375 bytes for each entry with both maps (the text says about 300). 63 entries today. At the 32,768 of
+6c3 it is 12 MB, which no budget counts; the design's 2 MB are the ledger alone. Only a published slot makes an entry, so one
+client grows it only with writes that the view takes. Refused, repeated and unfinished ones add nothing.
+
+**4. The redundant guard.** The branch and its commit do not say which one it is, so I looked for it. Six guards can be
+removed *together* and `TestAnswers`, the publishing tests and my transcript stay green:
+- `repeated`: the slot is compared, not only its serial.
+- `forget`: a complete entry stays.
+- `finish`: a complete entry is not made again; the entry must give the exact bytes.
+- `again`: the grant is compared.
+- `Published`: the message is compared with the entry.
+
+By reading each is implied by another rule: one grant for each serial and authority, and complete only after the view published. So
+whichever it is, it is safe with and without. Keep them all: they cost nothing, and 6c2 takes away the memory role that backs them.
+The exact-bytes check of `finish` deserves a test, since answer 2 rests on it.
+
+**5. Key off.** The new checks in `data` and `durable`, and the drop, are behind `clients`; the table has the cuts alone. Everything is as before,
+except T1.
+
+## Findings
+
+**T1. `Newest` can say that nothing is published.** It reads the newest serial under the lock, lets go, and looks the slot up under
+the lock again. If a failing publication is forgotten in between, the look-up finds nothing, although older slots are there. On main it was one
+step. Steps (`TestR9d56c1NewestBesideAFailingPublication`): slot 1 is published, slot 2 is recorded and forgotten; 891 of 300,000 calls
+answered "none". In practice it needs a publication that failed behind a read of 5 s. Effect: a manifest without
+the selected and visible cut, or one checkpoint pass that does nothing. The cuts themselves are taken under the stream lock and are safe.
+*Cure:* one lock for both steps.
+
+**T2. A fragment out of order is refused and still kept.** `dropRefused` names four errors of the memory role; `ErrOrder`, `ErrRole`,
+`ErrAuthority`, `ErrDependency` and `ErrTransferred` are missing. Steps (`TestR9d56c1FragmentOutOfOrderIsNotKept`): a fragment
+around a grant for slot 9 that A never gave: refused, and kept for the life of the authority. Main keeps it too, and
+each costs its sender the session. But the text says "a frame that the memory role refuses is dropped". *Cure:* drop on these too.
+
+**T3. "Without a complete entry the memory role answers, as before the table" is not true.** Steps
+(`TestR9d56c1IncompleteEntry`): an entry of a published slot that is not complete, then O's repeat: `no outstanding slot: STALE`, no answer, and
+the session ends, each time again. The old map had the PUBLISHED in any case. By reading no entry of the client path stays
+incomplete, so this is a wrong comment today. *Cure:* say it, and report the error that `finished` throws away: it would be the only trace.
+
+Not done: the author's tests on their own, the full suite, the lab.
