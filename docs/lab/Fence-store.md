@@ -400,11 +400,13 @@ enrolment names, and send the same request.
 ## Replace the programs
 
 Needed when the helper or a package below `hfs-fence` has changed since the
-installation, also before a second attempt with a rebased ON. As root on f3:
+installation, also before a second attempt with a rebased ON.
 
 Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
 know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
 [damaged](#incident), run `store-check` with the newest build.
+
+As root on f3:
 
 1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
    `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.

@@ -126,6 +126,22 @@ func TestAProofIsGivenUpForOneLaunch(t *testing.T) {
 	}
 }
 
+// Nor for another guest that waits for its proof too.
+func TestAProofIsGivenUpForOneGuest(t *testing.T) {
+	t.Parallel()
+	r := unproven(t, true)
+	r.exec.exitAfter = -1
+	if res, err := r.b.Submit(t.Context(), encode(t, request(t, 1, 2))); err != nil || res.Outcome != Unknown {
+		t.Fatalf("%v %v", res.Outcome, err)
+	}
+	if err := r.b.GiveUpProof(t.Context(), uid(0x11), oldLaunch(1), person); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.authorize(freshLaunch()); !errors.Is(err, ErrUnproven) {
+		t.Errorf("given up for the other guest: %v", err)
+	}
+}
+
 func TestWhatCannotBeGivenUp(t *testing.T) {
 	t.Parallel()
 	open := newRig(t)
