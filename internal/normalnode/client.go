@@ -49,6 +49,10 @@ type ClientOptions struct {
 	// Checkpoints, nil by default, runs the checkpoint producer beside the
 	// clients (client_checkpoint.go).
 	Checkpoints *ClientCheckpoints
+	// Retirement lets A's memory role release a published slot once A's own copy has
+	// the origin's frames (client_release.go). It needs a running catch-up, which holds
+	// the copies; without one nothing is released.
+	Retirement bool
 }
 
 // Bounds of one node's client path. Mutations run one at a time; the rest
@@ -112,6 +116,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p} }
+	if c.Client.Retirement {
+		roles.holds = n.holds
+	}
 	c.Roles, c.Carrier = &roles, &CarrierOptions{Planner: k.plan, Observe: k.replies.observe}
 	n.client = k
 	return c, nil

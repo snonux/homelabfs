@@ -78,7 +78,11 @@ type model struct {
 }
 
 func newModel(t *testing.T, seed uint64) *model {
-	m := &model{clientWorld: newClientWorldWith(t, 7000+seed, ClientOptions{ReadTimeout: time.Second, HolderWait: modelHolderWait}), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
+	return newModelWith(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: modelHolderWait})
+}
+
+func newModelWith(t *testing.T, seed uint64, options ClientOptions) *model {
+	m := &model{clientWorld: newClientWorldWith(t, 7000+seed, options), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
 	n := int(seed)
 	m.step, n = n%modelSteps, n/modelSteps
 	m.fate, n = n%modelFates, n/modelFates

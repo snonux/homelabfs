@@ -20,7 +20,8 @@ import (
 )
 
 // closure is A's role state for one installed authority. Every Machine and
-// memory-recipient call runs inside serial.Sequence: both write A's stream.
+// memory-recipient call runs inside serial.Sequence: both write A's stream. The one
+// exception is the release of a finished slot, which writes nothing.
 type closure struct {
 	hash           record.Hash
 	view           *logicalview.Store
@@ -35,6 +36,7 @@ type closure struct {
 	published      *PublishedLog
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
+	copies         *ownCopies // the memory role releases published slots (client_release.go), or nil
 	carrier        Carrier
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
@@ -51,8 +53,9 @@ var memoryLimits = func() admission.Limits {
 
 // memoryLimits are the limits of A's memory role. On the client path they hold
 // the three acceptances (prepared, choice, result) of every claim that the view
-// takes. Nothing is retired yet, and a memory role that is full refuses after
-// the grant, which leaves the slot open for ever; the view refuses before it.
+// takes. A memory role that is full refuses after the grant, which leaves the slot
+// open for ever; the view refuses before it. The view retires nothing yet, so this
+// also bounds a role that releases (ClientOptions.Retirement).
 func (s *roleState) memoryLimits() admission.Limits {
 	l := memoryLimits
 	if s.cfg.planner != nil {
@@ -160,7 +163,12 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if err != nil {
 		return err
 	}
-	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}})
+	m := memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}}
+	if s.cfg.holds != nil {
+		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
+		m.Coverage = c.copies
+	}
+	c.recipient, err = memory.New(m)
 	return err
 }
 

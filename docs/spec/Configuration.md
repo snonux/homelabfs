@@ -208,6 +208,11 @@ are further keys allowed only with `all_origin:true` and read only by
   **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
   directory only grows. A failure is in the log as `checkpoint producer`; clients do not
   notice it. Each node may have it on or off.
+- `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
+  memory role forgets a finished mutation once it is published and A's own copy on disk has
+  the origin's frames ([6c2](../design/Core-client-release.md)). No limit falls yet: still at
+  most 63 mutations. A copy that contradicts is in the log as `memory role`, and the
+  mutation stays in memory. Each node may have it on or off.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

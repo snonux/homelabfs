@@ -179,7 +179,8 @@ func (c *CatchUp) run(ctx context.Context) {
 }
 
 // step brings the round in line with the installed authority, writes the due
-// checkpoints and sends them.
+// checkpoints and sends them, and lets A's memory role go through what the copies
+// have by now.
 func (c *CatchUp) step(ctx context.Context) {
 	a, _, generation, ok := c.repl.installedAt()
 	if r := c.current(); r != nil && (!ok || r.generation != generation) {
@@ -198,6 +199,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		if err != nil {
 			return
 		}
+	}
+	if cl := c.repl.releasing(); cl != nil {
+		c.o.Report("memory role", record.UUID{}, cl.releasePublished())
 	}
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {

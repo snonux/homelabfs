@@ -518,6 +518,8 @@ acceptance need besides.
 - *Without the client path* the table has the cuts alone, for readers, and nothing else changes.
 
 It is per authority, in RAM, and never drops an entry; until 6c3 the view's 63 slots bound it.
+**6c2, built**, key `all_origin_retirement`: the memory role releases a published slot whose frames are
+in A's own copy ([release](Core-client-release.md)). No limit falls yet.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
 holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with
@@ -527,13 +529,12 @@ baseline does not, so each checkpoint grows with the volume's history. `Versions
 baseline is K's alone.
 
 6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
-reached only with 6e. The seeded
-simulation with stop, kill and restart at each step belongs to 6d and 6e.
+reached only with 6e. The seeded simulation with stop, kill and restart at each step belongs to 6d and 6e.
 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 and 6c1 are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c2 are built.
 
 | # | Content | Proof |
 |---|---|---|
@@ -553,8 +554,8 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 and 6c1 ar
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
-3. *A write that waits for ever*: the holder's own call has no limit while its session
-   with A lives but A does not answer; it needs a limit or an operator's way out.
+3. *A write that waits for ever*: the holder's own call has no limit while its session with A
+   lives but A does not answer; it needs a limit or an operator's way out.
 4. *`IO` in doubt at an NFS client*: applications take it as failed, but it may be done.
 5. *A killed holder*: writes are refused until `ad5`; since 6a no new authority helps.
 6. *A holder that installs the same authority again* with its slot open: the same.
@@ -567,7 +568,7 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 and 6c1 ar
    `slotHolderWait` as well: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
-Limits until slice 6c: nothing is retired, so an authority takes at most 63
+Limits until slice 6c5: the view retires nothing, so an authority takes at most 63
 mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
 published stops with `Busy` in its exit, as today: its view still holds claims.
 

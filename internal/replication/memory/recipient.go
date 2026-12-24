@@ -56,14 +56,18 @@ type Stream interface {
 
 // Coverage asks whether a durable source equivalent to M's retained copy
 // exists. The structural checks are done; the verifier authenticates the
-// assertion (it must not accept a reply, ACK or socket send as coverage).
+// assertion (it must not accept a reply, ACK or socket send as coverage). Frames
+// are the creators' frames that M holds for the grant and will forget: O's fragment,
+// choice and result and the grant's dependencies. A barrier has none.
 type Coverage struct {
 	Grant  record.NormalRef
 	Slot   record.OrderedSlot
 	Source record.SourceCoverage
+	Frames []record.NormalRef
 }
 
-// CoverageVerifier authenticates a SourceCoverage assertion.
+// CoverageVerifier authenticates a SourceCoverage assertion. Release calls it from
+// any goroutine and without M's lock.
 type CoverageVerifier interface {
 	VerifyCoverage(Coverage) error
 }
