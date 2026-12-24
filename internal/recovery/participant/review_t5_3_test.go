@@ -15,7 +15,7 @@ import (
 )
 
 // Review of ad5-t5-cures, c0eff55d (third part of REVIEW-ad5-t5-2.md on ad5-review-t5-2). A test named "Shows"
-// passes while its finding is open.
+// passes while its finding is open; the others of the findings were turned round with the cure.
 
 // onePredecessor is a request with one predecessor and a promise of n exclusions.
 func onePredecessor(t testing.TB, step uint16, to record.Launch, a record.NormalAuthority, attempt byte, revision, counter uint64, n int) Request {
@@ -34,8 +34,8 @@ func onePredecessor(t testing.TB, step uint16, to record.Launch, a record.Normal
 }
 
 // Finding 5. REFUSED(registry-revision) is said to be for good. Etcd holds the attempt's own reservation, as it does from D2 on. The
-// next start of the node writes it as a counter floor, and the row for that floor does not look at the revision: the same promise is kept.
-func TestReviewT53ShowsNeverIsTakenBackAfterARestart(t *testing.T) {
+// next start of the node writes it as a counter floor, and the row for that floor looks at the revision too: the same promise stays refused.
+func TestReviewT53NeverIsNotTakenBackAfterARestart(t *testing.T) {
 	first, later, a := launch(nodeC, life1), launch(nodeC, life2), authority(0x20)
 	disk, grants := newDisk(t, 1, vfs.Lose), &etcd{epoch: map[byte]uint64{}}
 	d, _ := startOver(t, disk, first, grants, a)
@@ -47,13 +47,12 @@ func TestReviewT53ShowsNeverIsTakenBackAfterARestart(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	d, states := startOver(t, disk, later, grants, a)
-	got, err := d.ask(t.Context(), onePredecessor(t, StepPromise, later, a, 9, 3, 5, 1))
-	t.Logf("start %v, then %v", states, err)
-	if err != nil {
-		t.Fatalf("cured? turn this test round: %v", err)
-	}
-	if ans, err := DecodeAnswer(got); err != nil || ans.Results[0].Outcome != Done {
-		t.Fatalf("cured? turn this test round: %+v, %v", ans.Results, err)
+	for _, step := range []uint16{StepPromise, StepRights} {
+		why = nil
+		_, err = d.ask(t.Context(), onePredecessor(t, step, later, a, 9, 3, 5, 1))
+		if !errors.Is(err, ErrNever) || !errors.As(err, &why) || why.Reason != ReasonRevision || why.Epoch != 5 {
+			t.Fatalf("start %v, then step %d: %v", states, step, err)
+		}
 	}
 }
 
@@ -209,9 +208,9 @@ func TestReviewT53AnotherVersionBesideThisOne(t *testing.T) {
 	}
 }
 
-// What held, for finding 5: the revision that the node keeps falls with it, so a third attempt between the two revisions, refused before, is taken.
-// The counters still rise strictly, and no authority is opened by it.
-func TestReviewT53TheRevisionFallsButTheFloorDoesNot(t *testing.T) {
+// For finding 5: the revision that the node keeps does not fall, so a third attempt between the two revisions stays refused too,
+// and one with the kept revision is taken. No authority is opened by any of it.
+func TestReviewT53NeitherTheRevisionNorTheFloorFalls(t *testing.T) {
 	a, grants := authority(0x20), &etcd{epoch: map[byte]uint64{}}
 	disk := newDisk(t, 1, vfs.Lose)
 	first, later := launch(nodeC, life1), launch(nodeC, life2)
@@ -219,14 +218,24 @@ func TestReviewT53TheRevisionFallsButTheFloorDoesNot(t *testing.T) {
 	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
 	grants.epoch[0x20] = 5
 	d, _ = startOver(t, disk, later, grants, a)
-	handle(t, d, onePredecessor(t, StepPromise, later, a, 9, 3, 5, 1))
-	f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)})
-	if err != nil {
-		t.Fatal(err)
+	kept := func(counter uint64) {
+		t.Helper()
+		f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e, n := f.Effective(); e != counter || n != counter || f.Promise.RegistryRevision != 4 || d.promises.Closed(a) == nil || d.open() != 0 {
+			t.Fatalf("floor %d,%d, revision %d, %d open", e, n, f.Promise.RegistryRevision, d.open())
+		}
 	}
-	if e, n := f.Effective(); e != 5 || n != 5 || f.Promise.RegistryRevision != 3 || d.promises.Closed(a) == nil || d.open() != 0 {
-		t.Fatalf("floor %d,%d, revision %d, %d open", e, n, f.Promise.RegistryRevision, d.open())
+	for i, counter := range []uint64{5, 6} { // at the counter floor, and above it
+		if _, err := d.ask(t.Context(), onePredecessor(t, StepPromise, later, a, byte(9+i), 3, counter, 1)); !errors.Is(err, ErrNever) {
+			t.Fatal(err)
+		}
+		kept(5)
 	}
+	handle(t, d, onePredecessor(t, StepPromise, later, a, 11, 4, 6, 1))
+	kept(6)
 }
 
 // What held: C1 of the largest size that is taken is followed by a C2 that fits, also when the floor rises or the node starts again between them,

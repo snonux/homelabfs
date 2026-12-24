@@ -35,9 +35,9 @@ const (
 	// WaitingCoordination: a counter-floor match needs etcd, which is
 	// unreachable.
 	WaitingCoordination
-	// LowRevision: the promise is above the floor, but its registry revision
-	// is below that of the stored promise. It is refused for good; only another
-	// attempt may do better. Result carries the floor.
+	// LowRevision: the promise is above the floor, or at a counter floor, but its
+	// registry revision is below that of the stored promise. It is refused for
+	// good; only another attempt may do better. Result carries the floor.
 	LowRevision
 )
 
@@ -172,17 +172,20 @@ func (s *Store) admit(pred record.NormalAuthority, p record.TransitionPromise) (
 func decide(l Lineage, f Floor, p record.TransitionPromise, body []byte) decision {
 	d := decision{l: l, floor: f}
 	ef, tf := f.Effective()
+	low := f.Promise != nil && p.RegistryRevision < f.Promise.RegistryRevision
 	switch {
 	case samePromise(f, body) && f.promiseAtTop():
 		d.outcome = Duplicate
 	case ef == math.MaxUint64 || tf == math.MaxUint64:
 		d.outcome = NeedsOperator
-	case p.Epoch > ef && p.Term > tf && f.Promise != nil && p.RegistryRevision < f.Promise.RegistryRevision:
+	case p.Epoch > ef && p.Term > tf && low:
 		d.outcome = LowRevision
 	case p.Epoch > ef && p.Term > tf:
 		d.outcome = Accepted
 	case p.Epoch == ef && p.Term == tf && f.promiseAtTop():
 		d.outcome = Conflict
+	case p.Epoch == ef && p.Term == tf && low: // the counter floor may be the attempt's own reservation
+		d.outcome = LowRevision
 	case p.Epoch == ef && p.Term == tf:
 		d.outcome, d.grant = Accepted, true
 	default:
