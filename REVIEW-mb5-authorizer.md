@@ -591,3 +591,100 @@ who ends each wait. The seven differences of the fourth part are settled. Two re
 | Trial merge with `main` at `2b64b688` | no conflict |
 
 Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
+
+# Sixth part: K1, K2 and the text of step 8
+
+Under review: `mb5-k1k2` at `6e1a5033`. Tests: branch `mb5-review-k1k2-tests` at `4e4bcd44`, files
+`internal/fencebroker/first_check_attack_test.go` and `internal/emergency/launchverify/first_check_attack_test.go`. No product code was changed.
+
+**Verdict: PASS with conditions.** It may be merged. K1 is cured. K2 is cured in `Current`, but not in the second place that makes a first check.
+
+| | Condition | Due |
+|---|---|---|
+| L1 | `launchverify` applies the rule of K2 too | before the daemon gets a broker store (W9), so before any launch evidence is accepted |
+| L2 | A wrong request does not end an honest proof for good | before a node relies on a first proof |
+| L3 | A later launch counts also if L was never revoked before | the same; one rule cures L2 and L3 |
+| L4 | Five corrections in the text of step 8 | before its first slice is built |
+
+## K1: cured
+
+Each refusal inside an accepted operation has `ErrOpen`, and `ErrStopped` comes only after the end of the guest. The claim
+"no stop was sent" for `ErrOpen` alone holds: `signal` returns a refusal only while no attempt is counted.
+
+## L1. The launch verifier does not ask `Current`
+
+The change in `verify.go` only follows the interface and is harmless. But the package comments there say it: it calls only `Check` and does
+"guard continuity itself". It compares the guard with `ReadGuard` and asks for neither a grant nor the revision.
+
+1. A tombstone exists. A later launch M is granted.
+2. L is stopped, COMPLETED. The tombstone still holds M's grant.
+3. `Broker.Current` refuses this proof. `VerifyLaunchEvidence` accepts it (`TestKnownGapLaunchEvidenceTakesAnEndSeenAfterAGrant`).
+
+This weighs more than it looks: outside tests, `launchverify` is the only code that makes a `codec.Verifier` at all. Nothing uses it in a real
+run yet, because the daemon passes no store. **Fix:** a function over a `Reader` in `fencebroker`, used by `Current` and by `one`.
+
+## L2. An honest proof can be refused for good
+
+**Your three cases:**
+
+| Case | Result |
+|---|---|
+| an UNKNOWN and a second request | taken. Also with a kill at each write of both requests, 120 pairs (`TestNoKillCostsAnHonestProof`) |
+| an interrupted grant | refused for good, though it allowed nothing. It needs a proof given up before it, and the text says it. No condition |
+| **a revocation without a launch** | **refused for good, though nothing was ever granted** |
+
+The third case has two ways, both in `TestKnownGapAWrongRequestEndsTheProofForGood`. Each needs a person who writes a wrong identity into the request
+and into the inventory. That is one mistake if one was copied from the other.
+
+- **One identity wrong.** A request has L's incarnation but a wrong launch UUID, and ends UNKNOWN. The right request then finds L revoked by its
+  incarnation, so it writes no revocation of its own. It ends COMPLETED, and `Current` says "not revoked". On `main` this proof is accepted, so this is new.
+- **Both wrong, after an UNKNOWN of L.** The wrong request adds a revision. The right one is then COMPLETED at another revision than L's. This is new in `Current` as well.
+
+Another request about L is refused, because its stop is COMPLETED. So the takeover waits for good. It is safe. If the wrong
+request comes first and shares no identity, nothing is lost.
+
+## L3. A first revocation that comes late hides the later launch
+
+1. L runs. A wrong request creates the tombstone. Its proof is given up, M is granted, runs, and is stopped.
+2. Only now somebody asks for L. L gets its first revocation at this revision, and COMPLETED at the same one.
+3. `Current` accepts it (`TestKnownGapALateFirstRevocationHidesTheLaterLaunch`), although M ran before L's end was seen. That is what
+   was decided against.
+
+The host's helper stands before this: it supervises enrolled launches only. The broker itself does not see it.
+
+**One fix for L2 and L3: count grants, not revisions.** Each revision is a grant or a revocation, so the grants up to the attested revision are that
+revision less the revocations up to it. This number must be the number of L's own grant, or 0 if L was never granted. A
+launch without a grant can only be older than the first tombstone. I tried this in `seenInTime` as an overlay: of all tests in `fencebroker`, `collateral` and
+`filestore` only my two gap tests fail, as they should. `RecordedStop` also asks for the exact revocation at its beginning; that
+has to go with it, or the first way of L2 stays there.
+
+## L4. Step 8, the text
+
+**Can the command that only shows change anything? No, as it is written:** no lock, no key, no `New`. But the text does not say how it reads, and a builder who asks a
+`Broker` "what a run would do" writes an incident. Five corrections:
+
+1. **It would hang instead of showing.** Without `-apply` it does steps 1 to 3, and step 3 waits without limit if a recorded exit is open. No
+   Authorizer exists, so it waits for good in just the case in which a person wants to look. `-apply` has the same order: it waits in step 3 before it can
+   refuse. *Say:* the showing command never waits and never refuses for the clock; it prints what a run would wait for. With `-apply` a
+   recorded exit is refused before step 3.
+2. **The recorded exit has to be looked for again under the lock,** before `New`. "The store checks once more" does not say so. One that came in between would start its 120 s
+   with an Authorizer that can only refuse, and the proof would be lost.
+3. **A lost plan blocks more than it has to.** Step 2 refuses if the plan of any open operation is missing. `EndExpired` needs a plan only for
+   a recorded exit. So an operation without an exit would never end, and its guest never start, although the broker can end it
+   (`TestWhatALostPlanCosts`). *Say:* only plans of recorded exits are required. `New` wants at least one plan, so that needs an answer too.
+4. **A contradiction never closes.** "It ends when no operation is open" would hold the store for good beside records that contradict each
+   other (`TestAContradictionStaysOpenForGood`), and then no guest starts, not only that one. *Say:* it ends when nothing is open that it can end, as the first slice does.
+5. **Name the way of reading:** `filestore.Read` and `CheckRecords`, never a `Broker`. Damage that is seen without the lock counts only if it is still there
+   with the broker stopped, as `Fence-store.md` says of every reader.
+
+**Is a refusal at a recorded exit a dead end?**
+
+- *In the first slice, yes, on purpose.* The exit stays, its guest is blocked, and expired operations of the other guests are not ended either. Nothing is
+  lost, and without `Submit` no exit can arise. So the Authorizer and the flag that ends such an exit have to come before `Submit`. The text has this order; it should say that it is a must.
+- *Afterwards, no,* because of that flag. One hole: if the **plan** of the exit is lost, step 2 refuses before the flag counts, and
+  `EndExpired` cannot end it either, at any time. Either the flag covers this, or the text says that the guest stays blocked until the plan is back.
+
+**The three decisions** (no start at boot, no limit on the wait, no way around an unsynchronized clock) are safe: each only keeps a guest from starting. Their price is that a guest with an open
+operation stays down while f3 has no time source.
+
+Remark, no condition: the test "not one byte or time of the store changes" should leave out the access time. Reading can change it.
