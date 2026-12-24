@@ -407,6 +407,17 @@ def read_name(a, name):
     return (base.slurp if a.buffered else base.read_direct)('/proc/self/fd/%d/%s' % (a.dirfd, name))
 
 
+def list_names(dirfd):
+    """The names in the held directory now, through an open of its own: what was made after a
+    directory was opened need not be in a list read from that open (POSIX readdir; btrfs leaves
+    it out, ext4 does not)."""
+    fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dirfd)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
 def read_volume(run, a):
     """(ledger, files) of the held directory; an error is kept by its name."""
     def get(name):
@@ -417,7 +428,7 @@ def read_volume(run, a):
         except OSError as e:
             return errname(e)
     try:
-        names = run.op('list', os.listdir, a.dirfd)[0]
+        names = run.op('list', list_names, a.dirfd)[0]
     except OSError as e:
         return errname(e), {}
     ledger = get('ledger') if 'ledger' in names else None
@@ -560,7 +571,7 @@ def first_start(run, a):
     """A new run: its identity, kept beside the log, and an empty directory."""
     if a.resume or os.path.exists(a.log + '.run'):
         return lost(a, 'ENOENT, and this is not the run\'s first start: what it acknowledged before is not known')
-    if run.op('list', os.listdir, a.dirfd)[0]:
+    if run.op('list', list_names, a.dirfd)[0]:
         raise base.Refused('%s is not empty and there is no log of it' % a.dir)
     fd = os.open(a.log + '.run', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
     try:

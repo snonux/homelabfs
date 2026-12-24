@@ -93,6 +93,24 @@ class Local(unittest.TestCase):
 
 
 class Workload(Local):
+    def test_each_list_has_an_open_of_its_own(self):
+        """A list read from the directory held open may lack what was made since (btrfs)."""
+        fresh, stale, op, lst = set(), [], os.open, os.listdir
+
+        def opened(path, flags, *args, **kw):
+            fd = op(path, flags, *args, **kw)
+            (fresh.add if path == '.' else fresh.discard)(fd)
+            return fd
+
+        def listing(where='.'):
+            if isinstance(where, int) and where not in fresh:
+                stale.append(where)
+            fresh.discard(where)
+            return lst(where)
+        with mock.patch.object(os, 'open', opened), mock.patch.object(os, 'listdir', listing):
+            self.good(3)
+        self.assertEqual(stale, [])
+
     def test_rounds_keep_eight_files_and_pass(self):
         self.good(12)
         self.assertEqual(sorted(os.listdir(self.vol)), ['f-%06d' % n for n in range(5, 13)] + ['ledger'])
@@ -491,7 +509,7 @@ class Starts(Local):
 
     def test_resume_without_the_log_writes_nothing(self):
         code, result, _ = self.paced(2, '--resume')
-        self.assertEqual((code, result['verdict'], os.listdir(self.vol), os.listdir(self.top)), (3, 'unknown', [], ['acks.log.lock', 'volume']), result)
+        self.assertEqual((code, result['verdict'], os.listdir(self.vol), sorted(os.listdir(self.top))), (3, 'unknown', [], ['acks.log.lock', 'volume']), result)
 
     def test_the_log_lost_and_the_identity_left(self):
         self.good(3)
@@ -606,7 +624,7 @@ class Place(Local):
         real = cc.still_there
 
         def swap(a):
-            if len(os.listdir(a.dirfd)) == 3:  # after round 2
+            if len(cc.list_names(a.dirfd)) == 3:  # after round 2
                 os.rename(self.vol, self.top / 'unmounted')
                 self.vol.mkdir()
             return real(a)
