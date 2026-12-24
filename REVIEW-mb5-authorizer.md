@@ -1007,7 +1007,7 @@ A smaller limit is better if the lab's `ntpd` allows it; the VM shows which valu
 4. **`ntpd` stopped with `service ntpd stop`, and killed with `kill -9`:** the same question;
 5. `date` set back an hour by hand, with and without `ntpd`: I expect that the state does not change. The command then has only its own checks;
 6. the same with the time program that f3 really uses, if it is not `ntpd`, and with `ntpd`'s kernel discipline disabled: then it must be 5 for good, and the command could never run;
-7. as a user that is not root, and in the state after a leap second only by the text: 0 to 4 are good, 5 is not;
+7. as a user that is not root: the same answer, because nothing is set;
 8. `ntptime`, FreeBSD's own tool, must show the same state and the same `maxerror` as the command. That shows that the word is read from the right place.
 
 ## P2: the moment between a look and `EndExpired`
@@ -1019,11 +1019,11 @@ A smaller limit is better if the lab's `ntpd` allows it; the VM shows which valu
 | any step, and the proof is stored | it is completed, and the proof is good |
 
 The first row is no danger: this command could end such an operation only UNKNOWN anyway, and a new request can still prove the end of the guest.
-But UNKNOWN is final, and the run reports it wrongly. It prints only the refusal of the look afterwards, and nothing of the operation. The runbook says that a refusal *changes nothing*, and the spec
-that *what is open then stays open*. Both are wrong here.
+But UNKNOWN is final, and the run reports it wrongly. It prints only the refusal of the look afterwards, and nothing of the operation. The spec says that a run
+*stops at the first refusal; what is open then stays open*. That is wrong here.
 
 The cause is wider than the clock. `round` returns at the first error, before it prints what ended. So the same happens if one operation ends and another fails.
-Cure: print what ended in every case, also beside an error, and say in both texts that the call itself may end an operation if the clock goes back in it. Closing
+Cure: print what ended in every case, also beside an error, and say in the spec and in the runbook that the call itself may end an operation if the clock goes back in it. Closing
 the moment itself is not needed. Test: `TestKnownGapAClockSetBackAfterTheLookEndsAnOperation`.
 
 ## P3: a clock that is ahead
