@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -247,7 +248,7 @@ func (a adapter) serving(ctx context.Context, t *Transport, v labrunner.SmokeVol
 
 // mountOptions are those of docs/spec/CSI.md, "Mount options", which the node service uses.
 func mountOptions(port int) string {
-	return fmt.Sprintf("rw,nosuid,nodev,port=%d,mountport=%d,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive", port, port)
+	return strings.Join(slices.Concat([]string{"rw"}, guestmount.NoPrivilege, guestmount.WithPorts(uint16(port), guestmount.FixedOptions)), ",")
 }
 
 // publish mounts the volume in the guest and records that mount before its end is on

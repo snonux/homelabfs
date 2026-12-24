@@ -291,6 +291,9 @@ func TestScriptsArePlain(t *testing.T) {
 // What create asks for is what the mount check accepts, in the kernel's words.
 func TestMountOptionsPassTheCheck(t *testing.T) {
 	v := labrunner.SmokeVolume{NFSServer: "172.31.254.1", NFSPort: 32049}
+	if got, want := mountOptions(v.NFSPort), "rw,nosuid,nodev,port=32049,mountport=32049,vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=600,retrans=2,actimeo=1,lookupcache=positive"; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
 	asked := strings.NewReplacer("actimeo=1", "acregmin=1,acregmax=1,acdirmin=1,acdirmax=1", "lookupcache=positive", "lookupcache=pos").Replace(mountOptions(v.NFSPort))
 	seen := labrunner.SmokeNFSMount{Type: "nfs", Source: "172.31.254.1:/", Root: "/", Options: []string{"rw", "nosuid", "nodev"},
 		SuperOptions: append(strings.Split(asked, ","), "addr=172.31.254.1", "mountaddr=172.31.254.1")}
