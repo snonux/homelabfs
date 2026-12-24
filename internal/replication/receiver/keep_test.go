@@ -261,6 +261,44 @@ func TestFullStreamWritesOnlyAwaitedCheckpoints(t *testing.T) {
 	}
 }
 
+// Below the room that is kept for granted writes only what a trim waits for is written, also
+// when it comes behind an ordinary one in the pass, and nothing below its own limit. All of it
+// goes on with room. Without trims nothing is awaited.
+func TestOnlyAwaitedCheckpointsWithoutRoom(t *testing.T) {
+	for _, trims := range []bool{true, false} {
+		l := newLab(t, segment.OriginLimits{})
+		l.mustKeep(l.sim, trims)
+		ordinary, other := newForeign(t, origins[0]), newForeign(t, origins[1])
+		if compareStreams(ordinary.stream, other.stream) > 0 {
+			ordinary, other = other, ordinary
+		}
+		l.ingest(ordinary.next())
+		l.ingest(other.next())
+		l.flush()
+		room, awaitedRoom := false, false
+		l.rcv.cfg.OwnRoom = func(awaited bool) bool { return room || awaited && awaitedRoom }
+		l.ingest(ordinary.next())
+		l.ingest(other.release())
+		want := func(why string, first, second uint64) {
+			t.Helper()
+			l.flush()
+			one, two := l.rcv.Status(ordinary.stream), l.rcv.Status(other.stream)
+			if one.CheckpointThrough != first || two.CheckpointThrough != second || one.Blocked != (first == 1) || two.Blocked != (second == 1) {
+				t.Fatalf("trims %v, %s: %+v, %+v", trims, why, one, two)
+			}
+		}
+		want("no room at all", 1, 1)
+		awaitedRoom = true
+		if trims {
+			want("room for what is awaited", 1, 2)
+		} else {
+			want("nothing is awaited", 1, 1)
+		}
+		room = true
+		want("room", 2, 2)
+	}
+}
+
 // When many streams keep the room of several instances, the stream is full with
 // one sealed. A checkpoint in that one is written again, though it is not two
 // instances back.

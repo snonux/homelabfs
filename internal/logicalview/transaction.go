@@ -51,6 +51,8 @@ func (s *Store) ClaimTransactionOrder() error {
 	switch {
 	case s.closed:
 		return fsapi.Unavailable
+	case s.config.NamelessEnd:
+		return errNamelessTransactions
 	case s.chained || s.pending != nil || s.selected.cut != nil:
 		return fsapi.Unsupported
 	}

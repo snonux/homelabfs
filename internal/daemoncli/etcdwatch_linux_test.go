@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -215,11 +214,6 @@ func watchedDaemon(t *testing.T, e *etcdMembers, opts serveOptions, endpoints ..
 	s.startOne(0, opts)
 	t.Cleanup(func() { s.stopOne(0) })
 	return s
-}
-
-func (s *catchUpCluster) lagOf(m int) (admin.Response, error) {
-	s.t.Helper()
-	return admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
 }
 
 func (s *catchUpCluster) etcd(m int) admin.EtcdWatch {

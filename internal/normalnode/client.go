@@ -46,6 +46,9 @@ import (
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
 	Journal                 segment.Backend
+	// Space asks the disk of Journal for its free space, before this node sends a request,
+	// grants one or stores a copy (write_floor.go). nil, as in most tests, asks nothing.
+	Space SpaceSource
 	// Checkpoints, nil by default, runs the checkpoint producer beside the
 	// clients (client_checkpoint.go).
 	Checkpoints *ClientCheckpoints
@@ -123,7 +126,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
-	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p} }
+	roles.room = newDiskRoom(c.Client.Space, l)
+	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
 		roles.holds = n.holds
 	}

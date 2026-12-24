@@ -134,9 +134,14 @@ Resolve grants in predecessor order, before admitting a successor grant:
   that was lost with its node is no such statement.
   [Who ends that](08-rc01-close-and-notes.md#t2-who-ends). In neither case does anything
   become NO_EFFECT by this seal. If every such trace is gone too, nobody can notice.
-  *Before:* the seal alone was enough. *Code:* `selection.Select` compares neither their
-  ends nor their hashes and answers NO_EFFECT, and no report has the mark; whoever builds
-  its input from journals must refuse first.
+  Decided 2026-12-24 after the review of the code: **a mark on any admitted disk** stops
+  the whole cut, also one that rests on no absence, until a named person clears it. And
+  if a node is lost behind an accepted equivalent, a grant without a choice waits: that
+  disk may have held the only statement against the seal. Only a named person ends that
+  wait, never time.
+  *Before:* the seal alone was enough. *Code:* `selection.Select` holds each seal against
+  the sealed disk of every admitted node, and without all of them no choice counts as
+  absent; `recovery/survey` makes both from the bytes of the journals. No daemon calls it.
 - Transactions use their protected prepare/decision rules: all bound prepares
   precede COMMIT; an existing COMMIT never becomes ABORT. Unknown decisions gate
   the whole closure. Ordinary DECLINE is not a transaction timeout-abort rule.

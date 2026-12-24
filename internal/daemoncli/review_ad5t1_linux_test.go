@@ -249,15 +249,22 @@ func TestReviewAd5T1WhatTheLogShows(t *testing.T) {
 	stranger := newEtcdPKI(t)
 	ca, cert, key := stranger.client(t)
 	_, mine, mineKey := e.pki.client(t)
-	for name, c := range map[string]struct{ endpoint, ca, cert, key string }{
-		"nobody listens":       {closedEndpoint(t), e.pki.ca, mine, mineKey},
-		"another CA":           {e.endpoints[0], ca, cert, key},
-		"a foreign client":     {e.endpoints[0], e.pki.ca, cert, key},
-		"a name in the config": {"https://etcd.invalid:2379", e.pki.ca, mine, mineKey},
+	// Etcd does answer where it listens; a busy machine needs longer than 500 ms for it, and
+	// the timeout would then be a second reason, with a line of its own. Each round takes all of
+	// its time, so the cases run side by side.
+	for name, c := range map[string]struct {
+		endpoint, ca, cert, key string
+		wait                    time.Duration
+	}{
+		"nobody listens":       {closedEndpoint(t), e.pki.ca, mine, mineKey, 500 * time.Millisecond},
+		"another CA":           {e.endpoints[0], ca, cert, key, 3 * time.Second},
+		"a foreign client":     {e.endpoints[0], e.pki.ca, cert, key, 3 * time.Second},
+		"a name in the config": {"https://etcd.invalid:2379", e.pki.ca, mine, mineKey, 500 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			config := coord.EtcdConfig{Cluster: uuidN(1), Capability: coord.Daemon, Endpoints: []string{c.endpoint}, CAFile: c.ca, CertFile: c.cert, KeyFile: c.key,
-				DialTimeout: 500 * time.Millisecond, RequestTimeout: 500 * time.Millisecond, Quiet: true}
+				DialTimeout: c.wait, RequestTimeout: c.wait, Quiet: true}
 			w, log := watchOf(&scriptedEtcd{}, 1)
 			w.open = func(ctx context.Context) (etcdReader, error) { return coord.NewEtcd(ctx, config) }
 			var err error

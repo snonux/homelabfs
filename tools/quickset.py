@@ -60,7 +60,8 @@ def tests_of(text, lines):
         m = re.match(r"func (\w+)\(", row)
         if m:
             begin = (i, m[1])
-        if row == "}" and begin:
+        # gofmt ends a function with a line "}", or leaves it whole on its first line.
+        if begin and (row == "}" or m and row.rstrip().endswith("}")):
             spans.append((*begin, i))
             begin = None
     for n in lines:
@@ -72,6 +73,16 @@ def tests_of(text, lines):
         elif name or not re.match(r'\s*("|import|\)|package)', rows[n - 1]):
             other = True
     return names, other
+
+
+def names_at_head(names):
+    """Those of names that some test file still has: a changed first line or a move to
+    another file removes no test."""
+    if not names:
+        return set()
+    done = subprocess.run(["git", "grep", "-hoE", r"^func Test[A-Za-z0-9_]*", "HEAD", "--", ":/*_test.go"],
+                          check=False, capture_output=True, text=True)
+    return names & {line.removeprefix("func ") for line in done.stdout.splitlines()}
 
 
 def plan(base):
@@ -94,8 +105,9 @@ def plan(base):
         pkg = os.path.dirname(path)
         if path.endswith(".go") and not path.endswith("_test.go") and pkg not in tested:
             notes.append(f"{pkg}: code changed and no test of the package did")
-    for m in re.finditer(r"^-func (Test\w+)", git("diff", base, "HEAD", "--", "*_test.go"), re.M):
-        notes.append(f"{m[1]}: removed or renamed; the merge has to say why")
+    gone = set(re.findall(r"^-func (Test\w+)", git("diff", base, "HEAD", "--", "*_test.go"), re.M))
+    for name in sorted(gone - names_at_head(gone)):
+        notes.append(f"{name}: removed or renamed; the merge has to say why")
     return {p: t for p, t in tests.items() if t}, packages, sorted(set(notes)), any(f.endswith(".md") for f in files)
 
 

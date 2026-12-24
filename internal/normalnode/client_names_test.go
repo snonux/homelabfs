@@ -22,9 +22,35 @@ import (
 // newNamesWorld is newLedgerWorld with the bounds of a real daemon, but for the room of
 // the view: with the 60 ms of the other tests A gives up a slow holder on a busy machine,
 // and the next write is Unavailable for a reason that is not of this file.
-func newNamesWorld(t *testing.T, seed uint64, n int) *clientWorld {
+func newNamesWorld(t *testing.T, seed uint64, n int, edit ...func(*RoleConfig)) *clientWorld {
 	t.Helper()
-	return newClientWorldLimited(t, seed, ClientOptions{Retirement: true}, ledgerLimits(n))
+	return newClientWorldLimited(t, seed, ClientOptions{Retirement: true}, ledgerLimits(n), edit...)
+}
+
+// namelessEnd is the key all_origin_nameless_end: an object ends with its last name.
+func namelessEnd(c *RoleConfig) { c.NamelessEnd = true }
+
+// bothEnds runs test without the key all_origin_nameless_end and with it.
+func bothEnds(t *testing.T, test func(t *testing.T, edit ...func(*RoleConfig))) {
+	t.Run("nameless objects stay", func(t *testing.T) { test(t) })
+	t.Run("nameless objects end", func(t *testing.T) { test(t, namelessEnd) })
+}
+
+func (c *clientWorld) namelessEnds() bool { return c.nodes[roleA].r.roles.cfg.NamelessEnd }
+
+// nameless wants object to have no name for both nodes: it has 0 links, or with the key it
+// is not found.
+func (c *clientWorld) nameless(object fsapi.ObjectID) {
+	c.t.Helper()
+	if !c.namelessEnds() {
+		c.links(object, 0)
+		return
+	}
+	for _, i := range []int{roleB, roleC} {
+		if r := c.done(i, fsapi.Command{Operation: fsapi.Getattr, Object: object}); r.Code != fsapi.NotFound {
+			c.t.Fatalf("node %d: an object without a name: %v %+v", i, r.Code, r.Attr)
+		}
+	}
 }
 
 func unlinkOf(parent fsapi.ObjectID, name string) fsapi.Command {
@@ -198,7 +224,11 @@ func TestClientNameErrors(t *testing.T) {
 
 // What a RENAME does to names, links and parents, read at both nodes.
 func TestClientRename(t *testing.T) {
-	c := newNamesWorld(t, 9210, 64)
+	bothEnds(t, clientRename)
+}
+
+func clientRename(t *testing.T, edit ...func(*RoleConfig)) {
+	c := newNamesWorld(t, 9210, 64, edit...)
 	volume, root, none := c.authority.Volumes[0].Volume, c.rootOf(roleC), fsapi.ObjectID{}
 	a, b := c.file(roleC, "a"), c.file(roleB, "b")
 	c.does(roleC, fsapi.Command{Operation: fsapi.LinkOp, Object: a, Destination: root, DestinationMount: volume, NewName: "a2"})
@@ -212,7 +242,7 @@ func TestClientRename(t *testing.T) {
 		c.sees(root, "a2", a)
 		c.links(a, 2)
 	}
-	// Over a file: its last name is gone, the object stays readable by ID.
+	// Over a file: its last name is gone. The object stays readable by ID, or ends with it.
 	c.does(roleB, fsapi.Command{Operation: fsapi.Write, Object: b, Data: []byte("of b")})
 	if r := c.does(roleC, c.renameOf(root, "a", root, "b")); r.Attr == nil || r.Attr.Object != a || r.Attr.Nlink != 2 {
 		t.Fatalf("%+v", r.Attr)
@@ -220,9 +250,9 @@ func TestClientRename(t *testing.T) {
 	c.sees(root, "a", none)
 	c.sees(root, "b", a)
 	c.links(a, 2)
-	c.links(b, 0)
-	if r := c.does(roleC, fsapi.Command{Operation: fsapi.Read, Object: b, Size: 9}); string(r.Data) != "of b" {
-		t.Fatalf("%q", r.Data)
+	c.nameless(b)
+	if r := c.done(roleC, fsapi.Command{Operation: fsapi.Read, Object: b, Size: 9}); c.namelessEnds() && r.Code != fsapi.NotFound || !c.namelessEnds() && string(r.Data) != "of b" {
+		t.Fatalf("%v %q", r.Code, r.Data)
 	}
 	// Directories: over an empty one, and to another parent.
 	d, e := c.mkdir(roleC, root, "d"), c.mkdir(roleB, root, "e")
@@ -233,7 +263,7 @@ func TestClientRename(t *testing.T) {
 	c.sees(root, "e", d)
 	c.sees(d, "inner", inner)
 	c.links(root, 3)
-	c.links(e, 0)
+	c.nameless(e)
 	c.does(roleC, c.renameOf(d, "inner", root, "d"))
 	c.sees(d, "inner", none)
 	c.sees(root, "d", inner)
@@ -249,7 +279,7 @@ func TestClientRename(t *testing.T) {
 	c.sees(d, "file", a)
 	c.does(roleC, unlinkOf(d, "file"))
 	c.does(roleB, unlinkOf(root, "a2"))
-	c.links(a, 0)
+	c.nameless(a)
 	c.does(roleB, rmdirOf(root, "e"))
 	c.does(roleC, rmdirOf(root, "d"))
 	c.links(root, 2)
@@ -377,12 +407,17 @@ func TestClientDoesNotRepeatInVain(t *testing.T) {
 	}
 }
 
-// UNLINK of the last name of a file that B is writing, and a RENAME over it: no write
-// fails or is lost, both nodes go on reading the object by its ID, and it gets no name
-// again.
+// UNLINK of the last name of a file that B is writing, and a RENAME over it. The object gets
+// no name again. Without the key all_origin_nameless_end no write fails or is lost, and both
+// nodes go on reading the object by its ID. With it each write is either acknowledged before
+// the slot that takes the name, or NotFound and in no claim; the object is then gone.
 func TestClientUnlinkOfAFileInUse(t *testing.T) {
-	c := newNamesWorld(t, 9240, 256)
-	root := c.rootOf(roleC)
+	bothEnds(t, clientUnlinkOfAFileInUse)
+}
+
+func clientUnlinkOfAFileInUse(t *testing.T, edit ...func(*RoleConfig)) {
+	c := newNamesWorld(t, 9240, 256, edit...)
+	root, ends := c.rootOf(roleC), c.namelessEnds()
 	for round, take := range []func(){
 		func() { c.does(roleC, unlinkOf(root, "file")) },
 		func() { c.does(roleC, c.renameOf(root, "other", root, "file")) },
@@ -391,12 +426,15 @@ func TestClientUnlinkOfAFileInUse(t *testing.T) {
 		c.file(roleC, "other")
 		var writer sync.WaitGroup
 		started := make(chan struct{})
+		acked, over := "", false
 		writer.Go(func() {
 			for n := range 12 {
 				if n == 3 {
 					close(started)
 				}
-				if r := c.callsAs(roleB, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: int64(n), Data: []byte{byte('a' + n)}}); r.Code != fsapi.OK || r.Count != 1 {
+				if r := c.callsAs(roleB, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: int64(n), Data: []byte{byte('a' + n)}}); r.Code == fsapi.OK && r.Count == 1 && !over {
+					acked += string(rune('a' + n))
+				} else if over = true; !ends || r.Code != fsapi.NotFound {
 					t.Errorf("round %d, write %d: %+v", round, n, r)
 				}
 			}
@@ -404,8 +442,14 @@ func TestClientUnlinkOfAFileInUse(t *testing.T) {
 		<-started
 		take()
 		writer.Wait()
-		c.links(file, 0)
+		c.nameless(file)
+		if m := c.endingModel(); len(acked) < 3 || string(m.data[file]) != acked || ends && m.late != 0 {
+			t.Fatalf("round %d: %q acknowledged, %q in the claims, %d changes after the end", round, acked, m.data[file], m.late)
+		}
 		for _, i := range []int{roleB, roleC} {
+			if ends {
+				break
+			}
 			if r := c.does(i, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 64}); string(r.Data) != "abcdefghijkl" {
 				t.Fatalf("round %d, node %d reads %q", round, i, r.Data)
 			}
@@ -434,6 +478,10 @@ func (c *clientWorld) race(ofB, ofC fsapi.Command) (b, a fsapi.Errno) {
 // Two nodes on the same names at once. Exactly one order explains each round; nobody
 // hears Unavailable or IO, and A never keeps a slot.
 func TestClientNameRaces(t *testing.T) {
+	bothEnds(t, clientNameRaces)
+}
+
+func clientNameRaces(t *testing.T, edit ...func(*RoleConfig)) {
 	type outcome struct{ b, c fsapi.Errno }
 	for what, x := range map[string]struct {
 		round func(c *clientWorld, root fsapi.ObjectID) (ofB, ofC fsapi.Command, after func(outcome))
@@ -470,24 +518,24 @@ func TestClientNameRaces(t *testing.T) {
 					c.sees(root, "b", a)
 					c.does(roleC, unlinkOf(root, "b"))
 				}
-				c.links(a, 0)
+				c.nameless(a)
 			}
 		}, []outcome{{fsapi.OK, fsapi.NotFound}, {fsapi.NotFound, fsapi.OK}}},
 		"rename over a name and unlink of it": {func(c *clientWorld, root fsapi.ObjectID) (fsapi.Command, fsapi.Command, func(outcome)) {
 			a, b := c.file(roleC, "a"), c.file(roleC, "b")
 			return c.renameOf(root, "a", root, "b"), unlinkOf(root, "b"), func(outcome) {
 				c.sees(root, "a", fsapi.ObjectID{})
-				c.links(b, 0)
+				c.nameless(b)
 				if _, code := c.looksUp(roleB, "b"); code == fsapi.OK { // the unlink was first
 					c.sees(root, "b", a)
 					c.does(roleC, unlinkOf(root, "b"))
 				}
-				c.links(a, 0)
+				c.nameless(a)
 			}
 		}, []outcome{{fsapi.OK, fsapi.OK}}},
 		"unlink of one name": {func(c *clientWorld, root fsapi.ObjectID) (fsapi.Command, fsapi.Command, func(outcome)) {
 			a := c.file(roleC, "a")
-			return unlinkOf(root, "a"), unlinkOf(root, "a"), func(outcome) { c.links(a, 0) }
+			return unlinkOf(root, "a"), unlinkOf(root, "a"), func(outcome) { c.nameless(a) }
 		}, []outcome{{fsapi.OK, fsapi.NotFound}, {fsapi.NotFound, fsapi.OK}}},
 		"swap by two renames": {func(c *clientWorld, root fsapi.ObjectID) (fsapi.Command, fsapi.Command, func(outcome)) {
 			a, b := c.file(roleC, "a"), c.file(roleC, "b")
@@ -504,8 +552,8 @@ func TestClientNameRaces(t *testing.T) {
 				}
 				c.links(object, 1)
 				c.does(roleC, unlinkOf(root, name))
-				c.links(a, 0)
-				c.links(b, 0)
+				c.nameless(a)
+				c.nameless(b)
 			}
 		}, []outcome{{fsapi.OK, fsapi.OK}}},
 	} {
@@ -513,7 +561,7 @@ func TestClientNameRaces(t *testing.T) {
 			t.Parallel()
 			seen := map[outcome]int{}
 			for seed := range uint64(8) {
-				c := newNamesWorld(t, 9300+seed, 64)
+				c := newNamesWorld(t, 9300+seed, 64, edit...)
 				root := c.rootOf(roleC)
 				c.file(roleB, "first") // A has a cut to answer from
 				for range 4 {
@@ -541,6 +589,10 @@ func TestClientNameRaces(t *testing.T) {
 // back. It was done once or not at all, as C was told if C was told. The same call once
 // more then does it, or finds that it is done.
 func TestClientNameSessionLost(t *testing.T) {
+	bothEnds(t, clientNameSessionLost)
+}
+
+func clientNameSessionLost(t *testing.T, edit ...func(*RoleConfig)) {
 	for name, of := range map[string]func(c *clientWorld, root fsapi.ObjectID) fsapi.Command{
 		"unlink": func(_ *clientWorld, root fsapi.ObjectID) fsapi.Command { return unlinkOf(root, "file") },
 		"rmdir":  func(_ *clientWorld, root fsapi.ObjectID) fsapi.Command { return rmdirOf(root, "dir") },
@@ -551,7 +603,7 @@ func TestClientNameSessionLost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cut := func(k int64) (code fsapi.Errno, applied bool, n int64) {
-				c := newNamesWorld(t, 9400+uint64(k), 64)
+				c := newNamesWorld(t, 9400+uint64(k), 64, edit...)
 				root := c.rootOf(roleC)
 				file, dir, other := c.file(roleC, "file"), c.mkdir(roleC, root, "dir"), c.file(roleC, "other")
 				c.net.settle()
@@ -597,7 +649,7 @@ func TestClientNameSessionLost(t *testing.T) {
 				}
 				if name == "rename" {
 					c.sees(root, "other", file)
-					c.links(other, 0)
+					c.nameless(other)
 				}
 				c.net.settle()
 				c.enters()
@@ -710,8 +762,8 @@ func TestClientNameRequestRepeated(t *testing.T) {
 
 // nameHistory: two nodes unlink, remove, rename, create and make directories on a few
 // names of the root and of one directory, which one of them may remove.
-func nameHistory(t *testing.T, seed uint64, loses bool) *history {
-	h := newHistory(t, seed)
+func nameHistory(t *testing.T, seed uint64, loses bool, edit ...func(*RoleConfig)) *history {
+	h := newHistory(t, seed, edit...)
 	h.byName = true
 	root, volume := h.rootOf(roleC), h.authority.Volumes[0].Volume
 	create := func(name string) {
@@ -792,9 +844,48 @@ func TestClientNameHistories(t *testing.T) {
 
 // On a volume that A's view has no more room for, a RENAME is NoSpace,
 // UNLINK and RMDIR still pass. The bytes of an object without a name stay in use, as nobody tells A who
-// has it open. A TRUNCATE to 0 first makes room.
+// has it open. A TRUNCATE to 0 first makes room. With the key all_origin_nameless_end the
+// UNLINK makes the room itself, and so does a RENAME over the file that fills the volume.
 func TestClientNamesOnAFullVolume(t *testing.T) {
-	c := newNamesWorld(t, 9250, 256)
+	bothEnds(t, clientNamesOnAFullVolume)
+}
+
+func clientNamesOnAFullVolume(t *testing.T, edit ...func(*RoleConfig)) {
+	if len(edit) > 0 {
+		c, file, create := fullVolume(t, edit...)
+		small, root := c.done(roleC, fsapi.Command{Operation: fsapi.Lookup, Parent: create.Parent, Name: "small", Unreferenced: true}).Attr.Object, create.Parent
+		c.does(roleC, c.renameOf(root, "small", root, "file"))
+		c.nameless(file)
+		c.sees(root, "file", small)
+		c.does(roleC, create)
+		c.does(roleC, fsapi.Command{Operation: fsapi.Write, Object: small, Data: make([]byte, 16384)})
+		c.net.settle()
+		c.enters()
+	}
+	c, file, create := fullVolume(t, edit...)
+	root := create.Parent
+	if r := c.done(roleC, c.renameOf(root, "small", root, "moved to a longer name")); r.Code != fsapi.NoSpace {
+		t.Fatalf("RENAME needs room for the new name: %v", r.Code)
+	}
+	for _, command := range []fsapi.Command{unlinkOf(root, "small"), rmdirOf(root, "dir"), unlinkOf(root, "file")} {
+		c.does(roleC, command)
+	}
+	if !c.namelessEnds() {
+		if r := c.done(roleC, create); r.Code != fsapi.NoSpace {
+			t.Fatalf("the bytes of the unlinked file: %v", r.Code)
+		}
+		c.does(roleC, fsapi.Command{Operation: fsapi.Truncate, Object: file})
+	}
+	c.does(roleC, create)
+	c.net.settle()
+	c.enters()
+}
+
+// fullVolume has no room for the CREATE that it returns. "file" takes nearly all of it; "small"
+// and "dir" are empty.
+func fullVolume(t *testing.T, edit ...func(*RoleConfig)) (*clientWorld, fsapi.ObjectID, fsapi.Command) {
+	t.Helper()
+	c := newNamesWorld(t, 9250, 256, edit...)
 	root := c.rootOf(roleC)
 	file := c.file(roleC, "file")
 	c.file(roleC, "small")
@@ -810,18 +901,20 @@ func TestClientNamesOnAFullVolume(t *testing.T) {
 		t.Fatalf("not full after %d bytes: %v", offset, r.Code)
 	}
 	if r := c.done(roleC, c.renameOf(root, "small", root, "moved")); r.Code != fsapi.NoSpace {
-		t.Fatalf("RENAME needs room for the old name's trace: %v", r.Code)
+		t.Fatalf("RENAME needs room: %v", r.Code)
 	}
-	for _, command := range []fsapi.Command{unlinkOf(root, "small"), rmdirOf(root, "dir"), unlinkOf(root, "file")} {
-		c.does(roleC, command)
+	return c, file, create
+}
+
+// The histories of TestClientNameHistories hold with the key all_origin_nameless_end too: by
+// name nobody can tell the difference.
+func TestClientNameHistoriesNamelessEnd(t *testing.T) {
+	for seed := range uint64(24) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			nameHistory(t, 9600+seed, seed%3 == 2, namelessEnd)
+		})
 	}
-	if r := c.done(roleC, create); r.Code != fsapi.NoSpace {
-		t.Fatalf("the bytes of the unlinked file: %v", r.Code)
-	}
-	c.does(roleC, fsapi.Command{Operation: fsapi.Truncate, Object: file})
-	c.does(roleC, create)
-	c.net.settle()
-	c.enters()
 }
 
 // A volume on which nothing was ever done has no cut to answer from: the three find

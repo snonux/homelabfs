@@ -21,6 +21,8 @@ type origin struct {
 	choice   record.NormalRef
 	accepted record.NormalRef
 	cut      record.SelectedRef
+	raw      []byte // the last frame of own
+	whole    []byte // the fragment
 }
 
 func (f *fixture) origin(l record.Launch) *origin {
@@ -34,6 +36,12 @@ func (f *fixture) origin(l record.Launch) *origin {
 
 // own appends and syncs one frame in O's stream.
 func (o *origin) own(payload any) (record.NormalRef, []byte) {
+	ref, raw := o.append(payload)
+	o.raw = raw
+	return ref, raw
+}
+
+func (o *origin) append(payload any) (record.NormalRef, []byte) {
 	o.f.t.Helper()
 	if o.launch == launchA { // O=A: one stream shared with A's own frames
 		f := o.f
@@ -53,6 +61,9 @@ func (o *origin) own(payload any) (record.NormalRef, []byte) {
 func (o *origin) accept(phase uint8, target record.NormalRef) record.NormalRef {
 	o.f.t.Helper()
 	f := o.f
+	if f.real != nil {
+		return o.realAccept(phase, target)
+	}
 	a := record.MemoryAcceptance{Grant: o.grant, Slot: o.g.Slot, Origin: o.g.Origin, Recipient: o.g.Recipient, Phase: phase, Target: target, Dependencies: []record.NormalRef{target}}
 	if phase > 1 {
 		a.DurableThrough = target.Sequence
@@ -93,7 +104,7 @@ func (o *origin) stage() {
 	}
 	o.grantRaw = m.frame
 	o.grant, o.g = decodeGrant(o.f.t, m.frame)
-	o.fragment, _ = o.own(record.OriginFragment{GrantBytes: o.grantRaw})
+	o.fragment, o.whole = o.own(record.OriginFragment{GrantBytes: o.grantRaw})
 }
 
 // choose syncs COMMIT (after PREPARED_ACCEPT) or DECLINE and gets

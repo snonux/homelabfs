@@ -120,7 +120,10 @@ func NewRestart(w *World, class string, rotate int) *RestartWorld {
 func (rw *RestartWorld) contribution(n Node) fullrestart.Contribution {
 	var c fullrestart.Contribution
 	ledger := rw.ledgerGrants()
+	disk := sealedDisk(rw.Old[n], nil)
+	c.Disk = &disk
 	if n == NodeA {
+		disk = rw.ledgerDisk(rw.Old[n])
 		c.Grants = ledger
 		c.Ledger, c.Frontier = rw.Old[NodeA], &selection.Frontier{Basis: selection.FrontierSurvey}
 		frames := rw.A.Ledger.Frames()[:rw.A.Ledger.Durable()]
@@ -175,6 +178,7 @@ func (rw *RestartWorld) originFrames(n Node, c *fullrestart.Contribution) uint8 
 	if err != nil {
 		rw.fatal("frames %s: %v", n, err)
 	}
+	*c.Disk = sealedDisk(rw.Old[n], refs)
 	state := uint8(2)
 	for i, raw := range raws {
 		r, err := record.DecodeNormal(raw)

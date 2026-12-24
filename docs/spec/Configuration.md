@@ -201,9 +201,8 @@ are further keys allowed only with `all_origin:true` and read only by
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
-  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
-  For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
-  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does. `replication-lag` does not show it.
+  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
@@ -224,19 +223,20 @@ are further keys allowed only with `all_origin:true` and read only by
   **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
-  A restarted A, which refuses its authority for the data on its disk, says both too.
-  While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+- `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
+  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
 
 ### What a full disk does
 
-The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota. Never delete journals or `closure-v3/`.
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota *before* it is full: afterwards more room does not bring the writes back. The write floor prevents that, unless somebody else fills the disk in that moment, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A pool that others can fill needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
 
-| Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | No byte left |
-|---|---|---|
-| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if even an empty disk is below it | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
-| `all_origin_client_io` | nothing stops | on that node new calls get `UNAVAILABLE` until a restart, and a write in flight `IO`: in doubt. If it is A, on every node, and a restarted A serves no data |
-| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | the same |
-| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. It goes on by itself once a checkpoint has room | as for client I/O |
+| Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | Below the [write floor](Checkpoints-W3-daemon-wiring.md#the-write-floor), 8 MiB | No byte left in the middle of a write |
+|---|---|---|---|
+| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if the whole file system has no more than the limit: a larger one helps, or, on ZFS, room that others in the pool give back | no floor without the next key | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
+| `all_origin_client_io` | nothing stops | B or C: its own new writes get `NO_SPACE`, and its copies wait. A: every node's do. Reads go on, no slot stays open, and with room all goes on by itself | a write in flight gets `IO`: in doubt. If it had its grant, **every node's writes get `UNAVAILABLE` for good**, also with room again and after a restart (`WAITING(slot-holder)` in A's log); reads go on. If the full disk is A's, reads stop on every node too, and a restarted A serves no data |
+| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | as for client I/O | as for client I/O |
+| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. Before that a client can hear `UNAVAILABLE`, until the next pass has failed. It goes on by itself once a checkpoint has room, which takes more disk | as for client I/O | as for client I/O |
 
 ### When the checkpoint store stays shut
 

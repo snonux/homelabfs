@@ -441,7 +441,7 @@ func TestBrokerOverFilesWithCopyAndReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, err := fencebroker.ReadGuard(seen, r.VM(0), r.Old(0))
-	if err != nil || b.Current(r.VM(0), g) != nil {
+	if err != nil || b.Current(r.VM(0), r.Old(0), g) != nil {
 		t.Errorf("guard %+v, %v", g, err)
 	}
 	if err := r.Authorize(r.Fresh(0)); err != nil {
@@ -450,7 +450,7 @@ func TestBrokerOverFilesWithCopyAndReader(t *testing.T) {
 	if again, err := fencebroker.ReadGuard(seen, r.VM(0), r.Old(0)); err != nil || again != g {
 		t.Errorf("an earlier read changed: %+v, %v", again, err)
 	}
-	if b.Current(r.VM(0), g) == nil {
+	if b.Current(r.VM(0), r.Old(0), g) == nil {
 		t.Error("old guard still current")
 	}
 }

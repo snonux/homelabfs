@@ -280,7 +280,7 @@ func TestANewerRecordIsNoDamage(t *testing.T) {
 			"launch":        r.b.CheckLaunch(uid(0x10), freshLaunch()),
 			"grant":         r.authorize(freshLaunch()),
 			"give up":       r.giveUp(oldLaunch(0)),
-			"guard":         r.b.Current(uid(0x10), codec.GuardBinding{}),
+			"guard":         r.b.Current(uid(0x10), oldLaunch(0), codec.GuardBinding{}),
 			"new request":   submit(encode(t, request(t, 0, 2))),
 			"old request":   submit(encode(t, request(t, 0, 1))),
 			"wrong request": submit(encode(t, wrongRun)),

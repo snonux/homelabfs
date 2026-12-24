@@ -29,10 +29,11 @@ type Resolver interface {
 }
 
 // GuardState proves that the attested restart-inhibition guard of vm is
-// still current. Any error refuses the attestation. This is the first check; after a
+// still current, and that the end of launch was seen before any later launch of vm was
+// allowed. Any error refuses the attestation. This is the first check; after a
 // recovery launch the broker's recorded stop takes its place (Takeover, part 8, T2).
 type GuardState interface {
-	Current(vm record.UUID, guard GuardBinding) error
+	Current(vm record.UUID, launch NodeLaunch, guard GuardBinding) error
 }
 
 // Verifier is the pinned native-vm-stop-v1 attestation verifier. It
@@ -95,7 +96,7 @@ func (v *Verifier) Verify(a fence.Attestation) error {
 	if err := covers(s.Request, a); err != nil {
 		return err
 	}
-	if err := v.guards.Current(s.Request.Target.VM, s.Body.Guard); err != nil {
+	if err := v.guards.Current(s.Request.Target.VM, s.Request.Target.Launch, s.Body.Guard); err != nil {
 		return fmt.Errorf("%w: %v", ErrGuard, err)
 	}
 	return nil

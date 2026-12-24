@@ -22,7 +22,7 @@ import (
 // A tenth is room for the journals to grow while somebody sees to the disk. Four checkpoints,
 // since a small file system has no tenth worth the name: one, because its own bytes are not
 // asked for and may go below the limit; one for the frames of the mutations that a full view
-// still took meanwhile; and half of the limit stays for the write floor, which is not built.
+// still took meanwhile; and half of the limit stays for the write floor (write_floor.go).
 // 16 GiB, because past that a larger disk needs no more of it: a tenth of 10 TiB would stop
 // checkpoints with 1 TiB free.
 const (
@@ -73,7 +73,7 @@ func archiveRoom(ctx context.Context, ask SpaceSource, largest, need uint64) err
 	}
 	limit := archiveLimit(s, largest)
 	if s.Total <= limit {
-		return fmt.Errorf("%w: the file system has %d bytes in all and %d must stay free, so it is too small for any checkpoint", ErrArchiveFull, s.Total, limit)
+		return fmt.Errorf("%w: the file system has %d bytes in all and %d must stay free, so there is no room for any checkpoint: it takes a larger one or, on ZFS, room that others in the pool give back", ErrArchiveFull, s.Total, limit)
 	}
 	if s.Free < limit || s.Free-limit < need {
 		return fmt.Errorf("%w: %d bytes of %d are free, %d are to be archived and %d must stay free", ErrArchiveFull, s.Free, s.Total, need, limit)

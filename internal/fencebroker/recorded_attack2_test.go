@@ -378,3 +378,60 @@ func TestOnlyALaterGrantOfThisGuestNamesALaunch(t *testing.T) {
 		t.Errorf("granted to another guest: %v", err)
 	}
 }
+
+// Findings L2 and L3 for the recorded stop, which counts the grants as the first check does.
+func TestARecordedStopCountsGrants(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t)
+	old, one, two := a.Old(0), a.Fresh(1), a.Fresh(2)
+	half := codec.NodeLaunch{Node: old.Node, Incarnation: old.Incarnation, Launch: one.Launch}
+	a.unknownStop(half, 1) // one identity wrong
+	a.refused("only half of it was revoked", old, fencebroker.ErrNotFound)
+	a.accepted("one identity wrong", old, a.stop(old, 2), 1)
+
+	a = newAsker(t)
+	a.unknownStop(old, 1)
+	a.unknownStop(two, 2) // both wrong, and nothing was granted
+	a.accepted("both wrong", old, a.stop(old, 3), 2)
+
+	a = newAsker(t)
+	a.unknownStop(two, 1)
+	a.giveUp(two)
+	a.grant(one)
+	second := a.stop(one, 2)
+	a.stop(old, 3)
+	a.refused("first revoked after a later launch", old, fencebroker.ErrHistory)
+	a.accepted("the later launch itself", one, second, 4)
+}
+
+// Which grants before the end of a launch refuse it: every one of another launch from its own first
+// on, also if it was granted once more after that. The same grant repeated costs nothing.
+func TestWhichGrantsRefuseAnEnd(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		grants []byte // of the fresh launches; 1 is stopped after them
+		want   error
+	}{
+		"its own":              {[]byte{1}, nil},
+		"repeated":             {[]byte{1, 1}, nil},
+		"another before":       {[]byte{2, 1}, nil},
+		"another between":      {[]byte{1, 2, 1}, fencebroker.ErrHistory},
+		"another after":        {[]byte{1, 2}, fencebroker.ErrHistory},
+		"two before, repeated": {[]byte{2, 3, 1, 1}, nil},
+	} {
+		a := newAsker(t)
+		a.stop(a.Old(0), 1)
+		for _, n := range c.grants {
+			a.grant(a.Fresh(n))
+		}
+		first := a.stop(a.Fresh(1), 2)
+		if err := a.VerifyOn(first, a.Fresh(1)); (err == nil) != (c.want == nil) {
+			t.Errorf("%s: the first check: %v", name, err)
+		}
+		if c.want != nil {
+			a.refused(name, a.Fresh(1), c.want)
+			continue
+		}
+		a.accepted(name, a.Fresh(1), first, uint64(len(c.grants))+2)
+	}
+}

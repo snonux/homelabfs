@@ -50,6 +50,7 @@ other, are marked in place; most are in
 | [8. RC01 P4-P7, decision summary, RC07 and RC08 notes](Takeover/08-rc01-close-and-notes.md) | Graph rule for promise monotonicity (P4); A new incarnation cannot revive old session rights (P5); Per-domain close handshake (P6); Detected versus fence-completed records (P7); Proofs and requests in the steps (T2); RC01 decision summary; RC07 implementation notes; RC08 implementation notes | 3199-3571 |
 | [9. v1 appendix: authority, serving and native fence policy](Takeover/09-v1-authority-and-fence.md) | Appendix: scoped fixed-owner v1 design and evidence; Authority and transition scope; Explicit serving authority; no clock lease assumption; Approved isolated fence policy: native-vm-stop-v1 | 3572-4001 |
 | [10. v1 appendix: controller state, promises, rejoin, validation](Takeover/10-v1-controller-and-validation.md) | Durable controller state and resumable steps; Promise and history-selection rules; Activation, partner changes and rejoin; All-node reboot and exceptional recovery; Model and validation obligations | 4002-4379 |
+| [11. The broker process](Takeover/11-broker-process.md) | The broker process, before it is built | new |
 
 ## Section map
 
@@ -137,3 +138,4 @@ Every heading of the old single file under its old anchor, so links to
 - <a id="activation-partner-changes-and-rejoin"></a>[Activation, partner changes and rejoin](Takeover/10-v1-controller-and-validation.md#activation-partner-changes-and-rejoin)
 - <a id="all-node-reboot-and-exceptional-recovery"></a>[All-node reboot and exceptional recovery](Takeover/10-v1-controller-and-validation.md#all-node-reboot-and-exceptional-recovery)
 - <a id="model-and-validation-obligations"></a>[Model and validation obligations](Takeover/10-v1-controller-and-validation.md#model-and-validation-obligations)
+- <a id="the-broker-process-before-it-is-built"></a>[The broker process, before it is built](Takeover/11-broker-process.md#the-broker-process-before-it-is-built)
