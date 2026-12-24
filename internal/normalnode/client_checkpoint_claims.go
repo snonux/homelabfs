@@ -3,7 +3,8 @@ package normalnode
 // Claims written once (task 9d5, slice 6c4; docs/design/Core-client-retirement.md,
 // "Checkpoint and Restore"). With A's permanent ledger, the key all_origin_retirement, the
 // producer beside the clients writes baselines of version 2: a checkpoint writes only the
-// claims after the last proven one and names the artifacts of the earlier ones.
+// claims after the newest one that is whole (base) and names the artifacts of the earlier
+// ones.
 //
 // Nothing is retired here. But a later slice lets the view give up what a proven
 // checkpoint holds, so every claim comes from one of two places only: A's view, or an
@@ -84,7 +85,7 @@ func (e *checkpointEvidence) lastWhole(ctx context.Context, lowest uint64) (b ba
 		return b, nil
 	}
 	for at := *e.current; at.Manifest.Cut.Slot.Serial+1 >= lowest; {
-		b.Baseline, err = readContent(ctx, e.store, at.Manifest)
+		b.Baseline, err = readContent(ctx, e.store, at.Manifest, &e.p.decoded)
 		if ctx.Err() != nil {
 			return b, ctx.Err()
 		}
@@ -153,6 +154,7 @@ func (e *checkpointEvidence) putClaims(ctx context.Context, b baseline.Baseline)
 	if r.Artifact, err = e.store.Put(ctx, raw); err != nil {
 		return b, err
 	}
+	e.p.decoded.Written(r.Artifact) // so the proof reads it, whatever was read before
 	e.ranges = append(slices.Clone(e.ranges), r)
 	return b.WithRanges(e.ranges)
 }
@@ -166,10 +168,12 @@ func (e *checkpointEvidence) claimArtifacts() (out []record.ArtifactRef) {
 }
 
 // passBytes is what a pass with version 2 needs at most beside the arena of the view,
-// which has the copy of the cut (measured; TestCheckpointMemory). At any time it holds the
-// files twice, as sections and as the artifact or as bytes and decoded; the ledger in
-// binary form, decoded, as a set of IDs, and encoded again; and the claims of one range,
-// as bytes and decoded.
+// which has the copy of the cut (measured; TestPassMemory, TestCheckpointMemory: 19.6 MB of 25.4
+// with the daemon's limits). At any time it holds the files twice, as sections and as the artifact or as bytes
+// and decoded; the ledger in binary form, decoded, as a set of IDs, and encoded again; the
+// claims of one range as bytes, 75 KB for a write of 16 KiB, and one of them decoded; and
+// the frames of the new slots. None of it grows with the history. What the producer keeps
+// between two passes is counted in answerBytes.
 func passBytes(l logicalview.Limits) uint64 {
 	return 4*uint64(l.MaxSnapshotBytes) + passLedgerBytes*uint64(l.Ledger) + 2*uint64(l.MaxClaimBytes)*uint64(l.Claims)
 }

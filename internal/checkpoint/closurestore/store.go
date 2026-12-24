@@ -157,6 +157,38 @@ func (s *Store) recover(ctx context.Context) error {
 	return nil
 }
 
+// ReadCurrent returns the current manifest of a closure and the verified bytes of its
+// baseline, or no bytes if nothing is published. It needs no lock and writes nothing, not
+// even the directory: Open makes, syncs and sweeps. So it says what the files say now, not
+// what is durable.
+func ReadCurrent(ctx context.Context, b segment.Backend, cluster, closure record.UUID) (m record.ClosureCheckpoint, raw []byte, err error) {
+	s := &Store{b: readOnly{b}, dir: Root + "/" + cluster.String() + "/" + closure.String(), cluster: cluster, closure: closure}
+	head, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m, nil, nil
+	}
+	if err != nil {
+		return m, nil, err
+	}
+	p, err := decodePointer(head)
+	if err != nil || p.digest == (record.Hash{}) {
+		return m, nil, err
+	}
+	c, err := s.load(ctx, p.digest)
+	if err != nil {
+		return m, nil, err
+	}
+	raw, err = s.get(ctx, c.Manifest.Baseline)
+	return c.Manifest, raw, err
+}
+
+// readOnly is a backend for ReadCurrent, which asks for no lock.
+type readOnly struct{ segment.Backend }
+
+func (readOnly) LockDir(context.Context, string) (io.Closer, error) {
+	return nil, errors.New("closure store: opened to read only")
+}
+
 // create makes the pointer of an empty store, which names nothing. It comes
 // before any other file, so a file beside no pointer means that it was lost,
 // and with it the chain: that is not a new store.

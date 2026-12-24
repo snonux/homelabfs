@@ -215,9 +215,12 @@ func TestR9d56c4LargestClaims(t *testing.T) {
 
 // The memory of a pass against what it reserves, as the history grows and the claims go:
 // writes of the largest size, everything proven retired after each pass. The ledger is
-// nearly empty, so its share of 16.8 MB is free for the rest. It only logs: at fc93d4be a
-// pass takes 21.6, 32.7, 43.0 and 60.6 MB of the 25.4 (finding Y1).
+// nearly empty, so its share of 16.8 MB is free for the rest. At fc93d4be a pass took 21.6,
+// 32.7, 43.0 and 60.6 MB of the 25.4 (finding Y1). The simulated disk is in these numbers.
 func TestR9d56c4MemoryOverTheHistory(t *testing.T) {
+	if !stoppedGC(t) {
+		return
+	}
 	w := newClaimWorld(t, 97110, 1000)
 	stop := copiesFor(w.clientWorld).beside()
 	file := w.file(roleC, "file")
@@ -233,6 +236,9 @@ func TestR9d56c4MemoryOverTheHistory(t *testing.T) {
 		if serial%80 == 0 {
 			most := peak(func() { w.mustPass(w.p) })
 			t.Logf("slot %d: a pass takes %.1f MB of %.1f", serial, float64(most)/1e6, float64(passBytes(reserved))/1e6)
+			if most > passBytes(reserved) {
+				t.Errorf("slot %d: a pass takes more than it reserves", serial)
+			}
 		} else {
 			w.mustPass(w.p)
 		}
@@ -244,7 +250,8 @@ func TestR9d56c4MemoryOverTheHistory(t *testing.T) {
 }
 
 // The author's measurement (TestCheckpointMemory) with the largest writes instead of 12 KiB.
-// It only logs: 20.5 and 28.5 MB of 25.4 at fc93d4be (finding Y1).
+// It only logs: 20.5 and 28.5 MB of 25.4 at fc93d4be (finding Y1), with the files of the
+// simulated disk, which are memory too. TestPassMemory measures without them.
 func TestR9d56c4MemoryOfTheLargest(t *testing.T) {
 	const full = 32768
 	for _, size := range []int{12 << 10, 16 << 10} {
@@ -271,7 +278,7 @@ func TestR9d56c4MemoryOfTheLargest(t *testing.T) {
 		w.nodes[roleA].r.roles.cfg.Limits.Ledger = full
 		most := peak(func() {
 			_, err = barrier.ClosureCapturer{Publish: e.Publish, View: func(ctx context.Context, _ record.UUID) (ckpt.View, ckpt.Meta, error) {
-				return e.captureBeside(ctx, cl, cut)
+				return e.captureBeside(ctx, cut)
 			}}.Capture(t.Context(), a.Closure)
 		})
 		if err != nil {

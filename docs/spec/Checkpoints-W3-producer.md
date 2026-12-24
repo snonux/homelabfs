@@ -8,7 +8,7 @@
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, claim artifacts, capture at A, decisions, the survey, evidence for a snapshot barrier
+> artifact, claim artifacts, what a pass reads, capture at A, decisions, the survey, evidence for a snapshot barrier
 > (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
@@ -193,6 +193,25 @@ before it, an ID that the ledger does not have as retired, and a last claim that
   ledger. Software before 6c4 refuses version 2 as unknown. Version 1 is read and, without the key, written as before.
 - **Not to be offered to another node** until a resync copies the claim artifacts as well (`hb5`).
 
+### What a pass reads
+
+Of the producer beside clients, since 2026-12-24 (9d5, 6c4b). Every pass that writes reads every byte of the claim artifacts and of the
+streams, **once**; it does not hold them.
+
+- **Claim artifacts** (`baseline.Decoded`). The first time one is met, it is decoded and checked in full. After that its bytes are read and
+  hashed in each pass. *What that proves:* the name is the SHA-256 of the bytes, so equal bytes are the bytes that were decoded, and each check that depends
+  on them alone would end as it did then. What depends on something else is checked again in each pass, from facts that were kept:
+  the cut before the first claim, the last cut, and that this baseline's ledger has each ID as retired.
+- *A disk that changes bytes in between* gives another hash. The artifact is damaged from then on, whatever was known of it: the checkpoint
+  loses its proof, the log names file and slots, and the bytes are never decoded. A change after the read of a pass is found by the next one.
+- **The order.** The old artifacts are read before anything is written, by the look for the checkpoint to build on. The new one is read
+  back after it was written, with the baseline, both manifests and `CURRENT`.
+- **The streams.** Each frame is read and checked. In memory stay only the frames of the slots after the checkpoint before, and its first and last
+  position of each stream: a manifest names nothing else. If a frame were wrongly dropped, the capture would fail for want of it.
+- **Cost,** simulated disk, writes of 16 KiB, slot 320: 0.22 s instead of 0.81, 22 reads instead of 41. Known claims come at about 460 MB/s, decoded
+  ones at 95. Most of the rest is decoding the streams, and it still grows with the history.
+- **The lease** (`VerifyArchive`) takes a baseline of version 2 only with all its claim artifacts, each decoded.
+
 ## Capture at A
 
 `ReplicationConfig.Checkpoints` (`normalnode/checkpoint.go`) starts the producer.
@@ -270,7 +289,7 @@ the inventory no longer lists, refuses the capture.
   waiting: `CheckpointObservation.ChangesWaiting` shows those, and the
   observation itself never waits for a disk.
 - A's own stream, and the other copies together, are bounded by 256 MiB each in
-  memory.
+  memory. The producer beside clients keeps the bound, but not the frames.
 
 Safest defaults, taken without a question (AGENTS.md):
 

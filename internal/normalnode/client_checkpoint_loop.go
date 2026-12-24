@@ -16,7 +16,6 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 const (
@@ -173,7 +172,9 @@ func (p *checkpointer) tell(err error) {
 }
 
 // prove reads the store's current checkpoint back from the disk as a reader would
-// (readBack). Opening a store compares sizes only. What the observation calls
+// (readBaseline). Opening a store compares sizes only. Claim artifacts that this pass
+// has read already are not read a second time: that is all but the new one, which is read
+// here, after it was written. What the observation calls
 // current comes from here too: after an uncertain rename the store knows better than
 // the count of publications. The caller holds the authority lease.
 func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, store *closurestore.Store) error {
@@ -185,7 +186,7 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 	p.obs.Current, p.obs.Proven, p.obs.ProvenCut = current.Digest, record.Hash{}, 0
 	p.mu.Unlock()
 	serial := current.Manifest.Cut.Slot.Serial
-	b, err := readBaseline(ctx, a, store, current.Digest)
+	b, err := readBaseline(ctx, a, store, current.Digest, &p.decoded)
 	if err == nil || b.Ranged() { // also with a damaged claim artifact
 		if err := p.understands(b); err != nil {
 			return err
@@ -210,7 +211,7 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 // pointer comes last: d is known here from memory, and a later lifetime knows it from
 // there alone.
 func readBack(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash) error {
-	if _, err := readBaseline(ctx, a, store, d); err != nil {
+	if _, err := readBaseline(ctx, a, store, d, &baseline.Decoded{}); err != nil {
 		return err
 	}
 	return store.Named(ctx)
@@ -221,7 +222,7 @@ func readBack(ctx context.Context, a record.NormalAuthority, store *closurestore
 // only be verified beside its predecessor's: one that follows a damaged manifest is not
 // proven either, but the one after it is. With an error for a claim artifact the baseline
 // itself, which is whole, comes too.
-func readBaseline(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash) (b baseline.Baseline, err error) {
+func readBaseline(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash, known *baseline.Decoded) (b baseline.Baseline, err error) {
 	c, err := store.Checkpoint(ctx, d)
 	if err != nil {
 		return b, err
@@ -238,11 +239,12 @@ func readBaseline(ctx context.Context, a record.NormalAuthority, store *closures
 	if err != nil {
 		return b, err
 	}
-	return readContent(ctx, store, m)
+	return readContent(ctx, store, m, known)
 }
 
-// readContent reads and verifies what m names: the baseline and its claim artifacts.
-func readContent(ctx context.Context, store *closurestore.Store, m record.ClosureCheckpoint) (b baseline.Baseline, err error) {
+// readContent reads and verifies what m names: the baseline and its claim artifacts. known
+// has those that were decoded before: of them the bytes are read and hashed, once in a pass.
+func readContent(ctx context.Context, store *closurestore.Store, m record.ClosureCheckpoint, known *baseline.Decoded) (b baseline.Baseline, err error) {
 	raw, err := store.Get(ctx, m.Baseline)
 	if err != nil {
 		return b, err
@@ -250,7 +252,7 @@ func readContent(ctx context.Context, store *closurestore.Store, m record.Closur
 	if b, err = baseline.Decode(m, raw); err != nil || !b.Ranged() {
 		return b, err
 	}
-	return b, b.ClaimsFrom(store.Get).EachClaim(ctx, func(logicalview.Claim) error { return nil })
+	return b, b.ClaimsFrom(store.Get).CheckClaims(ctx, known)
 }
 
 // proven reports whether prove succeeded for d in this lifetime.

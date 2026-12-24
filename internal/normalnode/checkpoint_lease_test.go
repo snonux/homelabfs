@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
@@ -848,6 +850,50 @@ func TestLeaseDecodesTheBaseline(t *testing.T) {
 			}
 		}
 		lease.given.Manifest.Baseline = good
+		if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A baseline of version 2 is whole only with the claim artifacts that it names (Y4).
+func TestLeaseReadsTheClaimArtifacts(t *testing.T) {
+	c := newLeaseWorld(t)
+	if err := c.acquire(func(l RetentionLease) {
+		lease := l.(*checkpointLease)
+		m, store := &lease.given.Manifest, lease.e.store
+		b, err := readContent(t.Context(), store, *m, &baseline.Decoded{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims := slices.SortedFunc(slices.Values(b.State.Claims), func(x, y logicalview.Claim) int { return cmp.Compare(x.Stage.Slot.Serial, y.Stage.Slot.Serial) })
+		raw, r, err := baseline.EncodeClaims(b.Cluster, b.Closure, claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Artifact, err = store.Put(t.Context(), raw); err != nil {
+			t.Fatal(err)
+		}
+		if b, err = b.WithRanges([]baseline.Range{r}); err != nil {
+			t.Fatal(err)
+		}
+		raw, s, err := b.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Catalog, m.Payload, m.Ledgers = s.Catalog, s.Payload, s.Ledgers
+		if m.Baseline, err = store.Put(t.Context(), raw); err != nil {
+			t.Fatal(err)
+		}
+		restore := c.flip(r.Artifact)
+		for range 2 {
+			if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); !errors.Is(err, closurestore.ErrCorrupt) || !strings.Contains(err.Error(), r.Artifact.Name) {
+				t.Errorf("a damaged claim artifact: %v", err)
+			}
+		}
+		restore()
 		if err := l.VerifyArchive(t.Context(), c.stream(), 1, 3); err != nil {
 			t.Error(err)
 		}

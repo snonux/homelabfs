@@ -73,11 +73,21 @@ func EncodeClaims(cluster, closure record.UUID, claims []logicalview.Claim) ([]b
 	}
 	first, last := claims[0].Stage.Slot, claims[len(claims)-1].Stage.Slot
 	r := Range{Authority: first.Authority, First: first.Serial, Last: last.Serial}
-	out := claimsHead(cluster, closure, r)
+	size := claimsHeader
 	for i, c := range claims {
 		if err := inPlace(c, r, i); err != nil {
 			return nil, r, err
 		}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return nil, r, err
+		}
+		size += 4 + len(raw)
+	}
+	// Made twice, so that a pass needs the memory of the artifact once: a buffer that
+	// grows is there twice while it is copied.
+	out := append(make([]byte, 0, size), claimsHead(cluster, closure, r)...)
+	for _, c := range claims {
 		raw, err := json.Marshal(c)
 		if err != nil {
 			return nil, r, err
@@ -113,35 +123,46 @@ func wholeRange(r Range, n int) error {
 	return nil
 }
 
-// decodeClaims reads the artifact of r. Its hash is checked here too, so that a careless
-// reader cannot pass other bytes.
-func (b Baseline) decodeClaims(r Range, data []byte) ([]logicalview.Claim, error) {
+// sameBytes holds data to the name of r's artifact, so that a careless reader cannot pass
+// other bytes.
+func (r Range) sameBytes(data []byte) error {
 	if uint64(len(data)) != r.Artifact.Length || sha256.Sum256(data) != r.Artifact.SHA256 {
-		return nil, fmt.Errorf("%w: it has other bytes than its name says", ErrInvalid)
+		return fmt.Errorf("%w: it has other bytes than its name says", ErrInvalid)
+	}
+	return nil
+}
+
+// decodeClaims hands each claim in the artifact of r to visit, one at a time. An error can
+// come after some of them.
+func (b Baseline) decodeClaims(r Range, data []byte, visit func(logicalview.Claim) error) error {
+	if err := r.sameBytes(data); err != nil {
+		return err
 	}
 	if !bytes.HasPrefix(data, claimsHead(b.Cluster, b.Closure, r)) {
-		return nil, fmt.Errorf("%w: unknown version, or claims of another range", ErrInvalid)
+		return fmt.Errorf("%w: unknown version, or claims of another range", ErrInvalid)
 	}
-	var claims []logicalview.Claim
-	for rest := data[claimsHeader:]; len(rest) > 0; {
+	n := 0
+	for rest := data[claimsHeader:]; len(rest) > 0; n++ {
 		if len(rest) < 4 || uint64(len(rest)-4) < uint64(binary.BigEndian.Uint32(rest)) {
-			return nil, fmt.Errorf("%w: a claim is cut off", ErrInvalid)
+			return fmt.Errorf("%w: a claim is cut off", ErrInvalid)
 		}
 		raw := rest[4 : 4+binary.BigEndian.Uint32(rest)]
 		rest = rest[4+len(raw):]
 		var c logicalview.Claim
 		if err := json.Unmarshal(raw, &c); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if again, err := json.Marshal(c); err != nil || !bytes.Equal(again, raw) {
-			return nil, fmt.Errorf("%w: a claim is not canonical", ErrInvalid)
+			return fmt.Errorf("%w: a claim is not canonical", ErrInvalid)
 		}
-		if err := inPlace(c, r, len(claims)); err != nil {
-			return nil, err
+		if err := inPlace(c, r, n); err != nil {
+			return err
 		}
-		claims = append(claims, c)
+		if err := visit(c); err != nil {
+			return err
+		}
 	}
-	return claims, wholeRange(r, len(claims))
+	return wholeRange(r, n)
 }
 
 // Ranged reports whether b is of version 2, with its claims in artifacts of their own.
@@ -180,53 +201,77 @@ func (b Baseline) ClaimsFrom(read ReadArtifact) Baseline {
 // not follow the one before, one whose ID is not in the ledger, and a last one that is not
 // the cut's.
 func (b Baseline) EachClaim(ctx context.Context, visit func(logicalview.Claim) error) error {
+	return b.eachRange(ctx, func(r Range, at *joint) error {
+		data, err := b.read(ctx, r.Artifact)
+		if err != nil {
+			return err
+		}
+		return b.decodeClaims(r, data, func(c logicalview.Claim) error {
+			if err := at.claim(c); err != nil {
+				return err
+			}
+			return visit(c)
+		})
+	})
+}
+
+// eachRange hands every range to do, which must bring the joint to the range's last cut.
+func (b Baseline) eachRange(ctx context.Context, do func(Range, *joint) error) error {
 	if !b.Ranged() || b.read == nil {
 		return errors.New("baseline: no claim artifacts, or nobody to read them")
 	}
 	if err := checkRanges(b.Ranges, b.Cut.Slot); err != nil {
 		return err
 	}
-	retired := make(map[fsapi.UUID]bool, len(b.State.Identities))
+	at := &joint{retired: make(map[fsapi.UUID]bool, len(b.State.Identities))}
 	for _, id := range b.State.Identities {
-		retired[id.ID] = id.State == claimRetired
+		at.retired[id.ID] = id.State == claimRetired
 	}
-	var last record.SelectedRef
 	for _, r := range b.Ranges {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, err := b.read(ctx, r.Artifact)
-		if err != nil {
+		if err := do(r, at); err != nil {
 			return fmt.Errorf("baseline: %v: %w", r, err)
-		}
-		claims, err := b.decodeClaims(r, data)
-		if err != nil {
-			return fmt.Errorf("baseline: %v: %w", r, err)
-		}
-		for _, c := range claims {
-			if err := follows(c, last, retired); err != nil {
-				return fmt.Errorf("baseline: %v: %w", r, err)
-			}
-			if err := visit(c); err != nil {
-				return fmt.Errorf("baseline: %v: %w", r, err)
-			}
-			last = c.Evidence.Selected
 		}
 	}
-	if last != b.Cut {
+	if at.last != b.Cut {
 		return fmt.Errorf("%w: the last claim is of another cut", ErrInvalid)
 	}
 	return nil
 }
 
-// follows wants c to build on the cut before it and its ID to be a retired one. The first
-// slot of an authority names no predecessor that could be checked here.
-func follows(c logicalview.Claim, before record.SelectedRef, retired map[fsapi.UUID]bool) error {
-	if p := c.Stage.Previous; c.Stage.Slot.Serial > 1 && (p == nil || *p != before) {
-		return fmt.Errorf("%w: slot %d does not follow the slot before it", ErrInvalid, c.Stage.Slot.Serial)
+// joint holds the claims to what is outside their artifact: the cut before them and the
+// ledger of the baseline.
+type joint struct {
+	last    record.SelectedRef
+	retired map[fsapi.UUID]bool
+}
+
+// claim wants c to build on the cut before it and its ID to be a retired one.
+func (j *joint) claim(c logicalview.Claim) error {
+	if err := follows(c.Stage.Slot.Serial, c.Stage.Previous, j.last); err != nil {
+		return err
 	}
-	if !retired[c.Stage.Claim] {
-		return fmt.Errorf("%w: the ledger does not have the operation of slot %d", ErrInvalid, c.Stage.Slot.Serial)
+	if err := j.known(c.Stage.Slot.Serial, c.Stage.Claim); err != nil {
+		return err
+	}
+	j.last = c.Evidence.Selected
+	return nil
+}
+
+func (j *joint) known(serial uint64, id fsapi.UUID) error {
+	if !j.retired[id] {
+		return fmt.Errorf("%w: the ledger does not have the operation of slot %d", ErrInvalid, serial)
+	}
+	return nil
+}
+
+// follows wants the claim of slot serial, which builds on previous, to build on before. The
+// first slot of an authority names no predecessor that could be checked here.
+func follows(serial uint64, previous *record.SelectedRef, before record.SelectedRef) error {
+	if serial > 1 && (previous == nil || *previous != before) {
+		return fmt.Errorf("%w: slot %d does not follow the slot before it", ErrInvalid, serial)
 	}
 	return nil
 }

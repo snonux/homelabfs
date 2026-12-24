@@ -129,6 +129,7 @@ func manifestOf(t *testing.T, b Baseline) ([]byte, record.ClosureCheckpoint) {
 func collect(t *testing.T, b Baseline, a artifacts) (out []logicalview.Claim, err error) {
 	t.Helper()
 	err = b.ClaimsFrom(a.read).EachClaim(t.Context(), func(c logicalview.Claim) error { out = append(out, c); return nil })
+	sameVerdict(t, b, a, err)
 	return out, err
 }
 
