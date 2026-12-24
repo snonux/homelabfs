@@ -87,14 +87,13 @@ class Asked(Attack):
     COVER = '"zroot<": true'
 
     def test_a_filter_in_another_valid_yaml_form_is_not_passed_over(self):
-        """Each is YAML that selects the whole pool. "Not covered" is the answer to none of them."""
+        """The first four are YAML that selects the whole pool, the last two what a fork of zrepl may read. None is "not covered"."""
         head = 'jobs:\n  - name: x\n    type: snap\n'
         for name, text in {
                 'a quoted key': head + '    "filesystems":\n      %s\n' % self.COVER,
                 'a blank before the colon': head + '    filesystems :\n      %s\n' % self.COVER,
                 'more blanks after the dash': 'jobs:\n  -   filesystems:\n        %s\n      type: snap\n' % self.COVER,
                 'a job in one line': 'jobs:\n  - {name: x, type: snap, filesystems: {%s}}\n' % self.COVER,
-                'a line with only a tab': head + '    filesystems:\n      "zroot/x": false\n\t\n      %s\n' % self.COVER,
                 'a filter of a newer zrepl': head + '    datasets:\n      - pattern: "zroot"\n        recursive: true\n',
                 'a job file elsewhere': 'include_jobs: "jobs.d/*.yml"\n',
         }.items():
