@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"syscall"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
@@ -61,6 +61,20 @@ func (h launchHost) Look(name string) (launchguard.Facts, error) {
 	if f.Target, err = g.shown(); err != nil {
 		return launchguard.Facts{}, err
 	}
+	if f.Context, err = r.flag("context"); err != nil {
+		return launchguard.Facts{}, err
+	}
+	if f.Closed, err = r.flag("closed"); err != nil {
+		return launchguard.Facts{}, err
+	}
+	// Only the guard itself is left out: a doas or ssh command that names the
+	// guest counts too, as the helper cannot tell it from a start.
+	own := strconv.Itoa(os.Getpid())
+	for _, p := range r["process"] {
+		if p != own {
+			f.Others = append(f.Others, p)
+		}
+	}
 	if pidPattern.MatchString(g.PID) {
 		// Only a process that still runs has a start time.
 		if start, err := r.one("start"); err != nil || !startPattern.MatchString(start) {
@@ -89,18 +103,20 @@ func launchAsRoot(ctx context.Context, g launchguard.Guard, name string, id laun
 	return s, err
 }
 
-// catching runs f while the signals that would end the guard, and with it its
-// locks, do nothing: a lost ssh session or a terminal's ^C. They are caught and
-// not ignored, because bhyve would inherit that. Before the start main's
-// context still ends the launch; afterwards only SIGKILL does.
+// catching runs f while no signal that Go can catch ends the guard, and with it
+// its locks: a lost ssh session, a terminal's ^C or ^\, or any other. They are
+// caught and not ignored, because bhyve would inherit that. Before the start
+// main's context still ends the launch; afterwards only SIGKILL does, and on
+// FreeBSD the signals from 33 on, which no terminal or system tool sends.
 func catching(f func()) {
 	caught := make(chan os.Signal, 1)
-	signal.Notify(caught, syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(caught) // no list: every signal
 	defer signal.Stop(caught)
 	f()
 }
 
-// launchGuest starts one guest of this host under the launch guard.
+// launchGuest starts one guest of this host under the launch guard, which
+// refuses any store and copy but the installed ones.
 func (c cli) launchGuest(ctx context.Context, args []string) error {
 	var store, copied, name, launch, incarnation string
 	if err := parse("launch", args, func(f *flag.FlagSet) {

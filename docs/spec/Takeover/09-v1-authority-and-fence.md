@@ -187,7 +187,7 @@ domain before that profile can serve.
 | Management path | An external approved runner reaches a restricted broker on f3 through the existing host management network/SSH, outside the private `hfslab` guest bridge. It must work with target guest networking, guest SSH, guest daemon and test etcd unavailable. No guest-to-host management relay or dependency on a HomelabFS mount is allowed. A physical f3 failure also loses this broker: it blocks promotion rather than implies power-off. This is independent of the guest fault domain, not independent physical-host power control. |
 | Credentials | A distinct run-scoped management SSH principal/key can call only the broker's fixed protocol via a forced command, with no shell, forwarding, arbitrary command, path or VM selection. Broker privilege is limited by its root-owned exact allowlist. Replication/etcd/guest credentials and Paul's general administrator key do not confer this authority. The private runner key and broker attestation key stay outside guests and HomelabFS; replicas receive only the approved verifier/public identity. Installation and credential issuance need a separate approved plan. |
 | Request | Bind run/approved-plan digest, policy version and enrolled-target digest, recovery UUID, predecessor/successor authority vectors, old launch/incarnation/serving generations/views, unique request nonce and controller authorization. The broker verifies every field before taking a durable action. Conflicting target/attempt requests fail; identical requests query/resume one durable operation. |
-| Restart inhibition | Before signaling stop, sync a revocation tombstone and target launch inhibition on host-local storage outside VM disks, plus an external evidence copy. The broker/launcher must prevent stale launches, resumes, restores and autostarts, including after host reboot or broker restart, until an explicit recovery-only launch is authorized. All launch paths for the enrolled targets must enforce this guard; a convention to avoid `vm start` is insufficient. If that cannot be installed/proven without changing unrelated automation, the policy is unavailable. |
+| Restart inhibition | Before signaling stop, sync a revocation tombstone and target launch inhibition on host-local storage outside VM disks, plus an external evidence copy. The broker/launcher must prevent stale launches, resumes, restores and autostarts, including after host reboot or broker restart, until an explicit recovery-only launch is authorized. All launch paths for the enrolled targets must enforce this guard; a convention to avoid `vm start` is insufficient. **One exception, by decision (mb5):** root on f3 who types a `bhyve` command, makes a permit file or edits a guest's configuration can still start it; only the runbook forbids that, so a proof holds only as far as nobody does it ([what is not closed](../Fence-store.md#closing-the-open-paths)). If that cannot be installed/proven without changing unrelated automation, the policy is unavailable. |
 | Stop action | Send the existing graceful ACPI VM stop only to the verified launch identity. Serialize with launch/configuration changes. Wait at most 120 seconds; each management RPC is bounded to 10 seconds, with at most three transport attempts inside the same overall action window. Timeout is failure, never implicit escalation. A paused VM may fail this action. Existing lifecycle helpers do not yet implement the guard, identity proof or broker. |
 | Positive completion | Under the same launcher/inhibition lock, the broker's launch supervisor must observe completion of the exact enrolled bhyve process (a verified process exit event/reaped supervised launch), then verify no vCPU/execution context for that VM remains and no replacement launch exists. The durable guard must prohibit restart. Enrollment cannot infer a past process exit merely because it is missing from a later process list; lost supervisor continuity needs fresh authoritative exclusion proof. A `vm stop` return code, guest silence, failed ping, closed SSH, lack of heartbeats or `vm list` text alone is insufficient. Inability to obtain authoritative host execution-state evidence leaves UNKNOWN. |
 | Attestation | Broker signs a versioned canonical artifact with its dedicated Ed25519 attestation key. The artifact contains request/plan/target digests, authority/view/serving-generation coverage, observed launch exit/no-domain facts, durable inhibition identity/revision, host/broker boot identity, monotonic action ordinal, request nonce and diagnostic times. The verifier/public key is pinned to this policy and run. Store exact signed bytes as the FENCE attestation Artifact; signature verification, current guard continuity and coverage are required before recording it as satisfied. Wrong identity, stale/replayed proof, unknown verifier or incomplete coverage blocks promotion. |
@@ -529,7 +529,9 @@ procedure, external copy and reader (lb5) exist as code and documents only.
      order exclusion, read, `PermitLaunch`, launch, release when visible, and the
      list of launch paths.
    - **5b, closing the open paths** of that list: reboot from inside, `vm start`
-     by hand, start of f3. First read-only on f3: what vm-bhyve 1.7.5 offers.
+     by hand, start of f3. [Code](../Fence-store.md#closing-the-open-paths), off: a
+     permit file of the guard, and two lines in each guest's configuration, which a
+     person [sets on f3](../../lab/Fence-store.md#close-the-guests-configurations).
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
@@ -541,12 +543,13 @@ independent fencing review before the next:
 
 | Step | Slice | Why here |
 |---|---|---|
-| 1 | 5a | stands alone; needs only the store of lb5. **Built, review pending** |
+| 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
 | 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
-| 6 | 1, 2, 5b, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
+| next | 5b, the code | before 5c in any case. **Built;** review 2 passed, its N1 to N5 closed |
+| 6 | 1, 2 with the step of 5b on f3, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
 
 ### Profiles and reserved decisions
 
