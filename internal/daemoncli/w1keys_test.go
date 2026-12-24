@@ -35,7 +35,7 @@ import (
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
 	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
-	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_etcd_watch"}
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -289,6 +289,7 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"client io":   func(c *Config) { off(c); c.AllOriginClientIO = true },
 		"checkpoints": func(c *Config) { off(c); c.AllOriginCheckpoints = true },
 		"retirement":  func(c *Config) { off(c); c.AllOriginRetirement = true },
+		"nameless":    func(c *Config) { off(c); c.AllOriginNamelessEnd = true },
 		"etcd watch":  func(c *Config) { off(c); c.AllOriginEtcdWatch = true },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
@@ -314,15 +315,19 @@ func TestEmergencyKeysNeedAllOrigin(t *testing.T) {
 // The keys refuse inconsistent sets.
 func TestW1KeysCombinations(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){
-		"transition without admin":        func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
-		"transition without readiness":    func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
-		"accept loss without admin":       func(c *Config) { c.AllOriginAcceptLoss = true },
-		"retention without promises":      func(c *Config) { c.AllOriginAdmin, c.AllOriginRetention = true, true },
-		"retention without admin":         func(c *Config) { withRetention(c); c.AllOriginAdmin = false },
-		"client io without retention":     func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
-		"client io with a snapshot gate":  func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
-		"checkpoints without client io":   func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
-		"retirement without checkpoints":  func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
+		"transition without admin":       func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
+		"transition without readiness":   func(c *Config) { c.AllOriginAdmin, c.AllOriginTransition = true, true },
+		"accept loss without admin":      func(c *Config) { c.AllOriginAcceptLoss = true },
+		"retention without promises":     func(c *Config) { c.AllOriginAdmin, c.AllOriginRetention = true, true },
+		"retention without admin":        func(c *Config) { withRetention(c); c.AllOriginAdmin = false },
+		"client io without retention":    func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
+		"client io with a snapshot gate": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
+		"checkpoints without client io":  func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
+		"retirement without checkpoints": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
+		"nameless end without retirement": func(c *Config) {
+			withRetention(c)
+			c.AllOriginClientIO, c.AllOriginCheckpoints, c.AllOriginNamelessEnd = true, true, true
+		},
 		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
 		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
 		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },

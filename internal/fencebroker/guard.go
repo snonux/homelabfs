@@ -2,7 +2,6 @@ package fencebroker
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -100,23 +99,16 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	return b.audit(EventRecoveryLaunch, auth.SHA256, vm, 0, t.grantDetail())
 }
 
-// Current implements codec.GuardState: the attested guard must be the
-// VM's durable tombstone at the same revision and exact bytes, and the
-// other records must not know a later one. It is only the first check of an attestation.
-func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
+// Current implements codec.GuardState: it is FirstCheck in the broker, which also records an
+// incident that it meets.
+func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	v, err := checkVM(b.cfg.Store, vm)
 	if err != nil {
 		return b.met(vm, err)
 	}
-	if !v.exists {
-		return fmt.Errorf("%w: VM %v has no tombstone", ErrIncident, vm)
-	}
-	if g.Guard != v.guard.Guard || g.Revision != v.guard.Revision || g.SHA256 != sha256.Sum256(v.raw) {
-		return fmt.Errorf("guard of VM %v is at revision %d, attested %d", vm, v.guard.Revision, g.Revision)
-	}
-	return nil
+	return v.firstCheck(vm, l, g)
 }
 
 // Resolve implements codec.Resolver over the stored signed attestations.

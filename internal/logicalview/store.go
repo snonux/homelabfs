@@ -19,6 +19,9 @@ func New(ctx context.Context, config Config) (*Store, error) {
 		if baseline.Image.ReceiptFloor != 0 { // nobody would know the IDs below it
 			return nil, fmt.Errorf("%w: a new view on files with a receipt floor", fsapi.Unsupported)
 		}
+		if baseline.Image.NamelessEnd { // nor the IDs of the objects that ended
+			return nil, fmt.Errorf("%w: a new view on files whose nameless objects ended", fsapi.Unsupported)
+		}
 	}
 	return open(ctx, config)
 }
@@ -26,6 +29,9 @@ func New(ctx context.Context, config Config) (*Store, error) {
 // open is New, also for Restore, which replaces the baseline and the ledger.
 func open(ctx context.Context, config Config) (*Store, error) {
 	if err := configure(&config); err != nil {
+		return nil, err
+	}
+	if err := config.checkNamelessEnd(); err != nil {
 		return nil, err
 	}
 	known, err := baselineBounds(config)
@@ -57,6 +63,10 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	s := &Store{config: config, hash: hash, arena: normal, recovery: recovery, claims: map[fsapi.UUID]Claim{}, ledger: known, handles: map[fsapi.OpenHandle]openHandle{}}
 	v := &version{images: map[fsapi.UUID]storage.Snapshot{}}
 	for _, baseline := range config.Baseline {
+		baseline, err := config.marked(baseline)
+		if err != nil {
+			return nil, err
+		}
 		image, err := storage.Project(ctx, baseline, nil, config.Limits.Storage, config.Limits.MaxSnapshotBytes)
 		if err != nil {
 			return nil, err

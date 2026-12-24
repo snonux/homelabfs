@@ -251,8 +251,8 @@ in which every launch answered cannot complete `S3`.
 <a id="t2-guard-continuity"></a>
 **The guard after a recovery launch (`C3`, `I5`, restart of the controller).** The
 **first** check of an attestation wants the guard exactly as attested: same guard
-UUID, revision and bytes. An attested tombstone that itself held a recovery grant is
-refused. The COMPLETE is synced before anybody authorizes a recovery launch of that
+UUID, revision and bytes. A proof whose end was seen after a later launch was granted is
+refused, also if that launch was stopped again before; a mere revocation refuses none. The COMPLETE is synced before anybody authorizes a recovery launch of that
 guest.
 
 A **later** check does not compare the tombstone. It asks the broker for a **recorded
@@ -279,8 +279,8 @@ an incident needs a person. An answer that is signed and still below the floor i
 a recovery launch the earlier attestation stops verifying. But `S1` needs the
 report of A's recovery launch, so no attempt with such a report could reach `V1`.
 
-*Code:* `Broker.Current` takes only the attested revision and bytes
-(`TestRejoinInhibition`), for the first check and for each later one. Until the
+*Code:* `Broker.Current` takes only the attested revision and bytes, without a grant
+and with none counted for another launch since this one's own, for the first check and for each later one. Until the
 later check exists, such an attempt stops there. `Broker.RecordedStop` is the broker's
 half, with the promise in question and answer; nothing asks for it yet.
 
@@ -295,8 +295,8 @@ promise:
 - a guest that the broker already stopped is not stopped again. Its close is
   [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot):
   the recorded stop of the rule above, asked anew for the new promise. The tombstone
-  revokes exactly this launch, and **an** operation on it is COMPLETED. The tombstone may
-  name an earlier request for it that ended UNKNOWN, but no later launch was granted before
+  revokes this launch, and **an** operation on exactly it is COMPLETED. The tombstone may
+  name an earlier request that ended UNKNOWN, also one with a wrong identity, but no later launch was granted before
   the end was seen. The new attempt neither gets nor needs the first attestation;
 - a launch whose every operation ended UNKNOWN, a crash that the broker did not watch,
   and a launch that answered the old attempt and then died give no such record. For the
@@ -315,6 +315,8 @@ NO_EFFECT because time passed. The status names the reason and the node.
 | the close of a launch that died after its answer | a person who authorizes the broker's stop of that guest. It is then out of the pair until it lives as a recovery launch; without another partner only `COLD` is left |
 | a stop that ended UNKNOWN | a person who authorizes another one. No force stop; a guest that hangs is ended by a reboot of f3, then `COLD` |
 | an own stream with a mark of loss, or a statement that cannot be read | a person who brings back the bytes or the disk; else the separate [accept-loss command](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
+| a cut that a mark on any admitted disk stops, also if every grant has its choice | a named person who clears that mark, on record. A repair alone does not |
+| a grant without a choice while a node is lost behind an accepted equivalent | a named person: by bringing back that node's disk, else by the accept-loss command. Never time |
 | a later launch that was granted before the end was seen | a person, by `COLD`: no recorded stop comes any more |
 | a broker with an incident after the end, a missing guard, or records without the floor | nobody by a proof: `COLD` by `host-boot-succession` wants a continuous guard too. The owner gives the volume up ([who ends it](../Fence-store.md#recorded-stop)) |
 

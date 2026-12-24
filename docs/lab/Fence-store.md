@@ -6,7 +6,7 @@
 > **When:** before installing, and when a check or a guest start says so.
 > **Sections:** One window for all of it; Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
-> is open; Replace the programs. This summary is not normative; the text below decides.
+> is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
@@ -402,6 +402,23 @@ meanwhile.** Each enrolment pins the helper's digest and refuses every other one
 the open operation could not be finished with it. Look for open operations first. If
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
+
+## A proof that the first check refuses
+
+The check of a new proof says *the attested tombstone … holds a grant for the later launch …*, or *the end of launch …
+was seen at guard revision …, after … grants, and not all from its own on were for it …*. Nothing is
+damaged and it is no incident. The proof is about an older launch L, but when L's end was seen, a
+later launch M was already allowed, and may have run. That happens when the proof about L was given up, or when a
+build from before that rule granted M, and somebody asked about L again.
+
+**There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
+stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
+[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only
+the simulator has today; until then the owner decides about the volume.
+
+**Do not** stop M to ask about L once more. That brings a signed proof too, but it is refused in the same
+way, because M may have run before. If M itself has to be closed, ask for a stop of M: that
+proof is good. **To avoid it,** look for open takeovers before you give a proof up.
 
 ## Replace the programs
 

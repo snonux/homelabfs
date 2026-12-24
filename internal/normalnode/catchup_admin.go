@@ -31,8 +31,8 @@ const (
 const noLeaseHolder = "no lease holder: nobody surveys what the frames are still needed for"
 
 // AdminReplicationLag is the admin.Config.ReplicationLag hook. It fails while
-// no authority is installed, unless the key all_origin_retirement is missing for the
-// checkpoints on this disk: then the reply says only that.
+// no authority is installed, unless a key of this node does not fit the checkpoints on this
+// disk (refusedKey): then the reply says only that.
 func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, error) {
 	r := c.current()
 	if r == nil {

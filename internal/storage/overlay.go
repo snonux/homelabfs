@@ -29,6 +29,7 @@ type overlay struct {
 	entries map[entryKey]Entry
 	pins    map[fsapi.UUID]Pin
 	retired map[fsapi.ObjectID]Descriptor
+	unnamed []entryKey // names that leave no tombstone (nameless.go)
 }
 
 // view reads the catalog plus one overlay: the overlay first, then the

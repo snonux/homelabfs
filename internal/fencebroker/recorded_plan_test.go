@@ -86,9 +86,10 @@ func TestRecordedStopUnderAnotherConfiguration(t *testing.T) {
 	}
 }
 
-// A launch that shares an identity with a revoked one cannot start either, but the
-// tombstone does not name it: no answer about it, although its stop completed.
-func TestRecordedStopNeedsItsOwnRevocation(t *testing.T) {
+// A launch that shares an identity with a revoked one cannot start either, so that revocation is
+// enough (L2): no answer before a stop of exactly this launch is COMPLETED, and then one, but
+// not with an inventory that shows the views in the other launch.
+func TestARecordedStopTakesASharedRevocation(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.exec.exitAfter = 0
@@ -96,9 +97,19 @@ func TestRecordedStopNeedsItsOwnRevocation(t *testing.T) {
 	half := oldLaunch(0)
 	half.Launch = uid(0xee)
 	r.exec.vms = map[record.UUID]*vmState{}
-	mustComplete(t, r, requestFor(t, half, 2))
+	right := r.b
 	r.withCopy()
 	if answer, err := r.ask(half); !errors.Is(err, ErrNotFound) || answer != nil {
+		t.Errorf("never stopped: %x %v", answer, err)
+	}
+	r.b = right
+	mustComplete(t, r, requestFor(t, half, 2))
+	r.withCopy()
+	if answer, err := r.ask(half); !errors.Is(err, ErrCollateral) || answer != nil {
+		t.Errorf("the views in the other launch: %x %v", answer, err)
+	}
+	r.exec.present = presentAt(fixtureAllowlist(), half, uid(0x75), uid(0x76))
+	if answer, err := r.ask(half); err != nil || answer == nil {
 		t.Errorf("%x %v", answer, err)
 	}
 }

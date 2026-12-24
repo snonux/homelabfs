@@ -428,8 +428,8 @@ func TestClientOperationHistories(t *testing.T) {
 	t.Logf("done: %v, in doubt: %d", kinds, doubts)
 }
 
-func newHistory(t *testing.T, seed uint64) *history {
-	h := &history{clientWorld: newNamesWorld(t, seed, 64), objects: map[string]fsapi.ObjectID{}, kinds: map[string]int{}}
+func newHistory(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *history {
+	h := &history{clientWorld: newNamesWorld(t, seed, 64, edit...), objects: map[string]fsapi.ObjectID{}, kinds: map[string]int{}}
 	volume, root := h.authority.Volumes[0].Volume, h.rootOf(roleC)
 	generation := sim.UUID(seed, "history")
 	h.trace = sim.ConcurrentTrace{Version: 1, Seed: seed, Generation: generation, Members: []fsapi.UUID{volume},

@@ -78,6 +78,31 @@ func (s *scenario) closed(o record.Launch, state uint8, issued uint64) {
 	s.in.Reports = append(s.in.Reports, CloseReport{r})
 }
 
+// disks seals the disks of nodes, the whole set S: each has its own journal up to the last
+// frame that the evidence has of it by now.
+func (s *scenario) disks(nodes ...record.Launch) {
+	s.in.Admitted, s.in.Disks = nil, nil
+	for _, n := range nodes {
+		e := End{Stream: stream(n), First: 1, Frames: map[uint64]record.NormalRef{}}
+		add := func(refs ...record.NormalRef) {
+			for _, r := range refs {
+				if r.Stream == e.Stream {
+					e.Through, e.Frames[r.Sequence] = max(e.Through, r.Sequence), r
+				}
+			}
+		}
+		for _, g := range s.in.Grants {
+			add(g.Ref)
+		}
+		for _, c := range s.in.Choices {
+			add(c.Ref)
+			add(c.Fragments...)
+		}
+		s.in.Admitted = append(s.in.Admitted, n.Node)
+		s.in.Disks = append(s.in.Disks, Disk{Node: n.Node, Ends: []End{e}})
+	}
+}
+
 func (s *scenario) source(c ...record.SourceCoverage) { s.in.Sources = append(s.in.Sources, c...) }
 
 // k1k3 is worked check 1: K1 O1 overwrite to O1:10, K2 outside O2 truncate

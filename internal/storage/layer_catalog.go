@@ -227,6 +227,11 @@ func (l *layered) mergeOverlay(ov *overlay, receipt Receipt) {
 	for _, e := range ov.entries {
 		l.putEntry(e)
 	}
+	for _, k := range ov.unnamed {
+		key := index.NameKey(k.parent.Allocation, k.name)
+		l.write(index.Entries, key, nil)
+		l.write(index.Tombs, key, nil)
+	}
 	for _, p := range ov.pins {
 		l.putPin(p)
 	}

@@ -205,6 +205,38 @@ func TestCopyAtCapStopsWithoutSkipping(t *testing.T) {
 	}
 }
 
+// Without room on the disk a frame is not taken, a new copy is not begun, and nothing is
+// written. It is no cap: with room the same frame is next. A frame that the copy has needs none.
+func TestCopyWaitsForRoomOnTheDisk(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	var asked []int
+	free := true
+	l.room = func(size int) bool { asked = append(asked, size); return free }
+	l.open()
+	f, other := newForeign(t, origins[0]), newForeign(t, origins[1])
+	one, two := f.next(), f.next()
+	l.ingest(one)
+	free = false
+	for range 2 {
+		if rep := l.ingest(two); rep.Action != Blocked || rep.Through != 1 {
+			t.Fatalf("without room: %+v", rep)
+		}
+	}
+	if rep := l.ingest(other.next()); rep.Action != Blocked || l.rcv.Status(other.stream) != (Status{}) {
+		t.Errorf("a new copy without room: %+v", rep)
+	}
+	if rep := l.ingest(one); rep.Action != Duplicate {
+		t.Errorf("a frame that is there: %+v", rep)
+	}
+	if st := l.rcv.Status(f.stream); st.State != StateOK {
+		t.Errorf("%+v", st)
+	}
+	free = true
+	if rep := l.ingest(two); rep.Action != Appended || asked[len(asked)-1] != len(two) {
+		t.Errorf("with room: %+v, asked %v", rep, asked)
+	}
+}
+
 func TestCutsInAnotherHistoryAreWrittenAbsent(t *testing.T) {
 	l := newLab(t, segment.OriginLimits{})
 	slot := func(seq byte, serial uint64) *record.SelectedRef {

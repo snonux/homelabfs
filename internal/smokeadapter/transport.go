@@ -2,6 +2,7 @@ package smokeadapter
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -64,6 +65,8 @@ type command struct {
 	// timeout(1) otherwise waits for every descendant, a detached one too, and ends all of
 	// them at the limit; with --foreground it knows only the command itself.
 	daemon bool
+	// output is how much it may print, if not maxOutput.
+	output int
 }
 
 // Transport sends commands to the machines of one step's volume. It is used by one
@@ -211,7 +214,7 @@ func (t *Transport) run(ctx context.Context, m Machine, c command, stdin []byte)
 		limit += " --foreground"
 	}
 	line := fmt.Sprintf("%s -k %d %d %s", limit, killSeconds, seconds, c.line)
-	r, started, err := t.exec(ctx, t.argv(t.machines[m], line), stdin)
+	r, started, err := t.exec(ctx, t.argv(t.machines[m], line), stdin, cmp.Or(c.output, maxOutput))
 	switch {
 	case !started:
 		err = refused("ssh did not start: %w", err)
@@ -234,10 +237,10 @@ func (t *Transport) run(ctx context.Context, m Machine, c command, stdin []byte)
 
 // exec runs ssh and reports whether it started. The error is nil if ssh ended by
 // itself, whatever its status, and all it printed was kept.
-func (t *Transport) exec(ctx context.Context, args []string, stdin []byte) (Result, bool, error) {
+func (t *Transport) exec(ctx context.Context, args []string, stdin []byte, most int) (Result, bool, error) {
 	running, stop := context.WithCancel(ctx)
 	defer stop()
-	out := &capped{left: maxOutput, stop: stop}
+	out := &capped{left: most, stop: stop}
 	cmd := exec.CommandContext(running, t.ssh, args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SSH_AUTH_SOCK=" + t.agent}
 	cmd.Dir = t.dir
@@ -250,7 +253,7 @@ func (t *Transport) exec(ctx context.Context, args []string, stdin []byte) (Resu
 	var exit *exec.ExitError
 	switch {
 	case over:
-		return r, started, fmt.Errorf("more than %d bytes of output", maxOutput)
+		return r, started, fmt.Errorf("more than %d bytes of output", most)
 	case ctx.Err() != nil && err != nil:
 		return r, started, errors.Join(ctx.Err(), err)
 	case errors.As(err, &exit) && exit.Exited():

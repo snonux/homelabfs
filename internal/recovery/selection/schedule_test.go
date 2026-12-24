@@ -92,6 +92,7 @@ func k4() *scenario {
 	s.in.Reports = nil
 	s.closed(o1, 3, 4)
 	s.closed(o2, 3, 4)
+	s.disks(nodeA, o1, o2)
 	return s
 }
 
@@ -127,6 +128,7 @@ func TestScheduleK4StagedResolution(t *testing.T) {
 		s := k4()
 		s.choose(4, o2, 14, false)
 		s.source(holder(o2, 14))
+		s.disks(nodeA, o1, o2)
 		sl := wantSlot(t, Select(s.in), 4, OutcomeNoEffect, BasisDecline)
 		if sl.Class != recovery.ClassDecline || sl.Choice == nil {
 			t.Fatalf("decline slot = %+v", sl)
@@ -154,6 +156,7 @@ func TestScheduleK4CommitAdoptedWithoutCertificate(t *testing.T) {
 	s := k4()
 	s.choose(4, o2, 14, true)
 	s.source(holder(o2, 14))
+	s.disks(nodeA, o1, o2)
 	sl := wantSlot(t, Select(s.in), 4, OutcomeCommit, BasisCommit)
 	if sl.Class != recovery.ClassPending || sl.Protected {
 		t.Fatalf("adopted slot = %+v", sl)
