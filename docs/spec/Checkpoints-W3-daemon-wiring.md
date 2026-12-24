@@ -226,8 +226,13 @@ Proof
    then `checkpoints_blocked` rises, no data is lost, and the creators do not
    converge until this node writes, a trim gives the loan back, or the next lifetime
    begins with another journal. The price of a used-up loan: about 150,000 more
-   files, which every start reads, and which a peer gets before the next frame of
-   this node: about 10 minutes at 256 frames a second (calculated).
+   files, which a peer gets before the next frame of this node: about 10 minutes at
+   256 frames a second (calculated). A start reads each of them about three times:
+   54 s with the files in memory (measured), longer from a cold disk. And until a
+   trim **every delivery pass at rest**, one a second, takes 0.65 s and allocates
+   636 MB, and about 210 MB of memory stay taken (measured; 1 ms and 4 MB with 512
+   checkpoints). Every lifetime can use up a loan of its own, and all of them stay.
+   So a cheap pass at rest is a gate before this key runs longer than about a day.
 
    *Who gives the loan back:* only a trim of this node's own stream, since the loan is
    counted from the retained instances. What holds an instance holds what it borrowed:
