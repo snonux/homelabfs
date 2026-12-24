@@ -2,7 +2,8 @@
 
 > **What:** the independent review of `cw3-a2` at `cdeea3ae` against `06a94fb9` (drop at the
 > merge). **When:** before merging it, and before A3 builds on its reads. **Sections:**
-> verdict, blocking, conditions, non-blocking, the author's six points, tests, not checked.
+> verdict, blocking, conditions, non-blocking, the author's six points, tests, not checked;
+> then the second look at `0a703dd4` and `09b4117f`, whose verdict is the one that counts.
 
 Report only; no reviewed file was changed. "Tried" means: run in a test of this review
 (branch `cw3-review-a2-tests`) or by hand where it says so. "Read" means: from the code only.
@@ -121,5 +122,110 @@ The quick set with lint passed on `92305efd` (211 s).
   their source or documentation, or output made up for the test.
 - The real daemon was run on Linux only, for `nfs-status`, `status` and `inspect`.
 - The author's own tests as such, the full suite, and the race detector.
+
+Host: `vm`.
+
+# Second look: `0a703dd4` against this report, and `09b4117f` as new code
+
+Tests: `cw3-review-a2-tests`, on top of `09b4117f`. "Measured on FreeBSD" means: on 15.1 in a VM,
+on ZFS and UFS, by the author's side and reported to this review, not run by it.
+
+## Verdict of the second look
+
+**PASS with conditions.** All conditions of the first look are met. D1 and D2 are new. D2 concerns
+every node that serves NFS, so it belongs before the merge. D1 belongs before A3.
+
+## BLOCKING of the second look
+
+None.
+
+## The conditions of the first look
+
+| | Met | How it was seen |
+|---|---|---|
+| C1 one volume proves all | yes | `needs` names every subject; two volumes and three subjects of L01 (tests read and run) |
+| C2 L01 without authorization | yes | `authorize` stands before every operation that is built |
+| C3 the real daemon is never ready | yes | the binary of `09b4117f`, serving, gives `owner-ready` (by hand) |
+| C4 `/var/run` | yes | `/var/db/homelabfs-smoke`; another path and a memory disk are refused |
+| N1 to N7 | yes | read; the tests that held them now hold the cure. N3 is not complete: D1 |
+
+## New conditions
+
+**D1. `hidden` goes by the order of the table, not by who is mounted on whom (low to medium,
+before A3).** The kernel lists mounts in the order in which they were made. Compared with where
+the kernel really leads, in 200 random stacks each (tried, kernel 6.18):
+
+- Without a moved mount no hidden one passes, but a visible one is refused in 72 of 2588
+  judgements: if a mount that is hidden itself lies at a directory between.
+- After one `mount --move` 90 hidden ones pass, and 187 visible ones are refused.
+
+L01 is still safe, as the probe compares the mount ID of what it opened (read). Steps without
+the probe have only this rule. **Fix:** walk down from the root: at each directory go on to the
+mount whose parent ID is the present one, as long as there is one. That walk is `walk` in the
+test; it was right in every case, moved or not.
+
+**D2. The digest is taken before `nfs-serve` catches its signals (medium, now).** The start of the
+real daemon took 0.135 s instead of 0.016 s here, all of it before `nfsServeSignals` (tried, a
+binary of 40 MB in the cache). A `SIGUSR1`, "fail for good", that arrives in that time is lost:
+sent after 10 to 120 ms, the old daemon was `BLOCKED` each time and the new one went on
+`SERVING` (by hand, three times each). The comment there promises the whole lifetime. With
+`nfs_csi` it is the same order (read); there the supervisor passes no `SIGUSR1` on before the
+daemon is ready. The read has no limit and does not end with `SIGTERM` (read), so a disk that
+hangs now holds up a start for a value that only `nfs-status` shows. **Fix:** take the digest in
+the background, once the export answers, and report it empty until it is there; the adapter
+refuses an empty one already. At the least, catch the signals first.
+
+## NON-BLOCKING of the second look
+
+**D3. On FreeBSD the same path twice does not prove the same file (low).** The comment says that
+the kernel names the path "only while that path still leads to the running file". Its source for
+15.1 does that check for the name that the program was started by. If the check fails it falls
+back to the name cache, whose answer it does not check. So the path can lead to another file if
+something was mounted over its directory, or if the process has another root directory than the
+file. A replacement that is undone between the two questions passes too. `binarySHA256` then
+gives the other file's digest (tried with a stand-in for the kernel's answer; the cases
+themselves are read, not measured). To be mistaken for the candidate, the candidate must be that
+other file. A real proof is to compare device and inode of the open file with those of the
+process's text, which `kern.proc.filedesc` or `kern.proc.vmmap` should give. Or correct the
+comment.
+
+**D4. The probe's report is judged without its own claims (low).** A report with an empty `checks`,
+or with another `root_file_id` than the one it was sent, passes (tried). The pinned probe prints
+neither. Require both; it costs two comparisons.
+
+**D5. The Stage 1 files are read a second time without their digest (low, read).** The request's
+check hashes them, `VerifyStage1` then opens them again by path. `ReadArtifact` closes that gap.
+
+## The five attacks
+
+1. **`binarySHA256`.** *Linux:* a real process whose file was replaced, deleted, renamed with
+   another in its place, or whose directory was swapped, always gave the right digest (tried).
+   *FreeBSD:* renamed, started through a hard link, and its hard link deleted: the right digest;
+   replaced, deleted, and a replaced target of a symlink: none (measured on FreeBSD). An
+   interpreter would give the interpreter's digest, which is not the candidate's (read). A daemon
+   started inside its jail is safe, as the kernel looks from the jail's root (read). Left: D3.
+2. **`hidden`.** Both exist: D1.
+3. **`authorize`.** No way past it. Only the exact phase `cleanup` outlives the plan, and it still
+   needs candidate, record and a plan that has begun (ten cases tried). The phase cannot be
+   chosen: a request's step must be the plan's own (read). There is no last time for cleanup, as
+   in the runner. The exported `Open` does not ask for authorization; only tests use it.
+4. **`mountedRoot`.** Fifteen altered reports did not pass, among them other devices, inode numbers
+   as text, as a float or rounded, names given twice and errors in other forms (tried). Left: D4.
+5. **`runNFSServe` and the two fields.** The split changes nothing else: only `FrontendInfo` is read
+   later, after the admin socket is there, and it does not change (read). A digest that fails
+   gives a warning and the volume is served (read). Slow: D2. Readers: the admin client, the
+   supervisor and the lab scripts take unknown fields (read; I found no strict one). An older
+   daemon shows an empty digest through the new command and is refused.
+
+## NOT CHECKED in the second look
+
+- FreeBSD by this review. Not measured by anybody: a jail or chroot, nullfs, and a replacement
+  exactly between the two questions.
+- The order of the mount table on the kernel of Rocky; the walk of D1 does not depend on it.
+- A digest from a slow or hanging disk was not tried, only read.
+- The full suite, the race detector, and the lab.
+
+The quick set with lint passed on `96d80446` (183 s). The tests against the kernel need root and are
+skipped without it; here they ran as root.
 
 Host: `vm`.
