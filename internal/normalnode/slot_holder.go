@@ -84,7 +84,9 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 	if err != nil {
 		return err
 	}
-	if done, err := c.published.again(ctx, to, r.Payload.(record.MemoryAcceptance).Grant); done || err != nil {
+	accepted := r.Payload.(record.MemoryAcceptance)
+	h, open := c.machine.Holder()
+	if done, err := c.published.again(ctx, to, accepted, open && h.Slot == accepted.Slot); done || err != nil {
 		return err
 	}
 	if err := next(ctx, a.Ref); err != nil {
@@ -134,6 +136,19 @@ func (r *Replication) SlotWait() error {
 		return nil
 	}
 	return fmt.Errorf("WAITING(slot-holder): node %v has not ended slot %d; every other write is refused until it does, or until a new authority", h.Launch.Node, h.Slot.Serial)
+}
+
+// AnswersFault reports on A the first published slot whose answer could not be put into
+// the answers table, or nil. Its origin still gets the answer, from the memory role.
+func (r *Replication) AnswersFault() error {
+	cl := r.clientClosure()
+	if cl == nil {
+		return nil
+	}
+	if err := cl.published.unfinished.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 // clientClosure is A's closure for the installed authority, or nil on another

@@ -25,7 +25,8 @@ import (
 //     Anything else, or the deadline, fails as before.
 //
 // A publication that fails removes the record it added; a record that
-// already existed (a resend) is kept.
+// already existed (a resend) is kept. One that succeeds completes the entry, so
+// that A can answer for the slot without its frames.
 type publishingView struct {
 	sequencer.View
 	log *PublishedLog
@@ -51,7 +52,9 @@ func (v publishingView) Publish(ctx context.Context, e logicalview.Evidence) err
 			err = v.View.Publish(ctx, e)
 		}
 	}
-	if err != nil && added {
+	if err == nil {
+		v.log.finished(e)
+	} else if added {
 		v.log.forget(e.Selected)
 	}
 	return err

@@ -221,7 +221,7 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 - 2a: `replication/origin/resume.go` (what the holder sends again, and its clean end),
   `sequencer/holder.go` (who holds the slot, the denial of those behind it),
   `normalnode/slot_holder.go` (the bounded wait, repeated frames, CANCEL, the status),
-  `published.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
+  `answers.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
 - 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`,
   `InstallAuthority` and `daemoncli/authority.go`; `earlier_report.go` (what the nodes tell
   A, and A's wait for it).
@@ -490,14 +490,34 @@ retirement; nothing is retired):
   proven checkpoint has, each new slot allows one more try within a second, and after a
   failure of the store's disk there is one every 2 s without a new slot: a full view makes none.
   The same cut keeps its checkpoint ID, so these tries do not pile up files.
-- *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
-  It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
   *Open, before 6c5:* a damaged checkpoint at the last slot of a full view. No new slot can replace
   it, and the tries only read it again.
+- *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
+  It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
 - *A hang* of more than 30 s is in A's log, each one, whatever failed before, and again every hour
   that it lasts: at most 120 lines an hour. The producer's errors that differ only in a slot or a
   digest count as one. The observation has `Since`, `Proven` and `ProvenCut`, and takes `Current`
   from the store.
+
+**6c1, built** (`answers.go`; below the key of the client path; nothing is released): A's table of
+published slots replaces the two maps of `published.go`. An entry has no payload, about 375 bytes with the maps: the cut, the
+references of grant, result and A's RESULT_ACCEPT, and the three fields that the bytes of the
+acceptance need besides.
+
+- *The result of a published slot again*, or its DURABLE, gets the first PUBLISHED and RESULT_ACCEPT
+  again, byte for byte. Both come from the entry, without the frame store, the memory role or
+  a disk. If the entry does not give the exact bytes, nothing is sent and the session ends.
+- *It is compared, not kept.* Other bytes at its position are a conflict. A new fragment, choice or
+  result for a published slot is refused and not kept; one that A still holds is answered as
+  before. A new frame that the memory role refuses is dropped; only one whose obligation
+  went to another node stays.
+- *An entry that would not give the exact bytes* stays incomplete, and A's log names the slot. The
+  memory role then gives the first acceptance, and PUBLISHED comes from it and the cut.
+- *Only published slots are in it.* While `Publish` fails after an accepted result, the slot stays
+  selected and the origin's repeat ends it, as before.
+- *Without the client path* the table has the cuts alone, for readers, and nothing else changes.
+
+It is per authority, in RAM, and never drops an entry; until 6c3 the view's 63 slots bound it.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
 holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with
@@ -513,7 +533,7 @@ simulation with stop, kill and restart at each step belongs to 6d and 6e.
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a and 6b are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 and 6c1 are built.
 
 | # | Content | Proof |
 |---|---|---|
