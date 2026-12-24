@@ -320,6 +320,11 @@ which replaces `TestTrimKillMidRewriteFailsClosed`).
   one in four must reach it (default 60 seeds; `HFS_CRASH_SEEDS`). With the
   growth fix of db5 reverted it was refused in 1 of 600 seeds, so it is a
   soak and the named cases stay the proof.
+- **Nothing in flight (`quiet_test.go`).** `grow` and `lostCommit`, which copy a
+  serving volume without a child, run in lockstep too (`attachInStep`,
+  `stepApplies`). `quiet` takes a sign, never a pause: each cut layer dropped, the
+  trim at the record's floor; after 2 minutes it fails and names what did not end.
+  A test that needs frames after the record mixes an older index in.
 - **Blocked stop (task 0c5).** `TestStopSeedsBlocked` (`blocked_stop_test.go`)
   has no kill. A seeded step of the journal writer (a write, a sync, a step
   of a rotation) fails, the service blocks and stops normally. The stop
