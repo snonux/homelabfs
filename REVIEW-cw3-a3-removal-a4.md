@@ -133,11 +133,11 @@ The questions asked:
 ## Tests
 
 - `removal_attack_test.go`, `workload_attack_test.go`: green.
-- **Red on purpose**, in the last commit, alone: `TestRemovalOfANeighboursControl` (R1),
-  `TestRemovalLinkAfterTheMark` (R2), `TestProbeReadsBackFromTheServer` (P1). Do not merge that commit before the
+- **Red on purpose**, in the last two commits, alone: `TestRemovalOfANeighboursControl` (R1),
+  `TestRemovalLinkAfterTheMark` (R2), `TestProbeReadsBackFromTheServer` (P1). Do not merge those commits before the
   cures.
 - `python3 tools/quickset.py` with lint passed on `b687971d`, the commit before the red one, in 342 s,
-  with 279 s for the package (P4). On the red one, `08f19f98`, vet and lint pass.
+  with 279 s for the package (P4). On the red ones, up to `795ce191`, vet and lint pass.
 
 ## Not checked
 
