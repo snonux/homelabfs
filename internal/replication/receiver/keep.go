@@ -86,12 +86,14 @@ func (r *Receiver) departedState(s record.OriginStream) *copyState {
 // behind, may be written again: the copy was verified in full in this lifetime
 // and still holds everything the checkpoint claims. A copy that is damaged, gone
 // or shorter keeps its old checkpoint, and the own stream stays pinned: nobody
-// delivers the frames again, so a lower one would only hide the loss.
+// delivers the frames again, so a lower one would only hide the loss. If the copy
+// lost frames of a higher one in an earlier stream, that stream keeps the higher
+// one, and the latest is written again all the same.
 func (r *Receiver) departedReady(ctx context.Context, c *copyState) bool {
 	if c.src == nil && c.err == nil {
 		r.loadDeparted(ctx, c)
 	}
-	if c.src != nil && c.err == nil && c.state == StateOK && !c.gated {
+	if c.src != nil && c.err == nil && !c.gated && !slices.Contains(c.missing, c.ck.last) {
 		return true
 	}
 	c.blocked = true
@@ -107,7 +109,7 @@ func (r *Receiver) loadDeparted(ctx context.Context, c *copyState) {
 		err = r.reconcile(ctx, c)
 	}
 	if ctx.Err() != nil {
-		*c = copyState{stream: c.stream, state: StateOK, ck: c.ck} // look again
+		*c = copyState{stream: c.stream, state: StateOK, ck: c.ck, highest: c.highest} // look again
 		return
 	}
 	if err != nil {

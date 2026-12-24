@@ -87,3 +87,39 @@ func TestCatchUpAdminReplyFits(t *testing.T) {
 		}
 	}
 }
+
+// Whatever the texts are and however long each list is, the reply fits, says how many elements
+// each list lost, and keeps the first of the copies on which the node does not rest.
+func TestAdminReplyFitsWithAnyContent(t *testing.T) {
+	for name, text := range map[string]string{"control bytes": "\x01", "no UTF-8": "\xff", "markup": "<", "wide": "\u2028", "plain": "x"} {
+		for _, n := range []int{0, 1, 3, 20, 100} {
+			x := cutText(strings.Repeat(text, 4096))
+			most := func() (out []string) {
+				for range n {
+					out = append(out, x)
+				}
+				return out
+			}
+			lag := admin.ReplicationLag{Stopped: x, Disconnected: most(), Ledger: &admin.Ledger{State: x}, Retention: &admin.Retention{Refused: most()},
+				Retirement: &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x}}
+			for range n {
+				lag.Entries = append(lag.Entries, admin.LagEntry{ReplicaNode: x, StreamOrigin: x, StreamJournal: x, State: x, Causes: []string{x}})
+				lag.Retention.Streams = append(lag.Retention.Streams, admin.RetentionStream{StreamOrigin: x, Blocked: []string{x, x}, Undischarged: []string{x, x}, Error: x})
+				lag.Copies = append(lag.Copies, admin.RefusedCopy{StreamOrigin: x, StreamJournal: x, Reason: x, Needs: x})
+			}
+			fitLag(&lag)
+			if !lag.Fits() {
+				t.Fatalf("%s, %d of each: it does not fit", name, n)
+			}
+			for list, has := range map[string]int{"entries": len(lag.Entries) + lag.Omitted, "copies": len(lag.Copies) + lag.CopiesOmitted, "disconnected": len(lag.Disconnected) + lag.DisconnectedOmitted,
+				"streams": len(lag.Retention.Streams) + lag.Retention.Omitted, "refused": len(lag.Retention.Refused) + lag.Retention.RefusedOmitted, "retirement": len(lag.Retirement.Refused) + lag.Retirement.Omitted} {
+				if has != n {
+					t.Errorf("%s, %d of each: %s accounts for %d", name, n, list, has)
+				}
+			}
+			if name == "plain" && n > 0 && len(lag.Copies) == 0 {
+				t.Errorf("%d of each: no copy is named", n)
+			}
+		}
+	}
+}

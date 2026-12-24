@@ -50,7 +50,8 @@ type CutEnd struct {
 // so what a kill cuts off was confirmed to nobody, and the origin still has it. A fault of
 // the disk after the sync can look the same ("Limits" in docs/design/Core-client-release.md).
 // confirmed is nil if there is no such word. A cut frame at or before a confirmed one is
-// damage, and so is another frame in the place of a confirmed one.
+// damage, and so is another frame in the place of a confirmed one. If only the first of the
+// two is in the way, the error is also ErrCutConfirmed.
 //
 // Whatever is not surely such an end is refused with the error of the plain open, and
 // nothing is changed.
@@ -104,15 +105,17 @@ func (s *OriginSource) holdsAll(ctx context.Context, confirmed Confirmed, next u
 	if err != nil {
 		return fmt.Errorf("%w: what this node confirmed is not known: %w", ErrNotCutOff, err)
 	}
+	var behind error // the word of a frame that is there decides first: it can show damage
 	for _, ref := range refs {
 		if ref.Sequence >= next {
-			return fmt.Errorf("%w: this node confirmed %s, up to frame %d", ErrNotCutOff, what, ref.Sequence)
+			behind = fmt.Errorf("%w: %w: this node confirmed %s, up to frame %d", ErrNotCutOff, ErrCutConfirmed, what, ref.Sequence)
+			continue
 		}
 		if err := s.holdsConfirmed(ctx, ref); err != nil {
 			return err
 		}
 	}
-	return nil
+	return behind
 }
 
 // holdsConfirmed reads the confirmed frame. If it is not there, that is no proof either.

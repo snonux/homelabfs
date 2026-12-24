@@ -146,9 +146,10 @@ func (c *CatchUp) refusedCopies(r *catchUpRound) (out []receiver.RefusedCopy) {
 // cut end: if the file of the last frame is gone, nothing is cut. A closure checkpoint that
 // cannot be read is no matter here, since CopyExtent reads it again each time. The
 // mark is not one per copy, since a copy can be made after the round began. The receiver
-// forgets that with its next checkpoint, which is a lower one, and so does a later round,
-// which finds that one. The next lifetime looks at the checkpoints of all earlier ones: it
-// either finds the confirmed frame, with its hash, or the loss again.
+// ends a loss once the confirmed frames are back; here it lasts longer, since the receiver
+// does not know what a closure checkpoint covers of a copy without a cut end. The next
+// lifetime looks at the checkpoints of all earlier ones: it either finds the confirmed
+// frame, with its hash, or the loss again.
 func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *catchUpRound, rcv *receiver.Receiver) {
 	covered := map[record.OriginStream]uint64{}
 	cuts, _ := closureCuts(ctx, c.journals.backend, a)

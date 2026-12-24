@@ -405,8 +405,9 @@ installation, also before a second attempt with a rebased ON. As root on f3:
    ```
 
 4. `store-check` with the new program: both digests are the new ones, every line `ok`.
-   If it stopped before the first `mv`, the old programs still stand. Between the two `mv`
-   the pair does not fit, and everything refuses: do the second one.
+   If only `hfs-fence.new` is left, step 3 stopped between its two `mv`: the pair does not
+   fit, and everything refuses. Do the second one. If `hfs-fence-host.new` is there too, it
+   [stopped before the first](#a-replacement-that-stopped-before-its-first-mv).
 5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
    match. The allowlist does not name the helper and stays.
 
@@ -432,3 +433,26 @@ or the guest has started again since: then a new `preflight` of all three guests
 
 After either way move the `.old` files to the run's evidence folder before the next
 replacement.
+
+### A replacement that stopped before its first mv
+
+The old programs still stand, but its `.new` files, and `.old` ones if it came that far,
+block the next try. They may be cut short, so none of them is used again. First compare
+`sha256 -q` of both installed programs with the digests of step 2; if one differs, stop:
+this is another case. Set `e` to the run's evidence folder. Then, as root on f3:
+
+```sh
+(set -eu
+n=/var/db/homelabfs-fence/bin
+if [ ! -d "${e:?is the evidence folder}" ]; then echo "$e is no folder: stop"; exit 1; fi
+if [ ! -e $n/hfs-fence-host.new ]; then echo "the first mv ran, or nothing began: stop"; exit 1; fi
+for f in hfs-fence-host.new hfs-fence.new hfs-fence-host.old hfs-fence.old; do
+  if [ -e "$e/$f" ]; then echo "$e/$f is there: stop"; exit 1; fi
+done
+for f in hfs-fence.new hfs-fence-host.old hfs-fence.old hfs-fence-host.new; do
+  if [ -e $n/$f ]; then mv $n/$f "$e/$f"; fi
+done
+sync)
+```
+
+Then begin again with step 1.
