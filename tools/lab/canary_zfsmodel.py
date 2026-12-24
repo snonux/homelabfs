@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The ASSUMED model of ZFS for the tests of canary-dataset.sh (task qk5).
 
-One file stands in for zfs, zpool, jls, fstat, chmod, rmdir and date, by the
+One file stands in for zfs, zpool, jls, fstat, mount, pgrep, chmod, rmdir and date, by the
 name it is called with. It knows only the forms that canary-dataset.sh uses;
 any other form ends with status 64, so a new call in the tool fails its tests
 until the model, and tools/lab/canary-dataset-vm.sh on real ZFS, know it.
@@ -15,7 +15,11 @@ by the VM script, docs/design/Canary-plan.md, "The dataset tool"):
     read 0 with -p when not set;
   - "zfs destroy NAME" refuses a dataset with children or snapshots and one
     that is busy, and may leave the mount point's directory;
-  - "zfs list -t filesystem,volume,snapshot,bookmark -r" names all of them.
+  - "zfs list -t filesystem,volume,snapshot,bookmark -r" names all of them;
+  - "mount" prints one line "DATASET on DIRECTORY (zfs, ...)" per mounted
+    dataset; the model mounts only where the property says (the review's
+    tests replace it for a dataset mounted elsewhere or covered);
+  - a dataset that is absent is told with "dataset does not exist".
 
 A test's cut: with $FAKE/cut holding "N before" or "N after", the N-th
 changing command kills the calling shell before or after it did its change.
@@ -67,14 +71,25 @@ def change(act):
     at, when = (open(path).read().split() + ['0', ''])[:2] if os.path.exists(path) else ('0', '')
     here = int(at) == n + 1
     if here and when == 'before':
-        os.unlink(path)
-        os.kill(os.getppid(), signal.SIGKILL)
-        sys.exit(137)
+        cut_here(path)
     act()
     if here:
+        cut_here(path)
+
+
+def cut_here(path):
+    """Kills the tool's shell: the caller, or its caller when that is timeout(1)."""
+    pid = os.getppid()
+    if open('/proc/%d/comm' % pid).read().strip() == 'timeout':
+        os.kill(pid, signal.SIGSTOP)  # it must not see its child end and go on
+        pid, stopped = int(open('/proc/%d/stat' % pid).read().rsplit(')', 1)[1].split()[1]), pid
         os.unlink(path)
-        os.kill(os.getppid(), signal.SIGKILL)
+        os.kill(pid, signal.SIGKILL)
+        os.kill(stopped, signal.SIGKILL)
         sys.exit(137)
+    os.unlink(path)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit(137)
 
 
 def lookup(state, name, prop):
@@ -82,6 +97,8 @@ def lookup(state, name, prop):
     ds = state['ds'][name]
     if prop in ('type', 'origin', 'guid'):
         return ds.get(prop, '-'), '-'
+    if prop == 'used':
+        return str(ds.get('used', 98304)), '-'
     if prop == 'mounted':
         return ('yes' if ds['mounted'] else 'no'), '-'
     if prop in ds['props']:
@@ -224,6 +241,24 @@ def zpool(argv):
     print('%d\t%d\t%s' % (pool['size'], pool['free'], pool['health']))
 
 
+def mount(argv):
+    if len(argv) != 1:
+        unknown(argv)
+    state = load()
+    for name in sorted(state['ds']):
+        if state['ds'][name]['mounted']:
+            print('%s on %s (zfs, local, nfsv4acls)' % (name, lookup(state, name, 'mountpoint')[0]))
+
+
+def pgrep(argv):
+    """zrepl runs when the test wrote $FAKE/pgrep."""
+    if argv[1:] != ['-x', 'zrepl']:
+        unknown(argv)
+    if not os.path.exists(FAKE + '/pgrep'):
+        sys.exit(1)
+    print('4242')
+
+
 def read_file(name, header=''):
     """jls and fstat: what the test wrote, or nothing."""
     sys.stdout.write(header)
@@ -258,6 +293,10 @@ def main(argv):
         read_file('jls') if argv[1:] == ['path'] else unknown(argv)
     elif name == 'fstat':
         read_file('fstat', 'USER     CMD          PID   FD MOUNT      INUM MODE         SZ|DV R/W\n') if argv[1:2] == ['-f'] else unknown(argv)
+    elif name == 'mount':
+        mount(argv)
+    elif name == 'pgrep':
+        pgrep(argv)
     elif name in ('chmod', 'rmdir'):
         real(argv)
     elif name == 'date':

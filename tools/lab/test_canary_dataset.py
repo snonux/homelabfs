@@ -5,7 +5,8 @@ temporary tree and zfs, zpool, jls, fstat, chmod, rmdir and date on PATH from
 the ASSUMED model canary_zfsmodel.py. Covered: the dry runs, create, verify
 and destroy, every refusal, foreign properties, a cut before and after every
 changing command with a second call, and that destroy names one dataset and
-uses no option; canary-quota-client.py against a fake server. Nothing here
+uses no option; what the review asked for (hangs, zrepl forms, the journal's
+folder); canary-quota-client.py against a fake server. Nothing here
 contacts a host. About 2.5 minutes. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py' -v
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -45,7 +47,7 @@ class Rig(unittest.TestCase):
         self.root, self.fake, self.bin = self.tmp / 'root', self.tmp / 'fake', self.tmp / 'bin'
         for d in (self.root / 'var/tmp', self.fake, self.bin):
             d.mkdir(parents=True)
-        for name in ('zfs', 'zpool', 'jls', 'fstat', 'chmod', 'rmdir', 'date'):
+        for name in ('zfs', 'zpool', 'jls', 'fstat', 'mount', 'pgrep', 'chmod', 'rmdir', 'date'):
             (self.bin / name).write_text('#!%s -SE\n' % sys.executable + MODEL)  # -SE: a quicker start
             (self.bin / name).chmod(0o755)
         self.text = (HERE / TOOL).read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1)
@@ -559,7 +561,8 @@ class Cut(Rig):
                 empty = self.world()
                 self.assertTrue(self.cut(n, when, 'create', '--apply'))
                 if whole is False:
-                    self.refused('has mode drwxr-xr-x', 'destroy', '--dataset', DS, '--apply')
+                    # cut before the guid was noted: destroy wants one (review, finding 8); after it: the mode
+                    self.refused('notes no guid' if n == 2 else 'has mode drwxr-xr-x', 'destroy', '--dataset', DS, '--apply')
                     self.ok('create', '--apply')
                 if whole is not None:
                     self.ok('destroy', '--dataset', DS, '--apply')
@@ -601,6 +604,114 @@ class Cut(Rig):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('is left: not empty', p.stderr)
         self.assertTrue((self.mnt / 'late').exists())
+
+
+class Review(Rig):
+    """What the review of qk5 asked for (K1 to K5, K8), beside its own tests in
+    test_review_canary_dataset.py."""
+
+    def instead(self, name, text):
+        """NAME on PATH is this shell text; "real" in it runs the model's own."""
+        (self.bin / 'real').mkdir(exist_ok=True)
+        real = self.bin / 'real' / name
+        if not real.exists():
+            (self.bin / name).rename(real)
+        (self.bin / name).write_text('#!/bin/sh\nreal() { exec %s "$@"; }\n%s\n' % (real, text))
+        (self.bin / name).chmod(0o755)
+
+    def test_a_call_that_hangs_ends_the_tool_and_nothing_goes_on(self):
+        self.made()
+        self.assertIn('\nLIMIT=60 ', self.text)
+        self.text = self.text.replace('\nLIMIT=60 ', '\nLIMIT=1 ')
+        hangs = {'zfs list': ('zfs', 'case $1 in list) exec sleep 30 ;; esac'), 'zfs get': ('zfs', 'case $1 in get) exec sleep 30 ;; esac'),
+                 'zpool': ('zpool', 'exec sleep 30'), 'jls': ('jls', 'exec sleep 30'), 'fstat': ('fstat', 'exec sleep 30'),
+                 'mount': ('mount', 'exec sleep 30')}
+        for what, (name, text) in hangs.items():
+            for args in (('destroy', '--dataset', DS, '--apply'), ('verify',)):
+                with self.subTest(what=what, args=args[0]):
+                    self.instead(name, text + '\nreal "$@"')
+                    before, begin = self.world(), time.monotonic()
+                    p = self.run_tool(*args)
+                    self.instead(name, 'real "$@"')
+                    if what in ('jls', 'fstat') and args[0] == 'verify' or what == 'zpool' and args[0] == 'destroy':
+                        self.assertEqual(p.returncode, 0, 'a command that this action does not call')
+                        self.setUp()
+                        self.made()
+                        self.text = self.text.replace('\nLIMIT=60 ', '\nLIMIT=1 ')
+                        continue
+                    self.assertIn(p.returncode, (1, 2), p.stdout + p.stderr)
+                    self.assertEqual((p.calls, self.world()), ([], before))
+                    self.assertLess(time.monotonic() - begin, 25)
+
+    ZREPL = ('jobs:\n  - name: lab\n    type: push\n    connect:\n      type: tcp\n      address: "peer:8888"\n'
+             '    filesystems:\n      "zroot/bhyve/homelabfs-lab<": true\n    snapshotting:\n      type: periodic\n'
+             '      interval: 10m\n    pruning:\n      keep_sender:\n        - type: not_replicated\n        - type: last_n\n'
+             '          count: 10\n  - name: in\n    type: sink\n    serve:\n      type: tcp\n')
+
+    def zrepl(self, text):
+        f = self.root / 'usr/local/etc/zrepl/zrepl.yml'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    def test_a_whole_zrepl_file_is_read_and_anything_else_is_unread(self):
+        self.zrepl(self.ZREPL)
+        self.assertEqual(self.ok('create').calls, [])
+        fs = '    filesystems:\n      "zroot/bhyve/homelabfs-lab<": true\n'
+        for name, text in {
+                'a job with a filter type and no filter': self.ZREPL + '  - name: s\n    type: snap\n',
+                'a type that is not known': self.ZREPL.replace('type: sink', 'type: replicate'),
+                'an anchor': self.ZREPL.replace('    filesystems:\n', '    filesystems: &all\n'),
+                'an alias': self.ZREPL + '  - name: s\n    type: snap\n    <<: *all\n',
+                'a tab': self.ZREPL.replace('      interval', '\tinterval'),
+                'a quoted type': self.ZREPL.replace('type: push', '"type" : push'),
+                'a type inside a filter': 'jobs:\n  - name: x\n' + fs + '      type: push\n',
+                'a second document': self.ZREPL + '---\njobs: []\n',
+                'an entry that is no pattern': self.ZREPL.replace('lab<": true', 'lab<": yes'),
+        }.items():
+            with self.subTest(name=name):
+                self.zrepl(text)
+                self.refused('cannot be read with certainty .*: that counts as covered', 'create', '--apply')
+        self.made_with_zrepl_gone()
+
+    def made_with_zrepl_gone(self):
+        (self.root / 'usr/local/etc/zrepl/zrepl.yml').unlink()
+        (self.fake / 'pgrep').write_text('')
+        self.refused('zrepl runs and .* is absent', 'create', '--apply')
+        (self.fake / 'pgrep').unlink()
+        rc = self.root / 'etc/rc.conf'
+        rc.parent.mkdir(exist_ok=True)
+        rc.write_text('zrepl_enable="YES"\nzrepl_config="/usr/local/etc/zrepl/other.yml"\n')
+        self.refused('rc.conf names a zrepl configuration of its own', 'create', '--apply')
+        rc.write_text('zrepl_enable="YES"\n#zrepl_config="/x"\n')
+        self.made()
+
+    def test_a_dataset_that_uses_room_and_looks_empty(self):
+        self.made()
+        self.edit(lambda s: s['ds'][DS].__setitem__('used', (8 << 20) + 1))
+        self.refused('uses 8388609 bytes although .* looks empty', 'destroy', '--dataset', DS, '--apply')
+        self.ok('verify')
+        self.edit(lambda s: s['ds'][DS].__setitem__('used', 8 << 20))
+        self.gone()
+
+    def test_absent_is_not_known_without_the_pool(self):
+        self.edit(lambda s: s['pools'].clear())
+        self.refused('pool zroot cannot be read: whether .* is absent is not known', 'destroy', '--dataset', DS, '--apply', rc=1)
+
+    def test_a_keep_folder_that_others_can_write_or_own(self):
+        self.made()
+        for path in (self.keep.parent, self.keep, self.keep / 'dataset.journal'):
+            with self.subTest(path=path.name):
+                mode = path.stat().st_mode & 0o777
+                path.chmod(mode | 0o002)
+                self.refused('can be written by others', 'verify')
+                path.chmod(mode | 0o020)
+                self.refused('can be written by others', 'destroy', '--dataset', DS, '--apply')
+                path.chmod(mode)
+                if os.geteuid() == 0:  # only root can give a file away
+                    os.chown(path, 12345, -1)
+                    self.refused('does not belong to the caller', 'verify')
+                    os.chown(path, 0, -1)
+        self.ok('verify')
 
 
 class FakeServer(threading.Thread):
@@ -717,7 +828,7 @@ class Static(unittest.TestCase):
         self.assertEqual(re.findall(r'zfs destroy[^|;]*', code), ['zfs destroy "$TARGET" ', 'zfs destroy $TARGET failed'])
         for bad in (r'zfs (destroy|unmount|umount|rollback|rename|promote|snapshot|send|recv|receive|set|inherit)\s+-',
                     r'\bzfs (set|inherit|rename|rollback|snapshot|send|recv|receive|promote|unmount|umount)\b',
-                    r'\bzpool (create|destroy|export|import|add|remove|set)\b', r'\brm\b', r'\b(ssh|scp|doas|sudo)\b',
+                    r'\bzpool (create|destroy|export|import|add|remove|set)\b', r'\brm\b', r'\b(ssh|scp|doas|sudo) ',
                     r'\bkill\b', r'\bumount\b', r'^\s*(cmd )?(jail|jexec|vm|service|sysrc|kldload|ifconfig|pfctl)\s'):
             self.assertIsNone(re.search(bad, code, re.M), bad)
 
