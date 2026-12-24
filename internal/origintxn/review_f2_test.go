@@ -337,8 +337,9 @@ func all(record.NormalRef) bool { return true }
 
 // F1. The history was recovered once, with every answer in it. The next A issues one grant, whose
 // Baseline is the hash of that history, syncs it and ends. Then W's disk is set back into the first
-// authority. The grant on A's disk names a history with the commit; Recover reads it and returns one without.
-func TestReviewF2ShowsTheBaselineOfAnOpenGrantIsNotCompared(t *testing.T) {
+// authority. The grant on A's disk names a history with the commit, so one without it is refused. Before the
+// cure, 64 of 116 lengths returned it without an error.
+func TestReviewF2TheBaselineOfAnOpenGrantIsCompared(t *testing.T) {
 	t.Parallel()
 	w := newSyncWorld(scenarios[0].begin(t))
 	w.end()
@@ -380,8 +381,8 @@ func TestReviewF2ShowsTheBaselineOfAnOpenGrantIsNotCompared(t *testing.T) {
 		silent++
 	}
 	t.Logf("%d of %d lengths: the answered commit is gone, no error, and a grant that was handed in has another baseline", silent, len(whole)-1)
-	if silent == 0 {
-		t.Fatal("cured; turn this test round")
+	if silent != 0 {
+		t.Fatal("an answered commit is lost without an error")
 	}
 }
 

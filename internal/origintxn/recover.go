@@ -305,12 +305,12 @@ func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 		h := g.header
 		in.Frontier.Through = max(in.Frontier.Through, h.Slot.Serial)
 		last[h.OriginLaunch] = max(last[h.OriginLaunch], h.Slot.Serial)
+		if err := g.restsOn(baseline); err != nil {
+			return err
+		}
 		if _, ok := c.chosen[ref]; !ok {
 			in.Grants = append(in.Grants, unchosen(g))
 			continue
-		}
-		if h.Baseline != baseline {
-			return fmt.Errorf("%w: serial %d rests on another history than the one recovered before it", ErrContradiction, h.Slot.Serial)
 		}
 		switch g.rec.Payload.(type) {
 		case record.TxnHome, record.TxnLifetime:
@@ -322,6 +322,9 @@ func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 		in.Grants, phases = append(in.Grants, sg), append(phases, phase)
 	}
 	for _, g := range c.ledger {
+		if err := g.restsOn(baseline); err != nil {
+			return err
+		}
 		if _, known := c.grants[g.ref]; !known {
 			in.Frontier.Through = max(in.Frontier.Through, g.header.Slot.Serial)
 			last[g.header.OriginLaunch] = max(last[g.header.OriginLaunch], g.header.Slot.Serial)
@@ -346,6 +349,15 @@ func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 		return err
 	}
 	c.cut, c.verdicts = d.Cut, t.Transactions
+	return nil
+}
+
+// restsOn refuses a grant that names another history than the one recovered before its
+// authority. It needs no choice for that: its sequencer started from the history it names.
+func (g grant) restsOn(baseline record.Hash) error {
+	if g.header.Baseline != baseline {
+		return fmt.Errorf("%w: serial %d rests on another history than the one recovered before it", ErrContradiction, g.header.Slot.Serial)
+	}
 	return nil
 }
 
