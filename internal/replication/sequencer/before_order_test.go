@@ -107,7 +107,7 @@ func truncate(size int64) fsapi.Command {
 func (s *transcript) mixed() {
 	f, ctx := s.f, s.t.Context()
 	s.step()
-	op := f.submitBarrier(launchO1, 1) // without a cut
+	f.submitBarrier(launchO1, 1) // without a cut
 	s.step()
 	h := f.appendHandle()
 	f.submit(launchO1, 2, fsapi.Command{Operation: fsapi.Write, Handle: h, Data: []byte("ab")})
@@ -122,7 +122,7 @@ func (s *transcript) mixed() {
 	s.step() // refused
 	f.submit(launchO1, 6, truncate(4))
 	f.submit(launchO2, 7, truncate(3))
-	op = f.submitBarrier(launchO1, 8)
+	op := f.submitBarrier(launchO1, 8)
 	s.slot(launchO1, true)
 	s.did("cancel queued", f.machine.Cancel(f.stream(launchO2.Node), uid(107)), nil)
 	s.step() // the barrier with a cut
