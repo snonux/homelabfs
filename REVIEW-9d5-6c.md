@@ -10,6 +10,7 @@
 - **6c3b (`f6ced16c`): PASS, may be merged.** V1, V2, V4 and V5 are closed.
 - **U1 (`a7e9864d`): PASS, may be merged (it is on for every receiver).** W1 to W3 are for 6c5; see "U1".
 - **U1b (`57a56cc2`): PASS, may be merged (it is on for every receiver).** X1 is one sentence to correct before 6c5; see "U1b".
+- **6c4 (`fc93d4be`): PASS, may be merged (off by default).** X1 to X4 are closed. Y1 and Y2 before the key is used (6c5); see "6c4".
 
 # Design 6c
 
@@ -617,3 +618,82 @@ hard maximum and has no key for it, so this cannot happen there. Worth a comment
    damage. `cut_test.go` keeps its sweep in one instance and has a second one with a seal.
 
 It merges with main without a conflict. Of the author's tests I ran `TestCatchUpCutSeal`, and two of mine from 6c2 again. Not done: the full suite, the lab, a real power cut on ZFS.
+
+# 6c4
+
+`fc93d4be` against main, with `55b81baf` (X1 to X4). Tests: branch `9d5-review-6c4-tests` (`6a3f9d5e`), `internal/normalnode/r9d56c4_test.go` and
+`internal/daemoncli/r9d56c4_test.go`.
+
+**Verdict: PASS, may be merged.** I found no way to a claim that is missing, wrong or from an unverified source, and none to a gap or an
+overlap. The deviation from D6 is right. Y1 and Y2 are about memory and time; they must be cured before 6c5 makes the key useful. Y3 and Y4 are small.
+
+## Findings
+
+**Y1 (before the key is used). A pass takes more memory than it reserves.** The 25.4 MB are called what a pass "needs at most". They are not, for two
+reasons:
+- *The largest writes.* The author's measurement has writes of 12 KiB; a client may send 16 KiB. With those, 63 claims and a full
+  ledger, one capture took 28.5 MB (`TestR9d56c4MemoryOfTheLargest`; with 12 KiB 20.5, as the author has it).
+- *The history.* A capture holds every frame of all three streams since slot 1 (`readOwn`, `readCopyWhile`), and `passBytes` does not count
+  them. Writes of 16 KiB, everything proven retired after each pass, a nearly empty ledger: 21.6 MB at slot 80, 32.7 at 160,
+  43.0 at 240, 60.6 at 320 (`TestR9d56c4MemoryOverTheHistory`). The only bounds are 256 MiB for A's stream and 256 MiB for the copies.
+
+The holding of the frames is from 6b; new is a reservation that says it covers the pass. Nothing is lost: A only uses memory that no
+budget knows, on a guest with 2 GiB. Without 6c6 a volume ends at about 460 mutations, which keeps it below about 100 MB (my
+estimate). After 6c6 nothing does. *Cure:* count the frames, or better do not hold them: the manifest needs their positions and hashes, not
+their bytes. Raise the share of the claims for 16 KiB. The daemon's memory pool has little left for either: with view, answers, 63
+large writes and a pass, 62.3 of 67.1 MB are taken. Until then, correct "at most" in `Core-client-ledger.md` and at `passBytes`.
+
+**Y2 (before the key is used). Reading everything twice does not scale.** Measured here, in memory and without a disk: read and decoded 73 MB/s,
+read and hashed 695 MB/s (`TestR9d56c4ReadingRate`). Near a full ledger 2 x 430 MB are then about 12 s of one core for each pass, and 860 MB
+from the disk, on the lab's guests certainly more; from 30 s on each pass is reported as late. Clients are not held up
+directly. But with 6c5 the view has room for 63 slots per pass: at 12 s that is about 5 writes a second, and a faster client waits or gets
+`NoSpace`. With one write a second a pass comes every 32 slots and takes a third of a core. *Cure I would require:*
+1. Decode and check each claim artifact in full once in the producer's lifetime: when it is written and read back, or when it is first met.
+2. After that, in each pass only its hash, and once, not twice: what the pass read whole before it wrote need not be read again in the proof. The
+   proof reads what is new: claim artifact, baseline, manifest, `CURRENT`. That is about 0.6 s instead of 12, plus the disk.
+3. If the disk is still too slow: a few old artifacts per pass in turn. That weakens "proven", so it needs a sentence in the design. It is defensible:
+   an old artifact was read whole before its claims were retired, and reading it again finds damage but cannot heal it.
+
+Measure a pass at a full history on the lab before the key is offered.
+
+**Y3 (text). The missing key is never named where it can go missing.** `Configuration.md` says: "the log names the key, and `ledger` says
+`MISSING(all_origin_retirement)`". A daemon reads its keys at the start. A restarted A refuses its authority for the data on its disk, so the producer has
+no authority, never opens the store and never comes to that check. Steps (`TestR9d56c4KeyGoneAfterARestart`): publish with the key, stop, remove it, start: no
+byte changes, which is right, but log and status do not name the key. The author's test takes the key away from a running node. Say in the text
+that this comes with `6d`/`6e`, or let the refusal at the start look.
+
+**Y4 (for whoever gives out leases beside clients). `checkpointLease.VerifyArchive` takes a version 2 for whole without its claims.** It calls
+`baseline.Decode` alone, and trimming rests on it. It cannot happen today: the producer with leases excludes the client path. When that changes
+(`hb5`, 6e) it must read the claim artifacts too, else frames go whose claims are damaged. A comment there now is enough.
+
+## The eight questions
+
+1. **The deviation is right; do not go back to D6 as written.** What a base must give is the claims, and those are held to more than a manifest's proof
+   would add: every byte to the hash that the baseline names, the baseline to the manifest, the manifest to its digest, each slot to the cut of the one before, the last to
+   the cut. The first new claim must name the base's very cut, certificate included. So a gap, an overlap or another history does not pass.
+   - *Authority:* the producer refuses a store whose current checkpoint is another authority's, so a chain has one. *Cluster and closure* are
+     in each artifact's head and in each manifest. *Lifetime:* a new A does not get its authority over old data.
+   - *A proven checkpoint that contains an unproven one:* its proof reads all of the old artifacts itself and does not rest on the base's. It is as good as any.
+   - For 6c5: over a version 1 the producer compares the IDs of the claims that both have; over a version 2 it compares nothing but the joint. The
+     comparison of whole claims before `Retire` (D4) is therefore needed, not a second safety.
+2. **Holds.** 16 seeds of 34 commands: names that are not UTF-8, random bytes, refused creations and writes, full disks, power cuts, new producers, retirements. Each time the
+   restored view and A's live one gave the same bytes in one comparison (files, IDs, objects, allocations, sources, frontiers), and every claim was
+   byte for byte the one the view had when it was new. Artifacts exchanged, repeated, one too many or too few, or of another length: refused. The answers I
+   checked by reading; the author's comparison is byte for byte.
+3. **Holds.** A full disk from each step on, with and without a power cut, for the two hard passes: the first version 2 over a version 1 whose claims were retired, and one that
+   goes back behind a damaged one. Every time the next pass was proven, had every claim and could be restored. One read that fails once, at each of the 10
+   reads of a pass over retired claims: refused or passed over, and the next pass is proven. The sweep deletes only `tmp-` files, and nothing deletes an
+   artifact that no manifest names.
+4. **Clean, by reading.** The old `Decode` builds the header it expects with version 1, so a version 2 is `ErrInvalid` before any section is read. The old producer would call the
+   current checkpoint damaged and write a version 1 over it, but only from a view that has every claim, else it refuses; and a restarted A
+   publishes nothing. New code reads version 1 as before, and without the key refuses version 2 by name (but Y3).
+5. **No: Y1.**
+6. **Not near a full ledger: Y2.** Writes are not held up: with the read of an artifact hanging, 8 writes took 60 ms, and the view takes 63 of the largest writes
+   beside a reserved pass as without one. A change of authority ends a pass between two artifacts.
+7. **Closed, all four.** X1: A answers "unknown", never "none", and the asker waits. X2: the copy stays lost until the confirmed frame is back with its hash, and the cut
+   seal has its condition. X3: the error is noted and the copy opens; my test was turned to check that. X4: the comment is there.
+8. **Nothing changes, by reading.** Without the key `ranged()` is false: nothing is reserved, version 1 is encoded by the same code, no claim artifact is
+   written, and the due rule is the old one. `Get` now marks an artifact as durable for every store; that is right, since the directory was synced at `Open`.
+
+It merges with main without a conflict. My tests ran with `-race`, those of memory and rate without. Of the author's I ran `TestCheckpointMemory`.
+Not done: the full suite, the lab, a pass over 430 MB on a real disk, old software run on a version 2.
