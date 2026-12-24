@@ -191,3 +191,47 @@ func TestInstallationCheckBesideABroker(t *testing.T) {
 		}
 	}
 }
+
+// Finding W2 of the review of mb5-local: the check knows pools by their names only.
+// A second pool on the stick with the hosts' keys, on a file inside the first pool
+// or on any device that can be pulled out passes it. The sheet has to name the
+// device. When this fails the gap is closed: turn it round.
+func TestKnownGapTheCheckDoesNotSeeWhatThePoolLiesOn(t *testing.T) {
+	t.Parallel()
+	i := installed(t)
+	const onTheStick = "keys/homelabfs-fence-copy"
+	i.mounts["/keys"] = Mount{"zfs", "keys", "/keys"}
+	i.mounts[i.copyDir] = Mount{"zfs", onTheStick, i.copyDir}
+	i.props[onTheStick] = i.props["zroot/hfs-fence"]
+	if got := i.failed(); len(got) != 0 {
+		t.Errorf("the check sees it now: %q", got)
+	}
+}
+
+// A copy whose pool is not there (a stick pulled out, or not imported at a boot)
+// leaves its empty mount point, in the root file system or not at all: the check
+// fails, and the guard's exclusion refuses before anything starts.
+func TestACopyWithoutItsPoolIsRefused(t *testing.T) {
+	t.Parallel()
+	i := installed(t)
+	empty := filepath.Join(t.TempDir(), "copy")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	i.copyDir = empty
+	i.mounts[empty] = Mount{"zfs", "zroot/ROOT/default", "/"}
+	if got := i.failed(); !slices.Contains(got, "copy: on another pool than the store") || !slices.Contains(got, "copy: allowlist.bin") {
+		t.Errorf("findings %q", got)
+	}
+	for _, dir := range []string{empty, empty + "-not-there"} {
+		if x, err := ExcludeUnprivileged(i.dir, dir); err == nil {
+			t.Errorf("excluded with the copy %s", dir)
+			_ = x.Close()
+		}
+		// The refusal left no lock behind.
+	}
+	names, err := os.ReadDir(empty)
+	if err != nil || len(names) != 0 {
+		t.Errorf("something was made in the empty mount point: %v %v", names, err)
+	}
+}
