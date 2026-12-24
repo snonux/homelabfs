@@ -1,6 +1,6 @@
 # PASS with conditions: a node's side of `D3`, `D4`, `C1` and `C2`, `ad5-t5` bfafee9d
 
-> **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fe0adc0e, `ad5-promise-sync` in it) merged in.
+> **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fdca8ec0, `ad5-promise-sync` in it) merged in.
 > **When:** before the merge, and before T6 sends a request or a daemon makes a `Node`.
 > **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran.
 
