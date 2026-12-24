@@ -12,6 +12,11 @@
 | --- | --- | --- |
 | D1 | G1: the trimming node asks for room before it begins a *release* of its own | before the first trim |
 | D2 | G2: file the output of the ZFS measurement, and measure once with 2 to 4 MiB left too | before the first trim, or before a lab window relies on the floor, whichever is first |
+| D3 | take `internal/daemoncli/review_floor_test.go` from `hb5-review-floor-tests` | with the merge |
+
+**D3 is a fault of my own test, which you merged.** `TestReviewShowsAnOldAnswerPassesTheFloor` raced the machine against 5 s and
+failed here in the quick set under load (528 KiB were left when the answer was renewed); the code is not at fault. Now the answer is renewed only
+after the disk is full: 4 of 4 runs pass, after 11 s each. So "an answer 5 s old" in your text is what I measured in the first look, not what the test does now.
 
 **Many awaited checkpoints cannot eat the room of an open write (test).** 300 streams with a release each, a node with only what it keeps, each frame
 taking the most that one may take (130 KiB): 16 are written, then the rest wait, and exactly one whole slot is left, also when
@@ -44,7 +49,7 @@ small things, no condition:
 
 **Not checked:** real ZFS; a real trim on a small disk; two slots really in doubt at one slot of room. **Ran:** the tests above and five wrong variants
 of the code, each noticed by a test. They are on `hb5-review-floor-tests`: `internal/normalnode/review_floor_test.go`,
-`internal/replication/receiver/review_floor_test.go`. Quick set: still running. Full race suite: not run, by the rule.
+`internal/replication/receiver/review_floor_test.go`. Quick set of 662cd261: PASS, 416 s (more than the 5 minutes of the rule, since it covers all that `hb5-floor` has beyond the `main` I had here); the run before it failed on D3 alone. Full race suite: not run, by the rule.
 
 # The first look, 8149f405
 
