@@ -14,7 +14,8 @@
 //     inferred from another.
 //  2. Guard. Every VM the Plan fences must have its own broker tombstone
 //     that revokes the fenced launch and equals the binding its
-//     attestation signed. The evidence's single guard revision and digest
+//     attestation signed, and passes fencebroker.FirstCheck: no later
+//     launch was allowed before the end was seen. The evidence's single guard revision and digest
 //     must equal DeriveGuard over exactly those tombstones.
 //  3. Pins. A request's run must equal the Plan's run (and the binding's)
 //     and its recovery must equal the Plan's transition. Exact matches,

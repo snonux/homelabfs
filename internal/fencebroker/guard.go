@@ -2,7 +2,6 @@ package fencebroker
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -100,11 +99,8 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	return b.audit(EventRecoveryLaunch, auth.SHA256, vm, 0, t.grantDetail())
 }
 
-// Current implements codec.GuardState: the attested guard must be the
-// VM's durable tombstone at the same revision and exact bytes, and the
-// other records must not know a later one. The end of the attested launch l must have been
-// seen before a later launch was allowed, which may have run (Takeover, part 8, T2): the tombstone
-// holds no recovery grant, and seenInTime counts those that it held before. It is only the first check of an attestation.
+// Current implements codec.GuardState: it is FirstCheck in the broker, which also records an
+// incident that it meets.
 func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -112,17 +108,7 @@ func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBindin
 	if err != nil {
 		return b.met(vm, err)
 	}
-	if !v.exists {
-		return fmt.Errorf("%w: VM %v has no tombstone", ErrIncident, vm)
-	}
-	if g.Guard != v.guard.Guard || g.Revision != v.guard.Revision || g.SHA256 != sha256.Sum256(v.raw) {
-		return fmt.Errorf("guard of VM %v is at revision %d, attested %d", vm, v.guard.Revision, g.Revision)
-	}
-	if r := v.guard.Recovery; r != nil {
-		return fmt.Errorf("%w: the attested tombstone of VM %v, revision %d, holds a grant for the later launch %v: no proof of an earlier one is accepted",
-			ErrHistory, vm, g.Revision, r.Launch.Launch)
-	}
-	return v.seenInTime(vm, l, g)
+	return v.firstCheck(vm, l, g)
 }
 
 // Resolve implements codec.Resolver over the stored signed attestations.

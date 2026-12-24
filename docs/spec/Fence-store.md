@@ -481,7 +481,8 @@ tombstone that holds a recovery grant, and it counts the grants before (L2, L3).
 **The count:** each revision of a tombstone is a grant or a revocation, so the grants up to the attested one are its revision less its revocations. From L's own first grant on, all
 of them must be grants of L, by the audit. If L was never granted, it is older than the first tombstone, and there
 must be none. So a wrong request before L's stop costs no proof, whatever it revoked, and a later launch counts also if L
-was revoked only after it. The recorded stop asks the same.
+was revoked only after it. The recorded stop asks the same, and `launchverify`, which has only a reader,
+asks `FirstCheck`, the same function as `Current` (L1).
 
 **L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's
 launch is another thing with an incarnation of its own. Without a join record of the two, which

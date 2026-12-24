@@ -1,18 +1,19 @@
 package launchverify_test
 
 import (
+	"errors"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/emergency/launchverify"
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Finding L1 of the review of mb5-k1k2 (REVIEW-mb5-authorizer.md, sixth part): this package compares the
-// guard itself and never asks GuardState. So it accepts a proof that the first check of the
-// broker refuses: the end of the old launch was seen after a later launch was granted (K2). When this
-// fails the gap is closed: turn it round.
-func TestKnownGapLaunchEvidenceTakesAnEndSeenAfterAGrant(t *testing.T) {
+// Finding L1 of the review of mb5-k1k2 (REVIEW-mb5-authorizer.md, sixth part), closed: this package asks the
+// first check of the broker, so both refuse a proof when the end of the old launch was seen after a
+// later launch was granted (K2).
+func TestLaunchEvidenceRefusesAnEndSeenAfterAGrant(t *testing.T) {
 	t.Parallel()
 	const vm = 0x11
 	var old codec.NodeLaunch
@@ -40,10 +41,10 @@ func TestKnownGapLaunchEvidenceTakesAnEndSeenAfterAGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.broker.Current(rid(vm), old, g); err == nil {
-		t.Fatal("the first check of the broker takes it")
+	if err := w.broker.Current(rid(vm), old, g); !errors.Is(err, fencebroker.ErrHistory) {
+		t.Fatalf("the first check of the broker: %v", err)
 	}
-	if err := w.check(); err != nil {
-		t.Errorf("%v: the gap is closed", err)
+	if err := w.check(); !errors.Is(err, launchverify.ErrRefused) || !errors.Is(err, fencebroker.ErrHistory) {
+		t.Errorf("%v", err)
 	}
 }
