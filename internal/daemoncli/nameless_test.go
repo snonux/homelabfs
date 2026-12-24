@@ -75,7 +75,9 @@ func TestNamelessKeyChangedOverARestart(t *testing.T) {
 			for _, now := range []bool{!on, on} {
 				set(now)
 				s.start(everyFourSlots())
-				s.install(0, 1)
+				if now != on { // the second start finds the authority file
+					s.install(0, 1)
+				}
 				s.refuses(0, "origin-v3", "closure-v3")
 				said, l := strings.Contains(s.logs[0].String(), key), s.ledger(0)
 				if now != on && (!said || l == nil || l.State != state) {
