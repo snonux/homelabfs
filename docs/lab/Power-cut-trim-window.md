@@ -213,7 +213,11 @@ In a container, on 2026-12-24, without the lab:
   `lo`, and with the rules of section 4. `PASS all`, 12 of 12 rounds, in 5 min: `trimmed-start` 10
   samples, `first-trim` 12, each with a second segment to unlink, `daemon` 12 of 12 volumes right
   and 5 of 6 cuts in a start. The start of round 10 had no frame to redo and passed
-  `recover.l0-committed`: no sample, and round 5 had the point.
+  `recover.l0-committed`: no sample, and round 5 had the point. A further run met the zeros that
+  ext4 may leave behind the last synced byte, in the start of round 5: refused, with everything
+  acknowledged in front of them. The rehearsal excuses that
+  ([why](Power-cut.md#8-rehearsal-without-the-lab)); `judge` does not, and on ZFS
+  it would be a FAIL. The three runs had 5, 5 and 3 of 6 cuts in a start of the daemon.
 - **`TestReviewShareOfStarts`**: a `daemon.starts` job has a start open for 78 % of the time in the
   container (the review measured 76 %). Not measured on the guest.
 - `TestRealDaemonCutsATornTail`: the real `volume-repair-tail` on a daemon volume with half a frame.

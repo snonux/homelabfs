@@ -325,15 +325,7 @@ func TestLoopCut(t *testing.T) {
 		return all
 	})
 	for _, e := range all {
-		for i, r := range e.Results {
-			if r.Zeros != nil {
-				t.Logf("round %d %s: zeros from %d to %d of the journal, state after %d of %d", e.Round.Number, r.Job, r.Zeros.At, r.Zeros.Size, r.At, r.Logged)
-				e.Results[i].Outcome, e.Results[i].Tail = OutcomeTorn, r.Zeros
-				if m, ok := e.Acks.Missed[r.Job]; ok { // the start under the recorder met them too
-					e.Acks.Missed[r.Job] = Miss{Error: m.Error, Torn: true}
-				}
-			}
-		}
+		excuseZeros(t, e)
 	}
 	whole := PlanRound("rehearsal", "/x", 1, 0, Options{Trim: true}).Supported() == nil
 	for _, v := range JudgeCuts(all, Options{Trim: true}) {
@@ -341,6 +333,21 @@ func TestLoopCut(t *testing.T) {
 		lacks := !whole && (v.Name == CasePace || v.Name == CasePointer || v.Name == "all")
 		if v.Verdict != Pass && v.Verdict != Counted && (!lacks || v.Verdict != Inconclusive) {
 			t.Errorf("%s is %s", v.Name, v.Verdict)
+		}
+	}
+}
+
+// excuseZeros is the excuse of the rehearsals on ext4, and of nothing else.
+func excuseZeros(t *testing.T, e RoundEvidence) {
+	t.Helper()
+	for i, r := range e.Results {
+		if r.Zeros == nil {
+			continue
+		}
+		t.Logf("round %d %s: zeros from %d to %d of the journal, state after %d of %d", e.Round.Number, r.Job, r.Zeros.At, r.Zeros.Size, r.At, r.Logged)
+		e.Results[i].Outcome, e.Results[i].Tail = OutcomeTorn, r.Zeros
+		if m, ok := e.Acks.Missed[r.Job]; ok { // the start under the recorder met them too
+			e.Acks.Missed[r.Job] = Miss{Error: m.Error, Torn: true}
 		}
 	}
 }

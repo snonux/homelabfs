@@ -215,6 +215,27 @@ func TestAStartThatSkippedL0IsAFinding(t *testing.T) {
 	}
 }
 
+// TestZerosAreExcusedInARehearsalOnly: a trimmed start that met zeros under the recorder
+// is a FAIL for the judge, and a torn tail for the rehearsal on ext4.
+func TestZerosAreExcusedInARehearsalOnly(t *testing.T) {
+	e := madeUp(12, Options{Trimmed: true})
+	for i := range e {
+		x := result(e, i, "first")
+		e[i].Acks.Count["first"], x.Logged, x.At = firstAcks, firstAcks, firstAcks
+	}
+	delete(e[4].Acks.Held, "start")
+	e[4].Acks.Missed = map[string]Miss{"start": {Error: "at 5405: journal format 2: magic"}}
+	x := result(e, 4, "start")
+	x.Outcome, x.Zeros = OutcomeRefused, &Tail{File: "s", At: 5405, Size: 6415}
+	if v := verdictOf(t, JudgeCuts(e, Options{}), CaseTrimmedStart); v.Verdict != Fail {
+		t.Errorf("%+v", v)
+	}
+	excuseZeros(t, e[4])
+	if v := verdictOf(t, JudgeCuts(e, Options{}), CaseTrimmedStart); v.Verdict != Pass {
+		t.Errorf("%+v", v)
+	}
+}
+
 // TestLoopCutTrimmed is TestLoopCut for the cases of this file and for the real daemon,
 // which it builds.
 func TestLoopCutTrimmed(t *testing.T) {
@@ -231,11 +252,7 @@ func TestLoopCutTrimmed(t *testing.T) {
 		if n == 12 {
 			openLast(t, &e)
 		}
-		for i, r := range e.Results {
-			if r.Zeros != nil { // ext4, see TestLoopCut
-				e.Results[i].Outcome, e.Results[i].Tail = OutcomeTorn, r.Zeros
-			}
-		}
+		excuseZeros(t, e)
 		all = append(all, e)
 		l.tidy(e.Round)
 	}
