@@ -3,8 +3,8 @@
 > **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver), and what a node says about its copies (partly built); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> `client_retire.go`, `copy_extent.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
-> whose last frame was cut off, Before 6e (conditions 2, 3 and 6 are built, the others are for later). This summary is not normative; the text below decides.
+> `client_retire.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
+> whose last frame was cut off, Before 6e (conditions 2 to 6 are built, 7 is for later). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
@@ -199,9 +199,10 @@ frame writes the same seal again. Surely a cut seal is only this, and all of it 
 
 **Refused as before**, with the old error and not a byte changed: a last frame of full length with wrong bytes, or
 one with zeros for a part of its magic, version, stream or sequence; the beginning of another frame; a whole frame with wrong
-length fields; frames behind it, or one missing before it; a cut frame in a sealed instance; a frame that this
-node confirmed by a receiver checkpoint or that its closure checkpoint covers, or another one than confirmed before it; a seal for which one of the points above does not hold; and any cut frame or seal while one of this node's earlier journals does
-not open, or its closure checkpoint cannot be read, because then nobody knows what it confirmed.
+length fields; frames behind it, or one missing before it; a cut frame in a sealed instance; another frame than the
+confirmed one before it; a seal for which one of the points above does not hold; and any cut frame or seal while one of this node's earlier journals does
+not open, or its closure checkpoint cannot be read, because then nobody knows what it confirmed. If only one thing is wrong, that this node confirmed
+the cut frame or a later one, the copy opens as *lost*, and the cut frame stays in place too (4 below).
 
 **Who learns that the copy is shorter.**
 
@@ -221,11 +222,11 @@ checkpoints. If the disk lost synced bytes *and* the checkpoint, the copy just e
 
 A receiver checkpoint is not the only thing that rests on a copy (W4). A *closure checkpoint* of A and a *release* of the memory role
 rest on synced frames of A's copy that no receiver checkpoint may name yet. No kill and no power loss cuts those. A fault of the disk
-after the sync can. What the closure checkpoint covers then stays where it is, and the copy closed (6 below). A frame that only a release rested on
+after the sync can. What the closure checkpoint covers then stays where it is, and the copy is lost (4 and 6 below). A frame that only a release rested on
 is set aside like a cut one: O still has it and sends it again, but until then
 A has it neither in the copy nor in the memory role. So the log says only what the code knows: the frame "is in no receiver checkpoint of this node".
 
-What was set aside is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`).
+What was set aside when a copy was opened is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`). In a lost copy it is (4 below).
 An honest origin cannot send another one: its own stream has one frame per number. The bytes are kept for whoever wants to compare.
 
 **Still open.**
@@ -252,7 +253,7 @@ first: 6e, a recovery or new authority that asks how far a copy goes, or a trim.
 |---|---|---|
 | 2 and 3 | Only what a node asks and answers, with what 3 needs of 5: what this lifetime ever saw confirmed. Nothing on a disk, nothing in the receiver. 3 needs 2, since a cut own stream is one of its causes | built |
 | 6 | One more refusal when a copy is opened, and the end of each copy compared with the manifest, since a last file that is gone is no cut frame. It needs neither 4 nor 5, and keeps more bytes in place than before. In `segment.OpenCutCopy`, `receiver/cut.go` with its `Config`, and `copy_extent.go` | built |
-| 4 and 5 | The repair of a lost copy. Never one without the other: 4 alone would bring a cut copy back and call it whole too early. In the receiver and `segment` | next; 5 also changes copies without any new key |
+| 4 and 5 | The repair of a lost copy. Never one without the other: 4 alone would bring a cut copy back and call it whole too early. In the receiver and `segment` | built; 5 also changes copies without any new key |
 
 6 came before 4 and 5 because the number of 3 was not good for a recovery without it.
 
@@ -284,29 +285,48 @@ says how far a copy goes: a number, or *unknown* (own stream cut, copy failed, r
 - *0 is a number.* It means a copy that is open, whole and empty and of which no checkpoint in the node's own streams says more. A stream without such a copy is unknown.
   A node whose disk was replaced, own journals included, answers 0 too once the origin has made contact: 0 is not "never had anything".
 - *Of a trimmed or resynced copy the number is its end.* The frames below its base are gone.
-- *A loss counts for the whole lifetime of the daemon*, whatever the receiver says after its next checkpoint, also when all frames are back.
+- *A loss counts for the whole lifetime of the daemon*, also when all frames are back and the receiver has ended it (5).
   Only the next start compares the confirmed frame with its hash and ends it. `TestCopyExtentStaysUnknownAfterALoss`.
 - *So does a round that could not see a loss.* While an own stream does not open, the receiver finds none and writes a lower checkpoint, which hides the loss from
   the next round, also when that stream opens then. So each copy stays unknown until the next start, and the status says so under A's name. A copy in conflict that
   lost frames gets the lower checkpoint too, so every copy that ends before its checkpoint counts as lost (`r9d56c5b_test.go`).
-- *Both are the answer only:* `Holds`, the receiver's own state and the producer end the loss as before (5).
+- *Both are the answer only:* `Holds`, the receiver's own state and the producer end the loss once the confirmed frame is back (5).
 - *The number alone is not enough for a recovery.* It knows what receiver checkpoints confirmed and, since 6, what the current closure checkpoint covers. A frame that only
   a release rested on, and that a fault of the disk cut or took away, leaves a smaller number and no doubt. So nothing may take a slot for never written
   by this number alone: who asks must also hear from O.
 
 **4. A lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
-copy is refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
+copy was refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
 once O has sent the very frame of that number, with the confirmed hash where one is known, and the bytes on the disk are its beginning. If O no
 longer has it, the copy stays refused. So it opens up to its last whole frame as *lost* and moves nothing until O's frame is there; the lower
-checkpoint that this node writes tells O where to begin. Until this is built an operator must first make sure that O has the frame.
-`TestLostCopyCutFrameWaitsForO`: other bytes, another hash, O without the frame: not a byte changes. `TestLostCopyRepairKilledAtEachStep`.
+checkpoint that this node writes tells O where to begin.
+`TestLostCopyCutFrameWaitsForO`: other bytes, another hash, O without the frame: not a byte changes. `TestLostCopyRepairKilledAtEachStep`. Built together with 5, see there.
 
 **5. That repair does not end the loss (X2).** If this node confirmed frame 5 and the cut frame was 4, the copy still ends before 5 once 4 is
 there. It stays reported as lost, and counts for no more than it has, until 5 is back with the confirmed hash. A cut *seal* meets the
 same refusal (`TestR9d5U1bSealCutWhileALostCopyIsFilled`), and there is no cut frame that O could send. It may be set aside only once
 O has shown that it still has the frames behind the seal, up to the confirmed one with its hash; then the same holds until that frame is back. Default: it stays refused.
-The highest frame ever confirmed is looked up over all checkpoints in this node's own journals, and `Holds` refuses until it is back. Today the first
-lower checkpoint ends the loss for the rest of the launch; that changes for every lost copy, on every node. `TestLostCopyStaysLost`: 4 is back, 5 not yet.
+The highest frame ever confirmed is looked up over all checkpoints in this node's own journals, and `Holds` refuses until it is back. Before, the first
+lower checkpoint ended the loss for the rest of the launch; that changed for every lost copy, on every node. `TestLostCopyStaysLost`: 4 is back, 5 not yet.
+
+*4 and 5 are built,* without any key (`receiver/lost.go`, `segment.OpenHeldCopy`, `segment.ReleaseHeldFrame`). Decided while building:
+
+- *What must come back* is the last frame that the latest receiver checkpoint names, that of the highest one, and, if the end looked cut off, the one that the closure
+  checkpoint covers. Each counts with its hash. When all are there the copy is good again; the frames between them follow from the order.
+- *Another frame at such a place is a conflict,* like another frame for one that is there: the frame is kept in quarantine, the copy unchanged and blocked until
+  somebody decides. The same holds for a frame that does not begin with the cut bytes. Before, a lost copy took any valid frame of its origin there.
+- *The cut frame is compared right before the move,* read anew from the disk. The move is the one of `OpenCutCopy`, and the bytes go to the same place. A kill between the move and
+  the write of the whole frame leaves a copy that is only shorter, and still lost.
+- *Until then nothing can be written over it.* The copy is opened as if the file were not there, and refuses a new file of that name.
+- *The daemon's log* says `copy lost frames` at the start, now also that a cut frame waits. When it is set aside later there is no line of its own; the next start names it as `cut writes kept`.
+- *A frame that a closure checkpoint covers* is treated alike, so the cut frame of 6 no longer closes a copy. If the last covered file is gone altogether, or the cut frame came
+  back and a later covered one did not before a restart, the receiver does not know of the loss. `CopyExtent` and the status do (6).
+- *A cut seal stays refused,* the default above. Nothing in the daemon can ask O whether it has frames without taking them.
+- *A resync does not go over a copy with a waiting cut frame.* It ends with an error that names the frame, as it did when that copy was closed. Without one, a base at or above the lost frames ends the loss.
+
+What this changes on every node: while a copy is lost nobody reads from it, nothing of it is trimmed, and no closure checkpoint of this node that needs its frames is published. If the
+origin released the lost frames, on the word of this very node, that lasts until a resync; before, it ended with the next checkpoint and only one log line told it. The own streams keep
+the higher checkpoint for as long. The launch that itself confirmed what is lost says nothing about the copy until the next launch, as before.
 
 **6. A closure checkpoint rests on the copy too (W4).** What the current manifest covers of a stream counts as confirmed, as in 4. If the store
 cannot be read, no cut end of A's copies is set aside; no store at all is not that case. The producer owns the store, and `Open` takes a lock, makes directories and sweeps,
@@ -326,8 +346,8 @@ so the receiver needs a read without all that (`closurestore.ReadCurrent`). `Tes
 - *`CopyExtent` asks it too, for every copy.* A copy that does not have the last covered frame, with its hash, is unknown, and so is each copy beside a store that cannot be read.
   A copy that was made anew within a lifetime counts again as soon as it has that frame. The status does not ask: it would read the store at each question. So it
   does not show a store that cannot be read.
-- *A refused copy stays closed,* also the frames before the cut, as with a receiver checkpoint. No power loss leads there, only a fault of the disk after the sync, or a power loss
-  within a write beside a bad store. An operator sees `this node confirmed it` or `cannot be read` as the reason. 4 opens such a copy as lost.
+- *A copy whose covered frame is cut off* opens as lost since 4 is built. A refused one stays closed, also the frames before the cut. No power loss leads there, only a fault of the disk after the sync, or a power loss
+  within a write beside a bad store. An operator sees `cannot be read` as the reason, or `this node confirmed frames behind it` for a seal.
 - *After a trim* the last covered frame may lie below the base of the copy. Then a cut end is refused, and the extent unknown. With `all_origin_retirement` nothing is trimmed (U3).
 - *Only the current checkpoint of the installed closure counts.* The ones before it cover less.
 
@@ -342,4 +362,4 @@ step of the disk below its copy, C's session lost at every message. `client_rele
 the seeded model with releases and a producer; at the end the frames of every released slot must be on
 both disks after a power loss. `retirement_test.go`: three real daemons, with and without the key.
 `copy_extent_test.go` and `r9d56c5b_test.go`: conditions 2 and 3, over restarts on one disk. `copy_covered_test.go` and
-`receiver/cut_covered_test.go`: condition 6.
+`receiver/cut_covered_test.go`: condition 6. `receiver/lost_test.go` and `segment/origin_source_cut_held_test.go`: conditions 4 and 5.

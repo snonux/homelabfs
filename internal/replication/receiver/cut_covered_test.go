@@ -3,6 +3,7 @@ package receiver
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -64,9 +65,9 @@ func TestCutEndAndAClosureCheckpoint(t *testing.T) {
 		whole  int
 		covers func(f *foreign) *record.NormalRef
 		fails  error
-		reason string // of the refusal, or empty
+		reason string // of the refusal, or empty; "lost" if it opens as lost
 	}{
-		"frame, covered":                        {frame, 3, at(4), nil, "this node confirmed it, up to frame 4"},
+		"frame, covered":                        {frame, 3, at(4), nil, "lost"},
 		"frame, the one before is covered":      {frame, 3, at(3), nil, ""},
 		"frame, nothing is covered":             {frame, 3, none, nil, ""},
 		"frame, another one before was covered": {frame, 3, another, nil, "not the one that this node confirmed"},
@@ -82,6 +83,10 @@ func TestCutEndAndAClosureCheckpoint(t *testing.T) {
 			_, today := segment.OpenRollingOriginSource(t.Context(), l.rcv.copies, f.stream, twoEach)
 			if asked := l.covers(c.covers(f), c.fails); asked != 1 {
 				t.Errorf("asked %d times", asked)
+			}
+			if c.reason == "lost" {
+				l.lostAsItIs(f, LostCopy{Stream: f.stream, Through: 3, Confirmed: 4, Cut: true}, before)
+				return
 			}
 			if c.reason != "" {
 				l.refusedAsToday(f, today, before)
@@ -125,7 +130,27 @@ func TestCutEndNeedsBothWords(t *testing.T) {
 	before = treeOf(t, l.sim, "replica-v3")
 	ref := f.ref(4)
 	l.covers(&ref, nil)
-	l.refusedAsToday(f, today, before)
+	l.lostAsItIs(f, LostCopy{Stream: f.stream, Through: 3, Confirmed: 4, Cut: true}, before)
+	// Both are in the way: frame 4 is missing, and frame 2 is not the confirmed one. That is
+	// damage, not only a loss.
+	l, f = cutLab(t, 3, twoEach)
+	put(t, l.sim, copyFile(f.stream, 4), f.frames[3][:60], true)
+	cfg := l.rcv.cfg
+	wrong, err := record.NormalReference(swapped(f, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = treeOf(t, l.sim, "replica-v3")
+	l.rcv.streams[f.stream].highest = &ref
+	c := l.rcv.streams[f.stream]
+	l.rcv.cfg.Covered = func(context.Context, record.OriginStream) (*record.NormalRef, error) { return &wrong, nil }
+	if _, _, err := l.rcv.openCut(t.Context(), c); !errors.Is(err, segment.ErrNotCutOff) || errors.Is(err, segment.ErrCutConfirmed) || c.held != nil {
+		t.Fatalf("%v, held %v", err, c.held)
+	}
+	l.rcv.cfg = cfg
+	if !maps.Equal(before, treeOf(t, l.sim, "replica-v3")) {
+		t.Fatal("the disk was changed")
+	}
 }
 
 // A whole copy, and one with damage that is no cut end, open or fail as before without a

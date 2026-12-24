@@ -161,6 +161,8 @@ func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
 		return nil, c.err
 	case c.gated || c.state != StateOK && c.state != StateHole && c.state != StateCapped:
 		return nil, fmt.Errorf("state %d, resync pending %v", c.state, c.gated)
+	case len(c.missing) > 0: // and full as well
+		return nil, fmt.Errorf("it lost frame %d, which this node confirmed", c.confirmed())
 	}
 	return c, nil
 }

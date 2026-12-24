@@ -672,6 +672,9 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 		if err != nil {
 			return err
 		}
+		if c.held != nil {
+			return fmt.Errorf("receiver: frame %d of the copy of origin %s is cut off and may not be set aside", c.held.Sequence, sc.Stream.Origin)
+		}
 		stream := sc.Stream
 		_, err = c.src.InstallResync(ctx, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
 			TempName: newTempName, Failpoint: func(point string) error {
@@ -715,6 +718,7 @@ func (r *Receiver) reloadCopies(ctx context.Context, m record.ClosureCheckpoint)
 func (c *copyState) reset() {
 	c.src, c.err, c.state, c.through, c.last, c.holeAt = nil, nil, StateOK, 0, record.NormalRef{}, 0
 	c.pending, c.lostLaunch, c.gated = false, false, false
+	c.closure, c.missing, c.held = nil, nil, nil
 }
 
 // ResyncPhase derives r's phase for policy from durable files alone. owed is

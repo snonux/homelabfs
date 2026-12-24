@@ -89,8 +89,10 @@ writes another own stream, so the receiver also reads its checkpoints in the
 earlier ones; the highest counts. A copy that ends below it is LOST: the log
 says "copy lost frames" with both numbers, in every lifetime until the frames
 are back. The first new checkpoint then names what is still there, and a creator
-that has the missing frames sends them again. One that released them does not:
-then only the log says so. A stream that does not open is not read ("Earlier
+that has the missing frames sends them again. It stays LOST until the confirmed
+frame is there with its hash: no reader, no trim, no `Holds`
+([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
+One that released them does not send them: then the copy stays LOST until a resync. A stream that does not open is not read ("Earlier
 streams").
 
 ## Trims
