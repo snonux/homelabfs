@@ -25,7 +25,7 @@ type adapter struct {
 
 // Serve answers the one request on in with one receipt on out. Built are preflight and L01,
 // which only read, create, the steps in which the probe writes, if the plan switches them on,
-// and L10 after a clean run; every other valid request gets a terminal failure and nothing
+// L10 after a clean run and, if the plan switches it on, after a failed one; every other valid request gets a terminal failure and nothing
 // is sent. An invalid request, and a remote command whose end is unknown, get
 // no receipt but an error.
 func Serve(in io.Reader, out io.Writer) error {
@@ -56,8 +56,12 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 		perform = a.inventory
 	case "L10":
 		if req.PreserveFailedData {
-			receipt.Message = "L10 after a failed run is not built (cw3 A5, docs/Live-smoke-runner.md); nothing was sent"
-			return receipt, nil
+			if !req.Plan.Live.FailedRun {
+				receipt.Message = "L10 after a failed run is off: the plan does not set live.failed_run (docs/Live-smoke-tests.md); nothing was sent"
+				return receipt, nil
+			}
+			perform = a.preserve
+			break
 		}
 		perform = a.cleanup
 	case "L02", "L03", "L04", "L05", "L06", "L09":
