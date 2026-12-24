@@ -69,6 +69,9 @@ func TestReadAnswerBindsTheRequest(t *testing.T) {
 		if err := other.check(); err != nil {
 			t.Fatalf("%s: the request itself: %v", name, err)
 		}
+		if other.digest() == r.digest() {
+			t.Errorf("%s: the same digest", name)
+		}
 		if _, err := ReadAnswer(other, raw); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}

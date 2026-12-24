@@ -2,6 +2,7 @@ package participant
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -248,5 +249,26 @@ func TestStoreIsBounded(t *testing.T) {
 	}
 	if _, ok := s.get(rightsAnswer(t).Key); !ok {
 		t.Fatal("a full store forgot an answer")
+	}
+}
+
+// A caller that gave up does not cut a write short, and the store takes no
+// answer that it would refuse when it is opened again.
+func TestStorePut(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openStore(t, disk)
+	foreign := rightsAnswer(t)
+	foreign.Launch, foreign.Key.Instance, foreign.Results[0].Last = launch(nodeB, life1), id(nodeB), nil
+	if _, err := s.put(t.Context(), foreign); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("answer of another node: %v", err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.put(ended, rightsAnswer(t)); err != nil {
+		t.Fatalf("the caller gave up: %v", err)
+	}
+	disk.Crash()
+	if _, ok := openStore(t, disk).get(rightsAnswer(t).Key); !ok {
+		t.Fatal("the answer is not durable")
 	}
 }
