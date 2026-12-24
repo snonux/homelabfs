@@ -27,6 +27,26 @@ const (
 	StepUnknown
 )
 
+func (s Step) String() string {
+	switch s {
+	case 0:
+		return "no step stored"
+	case StepAccepted:
+		return "ACCEPTED"
+	case StepGuarded:
+		return "GUARDED"
+	case StepStopping:
+		return "STOPPING"
+	case StepObserved:
+		return "OBSERVED"
+	case StepCompleted:
+		return "COMPLETED"
+	case StepUnknown:
+		return "UNKNOWN"
+	}
+	return fmt.Sprintf("step %d", uint8(s))
+}
+
 func (s Step) terminal() bool { return s == StepCompleted || s == StepUnknown }
 
 const maxReason = 256

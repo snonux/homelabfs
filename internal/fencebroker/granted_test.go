@@ -60,7 +60,9 @@ func TestReplacedGrantIsRefusedAfterTheTombstoneAloneIsPutBack(t *testing.T) {
 		t.Fatal("the first grant of A was not killed")
 	}
 	r.restart()
-	r.grant(a)
+	if err := r.b.grantAgain(vm, a, recovery); err != nil {
+		t.Fatal(err)
+	}
 	if err := PermitLaunch(r.store, vm, a); err != nil {
 		t.Fatalf("A as the newest grant: %v", err)
 	}

@@ -181,8 +181,11 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 }
 
 // refused audits a refusal; contradictory records are an incident, unless eventOf says so.
-// Nothing is written beside a record of a newer build.
+// Nothing is written beside a record of a newer build or a damaged proof.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
+	if errors.Is(err, ErrDamagedProof) {
+		return err
+	}
 	if _, newer := readAudits(b.cfg.Store); errors.Is(newer, ErrNewer) {
 		return errors.Join(err, newer)
 	}
