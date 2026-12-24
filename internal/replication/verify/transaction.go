@@ -21,6 +21,10 @@ import (
 // must not call the view.
 type Transactions struct {
 	Frames record.TxnFrames
+	// Runs, off by default, says that ordinary writes and phase slots share one order
+	// (docs/spec/Transactions/05-one-order.md, part 4b): a stage and a claim may then
+	// follow phase slots above the visible cut, once Descends has proved them.
+	Runs   bool
 	Domain func(ctx context.Context, id record.TxnID, d logicalview.Domain, evidence record.Hash) error
 }
 
@@ -42,9 +46,14 @@ func (v *Verifier) transaction(ctx context.Context, c logicalview.Check) error {
 	if !v.follows(previous, cut) {
 		return reject(fsapi.Stale, "transaction does not follow the trusted visible cut")
 	}
-	txn, err := record.VerifyTxnCommitted(v.hash, v.authority.Sequencer, cut, previous, v.txns.Frames)
+	txn, err := record.VerifyTxnCommitted(v.hash, v.authority.Sequencer, cut, previous, v.chain())
 	if err != nil {
 		return evidenceError(err)
+	}
+	if v.txns.Runs { // from the claim down to the visible cut nothing may be missing
+		if err := v.descends(previous, &txn.Before); err != nil {
+			return err
+		}
 	}
 	if !namesBytes(cut.Certificate, c.Evidence.Result) || !namesBytes(txn.Complete, c.Evidence.Proof) {
 		return reject(fsapi.Invalid, "transaction evidence bytes differ from the chain")
