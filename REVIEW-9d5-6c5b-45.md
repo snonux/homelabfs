@@ -144,3 +144,110 @@ six red tests; nothing else failed, also in the whole package of the receiver.
 Not done: the full suite, the lab, FreeBSD, a daemon as a process, the author's own runs except where my cures had
 to be held against them. My kill model loses or keeps unsynced writes and cuts one at a prefix. It leaves out
 writes with holes: those stay refused, which is older than this change.
+
+# Second look: 31445d08
+
+Reviewed: only `31445d08`. Tests: `review2_6c5b45_test.go`, on branch `9d5-review-6c5b-45-look-tests` (on top of it) and, for the
+journal repair, on `9d5-review-6c5b-45-look-tests-main` (a trial merge with `origin/main` 8853cefe).
+
+**Verdict for the merge: PASS with one condition,** G1 below: a change of one number.
+
+**Verdict for the proposal as the base for building: PASS with conditions.** The order (the loss ends first, the repair comes after) and the rule
+(no whole frame is ever set aside) are right. Way 1 can be built now. Way 2 waits for P1 and P2, the repair after a loss for P3, way 4 for P4 to P6.
+
+## The cures
+
+| | Result | |
+|---|---|---|
+| F1 one failed read | met | also beside a real loss of another copy: the whole one gets good, the lost one stays lost (`FailedReadBesideARealLoss`) |
+| F2 texts and status | met, but G1 | the documents promise no resync any more; the status names journal, both numbers and what ends it |
+| F3 resync | met | all copies are looked at first. Rest, older and rare: `InstallResync` can still refuse the second copy because its limits are full, after the first was changed (read) |
+| F4 two hashes | met | |
+| F5, F6, question 6 | met as sentences | |
+
+**G1, condition for the merge: the status can fall silent just then (tried).** A reply over 16 KiB is not cut but refused: "replication lag exceeds
+admin bound". The new list was not added to `TestCatchUpAdminReplyFits`. My largest reply has 15651 bytes without it and
+**17029** with it; the bound is 16384. It needs many lagging streams with long errors at once, so it is rare, but a node with a broken disk
+is where that happens. `TestReview2R45LargestReplyWithRefusedCopies` is red.
+*Cure, tried:* `adminLagEntries` 18 instead of 20 gives 16061 bytes, and both tests pass. The spec's "at most 20 lag entries" changes with it.
+
+## My three changed tests
+
+| Test | As strong as before? |
+|---|---|
+| `LostForGoodStopsTheVolume` | **No, and rightly so.** It asked that all 36 writes pass; now it states the limit. The half without a loss still asks for all 36. The half with a loss wants at least 12 writes, UNAVAILABLE and nothing else, and the journal and frame in the status. It turns red when a way out is built |
+| `AnotherFrameAfterAKill` | **No: it asks the opposite, and that is what I allowed** (cure of F5: a sentence). Kept: the right frame 4 does not count while another one is there. New: the cut bytes are among the evidence exactly once |
+| `StatusOfALostCopyWithoutTheKey` | **Stronger.** Before: any status. Now the exact entry, then the text when the frames are back, then an empty list after the next start |
+
+`ResyncBesideAHeldFrame` was changed as well: it accepted a resync that goes over the waiting frame, and now wants the refusal. That fits the proposal's text.
+
+## The proposal
+
+### Findings
+
+**P1, high for way 2: the confirmed hash proves frame n only (tried).** Frames do not name the one before them. In
+`ConfirmedHashProvesOneFrame` a third node sends another frame 4 and the right frame 5. The copy is good again, also after the next start, with a wrong
+frame 4 in it. The proposal's proof for ways 1 and 2 is "the confirmed hash". For way 1 that is enough, since the origin has one frame per number. For way 2 it is
+not, and not for the origin that gets k to n back.
+*Must say:* each frame from a third node needs its own proof: its hash in some receiver checkpoint, or the same bytes from a second node. If neither is there, wait for the origin.
+
+**P2, medium for way 2: one wrong or late answer closes the copy for good (tried).** `WrongAnswerClosesTheCopy`: another frame 4 from a third node is a
+conflict. After it the origin's own right frame is refused too, also after a restart. Today that is right, since the frame came from its creator. With way 2 one bad node
+would shut way 1. *Must say:* frames of a third node are collected aside and checked, up to n, before the first one goes to `Ingest`; a wrong one is reported and dropped, and is no conflict.
+
+**P3, high for the first row of the table: the repair forgets the loss (tried).** The row says "the repair decides about k as always. No person decides about n". Steps:
+
+1. The origin syncs frame 6, a COMMIT; A has it too. The write is acknowledged. A had confirmed only up to 5.
+2. Both disks lose synced bytes at one power cut: the origin keeps half of 6, A keeps 1 to 4.
+3. The repair refuses, since A has less than it confirmed. Way 1 brings 5 back, and A's loss ends.
+4. New witnesses: A "has the journal up to frame 5". The plan is made, with no word about the loss (`RepairForgetsTheLoss`), and frame 6 is set aside.
+
+The reason to refuse was that A's disk had lost its end. Getting 5 back does not change that. *Must say:* a node that once lost frames of this journal gives no clean witness for later
+frames, also after the loss has ended. Its own streams still show it: a lower checkpoint after a higher one. The journal then stays torn, which stops trims but no writes, or a person decides as in way 4.
+
+**P4, high for way 4: "nothing durable rests on them" does not mean that no acknowledged write is in them (read).** An acknowledgement needs O's synced COMMIT and A's *memory*. If O's disk and
+A's both lost the frame, there may be no other trace. And way 4 starts from the fact that A once confirmed frame n, so the frames did exist, on two nodes. *Must say:* way 4 is always the
+acceptance of a loss, never a repair, and the command says that acknowledged writes can be in t+1 to n.
+
+**P5, medium for way 4: the repair would refuse for ever (tried in part).** In the third row the origin's cut frame k is at or below n. The confirmations of A and B
+name it, and the repair counts each as a finding (`ConfirmationNamesTheCutFrame`). A's new record names it too, and "a loss record" is on the repair's list of names (read). Also a start of the origin
+after A's record makes every witness out of date, so "the same plan goes on" does not hold (read). *Must say:* the repair knows the record and takes it as the settlement of exactly t+1 to n; after a kill the plan is
+made again from the record, not continued.
+
+**P6, medium: two losses at once.**
+
+- *Way 2 wants a sender whose copy is "usable", and a lost copy is not.* A has 1 to 3, B has 1 to 5 and is lost itself since it confirmed 6. B may not send 4 and 5, but it
+  has them whole, so way 4 is shut as well. *Must say:* a lost copy may send the whole frames that it has, each with the proof of P1.
+- *The record is only in P's own stream.* If A and B both lost frames, each needs one, and the origin's bytes move only after both are durable.
+- *The table leaves out cases:* a node has k but not all up to n; n < k and a third node has k whole (the repair says only "a finding"); A lost frames on both sides of k. One sentence closes them: first fetch
+  every whole frame that any node has, then look at the table again.
+- *Two different confirmed frames of one number (F4)* have no way at all: no copy can hold both. The text should say so.
+
+**P7, low: the record must outlive the word that it settles.** The higher checkpoint stays in the earlier streams. If a trim removes the record first, the copy is lost again. It needs a pin. A record that is itself
+lost is no harm: the copy is lost again, and that is the safe side.
+
+### The questions
+
+1. **A kill between the steps.** Ways 1 and 3: right. After each kill the copy is short and lost, or whole, and what was done is not needed again. In way 3 the cut
+   bytes move before the anchor; a kill in between leaves a lost copy without the cut bytes to compare, the known limit of F5. The cut seal: right, if the frames beside it may be fetched anew. Way 4: P5 and P6.
+2. **A wrong or late answer.** P1 and P2. A late "I have none" does no harm: only witnesses of stopped nodes decide in way 4. A frame that arrives after the record is refused by the text; it should also be reported,
+   since it shows that the decision was wrong.
+3. **Two losses at once.** P3, P4 and P6. In ways 1 to 3 the worst is waiting, if P1 is met.
+4. **N5 of `hb5`.** The knot is untied for the volume: way 1 ends the loss and writes go on. For the torn journal see P3. A healed book that says LOST or "unknown" is no witness for "none";
+   the text should name that beside "a node that does not answer".
+5. **Can an operator do harm?** Not with ways 1 to 3, which take no order from a person. With way 4 yes: nothing shows a peer that ran after its witness, a disk that was set back or replaced
+   under the same ID, or an old disk or snapshot that still has the frames. *Must say:* the command asks for old disks and snapshots first. A frame from there with the confirmed hash is as good as one from a node.
+
+### The two open points
+
+*May A rest on its own checkpoint that covers n?* For publishing the next checkpoint, yes, if the store was read whole just then and the covered frame n has the confirmed hash; that alone lets the
+volume write again. For `Holds`, `CopyExtent` and the release of a slot, no: the frames would then be on A's disk only in the form of that checkpoint. It needs its own small review.
+
+*The record of way 4:* journal, t, n, every confirmed hash, the digest of each witness, the starts of each node, and the operator's statement about acknowledged writes.
+
+## What I ran
+
+My six new tests: five pass, one is red until G1 is cured. Those about the proposal state how it is today; whoever builds the ways finds them red.
+On `31445d08`: my 13 earlier tests in their changed form, `TestStatusOfCutCopies` and `TestCatchUpAdminReplyFits` pass. On the trial merge with `main`:
+no text conflict, everything builds, and the `hb5` repair tests pass, N5 among them; G1 is red there too.
+Not run: `quickset.py`, the full suite, lint, the lab, FreeBSD. Nothing of the proposal is built, so its steps were read, not killed.
