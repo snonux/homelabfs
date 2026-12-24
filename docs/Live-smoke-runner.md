@@ -10,7 +10,7 @@
 > The guest path is [local NFS](NFS-guest-path.md). Since the first slice of `cw3`
 > (2026-12-24) the protocol is `hfs-live-v2`; plans, requests and receipts of the
 > 9p version are refused. **The deployment adapter is built in part**
-> (`preflight`, `create`, L01 and L10 after a clean run; only `create` can pass) and
+> (`preflight`, `create`, L01, the probes that write if the plan switches them on, and L10 after a clean run; `create` and L02-L06 can pass) and
 > refuses every other operation, so no smoke run is possible: see [the remaining slices](#remaining-slices-of-the-adapter-cw3).
 > **The replica checks (`replicas-ready`, L07, L08) cannot pass today**, whatever a
 > plan names as `replicas`: a volume served over NFS has none. They are mandatory, so
@@ -380,6 +380,29 @@ identity/readiness before each probe, not just once during L01. Create/L10
 receipts retain the identity observed while publishing/unpublishing that same
 volume; disappearance alone does not prove cleanup.
 
+### Probes that write (slice A4)
+
+L02-L06 and L09 are **off**: without `"guest_writes": true` in the plan's `live` object the
+adapter refuses them before anything is sent. The key is part of the approved hash; left
+out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and after a failed step cleanup is slice
+A5. With it, each step:
+
+1. reads the record of `create` and the ledger: an unknown end stops it;
+2. reads again both systems, the binary, `status`, `nfs-status`, `inspect` and the guest's mount table. Volume,
+   daemon and mount must be those that `create` recorded, and the mount the approved one;
+3. writes `smoke-operation.VOLUME.STEP.json` in the state directory, once: directory, and name, size, SHA-256
+   (for L02 and L04 also owner, L04 mode) of each file that the probe will leave, from the plan alone. For the
+   two SQLite files of L06 only the names, because their bytes are not determined. It says what was to be written, not
+   that it was; if it exists, the step is not run again;
+4. runs the probe once. Exit 0 or 10 with no child left certifies its end; everything else is
+   uncertain and stops all later commands with effects on the volume;
+5. compares the report with the mount, the exact checks, the plan's share of bytes and operations and, in
+   L02, with the record: only there the probe reports what it read back;
+6. asks the daemon again: same volume, binary and generation, so it was not started again meanwhile.
+
+L09 proves only `bounded-mix`. `bounded-lag` has no replicas, `bounded-resources` no used bytes, and
+`health-after` no health of a host; the receipt names all three.
+
 ### The NFS mount check
 
 `nfs` holds the values themselves, and the driver judges them in every per-volume
@@ -519,7 +542,7 @@ these unit tests.
 
 ## Remaining slices of the adapter (`cw3`)
 
-Plan of 2026-12-24. A1 ([SSH transport](#ssh-transport-slice-a1)), and as far as the daemon answers A2 ([preflight and
+Plan of 2026-12-24. [A4](#probes-that-write-slice-a4) is built and off. A1 ([SSH transport](#ssh-transport-slice-a1)), and as far as the daemon answers A2 ([preflight and
 L01](#preflight-and-l01-slice-a2)) and A3 ([create and L10](#create-and-l10-slice-a3)), are built and were never used on a real host; the
 others are not built. Each slice is its own reviewed change, tested without a
 host, off until a reviewed plan pins the adapter. "Missing" is what the daemon at this
@@ -530,7 +553,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
 | A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. No health of a host, for `health-unchanged`, so a real L10 keeps the volume |
-| A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
+| A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
 | A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
 

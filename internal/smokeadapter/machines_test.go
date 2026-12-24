@@ -123,8 +123,8 @@ func (m *machines) programs(t *testing.T, start string) {
 		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
 		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/copy" ] && unlink "$T/mountinfo.copy"; [ -e "$T/superblock-stays" ] || head -n 1 "$T/nfsfs" >"$T/new" && mv "$T/new" "$T/nfsfs"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
 		"lockf":  `[ "$*" = "-s -t 0 9" ] || exit 64; flock -n 9 || exit 75`,
-		// The one use is rootQuery.
-		"python3": `id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
+		// Beside the loader, which runs the real one, the one use is rootQuery.
+		"python3": `case "$3" in *hashlib*) exec env PATH=/usr/local/bin:/usr/bin:/bin python3 "$@";; esac; id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
 	} {
 		if err := writeProgram(m.path("bin", name), "#!/bin/sh\n"+body+"\n"); err != nil {
 			t.Fatal(err)
@@ -139,10 +139,12 @@ func (m *machines) programs(t *testing.T, start string) {
 for remote; do :; done
 case "$*" in *HostKeyAlias=r0*) M=guest;; *) M=host;; esac
 export M T='%s' %s='%s'
+# With -race the fake daemon is this test program, which would sleep a second at each exit.
+export GORACE=atexit_sleep_ms=0
 export PATH="$T/bin:$PATH"
 printf '%%s\n' "$M $remote" >>'%s'
 line=$(printf '%%s\n' "$remote" | %s)
-%s | sh -c "$line" >"$T/out" 2>"$T/err"
+case "$remote" in *hashlib*) cat;; *) %s;; esac | sh -c "$line" >"$T/out" 2>"$T/err"
 s=$?
 %s "$T/err" >&2
 %s "$T/out"
@@ -232,7 +234,11 @@ func fakeDaemon(dir string, args []string) {
 		_, err := os.Stat(ready)
 		fail(err)
 		if args[0] == "status" {
-			fmt.Println(strings.NewReplacer(`"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
+			start, err := os.ReadFile(filepath.Join(dir, "restarted"))
+			if err != nil {
+				start = []byte("at-start")
+			}
+			fmt.Println(strings.NewReplacer("at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
 			return
 		}
 		connections, err := os.ReadFile(filepath.Join(dir, "connections"))
