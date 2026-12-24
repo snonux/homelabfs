@@ -496,3 +496,85 @@ the substance of each already.** Better adjust its text than add sentences.
 | `python3 tools/quickset.py` on `add8d032` | PASS, 325 s, lint included. Its four notes about removed tests are those of the third part |
 
 Not run: the full suite, anything on f3 or on FreeBSD.
+
+# Fifth part: the last look before the merge
+
+Under review: `mb5-recorded-stop-2` at `d67adef4` and its further commit `be656e3e`. Tests: branch
+`mb5-review-last-look-tests` at `d2cb6259`, file `internal/fencebroker/last_look_attack_test.go`. J1, J2a, J2b and the further commit are in
+`REVIEW-mb5-before-run.md`, second part. No product code was changed.
+
+**Verdict: PASS for the merge.** H1 to H4 are cured. Two conditions come due later:
+
+| | Condition | Due |
+|---|---|---|
+| K1 | A refusal says whether the guest is down and the operation open; the comment of `Submit` too | before the broker process answers a caller (step 8) |
+| K2 | `Current` refuses what part 8 says the first check refuses | before a node relies on a first proof |
+
+## H1 to H4
+
+| | Result | How I know |
+|---|---|---|
+| H1 | cured | Without the cure two tests fail. A copy that was put back is still an incident |
+| H2 | cured | The attested revision must be that of L's revocation. That is better than my proposal: it needs no audit record, so no kill can lose it |
+| H3 | cured | Only an answer or a proof as a whole makes a floor; the fields are private |
+| H4 | cured | An inventory that names a launch nobody granted is refused. The limit of an old inventory is in the text |
+
+I took each cure out again, one at a time (overlay, not in any branch). Each time at least one of the tests that were turned round fails.
+
+**`eventOf`.** An interrupted write is the store exactly one revision ahead, with the earlier revocations kept and no
+record relying on it. I removed the ordinal, a state, a request, an audit record and the proof beside such a write
+(`TestNoDamageHidesBehindAnInterruptedWrite`): nothing is permitted, and no recorded stop is given after the
+write was finished by hand. One narrow rest, no condition: `InspectCopy` does not read the ordinal. A lost
+ordinal that is met while a write is interrupted is recorded as a refusal, and as an incident only when it is met
+again after that.
+
+## K1. The error does not say that the guest is down
+
+This comes with the cure of J1. A normal request can now stop the guest and return an error.
+
+1. `Submit` revokes the launch, stops the guest and records its exit.
+2. The look before the proof refuses. `Submit` returns `ErrCollateral` and an empty `Result`.
+3. The same request, refused before anything was done, returns **the same words** and the same empty `Result`.
+   The comment of `Submit` promises only this case: "A refused request returns an error and leaves only an audit record."
+4. A caller that believes it corrects the authorization, which makes a new request. That one gets `ErrConflict` until the
+   old operation has ended.
+
+`TestKnownGapTheErrorDoesNotSayThatTheGuestIsDown`.
+
+- **Can a caller take it for done? No.** There is an error, no outcome and no attestation.
+- **Can it loop? Not for good.** Each repeat is one look and one audit record. No
+  further stop is sent, and the first repeat after the 120 s ends it (`TestACallerThatRepeatsComesToAnEnd`).
+- It can be taken for "nothing happened". Nothing unsafe follows, only a person who is misled. Today nothing outside tests calls `Submit`.
+
+**Fix:** an error of its own around the refusal, such as "the guest has ended, its proof is refused: send the same request
+again", and the same for a refusal after the tombstone. Correct the comment.
+
+## K2. The first check takes what part 8 refuses
+
+Part 8, `t2-guard-continuity`: "An attested tombstone that itself held a recovery grant is refused." No code does that.
+
+1. L's stop ends UNKNOWN. A person gives the proof up. M is granted.
+2. A new request about L ends COMPLETED. Its tombstone holds M's grant.
+3. The verifier with `Broker.Current` accepts this proof (`TestKnownGapTheFirstCheckTakesATombstoneWithAGrant`). It also does if M
+   ran and was stopped before (`TestKnownGapTheFirstCheckTakesAnEndSeenAfterALaterLaunch`).
+4. The later check, the recorded stop, refuses the same launch for good. So an attempt goes on with a close that it
+   cannot confirm at its end.
+
+The node cannot see this: the proof holds only a digest of the tombstone. The sentence is on `main` already, so the merge makes nothing
+worse. **Fix:** `Current` asks what `completedStop` asks: no grant, and the revision at which the launch was revoked. Until then the *Code* note of
+part 8 should say that it is missing.
+
+## The seven tests that were turned round
+
+They are those of H1 to H4, J1 and J2b, and `TestAnswersThatTheTakeoverSpecsRefuse`, now `TestAnswersAsTheTakeoverSpecsDecide`.
+**None was weakened.** Each still makes the same situation and now asks for the opposite result. In the seventh, two cases stay accepted and the
+third, a tombstone with a grant, is refused; that is what part 8 says. Three other tests now send a refused request twice, before and
+after the 120 s, and still end with the same outcome.
+
+## Part 8 against the code
+
+The rest agrees: no proof in the question, the floor as one thing, incidents only after the end, no answer below the floor, and
+who ends each wait. The seven differences of the fourth part are settled. Two remarks, no condition:
+
+- Part 8 does not say that an interrupted write is no incident; `Fence-store.md` does.
+- Its table "who ends it" has no row for a new allowlist; that of `Fence-store.md` has one.
