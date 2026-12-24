@@ -1,4 +1,4 @@
-# How late ZFS counts synced writes in its free space (2026-12-24, FreeBSD VM)
+How late ZFS counts synced writes in its free space (2026-12-24, FreeBSD VM)
 
 For the write floor (`hb5-floor`, task 8l5): a node asks its own disk before a write. If the
 answer comes late, the node can pass its own floor.
