@@ -304,6 +304,10 @@ func (c *CatchUp) reportCuts(rcv *receiver.Receiver) {
 			a.Stream.Origin, a.Stream.Journal, what, a.Path, a.Sequence-1))
 	}
 	for _, k := range rcv.KeptAside() {
+		if k.Err != nil {
+			kept = errors.Join(kept, fmt.Errorf("normalnode: whether ends of cut writes to the copy of node %s's journal %s are kept in %s is unknown; the copy itself is open: %w", k.Stream.Origin, k.Stream.Journal, k.Directory, k.Err))
+			continue
+		}
 		kept = errors.Join(kept, fmt.Errorf("normalnode: %d ends of cut writes to the copy of node %s's journal %s, set aside by earlier starts, are kept in %s", k.Files, k.Stream.Origin, k.Stream.Journal, k.Directory))
 	}
 	if cut != nil {

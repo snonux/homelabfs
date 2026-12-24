@@ -43,6 +43,14 @@ type gcDisk struct {
 	failSpoolUnlink  atomic.Bool
 	inTrim           atomic.Bool                           // set while Exclusive runs
 	step             atomic.Pointer[func(op string) error] // runs before each mutating step of a trim
+	noEvidence       atomic.Bool                           // torn-evidence cannot be listed
+}
+
+func (d *gcDisk) OpenDir(ctx context.Context, name string) (vfs.Dir, error) {
+	if d.noEvidence.Load() && strings.Contains(name, "torn-evidence") {
+		return nil, errInjected
+	}
+	return d.faultDisk.OpenDir(ctx, name)
 }
 
 func (d *gcDisk) mutate(op string) error {

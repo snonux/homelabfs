@@ -243,15 +243,27 @@ func (b blindDisk) OpenDir(ctx context.Context, name string) (vfs.Dir, error) {
 	return b.Backend.OpenDir(ctx, name)
 }
 
-// A whole copy is refused because the evidence beside it, which only the log needs, cannot
-// be listed.
+// The evidence beside a copy, which only the log needs, cannot be listed. The review found
+// the whole copy refused for it (X3); now it opens, serves its frames and takes the next one,
+// and the error is reported.
 func TestR9d5U1bEvidenceThatCannotBeListed(t *testing.T) {
 	l, f := cutLab(t, 2, twoEach)
 	l.open()
-	_, err := openLimited(t, blindDisk{l.sim}, twoEach)
-	t.Logf("%d whole frames: %v", len(f.frames)-1, err)
-	if !errors.Is(err, syscall.EIO) {
-		t.Error("it opens now; correct the review")
+	r, err := openLimited(t, blindDisk{l.sim}, twoEach)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := r.Status(f.stream); st.State != StateOK || st.Through != 2 {
+		t.Fatalf("%+v", st)
+	}
+	if err := r.Holds(t.Context(), f.refs(2)...); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := r.Ingest(t.Context(), id(30), f.frames[2]); err != nil || rep.Through != 3 {
+		t.Fatalf("%+v, %v", rep, err)
+	}
+	if kept := r.KeptAside(); len(kept) != 1 || !errors.Is(kept[0].Err, syscall.EIO) || kept[0].Files != 0 || kept[0].Stream != f.stream {
+		t.Fatalf("the error is not told: %+v", kept)
 	}
 }
 
