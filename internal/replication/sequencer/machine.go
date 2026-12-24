@@ -260,6 +260,11 @@ func (m *Machine) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.config.Exact {
+		if err := sameIntent(r.Wire.Document, p.Mutation.Intent); err != nil {
+			return err
+		}
+	}
 	previous, serial := m.previous(p.Cut), uint64(1)
 	if previous != nil {
 		serial = previous.Slot.Serial + 1
@@ -278,7 +283,9 @@ func (m *Machine) plan(ctx context.Context) error {
 func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
 	s := m.slot
 	var code fsapi.Errno
-	if !errors.As(err, &code) || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
+	final := errors.As(err, &code)
+	code = wireCode(code)
+	if !final || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
 		s.phase = idle
 		return Event{}, fmt.Errorf("%s: planning: %w", errPrefix, err)
 	}
@@ -287,17 +294,30 @@ func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
 		return Event{}, fmt.Errorf("%s: release denied lease: %w", errPrefix, releaseErr)
 	}
 	reply := record.RequestReply{Operation: s.request.Wire.Operation, State: replyDenied, Code: uint16(code)}
-	switch code {
+	switch code { // only DENIED has a code on the wire
 	case fsapi.Busy:
 		reply.State, reply.Code = replyBusy, 0
 	case fsapi.Unsupported:
-		reply.State = replyUnsupported
+		reply.State, reply.Code = replyUnsupported, 0
 	}
 	event := Event{Kind: Denied, Operation: reply.Operation, Code: code}
 	if err := m.config.Network.Reply(ctx, s.request.Launch, reply); err != nil {
 		return event, fmt.Errorf("%s: deny reply: %w", errPrefix, err)
 	}
 	return event, nil
+}
+
+// wireCode is the nearest code that a reply can carry for a final refusal that has
+// none on the wire (record.RequestReply ends at 15). As a transient failure it would
+// keep the head of the closure for ever, and nobody could write any more.
+func wireCode(code fsapi.Errno) fsapi.Errno {
+	switch code {
+	case fsapi.TooManyLinks:
+		return fsapi.NoSpace // a limit is reached
+	case fsapi.NameTooLong:
+		return fsapi.Invalid
+	}
+	return code
 }
 
 // issue stages the candidate (once), installs the grant and sends it.

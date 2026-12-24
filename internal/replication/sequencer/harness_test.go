@@ -144,7 +144,10 @@ type fixture struct {
 	t         *testing.T
 	authority record.NormalAuthority
 	view      *logicalview.Store
-	stages    sequencer.View // the machine's view when it is not view itself
+	stages    sequencer.View    // the machine's view when it is not view itself
+	exact     bool              // Config.Exact
+	intent    *record.Intent    // of the next submitted request documents; nil: none
+	refuses   sequencer.Planner // the machine's planner when it is not planner itself
 	planner   *fsservice.LogicalPlanner
 	frames    *sequencer.FrameStore
 	flaky     *flakyFrames
@@ -223,8 +226,12 @@ func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
 	if f.stages != nil {
 		view = f.stages
 	}
+	var planner sequencer.Planner = f.planner
+	if f.refuses != nil {
+		planner = f.refuses
+	}
 	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: f.planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget})
+		Planner: planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget, Exact: f.exact})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -309,6 +316,9 @@ func (f *fixture) submit(from record.Launch, op byte, c fsapi.Command) record.UU
 	wire := record.Request{Operation: claim, Origin: f.stream(from.Node), Credentials: record.Credentials{UID: owner.UID, GID: owner.GID, Groups: owner.Groups},
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uid(60), Subject: "u"}, Anchor: volume, Nonce: uid(61)}, Number: uint64(op)},
 			NamespaceVolume: volume, View: uid(41)}}} // A selects the intent
+	if f.intent != nil {
+		wire.Document.Internal.Intent = *f.intent
+	}
 	var allocation fsapi.ObjectID
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		allocation = fsapi.ObjectID{Home: volume, Allocation: uid(150 + op)}

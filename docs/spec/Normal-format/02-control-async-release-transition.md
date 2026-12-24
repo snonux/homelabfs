@@ -143,7 +143,8 @@ source tail is never an issued-grant frontier.
 
 Status: codec, session gate and A's refusal implemented by task r15,
 2026-12-24; **no key offers the kinds and no transaction service answers
-them**. Each choice is *decided 2026-12-24 under the owner's delegation; the
+them**. The decisions behind them, and what is still missing, are in
+[Transactions, part 4](../Transactions/04-request-wire-decisions.md). Each choice is *decided 2026-12-24 under the owner's delegation; the
 owner may override.* They carry `fsapi.TransactionService` between the node O
 that took a request and the sequencer A. A `Request` with a transaction
 document stays `UNSUPPORTED`. The kinds are numbered in the control space only;
@@ -151,13 +152,13 @@ the record kinds of the same numbers are unrelated.
 
 | Kind | Body after `ControlHeader` |
 | ---: | --- |
-| 40 `TransactionExecute` | `Ask uuid`; `Original OriginalRequest` (the exact canonical public request); `Credentials Credentials`. O to A, as 41 to 43 |
+| 40 `TransactionExecute` | `Ask uuid`; `Operation uuid` (O's, for every phase grant); `Original OriginalRequest` (the exact canonical public request, version 1 or 2); `Credentials Credentials`. O to A, as 41 to 43 |
 | 41 `TransactionCancel` | `Ask uuid`; `ID RequestID`; `Credentials Credentials` |
 | 42 `TransactionStatus` | `Ask uuid`; `ID RequestID`; `Credentials Credentials`. Never executes anything |
-| 43 `TransactionSession` | `Ask uuid`; `Op u8 enum=1:2` (REGISTER=1, RETIRE=2); `Session SessionID`; `Through u64`; `Close bool`; `Credentials Credentials`. REGISTER: `Through` 0 and `Close` false. RETIRE: `Through` nonzero or `Close` |
+| 43 `TransactionSession` | `Ask uuid`; `Op u8 enum=1:2` (REGISTER=1, RETIRE=2); `Operations []uuid` (O's; min 1, max 65, all different, in order, not sorted); `Session SessionID`; `Through u64`; `Close bool`; `Credentials Credentials`. REGISTER: `Through` 0, `Close` false, at least 2 operations. RETIRE: `Through` nonzero or `Close`, and one operation for each of the two that is set |
 | 44 `TransactionAnswer` | `Ask uuid`; `ID RequestID`; `Claimed bool`; `Digest Hash`; `State u8 enum=1:6`; `Code u8 max=17`; `Stage u8 max=5`; `Uncertainty u8 max=3`; `Receipt *TransactionReceipt`; `Abort *TransactionDecision`. Answers 40 to 42; A to O, as 45 and 46 |
 | 45 `TransactionSessionAnswer` | `Ask uuid`; `Session SessionID`; `State u8 enum=1:5`; `RetiredThrough u64`; `Code u8 max=17`; `Uncertainty u8 max=3`. Answers 43 |
-| 46 `TransactionRefusal` | `Ask uuid`; `Kind u16 enum=40:43` (the kind of the ask); `Reason u8 enum=1:1` (NO_SERVICE=1) |
+| 46 `TransactionRefusal` | `Ask uuid`; `Kind u16 enum=40:43` (the kind of the ask); `Reason u8 min=1` (NO_SERVICE=1; a reader takes one it does not know as the same) |
 
 `TransactionDecision = Coordinator, Generation, Configuration uuid || Epoch,
 Term u64 || Record Position || Digest Hash`; the decision's request is the
@@ -172,7 +173,7 @@ breaks them does not decode.
   On any other session neither side sends one, and one that arrives ends the
   session, as an unknown kind does with every earlier version.
 - **Limits.** The body after the header is at most 49,152 bytes, checked before
-  any field is read. The largest valid request has 40,169. Within it the limits of
+  any field is read. The largest valid request has 40,251. Within it the limits of
   the field types hold (subject 1024 bytes; 256 components and 16,384 bytes per
   path; 1024 groups; 64 positions), and a count is checked against the bytes
   that are left before room for it is made.
@@ -180,8 +181,10 @@ breaks them does not decode.
   request's identity is its `RequestID`; repeating a request is a new `Ask` with
   the same ID. `CheckTransactionAnswer(ask, answer)` checks the same `Ask` on the
   same session in the other direction, the kind that answers it, and the same
-  transaction or session ID.
-- **Refusal.** `NO_SERVICE` says that this lifetime of A did not look at the
+  transaction or session ID. To an Execute an answer must also fit the request's
+  bytes: a claim has their digest, `ID_CONFLICT` another one, and `UNKNOWN_ID` is
+  no answer. A Cancel or Status has no request, so O compares the digest itself.
+- **Refusal.** `NO_SERVICE`, or a reason the reader does not know, says that this lifetime of A did not look at the
   ask. It is no `Rejected` outcome, which would prove that nothing happened: an
   earlier lifetime of A may have decided that very transaction. O must treat the
   outcome as unknown. The refusal keeps the session.

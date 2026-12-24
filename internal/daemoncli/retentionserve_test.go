@@ -327,3 +327,17 @@ func TestRetentionServeRefusedLease(t *testing.T) {
 		}
 	}
 }
+
+// The admin socket says whether the disk of the journals has room for an archive, as that disk
+// answers. How full it is depends on the machine.
+func TestRetentionServeTellsTheArchiveRoom(t *testing.T) {
+	opts := retentionServeOptions
+	opts.tick = slowTick
+	s := newCatchUpCluster(t)
+	s.run(opts)
+	var got *admin.ArchiveRoom
+	s.await("the free space", func() bool { got = s.retention(1).Archive; return got != nil })
+	if got.Total == 0 || got.Limit < got.Total/10 || got.Limit < 4<<30 || got.Error != "" || (got.State == "FULL") != (got.Free < got.Limit) {
+		t.Errorf("%+v", *got)
+	}
+}

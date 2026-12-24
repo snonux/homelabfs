@@ -37,6 +37,9 @@ type OriginInstance struct {
 	Sealed      bool
 }
 
+// OriginSealBytes is the size of an instance's seal (SealedInstance.Seal).
+const OriginSealBytes = originSealSize
+
 // originSeal is the storage-level manifest of one sealed instance. It is not a
 // normal record and occupies no source sequence; every field is recomputable
 // from the instance's exact frame bytes, so restart verifies it in full.

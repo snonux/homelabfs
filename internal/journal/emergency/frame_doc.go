@@ -36,6 +36,15 @@ var (
 	typeInternal = reflect.TypeFor[record.InternalRequest]()
 )
 
+// documentFieldCount leaves out what a later request version added at the end.
+func documentFieldCount(t reflect.Type) int {
+	n := t.NumField()
+	for n > 0 && t.Field(n-1).Tag.Get("wire") == "since=2" {
+		n--
+	}
+	return n
+}
+
 // v1ID converts the inner RequestIDV1 to the shared v1 type.
 func v1ID(id RequestIDV1) record.RequestID {
 	return fsapi.TransactionID{Session: fsapi.SessionID{
@@ -92,7 +101,7 @@ func (d *tDecoder) documentFields(doc *RequestDocument2, path string) {
 		t, name = typeInternal, "Internal"
 	}
 	v := reflect.New(t).Elem()
-	for i := 2; i < t.NumField(); i++ {
+	for i := 2; i < documentFieldCount(t); i++ {
 		d.value(v.Field(i), fieldTag(t, i), join(path, name+"."+t.Field(i).Name))
 	}
 	if d.r.err != nil {
@@ -123,7 +132,10 @@ func checkLegacyDocument(b []byte) error {
 	var err error
 	switch b[0] {
 	case DocumentOriginal:
-		_, err = record.DecodeOriginal(b[1:])
+		var original record.OriginalRequest
+		if original, err = record.DecodeOriginal(b[1:]); err == nil && original.Version != 1 {
+			return errorf(ErrVersion, "legacy document of request version %d", original.Version)
+		}
 	case DocumentInternal:
 		_, err = record.DecodeInternal(b[1:])
 	default:
@@ -154,7 +166,10 @@ func (doc RequestDocument2) body(minor uint16) ([]byte, error) {
 			return nil, errorf(ErrValue, "request document class %d without body", doc.Class)
 		}
 		e := &tEncoder{w: w, minor: minor}
-		for i := 2; i < v.Elem().NumField(); i++ {
+		if o := doc.Original; doc.Class == DocumentOriginal && (o.SourceParentObject != nil || o.DestinationParentObject != nil) {
+			return nil, errorf(ErrValue, "request document with an expected parent object")
+		}
+		for i := 2; i < documentFieldCount(v.Elem().Type()); i++ {
 			e.value(v.Elem().Field(i), "")
 		}
 		if e.err != nil {

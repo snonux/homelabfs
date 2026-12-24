@@ -1,0 +1,160 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The limit of the archive (docs/spec/Checkpoints-W3-daemon-wiring.md, "The archive and its
+// limit").
+
+const roomTotal = 1 << 40
+
+var roomLimit = archiveLimit(vfs.Space{Total: roomTotal})
+
+func TestArchiveRoom(t *testing.T) {
+	for _, c := range []struct {
+		total, free, need uint64
+		full              bool
+	}{
+		{100 << 30, 10<<30 + 5, 5, false},
+		{100 << 30, 10<<30 + 5, 6, true},
+		{100 << 30, 10 << 30, 0, false},
+		{100 << 30, 10<<30 - 1, 0, true},
+		{20 << 30, 4 << 30, 0, false}, // a tenth would be less than 4 GiB
+		{20 << 30, 4<<30 - 1, 0, true},
+		{1 << 30, 1 << 30, 0, true}, // a disk that is smaller than the limit
+		{100 << 30, 50 << 30, 1<<64 - 1, true},
+	} {
+		s := vfs.Space{Total: c.total, Free: c.free}
+		err := archiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return s, nil }, c.need)
+		if errors.Is(err, ErrArchiveFull) != c.full || (err != nil) != c.full {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// watch counts what the store's disk is asked to change and whether the gate was closed.
+func (c *checkpointWorld) watch() (steps *int, stop func()) {
+	steps = new(int)
+	step := func(string) error { *steps++; return nil }
+	c.disk.step.Store(&step)
+	c.p.drained = func() { c.w.t.Error("the gate was closed") }
+	return steps, func() { c.disk.step.Store(nil); c.p.drained = nil }
+}
+
+// A capture that would leave less than the limit writes nothing and does not close the gate,
+// by one byte. Writes go on. With that byte it publishes, and the archive has everything.
+func TestCheckpointKeepsTheFreeSpace(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	c.pass()
+	first, _ := c.current("first")
+	c.create("three", "four")
+	var need uint64
+	for _, s := range c.evidence().streams() {
+		n, err := c.p.store.ToArchive(s.Stream, s.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		need += n
+	}
+	if need == 0 {
+		t.Fatal("nothing to archive")
+	}
+	free := roomLimit + need - 1
+	unknown := error(nil)
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: free}, unknown }
+	steps, stop := c.watch()
+	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
+		t.Errorf("one byte short: %v", err)
+	}
+	free, unknown = roomTotal, errInjected
+	if err := c.p.pass(t.Context()); !errors.Is(err, errInjected) {
+		t.Errorf("unknown: %v", err)
+	}
+	if *steps != 0 {
+		t.Errorf("%d steps on the disk", *steps)
+	}
+	stop()
+	if now, _ := c.current("full"); now.Checkpoint != first.Checkpoint {
+		t.Error("a full archive has a new checkpoint")
+	}
+	c.create("beside a full archive")
+	free, unknown = roomTotal, nil
+	c.pass()
+	if now, _ := c.current("with room"); now.Predecessor == nil || len(now.Archive) <= len(first.Archive) {
+		t.Errorf("with room: %+v", now)
+	}
+}
+
+// Exactly enough room is enough.
+func TestCheckpointWithJustEnoughSpace(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	var need uint64
+	for _, s := range c.evidence().streams() {
+		n, err := c.p.store.ToArchive(s.Stream, s.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		need += n
+	}
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit + need}, nil }
+	c.pass()
+	if _, ok := c.current("just enough"); !ok {
+		t.Fatal("no checkpoint")
+	}
+}
+
+// Below the limit a pass says so also when it has nothing to write, and a capture for the
+// snapshot barrier, which always writes a baseline, is refused.
+func TestCheckpointFullWithNothingNew(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	c.pass()
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit - 1}, nil }
+	steps, stop := c.watch()
+	defer stop()
+	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
+		t.Errorf("the loop: %v", err)
+	}
+	if _, err := (checkpointCapturer{c.p, c.in.Generation}).Capture(t.Context(), c.id); !errors.Is(err, ErrArchiveFull) {
+		t.Errorf("the barrier: %v", err)
+	}
+	if *steps != 0 {
+		t.Errorf("%d steps on the disk", *steps)
+	}
+}
+
+// evidence is what a capture would start from.
+func (c *checkpointWorld) evidence() (e *checkpointEvidence) {
+	c.w.t.Helper()
+	err := c.p.leased(c.w.t.Context(), func(ctx context.Context) (err error) {
+		e, err = c.p.gather(ctx, c.in.Authority, c.in.Generation)
+		return err
+	})
+	if err != nil {
+		c.w.t.Fatal(err)
+	}
+	return e
+}
+
+func TestAdminArchiveRoom(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for _, c := range []struct {
+		state string
+		free  uint64
+		err   error
+	}{{"OK", roomLimit, nil}, {"FULL", roomLimit - 1, nil}, {"UNKNOWN", roomTotal, errInjected}} {
+		got := adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: c.free}, c.err }, now)
+		known := c.err == nil
+		if got.State != c.state || got.Asked != "2023-11-14T22:13:20Z" || (got.Error == "") != known || known != (got.Free == c.free && got.Total == roomTotal && got.Limit == roomLimit) {
+			t.Errorf("%s: %+v", c.state, got)
+		}
+	}
+}

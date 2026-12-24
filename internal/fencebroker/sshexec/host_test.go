@@ -200,8 +200,18 @@ func (h *host) install(guard string) {
 
 func (h *host) put(name, text string) {
 	h.t.Helper()
-	if err := os.WriteFile(filepath.Join(h.dir, name), []byte(text), 0o600); err != nil {
-		h.t.Fatal(err)
+	writeProgram(h.t, filepath.Join(h.dir, name), text, 0o600)
+}
+
+// writeProgram writes a file that is run later. No child of another test may be
+// forked while it is open for writing: that child would hold it open, and running
+// it then fails with "text file busy".
+func writeProgram(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
 	}
 }
 

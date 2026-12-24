@@ -106,6 +106,11 @@ type Network interface {
 // result a DECLINE resolves to. Budget queues mutating requests of this
 // closure; the machine must be its only Enqueue caller. Cost is charged per
 // queued request (zero selects one worker and one operation).
+//
+// Exact says that every request document carries the whole intent, so that A
+// selects the metadata alone. A plan with another intent is then denied before
+// the grant (sameIntent). Without it A may resolve more than O could know, such
+// as the offset of an append, and nothing is compared.
 type Config struct {
 	Authority record.NormalAuthority
 	Closure   string
@@ -120,6 +125,7 @@ type Config struct {
 	Network   Network
 	Budget    *admission.Budget
 	Cost      admission.Resources
+	Exact     bool
 }
 
 // Request is one immutable origin submission (REQUEST O -> A). Wire is the

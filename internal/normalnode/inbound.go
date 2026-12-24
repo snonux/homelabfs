@@ -81,9 +81,14 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 // and an operation that A has already, which nobody may deny.
 func (c *closure) submit(ctx context.Context, q sequencer.Request) (e sequencer.Event, refused bool, err error) {
 	err = c.machine.Submit(q)
+	if err == nil {
+		c.full.now.Store(false)
+	}
 	if !c.clients || !errors.Is(err, admission.ErrCapacity) {
 		return sequencer.Event{}, false, err
 	}
+	c.full.denied.Add(1)
+	c.full.now.Store(true)
 	err = c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: q.Wire.Operation, State: replyBusy})
 	return sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: fsapi.Busy}, true, err
 }
