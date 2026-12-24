@@ -194,8 +194,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (8 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat).
+- [docs/](./) (10 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reviews and task reconciliation of 2026-10-30.
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).
-- [docs/reviews/](reviews/) (2 files): Reviews and task reconciliation of 2026-10-30.

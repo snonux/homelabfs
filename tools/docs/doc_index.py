@@ -257,9 +257,10 @@ HISTORY = [
     # and the specs. The PoC used the 9p guest path, removed on 2026-12-17.
     # The lab was set up once and must not be again (AGENTS.md).
     # One line for all of them keeps the index under INDEX_MAX_LINES.
-    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md", "docs/reviews/"],
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). "
-     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
+     "In `docs/reviews/`: reviews and task reconciliation of 2026-10-30."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two and the LAN pin; r8 passed with all four.
@@ -267,7 +268,6 @@ HISTORY = [
      "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
      "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
-    ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
 ]
 
 
