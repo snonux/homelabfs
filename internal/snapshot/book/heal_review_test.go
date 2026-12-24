@@ -538,3 +538,86 @@ func TestLookNoteMendedWithoutTheStreams(t *testing.T) {
 		t.Fatalf("the stream does not give it back: %d, %v", len(es), err)
 	}
 }
+
+// A disk step fails while b takes the record that makes it whole, with or without its
+// effect. b does not confirm it, and stays lost until a write succeeded, also when it is
+// only asked and gets nothing more. The next try heals it, and a power cut keeps that.
+func TestLookHealingWriteFails(t *testing.T) {
+	failed := 0
+	for _, done := range []bool{false, true} {
+		for at := 1; at < 6; at++ {
+			a, b, _ := lostPartner(t, true)
+			disk := &stepDisk{Simulator: b.sim, at: 1 << 30, done: done}
+			life := b.book.self
+			book, err := Open(t.Context(), disk, "records.log", life, cluster, volume)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := book.Scan(t.Context(), disk, id(0x7f)); err != nil {
+				t.Fatal(err)
+			}
+			b.book = book
+			disk.n, disk.at = 0, at
+			l := &states{link: &link{a: a, b: b}, t: t}
+			if _, err := l.join(t.Context()); err != nil {
+				failed++
+				if len(book.lacks) == 0 && len(book.items) < 2 {
+					t.Fatalf("step %d: whole with %d of 2 records", at, len(book.items))
+				}
+				if _, err := book.Entries(t.Context()); err == nil && len(book.items) < 2 {
+					t.Fatalf("step %d: lists a part", at)
+				}
+			}
+			if r, err := l.join(t.Context()); err != nil || len(r.Entries()) != 2 {
+				t.Fatalf("step %d: the next try: %v", at, err)
+			}
+			b.crash()
+			if es, err := b.book.Entries(t.Context()); err != nil || len(es) != 2 {
+				t.Fatalf("step %d: after a power cut: %d, %v", at, len(es), err)
+			}
+		}
+	}
+	if failed < 4 {
+		t.Fatalf("%d failures: this shows little", failed)
+	}
+}
+
+// c has the set's records but not its end, which a and b decided later. b loses its book,
+// c heals it, and the pair decides the set the other way. a alone knows the first end. The
+// note names no decision, so nobody notices. A cure should turn this around.
+func TestLookHealedPairDecidesOtherwise(t *testing.T) {
+	a, b, c := newNode(t, 1), newNode(t, 2), newNode(t, 3)
+	r, _ := join(t, b, a)
+	body := held(t, r)
+	settle(t, r)
+	var refs []record.NormalRef
+	for _, e := range r.Entries() {
+		refs = append(refs, e.Ref)
+	}
+	if b.book.Durable(t.Context(), refs) != len(refs) {
+		t.Fatal("not durable")
+	}
+	unlinkStream(t, b, b.stream)
+	b.crash()
+	join(t, c, b)
+	r, _ = join(t, a, b)
+	if err := r.Decide(t.Context(), body); err != nil {
+		t.Fatal(err)
+	}
+
+	harmBook(t, b, "gone", nil)
+	b.crash()
+	if len(b.book.lacks) != len(refs) {
+		t.Fatal("b misses nothing: this shows nothing")
+	}
+	next, _ := join(t, c, b)
+	if next.Decided(set) != nil {
+		t.Fatal("the end is known now: change this test")
+	}
+	if err := next.Decide(t.Context(), aborted(t, body)); err != nil {
+		t.Fatalf("the pair does not decide otherwise now, so change this test: %v", err)
+	}
+	if !decided(a, placeEnd) || string(a.book.last[place{set, placeEnd}].payload) != string(body) {
+		t.Fatal("a does not hold the first end")
+	}
+}
