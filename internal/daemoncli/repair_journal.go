@@ -328,10 +328,15 @@ func (p journalPlan) named() error {
 // lost refuses if a node has less of the journal than some disk shows it to have confirmed:
 // its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
 // that was trimmed has the confirmed frames behind it (Held counts them). The same goes for
-// a journal of the node itself, of which another disk has more than the node.
+// a journal of the node itself, of which another disk has more than the node. A node that
+// noted such a loss is refused for good: the frames that came back hide it, and frames behind
+// them, which nobody sent again, can have been lost with them.
 func (p journalPlan) lost() error {
 	var all []error
 	for _, w := range p.Witnesses {
+		if w.Disk.Lost != "" {
+			all = append(all, fmt.Errorf("node %s once lost frames of this journal that it had confirmed (%s), also if it has them again", w.Node, w.Disk.Lost))
+		}
 		var confirmed uint64
 		for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
 			confirmed = max(confirmed, r.Confirmed[w.Node])

@@ -234,3 +234,30 @@ func TestCopyThatEndsInAnOlderCutFrame(t *testing.T) {
 		}
 	}
 }
+
+// The note of a loss counts for its journal only, also one that was never finished.
+func TestNoteOfALoss(t *testing.T) {
+	for name, c := range map[string]struct {
+		stream record.OriginStream
+		file   string
+		lost   bool
+	}{
+		"this journal":      {torn, "lost", true},
+		"unfinished":        {torn, "tmp-0123456789abcdef", true},
+		"another journal":   {streamBy(10, 21), "lost", false},
+		"of another origin": {streamBy(12, 20), "lost", false},
+	} {
+		d := newDisk(t)
+		d.copyOf("replica-v3", torn, asked-1)
+		file := fileOf(lostTree, c.stream, c.file)
+		d.put(file, nil)
+		if r := d.want(name, true, nil); r.Lost != "" != c.lost || c.lost && r.Lost != file {
+			t.Errorf("%s: %q", name, r.Lost)
+		}
+	}
+	d := newDisk(t)
+	d.put(lostTree+"/lost", nil)
+	if _, err := d.scan(nil); !errors.Is(err, ErrUnread) {
+		t.Errorf("a note of no journal: %v", err)
+	}
+}

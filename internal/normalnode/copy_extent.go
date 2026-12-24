@@ -155,6 +155,12 @@ func (c *CatchUp) noteLost(ctx context.Context, a record.NormalAuthority, r *cat
 	cuts, _ := closureCuts(ctx, c.journals.backend, a)
 	for _, cut := range cuts {
 		covered[cut.Stream] = cut.Through
+		if cut.Stream.Origin == c.self.Node || !slices.Contains(a.Admitted, cut.Stream.Origin) {
+			continue
+		}
+		if err := rcv.NoteLost(ctx, cut.Stream, cut.Through); err != nil {
+			c.o.Report("note of a lost copy", record.UUID{}, fmt.Errorf("normalnode: origin %s, journal %s: %w", cut.Stream.Origin, cut.Stream.Journal, err))
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

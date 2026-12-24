@@ -16,7 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
-const witnessFormat = "homelabfs.journal-witness/2"
+const witnessFormat = "homelabfs.journal-witness/3"
 
 // MaxWitness bounds a witness file. It has some 300 bytes for each journal on the disk, and
 // every start of every node makes a journal.

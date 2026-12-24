@@ -315,6 +315,11 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 		c.state, c.err = StateFailed, err
 		return c, err
 	}
+	if last := c.lostBehind(); last > 0 {
+		if err := r.noteLoss(ctx, c, last); err != nil {
+			return c, err
+		}
+	}
 	q, err := listNames(ctx, r.cfg.Backend, quarantineRoot+"/"+streamSuffix(s))
 	if err != nil {
 		c.state, c.err = StateFailed, err

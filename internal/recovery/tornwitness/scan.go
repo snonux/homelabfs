@@ -57,6 +57,10 @@ type Result struct {
 	// Cut are the last frames of other journals that a cut write left. They count for what
 	// their bytes name; what the rest would have named nobody can say.
 	Cut []CutRecord `json:"cut"`
+	// Lost is the note that this node once lost frames of the journal in question which it had
+	// confirmed (receiver, lostnote.go). It stays when they are back: what else was lost with
+	// them nobody can say, so the disk is no witness for a later frame.
+	Lost string `json:"lost,omitempty"`
 }
 
 // CutRecord is the beginning of a last frame.
@@ -153,8 +157,11 @@ func (s *scan) take(file string, look func(*names) error) error {
 	return nil
 }
 
+// lostTree has a directory for each journal of which this node lost confirmed frames.
+const lostTree = "replica-lost-v3"
+
 // trees are the directories that this version writes below the journal root.
-var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "origin-reclaim-v3", segment.OriginSpool, closurestore.Root}
+var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", lostTree, "origin-reclaim-v3", segment.OriginSpool, closurestore.Root}
 
 func (s *scan) directory(ctx context.Context, dir string) error {
 	entries, err := readEntries(ctx, s.root, dir)
@@ -210,6 +217,9 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 		return err
 	}
 	s.count(raw)
+	if strings.HasPrefix(name, lostTree+"/") {
+		return s.lostNote(name)
+	}
 	if s.note(name, raw) {
 		return nil
 	}
@@ -225,6 +235,20 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 		return s.closure(ctx, name, raw)
 	}
 	return s.take(name, func(n *names) error { n.loose("the file", raw); return nil })
+}
+
+// lostNote takes a file below lostTree. That it is there is enough: one that a power cut left
+// unfinished was begun because of a loss too.
+func (s *scan) lostNote(name string) error {
+	stream, ok := streamOf(path.Dir(name))
+	if !ok {
+		return unread(name, errors.New("a note of a loss outside of a stream's directory"))
+	}
+	s.nodes[stream.Origin] = true
+	if stream == s.q.Stream {
+		s.out.Lost = name
+	}
+	return nil
 }
 
 // setAside returns the sequence of a frame of the stream that lies in an evidence tree.

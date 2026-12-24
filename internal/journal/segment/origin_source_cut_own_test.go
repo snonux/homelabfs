@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -211,5 +212,45 @@ func TestSetOwnCutEndAsideCutAnywhere(t *testing.T) {
 				t.Fatalf("kept %q, the journal: %v", names, err)
 			}
 		})
+	}
+}
+
+// At every cut the stream opens for reading up to its last whole frame. Its files stay as they
+// are, no frame can be appended, and what else is damaged stays closed.
+func TestOpenCutOwnReadsWhatIsWhole(t *testing.T) {
+	seal := secondSeal(t)
+	for _, c := range []struct {
+		name  string
+		whole uint64
+		bytes []byte
+	}{{originName(1), 0, originFrame(t, 1)}, {originName(4), 3, originFrame(t, 4)}, {originSealName(1), 4, seal}} {
+		for size := range c.bytes {
+			sim := keepAll(t)
+			stream := ownDisk(t, sim, c.whole, c.name, c.bytes[:size])
+			var log []string
+			s, end, err := OpenCutOwn(t.Context(), recordingBackend{sim, &log}, stream, rollLimit(2))
+			if err != nil || end == nil || end.Name != c.name || s.Next() != c.whole+1 {
+				t.Fatalf("%s, %d bytes: %+v, %v", c.name, size, end, err)
+			}
+			if _, err := s.Append(t.Context(), originFrame(t, c.whole+1)); err == nil {
+				t.Fatalf("%s, %d bytes: it took another frame", c.name, size)
+			}
+			for _, op := range log {
+				if !strings.HasPrefix(op, "fsync ") && !strings.HasPrefix(op, "syncdir ") {
+					t.Fatalf("%s, %d bytes: it wrote: %q", c.name, size, log)
+				}
+			}
+			assertFrameBytes(t, sim, OriginDirectory(stream)+"/"+c.name, c.bytes[:size])
+		}
+	}
+	sim := keepAll(t)
+	if s, end, err := OpenCutOwn(t.Context(), sim, ownDisk(t, sim, 3, "", nil), rollLimit(2)); s != nil || end != nil || err != nil {
+		t.Fatalf("a whole stream: %+v, %v", end, err)
+	}
+	sim = keepAll(t)
+	broken := bytes.Clone(originFrame(t, 4))
+	broken[len(broken)-1] ^= 1
+	if s, _, err := OpenCutOwn(t.Context(), sim, ownDisk(t, sim, 3, originName(4), broken), rollLimit(2)); s != nil || err == nil {
+		t.Fatal("a damaged frame counts as cut")
 	}
 }
