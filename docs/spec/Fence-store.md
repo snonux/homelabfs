@@ -296,7 +296,9 @@ runbook forbids it, and `observe` still sees such a guest's process.
   supervision is tied to the process and refuses the second one, so there is no
   attestation, but nothing enforces "one identity, one process" here.
 - The UUIDs of a launch are only printed. Nothing records them or tells the
-  daemon in the guest.
+  daemon in the guest. So a stop closes no daemon launch yet: that needs a
+  [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
+  does not exist.
 - Go's `flock` and FreeBSD's `lockf` exclude each other: shown on FreeBSD
   15.1-RELEASE-p8 in a VM (reported to review 1), where SIGKILL freed the lock at
   once and a detached child did not keep it. Open: f3's ZFS paths and the guard's
@@ -366,8 +368,10 @@ it keeps it in the run's evidence folder, or the digest leads to nothing.
 **Refused,** with no role returned and nothing stopped:
 
 - a file that is missing, damaged, not root's or writable by others;
-- an inventory of another run, allowlist, node or launch. A daemon that started again has
-  a new incarnation, so what was found before no longer counts;
+- an inventory of another run, allowlist, node or launch. Its `incarnation` and `launch` are
+  compared with those of the request, and these are the guest's. So a daemon that started
+  again in the same guest is **not** noticed here (this said the opposite before 2026-12-24);
+  that needs the [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join);
 - a `cluster_sha256` or `loaded_cluster_sha256` of **any** guest that is not the digest of
   the cluster file: it runs with other volumes than the broker knows;
 - an enrolled guest that is missing, twice in it or not `complete`, or a guest that is not
@@ -410,24 +414,43 @@ refusal. The end of the caller's context is neither. The broker looks:
 If a view turned out to live in another guest, its clients go on there, and a proof would
 allow two writers. Nothing but the proof is lost: a new request with a new authorization, right
 this time, gets it for the guest that is already down, because the helper still shows the exit
-that its supervisor saw. That ends with the next start of f3. So an Authorizer must be able
+that its supervisor saw. That ends with the next start of f3, and with the next launch of this
+guest: the inventory then names that one. So an Authorizer must be able
 to say yes for a guest that is down. After a kill between exit and proof the broker looks again; only
 bytes that are in the store already, after a yes, are completed without a look.
 
 **When an operation ends.** Its 120 s run from the stored start, whether a broker runs or
-not. After them no stop is sent. If the launch was not revoked by then, it **stays
+not. **A clock that went back ends them at once** (F2): when it shows less than the start, or
+less than this broker saw while it worked on the operation, nobody knows how much is left. No answer
+of the host that came meanwhile counts. A broker that started again knows only the start: it can miss
+a jump that ends after the start, which lengthens the 120 s by that jump. After them no stop is sent. If the launch was not revoked by then, it **stays
 unrevoked**: the state is UNKNOWN with guard revision 0, no tombstone is written, and the guest
 can start again. Nobody was allowed to stop it, and nobody did. A build from before
 this rule refuses such a state as damaged, so do not go back to one; a store of an earlier
 build opens, and what it revoked stays revoked.
 
 **Who ends it.** The same request, sent again, or the broker by itself: `EndExpired` ends every
-operation whose time is over, whatever plans are configured. The broker process
+operation whose time is over, whatever plans are configured. A recorded exit does not wait for that:
+its proof is looked at and signed at once, before the authorization runs out. The broker process
 (mb5 step 8, not built) must call it at its start and then at least every 10 s. Neither
 `CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch
 of the guest with them: an exit that is recorded but not yet proven, while its plan is not
 configured, because its look needs the plan; and records that contradict each other, which
 a person has to resolve.
+
+**A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
+is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
+grant would lose that proof for good. Two things end this:
+
+- a new request about that launch, with the right documents, that ends COMPLETED;
+- `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
+  the request that revoked the launch and the name. It counts for this launch only, until somebody asks for
+  the proof again. It permits no launch by itself, and a takeover that needs the proof then never gets
+  it. The broker cannot check the name; the caller has to know the person. No command calls it yet.
+
+It is decided from the stored states and not from the reason of the UNKNOWN: a kill can lose that. A grant
+that an earlier build recorded stays valid. A build from before this rule refuses a store with
+a *proof given up* as corrupt.
 
 ## Recorded stop
 

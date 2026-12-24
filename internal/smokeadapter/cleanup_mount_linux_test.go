@@ -13,12 +13,21 @@ import (
 // E2: something is mounted inside the volume's directory. L10 sees it in the host's mount
 // table and removes nothing, neither in it nor around it. Linux's table stands in for
 // FreeBSD's here.
-func TestNoRemovalAroundAMount(t *testing.T) {
+func TestNoRemovalAroundAMount(t *testing.T) { noRemovalAroundAMount(t, false) }
+
+// The host's table can have the path of a mount before a directory above it was renamed. Then
+// the device says that something is mounted there.
+func TestNoRemovalAroundAMountWithAnOldPath(t *testing.T) { noRemovalAroundAMount(t, true) }
+
+func noRemovalAroundAMount(t *testing.T, oldPath bool) {
 	if os.Geteuid() != 0 {
 		t.Skip("NOT TESTED against a mount: needs root")
 	}
 	m := fakeMachines(t)
 	m.mustCreate(t)
+	if oldPath {
+		m.file(t, "oldpath", "")
+	}
 	inside := m.path(volumeAt, "volume/source/mounted")
 	must(t, os.Mkdir(inside, 0o700))
 	type end struct{ message, err string }

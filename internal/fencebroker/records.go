@@ -227,6 +227,8 @@ const (
 	EventIncident
 	// EventRecoveryLaunch: a fresh recovery-only launch was authorized.
 	EventRecoveryLaunch
+	// EventProofGivenUp: a named person gave up the proof of an UNKNOWN stop.
+	EventProofGivenUp
 )
 
 // AuditRecord is one audit/<sequence> record. Time is diagnostic.
@@ -241,7 +243,7 @@ type AuditRecord struct {
 }
 
 func (a AuditRecord) valid() bool {
-	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= EventRecoveryLaunch &&
+	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= EventProofGivenUp &&
 		a.Attempts <= Attempts && validTime(a.Time) && len(a.Detail) <= maxReason
 }
 

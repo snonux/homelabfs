@@ -379,6 +379,9 @@ Grant no recovery launch while the stop of the launch before ended UNKNOWN, and 
 allowlist while a takeover attempt is open: either ends the
 [recorded stop](../spec/Fence-store.md#recorded-stop) of that launch, and no command here brings it back.
 
+Install no new allowlist while a takeover attempt is open: it ends the
+[recorded stop](../spec/Fence-store.md#recorded-stop) of the launches before, and no command here brings it back.
+
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
 the open operation could not be finished with it. Look for open operations first. If
@@ -388,7 +391,13 @@ enrolment names, and send the same request.
 ## Replace the programs
 
 Needed when the helper or a package below `hfs-fence` has changed since the
-installation, also before a second attempt with a rebased ON. As root on f3:
+installation, also before a second attempt with a rebased ON.
+
+Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
+know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
+[damaged](#incident), run `store-check` with the newest build.
+
+As root on f3:
 
 1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
    `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.

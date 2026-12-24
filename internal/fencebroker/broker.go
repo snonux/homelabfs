@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -39,6 +40,7 @@ type Broker struct {
 	allowRaw    []byte
 	allowDigest record.Hash
 	allow       codec.Allowlist
+	seen        map[record.Hash]time.Time // latest time seen in each open operation
 }
 
 // New checks the configuration and loads the allowlist from the store. Any
@@ -67,7 +69,7 @@ func New(cfg Config) (*Broker, error) {
 	if !bytes.Equal(cfg.Key.Public().(ed25519.PublicKey), allow.AttestationKey[:]) {
 		return nil, fmt.Errorf("%w: key is not the allowlist attestation key", ErrConfig)
 	}
-	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow}
+	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow, seen: map[record.Hash]time.Time{}}
 	if err := b.checkPlans(); err != nil {
 		return nil, err
 	}

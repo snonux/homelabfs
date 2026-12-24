@@ -1,8 +1,8 @@
 package smokeadapter
 
 // Attacks of the second look at slice A3: the look before the removal and the moment after
-// it, the log's copy, and an answer that comes twice. A name that ends in Today holds a
-// finding as it is now.
+// it, the log's copy, and an answer that comes twice. The findings F2 to F4 of that review
+// are cured; the tests that held them are turned round.
 
 import (
 	"encoding/json"
@@ -19,13 +19,13 @@ import (
 func TestSecondLookAttacks(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	for name, attack := range map[string]func(*testing.T){
-		"OwnersThatDiffer":       ownersThatDiffer,
-		"AfterTheLookToday":      afterTheLookToday,
-		"BlankNameToday":         blankNameToday,
-		"LogGrowsAfterCopyToday": logGrowsAfterCopyToday,
-		"LogAtItsLimit":          logAtItsLimit,
-		"OldAnswerComesAgain":    oldAnswerComesAgain,
-		"PIDFileComesBack":       pidFileComesBack,
+		"OwnersThatDiffer":    ownersThatDiffer,
+		"AfterTheLook":        afterTheLook,
+		"BlankName":           blankName,
+		"LogGrowsAfterCopy":   logGrowsAfterCopy,
+		"LogAtItsLimit":       logAtItsLimit,
+		"OldAnswerComesAgain": oldAnswerComesAgain,
+		"PIDFileComesBack":    pidFileComesBack,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -63,14 +63,13 @@ func ownersThatDiffer(t *testing.T) {
 	}
 }
 
-// F1: the look lets go of the volume's lock before the removal begins. What happens after
-// its parts, here while the last of them runs, is not seen.
-func afterTheLookToday(t *testing.T) {
-	for name, tc := range map[string]struct{ then, gone string }{
-		"evidence comes": {`touch "$T/` + volumeAt + `/evidence.tar"`, volumeAt + "/evidence.tar"},
-		"a daemon starts": {`"$T/bin/homelabfs" nfs-serve --config "$T/copy.json" --disposable-validation </dev/null >/dev/null 2>&1 & echo $! >"$T/byhand"; sleep 1`,
-			volumeAt + "/volume/volume.json"},
-		"the run becomes a link": {`cp -a "$T/db/run" "$T/kept"; mv "$T/db/run" "$T/first"; ln -s "$T/kept" "$T/db/run"`, "kept/hfs-smoke-run-f0/volume/source/data"},
+// F2: what happens while the last and slow part of the look runs is still seen, because the
+// quick part comes once more. A daemon cannot start: the script keeps the volume's lock.
+func afterTheLook(t *testing.T) {
+	for name, tc := range map[string]struct{ then, kept, want string }{
+		"evidence comes":         {`touch "$T/` + volumeAt + `/evidence.tar"`, volumeAt + "/evidence.tar", "exact contents"},
+		"a daemon starts":        {`"$T/bin/homelabfs" nfs-serve --config "$T/copy.json" --disposable-validation </dev/null >/dev/null 2>"$T/said" & echo $! >"$T/byhand"; sleep 1`, "", ""},
+		"the run becomes a link": {`cp -a "$T/db/run" "$T/kept"; mv "$T/db/run" "$T/first"; ln -s "$T/kept" "$T/db/run"`, "kept/hfs-smoke-run-f0/volume/source/data", "directory but a link"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -85,11 +84,15 @@ func afterTheLookToday(t *testing.T) {
 			if !m.exists("then") {
 				t.Fatalf("nothing happened at that moment: %q, %v", r.Message, err)
 			}
-			if err != nil || !r.VolumeDeleted || m.exists(tc.gone) {
-				t.Errorf("fixed: %q, %v; turn this test round", r.Message, err)
+			if tc.want == "" { // the daemon's own refusal, and the removal goes on
+				said, _ := os.ReadFile(m.path("said"))
+				if err != nil || !r.VolumeDeleted || m.exists("serving") || !strings.Contains(string(said), "temporarily unavailable") {
+					t.Errorf("%q, %v; the daemon says %q", r.Message, err, said)
+				}
+				return
 			}
-			if name == "a daemon starts" && !m.exists("serving") {
-				t.Error("no daemon served meanwhile: this tests nothing")
+			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) || !m.exists(tc.kept) || !m.exists(m.control()+"/node.json") {
+				t.Errorf("%q, %v", r.Message, err)
 			}
 		})
 	}
@@ -103,20 +106,21 @@ func (m *machines) endByHand() {
 	}
 }
 
-// F2: the list of names is split at blanks, so a name of blanks alone is not seen.
-func blankNameToday(t *testing.T) {
-	for _, name := range []string{volumeAt + "/ ", volumeAt + "/volume/\n"} {
+// F3: a name of blanks alone is a name like any other.
+func blankName(t *testing.T) {
+	for _, name := range []string{volumeAt + "/ ", volumeAt + "/volume/\n", "CONTROL" + "/\t"} {
 		m := fakeMachinesWithAgent(t)
 		m.mustCreate(t)
+		name = strings.Replace(name, "CONTROL", m.control(), 1)
 		m.file(t, name, "evidence")
-		if r, err := m.step(t, "L10"); err != nil || !r.VolumeDeleted || m.exists(name) {
-			t.Errorf("fixed: %q: %q, %v; turn this test round", name, r.Message, err)
+		if r, err := m.step(t, "L10"); err != nil || r.VolumeDeleted || !m.exists(name) || !strings.Contains(r.Message, "exact contents") {
+			t.Errorf("%q: %q, %v", name, r.Message, err)
 		}
 	}
 }
 
-// F3: the log is copied before the removal, which does not compare it again.
-func logGrowsAfterCopyToday(t *testing.T) {
+// F4: a log that has more than its copy stays, and all with it.
+func logGrowsAfterCopy(t *testing.T) {
 	m := fakeMachinesWithAgent(t)
 	m.mustCreate(t)
 	ssh, err := os.ReadFile(m.adapter.ssh)
@@ -125,8 +129,8 @@ func logGrowsAfterCopyToday(t *testing.T) {
 	must(t, writeProgram(m.adapter.ssh, strings.Replace(string(ssh), "\nline=", "\n"+grow, 1)))
 	r, err := m.step(t, "L10")
 	kept, _ := os.ReadFile(filepath.Join(m.req.Plan.EvidenceDir, "smoke-daemon.hfs-smoke-run-f0.log"))
-	if err != nil || !m.exists("grown") || !r.VolumeDeleted || strings.Contains(string(kept), "late") {
-		t.Errorf("fixed: %q, %v; turn this test round", r.Message, err)
+	if err != nil || !m.exists("grown") || r.VolumeDeleted || strings.Contains(string(kept), "late") || !strings.Contains(r.Message, "remove failed: copied log") || !m.exists(volumeAt+"/daemon.log") {
+		t.Errorf("%q, %v", r.Message, err)
 	}
 }
 

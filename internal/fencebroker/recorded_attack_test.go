@@ -200,6 +200,9 @@ func TestAnswersAsTheTakeoverSpecsDecide(t *testing.T) {
 		t.Parallel()
 		a := newAsker(t)
 		unknown(a, a.Old(0), 1)
+		if err := a.b.GiveUpProof(a.t.Context(), a.VM(0), a.Old(0), "a person"); err != nil {
+			t.Fatal(err)
+		}
 		a.grant(a.Fresh(1)) // while L may still run
 		a.stop(a.Old(0), 2)
 		a.refused("granted before the end was seen", a.Old(0), fencebroker.ErrHistory)

@@ -54,6 +54,7 @@ func runClosureContract(t *testing.T, newFixture factory) {
 	t.Run("ClosurePlacementReserves", func(t *testing.T) { testPlacementReserves(t, newFixture(t)) })
 	t.Run("ClosureCommonCounters", func(t *testing.T) { testCommonCounters(t, newFixture(t)) })
 	t.Run("ClosureIntegrityGuards", func(t *testing.T) { testIntegrityGuards(t, newFixture(t)) })
+	t.Run("Observe", func(t *testing.T) { testObserve(t, newFixture(t)) })
 }
 
 func testReserveAndActivate(t *testing.T, f fixture) {

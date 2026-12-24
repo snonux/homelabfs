@@ -21,26 +21,66 @@ const (
 	logBody = `[ -f "$1" ] || no log; [ $(($(wc -c <"$1"))) -le "$2" ] || no log that is small enough to copy; sha256 -q "$1" || no digest; cat "$1" || no copy; echo`
 
 	// removeBody looks at everything first and removes only if nothing is in doubt.
-	removeBody = lookBody + `; cd "$r" || no run directory; find "$2" -xdev -delete; [ -e "$2" ] && no complete removal; ` +
-		`cd "$c" || no control root; find "$5" -xdev -delete; [ -e "$5" ] && no complete removal of the control directory; rmdir "$r" 2>/dev/null; :`
-
+	//
 	// $1 run, $2 volume, $3 and $4 SHA-256 of its mark and configuration, $5 control
-	// directory's name, $6 the volume's UUID. In this order: the directories are no links and
-	// the login user's; the volume is the recorded one; no process has its configuration or
-	// its lock; nothing is mounted at, in or from the two places; they hold what create and
-	// its daemon make, and in them are only the user's own files with one name each, and
-	// directories.
-	lookBody = `LC_ALL=C; export LC_ALL; r=` + labrunner.SmokeHostRoot + `/$1; c=` + labrunner.SmokeControlRoot + `; ` +
-		`for d in "$r" "$r/$2" "$r/$2/volume" "$c" "$c/$5"; do [ -L "$d" ] && no directory but a link: "$d"; [ -d "$d" ] && [ -O "$d" ] || no own directory "$d"; done; ` +
-		`[ -e "$c/$5.pid" ] && no stopped daemon; cd "$r/$2" || no volume directory; ` +
-		`[ "$(sha256 -q run.json)" = "$3" ] || no recorded mark; [ "$(sha256 -q config.json)" = "$4" ] || no recorded configuration; ` +
-		`p=$(ps -axww -o command=) && [ "$p" ] || no process table; case "$p" in *"$r/$2/config.json"*) no end of all processes with this configuration;; esac; ` +
-		`lockf -k -n -s -t 0 volume/volume.json true || no free volume, its lock is taken; ` +
-		`t=$(mount -p) && [ "$t" ] || no mount table; for d in "$r" "$c/$5"; do d=$(cd "$d" && pwd -P); case "$t" in *"$d"*) no place without mounts: "$d";; esac; done; ` +
-		`[ "$(printf "%s " $(ls -A))" = "config.json daemon.log run.json volume " ] || no exact contents of the host directory; ` +
-		`[ "$(printf "%s " $(ls -A volume))" = "reservations source volume.json workspaces " ] || no exact contents of the volume; ` +
-		`[ "$(printf "%s " $(ls -A "$c/$5"))" = "admin-$6.audit.jsonl node.json " ] || no exact contents of the control directory; ` +
-		`x=$(find . "$c/$5" -xdev -not -type f -not -type d -o -type f -links +1 -o -not -user "$(id -un)" 2>&1); [ -z "$x" ] || { echo "$x" | head -n 5 >&2; no plain files of its own alone; }`
+	// directory's name, $6 the volume's UUID, $7 SHA-256 of the daemon's log.
+	//
+	// The adapter sends it once. If it was cut off or something could not go, a person can
+	// call it again with the same arguments, and it ends what it began. Its first change is a
+	// rename of the mark, $m; that file goes last, so while anything is left, the volume says
+	// whose it is and that its removal has begun. Then the look takes what is not there for
+	// removed. It asks everything else as before. All names go by find in the shell's own
+	// directory, which it leaves only in a subshell, for the control directory, so a link that
+	// comes into the volume's place meanwhile leads nowhere.
+	removeBody = lookBody + `; look "$@"; [ "$(pwd -P)" = "$(cd "$h" && pwd -P)" ] || no volume directory in its place; [ "$b" ] || mv run.json $m || no mark of the removal; ` +
+		`( cd "$c" && [ -e "$5" ] && find "$5" -xdev -delete ); [ -e "$c/$5" ] && no complete removal of the control directory; ` +
+		`[ "$(sha256 -q $m)" = "$3" ] || no mark of the removal; find . -xdev -mindepth 1 -not -path ./$m -delete; ` +
+		`[ "$(find . -mindepth 1 -maxdepth 1 -not -name $m 2>&1)" ] && no complete removal; find $m -delete; ` +
+		`cd "$r" || no run directory; rmdir "$2" || no complete removal of the host directory; rmdir "$r" 2>/dev/null; :`
+
+	// lookBody sets $r, $h, $c for the run's and the volume's directory and the control root,
+	// and $b if a removal has begun: 1 if the mark says so, 2 if only the empty directories are
+	// left or not even they, which it then ends. In this order: $5 is the name that
+	// labrunner.SmokeControlDir gives this run and volume, because after a removal has begun
+	// nothing in that directory may be left to tell whose it is; no process has the volume's
+	// configuration, and the volume's lock is taken, which the shell keeps until it ends; look;
+	// the slow part, which reads every name: each place is on one device, so that a mount is
+	// seen also if the host's table has an old path of it, and in them are only directories
+	// and the user's own files with one name each and no flag that forbids to remove them. ZFS
+	// sets the archive flag on every file, so it is not among the flags.
+	lookBody = `LC_ALL=C; export LC_ALL; [ "$(printf %s "$1/$2" | sha256 -q | cut -c 1-12)" = "$5" ] || no control directory of this run and volume: "$5"; r=` + labrunner.SmokeHostRoot + `/$1; h=$r/$2; c=` + labrunner.SmokeControlRoot + `; m=run.json.removing; b=; ` +
+		`if [ -e "$h/$m" ]; then b=1; elif [ -e "$c/$5" ] || [ "$(find "$h" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then :; else b=2; fi; ` +
+		`procs() { p=$(ps -axww -o command=) && [ "$p" ] || no process table; case "$p" in *"$h/config.json"*) no end of all processes with this configuration;; esac; }; ` +
+		lookFunction + `; procs; ` +
+		`if [ -e "$h/volume/volume.json" ]; then exec 9<"$h/volume/volume.json"; lockf -s -t 0 9 || no free volume, its lock is taken by a daemon or by an earlier removal that still runs; fi; ` +
+		`look "$@"; if [ "$b" = 2 ]; then [ -e "$h" ] && { rmdir "$h" || no complete removal of the host directory; }; rmdir "$r" 2>/dev/null; echo "$0 remove done"; exit 0; fi; ` +
+		`cd "$h" || no volume directory; q=; [ -e "$c/$5" ] && q=1; ` +
+		`[ $({ stat -f %d "$r"; find . -xdev -exec stat -f %d "{}" +; } | sort -u | wc -l) -eq 1 ] || no place without mounts: "$h"; ` +
+		`[ "$q" ] && { [ $({ stat -f %d "$c"; find "$c/$5" -xdev -exec stat -f %d "{}" +; } | sort -u | wc -l) -eq 1 ] || no place without mounts: "$c/$5"; }; ` +
+		`x=$(find . ${q:+"$c/$5"} -xdev -not -type f -not -type d -o -type f -links +1 -o -not -user "$(id -un)" -o ` + keepFlags + ` 2>&1); [ -z "$x" ] || { echo "$x" | head -n 5 >&2; no plain files of its own alone; }`
+
+	// keepFlags finds what has a flag that keeps it from being removed.
+	keepFlags = `-flags +schg,sappnd,sunlnk,uchg,uappnd,uunlnk`
+
+	// lookFunction defines look, which gets the script's arguments, the quick part, which removeBody calls again just before the
+	// first change: the directories are no links, the login user's and free of flags; no
+	// daemon(8) and no process; the volume is the recorded one and its log the copied one;
+	// nothing is mounted at, in or from the two places; they hold exactly what create and its
+	// daemon make or, if the removal has begun, nothing else.
+	lookFunction = `look() { ` +
+		`for d in "$r" "$h" "$h/volume" "$c" "$c/$5"; do [ -L "$d" ] && no directory but a link: "$d"; [ -e "$d" ] || [ -z "$b" ] || continue; [ -d "$d" ] && [ -O "$d" ] || no own directory "$d"; done; ` +
+		`for d in "$r" "$c"; do [ -e "$d" ] && [ "$(find "$d" -maxdepth 0 ` + keepFlags + ` 2>&1)" ] && no directory without flags: "$d"; done; ` +
+		`[ -e "$c/$5.pid" ] && no stopped daemon; ` +
+		`if [ "$b" = 1 ]; then [ -e "$h/run.json" ] && no single mark; [ "$(sha256 -q "$h/$m")" = "$3" ] || no recorded mark; fi; ` +
+		`[ "$b" ] || [ "$(sha256 -q "$h/run.json")" = "$3" ] || no recorded mark; ` +
+		`[ -z "$b" ] || [ -e "$h/config.json" ] && { [ "$(sha256 -q "$h/config.json")" = "$4" ] || no recorded configuration; }; ` +
+		`[ -z "$b" ] || [ -e "$h/daemon.log" ] && { [ "$(sha256 -q "$h/daemon.log")" = "$7" ] || no copied log; }; procs; ` +
+		`t=$(mount -p) && [ "$t" ] || no mount table; for d in "$r" "$c/$5"; do [ -e "$d" ] || continue; d=$(cd "$d" && pwd -P); case "$t" in *"$d"*) no place without mounts: "$d";; esac; done; ` +
+		`[ "$b" ] || for d in config.json daemon.log volume/reservations volume/source volume/volume.json volume/workspaces; do [ -e "$h/$d" ] || no exact contents of the host directory: no "$d"; done; ` +
+		`[ "$b" ] || for d in "admin-$6.audit.jsonl" node.json; do [ -e "$c/$5/$d" ] || no exact contents of the control directory: no "$d"; done; ` +
+		`[ -e "$h" ] && [ "$(find "$h" -mindepth 1 -maxdepth 1 -not -name config.json -not -name daemon.log -not -name run.json -not -name "${b:+$m}" -not -name volume 2>&1)" ] && no exact contents of the host directory; ` +
+		`[ -e "$h/volume" ] && [ "$(find "$h/volume" -mindepth 1 -maxdepth 1 -not -name reservations -not -name source -not -name volume.json -not -name workspaces 2>&1)" ] && no exact contents of the volume; ` +
+		`[ -e "$c/$5" ] && [ "$(find "$c/$5" -mindepth 1 -maxdepth 1 -not -name "admin-$6.audit.jsonl" -not -name node.json 2>&1)" ] && no exact contents of the control directory; :; }`
 )
 
 // maxLog is how much of a daemon's log L10 copies, within maxOutput, and maxLogEnd how
@@ -73,7 +113,7 @@ func (t *Transport) removeVolume(ctx context.Context, v labrunner.SmokeVolume, m
 		return f.note(check, v.Guest, nil, err)
 	}
 	name := control[len(labrunner.SmokeControlRoot)+1:]
-	_, err = t.script(ctx, Host, script{name: "remove", body: removeBody, args: []string{t.req.Plan.RunID, v.ID, m.MarkSHA256, m.ConfigSHA256, name, m.VolumeID}, effects: true})
+	_, err = t.script(ctx, Host, script{name: "remove", body: removeBody, args: []string{t.req.Plan.RunID, v.ID, m.MarkSHA256, m.ConfigSHA256, name, m.VolumeID, copied.SHA256}, effects: true})
 	if err != nil {
 		return f.note(check, v.Owner, nil, err)
 	}

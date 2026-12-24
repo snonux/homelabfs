@@ -53,12 +53,13 @@ func TestExpiredOperationsEndByThemselves(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.restart()
-		if err := r.withoutPlan().EndExpired(t.Context()); err != nil { // too early: gives a lost state its start
-			t.Fatalf("%d writes: %v", writes, err)
-		}
+		early := r.withoutPlan().EndExpired(t.Context()) // too early: gives a lost state its start
 		ops, err := readOperations(r.store)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if exit := ops[0].state.Step == StepObserved; exit != errors.Is(early, ErrBinding) || !exit && early != nil {
+			t.Fatalf("%d writes: %v", writes, early) // a recorded exit asks for its plan at once
 		}
 		was := ops[0].state.Step
 		seen[was]++

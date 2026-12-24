@@ -41,6 +41,8 @@ var (
 	// ErrHistory: the records do not hold what the asking node accepted before, or an end
 	// was seen only after a later launch had been granted. It is no incident by itself.
 	ErrHistory = errors.New("fencebroker: history does not support the answer")
+	// ErrUnproven: a recovery launch would lose the missing proof about the launch before.
+	ErrUnproven = errors.New("fencebroker: the launch before is not proven to have ended")
 	// ErrCorrupt: a durable broker record does not decode.
 	ErrCorrupt = errors.New("fencebroker: corrupt broker record")
 )

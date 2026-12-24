@@ -37,7 +37,7 @@ func (m *Machine) SeedReplacedA(predecessors []record.NormalAuthority, sources [
 	if err != nil {
 		return err
 	}
-	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil {
+	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.runs.gave() {
 		return reject(fsapi.Stale, "replaced A seed of a machine that already has history")
 	}
 	if len(m.covered) != 0 {

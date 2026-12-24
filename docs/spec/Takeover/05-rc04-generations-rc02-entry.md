@@ -1,8 +1,11 @@
 # Ownership, fencing and takeover, part 5 of 10: RC04 generations and loss record; RC02 entry and record
 
 > **What:** part 5 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 1908-2417 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for recovery generations, request identity, the
+> lines 1908-2417 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: a new attempt
+> takes over what the old one did, not its proofs; the broker's nonce has 32 bytes;
+> the pair is evidence of `D1`.
+> **When:** for recovery generations, request identity, the
 > normal3 loss record, R08/R09 steps, RC16, and RC02 entry and controller
 > record layout. **Sections:** Generation-scoped request identity; Loss
 > namespace in normal3; Normal3 loss record; R08 and R09 simulation step
@@ -313,7 +316,7 @@ listed here; everything else in it is historical.
 | Resumable state outside payload; no dependence on a HomelabFS mount; replicated journal evidence beats a local progress file | Normative. |
 | State list RECOVERING … SERVING | Historical. The phases are the seven [transition phases](01-recovery-unit-and-restart.md#all-origin-transition-state-machine); the v1 names map onto them as in the readiness section. |
 | WAITING(reason), NEEDS_OPERATOR(reason), QUARANTINED; WAITING retries automatically; no deadline turns missing data into success | Normative. |
-| Step rule: intent before side effect, same recovery identity on retry, completion only from verified evidence, a lost reply is uncertainty, no compensation by an old promise, a successor carries everything forward, epochs never reused | Normative. The [step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) is its exact all-origin form. |
+| Step rule: intent before side effect, same recovery identity on retry, completion only from verified evidence, a lost reply is uncertainty, no compensation by an old promise, a successor carries forward what was done, not what was proved ([rule](08-rc01-close-and-notes.md#t2-proof-per-attempt)), epochs never reused | Normative. The [step list](06-rc02-steps-and-partner-trigger.md#transition-step-list-r10) is its exact all-origin form. |
 | Bounded transport attempts, queues and backoff; the exposed status list | Normative. The admin fields are in [Administration](../Administration.md#transition-status-fields-rc02). |
 
 | v1 step row (`Recovery.md` steps) | All-origin status |
@@ -345,8 +348,9 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
   reservation (step `D2`) serializes them: exactly one attempt holds the
   reservation, and the others stay in their WAITING hold and watch the
   `reservations/<volume>` keys.
-- **Nothing reaches a participant before the reservation.** `D1` only reads.
-  The first step that sends anything to a participant is `D3`, after `D2`
+- **Nothing reaches a participant before the reservation.** `D1` only reads; its
+  status query of the candidates for the pair changes nothing at them.
+  The first step that sends a participant anything to act on is `D3`, after `D2`
   committed, so an attempt that loses the reserve race has sent nothing and
   simply ends (SUPERSEDED in its own log). The gate that must hold before the
   reservation is not a controller action, and its scope depends on the entry
@@ -377,8 +381,11 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
   - The superseding attempt Y runs its own `D3` and `D4` under its own
     idempotency keys. A participant answers them from the state X left, so Y
     adopts X's gates and flushed frames through ordinary evidence.
-  - Any later X effect (promise, close, forwarded report, materialized frame)
-    is evidence Y carries forward, as the step rule requires. X's promise is
+  - Of later X effects, promise floors stay and frames (forwarded report,
+    materialized frame) are evidence Y carries forward, as the step rule
+    requires. X's closes and attestations close nothing for Y
+    ([a proof belongs to one attempt](08-rc01-close-and-notes.md#t2-proof-per-attempt);
+    before 2026-12-24 a close was listed here as evidence too). X's promise is
     below Y's (Y's reservation allocated higher epochs and terms), so a
     participant that has Y's promise refuses every later X request.
 - **Trigger.** The attempt header records `SEQUENCER` (1), `PARTNER` (2) or
@@ -417,14 +424,15 @@ with no symlink, the file and its directory synced before the step continues,
 contiguous ordinals from 1, no rewrite, no deletion. Any other name, a hole or
 a bad record fails closed and preserves the files. A log holds at most 4096
 records; reaching the cap is `NEEDS_OPERATOR(step-log-full)`. Retries reuse
-the existing intent and add no record. Holds are deduplicated per step: a
+the existing intent and add no record. Only `C3` may write a further INTENT, after
+the broker's `UNKNOWN` ([rule](08-rc01-close-and-notes.md#t2-bytes-first)). Holds are deduplicated per step: a
 HOLD is written only if no HOLD with the same (`Hold`, `Reason`) was written
 for this step (and instance) in this attempt, whatever happened in between.
 RESUME is written at most once per step, immediately before its COMPLETE, and
 only if the step wrote a HOLD. A reason that alternates or a participant that
 flaps (`report:<L1>`, `report:<L2>`, `report:<L1>`, …) therefore adds nothing
-after the first occurrence of each pair. A step writes at most its INTENT, one
-HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
+after the first occurrence of each pair. A step writes at most its INTENT
+(`C3`: one per broker request), one HOLD per distinct (`Hold`, `Reason`), one RESUME and its COMPLETE. The distinct
 reasons a step can produce are bounded by its inputs (the closure's
 participants, domains and launches), and the 4096-record cap stays as the
 backstop. The log does not say which hold is current: after a restart the
@@ -492,7 +500,7 @@ Instance *uuid || Hold u8 max=3 || Reason string max=128 || Header
 | 1 normal frame | the ref's SHA-256 | the canonical `NormalRef` bytes |
 | 2 authority object | `NormalAuthorityHash` | empty |
 | 3 exclusion attestation (`HFSNEXA`) | SHA-256 of the exact bytes | empty |
-| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 16-byte broker request nonce |
+| 4 fence attestation (`native-vm-stop-v1`) | SHA-256 of the signed bytes | the 32-byte broker request nonce ([rule](08-rc01-close-and-notes.md#t2-bytes-first); 16 bytes before 2026-12-24 and still in the code) |
 | 5 etcd value | SHA-256 of the exact value bytes | key bytes, then revision u64 |
 | 6 participant acknowledgement | SHA-256 of the exact control body | the acknowledging `Launch` |
 
@@ -511,7 +519,7 @@ RC09 pins the codec with a hand-assembled golden vector.
 | Recovery UUID | `Attempt`; etcd `transitions/<attempt>`. |
 | Predecessor vectors, closure/predecessor manifests | `AttemptHeader.Members`/`Predecessors`; the authority objects as class-2 evidence of `D1`. |
 | Allocation identity | etcd attempt record with its reserved per-member histories, class-5 evidence of `D2`; the successor grants, class-5 evidence of `I4`. |
-| Intended roles | Class-6 evidence of `M1`; final in the transition manifest fields `Sequencer` and `Partner`. |
+| Intended roles | Class-6 evidence of `D1`, confirmed by that of `M1` (the code has only `M1`'s); final in the transition manifest fields `Sequencer` and `Partner`. |
 | Highest promises | Participants' durable promises (RC01); acknowledgements as class-6 evidence of `C1`. |
 | Source/checkpoint and selected-cut vectors, acceptances/dependencies | Journal frames: the `NormalRecovery` of `M2`/`M3` (class 1). |
 | Fence references | Class-3 and class-4 evidence of `C3` and `S3`. |

@@ -47,6 +47,9 @@ import (
 type serveOptions struct {
 	timeout, tick, maxBackoff, etcdTimeout time.Duration
 	restart                                bool
+	// etcdWatch is the pause between two rounds of the etcd watch
+	// (all_origin_etcd_watch); the spec's calls per minute follow from it.
+	etcdWatch time.Duration
 	// guard is the launch-guard source of the emergency boot gate. No
 	// configuration sets it: the daemon has none until the broker store
 	// exists (C4), so outside tests every gated boot refuses at the guard.
@@ -75,7 +78,7 @@ type serveOptions struct {
 	checkpoints func(*normalnode.ClientCheckpoints)
 }
 
-var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
+var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second, etcdWatch: 10 * time.Second}
 
 // serveStoreLimits are the storage defaults a zero storage.Config selects.
 var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations: 16384, Pins: 4096, FileBytes: 16 << 20}
@@ -97,6 +100,7 @@ type replicationServe struct {
 	admin    *adminService          // all_origin_admin socket, or nil
 	snapshot *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
 	catchUp  *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
+	watch    *etcdWatch             // all_origin_etcd_watch, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -217,7 +221,10 @@ func (s *replicationServe) startServices(ctx context.Context, c Config) (err err
 	if s.catchUp, err = s.startCatchUp(c); err != nil {
 		return err
 	}
-	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp)
+	if s.watch, err = s.openEtcdWatch(ctx, c); err != nil {
+		return err
+	}
+	s.admin, err = startServeAdmin(ctx, c, s.node, s.emergency, s.boot, s.snapshot, s.catchUp, s.watch)
 	return err
 }
 
@@ -251,9 +258,10 @@ func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
 	return vfs.NewOS(ctx, dir)
 }
 
-// closeJournal closes the journal root and the grant client, the
+// closeJournal closes the journal root, the etcd watch and the grant client, the
 // resources a start opens around the node.
 func (s *replicationServe) closeJournal(err error) error {
+	err = errors.Join(err, s.watch.close())
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}
@@ -317,6 +325,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
+	wg.Go(func() { s.watch.run(ctx) })
 	s.dialLoop(ctx)
 	cancel()
 	var err error
