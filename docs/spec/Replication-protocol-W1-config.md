@@ -33,6 +33,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_snapshot_signer` | `barrier.Config.Signer`, the seal's public key; needs the holder key |
 | `all_origin_retention` | shared rolling journals, `Node.StartCatchUp` and `admin.Config.ReplicationLag`; needs promises and admin; [daemon wiring](Checkpoints-W3-daemon-wiring.md) |
 | `all_origin_client_io` | `ReplicationConfig.Client` (`Node.Client`), `clientTrust`, a root and a permission view that every node derives, no new authority over earlier data; needs retention, excludes the snapshot holder; [design](../design/Core-client-io.md) |
+| `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 
 ## Defaults
 

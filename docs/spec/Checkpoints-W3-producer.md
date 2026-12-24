@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: how a node writes,
 > publishes and proves its closure checkpoints and their artifacts; off by
-> default and not reachable from any configuration key; part of
+> default; only its variant beside clients has a configuration key; part of
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
 > [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
@@ -12,7 +12,10 @@
 > (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
-daemon command starts it.
+daemon command starts it. Since 2026-12-23 `all_origin_checkpoints` starts a variant
+beside the client path, over the same store and format: no gate, no archives and no
+lease ([Core client I/O, 6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
+What follows about the capture, the survey and the wiring is about the gated one.
 
 ## The store
 
@@ -345,7 +348,7 @@ copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
 
 ## Default path
 
-`Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
+`ReplicationConfig.Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
 no `daemoncli` code sets it, nor builds a `CheckpointLeaser`; only tests do, through
 `serveOptions.assemble` (`TestSnapshotRefusedWithoutAProducer`). New code in shared packages is
 `OriginSource.SealedInstance`, `segment.VerifySealedInstance`,
@@ -395,6 +398,11 @@ its mutex over the file. They return the same bytes and errors.
   kind of record. An incomplete set is never reported or accepted as captured.
 
 ## Not done
+
+Beside the client path 7, 10, 12, 14, 15 and 16 are gone through one by one
+([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)): 7 does
+not arise there, 16 is done with that key, and the rest waits for a trim, a barrier or a
+new install. For the gated producer they stay as written.
 
 1. **Sources of the survey** for REPLICA (removed replicas), CATCHUP, transfer,
    PITR, MEMBERSHIP and the RECOVERY holds. The leaser exists ("The survey"), but

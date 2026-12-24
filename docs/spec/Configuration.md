@@ -201,6 +201,13 @@ are further keys allowed only with `all_origin:true` and read only by
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
   For disposable data only; an authority takes at most 63 mutations.
+- `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
+  publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
+  `closure-v3/` of the journal directory
+  ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
+  **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
+  directory only grows. A failure is in the log as `checkpoint producer`; clients do not
+  notice it. Each node may have it on or off.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

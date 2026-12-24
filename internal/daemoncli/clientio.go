@@ -27,6 +27,22 @@ func clientRoles(r *normalnode.RoleConfig, cluster fsapi.UUID) {
 	copy(r.PermissionView[:], h[:])
 }
 
+// clientCheckpoints gives the checkpoint producer (key all_origin_checkpoints) its
+// disk and its log. The disk is the journal root through a handle of its own:
+// vfs.OS holds one lock over each rename and directory sync, so on the journals'
+// handle a slow one of the producer would stop A's next append. nil, without the
+// key, stays nil.
+func (s *replicationServe) clientCheckpoints(o *normalnode.ClientCheckpoints) {
+	if o == nil {
+		return
+	}
+	o.Backend = s.store
+	o.Report = func(err error) { s.report("checkpoint producer", fsapi.UUID{}, err) }
+	if s.opts.checkpoints != nil {
+		s.opts.checkpoints(o)
+	}
+}
+
 // clientTrust is the trust delegate of the client path. Beside the baseline it
 // accepts the read of A's own committed view and the handles that A opens and
 // releases inside one read or one plan. They are A's process memory, under the

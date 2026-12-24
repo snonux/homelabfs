@@ -345,6 +345,36 @@ func (r *catchUpRound) flush(ctx context.Context) error {
 	})
 }
 
+// inventory lists every stream of the volume beside this node's current own one,
+// with this node's durable copy of it: the copies of the other nodes' streams
+// and the own streams of earlier lifetimes. It refuses rather than leave one
+// out. The caller holds the authority lease, so the install stays; no trim may
+// run.
+func (c *CatchUp) inventory() ([]CheckpointStream, error) {
+	_, _, generation, ok := c.repl.installedAt()
+	r := c.current()
+	switch {
+	case !ok || r == nil || r.generation != generation:
+		return nil, fmt.Errorf("%w: no catch-up round runs under this install", ErrNotReady)
+	case r.unknown != nil:
+		return nil, fmt.Errorf("normalnode: not every earlier own stream is known: %w", r.unknown)
+	case r.receiver == nil:
+		return nil, errors.New("normalnode: this node keeps no copies of the volume")
+	}
+	var out []CheckpointStream
+	for _, j := range r.earlier {
+		out = append(out, CheckpointStream{Stream: j.Stream(), Source: j})
+	}
+	for _, s := range r.receiver.Copies() {
+		src, err := r.receiver.Copy(s)
+		if err != nil {
+			return nil, fmt.Errorf("normalnode: copy of origin %s: %w", s.Origin, err)
+		}
+		out = append(out, CheckpointStream{Stream: s, Source: src})
+	}
+	return out, nil
+}
+
 func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
