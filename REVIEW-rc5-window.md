@@ -2,7 +2,8 @@
 
 > **What:** an independent look at the run sheet, the power-cut tool and its scripts before the window that
 > cuts the real daemon with its trim key. **When:** before the fill is released. **Sections:** verdict,
-> findings, 1 to 5 the five questions, 6 the author's note, 7 what was run and what was not.
+> findings, 1 to 5 the five questions, 6 the author's note, 7 what was run and what was not,
+> 8 the rehearsal on FreeBSD, with the time of `bound`.
 
 ## Verdict
 
@@ -12,9 +13,10 @@
 2. **W4 and W6:** `recover.l0-committed` has one chance in 12 rounds, a harmless start can spoil it, and the
    sheet's second window cannot make up for it. Otherwise Rocky may be stopped for a run that cannot pass.
 3. **W2:** `daemon` may be PASS only if cuts fell into a start, or the sheet makes that count a rule.
-4. **W5:** `bound` passes only if both tests have printed their numbers.
-5. **The rehearsal in a FreeBSD VM has passed.** The sheet only recommends it; nothing of this has met FreeBSD.
-   That run is Paul's and is not part of this review.
+4. **W8:** `--bound` leaves the window. On f3 it probably does not end within the driver's 15 minutes, and it
+   needs no cut ([section 8](#8-the-rehearsal-on-freebsd)). If it stays, W5 has to be done and its time planned.
+5. **The rehearsal in a FreeBSD VM: passed**, by Paul's report of 2026-12-24. The changes for 1 to 3 touch the tool,
+   so its cuts run there once more, best with `--last 5`, which reaches `recover.l0-committed`.
 
 No loss was found that the tool calls a PASS. Nothing was found that touches Rocky or foreign data. The key
 stays off after a PASS, and the sheet says so.
@@ -26,6 +28,7 @@ stays off after a PASS, and the sheet says so.
 | W1 | **medium** | The daemon dies by itself between the request for the cut and the cut: `PASS daemon`, `PASS all` | `TestReviewADaemonThatDiesByItself` |
 | W4 | **medium** | Rounds 13 to 20 never cut a start at `recover.l0-committed` | `TestReviewSecondWindowHasEveryPoint` |
 | W6 | **medium** | A start with nothing to redo at that point is a finding, which bars a PASS for good | `TestReviewNothingToRedoIsNoFinding` |
+| W8 | **medium** | `bound` on f3: about 20 min by my estimate; the driver ends a step after 15 | section 8 |
 | W2 | low to medium | `acks.json` does not say whether a cut of `daemon.starts` met a start; the judge counts it all the same | `TestReviewACutThatMetNoStart` |
 | W5 | low | A bound test that did not run: `RESULT PASS window`, without a word | `test_review_a_bound_that_was_not_measured_is_no_pass` |
 | W3 | low | Half a frame after a `kill -9` of the daemon is a FAIL; for every other job it is a torn tail | `TestReviewHalfAFrameUnderTheRecorder` |
@@ -132,8 +135,53 @@ I would not ask for a stop point in the product.
 - Own tests on branch `rc5-window-review-1-tests`: `internal/powercut/review_window_test.go` and
   `tools/lab/test_power_cut_window_review.py`. Two need `HFS_POWERCUT_LOOP=1` and root (real `homelabfs` on
   `lo`).
+- Section 8: `TestRestartBoundedByHistory` with `-short` and `bench index` here under `strace`, for their syncs.
 - `python3 tools/quickset.py` on the tests branch: builds, vet, lint and documentation checks PASS, and so
   do the fixed crash tests. Its result is FAIL, for `internal/powercut` has my red tests; the author's new and
   changed tests there pass when run without mine. The driver's Python tests are not part of it.
 - A trifle: `round.go:186` names a test, `TestFirstTrimUnlinksSeveral`, that does not exist.
-- **Not run:** the full suite, the author's loop and rehearsal runs, anything on FreeBSD, ZFS or the lab.
+- **Not run:** the full suite, the author's loop and rehearsal runs, and by me nothing on FreeBSD, ZFS or the lab.
+
+## 8. The rehearsal on FreeBSD
+
+Reported by Paul, its files not seen by me: `power-cut-vm.sh --trimmed --daemon --last 3 cuts bound`, FreeBSD
+15.1-RELEASE-p8, ZFS, qemu, binaries of `2e603792`. Exit 0, 3 of 3 rounds count, no FINDING, 0 of 21 starts
+refused, every case INCONCLUSIVE only for too few samples. The daemon was cut 3 times and each point of `first-trim`
+once. So the reserved ports, the addresses on `lo0`, `homelabfs` and both tests work on FreeBSD. One block accepted by the
+redo merge rule is no failure by itself (S6b plan, section 6). Whether the one cut of `daemon.starts` met a start
+is in the `D` lines of its `acks.log` and not in the verdict (W2). It says nothing of f3's disk.
+
+**Are the 8 minutes in the sheet's time?** Those of the VM are: the sheet has 3 to 10 min for `bound`, and its parts
+add up to 18 to 32 min. **Those of f3 probably are not (W8).** The test leaves out only the
+journal's syncs. Counted here with `strace`: 16,735 syncs for 4,500 writes, 3.7 for each. `bench index` makes
+5.8 for each command, and in r4 it took 115 to 119 s for 4,000 commands on f3, so about 5 ms for a sync. 68,000 writes
+are then about 21 min, against 460 s in the VM (1.8 ms for a sync by the same count). It is an estimate: the
+syncs were counted on Linux, and some may overlap. The driver ends a step after 15 min
+(`STEP_MAX`), so the likely result is 15 more minutes without Rocky and `bound` left out, INCONCLUSIVE.
+
+**Does `bound` need the window? No.** It cuts no power: it kills a process, and its journal does not even sync.
+What it asserts are counters, which do not depend on the disk or on f3. The plan wants it repeated "on ZFS", the check
+list on FreeBSD/ZFS, and the VM is both. **I would take the VM's run as measurements 1 and 2**, if its two
+logs with the sums of the binaries are committed and the numbers go into `Performance.md`, named as a VM's.
+The times of f3 are then not known; no gate asks for them. "Beside Rocky" holds for a VM on a
+workstation only. In `hfs-test0` on f3 it does not: Power-cut.md, section 2, allows no guest there while Rocky runs.
+
+Without `bound` the guest is needed for about 16 to 22 min; plan 25, and 40 without Rocky. The sheet's option,
+step 6, sections 4 and 5 and its PASS (which now begins with `PASS case bound`) have to follow. The last case is
+then `left`, so the PASS should ask for `RESULT PASS window` in its place.
+
+**Does 24 to 165 ms agree with "bounded"? Yes, with what plan 6 means by it.** Bounded there is the *work* that
+follows the journal: frames read and redone, L0 entries, synced files. They stayed: 16 frames redone at
+4,000 writes and 13 at 64,000; the test also asserts the others and passed. "Wall time is reported, not asserted."
+It grew 6.9 and 6.8 times for 16 times the writes; `Performance.md` has 10 times on Linux and gives the
+reason: a start counts through the catalog, whose receipts a trim does not drop. **So nobody may write "the start
+takes bounded time".** From these two points a start gains about 2.4 ms (pass 1) and 5.8 ms (pass 2) for each
+1,000 writes; if that goes on in a line, which nobody measured, a million writes make 2 to 6 s. That is no
+fault and no gate, but it belongs beside the numbers.
+
+**The line "the window began, and no end".** The order is the same in the lab driver, and it is right. Both judge after
+each case, so that a loss stops the run at once, and note `window passed` only when all cases are through. The
+`verdict.txt` of r4 and r5 have the same line, and it is gone when their finished folders are judged. Nothing is
+hidden by it, and Power-cut-verdict.md explains it. What counts is `judge` after `finish`, step 5 of the sheet;
+a VM's folder wants the same. Worth having, but no condition: both drivers judge once more after the last line of
+`state`, for "or its driver was killed" is a false alarm at the end of a good run.
