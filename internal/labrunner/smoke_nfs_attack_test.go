@@ -259,7 +259,8 @@ func twoVolumes(t *testing.T) Plan {
 	v, target, resource := p.Live.Volumes[0], p.Targets[0], p.Resources[0]
 	v.ID, v.Guest = "hfs-smoke-live1-f0b", "r1"
 	v.GuestMount, v.HostDir = "/mnt/hfs-smoke/"+v.ID, "/var/run/homelabfs/smoke/"+v.ID
-	target.Name = v.Guest
+	target.Name, target.Address = v.Guest, "192.0.2.11"
+	v.GuestSSH.Address, v.GuestSSH.HostKeyAlias = target.Address, v.Guest
 	resource.Name, resource.Target, resource.Location = v.ID, v.Guest, v.GuestMount
 	p.Live.Volumes = append(p.Live.Volumes, v)
 	p.Targets, p.Resources = append(p.Targets, target), append(p.Resources, resource)
@@ -285,6 +286,7 @@ func TestSmokePlanRefusesOneEndpointForTwoVolumes(t *testing.T) {
 	}
 	refused("one owner")
 	p.Live.Volumes[1].Owner, p.Targets[1].Host = "f1", "f1"
+	p.Live.Volumes[1].HostSSH.Address, p.Live.Volumes[1].HostSSH.HostKeyAlias = "192.0.2.21", "f1"
 	refused("two owners")
 	p.Live.Volumes[1].NFSServer = "172.31.254.2"
 	if err := p.Validate(); err != nil {
