@@ -6,16 +6,14 @@
 > acknowledged write must be there afterwards. When: for the review of this
 > fill, then for the run. Sections: 1 what it can and cannot show; 2 rules and
 > defaults; 3 cases; 4 where the PASS rules are; 5 the run, with the undo inside
-> a frame (5.2) and a VM outside the lab (5.3); 6 if something stops; 7 evidence; 8 rehearsal without the lab; 9 open.
+> a frame (5.2) and a VM outside the lab (5.3); 6 if something stops; 7 evidence; 8 rehearsal without the lab, and the results; 9 open.
 
-Status: **on 2026-12-23 the cut rounds passed, the plain run as a whole is INCONCLUSIVE**: 26 of
-26 power cuts, no acknowledged write lost ([below](#second-and-third-window-r3-and-r4)), but
-the case `full` never failed inside a frame, although `judge` counted it. The first window
-that day was a FAIL of bhyve's NVMe disk ([r2](#first-window-power-cut-20261223-r2)), cured by
-another disk type (5.1). Next: correct `full`, then the plain run again with that build, then
-`--trim` and `--undo`.
-The Reuse and Trim switches stay off, whatever a run says, until its evidence
-has been reviewed.
+Status: **passed on 2026-12-24, plain and with `--trim`**: 22 of 22 power cuts of `hfs-test0`,
+no acknowledged write lost, reviewed from the raw evidence
+([result and its limits](#result-r4-and-r5-of-2026-12-24)). It allows neither a canary nor the
+Reuse or Trim switch by itself: what is still open is named there. The earlier windows of
+2026-12-23 found bhyve's NVMe disk without a flush ([r2](#first-window-power-cut-20261223-r2))
+and a `full` case that missed its aim ([below](#second-and-third-window-r3-and-r4)).
 
 ## 1. What it can and cannot show
 
@@ -532,29 +530,38 @@ and so not for the whole** ([r3](results/20261223-power-cut-r3/verdict.txt),
 - **Rocky was down for 45 min**, 19 of them after the last case: its start waited for
   memory until `debug.uma_reclaim` was used (section 6).
 
-## 9. Open before the run
+### Result: r4 and r5 of 2026-12-24
 
-**Before the window on f3, in this order:**
+One build, `7e4e20a7` (`go version -m`: unmodified), for all windows of the day.
+[r4](results/20261224-power-cut-r4/verdict.txt) was plain, `--last 12`, with every case;
+[r5](results/20261224-power-cut-r5/verdict.txt) was `--trim --short --last 10`. `judge` over both
+says `PASS all`, 22 of 22 rounds, and the independent review agrees.
 
-1. The reviews are closed: round 3 passed, and its T1 (a start refused under a cut
-   that hits nothing), T2 (the reason of a rebuild) and T3 (a missing first round) are
-   fixed, with tests that failed before.
-2. ub5 is merged as well (gc5 is), and then **one build** is made for the plain and the
-   `--trim` run, and `segment.test` of the same commit for 5.2. Until ub5 is there `--trim` is refused, and a plain
-   run made before it has to be done twice.
-3. The fence window of 7b5 is done and closed: `$W owed` says `none of the N runs`.
-4. All four rehearsals of section 8 are run again with that build, and their results
-   are written down there, not only the PASS.
-5. **A first short window:** `$W window --run RUN --short --last 2 --apply`, which is
-   `flush`, two cuts and `left`. It answers what only f3 can: whether `ktrace` works
-   on bhyve, the name of the sync call, the time of one round, and whether the 1 MiB
-   streams still write at the cut. Look in the verdict for `full before the cut`: if
-   it is there, a window of 90 minutes may end INCONCLUSIVE for `tear`.
-6. f2's free space has been looked at by hand, and no large transfer is running.
-7. The runs that will be judged together are written down before the first of them
-   starts. The short window is one of them if it has the same build.
+> No acknowledged command was lost in **22 cuts**. In the **86** volumes whose store was reused,
+> everything a client can read was right. **11** volumes were rebuilt from the journal; in each,
+> the one block that the start named was one that the cut was allowed to take, and their other
+> blocks were not examined. 20 of the 86 had dropped the beginning of their journal before the
+> cut, so they had no rebuild to fall back on; all 20 started.
 
-**Open:**
+`pointer` is counted apart (10 cuts before `REUSE` was written: 5 reused, 5 built from the journal).
+No run is left out: [r1](results/20261224-power-cut-r1/state) ended when the workstation rebooted and
+[r3](results/20261224-power-cut-r3/state) in its cleaning, both before any cut; r2 was planned and
+never opened. Over all four `judge` says INCONCLUSIVE, only for r3's empty `flush`.
+
+**Not shown, so still open before a canary or a switch:**
+
+- a cut in a start after its redo had written file data: `redo write` stops after the first frame,
+  which wrote none in all 3 rounds; and a cut during a rebuild;
+- a write that failed inside a frame: 0 of 5 in `full`, so gc5's undo is not shown on the lab;
+- with trim: a cut in the start of a trimmed volume, in a volume's first trim or between two
+  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5);
+- a disk that leaves out a sync, and a power loss of f3 itself.
+
+Rocky was down for 39 and 22 min. After r5 its start waited for memory until
+`debug.uma_reclaim` was used once (section 6). r3 stopped because `zfs destroy -r` may take
+`full/aN` before the `fullws/aN` mounted inside it: about one cleaning in two, and the next goes on.
+
+## 9. Open
 
 - **Solved by `4d5`: a torn identity file.** A cut between the creation of an object's
   `identity.json` and its fsync can leave the file empty. The redo now completes a file
@@ -564,8 +571,3 @@ and so not for the whole** ([r3](results/20261223-power-cut-r3/verdict.txt),
   driver wraps some of their functions.
 - A start that rebuilds could get a point of its own, so that a cut hits it too
   (section 4). That changes the start's code and is not part of this task.
-- Only f3 and the guest can answer: whether `ktrace` may attach to bhyve, how
-  its virtio threads name the sync call (the first trace line is kept), the
-  columns of `iostat -Ixd` in the guest, how long one round takes, whether
-  a held start reaches `redo write` often enough, and whether the 1 MiB streams
-  (128 MiB each) are still writing when the power goes.
