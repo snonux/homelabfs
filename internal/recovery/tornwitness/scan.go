@@ -51,6 +51,9 @@ type Result struct {
 	// Nodes are the origins of all streams that lie on this disk or that something here
 	// names beside the stream in question.
 	Nodes []string `json:"nodes"`
+	// Journals has the last whole frame of every journal on this disk, or of a copy. A copy
+	// comes from frames that its origin had synced, so an origin that has less lost data.
+	Journals map[string]uint64 `json:"journals"`
 	// Cut are the last frames of other journals that a cut write left. They count for what
 	// their bytes name; what the rest would have named nobody can say.
 	Cut []CutRecord `json:"cut"`
@@ -76,8 +79,8 @@ type Extra struct {
 // itself if this is the disk of the stream's origin, and nil on any other node: there a
 // file of the stream at or past the question's frame is a finding.
 func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.OwnCutEnd, extra ...Extra) (Result, error) {
-	s := &scan{root: root, q: q, own: own, archived: map[record.OriginStream][]span{}, trimmed: map[record.OriginStream]uint64{}, nodes: map[fsapi.UUID]bool{},
-		out: Result{Confirmed: map[string]uint64{}}}
+	s := &scan{root: root, q: q, own: own, archived: map[record.OriginStream][]span{}, trimmed: map[record.OriginStream]uint64{}, nodes: map[fsapi.UUID]bool{}, settled: map[string]bool{},
+		out: Result{Confirmed: map[string]uint64{}, Journals: map[string]uint64{}}}
 	if err := s.directory(ctx, "."); err != nil {
 		return Result{}, err
 	}
@@ -110,6 +113,13 @@ type scan struct {
 	archived map[record.OriginStream][]span
 	trimmed  map[record.OriginStream]uint64 // the first frame that is still there
 	nodes    map[fsapi.UUID]bool
+	settled  map[string]bool // what an earlier repair of the journal set aside, without "partial"
+}
+
+// has notes that frames of stream up to n are on this disk, or were until a trim.
+func (s *scan) has(stream record.OriginStream, n uint64) {
+	text := StreamText(stream)
+	s.out.Journals[text] = max(s.out.Journals[text], n)
 }
 
 func (s *scan) count(raw []byte) {
@@ -207,6 +217,9 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 		return nil // an earlier run of the repair made it
 	} else if evidence >= s.q.Sequence {
 		s.find(name, fmt.Sprintf("the beginning of frame %d, set aside", evidence))
+	} else if evidence > 0 && strings.HasSuffix(name, ".partial") && cut(raw) {
+		s.out.Named = max(s.out.Named, evidence)
+		return nil // the name says which frame it was, also if the bytes end before that
 	}
 	if strings.HasPrefix(name, closurestore.Root+"/") {
 		return s.closure(ctx, name, raw)
@@ -215,14 +228,15 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 }
 
 // setAside returns the sequence of a frame of the stream that lies in an evidence tree.
-// own: it is the question's own frame or seal, or the note of it, on the origin's disk.
+// own: it is the question's own frame or seal, or the note of it, on the origin's disk, or
+// what an earlier repair set aside there. Its note is read first: digits sort before "partial".
 func (s *scan) setAside(name string) (sequence uint64, own bool) {
 	dir, base := path.Split(name)
 	stream, ok := streamOf(path.Clean(dir))
 	if !ok || stream != s.q.Stream || !strings.Contains(dir, "-evidence/") {
 		return 0, false
 	}
-	if s.own != nil && path.Clean(dir) == segment.TornEvidenceDirectory(stream) && strings.HasPrefix(name, strings.TrimSuffix(s.own.Path, "partial")) {
+	if s.own != nil && path.Clean(dir) == segment.TornEvidenceDirectory(stream) && (strings.HasPrefix(name, strings.TrimSuffix(s.own.Path, "partial")) || s.settled[strings.TrimSuffix(name, "partial")]) {
 		return 0, true
 	}
 	if _, err := fmt.Sscanf(base, "s%020d.", &sequence); err != nil {
@@ -357,6 +371,7 @@ func (s *scan) beside(ctx context.Context, stream record.OriginStream, name stri
 		return unread(name, err)
 	}
 	s.trimmed[stream] = max(s.trimmed[stream], anchor.First)
+	s.has(stream, max(anchor.First, 1)-1)
 	if stream == s.q.Stream {
 		if anchor.First > s.q.Sequence {
 			s.find(name, fmt.Sprintf("the copy had the frames before %d and let them go", anchor.First))
@@ -395,6 +410,9 @@ func (s *scan) streamFrame(ctx context.Context, stream record.OriginStream, dir 
 	if last && cut(raw) {
 		_, kind := cutKind(raw)
 		s.out.Cut = append(s.out.Cut, CutRecord{Journal: StreamText(stream), Sequence: n, Kind: kind})
+		if stream == s.q.Stream && n < s.q.Sequence {
+			return nil // an older frame of the journal; the bytes can end within its number
+		}
 		return s.take(name, func(n *names) error { n.cutFrame(raw); return nil })
 	}
 	ref, err := record.NormalReference(raw)
@@ -407,6 +425,7 @@ func (s *scan) streamFrame(ctx context.Context, stream record.OriginStream, dir 
 	if stream == s.q.Stream && n < s.q.Sequence {
 		s.out.Held = max(s.out.Held, n)
 	}
+	s.has(stream, n)
 	s.out.Frames++
 	return s.take(name, func(n *names) error { return n.frame(raw) })
 }

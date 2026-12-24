@@ -134,7 +134,7 @@ func TestNoteOfAnotherRepair(t *testing.T) {
 // The note of a seal has the seal's number in its name, so the plan says which frame it
 // was before.
 func TestNoteOfAnEarlierSeal(t *testing.T) {
-	for sequence, clear := range map[uint64]bool{asked - 1: true, asked: false} {
+	for sequence, clear := range map[uint64]bool{asked - 1: true, asked: true, asked + 1: false} {
 		d := newDisk(t)
 		end := d.ownEnd()
 		raw, err := json.Marshal(repairNote{Question: Question{Stream: torn, Sequence: sequence}})
@@ -176,5 +176,61 @@ func TestStartsText(t *testing.T) {
 	}
 	if !good.Valid() {
 		t.Error("a whole question is not")
+	}
+}
+
+// Evidence is settled only by a whole plan for the very frame in its name, at or before the
+// question's. An end behind it says that the journal had the frame.
+func TestSettledEvidenceNeedsItsPlan(t *testing.T) {
+	for _, c := range []struct {
+		why            string
+		named, planned uint64
+		clear          bool
+	}{
+		{"the same frame", asked, asked, true},
+		{"a plan of another frame", asked, asked - 1, false},
+		{"a later frame", asked + 1, asked + 1, false},
+	} {
+		d := newDisk(t)
+		end := d.ownEnd()
+		name := segment.TornEvidencePath(record.TornTail{Stream: torn, Sequence: c.named, Length: 149, SHA256: record.Hash{1}})
+		d.put(name, plainFrame(t, torn, c.named)[:149])
+		d.want(c.why+", without a plan", false, end)
+		raw, err := json.Marshal(repairNote{Node: torn.Origin.String(), Question: Question{Stream: torn, Sequence: c.planned}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.put(strings.TrimSuffix(name, "partial")+"0123.json", raw)
+		d.want(c.why, c.clear, end)
+	}
+}
+
+// The plan for another journal says how far each node had this one.
+func TestNoteSaysHowFarTheJournalWas(t *testing.T) {
+	other := streamBy(10, 23)
+	for had, clear := range map[uint64]bool{asked - 1: true, asked: false} {
+		raw, err := json.Marshal(repairNote{Node: id(10).String(), Question: Question{Stream: other, Sequence: 4},
+			Witnesses: []Witness{{Node: id(13).String(), Question: Question{Stream: other, Sequence: 4}, Disk: Result{Journals: map[string]uint64{StreamText(torn): had}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := newDisk(t)
+		d.put(segment.TornEvidenceDirectory(other)+"/s00000000000000000004.ab.0123.json", raw)
+		if r := d.want("a node had it", clear, nil); !strings.Contains(strings.Join(r.Nodes, " "), id(13).String()) {
+			t.Errorf("the node that was asked then is not known: %v", r.Nodes)
+		}
+	}
+}
+
+// A copy can end in an older frame of the journal that was cut anywhere.
+func TestCopyThatEndsInAnOlderCutFrame(t *testing.T) {
+	raw := plainFrame(t, torn, asked-2)
+	for size := 1; size < len(raw); size++ {
+		d := newDisk(t)
+		d.copyOf("replica-v3", torn, asked-3)
+		d.put(fileOf("replica-v3", torn, frameName(asked-2)), raw[:size])
+		if r := d.want("cut", true, nil); r.Journals[StreamText(torn)] != asked-3 || len(r.Cut) != 1 {
+			t.Fatalf("%d bytes: %+v", size, r)
+		}
 	}
 }

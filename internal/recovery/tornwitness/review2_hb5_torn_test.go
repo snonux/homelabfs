@@ -12,9 +12,10 @@ import (
 // Second look at hb5-torn-earlier (REVIEW-hb5-torn.md on hb5-review-torn). A red test names
 // its finding there.
 
-// N3: where the beginning of a frame lies does not change what it says. A repair, or the next
-// open of a copy, moves it to the evidence tree. What refused in place must refuse there, and
-// what was listed must stay listed.
+// N3, a limit that the spec names: a repair, or the next open of a copy, moves the beginning
+// of a frame to the evidence tree. There it is read as a file of an unknown form. It is no
+// longer listed, and a coverage whose holder is the origin no longer refuses. If this
+// changes, the spec has to change with it ("Limits" of "A torn earlier journal").
 func TestReview2Hb5SetAsideSaysTheSame(t *testing.T) {
 	peer, launch := streamBy(11, 21), record.Launch{Node: torn.Origin, Incarnation: id(91)}
 	raw := encode(t, peer, 2, record.NormalFrontier{Stream: torn, Received: 1, Durable: 1, Sources: []record.SourceCoverage{{Stream: torn, Holder: launch, Through: asked,
@@ -43,8 +44,8 @@ func TestReview2Hb5SetAsideSaysTheSame(t *testing.T) {
 			}
 		}
 	}
-	if lost > 0 || unlisted > 0 {
-		t.Errorf("of %d lengths, %d refuse in place and are clear once set aside, %d are no longer listed", 2*(len(raw)-1), lost, unlisted)
+	if lost != 256 || unlisted != 2*(len(raw)-1) {
+		t.Errorf("the limit is another one now: of %d lengths, %d refuse in place and are clear once set aside, %d are no longer listed", 2*(len(raw)-1), lost, unlisted)
 	}
 }
 

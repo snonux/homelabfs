@@ -144,3 +144,28 @@ func TestJournalRepairAsksWhomOneDiskKnows(t *testing.T) {
 		}
 	}
 }
+
+// The disk that has more of a node's own journal than the node can be that of a witness. A
+// node that has as much as the others is no reason to refuse.
+func TestJournalRepairComparesTheWitnesses(t *testing.T) {
+	s, stream := tornAlone(t)
+	other := s.writeEarlier(2, uuidN(212), 3)
+	give := func(n uint64) {
+		t.Helper()
+		raw, err := os.ReadFile(s.framePath(2, "origin-v3", other, n))
+		name := s.framePath(0, "replica-v3", other, n)
+		if err := errors.Join(err, os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, raw, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := uint64(1); n <= 3; n++ {
+		give(n)
+	}
+	s.dryRun(s.witnesses(stream, 6))
+	if err := os.Remove(s.framePath(2, "origin-v3", other, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.command(1, "journal-repair-tail", s.witnesses(stream, 6)...); !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "up to frame 2, and another disk has it up to frame 3") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

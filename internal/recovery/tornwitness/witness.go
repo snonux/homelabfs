@@ -18,8 +18,9 @@ import (
 
 const witnessFormat = "homelabfs.journal-witness/2"
 
-// MaxWitness bounds a witness file: maxFound findings with their paths need far less.
-const MaxWitness = 1 << 20
+// MaxWitness bounds a witness file. It has some 300 bytes for each journal on the disk, and
+// every start of every node makes a journal.
+const MaxWitness = 16 << 20
 
 // Witness is the answer of one other node, which an operator carries to the stream's
 // origin. Nothing signs it: whoever may run commands on the nodes is trusted. Check finds

@@ -327,7 +327,8 @@ func (p journalPlan) named() error {
 
 // lost refuses if a node has less of the journal than some disk shows it to have confirmed:
 // its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
-// that was trimmed has the confirmed frames behind it (Held counts them).
+// that was trimmed has the confirmed frames behind it (Held counts them). The same goes for
+// a journal of the node itself, of which another disk has more than the node.
 func (p journalPlan) lost() error {
 	var all []error
 	for _, w := range p.Witnesses {
@@ -338,11 +339,27 @@ func (p journalPlan) lost() error {
 		if confirmed > w.Disk.Held {
 			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
 		}
+		all = append(all, p.shorter(w)...)
 	}
 	if len(all) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: a disk lost data, so its witness cannot say what it was told. Keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
+}
+
+// shorter names each journal of w's node of which another disk has more than w's.
+func (p journalPlan) shorter(w tornwitness.Witness) (all []error) {
+	for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
+		for _, journal := range slices.Sorted(maps.Keys(r.Journals)) {
+			stream, err := tornwitness.ParseStream(journal)
+			if err != nil {
+				all = append(all, err)
+			} else if has := w.Disk.Journals[journal]; stream.Origin.String() == w.Node && r.Journals[journal] > has {
+				all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d", w.Node, stream.Journal, has, r.Journals[journal]))
+			}
+		}
+	}
+	return all
 }
 
 func results(witnesses []tornwitness.Witness) (out []tornwitness.Result) {

@@ -272,7 +272,7 @@ Bytes of an unknown form that have the journal's ID in a place that is not under
 **Who is asked.** Every other node of the cluster file, whatever its admission, and of the
 installed authority; every origin of a journal that lies, or is named beside this journal,
 on this disk or on that of a witness; every node that such a disk shows to have confirmed
-the journal. So a node that was replaced in the cluster file is asked too. The plan says
+the journal; every node that an earlier repair asked, by its note. So a node that was replaced in the cluster file is asked too. The plan says
 if no authority is installed.
 
 **What an answer is bound to.** The question has the length and the hash of the cut end
@@ -284,7 +284,8 @@ plan prints both.
 **Refused**, always with nothing changed: a finding, which is printed with node, file and
 kind; a node that has to be asked without a witness; a witness to another question, out
 of date, of another node, cut or changed; a witness that has less of the journal than some
-disk shows its node to have confirmed, unless the copy was trimmed; a
+disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
+its own node than another disk (a copy is made of synced frames only, so that node lost data); a
 running replication, here or where the witness is made; a file on any of the disks that
 cannot be read, decoded or placed, a last frame that is itself cut excepted; a name in
 `control_dir` that is on no list of the command; a checkpoint store without the manifest
@@ -315,6 +316,13 @@ restart driver finds it.
 - **A peer that ran alone after its witness is not seen.** It can get frame n only from a
   node that has it, and that node's own witness finds it if it is on the disk. The plan
   prints when and after how many starts each was asked.
+- **A cut frame says less once it was set aside**, by a repair or by the next open of a copy: it is
+  no longer listed, and a coverage whose holder is the origin no longer refuses. It was never durable.
+- **A torn journal and a lost copy of it can wait for each other.** If a node lost a frame that it
+  confirmed, the repair refuses, and the origin does not open a torn journal to send the frame again.
+  The way out is part of the design for a lost copy
+  ([a copy that was cut](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)).
+- The directories of an emergency binding (`all_origin_emergency_control`) are not read. The daemon writes nothing there.
 - A node that is gone for good cannot answer, so the torn journals of the others stay
   refused. One that only an earlier authority named, and of which no disk has anything, is not known.
 - **A witness needs the archives of what was trimmed.** A node whose own or copied journals
