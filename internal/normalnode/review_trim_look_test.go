@@ -390,3 +390,72 @@ func TestLookOneLowNodeAtItsLowestLimit(t *testing.T) {
 		})
 	}
 }
+
+// The limits in plain numbers. TestReviewAReleaseAsksForRoom takes its limit from the constant of
+// write_floor.go since T3, so a release that asks for one file again passes it.
+func TestLookTheLimitsInNumbers(t *testing.T) {
+	var free uint64
+	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)
+	const file = 2048 + 128<<10
+	slot := uint64(8 * (2*64<<10 + segment.SlotFrameOverhead + 128<<10))
+	if d.slot != slot || d.kept() != 2*slot || d.floor() != 4*slot || smallFile != file {
+		t.Fatalf("slot %d, kept %d, floor %d, a small file %d", d.slot, d.kept(), d.floor(), smallFile)
+	}
+	for files, spares := range map[uint64]func() bool{
+		3: func() bool { return d.sparesTrim(t.Context(), ownRelease) },
+		4: func() bool { return d.sparesCheckpoint(t.Context(), true) },
+		5: func() bool { return d.sparesCopy(t.Context(), 2048, 2) },
+		6: func() bool { return d.sparesCopy(t.Context(), 2048, 1) },
+	} {
+		free = slot + files*file - 1
+		low := spares()
+		free++
+		if low || !spares() {
+			t.Errorf("%d files: %v one byte below, %v at the limit", files, low, spares())
+		}
+	}
+	free = 2*slot + file - 1
+	if d.sparesCopy(t.Context(), 2048, 0) || d.sparesCheckpoint(t.Context(), false) || d.sparesCopy(t.Context(), 2049, 1) || d.sparesCopy(t.Context(), 2049, 2) {
+		t.Error("something that no trim waits for goes below what is kept")
+	}
+}
+
+// B is low, lacks the last frames of C, and is restarted with a power loss, still low. What it
+// knew of A's older checkpoints was in memory. It must not trim its copy by anything but what A
+// and C say to this lifetime: either it waits, or A's checkpoint within the copy is there again.
+func TestLookALowNodeAfterItsRestart(t *testing.T) {
+	w := newTrimWorld(t, 7250)
+	free, room := w.lowNode(roleB)
+	free.Store(room.kept())
+	w.write(roleC, 3)
+	for range 20 {
+		w.tick()
+	}
+	s, a := w.kind(kindCopy), w.w.nodes[roleA].launch
+	end := w.svc[roleB].current().receiver.Status(s).Through
+	if end >= w.own(roleC).Next()-1 || w.svc[roleB].transport.table.within(a, s, end) == nil {
+		t.Fatalf("B has C's to %d", end)
+	}
+	before := w.svc[roleB].transport.table
+	w.relaunch(true)
+	w.svc[roleB].roles.room = room
+	table := w.svc[roleB].transport.table
+	if table == before || len(table.older) != 0 {
+		t.Fatal("the table outlived the restart")
+	}
+	var p gcPass
+	for n := 0; n < 100 && !w.trimmed(s); n++ {
+		now := w.svc[roleB].current().receiver.Status(s).Through
+		stood := table.within(a, s, now)
+		p = w.pass(s)
+		if p.trim.Changed && stood == nil {
+			t.Fatalf("trimmed without a checkpoint of A within the copy, which ends at %d", now)
+		}
+		w.tick()
+	}
+	now := w.svc[roleB].current().receiver.Status(s).Through
+	t.Logf("after the restart: B has C's to %d of %d (before: %d), trimmed %v, err %v, blocked %v; A's newest ends at %d", now, w.own(roleC).Next()-1, end, w.trimmed(s), p.err, p.blocked,
+		durableOf(t, table.checkpoint(a, s)))
+	free.Store(1 << 40)
+	w.finish(s)
+}

@@ -90,3 +90,51 @@ func TestLookNothingActsWithTrimsOff(t *testing.T) {
 		t.Error("closed: a release waits too with trims off; turn this test round")
 	}
 }
+
+// TestReviewManyCopiedCheckpointsBeforeARelease was written for checkpoints that take the room of
+// the release behind them. With 10 and 60 in front it no longer notices that: a receiver that
+// asks for a checkpoint as for a release passes it. Every number in front up to 20 does: whenever
+// all in front were taken, the release behind them is taken too, and the room of the four files
+// that follow it on this node is left. The rule is that of internal/normalnode/write_floor.go.
+func TestLookEveryNumberOfCheckpointsBeforeARelease(t *testing.T) {
+	const frame, slot = 2048 + 128<<10, 8 * (4<<10 + 256<<10)
+	refused := 0
+	for front := range 21 {
+		l := newLab(t, segment.OriginLimits{})
+		l.mustKeep(l.sim, true)
+		f := newForeign(t, origins[0])
+		l.ingest(f.next())
+		free := int64(2 * slot)
+		l.rcv.cfg.Room = func(size int, kind CopyFrame) bool {
+			need := map[CopyFrame]int64{CopiedRelease: 5, CopiedCheckpoint: 6}[kind]
+			if need == 0 || free < slot+need*frame {
+				return false
+			}
+			free -= frame
+			return true
+		}
+		took := 0
+		for range front {
+			if l.ingest(f.nextCheckpoint()).Action != Appended {
+				break
+			}
+			took++
+		}
+		if took < front {
+			refused++
+			if st := l.rcv.Status(f.stream); st.TrimWaits != CopiedCheckpoint {
+				t.Errorf("%d in front: %+v", front, st)
+			}
+			continue
+		}
+		if a := l.ingest(f.release()).Action; a != Appended {
+			t.Errorf("all %d in front are taken, and the release is %v", front, a)
+		}
+		if free < slot+4*frame {
+			t.Errorf("%d in front: %d bytes above the slot behind the release", front, free-slot)
+		}
+	}
+	if refused == 0 || refused == 21 {
+		t.Errorf("%d of 21 refused", refused)
+	}
+}
