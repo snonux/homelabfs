@@ -279,3 +279,32 @@ func TestProgressTableKeepsOneWithinTheCopy(t *testing.T) {
 		t.Error("a forgotten launch is still known")
 	}
 }
+
+// While frames come, the older checkpoints move on with the copy. So when B gets low it still has
+// one of A near the end of its copy, and not only one from the beginning.
+func TestOlderCheckpointsFollowTheCopy(t *testing.T) {
+	w := newTrimWorld(t, 7140)
+	b, a, s := w.svc[roleB], w.w.nodes[roleA].launch, w.own(roleC)
+	copied := func() uint64 { return b.current().receiver.Status(s.Stream()).Through }
+	const rounds = 8
+	for range rounds {
+		n := s.Next()
+		w.write(roleC, 1)
+		w.until("the frame at A and B", func() bool { return w.through(roleC, roleA) >= n && copied() >= n })
+	}
+	free, room := w.lowNode(roleB)
+	free.Store(room.kept())
+	end := copied()
+	for range rounds {
+		n := s.Next()
+		w.write(roleC, 1)
+		w.until("the frame at A", func() bool { return w.through(roleC, roleA) >= n })
+	}
+	if copied() != end {
+		t.Fatalf("B took frames up to %d", copied())
+	}
+	frame := b.transport.table.within(a, s.Stream(), end)
+	if frame == nil || durableOf(t, frame)+4 < end {
+		t.Errorf("no checkpoint of A near %d", end)
+	}
+}
