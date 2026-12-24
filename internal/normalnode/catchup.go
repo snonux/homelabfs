@@ -371,14 +371,17 @@ func (r *catchUpRound) held() []delivery.Held {
 	return out
 }
 
-// flush writes the due checkpoints while no role appends. It is not cut by
-// ctx: an append that ends in the middle closes the stream until a restart.
+// flush writes the due checkpoints while no role appends. Roles get their turn
+// between two of its turns. A turn is not cut by ctx: an append that ends in the
+// middle closes the stream until a restart.
 func (r *catchUpRound) flush(ctx context.Context) error {
-	return r.own.Exclusive(ctx, func() error {
-		if err := r.own.Err(); err != nil {
-			return err
-		}
-		return r.receiver.Flush(context.WithoutCancel(ctx))
+	return r.receiver.FlushIn(context.WithoutCancel(ctx), func(turn func() error) error {
+		return r.own.Exclusive(ctx, func() error {
+			if err := r.own.Err(); err != nil {
+				return err
+			}
+			return turn()
+		})
 	})
 }
 
