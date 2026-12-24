@@ -30,6 +30,9 @@ type LivePlan struct {
 	UID                int           `json:"uid"`
 	GID                int           `json:"gid"`
 	DeniedUID          int           `json:"denied_uid"`
+	// GuestWrites switches on the steps in which the probe writes (L02 to L06, L09). Without
+	// it the adapter refuses them. Left out, it changes no plan's hash.
+	GuestWrites bool `json:"guest_writes,omitempty"`
 }
 
 // SmokeVolume describes one local-primary dedicated volume and its guest mount.

@@ -11,7 +11,7 @@ import (
 // script compares the name that it gets with the one that run and volume give. Else the one of
 // a neighbour whose create stopped after node-init goes, and the volume's own stays unmarked.
 func TestRemovalOfANeighboursControl(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	r := removable(t)
 	must(t, os.Rename(r.path(volumeAt, "run.json"), r.path(volumeAt, "run.json.removing")))
 	before := r.tree(t)
@@ -27,7 +27,7 @@ func TestRemovalOfANeighboursControl(t *testing.T) {
 // R2: after the mark's new name the volume's place becomes a link to a kept copy: at no turn
 // does anything of the copy go.
 func TestRemovalLinkAfterTheMark(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	r := removable(t)
 	for turn := 0; ; turn++ {
 		r.whole(t)
