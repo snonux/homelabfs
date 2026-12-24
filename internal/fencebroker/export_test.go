@@ -2,6 +2,7 @@ package fencebroker
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -62,6 +63,10 @@ func (s *StoreRig) Present(l codec.NodeLaunch, views ...record.UUID) {
 
 // Views are those of every request.
 func (s *StoreRig) Views() []record.UUID { return []record.UUID{uid(0x75), uid(0x76)} }
+
+// Key and Plans are those of the broker.
+func (s *StoreRig) Key() ed25519.PrivateKey { return brokerKey }
+func (s *StoreRig) Plans() []Plan           { return []Plan{fixturePlan()} }
 
 // Now is the time on the broker clock.
 func (s *StoreRig) Now() time.Time { return s.r.clock.Now() }

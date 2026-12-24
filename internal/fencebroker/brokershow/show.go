@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -112,7 +113,7 @@ func (r *report) show(read func() (fencebroker.Reader, error), clock func() time
 	if len(open) == 0 {
 		r.line("open", "nothing")
 	}
-	r.start(now.Before(newest), len(refused) > 0, open)
+	r.start(now.Before(newest), refused, open)
 	if len(refused) > 0 {
 		r.line("", "%s", storeCheck)
 		status = StatusRecords
@@ -145,26 +146,41 @@ func (r *report) guests(s fencebroker.Reader, allow codec.Allowlist, open []fenc
 	return names, refused
 }
 
-// start says whether a run would start at all. What is said of an operation is for a run that does.
-func (r *report) start(behind, damaged bool, open []fencebroker.OpenOperation) {
-	var why []string
+// start says whether a run would start at all, and what it would leave. What is said of an operation is for a run that does.
+func (r *report) start(behind bool, refused map[record.UUID]bool, open []fencebroker.OpenOperation) {
 	if behind {
-		why = append(why, "the clock is behind the records")
-	}
-	if damaged {
-		why = append(why, "records fail")
-	}
-	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Other != "" }) {
-		why = append(why, "an open operation was accepted under another allowlist or policy")
-	}
-	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Exit && !o.Proof && o.Other == "" }) {
-		why = append(why, "a recorded exit is open, and its proof would be lost")
-	}
-	if len(why) > 0 {
-		r.line("a run", "would refuse to start: %s", strings.Join(why, "; "))
+		r.line("a run", "would refuse to start: the clock is behind the records")
 		return
 	}
-	r.line("a run", "would start, if the kernel calls the clock synchronized")
+	var why []string
+	can := 0
+	if len(refused) > 0 {
+		why = append(why, "records fail")
+	}
+	alone := maps.Clone(refused) // a run leaves a guest alone as soon as one of its operations has an obstacle
+	for _, o := range open {
+		said := o.Obstacle()
+		if refused[o.Target.VM] || said == "" {
+			continue
+		}
+		alone[o.Target.VM] = true
+		if !slices.Contains(why, said) {
+			why = append(why, said)
+		}
+	}
+	for _, o := range open {
+		if !alone[o.Target.VM] {
+			can++
+		}
+	}
+	switch {
+	case len(why) == 0:
+		r.line("a run", "would start, if the kernel calls the clock synchronized")
+	case can == 0:
+		r.line("a run", "would refuse to start: %s", strings.Join(why, "; "))
+	default:
+		r.line("a run", "would start, if the kernel calls the clock synchronized, and end %d of %d. It would leave the rest: %s", can, len(open), strings.Join(why, "; "))
+	}
 }
 
 func refusesRecords(err error) bool {

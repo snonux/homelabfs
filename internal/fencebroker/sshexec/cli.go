@@ -2,6 +2,7 @@ package sshexec
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,9 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/brokerend"
 	"git.buetow.org/homelabfs/internal/fencebroker/brokershow"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
@@ -25,6 +30,7 @@ const usage = `usage:
   hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]
   hfs-fence store-check -store DIR -copy DIR
   hfs-fence broker-show -store DIR -copy DIR
+  hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply
   hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -34,7 +40,7 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, launch: launchAsRoot}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, launch: launchAsRoot}.run(ctx, args)
 }
 
 type cli struct {
@@ -43,6 +49,9 @@ type cli struct {
 	client func(SSH) *Client
 	host   filestore.Host
 	read   func(dir, copyDir string) (fencebroker.Reader, error)
+	open   func(dir, copyDir string) (brokerend.Store, error)
+	file   func(name string) ([]byte, error)
+	synced func() error
 	launch func(context.Context, launchguard.Guard, string, launchguard.Identity) (launchguard.Started, error)
 }
 
@@ -60,6 +69,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.storeCheck(ctx, args[1:])
 	case "broker-show":
 		return c.brokerShow(args[1:])
+	case "broker-end":
+		return c.brokerEnd(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
 	case "launch":
@@ -152,6 +163,59 @@ func (c cli) brokerShow(args []string) error {
 		return errors.New(usage)
 	}
 	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now)
+}
+
+func openStore(dir, copyDir string) (brokerend.Store, error) { return filestore.Open(dir, copyDir) }
+
+// brokerEnd ends what is open in the store, and only with -apply. It has no way to a guest.
+func (c cli) brokerEnd(ctx context.Context, args []string) error {
+	var store, copied, plans string
+	var apply bool
+	if err := parse("broker-end", args, func(f *flag.FlagSet) {
+		f.StringVar(&store, "store", "", "")
+		f.StringVar(&copied, "copy", "", "")
+		f.StringVar(&plans, "plans", "", "")
+		f.BoolVar(&apply, "apply", false, "")
+	}); err != nil {
+		return err
+	}
+	if store == "" || copied == "" || plans == "" {
+		return errors.New(usage)
+	}
+	if !apply {
+		return errors.New("broker-end does nothing without -apply; broker-show shows what it would do")
+	}
+	if name, ok := namesGuest(append([]string{os.Args[0]}, args...)); ok {
+		return fmt.Errorf("the command line names %s: the helper would take this process for that guest; use other paths", name)
+	}
+	raw, err := c.file(plans)
+	if err != nil {
+		return err
+	}
+	approved, err := brokerend.DecodePlans(raw)
+	if err != nil {
+		return err
+	}
+	return brokerend.Run{Out: c.out, Clock: c.clock, Synchronized: c.synced, Plans: approved,
+		Read: func() (fencebroker.Reader, error) { return c.read(store, copied) },
+		Open: func() (brokerend.Store, error) { return c.open(store, copied) },
+		Key: func() (ed25519.PrivateKey, error) {
+			raw, err := c.file(filepath.Join(store, "key", "attest.ed25519"))
+			if err != nil {
+				return nil, err
+			}
+			return brokerend.DecodeKey(raw)
+		},
+	}.End(ctx)
+}
+
+func namesGuest(args []string) (string, bool) {
+	for _, name := range codec.EnrolledNames {
+		if slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, name) }) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // storeCheck reports on the installed broker store of this host, read-only.
