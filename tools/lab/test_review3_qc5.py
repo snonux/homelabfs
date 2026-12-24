@@ -24,13 +24,15 @@ class Away(aborts.Witnessed):
         super().setUp()
         ssh = (self.t / 'bin/ssh').read_text()
         write(self.t / 'bin/ssh', ssh.replace('#!/bin/sh\n', '#!/bin/sh\n[ ! -e "$T/away" ] || { echo "ssh: no route" >&2; exit 255; }\n', 1))
-        self.env.update(HFS_FENCE_RETRY='4', HFS_GUESTVM_END='6')
 
     def gone_at(self, what, rocky_down=True):
         """f3 away from there on until the driver gives up; then a person follows the sheet."""
         self.to_window()
         p = self.background()
-        self.until(what, p)
+        try:
+            self.until(what, p)
+        except AssertionError as e:
+            self.fail('%s\n%s' % (e, self.read('e/driver.log')[-3000:]))
         write(self.t / 'away', '1')
         out = p.communicate(timeout=280)[0]
         self.assertEqual(p.returncode, 1, out)
