@@ -6,7 +6,7 @@
 > **When:** before installing, and when a check or a guest start says so.
 > **Sections:** One window for all of it; Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
-> is open; Replace the programs. This summary is not normative; the text below decides.
+> is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read

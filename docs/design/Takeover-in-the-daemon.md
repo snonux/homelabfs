@@ -4,7 +4,7 @@
 > why it loses no acknowledged write, what is refused at first, slices, decisions. Design only; nothing here is built.
 > **When:** before work on a transition, a fence request, a restart of A or of all nodes, or slice 6e of `9d5`.
 > **Sections:** The short version; What exists; One takeover; Crashes and lost messages; Why it is safe; Restarts;
-> Scope of the first version; Slices; Where the specs do not fit together; Open decisions; What was run. This
+> Scope of the first version; Slices (with the broker process, step 8 of mb5); Where the specs do not fit together; Open decisions; What was run. This
 > summary is not normative; the text below, and above it the safety specs, decide.
 
 2026-12-24, read on main `fd984a34`; corrected after its safety review (PASS with conditions, `REVIEW-ad5-design.md`; F1 to F12 below are its findings). Roles: **A** sequencer, **B** owner partner, **C** the third node, **O** the node
@@ -260,6 +260,53 @@ What the answer means is in [Recorded stop](../spec/Fence-store.md#recorded-stop
 7. **Asked again at the end** (T12). Between `I4` and `V1` a new question with a new nonce, checked against the floor: the answer from `C3` only says how it was then. This is the re-check of `I5` for a guest that had a recovery launch; the strict proof does not verify any more ([point 1](#where-the-specs-do-not-fit-together)).
 
 A test for each belongs to the slice: the same nonce twice, a kill before and after each sync, an answer kept from another attempt, a lower revision, the same revision with another digest, a longer history without the floor, a view too many or too few, a first proof after an answer, a lost floor.
+
+### The broker process, before it is built
+
+Step 8 of [mb5](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19). **Proposal of 2026-12-24 for a look; nothing of it is built.**
+While it holds the store no guest starts ([limits](../spec/Fence-store.md#limits)). So it is a command that ends, not a service: one operation per run.
+
+**At its start,** in this order. Until step 4 it takes no lock, reads no key and writes nothing, so a wait costs nothing: guests start,
+and the [120 s of a recorded exit](../spec/Fence-store.md#looks-and-ends) do not run yet, because they count from `New`.
+
+1. **Clock.** It must be synchronized by the kernel's own word, and not be earlier than the newest time in the records. Else it refuses.
+   A clock that is behind makes one refusal final (`TestAClockThatIsBehindMakesOneRefusalFinal`). If the
+   records are ahead because the clock was wrong when they were written, a flag says so; the operations begun then end at once. *To be shown on f3:* that FreeBSD's kernel says it reliably.
+2. **Store,** read without a lock: the record checks, store equal to copy, the plans of all open operations. Damage or a newer build's record: it refuses and names it.
+3. **Inventory and Authorizer,** only if a recorded exit is open or a request is to be submitted: both must answer, and the inventory must be of that run.
+   It waits, says for what, and ends when the operator ends it. A readable document can still refuse the request; the 120 s are for that.
+   To end an exit whose documents never come back, the operator says so with a flag of its own; it then ends UNKNOWN after its 120 s.
+4. **Lock, key, `New`,** then the store checks once more, because it may have changed since step 2. Then `EndExpired`, before anything else.
+
+After that it submits its one request, if it has one, and calls `EndExpired` every 10 s while an operation is open. On `ErrOpen` it sends the same bytes again, at the same pace.
+It ends when no operation is open, and releases the lock. If it is killed, the next run goes on; until then every launch of that guest stays refused.
+
+**Who may call it:** root on f3, by hand, on the command line. No socket, no network, no node, no daemon in a guest, no timer and no start script of f3. The
+request, the plan and the enrolment are files that the operator names; how they travel from the controller is step 7 and open. The command line must not name a
+guest: the helper would count the process as that guest, and no exit could be proven. A second run is refused by the lock.
+
+**What it refuses,** besides what the broker refuses already:
+
+- any start that fails step 1, 2 or 4;
+- a new request while an operation of any guest is open: that one is ended first;
+- a new request while the [launch guard](../spec/Fence-store.md#closing-the-open-paths) is not closed for every enrolled guest. Without 5c it can only refuse;
+- a plan or request with a role, view or guest that the inventory does not show, and an Authorizer that is missing. Today there is none, so it can submit nothing;
+- to print or copy the key, to repair the store, to retry with other bytes, and to stop by any way but the graceful one.
+
+Recovery grants, `GiveUpProof` and `RecordedStop` are commands of their own, later; each needs a review.
+
+**First slice, without any power action:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE [-apply]`, off by default like every command here.
+
+- Without `-apply` it does steps 1 to 3 and prints each open operation, its step, the time left and what a run would do. It takes no lock and never opens the key.
+- With `-apply` it also does step 4 and calls `EndExpired` until nothing is open that it can end. It ends what is over without a recorded exit; **a recorded
+  exit it leaves as it is and refuses to start**, because no Authorizer exists that could say yes, and a run would lose its proof.
+- Its `Executor` answers an error to `Stop` and `Observe`, and the command never makes the one of the local helper. It has no `Submit`, no grant and no request file.
+- Tests, with fakes and real files: no call reaches the executor at any step of any operation; without `-apply` not one byte or time of the store changes; a clock not
+  synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit is still there afterwards.
+- It proves the start, the lock and the end of a run. It proves nothing about a stop. Next come the Authorizer, then `Submit` over a fake helper; a real stop only after 5c, in a lab window.
+
+**For the owner to decide;** the default is what stands above: (a) no service and no start at boot, so after a reboot of f3 a person has to run it before a guest with an
+open operation starts; (b) how long to wait in step 3: without limit; (c) a clock that the kernel does not call synchronized: refuse, with no flag for that.
 
 ## Where the specs do not fit together
 
