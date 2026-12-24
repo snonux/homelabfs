@@ -258,4 +258,4 @@ The other tests for names, with lost sessions and the seeded histories, passed o
 - **FUSE (slice 7) must not use this rule as it is:** a mount has real handles, and POSIX keeps the file until the last close. It needs a holder that A knows of, and a proof when it is gone.
   Until then the key and a mounted domain exclude each other, as today (G-08).
 - `.nfs…` files of a guest that died. Links from another volume: one volume only, as today.
-- **For the review to decide:** is `STALE` for a program in another guest acceptable on this path? The default taken is yes, as NFS has If not, the space cannot come back before slice 7's holder exists.
+- **For the review to decide:** is `STALE` for a program in another guest acceptable on this path? The default taken is yes, as NFS has it. If not, the space cannot come back before slice 7's holder exists.
