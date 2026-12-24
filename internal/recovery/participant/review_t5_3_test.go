@@ -1,0 +1,259 @@
+package participant
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Review of ad5-t5-cures, c0eff55d (third part of REVIEW-ad5-t5-2.md on ad5-review-t5-2). A test named "Shows"
+// passes while its finding is open.
+
+// onePredecessor is a request with one predecessor and a promise of n exclusions.
+func onePredecessor(t testing.TB, step uint16, to record.Launch, a record.NormalAuthority, attempt byte, revision, counter uint64, n int) Request {
+	t.Helper()
+	p := record.TransitionPromise{Transition: id(attempt), PredecessorAuthority: hashOf(t, a), RegistryRevision: revision, Epoch: counter, Term: counter}
+	for seq := range n {
+		p.Exclusions = append(p.Exclusions, ref(nodeA, uint64(seq+1)))
+	}
+	b, err := record.EncodeTransitionPromise(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := attemptAt(t, attempt, step, to, counter)
+	r.Closes = []Close{{Predecessor: p.PredecessorAuthority, Promise: b}}
+	return r
+}
+
+// Finding 5. REFUSED(registry-revision) is said to be for good. Etcd holds the attempt's own reservation, as it does from D2 on. The
+// next start of the node writes it as a counter floor, and the row for that floor does not look at the revision: the same promise is kept.
+func TestReviewT53ShowsNeverIsTakenBackAfterARestart(t *testing.T) {
+	first, later, a := launch(nodeC, life1), launch(nodeC, life2), authority(0x20)
+	disk, grants := newDisk(t, 1, vfs.Lose), &etcd{epoch: map[byte]uint64{}}
+	d, _ := startOver(t, disk, first, grants, a)
+	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
+	grants.epoch[0x20] = 5 // attempt 9 reserves
+	_, err := d.node.Handle(t.Context(), onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1))
+	var why *Refusal
+	if !errors.As(err, &why) || why.Reason != ReasonRevision {
+		t.Fatalf("%v", err)
+	}
+	d, states := startOver(t, disk, later, grants, a)
+	got, err := d.ask(t.Context(), onePredecessor(t, StepPromise, later, a, 9, 3, 5, 1))
+	t.Logf("start %v, then %v", states, err)
+	if err != nil {
+		t.Fatalf("cured? turn this test round: %v", err)
+	}
+	if ans, err := DecodeAnswer(got); err != nil || ans.Results[0].Outcome != Done {
+		t.Fatalf("cured? turn this test round: %+v, %v", ans.Results, err)
+	}
+}
+
+type badGrant struct{ err error }
+
+func (b badGrant) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
+	return coord.Allocation{}, b.err
+}
+
+// Finding 6. ErrNotYet means that etcd is away. The same comes when etcd answers, but refuses or has a damaged record, and that does not pass by itself.
+func TestReviewT53ShowsADeniedGrantLooksLikeAWait(t *testing.T) {
+	first, a := launch(nodeC, life1), authority(0x20)
+	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{epoch: map[byte]uint64{0x20: 5}}, a)
+	for _, g := range []error{coord.ErrDenied, coord.ErrUnavailable} {
+		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d.rights[0].Domain(), Predecessor: a, Store: d.promises, Grants: badGrant{g}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr, _ := record.DecodeTransitionPromise(onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1).Closes[0].Promise)
+		res := Result{Predecessor: hashOf(t, a), Outcome: Done}
+		if err := keepPromise(t.Context(), Closure{Authority: a, Rights: []*fence.Participant{p}}, pr, &res); !errors.Is(err, ErrNotYet) {
+			t.Fatalf("%v: cured? turn this test round: %v", g, err)
+		}
+	}
+}
+
+// Finding 7. Two predecessors of one request share a volume. The first promise is kept and makes the second a conflict that the
+// size check did not see: the answer then has three large promises, and the effect of finding 4 is back.
+func TestReviewT53ShowsAConflictWithinOneRequest(t *testing.T) {
+	first := launch(nodeC, life1)
+	x, y := authority(0x20), authority(0x20)
+	y.ManifestVersion = 2
+	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, x, y)
+	r := onePredecessor(t, StepPromise, first, x, 9, 3, 5, 2400)
+	r.Closes = append(r.Closes, onePredecessor(t, StepPromise, first, y, 9, 3, 5, 2400).Closes...)
+	if string(r.Closes[0].Predecessor[:]) > string(r.Closes[1].Predecessor[:]) {
+		r.Closes[0], r.Closes[1] = r.Closes[1], r.Closes[0]
+	}
+	size, _, err := d.node.largest(r)
+	if err != nil || size > maxRecordBytes {
+		t.Fatalf("%d, %v", size, err)
+	}
+	_, err = d.node.Handle(t.Context(), r)
+	t.Logf("counted %d of %d: %v", size, maxRecordBytes, err)
+	if !errors.Is(err, ErrCorrupt) || d.promises.Closed(x) == nil {
+		t.Fatalf("cured? turn this test round: %v", err)
+	}
+	_, err = d.node.Handle(t.Context(), r)
+	t.Logf("again: %v", err)
+}
+
+// What held: etcd is away when the node starts. No right is stopped for that: it is refused until the floor is complete, and
+// admitted then. With an older copy of the promises the grant decides, and what it closes stays closed.
+func TestReviewT53EtcdAwayAtTheStartStopsNothing(t *testing.T) {
+	for _, reserved := range []uint64{0, 1, 5} {
+		self, a := launch(nodeA, life1), authority(0x20)
+		grants := &etcd{epoch: map[byte]uint64{0x20: reserved}, down: true}
+		d, _ := startOver(t, newDisk(t, 1, vfs.Lose), self, grants, a)
+		if d.open() != 0 {
+			t.Fatal("open without a floor")
+		}
+		grants.down = false
+		if _, err := d.promises.Startup(t.Context(), promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}, nil, grants); err != nil {
+			t.Fatal(err)
+		}
+		closed := reserved > a.Volumes[0].Epoch
+		if closed != (d.open() == 0) || closed != (d.promises.Closed(a) != nil) {
+			t.Fatalf("reserved %d: %d open", reserved, d.open())
+		}
+	}
+}
+
+// What held: the floor rises, fails or is retired while rights admit without a pause, by a promise that this right does not see. From
+// the moment that the promise is answered nothing new is admitted; what was admitted before is not waited for (its own C2 does that).
+func TestReviewT53TheFloorMovesUnderAdmittedWork(t *testing.T) {
+	inFlight := 0
+	for seed := range uint64(60) {
+		rng := rand.New(rand.NewPCG(seed, 3))
+		self, x, y := launch(nodeA, life1), authority(0x20), authority(0x20)
+		y.ManifestVersion = 2
+		d, _ := startOver(t, newDisk(t, seed, vfs.Lose), self, &etcd{}, x, y)
+		answered, stop := make(chan struct{}), make(chan struct{})
+		bad := make(chan error, 1)
+		go func() {
+			defer close(bad)
+			for {
+				after := false
+				select {
+				case <-stop:
+					return
+				case <-answered:
+					after = true
+				default:
+				}
+				if done, err := d.rights[0].Admit(); err == nil {
+					done()
+					if after {
+						bad <- errors.New("admitted after the promise was answered")
+						return
+					}
+				}
+			}
+		}()
+		done, err := d.rights[0].Admit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle(t, d, onePredecessor(t, []uint16{StepPromise, StepRights}[rng.IntN(2)], self, y, 9, 3, 5, 1))
+		close(answered)
+		inFlight++
+		done()
+		for range 200 {
+			if done, err := d.rights[0].Admit(); err == nil {
+				done()
+				t.Fatal("open")
+			}
+		}
+		close(stop)
+		if err := <-bad; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("%d times another authority's step was answered beside admitted work", inFlight)
+}
+
+// What held: the directory of another version stops an older build before it answers, also after a power cut and whatever else is
+// there, and the older build answers again as soon as only its own directory is there. Nothing in v1 is changed by it.
+func TestReviewT53AnotherVersionBesideThisOne(t *testing.T) {
+	self := launch(nodeC, life1)
+	for name, newer := range map[string]bool{"participant-v2": true, "participant-v0": true, "participant-v01": true, "participant-v18446744073709551615": true,
+		"participant-v2.tmp": false, "participant-v": false, "participant-V2": false} {
+		disk := newDisk(t, 1, vfs.Lose)
+		d := start(t, disk, self)
+		before := handle(t, d, requestTo(t, StepRights, self))
+		if err := disk.Mkdir(t.Context(), name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := disk.SyncDir(t.Context(), "."); err != nil {
+			t.Fatal(err)
+		}
+		disk.Crash()
+		_, err := openNext(t, disk, self.Node)
+		if newer != errors.Is(err, ErrNewer) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if newer {
+			continue
+		}
+		d = start(t, disk, self)
+		if after := handle(t, d, requestTo(t, StepRights, self)); len(after.Results) != len(before.Results) {
+			t.Errorf("%s: another answer", name)
+		}
+	}
+}
+
+// What held, for finding 5: the revision that the node keeps falls with it, so a third attempt between the two revisions, refused before, is taken.
+// The counters still rise strictly, and no authority is opened by it.
+func TestReviewT53TheRevisionFallsButTheFloorDoesNot(t *testing.T) {
+	a, grants := authority(0x20), &etcd{epoch: map[byte]uint64{}}
+	disk := newDisk(t, 1, vfs.Lose)
+	first, later := launch(nodeC, life1), launch(nodeC, life2)
+	d, _ := startOver(t, disk, first, grants, a)
+	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
+	grants.epoch[0x20] = 5
+	d, _ = startOver(t, disk, later, grants, a)
+	handle(t, d, onePredecessor(t, StepPromise, later, a, 9, 3, 5, 1))
+	f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, n := f.Effective(); e != 5 || n != 5 || f.Promise.RegistryRevision != 3 || d.promises.Closed(a) == nil || d.open() != 0 {
+		t.Fatalf("floor %d,%d, revision %d, %d open", e, n, f.Promise.RegistryRevision, d.open())
+	}
+}
+
+// What held: C1 of the largest size that is taken is followed by a C2 that fits, also when the floor rises or the node starts again between them,
+// whatever the outcome.
+func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
+	const most = 5850
+	for _, between := range []string{"nothing", "restart", "higher floor"} {
+		x, z := authority(0x20), authority(0x30)
+		disk, self := newDisk(t, 1, vfs.Lose), launch(nodeA, life1)
+		d, _ := startOver(t, disk, self, &etcd{}, x, z)
+		request := func(step uint16, to record.Launch) Request {
+			r := onePredecessor(t, step, to, x, 9, 3, 5, 4096)
+			r.Closes = append(r.Closes, onePredecessor(t, step, to, z, 9, 3, 5, most-4096).Closes...)
+			if string(r.Closes[0].Predecessor[:]) > string(r.Closes[1].Predecessor[:]) {
+				r.Closes[0], r.Closes[1] = r.Closes[1], r.Closes[0]
+			}
+			return r
+		}
+		handle(t, d, request(StepPromise, self))
+		switch between {
+		case "restart":
+			self = launch(nodeA, life2)
+			d, _ = startOver(t, disk, self, &etcd{}, x, z)
+		case "higher floor":
+			handle(t, d, onePredecessor(t, StepPromise, self, x, 7, 3, 8, 4096))
+		}
+		got := handle(t, d, request(StepRights, self))
+		t.Logf("%s: %d and %d", between, got.Results[0].Outcome, got.Results[1].Outcome)
+	}
+}
