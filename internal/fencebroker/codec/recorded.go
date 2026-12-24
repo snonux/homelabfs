@@ -16,7 +16,7 @@ import (
 
 const (
 	recordedForm   uint8 = 0
-	maxAnswerNames       = 256 // bytes of RecordedStop.Evidence
+	maxAnswerNames int   = 256 // bytes of RecordedStop.Evidence
 )
 
 var (
