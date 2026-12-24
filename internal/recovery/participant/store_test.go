@@ -24,6 +24,7 @@ var lossModes = []vfs.LossMode{vfs.Lose, vfs.Keep, vfs.Tear, vfs.Random}
 func TestStorePowerCutAtEveryOperation(t *testing.T) {
 	a := rightsAnswer(t)
 	other := rightsAnswer(t)
+	other.Request[0] ^= 1
 	other.Results[0].Rights[0].Frontier++
 	kept := map[bool]int{}
 	for _, mode := range lossModes {
@@ -50,7 +51,7 @@ func TestStorePowerCutAtEveryOperation(t *testing.T) {
 					if want, _ := EncodeAnswer(a); !bytes.Equal(got.raw, want) {
 						t.Fatalf("%s: a part of an answer", name)
 					}
-					if _, err := again.put(t.Context(), other); !errors.Is(err, ErrFailed) {
+					if _, err := again.put(t.Context(), other); !errors.Is(err, ErrOtherRequest) {
 						t.Fatalf("%s: a second answer: %v", name, err)
 					}
 				default:
@@ -170,7 +171,8 @@ func TestStoreWithoutRoom(t *testing.T) {
 	}
 }
 
-// Damage and foreign files refuse the whole store by name and stay as they are.
+// An unknown name refuses the whole store. A file with the name of an answer
+// that is none blocks its attempt and no other one. Both stay as they are.
 func TestStoreRefusesDamage(t *testing.T) {
 	good, err := EncodeAnswer(rightsAnswer(t))
 	if err != nil {
@@ -189,37 +191,83 @@ func TestStoreRefusesDamage(t *testing.T) {
 	flipped[len(flipped)/2] ^= 1
 	otherNode := change(func(a *Answer) {
 		a.Launch, a.Key.Instance = launch(nodeB, life1), id(nodeB)
-		a.Results[0].Last = nil
+		a.Results[0].Last, a.Results[0].LastState = nil, NoLast
 	})
 	for name, tc := range map[string]struct {
-		path string
-		data []byte
+		path  string
+		data  []byte
+		store bool // the whole store is refused
 	}{
-		"torn":           {answerDir() + "/" + answerName, good[:len(good)/2]},
-		"empty":          {answerDir() + "/" + answerName, nil},
-		"zeros":          {answerDir() + "/" + answerName, make([]byte, len(good))},
-		"changed":        {answerDir() + "/" + answerName, flipped},
-		"longer":         {answerDir() + "/" + answerName, append(bytes.Clone(good), 0)},
-		"too large":      {answerDir() + "/" + answerName, make([]byte, maxRecordBytes+1)},
-		"another record": {answerDir() + "/" + answerName, append([]byte("HFSNPRM\x00"), good[8:]...)},
-		"another step":   {answerDir() + "/s00033.hfsntpa", good},
-		"other attempt":  {Directory + "/" + cluster.String() + "/" + id(8).String() + "/" + answerName, good},
-		"another node":   {answerDir() + "/" + answerName, otherNode},
+		"torn":           {answerDir() + "/" + answerName, good[:len(good)/2], false},
+		"empty":          {answerDir() + "/" + answerName, nil, false},
+		"zeros":          {answerDir() + "/" + answerName, make([]byte, len(good)), false},
+		"changed":        {answerDir() + "/" + answerName, flipped, false},
+		"longer":         {answerDir() + "/" + answerName, append(bytes.Clone(good), 0), false},
+		"too large":      {answerDir() + "/" + answerName, make([]byte, maxRecordBytes+1), false},
+		"another record": {answerDir() + "/" + answerName, append([]byte("HFSNPRM\x00"), good[8:]...), false},
+		"another step":   {answerDir() + "/s00033.hfsntpa", good, false},
+		"other attempt":  {Directory + "/" + cluster.String() + "/" + id(8).String() + "/" + answerName, good, false},
+		"another node":   {answerDir() + "/" + answerName, otherNode, false},
 		"other cluster": {answerDir() + "/" + answerName, change(func(a *Answer) {
 			a.Cluster = id(2)
-			a.Results[0].Last = nil
-		})},
-		"name":                  {answerDir() + "/s34.hfsntpa", good},
-		"no answer's leftover":  {answerDir() + "/x.tmp", good},
-		"directory of nobody":   {Directory + "/x/y", good},
-		"directory of another":  {Directory + "/" + id(2).String() + "/" + id(9).String() + "/" + answerName, good},
-		"file for a directory":  {Directory + "/" + cluster.String() + "/" + id(9).String(), good},
-		"directory for an file": {answerDir() + "/" + answerName + "/x", good},
+			a.Results[0].Last, a.Results[0].LastState = nil, NoLast
+		}), false},
+		"name":                  {answerDir() + "/s34.hfsntpa", good, true},
+		"no answer's leftover":  {answerDir() + "/x.tmp", good, true},
+		"directory of nobody":   {Directory + "/x/y", good, true},
+		"directory of another":  {Directory + "/" + id(2).String() + "/" + id(9).String() + "/" + answerName, good, true},
+		"file for a directory":  {Directory + "/" + cluster.String() + "/" + id(9).String(), good, true},
+		"directory for an file": {answerDir() + "/" + answerName + "/x", good, false},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		plant(t, disk, tc.path, tc.data)
-		if _, err := OpenStore(t.Context(), disk, cluster, id(nodeC)); !errors.Is(err, ErrCorrupt) {
-			t.Errorf("%s: %v", name, err)
+		healthy := rightsAnswer(t)
+		healthy.Key.Attempt = id(7)
+		healthy.Results[0].Promise = promiseBytes(t, healthy.Results[0].Predecessor, 7, 2)
+		kept, err := EncodeAnswer(healthy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.store {
+			if _, err := openNext(t, disk, id(nodeC)); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if l, err := disk.LockDir(t.Context(), Directory); err != nil {
+				t.Errorf("%s: the refused store keeps the lock: %v", name, err)
+			} else if err := l.Close(); err != nil {
+				t.Error(err)
+			}
+		} else {
+			plant(t, disk, Directory+"/"+cluster.String()+"/"+id(7).String()+"/"+answerName, kept)
+			blocked := id(9)
+			if name == "other attempt" {
+				blocked = id(8)
+			}
+			for range 2 { // it stays so
+				s := openStore(t, disk)
+				if b := s.Blocked(); len(b) != 1 || !errors.Is(b[blocked], ErrCorrupt) {
+					t.Errorf("%s: blocked %v", name, b)
+				}
+				for _, step := range steps {
+					a := gateAnswer(t, blocked[15])
+					a.Key.Code = step // whatever it says, it is refused before
+					if step == StepGate || step == StepPreserve {
+						if step == StepPreserve {
+							a.Results[0].RAM = RAMEmpty
+						}
+						if _, err := s.put(t.Context(), a); !errors.Is(err, ErrBlocked) {
+							t.Errorf("%s, step %d of the blocked attempt: %v", name, step, err)
+						}
+					}
+				}
+				if got, ok := s.get(healthy.Key); !ok || !bytes.Equal(got.raw, kept) {
+					t.Errorf("%s: the answer of another attempt is not given", name)
+				}
+				if _, err := s.put(t.Context(), gateAnswer(t, 6)); err != nil {
+					t.Errorf("%s: another attempt is blocked too: %v", name, err)
+				}
+				disk.Crash()
+			}
 		}
 		if info, err := disk.Stat(t.Context(), tc.path); err != nil || info.Size != int64(len(tc.data)) {
 			t.Errorf("%s: the file did not stay: %v %v", name, info.Size, err)
@@ -232,6 +280,73 @@ func TestStoreRefusesDamage(t *testing.T) {
 	plant(t, disk, answerDir()+"/s00033.hfsntpa.tmp", good[:9])
 	if got, ok := openStore(t, disk).get(rightsAnswer(t).Key); !ok || !bytes.Equal(got.raw, good) {
 		t.Fatal("control: the good answer is not read")
+	}
+}
+
+func gateAnswer(t testing.TB, attempt byte) Answer {
+	a := rightsAnswer(t)
+	a.Key = key(attempt, StepGate, nodeC)
+	a.Results = []Result{{Predecessor: a.Results[0].Predecessor, Outcome: Done}}
+	return a
+}
+
+// A read error of the disk is damage of one file. A sync that fails, or a
+// caller that gave up, says nothing about any: no store, and no lock is left.
+func TestStoreOpenErrors(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openStore(t, disk)
+	for _, a := range []Answer{rightsAnswer(t), gateAnswer(t, 8)} {
+		if _, err := s.put(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk.badSector = answerDir() + "/" + answerName
+	s = openStore(t, disk)
+	if b := s.Blocked(); len(b) != 1 || !errors.Is(b[id(9)], syscall.EIO) {
+		t.Fatalf("bad sector: blocked %v", b)
+	}
+	if _, ok := s.get(gateAnswer(t, 8).Key); !ok {
+		t.Fatal("bad sector: the other attempt is gone")
+	}
+	disk.badSector = ""
+	ops := 0
+	for at := 1; ; at++ {
+		hit := ""
+		disk.set(func(n int, op, name string) error {
+			if n == at {
+				hit = op + " " + name
+				return errCut
+			}
+			return nil
+		})
+		_, err := openNext(t, disk, id(nodeC))
+		disk.set(nil)
+		if hit == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		ops++
+		if !errors.Is(err, errCut) {
+			t.Errorf("%s fails: %v", hit, err)
+		}
+		if l, err := disk.LockDir(t.Context(), Directory); err != nil {
+			t.Fatalf("%s fails: a lock is left: %v", hit, err)
+		} else if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ops < 8 { // mkdir, the root, two levels, two attempts, two files
+		t.Fatalf("only %d operations when the store is opened", ops)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := disk.open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(ended, disk, cluster, id(nodeC)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the caller gave up: %v", err)
 	}
 }
 
@@ -258,7 +373,7 @@ func TestStorePut(t *testing.T) {
 	disk := newDisk(t, 1, vfs.Lose)
 	s := openStore(t, disk)
 	foreign := rightsAnswer(t)
-	foreign.Launch, foreign.Key.Instance, foreign.Results[0].Last = launch(nodeB, life1), id(nodeB), nil
+	foreign.Launch, foreign.Key.Instance, foreign.Results[0].Last, foreign.Results[0].LastState = launch(nodeB, life1), id(nodeB), nil, NoLast
 	if _, err := s.put(t.Context(), foreign); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("answer of another node: %v", err)
 	}

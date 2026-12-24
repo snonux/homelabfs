@@ -26,7 +26,7 @@ func answerTo(t testing.TB, r Request) []byte {
 	t.Helper()
 	a := Answer{Cluster: r.Cluster, Key: r.Key, Launch: r.To, Request: r.digest()}
 	for i, c := range r.Closes {
-		a.Results = append(a.Results, Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Done, Rights: []Right{{fence.OriginChoice, uint64(i)}, {fence.PartnerMemory, 5}}})
+		a.Results = append(a.Results, Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Done, Rights: []Right{{fence.OriginChoice, uint64(i)}, {fence.PartnerMemory, 5}}, LastState: NoLast})
 	}
 	b, err := EncodeAnswer(a)
 	if err != nil {
@@ -39,7 +39,7 @@ func answerTo(t testing.TB, r Request) []byte {
 func TestReadAnswerBindsTheRequest(t *testing.T) {
 	r := rightsRequest(t)
 	raw := answerTo(t, r)
-	a, err := ReadAnswer(r, raw)
+	a, err := readAnswerTo(r, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestReadAnswerBindsTheRequest(t *testing.T) {
 		if other.digest() == r.digest() {
 			t.Errorf("%s: the same digest", name)
 		}
-		if _, err := ReadAnswer(other, raw); !errors.Is(err, ErrInvalid) {
+		if _, err := readAnswerTo(other, raw); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

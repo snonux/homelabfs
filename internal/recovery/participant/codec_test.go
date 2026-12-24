@@ -78,15 +78,15 @@ func TestAnswerBytes(t *testing.T) {
 	last, _ := record.EncodeNormalRef(*res.Last)
 	want := raw(nil).id(cluster, id(9)).u16(34).id(id(nodeC), id(nodeC), id(life1)).add(a.Request[:]).u32(1).
 		add(res.Predecessor[:]).str(res.Promise).u8(1).u64(0).u64(0).u32(0).u8(0).u32(0).
-		u32(1).u8(2).u64(41).u32(1).add(last).frame("HFSNTPA\x00")
+		u32(1).u8(2).u64(41).u8(1).u32(1).add(last).frame("HFSNTPA\x00")
 	strict(t, a, want, EncodeAnswer, DecodeAnswer)
 
 	a.Key.Code = StepPreserve
-	a.Results = []Result{{Predecessor: res.Predecessor, Outcome: Done, LostRAM: true, Frames: []record.NormalRef{ref(nodeC, 5), ref(nodeC, 6)}}}
+	a.Results = []Result{{Predecessor: res.Predecessor, Outcome: Done, RAM: RAMLost, Frames: []record.NormalRef{ref(nodeC, 5), ref(nodeC, 6)}}}
 	r5, _ := record.EncodeNormalRef(ref(nodeC, 5))
 	r6, _ := record.EncodeNormalRef(ref(nodeC, 6))
 	want = raw(nil).id(cluster, id(9)).u16(20).id(id(nodeC), id(nodeC), id(life1)).add(a.Request[:]).u32(1).
-		add(res.Predecessor[:]).u32(0).u8(1).u64(0).u64(0).u32(0).u8(1).u32(2).add(r5).add(r6).u32(0).u32(0).frame("HFSNTPA\x00")
+		add(res.Predecessor[:]).u32(0).u8(1).u64(0).u64(0).u32(0).u8(3).u32(2).add(r5).add(r6).u32(0).u8(0).u32(0).frame("HFSNTPA\x00")
 	strict(t, a, want, EncodeAnswer, DecodeAnswer)
 }
 
@@ -106,17 +106,111 @@ func TestAnswerRules(t *testing.T) {
 		"conflict without any": func(a *Answer) {
 			a.Results[0] = Result{Predecessor: a.Results[0].Predecessor, Promise: a.Results[0].Promise, Outcome: Conflict}
 		},
-		"closed no right":  func(a *Answer) { a.Results[0].Rights = nil },
-		"a view":           func(a *Answer) { a.Results[0].Rights[0].Kind = fence.View },
-		"right twice":      func(a *Answer) { a.Results[0].Rights = append(a.Results[0].Rights, a.Results[0].Rights[0]) },
-		"lost RAM at C2":   func(a *Answer) { a.Results[0].LostRAM = true },
+		"closed no right":         func(a *Answer) { a.Results[0].Rights = nil },
+		"a view":                  func(a *Answer) { a.Results[0].Rights[0].Kind = fence.View },
+		"right twice":             func(a *Answer) { a.Results[0].Rights = append(a.Results[0].Rights, a.Results[0].Rights[0]) },
+		"lost RAM at C2":          func(a *Answer) { a.Results[0].RAM = RAMLost },
+		"no word on a last frame": func(a *Answer) { a.Results[0].LastState, a.Results[0].Last = 0, nil },
+		"last frame missing":      func(a *Answer) { a.Results[0].Last = nil },
+		"last frame with none":    func(a *Answer) { a.Results[0].LastState = NoLast },
+		"unknown last state":      func(a *Answer) { a.Results[0].LastState = 3 },
+		"last state at C1": func(a *Answer) {
+			a.Key.Code = StepPromise
+			a.Results[0].Rights, a.Results[0].Last, a.Results[0].LastState = nil, nil, NoLast
+		},
 		"frame of another": func(a *Answer) { r := ref(nodeB, 7); a.Results[0].Last = &r },
 		"rights at C1":     func(a *Answer) { a.Key.Code = StepPromise },
-		"promise at D3":    func(a *Answer) { a.Key.Code = StepGate; a.Results[0].Rights, a.Results[0].Last = nil, nil },
+		"promise at D3": func(a *Answer) {
+			a.Key.Code = StepGate
+			a.Results[0].Rights, a.Results[0].Last, a.Results[0].LastState = nil, nil, 0
+		},
 	} {
 		a := rightsAnswer(t)
 		change(&a)
 		if _, err := EncodeAnswer(a); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// D4 and C2 always say what they found; what the asker reads is no guess from
+// an empty list.
+func TestAnswerSaysNothingThere(t *testing.T) {
+	a := rightsAnswer(t)
+	a.Results[0].Last, a.Results[0].LastState = nil, NoLast
+	none, err := EncodeAnswer(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeAnswer(none); err != nil || got.Results[0].LastState != NoLast {
+		t.Fatalf("C2 without a last frame: %+v, %v", got.Results, err)
+	}
+	f5, f6 := ref(nodeC, 5), ref(nodeC, 6)
+	contradiction := f5
+	contradiction.SHA256[0] ^= 1
+	for _, c := range []struct {
+		ram    RAM
+		frames []record.NormalRef
+		ok     bool
+	}{{RAMFlushed, []record.NormalRef{f5, f6}, true}, {RAMEmpty, nil, true}, {RAMLost, nil, true}, {RAMLost, []record.NormalRef{f5}, true},
+		{0, nil, false}, {0, []record.NormalRef{f5}, false}, {RAMFlushed, nil, false}, {RAMEmpty, []record.NormalRef{f5}, false}, {4, nil, false},
+		{RAMFlushed, []record.NormalRef{f6, f5}, false}, {RAMFlushed, []record.NormalRef{f5, f5}, false}, {RAMLost, []record.NormalRef{f5, contradiction}, false}} {
+		a := rightsAnswer(t)
+		a.Key.Code = StepPreserve
+		a.Results = []Result{{Predecessor: a.Results[0].Predecessor, Outcome: Done, RAM: c.ram, Frames: c.frames}}
+		raw, err := EncodeAnswer(a)
+		if c.ok != (err == nil) || err != nil && !errors.Is(err, ErrCorrupt) {
+			t.Errorf("D4, RAM %d with %d frames: %v", c.ram, len(c.frames), err)
+			continue
+		}
+		if got, err := DecodeAnswer(raw); c.ok && (err != nil || got.Results[0].RAM != c.ram) {
+			t.Errorf("D4, RAM %d: %+v, %v", c.ram, got, err)
+		}
+	}
+}
+
+// The decoder holds the rules itself, with bytes that no encoder here makes:
+// each is an answer whose field was changed and whose CRC fits again.
+func TestDecoderHoldsTheRules(t *testing.T) {
+	r := rightsRequest(t)
+	r.Closes = r.Closes[:1]
+	asked := r.Closes[0]
+	body := func(code uint16, outcome uint8, epoch, term uint64, existing []byte, ram uint8, frames ...record.NormalRef) []byte {
+		req, prom := r.digest(), asked.Promise
+		if code == StepPreserve {
+			prom = nil
+		}
+		b := raw(nil).id(cluster, id(9)).u16(code).id(id(nodeC), id(nodeC), id(life1)).add(req[:]).u32(1).
+			add(asked.Predecessor[:]).str(prom).u8(outcome).u64(epoch).u64(term).str(existing).u8(ram).u32(uint32(len(frames)))
+		for _, f := range frames {
+			e, err := record.EncodeNormalRef(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = b.add(e)
+		}
+		return b.u32(0).u8(0).u32(0).frame(answerMagic)
+	}
+	other := promiseBytes(t, asked.Predecessor, 8, 2)
+	for name, c := range map[string]struct {
+		raw []byte
+		ok  bool
+	}{
+		"conflict":                {body(34, 3, 0, 0, other, 0), true},
+		"conflict: garbage":       {body(34, 3, 0, 0, []byte("x"), 0), false},
+		"conflict: the same":      {body(34, 3, 0, 0, asked.Promise, 0), false},
+		"conflict: other numbers": {body(34, 3, 0, 0, promiseBytes(t, asked.Predecessor, 8, 7), 0), false},
+		"superseded":              {body(33, 2, 3, 3, nil, 0), true},
+		"superseded by its equal": {body(33, 2, 2, 2, nil, 0), true}, // a counter floor and no grant that matches
+		"superseded by one":       {body(33, 2, 2, 1, nil, 0), true},
+		"superseded by less":      {body(33, 2, 1, 1, nil, 0), false},
+		"superseded by nothing":   {body(33, 2, 0, 0, nil, 0), false},
+		"frames":                  {body(20, 1, 0, 0, nil, 1, ref(nodeC, 5), ref(nodeC, 6)), true},
+		"frames unsorted":         {body(20, 1, 0, 0, nil, 1, ref(nodeC, 6), ref(nodeC, 5)), false},
+		"frame twice":             {body(20, 1, 0, 0, nil, 1, ref(nodeC, 5), ref(nodeC, 5)), false},
+		"frames, no word on RAM":  {body(20, 1, 0, 0, nil, 0), false},
+	} {
+		if _, err := DecodeAnswer(c.raw); c.ok != (err == nil) || err != nil && !errors.Is(err, ErrCorrupt) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

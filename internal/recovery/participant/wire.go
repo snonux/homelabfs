@@ -15,8 +15,13 @@ const (
 	maxRecordBytes = 1 << 20
 )
 
-// ErrCorrupt: bytes that no encoder here writes.
-var ErrCorrupt = errors.New("participant: corrupt record")
+var (
+	// ErrCorrupt: bytes that no encoder here writes.
+	ErrCorrupt = errors.New("participant: corrupt record")
+	// ErrNewer: an undamaged record of a newer build. It is not damage: that
+	// build reads it, and nobody may remove it.
+	ErrNewer = errors.New("participant: record of a newer format")
+)
 
 func corrupt(what string) error { return fmt.Errorf("%w: %s", ErrCorrupt, what) }
 
@@ -38,17 +43,22 @@ func seal(magic string, body []byte) ([]byte, error) {
 	return binary.BigEndian.AppendUint32(b, crc32.Checksum(b, castagnoli)), nil
 }
 
-// unseal checks the frame and returns a reader of the body.
+// unseal checks the frame and returns a reader of the body. Every version
+// keeps magic, version and the CRC32C at the end, so that damage to the
+// version is not taken for a newer one.
 func unseal(magic string, b []byte) (*reader, error) {
 	be := binary.BigEndian
+	whole := func() bool { return crc32.Checksum(b[:len(b)-4], castagnoli) == be.Uint32(b[len(b)-4:]) }
 	switch {
 	case len(b) < headerBytes+4 || len(b) > maxRecordBytes || string(b[:8]) != magic:
 		return nil, corrupt("frame")
+	case be.Uint32(b[8:]) > 1<<16 && whole(): // major and minor
+		return nil, fmt.Errorf("%w: version %d.%d", ErrNewer, be.Uint16(b[8:]), be.Uint16(b[10:]))
 	case be.Uint16(b[8:]) != 1 || !bytes.Equal(b[10:16], make([]byte, 6)):
 		return nil, corrupt("version")
 	case uint64(be.Uint32(b[16:])) != uint64(len(b)) || uint64(be.Uint32(b[20:]))+headerBytes+4 != uint64(len(b)):
 		return nil, corrupt("length")
-	case crc32.Checksum(b[:len(b)-4], castagnoli) != be.Uint32(b[len(b)-4:]):
+	case !whole():
 		return nil, corrupt("CRC32C")
 	}
 	return &reader{b: b[headerBytes : len(b)-4]}, nil
@@ -60,13 +70,6 @@ func appendLaunch(b []byte, l record.Launch) []byte {
 
 func appendBytes(b, v []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(b, uint32(len(v))), v...)
-}
-
-func appendBool(b []byte, v bool) []byte {
-	if v {
-		return append(b, 1)
-	}
-	return append(b, 0)
 }
 
 // reader takes fields off a body. The first bad one sets bad; every later one
@@ -95,12 +98,6 @@ func (r *reader) uuid() (u record.UUID) { copy(u[:], r.take(16)); return u }
 func (r *reader) hash() (h record.Hash) { copy(h[:], r.take(32)); return h }
 func (r *reader) launch() record.Launch {
 	return record.Launch{Node: r.uuid(), Incarnation: r.uuid()}
-}
-
-func (r *reader) flag() bool {
-	v := r.u8()
-	r.bad = r.bad || v > 1
-	return v == 1
 }
 
 // count reads the length of a list of elements that take at least size bytes

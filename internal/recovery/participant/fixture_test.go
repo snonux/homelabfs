@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -68,7 +69,7 @@ func key(attempt byte, step uint16, node byte) transition.Key {
 func rightsAnswer(t testing.TB) Answer {
 	pred, last := hashOf(t, authority(0x20)), ref(nodeC, 7)
 	return Answer{Cluster: cluster, Key: key(9, StepRights, nodeC), Launch: launch(nodeC, life1), Request: sha256.Sum256([]byte("request")),
-		Results: []Result{{Predecessor: pred, Promise: promiseBytes(t, pred, 9, 2), Outcome: Done, Rights: []Right{{fence.OriginChoice, 41}}, Last: &last}}}
+		Results: []Result{{Predecessor: pred, Promise: promiseBytes(t, pred, 9, 2), Outcome: Done, Rights: []Right{{fence.OriginChoice, 41}}, LastState: HasLast, Last: &last}}}
 }
 
 var errCut = errors.New("injected")
@@ -78,7 +79,10 @@ var errCut = errors.New("injected")
 type faultFS struct {
 	*vfs.Simulator
 	n    int
-	hook func(n int, op, name string) error
+	open *Store // of the process that runs
+	// badSector is a file whose reads fail.
+	badSector string
+	hook      func(n int, op, name string) error
 }
 
 func newDisk(t testing.TB, seed uint64, mode vfs.LossMode) *faultFS {
@@ -167,6 +171,13 @@ type faultFile struct {
 	name string
 }
 
+func (f *faultFile) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if f.name == f.fs.badSector {
+		return 0, syscall.EIO
+	}
+	return f.File.ReadAt(ctx, p, off)
+}
+
 // WriteAt of a failing write leaves half of it, as a full disk does.
 func (f *faultFile) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
 	if err := f.fs.step("write", f.name); err != nil {
@@ -183,9 +194,22 @@ func (f *faultFile) Sync(ctx context.Context) error {
 	return f.File.Sync(ctx)
 }
 
-func openStore(t testing.TB, root Root) *Store {
+// openNext opens the store as the next process: the one before has ended.
+func openNext(t testing.TB, disk *faultFS, node record.UUID) (*Store, error) {
 	t.Helper()
-	s, err := OpenStore(t.Context(), root, cluster, id(nodeC))
+	if disk.open != nil {
+		if err := disk.open.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	disk.open, err = OpenStore(t.Context(), disk, cluster, node)
+	return disk.open, err
+}
+
+func openStore(t testing.TB, disk *faultFS) *Store {
+	t.Helper()
+	s, err := openNext(t, disk, id(nodeC))
 	if err != nil {
 		t.Fatal(err)
 	}

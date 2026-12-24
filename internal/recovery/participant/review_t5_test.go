@@ -15,8 +15,8 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Review of ad5-t5, 0ff49408 (REVIEW-ad5-t5.md on ad5-review-t5). A test named "Shows" passes while its finding
-// is open, and says so when it is cured.
+// Review of ad5-t5, 0ff49408 (REVIEW-ad5-t5.md on ad5-review-t5). Its tests showed the findings; with the cure
+// of a finding its test was turned round.
 
 func otherAnswer(t *testing.T) Answer {
 	a := rightsAnswer(t)
@@ -24,67 +24,66 @@ func otherAnswer(t *testing.T) Answer {
 	return a
 }
 
-// Finding 1. Two stores over one directory: both found no answer, both give one, and they differ.
-func TestReviewT5ShowsTwoWritersGiveTwoAnswers(t *testing.T) {
-	for _, at := range []string{"open", "rename"} {
-		t.Run("the other comes before "+at, func(t *testing.T) {
-			disk := newDisk(t, 1, vfs.Lose)
-			first, second := openStore(t, disk), openStore(t, disk)
-			var one []byte
-			var errOne error
-			// open: the first writes its whole answer after the second looked for the file.
-			// rename: the process of the second ends there; the first renames the file of the second.
-			busy := false
-			disk.set(func(_ int, op, _ string) error {
-				if busy || op != at {
-					return nil
-				}
-				busy = true
-				if at == "open" {
-					one, errOne = first.put(t.Context(), rightsAnswer(t))
-					return nil
-				}
-				inner := disk.hook
-				disk.hook = func(_ int, op, _ string) error {
-					if op == "rename" {
-						return errCut
-					}
-					return nil
-				}
-				if _, err := second.put(t.Context(), otherAnswer(t)); err == nil {
-					t.Error("the second did not end at its rename")
-				}
-				disk.hook = inner
-				return nil
-			})
-			var two []byte
-			var errTwo error
-			if at == "open" {
-				two, errTwo = second.put(t.Context(), otherAnswer(t))
-			} else {
-				one, errOne = first.put(t.Context(), rightsAnswer(t))
-			}
-			disk.set(nil)
-			if errOne != nil || errTwo != nil {
-				t.Fatalf("cured? turn this test round: %v, %v", errOne, errTwo)
-			}
-			got, ok := openStore(t, disk).get(rightsAnswer(t).Key)
-			if !ok || bytes.Equal(got.raw, one) || at == "open" && !bytes.Equal(got.raw, two) {
-				t.Fatalf("the disk has the first answer: %v; turn this test round", ok)
-			}
-		})
+// Finding 1. Two stores over one directory gave two answers to one key. Now the second is refused, in the same
+// process and through another root of the same directory, until the first is closed or its process ended.
+func TestReviewT5SecondWriterIsRefused(t *testing.T) {
+	path := t.TempDir()
+	roots := map[string][2]Root{}
+	disk := newDisk(t, 1, vfs.Lose)
+	roots["one root"] = [2]Root{disk, disk}
+	var real [2]Root
+	for i := range real {
+		root, err := vfs.NewOS(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = root.Close() })
+		real[i] = root
 	}
+	roots["two roots of a real directory"] = real
+	for name, root := range roots {
+		open := func(i int) (*Store, error) { return OpenStore(t.Context(), root[i], cluster, id(nodeC)) }
+		first, err := open(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := open(1); !errors.Is(err, vfs.ErrLocked) {
+			t.Fatalf("%s: a second store: %v", name, err)
+		}
+		one, err := first.put(t.Context(), rightsAnswer(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(first.Close(), first.Close()); err != nil {
+			t.Fatal(err)
+		}
+		second, err := open(1)
+		if err != nil {
+			t.Fatalf("%s: after the first was closed: %v", name, err)
+		}
+		if two, err := second.put(t.Context(), otherAnswer(t)); err != nil || !bytes.Equal(one, two) {
+			t.Fatalf("%s: another answer: %v", name, err)
+		}
+		gate := gateAnswer(t, 8)
+		if _, err := first.put(t.Context(), gate); !errors.Is(err, errClosed) {
+			t.Fatalf("%s: the closed store writes: %v", name, err)
+		}
+		if err := first.open(gate.Key.Attempt); !errors.Is(err, errClosed) {
+			t.Fatalf("%s: the closed store answers: %v", name, err)
+		}
+	}
+	disk.Crash() // ends every lock with its process
+	openStore(t, disk)
 }
 
 // Finding 2. A copy of the directory is put back by a plain copy, without a sync. The next process gives the
-// answer from it, a power cut takes it away, and another is made. OpenStore syncs the directories,
-// but neither the files nor the control root, which holds the name of the first directory.
-func TestReviewT5ShowsACopyPutBackIsGivenBeforeItIsDurable(t *testing.T) {
+// answer from it, so it must outlast a power cut: the files and the name in the control root are synced too.
+func TestReviewT5ACopyPutBackIsDurableBeforeItIsGiven(t *testing.T) {
 	good, err := EncodeAnswer(rightsAnswer(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, synced := range []bool{false, true} { // the files; the name in the root is not synced in both
+	for _, synced := range []bool{false, true} {
 		disk := newDisk(t, 1, vfs.Lose)
 		for _, dir := range []string{Directory, Directory + "/" + cluster.String(), answerDir()} {
 			if err := disk.Mkdir(t.Context(), dir, 0o700); err != nil {
@@ -114,14 +113,14 @@ func TestReviewT5ShowsACopyPutBackIsGivenBeforeItIsDurable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("files synced %v: after the power cut: %v", synced, err)
 		}
-		if _, err := s.put(t.Context(), otherAnswer(t)); err != nil {
-			t.Fatalf("files synced %v: cured; turn this test round: %v", synced, err)
+		if raw, err := s.put(t.Context(), otherAnswer(t)); err != nil || !bytes.Equal(raw, good) {
+			t.Fatalf("files synced %v: another answer after the power cut: %v", synced, err)
 		}
 	}
 }
 
-// Finding 3. What get returns is the store's own memory: a caller that changes it changes the answer.
-func TestReviewT5ShowsACallerCanChangeAStoredAnswer(t *testing.T) {
+// Finding 3. A caller that changes what it gave to put or got from get does not change the answer.
+func TestReviewT5ACallerCannotChangeAStoredAnswer(t *testing.T) {
 	s := openStore(t, newDisk(t, 1, vfs.Lose))
 	a := rightsAnswer(t)
 	raw, err := s.put(t.Context(), a)
@@ -131,31 +130,45 @@ func TestReviewT5ShowsACallerCanChangeAStoredAnswer(t *testing.T) {
 	a.Results[0].Rights[0].Frontier = 99 // the caller goes on with its own value
 	got, _ := s.get(a.Key)
 	got.raw[len(got.raw)-1] ^= 1
+	got.answer.Results[0].Rights[0].Frontier = 98
 	again, _ := s.get(a.Key)
-	if bytes.Equal(again.raw, raw) || again.answer.Results[0].Rights[0].Frontier != 99 {
-		t.Fatal("cured; turn this test round")
+	if !bytes.Equal(again.raw, raw) || again.answer.Results[0].Rights[0].Frontier != 41 {
+		t.Fatal("the stored answer changed")
 	}
 }
 
-// Finding 4. An answer under an answered key, even the same one, ends the store for every other attempt.
-func TestReviewT5ShowsASecondPutEndsTheStore(t *testing.T) {
-	s := openStore(t, newDisk(t, 1, vfs.Lose))
-	if _, err := s.put(t.Context(), rightsAnswer(t)); err != nil {
+// Finding 4. A second answer under an answered key does not end the store: the same request gets the stored
+// bytes, another one is refused, and other attempts go on.
+func TestReviewT5ASecondPutDoesNotEndTheStore(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openStore(t, disk)
+	first, err := s.put(t.Context(), rightsAnswer(t))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.put(t.Context(), rightsAnswer(t)); err == nil {
-		t.Fatal("cured; turn this test round")
+	for _, a := range []Answer{rightsAnswer(t), otherAnswer(t)} {
+		raw, err := s.put(t.Context(), a)
+		if err != nil || !bytes.Equal(raw, first) {
+			t.Fatalf("the same request: %v", err)
+		}
+		raw[0] ^= 1
 	}
-	next := rightsAnswer(t)
-	next.Key = key(8, StepGate, nodeC)
-	next.Results = []Result{{Predecessor: next.Results[0].Predecessor, Outcome: Done}}
-	if _, err := s.put(t.Context(), next); !errors.Is(err, ErrFailed) {
-		t.Fatalf("cured; turn this test round: %v", err)
+	other := rightsAnswer(t)
+	other.Request[0] ^= 1
+	if _, err := s.put(t.Context(), other); !errors.Is(err, ErrOtherRequest) {
+		t.Fatalf("another request: %v", err)
+	}
+	if _, err := s.put(t.Context(), gateAnswer(t, 8)); err != nil {
+		t.Fatalf("another attempt: %v", err)
+	}
+	if got, ok := openStore(t, disk).get(rightsAnswer(t).Key); !ok || !bytes.Equal(got.raw, first) {
+		t.Fatal("the first answer changed")
 	}
 }
 
-// Finding 5. Bytes that no honest node writes, taken by the decoder and by the asker.
-func TestReviewT5ShowsRefusalsThatAreNotChecked(t *testing.T) {
+// Finding 5. What no honest node writes is refused. The decoder with bytes that no encoder makes is in
+// TestDecoderHoldsTheRules.
+func TestReviewT5RefusalsAreChecked(t *testing.T) {
 	r := rightsRequest(t)
 	r.Closes = r.Closes[:1]
 	asked := r.Closes[0]
@@ -167,30 +180,22 @@ func TestReviewT5ShowsRefusalsThatAreNotChecked(t *testing.T) {
 		"superseded by a lower floor":             {Outcome: Superseded, Epoch: 1, Term: 1},
 	} {
 		res.Predecessor, res.Promise = asked.Predecessor, asked.Promise
-		raw, err := EncodeAnswer(Answer{Cluster: r.Cluster, Key: r.Key, Launch: r.To, Request: r.digest(), Results: []Result{res}})
-		if err != nil {
-			t.Fatalf("%s: cured; turn this test round: %v", name, err)
-		}
-		if _, err := ReadAnswer(r, raw); err != nil {
-			t.Errorf("%s: cured; turn this test round: %v", name, err)
+		if _, err := EncodeAnswer(Answer{Cluster: r.Cluster, Key: r.Key, Launch: r.To, Request: r.digest(), Results: []Result{res}}); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// One set of frames has many forms: any order, and one of them twice.
+	// One set of frames has one form.
 	a := rightsAnswer(t)
 	a.Key.Code = StepPreserve
-	a.Results = []Result{{Predecessor: asked.Predecessor, Outcome: Done, Frames: []record.NormalRef{ref(nodeC, 6), ref(nodeC, 5), ref(nodeC, 6)}}}
-	raw, err := EncodeAnswer(a)
-	if err != nil {
-		t.Fatalf("cured; turn this test round: %v", err)
-	}
-	if _, err := DecodeAnswer(raw); err != nil {
-		t.Fatal(err)
+	a.Results = []Result{{Predecessor: asked.Predecessor, Outcome: Done, RAM: RAMFlushed, Frames: []record.NormalRef{ref(nodeC, 6), ref(nodeC, 5), ref(nodeC, 6)}}}
+	if _, err := EncodeAnswer(a); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("frames in any order and twice: %v", err)
 	}
 	t.Logf("a ref has %d bytes, so D4 can name at most about %d frames", record.NormalRefSize, (maxRecordBytes-300)/record.NormalRefSize)
 }
 
-// Finding 6. What an older build does with what a newer one left. A new minor version or a new step stops it,
-// also for the answers that it can read, and by the same error as damage. A new directory it does not see.
+// Finding 6. What an older build does with what a newer one left. A new version or a new step blocks its attempt, by
+// an error of its own. A mark that is no answer's name refuses the store. A new directory it does not see.
 func TestReviewT5ANewerBuildLeftSomething(t *testing.T) {
 	good, err := EncodeAnswer(rightsAnswer(t))
 	if err != nil {
@@ -201,27 +206,55 @@ func TestReviewT5ANewerBuildLeftSomething(t *testing.T) {
 		binary.BigEndian.PutUint32(b[end:], crc32.Checksum(b[:end], castagnoli))
 		return b
 	}
-	minor, step := bytes.Clone(good), bytes.Clone(good)
-	minor[11] = 1
+	minor, major, step := bytes.Clone(good), bytes.Clone(good), bytes.Clone(good)
+	minor[11], major[9] = 1, 2
 	step[headerBytes+33] = 35 // C3
+	eight, nine := id(8), id(9)
 	other := Directory + "/" + cluster.String() + "/" + id(8).String()
 	for name, tc := range map[string]struct {
 		path string
 		data []byte
-		want error
+		want error        // of OpenStore
+		stop *record.UUID // the attempt that is blocked, by ErrNewer
 	}{
-		"minor version":           {other + "/" + answerName, sealAgain(minor), ErrCorrupt},
-		"step":                    {answerDir() + "/s00035.hfsntpa", sealAgain(step), ErrCorrupt},
-		"unfinished file of it":   {answerDir() + "/s00035.hfsntpa.tmp", step[:40], nil},
-		"another top directory":   {"participant-v2/" + cluster.String() + "/x", good, nil},
-		"mark in the directory":   {Directory + "/format-2", []byte("2"), ErrCorrupt},
-		"mark beside the answers": {answerDir() + "/format-2", []byte("2"), ErrCorrupt},
+		"minor version":           {other + "/" + answerName, sealAgain(minor), nil, &eight},
+		"major version":           {other + "/" + answerName, sealAgain(major), nil, &eight},
+		"step":                    {answerDir() + "/s00035.hfsntpa", sealAgain(step), nil, &nine},
+		"unfinished file of it":   {answerDir() + "/s00035.hfsntpa.tmp", step[:40], nil, nil},
+		"another top directory":   {"participant-v2/" + cluster.String() + "/x", good, nil, nil},
+		"mark in the directory":   {Directory + "/format-2", []byte("2"), ErrCorrupt, nil},
+		"mark beside the answers": {answerDir() + "/format-2", []byte("2"), ErrCorrupt, nil},
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		plant(t, disk, answerDir()+"/"+answerName, good)
 		plant(t, disk, tc.path, tc.data)
-		if _, err := OpenStore(t.Context(), disk, cluster, id(nodeC)); !errors.Is(err, tc.want) {
+		s, err := OpenStore(t.Context(), disk, cluster, id(nodeC))
+		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil {
+			continue
+		}
+		for _, attempt := range []record.UUID{eight, nine} {
+			err, stop := s.open(attempt), tc.stop != nil && *tc.stop == attempt
+			if stop != errors.Is(err, ErrNewer) || stop != errors.Is(err, ErrBlocked) || errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s: attempt %s: %v", name, attempt, err)
+			}
+		}
+	}
+}
+
+// A changed version byte without a CRC that fits is damage, not a newer build.
+func TestReviewT5DamagedVersionIsDamage(t *testing.T) {
+	good, err := EncodeAnswer(rightsAnswer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int{8, 9, 10, 11} {
+		b := bytes.Clone(good)
+		b[at] ^= 4
+		if _, err := DecodeAnswer(b); !errors.Is(err, ErrCorrupt) || errors.Is(err, ErrNewer) {
+			t.Errorf("byte %d: %v", at, err)
 		}
 	}
 }
@@ -237,7 +270,7 @@ func TestReviewT5AHandedOnAnswerSpeaksForItsLaunchOnly(t *testing.T) {
 	later := r
 	later.To = launch(nodeC, life2)
 	for _, c := range r.Closes {
-		a.Results = append(a.Results, Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Done, Rights: []Right{{fence.OriginChoice, 4}, {fence.PartnerMemory, 5}}})
+		a.Results = append(a.Results, Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Done, Rights: []Right{{fence.OriginChoice, 4}, {fence.PartnerMemory, 5}}, LastState: NoLast})
 		p, err := record.DecodeTransitionPromise(c.Promise)
 		if err != nil {
 			t.Fatal(err)
@@ -264,10 +297,10 @@ func TestReviewT5AHandedOnAnswerSpeaksForItsLaunchOnly(t *testing.T) {
 	if !ok || !bytes.Equal(got.raw, raw) {
 		t.Fatal("the answer did not last")
 	}
-	if _, err := ReadAnswer(later, got.raw); !errors.Is(err, ErrInvalid) {
+	if _, err := readAnswerTo(later, got.raw); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("as an answer of the later launch: %v", err)
 	}
-	read, err := ReadAnswer(r, got.raw)
+	read, err := readAnswerTo(r, got.raw)
 	if err != nil {
 		t.Fatal(err)
 	}

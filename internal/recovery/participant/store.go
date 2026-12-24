@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -34,67 +35,110 @@ var (
 	// ErrFailed: a write ended without a known result. This Store gives what
 	// it already had and takes nothing more until it is opened again.
 	ErrFailed = errors.New("participant: answer store failed")
+	// ErrBlocked: a file of the attempt cannot be read, so the node does not
+	// know what it answered, and answers this attempt no more. Every other
+	// attempt goes on. The cause is ErrNewer, ErrCorrupt or an error of the disk.
+	ErrBlocked = errors.New("participant: attempt blocked by an answer that cannot be read")
 	// ErrFull: the store holds as many answers as it may. A person decides.
 	ErrFull = errors.New("participant: answer store full")
+
+	errClosed = errors.New("participant: answer store closed")
 )
 
 // Root is the node's private control root.
 type Root interface {
 	vfs.FS
 	vfs.Discovery
+	vfs.Locker
 }
 
+// stored is a copy of one answer; whoever has it may change it.
 type stored struct {
 	raw    []byte
 	answer Answer
 }
 
 // Store keeps one node's answers. An entry is written once and never changed
-// or removed. The Store is the only writer of its directory.
+// or removed. From OpenStore to Close it holds the lock of its directory, so it
+// is the only writer.
 type Store struct {
 	mu      sync.Mutex
 	root    Root
 	cluster record.UUID
 	node    record.UUID
-	answers map[transition.Key]stored
+	lock    io.Closer // nil once closed
+	answers map[transition.Key][]byte
+	blocked map[record.UUID]error // attempts with an unreadable file
+	damaged int                   // such files
 	failed  error
 }
 
-// OpenStore reads every answer. Anything it does not know in its directory,
-// a torn or a foreign file included, refuses the whole store and stays as it
-// is: a node that cannot read what it answered must answer nothing.
+// OpenStore reads every answer. While another Store of the directory is open it
+// fails with vfs.ErrLocked. A name that it does not know refuses the whole
+// store; a file with the name of an answer that cannot be read as that answer
+// blocks its attempt (Blocked). Both stay as they are.
 //
-// It syncs each directory that it reads before it trusts the names in it. An earlier process
-// may have ended between the rename and that sync; its answer would be given
+// Before it trusts a name or a byte it syncs the control root, each directory
+// and each file: an earlier process may have ended before that sync, and a
+// person may have put a copy back without one. The answer would be given
 // now, lost with the next power cut, and then made again with other bytes.
-func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (*Store, error) {
+func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *Store, err error) {
 	if root == nil || !cluster.Valid() || !node.Valid() {
 		return nil, fmt.Errorf("%w: store configuration", ErrInvalid)
 	}
-	s := &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key]stored{}}
-	clusters, err := s.dirs(ctx, Directory)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	if err := root.Mkdir(ctx, Directory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	for _, c := range clusters {
-		if c != cluster {
-			return nil, corrupt("answers of cluster " + c.String())
-		}
-		attempts, err := s.dirs(ctx, s.dir())
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range attempts {
-			if err := s.loadAttempt(ctx, a); err != nil {
-				return nil, err
-			}
-		}
+	if err := root.SyncDir(ctx, "."); err != nil {
+		return nil, err
+	}
+	s := &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
+	if s.lock, err = root.LockDir(ctx, Directory); err != nil {
+		return nil, err
+	}
+	if err := s.load(ctx); err != nil {
+		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
 }
+
+func (s *Store) load(ctx context.Context) error {
+	clusters, err := s.dirs(ctx, Directory)
+	if err != nil {
+		return err
+	}
+	for _, c := range clusters {
+		if c != s.cluster {
+			return corrupt("answers of cluster " + c.String())
+		}
+		attempts, err := s.dirs(ctx, s.dir())
+		if err != nil {
+			return err
+		}
+		for _, a := range attempts {
+			if err := s.loadAttempt(ctx, a); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Close gives the directory back. The Store then answers nothing more.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock == nil {
+		return nil
+	}
+	lock := s.lock
+	s.lock = nil
+	return lock.Close()
+}
+
+// Blocked returns the attempts that this node answers no more, with the cause.
+// Whoever opens the store reports them.
+func (s *Store) Blocked() map[record.UUID]error { return maps.Clone(s.blocked) }
 
 func (s *Store) dir() string { return Directory + "/" + s.cluster.String() }
 
@@ -149,58 +193,109 @@ func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 	for _, e := range entries {
 		name, unfinished := strings.CutSuffix(e.Name, tmpSuffix)
 		var step uint16
-		if _, err := fmt.Sscanf(name, "s%05d", &step); err != nil || name != fileName(step) || !e.Info.Mode.IsRegular() {
+		if _, err := fmt.Sscanf(name, "s%05d", &step); err != nil || name != fileName(step) || unfinished && !e.Info.Mode.IsRegular() {
 			return corrupt("unexpected entry " + dir + "/" + e.Name)
 		}
 		if unfinished {
 			continue // never renamed, so never given
 		}
-		raw, err := s.read(ctx, dir+"/"+name, e.Info.Size)
+		k := transition.Key{Attempt: attempt, Code: step, Instance: s.node}
+		raw, damage, err := s.read(ctx, dir+"/"+name, e.Info)
 		if err != nil {
 			return err
 		}
-		a, err := DecodeAnswer(raw)
-		if err != nil {
-			return fmt.Errorf("%s/%s: %w", dir, name, err)
+		if damage == nil {
+			damage = s.verify(k, raw)
 		}
-		if k := (transition.Key{Attempt: attempt, Code: step, Instance: s.node}); a.Cluster != s.cluster || a.Key != k {
-			return corrupt("foreign answer in " + dir + "/" + name)
+		if damage != nil {
+			s.damaged++
+			s.blocked[attempt] = errors.Join(s.blocked[attempt], fmt.Errorf("%s/%s: %w", dir, name, damage))
+			continue
 		}
-		s.answers[a.Key] = stored{raw, a}
+		s.answers[k] = raw
 	}
 	return nil
 }
 
-func (s *Store) read(ctx context.Context, name string, size int64) ([]byte, error) {
-	if size <= 0 || size > maxRecordBytes {
-		return nil, corrupt("size of " + name)
+// verify tells why raw is not the answer under k.
+func (s *Store) verify(k transition.Key, raw []byte) error {
+	if _, err := unseal(answerMagic, raw); err == nil && !isStep(k.Code) {
+		return fmt.Errorf("%w: step %d", ErrNewer, k.Code)
+	}
+	a, err := DecodeAnswer(raw)
+	if err != nil {
+		return err
+	}
+	if a.Cluster != s.cluster || a.Key != k {
+		return corrupt("foreign answer")
+	}
+	return nil
+}
+
+// read syncs a file and returns its bytes. damage says that this file cannot be
+// read; err, that nothing can be said about the disk or the caller gave up.
+func (s *Store) read(ctx context.Context, name string, info vfs.Info) (b []byte, damage, err error) {
+	if !info.Mode.IsRegular() || info.Size <= 0 || info.Size > maxRecordBytes {
+		return nil, corrupt("type or size"), nil
 	}
 	f, err := s.root.Open(ctx, name, os.O_RDONLY, 0)
 	if err != nil {
-		return nil, err
+		return nil, err, ctx.Err()
 	}
 	defer func() { _ = f.Close() }()
-	b := make([]byte, size)
-	if n, err := f.ReadAt(ctx, b, 0); n != len(b) {
-		return nil, errors.Join(corrupt("short read of "+name), err)
+	if err := f.Sync(ctx); err != nil {
+		return nil, nil, fmt.Errorf("sync %s: %w", name, err)
 	}
-	return b, nil
+	b = make([]byte, info.Size)
+	if n, err := f.ReadAt(ctx, b, 0); n != len(b) {
+		return nil, errors.Join(corrupt("short read"), err), ctx.Err()
+	}
+	return b, nil, nil
 }
 
 func (s *Store) get(k transition.Key) (stored, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	a, ok := s.answers[k]
-	return a, ok
+	raw, ok := s.answers[k]
+	if !ok {
+		return stored{}, false
+	}
+	return stored{bytes.Clone(raw), decoded(raw)}, true
+}
+
+// decoded decodes bytes that were verified when they came into the store.
+func decoded(raw []byte) Answer {
+	a, err := DecodeAnswer(raw)
+	if err != nil {
+		panic("participant: a stored answer changed in RAM: " + err.Error())
+	}
+	return a
 }
 
 // all calls f with every answer.
 func (s *Store) all(f func(Answer)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, a := range s.answers {
-		f(a.answer)
+	for _, raw := range s.answers {
+		f(decoded(raw))
 	}
+}
+
+// open tells why nothing can be said about an attempt.
+func (s *Store) open(attempt record.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.openLocked(attempt)
+}
+
+func (s *Store) openLocked(attempt record.UUID) error {
+	if s.lock == nil {
+		return errClosed
+	}
+	if err := s.blocked[attempt]; err != nil {
+		return fmt.Errorf("%w: %w", ErrBlocked, err)
+	}
+	return nil
 }
 
 // writable tells why no answer can be added.
@@ -214,13 +309,15 @@ func (s *Store) writableLocked() error {
 	if s.failed != nil {
 		return fmt.Errorf("%w: %w", ErrFailed, s.failed)
 	}
-	if len(s.answers) >= maxAnswers {
+	if len(s.answers)+s.damaged >= maxAnswers {
 		return ErrFull
 	}
 	return nil
 }
 
-// put makes a durable and returns its bytes. An error before the rename left
+// put makes a durable and returns its bytes. A key that has an answer keeps it:
+// the same request gets the stored bytes, whatever a says, another one is
+// refused, and the Store goes on in both cases. An error before the rename left
 // nothing: the same request may be tried again, with room on the disk. From
 // the rename on the file may or may not be there after a crash, so the Store
 // fails; the next OpenStore finds out. The end of ctx does not stop a write.
@@ -232,11 +329,20 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.writableLocked(); err != nil {
-		return nil, err
-	}
 	if a.Cluster != s.cluster || a.Key.Instance != s.node {
 		return nil, fmt.Errorf("%w: answer of another node", ErrInvalid)
+	}
+	if err := s.openLocked(a.Key.Attempt); err != nil {
+		return nil, err
+	}
+	if old, ok := s.answers[a.Key]; ok {
+		if decoded(old).Request != a.Request {
+			return nil, ErrOtherRequest
+		}
+		return bytes.Clone(old), nil
+	}
+	if err := s.writableLocked(); err != nil {
+		return nil, err
 	}
 	if err := s.ensureDirs(ctx, a.Key.Attempt.String()); err != nil {
 		return nil, fmt.Errorf("answer not stored: %w", err)
@@ -258,7 +364,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("answer not stored: %w", err)
 	}
-	s.answers[a.Key] = stored{raw, a}
+	s.answers[a.Key] = raw
 	return bytes.Clone(raw), nil
 }
 

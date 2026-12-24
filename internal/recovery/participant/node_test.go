@@ -27,18 +27,25 @@ func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) 
 type ledger struct {
 	node  byte
 	calls int
+	empty bool // nothing pending, no frame at all
 	err   error
 }
 
-func (l *ledger) Preserve(context.Context) ([]record.NormalRef, bool, error) {
+func (l *ledger) Preserve(context.Context) ([]record.NormalRef, RAM, error) {
 	l.calls++
-	return []record.NormalRef{ref(l.node, 8)}, false, l.err
+	if l.empty {
+		return nil, RAMEmpty, l.err
+	}
+	return []record.NormalRef{ref(l.node, 8), ref(l.node, 7), ref(l.node, 8)}, RAMFlushed, l.err // as they come
 }
 
-func (l *ledger) Last(context.Context) (*record.NormalRef, error) {
+func (l *ledger) Last(context.Context) (*record.NormalRef, LastState, error) {
 	l.calls++
+	if l.empty {
+		return nil, NoLast, l.err
+	}
 	last := ref(l.node, 9)
-	return &last, l.err
+	return &last, HasLast, l.err
 }
 
 // daemon is one launch of a node over two closures, with the real promise store.
@@ -49,7 +56,7 @@ type daemon struct {
 	ledger   *ledger
 }
 
-func start(t testing.TB, root Root, self record.Launch) daemon {
+func start(t testing.TB, root *faultFS, self record.Launch) daemon {
 	t.Helper()
 	d, err := tryStart(t, root, self)
 	if err != nil {
@@ -58,13 +65,13 @@ func start(t testing.TB, root Root, self record.Launch) daemon {
 	return d
 }
 
-func tryStart(t testing.TB, root Root, self record.Launch) (d daemon, err error) {
+func tryStart(t testing.TB, root *faultFS, self record.Launch) (d daemon, err error) {
 	t.Helper()
 	if d.promises, err = promise.Open(t.Context(), root, promise.Config{Cluster: cluster, Generation: id(3)}); err != nil {
 		return d, err
 	}
 	d.ledger = &ledger{node: self.Node[15]}
-	cfg := Config{Self: self}
+	cfg := Config{Self: self, Promises: d.promises}
 	for _, v := range []byte{0x20, 0x30} {
 		a := authority(v)
 		if st, err := d.promises.Startup(t.Context(), promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(v)}, nil, noGrants{}); err != nil || st != promise.StartupReady {
@@ -81,7 +88,7 @@ func tryStart(t testing.TB, root Root, self record.Launch) (d daemon, err error)
 		d.rights = append(d.rights, c.Rights...)
 		cfg.Closures = append(cfg.Closures, c)
 	}
-	if cfg.Store, err = OpenStore(t.Context(), root, cluster, self.Node); err != nil {
+	if cfg.Store, err = openNext(t, root, self.Node); err != nil {
 		return d, err
 	}
 	d.node, err = NewNode(cfg)
@@ -124,15 +131,21 @@ func requestTo(t testing.TB, step uint16, to record.Launch) Request {
 
 func handle(t testing.TB, d daemon, r Request) Answer {
 	t.Helper()
-	raw, err := d.node.Handle(t.Context(), r)
+	resp, err := d.node.Handle(t.Context(), r)
 	if err != nil {
 		t.Fatalf("step %d: %v", r.Key.Code, err)
 	}
-	a, err := DecodeAnswer(raw)
-	if err != nil {
-		t.Fatal(err)
+	a, handedOn, err := ReadResponse(r, resp)
+	if err != nil || handedOn {
+		t.Fatalf("handed on %v, %v", handedOn, err)
 	}
 	return a
+}
+
+// ask returns the stored bytes alone.
+func (d daemon) ask(ctx context.Context, r Request) ([]byte, error) {
+	resp, err := d.node.Handle(ctx, r)
+	return resp.Answer, err
 }
 
 // TestStepsPowerCutAtEveryOperation cuts the power before each operation of the
@@ -147,7 +160,7 @@ func TestStepsPowerCutAtEveryOperation(t *testing.T) {
 			given := map[uint16][]byte{}
 			fired := disk.crashAt(at)
 			for _, step := range steps {
-				raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+				raw, err := d.ask(t.Context(), requestTo(t, step, self))
 				if err != nil {
 					break
 				}
@@ -168,14 +181,14 @@ func TestStepsPowerCutAtEveryOperation(t *testing.T) {
 				t.Fatalf("mode %d, cut %d: D3 was answered and %d rights are open", mode, at, d.open())
 			}
 			for _, step := range steps {
-				raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+				raw, err := d.ask(t.Context(), requestTo(t, step, self))
 				if err != nil {
 					t.Fatalf("mode %d, cut %d, step %d: %v", mode, at, step, err)
 				}
 				if given[step] != nil && !bytes.Equal(raw, given[step]) {
 					t.Fatalf("mode %d, cut %d, step %d: another answer", mode, at, step)
 				}
-				if _, err := ReadAnswer(requestTo(t, step, self), raw); err != nil {
+				if _, err := readAnswerTo(requestTo(t, step, self), raw); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -198,7 +211,7 @@ func TestAnswersOfTheSteps(t *testing.T) {
 			t.Fatalf("after D3: %d rights open, %d predecessors closed", d.open(), d.closed())
 		}
 		for _, r := range handle(t, d, requestTo(t, StepPreserve, self)).Results {
-			if r.LostRAM || !slices.Equal(r.Frames, []record.NormalRef{ref(c.node, 8)}) {
+			if r.RAM != RAMFlushed || !slices.Equal(r.Frames, []record.NormalRef{ref(c.node, 7), ref(c.node, 8)}) {
 				t.Fatalf("D4: %+v", r)
 			}
 		}
@@ -211,7 +224,7 @@ func TestAnswersOfTheSteps(t *testing.T) {
 			for _, right := range r.Rights {
 				kinds = append(kinds, right.Kind)
 			}
-			if !slices.Equal(kinds, c.kinds) || r.Last == nil || *r.Last != ref(c.node, 9) {
+			if !slices.Equal(kinds, c.kinds) || r.LastState != HasLast || *r.Last != ref(c.node, 9) {
 				t.Fatalf("C2: %+v", r)
 			}
 		}
@@ -224,7 +237,7 @@ func TestLaterLaunch(t *testing.T) {
 	for _, node := range []byte{nodeA, nodeB, nodeC} {
 		before, now := launch(node, life1), launch(node, life2)
 		disk := newDisk(t, 1, vfs.Lose)
-		first, err := start(t, disk, before).node.Handle(t.Context(), requestTo(t, StepGate, before))
+		first, err := start(t, disk, before).ask(t.Context(), requestTo(t, StepGate, before))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,18 +245,18 @@ func TestLaterLaunch(t *testing.T) {
 		if d.open() != 0 {
 			t.Fatalf("the gate that D3 closed is open for the later launch: %d", d.open())
 		}
-		if raw, err := d.node.Handle(t.Context(), requestTo(t, StepGate, before)); err != nil || !bytes.Equal(raw, first) {
+		if raw, err := d.ask(t.Context(), requestTo(t, StepGate, before)); err != nil || !bytes.Equal(raw, first) {
 			t.Fatalf("stored answer: %v", err)
 		}
-		if _, err := d.node.Handle(t.Context(), requestTo(t, StepGate, now)); !errors.Is(err, ErrOtherRequest) {
+		if _, err := d.ask(t.Context(), requestTo(t, StepGate, now)); !errors.Is(err, ErrOtherRequest) {
 			t.Fatalf("the same key for another launch: %v", err)
 		}
-		if _, err := d.node.Handle(t.Context(), requestTo(t, StepRights, before)); !errors.Is(err, ErrOtherLaunch) || d.closed() != 0 {
+		if _, err := d.ask(t.Context(), requestTo(t, StepRights, before)); !errors.Is(err, ErrOtherLaunch) || d.closed() != 0 {
 			t.Fatalf("an answer in the name of the earlier launch: %v, %d closed", err, d.closed())
 		}
 		for _, r := range handle(t, d, requestTo(t, StepPreserve, now)).Results {
-			if r.LostRAM != (node != nodeC) { // A and B held RAM under the authority
-				t.Fatalf("node %d: lost RAM %v", node, r.LostRAM)
+			if (r.RAM == RAMLost) != (node != nodeC) { // A and B held RAM under the authority
+				t.Fatalf("node %d: RAM %v", node, r.RAM)
 			}
 		}
 		for _, r := range handle(t, d, requestTo(t, StepRights, now)).Results {
@@ -275,7 +288,7 @@ func TestRefusalsHaveNoEffect(t *testing.T) {
 		d := start(t, newDisk(t, 1, vfs.Lose), self)
 		r := requestTo(t, StepRights, self)
 		c.change(&r)
-		if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, c.want) || d.open() != 2 || d.closed() != 0 || d.ledger.calls != 0 {
+		if _, err := d.ask(t.Context(), r); !errors.Is(err, c.want) || d.open() != 2 || d.closed() != 0 || d.ledger.calls != 0 {
 			t.Errorf("%s: %v; %d rights open, %d predecessors closed, %d ledger calls", name, err, d.open(), d.closed(), d.ledger.calls)
 		}
 	}
@@ -287,7 +300,7 @@ func TestRefusalsHaveNoEffect(t *testing.T) {
 	for i, c := range r.Closes {
 		r.Closes[i].Promise = promiseBytes(t, c.Predecessor, 9, 3)
 	}
-	if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrOtherRequest) || d.ledger.calls != 0 {
+	if _, err := d.ask(t.Context(), r); !errors.Is(err, ErrOtherRequest) || d.ledger.calls != 0 {
 		t.Errorf("C2 with another promise: %v", err)
 	}
 	if e, _ := floor(t, d); e != 2 {
@@ -297,7 +310,7 @@ func TestRefusalsHaveNoEffect(t *testing.T) {
 	defer func(n int) { maxAnswers = n }(maxAnswers)
 	maxAnswers = 0
 	d = start(t, newDisk(t, 1, vfs.Lose), self)
-	if _, err := d.node.Handle(t.Context(), requestTo(t, StepRights, self)); !errors.Is(err, ErrFull) || d.open() != 2 || d.closed() != 0 {
+	if _, err := d.ask(t.Context(), requestTo(t, StepRights, self)); !errors.Is(err, ErrFull) || d.open() != 2 || d.closed() != 0 {
 		t.Errorf("full store: %v", err)
 	}
 }
@@ -325,7 +338,7 @@ func TestPromiseRefused(t *testing.T) {
 				held.Closes[i].Promise = promiseBytes(t, c.Predecessor, 8, counter)
 			}
 			handle(t, d, held)
-			raw, err := d.node.Handle(t.Context(), requestTo(t, step, self))
+			raw, err := d.ask(t.Context(), requestTo(t, step, self))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -341,7 +354,7 @@ func TestPromiseRefused(t *testing.T) {
 				}
 			}
 			disk.Crash()
-			if again, err := start(t, disk, self).node.Handle(t.Context(), requestTo(t, step, self)); err != nil || !bytes.Equal(raw, again) {
+			if again, err := start(t, disk, self).ask(t.Context(), requestTo(t, step, self)); err != nil || !bytes.Equal(raw, again) {
 				t.Fatalf("again: %v", err)
 			}
 		}
@@ -357,6 +370,8 @@ func (o *overtaken) Promise(context.Context, record.NormalAuthority, record.Tran
 	}
 	return promise.Result{Outcome: promise.Superseded, Epoch: 5, Term: 5}, nil
 }
+
+func (o *overtaken) Holds(context.Context, promise.Lineage, []byte) (bool, error) { return true, nil }
 
 // A refusal of one right is the answer for all of them, also of those that
 // closed before it.
@@ -374,7 +389,7 @@ func TestRefusalAfterAClosedRight(t *testing.T) {
 		}
 		c.Rights = append(c.Rights, p)
 	}
-	n, err := NewNode(Config{Self: self, Store: s, Closures: []Closure{c}})
+	n, err := NewNode(Config{Self: self, Store: s, Promises: promises, Closures: []Closure{c}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +412,7 @@ func TestStepsWaitForAdmittedWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		_, err = d.node.Handle(short, requestTo(t, step, self))
+		_, err = d.ask(short, requestTo(t, step, self))
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) || d.open() != 0 {
 			t.Fatalf("step %d: %v, %d rights open", step, err, d.open())
@@ -418,7 +433,7 @@ func TestStepAgainAfterAnError(t *testing.T) {
 		disk := newDisk(t, 1, vfs.Lose)
 		d := start(t, disk, self)
 		d.ledger.err = errCut
-		if _, err := d.node.Handle(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) {
+		if _, err := d.ask(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) {
 			t.Fatal(err)
 		}
 		d.ledger.err = nil
@@ -428,12 +443,12 @@ func TestStepAgainAfterAnError(t *testing.T) {
 			}
 			return nil
 		})
-		if _, err := d.node.Handle(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) || errors.Is(err, ErrFailed) {
+		if _, err := d.ask(t.Context(), requestTo(t, step, self)); !errors.Is(err, errCut) || errors.Is(err, ErrFailed) {
 			t.Fatalf("no room: %v", err)
 		}
 		disk.set(nil)
 		for _, r := range handle(t, d, requestTo(t, step, self)).Results {
-			if step == StepPreserve && len(r.Frames) != 1 || step == StepRights && r.Last == nil {
+			if step == StepPreserve && len(r.Frames) != 2 || step == StepRights && r.Last == nil {
 				t.Fatalf("step %d again: %+v", step, r)
 			}
 		}
@@ -456,13 +471,14 @@ func TestNewNodeRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Config{Self: self, Store: s, Closures: []Closure{{Authority: a, Rights: []*fence.Participant{choice, gate}, Ledger: &ledger{}}}}
+		return Config{Self: self, Store: s, Promises: &promise.Store{}, Closures: []Closure{{Authority: a, Rights: []*fence.Participant{choice, gate}, Ledger: &ledger{}}}}
 	}
 	if _, err := NewNode(good()); err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Config){
 		"no store":         func(c *Config) { c.Store = nil },
+		"no promises":      func(c *Config) { c.Promises = nil },
 		"store of another": func(c *Config) { c.Self = launch(nodeB, life1) },
 		"no closure":       func(c *Config) { c.Closures = nil },
 		"closure twice":    func(c *Config) { c.Closures = append(c.Closures, c.Closures[0]) },
@@ -478,6 +494,168 @@ func TestNewNodeRefusals(t *testing.T) {
 		change(&c)
 		if _, err := NewNode(c); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The response names the launch that gives the answer. A gate and RAM of a
+// launch that is over are no answer of the node; CLOSED(P) is one, for the
+// rights of the earlier launch only.
+func TestHandedOnAnswerNamesItsGiver(t *testing.T) {
+	before, now := launch(nodeC, life1), launch(nodeC, life2)
+	disk := newDisk(t, 1, vfs.Lose)
+	d := start(t, disk, before)
+	for _, step := range steps {
+		handle(t, d, requestTo(t, step, before))
+	}
+	disk.Crash()
+	d = start(t, disk, now)
+	for _, step := range steps {
+		r := requestTo(t, step, before)
+		resp, err := d.node.Handle(t.Context(), r)
+		if err != nil || resp.By != now {
+			t.Fatalf("step %d: given by %v, %v", step, resp.By, err)
+		}
+		a, handedOn, err := ReadResponse(r, resp)
+		if weak := !hasPromise(step); !handedOn || weak != errors.Is(err, ErrHandedOn) || !weak && err != nil {
+			t.Fatalf("step %d: handed on %v, %v", step, handedOn, err)
+		}
+		for _, reply := range a.Replies() {
+			if reply.Domain.Launch != before {
+				t.Fatalf("closes a right of %v", reply.Domain.Launch)
+			}
+		}
+		for name, by := range map[string]record.Launch{"another node": launch(nodeB, life1), "nobody": {}} {
+			if _, _, err := ReadResponse(r, Response{By: by, Answer: resp.Answer}); !errors.Is(err, ErrInvalid) {
+				t.Errorf("step %d from %s: %v", step, name, err)
+			}
+		}
+	}
+}
+
+// Somebody put back only a part of the control root: the answers are there and
+// a promise is not. No launch gives CLOSED(P) again, and the attempt gets no
+// new answer. Another attempt is not concerned, and with the promise back the
+// same answer counts again.
+func TestAnswerWithoutItsPromise(t *testing.T) {
+	self := launch(nodeC, life1)
+	for _, step := range []uint16{StepPromise, StepRights} {
+		for _, higher := range []bool{false, true} {
+			disk := newDisk(t, 1, vfs.Lose)
+			d := start(t, disk, self)
+			given, err := d.ask(t.Context(), requestTo(t, step, self))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if higher { // a later attempt's promise is no reason to take P for granted, nor to miss it
+				r := requestTo(t, StepPromise, self)
+				r.Key.Attempt = id(7)
+				for i, c := range r.Closes {
+					r.Closes[i].Promise = promiseBytes(t, c.Predecessor, 7, 5)
+				}
+				handle(t, d, r)
+			}
+			if raw, err := start(t, disk, self).ask(t.Context(), requestTo(t, step, self)); err != nil || !bytes.Equal(raw, given) {
+				t.Fatalf("with the promise: %v", err)
+			}
+			name := fmt.Sprintf("%s/%s/%s/%s/p%020d-%020d.hfsp", promise.Directory, cluster, id(3), id(0x30), 2, 2)
+			if err := disk.Rename(t.Context(), name, "aside"); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range []record.Launch{self, launch(nodeC, life2)} {
+				d = start(t, disk, l)
+				for _, s := range steps {
+					r := requestTo(t, s, l)
+					if s == step {
+						r = requestTo(t, s, self) // the stored one
+					}
+					if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrPromiseGone) {
+						t.Fatalf("step %d of an attempt without its promise, higher %v: %v", s, higher, err)
+					}
+				}
+			}
+			r := requestTo(t, StepGate, launch(nodeC, life2))
+			r.Key.Attempt = id(6)
+			handle(t, d, r)
+			if err := disk.Rename(t.Context(), "aside", name); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := start(t, disk, self).ask(t.Context(), requestTo(t, step, self)); err != nil || !bytes.Equal(raw, given) {
+				t.Fatalf("with the promise back: %v", err)
+			}
+		}
+	}
+}
+
+// A damaged answer ends its attempt on this node and no other one.
+func TestDamagedAnswerBlocksItsAttemptOnly(t *testing.T) {
+	self := launch(nodeC, life1)
+	disk := newDisk(t, 1, vfs.Lose)
+	handle(t, start(t, disk, self), requestTo(t, StepGate, self))
+	disk.badSector = answerDir() + "/" + fileName(StepGate)
+	d := start(t, disk, self)
+	for _, step := range steps {
+		if _, err := d.node.Handle(t.Context(), requestTo(t, step, self)); !errors.Is(err, ErrBlocked) || d.closed() != 0 || d.ledger.calls != 0 {
+			t.Fatalf("step %d of the blocked attempt: %v", step, err)
+		}
+	}
+	for _, step := range steps {
+		r := requestTo(t, step, self)
+		r.Key.Attempt = id(10)
+		for i, c := range r.Closes {
+			if hasPromise(step) {
+				r.Closes[i].Promise = promiseBytes(t, c.Predecessor, 10, 3)
+			}
+		}
+		handle(t, d, r)
+	}
+	if d.closed() != 2 {
+		t.Fatal("the next attempt closed nothing")
+	}
+}
+
+func TestStepsSayNothingThere(t *testing.T) {
+	self := launch(nodeC, life1)
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	d.ledger.empty = true
+	for _, r := range handle(t, d, requestTo(t, StepPreserve, self)).Results {
+		if r.RAM != RAMEmpty || len(r.Frames) != 0 {
+			t.Fatalf("D4: %+v", r)
+		}
+	}
+	for _, r := range handle(t, d, requestTo(t, StepRights, self)).Results {
+		if r.LastState != NoLast || r.Last != nil || len(r.Rights) == 0 {
+			t.Fatalf("C2: %+v", r)
+		}
+	}
+}
+
+// A promise that is refused above the floor (here: a lower registry revision)
+// is not SUPERSEDED: there is no answer, and nothing is stored.
+func TestRefusedAboveTheFloorIsNoAnswer(t *testing.T) {
+	self := launch(nodeC, life1)
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	at := func(attempt byte, step uint16, revision, counter uint64) Request {
+		r := requestTo(t, step, self)
+		r.Key.Attempt = id(attempt)
+		for i, c := range r.Closes {
+			b, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(attempt), PredecessorAuthority: c.Predecessor, RegistryRevision: revision,
+				Epoch: counter, Term: counter, Exclusions: []record.NormalRef{ref(nodeA, 1)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Closes[i].Promise = b
+		}
+		return r
+	}
+	handle(t, d, at(8, StepPromise, 4, 2))
+	for _, step := range []uint16{StepPromise, StepRights} {
+		r := at(9, step, 3, 5)
+		if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrNoAnswer) {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		if _, ok := d.node.store.get(r.Key); ok {
+			t.Fatal("an answer was stored")
 		}
 	}
 }

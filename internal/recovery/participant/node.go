@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
 var (
@@ -24,19 +25,29 @@ var (
 	ErrUnknownPredecessor = errors.New("participant: unknown predecessor authority")
 	// ErrNoAnswer: the promise store waits for etcd or for an operator.
 	ErrNoAnswer = errors.New("participant: no answer yet")
+	// ErrPromiseGone: the node answered CLOSED(P) or that it keeps P, and P is
+	// not on its disk. The answer is not given again, and the attempt gets no
+	// other one: a part of the control root was lost or put back.
+	ErrPromiseGone = errors.New("participant: a stored answer without its promise")
 )
 
 // Ledger is what the node holds in RAM and in its own stream under one
 // predecessor. Both calls come after the rights stopped and their admitted
 // work ended.
 type Ledger interface {
-	// Preserve syncs the pending grant and acceptance frames and names them.
-	// lost says that RAM held under the predecessor is gone. A repeat names the
-	// same frames again: the answer to the first call may not have been stored.
-	Preserve(context.Context) (frames []record.NormalRef, lost bool, err error)
+	// Preserve syncs the pending grant and acceptance frames, names them and
+	// says what the RAM was; without frames that is RAMEmpty or RAMLost. A repeat
+	// names the same frames again: the answer to the first call may not have
+	// been stored.
+	Preserve(context.Context) ([]record.NormalRef, RAM, error)
 	// Last is the last durable frame of the node's own stream under the
-	// predecessor, or nil if there is none.
-	Last(context.Context) (*record.NormalRef, error)
+	// predecessor with HasLast, or nil with NoLast.
+	Last(context.Context) (*record.NormalRef, LastState, error)
+}
+
+// Promises tells whether exactly this promise is on disk (promise.Store).
+type Promises interface {
+	Holds(context.Context, promise.Lineage, []byte) (bool, error)
 }
 
 // Closure is one predecessor authority that this node is admitted to, with
@@ -51,6 +62,7 @@ type Closure struct {
 type Config struct {
 	Self     record.Launch
 	Store    *Store
+	Promises Promises
 	Closures []Closure
 }
 
@@ -58,6 +70,7 @@ type Config struct {
 type Node struct {
 	self     record.Launch
 	store    *Store
+	promises Promises
 	closures map[record.Hash]Closure
 	busy     chan struct{} // one request at a time
 }
@@ -65,12 +78,14 @@ type Node struct {
 // NewNode checks that each closure has exactly the rights that its authority
 // gives this launch, and stops those of every predecessor that a stored answer
 // names: a gate that was closed stays closed after a restart. So it must be
-// called before the first right admits anything.
+// called before the first right admits anything. An answer that cannot be read
+// names none, and stops none: its attempt gets no CLOSED(P) from this node any
+// more, and one that was given left the promise, which closes the predecessor.
 func NewNode(cfg Config) (*Node, error) {
-	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
+	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
 		return nil, fmt.Errorf("%w: node configuration", ErrInvalid)
 	}
-	n := &Node{self: cfg.Self, store: cfg.Store, closures: map[record.Hash]Closure{}, busy: make(chan struct{}, 1)}
+	n := &Node{self: cfg.Self, store: cfg.Store, promises: cfg.Promises, closures: map[record.Hash]Closure{}, busy: make(chan struct{}, 1)}
 	for _, c := range cfg.Closures {
 		h, err := record.NormalAuthorityHash(c.Authority)
 		if err != nil || c.Authority.Cluster != cfg.Store.cluster || c.Ledger == nil || n.closures[h].Ledger != nil {
@@ -117,9 +132,18 @@ func (c Closure) stop() {
 
 // Handle answers one request with the exact bytes of its answer. A key that
 // was answered gets the stored bytes, whichever launch made them, and has no
-// effect. An error is no answer; what was stopped stays stopped, and the same
+// effect; By names this launch in any case. A stored answer counts only while
+// the promises that the attempt was given here are on disk. An error is no answer; what was stopped stays stopped, and the same
 // request may be sent again. Handle waits for admitted work, so ctx must end.
-func (n *Node) Handle(ctx context.Context, r Request) ([]byte, error) {
+func (n *Node) Handle(ctx context.Context, r Request) (Response, error) {
+	raw, err := n.answer(ctx, r)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{By: n.self, Answer: raw}, nil
+}
+
+func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
@@ -132,11 +156,18 @@ func (n *Node) Handle(ctx context.Context, r Request) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if s, ok := n.store.get(r.Key); ok {
-		if s.answer.Request != r.digest() {
-			return nil, ErrOtherRequest
-		}
-		return bytes.Clone(s.raw), nil
+	if err := n.store.open(r.Key.Attempt); err != nil {
+		return nil, err
+	}
+	s, answered := n.store.get(r.Key)
+	if answered && s.answer.Request != r.digest() {
+		return nil, ErrOtherRequest
+	}
+	if err := n.promisesHeld(ctx, r.Key); err != nil {
+		return nil, err
+	}
+	if answered {
+		return s.raw, nil
 	}
 	if err := n.admissible(r); err != nil {
 		return nil, err
@@ -153,6 +184,33 @@ func (n *Node) Handle(ctx context.Context, r Request) ([]byte, error) {
 		a.Results = append(a.Results, res)
 	}
 	return n.store.put(ctx, a)
+}
+
+// promisesHeld checks every promise that this node said it keeps for an
+// attempt, for each volume.
+func (n *Node) promisesHeld(ctx context.Context, k transition.Key) error {
+	for _, k.Code = range []uint16{StepPromise, StepRights} {
+		s, _ := n.store.get(k)
+		for _, res := range s.answer.Results {
+			if res.Outcome != Done {
+				continue
+			}
+			c := n.closures[res.Predecessor]
+			if c.Ledger == nil {
+				return fmt.Errorf("%w: %x", ErrUnknownPredecessor, res.Predecessor[:8])
+			}
+			for _, v := range c.Authority.Volumes {
+				held, err := n.promises.Holds(ctx, promise.Lineage{Cluster: c.Authority.Cluster, Generation: c.Authority.RecoveryGeneration, Volume: v.Volume}, res.Promise)
+				if err != nil {
+					return fmt.Errorf("promise of volume %s: %w", v.Volume, err)
+				}
+				if !held {
+					return fmt.Errorf("%w: volume %s", ErrPromiseGone, v.Volume)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // admissible refuses a new request before it has any effect.
@@ -208,12 +266,23 @@ func keepPromise(ctx context.Context, c Closure, p record.TransitionPromise, res
 	switch pr.Outcome {
 	case promise.Accepted, promise.Duplicate:
 	case promise.Superseded:
-		res.Outcome, res.Epoch, res.Term = Superseded, pr.Epoch, pr.Term
+		return superseded(res, p, pr.Epoch, pr.Term)
 	case promise.Conflict:
 		res.Outcome, res.Existing = Conflict, pr.Existing
 	default:
 		return fmt.Errorf("%w: %v", ErrNoAnswer, pr.Outcome)
 	}
+	return nil
+}
+
+// superseded is the answer only if the floor explains it. A promise that is
+// refused above the floor, for its registry revision or for a grant in etcd
+// that does not match, is no answer: another attempt may do better.
+func superseded(res *Result, p record.TransitionPromise, epoch, term uint64) error {
+	if p.Epoch > epoch && p.Term > term {
+		return fmt.Errorf("%w: refused above the floor (%d,%d): registry revision or grant", ErrNoAnswer, epoch, term)
+	}
+	res.Outcome, res.Epoch, res.Term = Superseded, epoch, term
 	return nil
 }
 
@@ -223,16 +292,20 @@ func (n *Node) preserve(ctx context.Context, c Closure, res *Result) error {
 			return err
 		}
 	}
-	frames, lost, err := c.Ledger.Preserve(ctx)
+	frames, ram, err := c.Ledger.Preserve(ctx)
 	if err != nil {
 		return fmt.Errorf("preserve RAM: %w", err)
 	}
 	// The RAM of the launch that was sequencer or owner partner went with it,
 	// whatever the ledger of a later launch says.
 	for _, l := range []record.Launch{c.Authority.Sequencer, c.Authority.OwnerPartner} {
-		lost = lost || l.Node == n.self.Node && l != n.self
+		if l.Node == n.self.Node && l != n.self {
+			ram = RAMLost
+		}
 	}
-	res.Frames, res.LostRAM = frames, lost
+	res.Frames, res.RAM = slices.Clone(frames), ram
+	slices.SortFunc(res.Frames, compareRefs)
+	res.Frames = slices.Compact(res.Frames)
 	return nil
 }
 
@@ -248,7 +321,9 @@ func closeRights(ctx context.Context, c Closure, p record.TransitionPromise, res
 			res.Rights = append(res.Rights, Right{r.Domain().Kind, reply.Frontier})
 			continue
 		case fence.AnswerSuperseded:
-			res.Outcome, res.Epoch, res.Term = Superseded, reply.Epoch, reply.Term
+			if err := superseded(res, p, reply.Epoch, reply.Term); err != nil {
+				return err
+			}
 		case fence.AnswerConflict:
 			res.Outcome, res.Existing = Conflict, reply.Promise
 		default:
@@ -257,10 +332,10 @@ func closeRights(ctx context.Context, c Closure, p record.TransitionPromise, res
 		res.Rights = nil
 		return nil
 	}
-	last, err := c.Ledger.Last(ctx)
+	last, state, err := c.Ledger.Last(ctx)
 	if err != nil {
 		return fmt.Errorf("last frame: %w", err)
 	}
-	res.Last = last
+	res.Last, res.LastState = last, state
 	return nil
 }

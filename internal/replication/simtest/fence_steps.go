@@ -19,11 +19,13 @@ import (
 // ownFrames stands for the node's own stream: nothing pending, one last frame.
 type ownFrames struct{ last record.NormalRef }
 
-func (o ownFrames) Preserve(context.Context) ([]record.NormalRef, bool, error) {
-	return nil, false, nil
+func (o ownFrames) Preserve(context.Context) ([]record.NormalRef, takeover.RAM, error) {
+	return nil, takeover.RAMEmpty, nil
 }
 
-func (o ownFrames) Last(context.Context) (*record.NormalRef, error) { return &o.last, nil }
+func (o ownFrames) Last(context.Context) (*record.NormalRef, takeover.LastState, error) {
+	return &o.last, takeover.HasLast, nil
+}
 
 // closeRights asks node n for the four steps, each twice: before and after a
 // power cut of its control root, with a new start of the node before every
@@ -52,18 +54,18 @@ func (fw *FenceWorld) closeRights(n Node) {
 			}
 			r.Closes = append(r.Closes, c)
 		}
-		raw, err := fw.stepNode(n, preds).Handle(fw.Ctx, r)
+		first, err := fw.askNode(n, preds, r)
 		if err != nil {
 			fw.rightsUnknown(n, err)
 			return
 		}
 		fw.roots[n].Crash()
-		again, err := fw.stepNode(n, preds).Handle(fw.Ctx, r)
-		if err != nil || !bytes.Equal(raw, again) {
+		again, err := fw.askNode(n, preds, r)
+		if err != nil || again.By != first.By || !bytes.Equal(first.Answer, again.Answer) {
 			fw.fatal("%s, step %d: another answer after a power cut: %v", n, step, err)
 		}
-		a, err := takeover.ReadAnswer(r, again)
-		if err != nil {
+		a, handedOn, err := takeover.ReadResponse(r, again)
+		if err != nil || handedOn {
 			fw.fatal("%s, step %d: %v", n, step, err)
 		}
 		for _, res := range a.Results {
@@ -90,15 +92,17 @@ func (fw *FenceWorld) rightsUnknown(n Node, cause error) {
 	}
 }
 
-// stepNode starts n's side of the steps from its control root.
-func (fw *FenceWorld) stepNode(n Node, preds []record.NormalAuthority) *takeover.Node {
+// askNode starts n's side of the steps from its control root, asks it once and
+// ends it.
+func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover.Request) (takeover.Response, error) {
 	self := fw.Launch(n)
 	store, err := takeover.OpenStore(fw.Ctx, fw.roots[n], fw.Authority.Cluster, self.Node)
 	if err != nil {
 		fw.fatal("answers of %s: %v", n, err)
 	}
+	defer func() { _ = store.Close() }()
 	last := record.NormalRef{Stream: fw.Stream(n), Sequence: 1, Creator: self, Kind: record.NormalCloseKind, SHA256: sha256.Sum256([]byte("simtest last frame"))}
-	cfg := takeover.Config{Self: self, Store: store}
+	cfg := takeover.Config{Self: self, Store: store, Promises: fw.Stores[n]}
 	for _, a := range preds {
 		kinds := []fence.Kind{fence.OriginChoice}
 		if a.Sequencer == self {
@@ -117,5 +121,5 @@ func (fw *FenceWorld) stepNode(n Node, preds []record.NormalAuthority) *takeover
 	if err != nil {
 		fw.fatal("steps of %s: %v", n, err)
 	}
-	return node
+	return node.Handle(fw.Ctx, r)
 }

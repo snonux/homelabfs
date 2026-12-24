@@ -2,6 +2,7 @@ package participant
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -47,6 +48,8 @@ type Request struct {
 	Closes  []Close
 }
 
+func isStep(step uint16) bool { return step == StepGate || step == StepPreserve || hasPromise(step) }
+
 func hasPromise(step uint16) bool { return step == StepPromise || step == StepRights }
 
 // check refuses what no controller sends.
@@ -55,7 +58,7 @@ func (r Request) check() error {
 	switch {
 	case !r.Cluster.Valid() || !r.Key.Attempt.Valid() || !validLaunch(r.To) || r.Key.Instance != r.To.Node:
 		return bad("identity")
-	case !slices.Contains([]uint16{StepGate, StepPreserve, StepPromise, StepRights}, r.Key.Code):
+	case !isStep(r.Key.Code):
 		return bad("step")
 	case r.Trigger != transition.TriggerSequencer && r.Trigger != transition.TriggerCold:
 		return bad("trigger") // PARTNER gives these steps another scope (RC02b)
@@ -109,10 +112,35 @@ type Outcome uint8
 const (
 	// Done: the step's effect is there and durable where the step wants it.
 	Done Outcome = iota + 1
-	// Superseded: the promise floor is at Epoch and Term; the attempt ends.
+	// Superseded: the promise floor is at Epoch and Term, and the promise is
+	// not above it in both; the attempt ends.
 	Superseded
 	// Conflict: Existing is another promise at the same counters.
 	Conflict
+)
+
+// RAM is what D4 found of the pending frames of one predecessor. There is no
+// default: zero is never an answer to D4.
+type RAM uint8
+
+const (
+	// RAMFlushed: Frames, at least one, were pending and are durable now.
+	RAMFlushed RAM = iota + 1
+	// RAMEmpty: the RAM is whole, and nothing was pending.
+	RAMEmpty
+	// RAMLost: RAM of this node under the predecessor is lost, not absent.
+	// Frames names what a later launch still had.
+	RAMLost
+)
+
+// LastState says whether there is a last frame. Zero is never an answer to C2.
+type LastState uint8
+
+const (
+	// HasLast: Last names it.
+	HasLast LastState = iota + 1
+	// NoLast: the node has no frame of its own under the predecessor.
+	NoLast
 )
 
 // Right is one closed right of the answering launch.
@@ -127,12 +155,13 @@ type Result struct {
 	Predecessor record.Hash
 	Promise     []byte // C1, C2: the exact bytes that were asked for
 	Outcome     Outcome
-	Epoch, Term uint64 // Superseded
-	Existing    []byte // Conflict
-	LostRAM     bool   // D4: RAM of this node under the predecessor is lost, not absent
-	Frames      []record.NormalRef
-	Rights      []Right           // C2: every right of the launch, by kind
-	Last        *record.NormalRef // C2: the node's last frame under the predecessor; nil: none
+	Epoch, Term uint64             // Superseded
+	Existing    []byte             // Conflict
+	RAM         RAM                // D4
+	Frames      []record.NormalRef // D4: rising by stream and sequence
+	Rights      []Right            // C2: every right of the launch, by kind
+	LastState   LastState          // C2
+	Last        *record.NormalRef  // C2: the node's last frame under the predecessor, exactly with HasLast
 }
 
 // Answer is a node's answer to one request, made by Launch.
@@ -176,7 +205,7 @@ func (a Answer) check() error {
 
 func (a Answer) checkResult(r Result) error {
 	step, done := a.Key.Code, r.Outcome == Done
-	if step != StepGate && step != StepPreserve && !hasPromise(step) {
+	if !isStep(step) {
 		return corrupt("answer step")
 	}
 	if hasPromise(step) {
@@ -184,18 +213,24 @@ func (a Answer) checkResult(r Result) error {
 		if err != nil || p.PredecessorAuthority != r.Predecessor || p.Transition != a.Key.Attempt {
 			return corrupt("answer promise")
 		}
+		if err := checkRefusal(p, r); err != nil {
+			return err
+		}
 	} else if len(r.Promise) != 0 || !done {
 		return corrupt("answer of a step without a promise")
 	}
 	if r.Outcome < Done || r.Outcome > Conflict || r.Outcome != Superseded && r.Epoch|r.Term != 0 || (r.Outcome == Conflict) != (len(r.Existing) != 0) {
 		return corrupt("answer outcome")
 	}
-	if step != StepPreserve && (r.LostRAM || len(r.Frames) != 0) {
-		return corrupt("answer frames")
+	if err := checkFrames(step == StepPreserve, r); err != nil {
+		return err
 	}
 	closed := step == StepRights && done
-	if closed != (len(r.Rights) != 0) || !closed && r.Last != nil {
+	if closed != (len(r.Rights) != 0) {
 		return corrupt("answer rights")
+	}
+	if closed != (r.LastState == HasLast || r.LastState == NoLast) || !closed && r.LastState != 0 || (r.LastState == HasLast) != (r.Last != nil) {
+		return corrupt("answer last frame")
 	}
 	for i, right := range r.Rights {
 		if right.Kind < fence.SequencerGate || right.Kind >= fence.View || i > 0 && r.Rights[i-1].Kind >= right.Kind {
@@ -208,6 +243,47 @@ func (a Answer) checkResult(r Result) error {
 		}
 	}
 	return nil
+}
+
+// checkRefusal holds a refusal against the promise that it refuses: a wrong
+// one would end or quarantine an attempt for nothing.
+func checkRefusal(p record.TransitionPromise, r Result) error {
+	switch r.Outcome {
+	case Superseded:
+		if p.Epoch > r.Epoch && p.Term > r.Term {
+			return corrupt("superseded by a floor below the promise")
+		}
+	case Conflict:
+		held, err := record.DecodeTransitionPromise(r.Existing)
+		if err != nil || held.Epoch != p.Epoch || held.Term != p.Term || bytes.Equal(r.Existing, r.Promise) {
+			return corrupt("conflict without another promise at the same counters")
+		}
+	}
+	return nil
+}
+
+func checkFrames(preserve bool, r Result) error {
+	switch {
+	case !preserve && r.RAM == 0 && len(r.Frames) == 0:
+		return nil
+	case !preserve || r.RAM < RAMFlushed || r.RAM > RAMLost || r.RAM == RAMFlushed && len(r.Frames) == 0 || r.RAM == RAMEmpty && len(r.Frames) != 0:
+		return corrupt("answer frames")
+	}
+	for i := 1; i < len(r.Frames); i++ {
+		if compareRefs(r.Frames[i-1], r.Frames[i]) >= 0 {
+			return corrupt("order of the frames")
+		}
+	}
+	return nil
+}
+
+// compareRefs orders frames by their position, which only one frame can have:
+// by stream (its canonical bytes) and sequence.
+func compareRefs(a, b record.NormalRef) int {
+	x, y := a.Stream, b.Stream
+	return cmp.Or(bytes.Compare(x.Cluster[:], y.Cluster[:]), bytes.Compare(x.Volume[:], y.Volume[:]), bytes.Compare(x.Generation[:], y.Generation[:]),
+		bytes.Compare(x.Configuration[:], y.Configuration[:]), cmp.Compare(x.Epoch, y.Epoch), bytes.Compare(x.Origin[:], y.Origin[:]),
+		bytes.Compare(x.Journal[:], y.Journal[:]), cmp.Compare(a.Sequence, b.Sequence))
 }
 
 func deref(r *record.NormalRef) []record.NormalRef {
@@ -227,7 +303,7 @@ func EncodeAnswer(a Answer) ([]byte, error) {
 	for _, r := range a.Results {
 		b = append(appendBytes(append(b, r.Predecessor[:]...), r.Promise), byte(r.Outcome))
 		b = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(b, r.Epoch), r.Term)
-		b = appendBool(appendBytes(b, r.Existing), r.LostRAM)
+		b = append(appendBytes(b, r.Existing), byte(r.RAM))
 		var err error
 		if b, err = appendRefs(b, r.Frames); err != nil {
 			return nil, err
@@ -236,7 +312,7 @@ func EncodeAnswer(a Answer) ([]byte, error) {
 		for _, right := range r.Rights {
 			b = binary.BigEndian.AppendUint64(append(b, byte(right.Kind)), right.Frontier)
 		}
-		if b, err = appendRefs(b, deref(r.Last)); err != nil {
+		if b, err = appendRefs(append(b, byte(r.LastState)), deref(r.Last)); err != nil {
 			return nil, err
 		}
 	}
@@ -261,11 +337,12 @@ func DecodeAnswer(b []byte) (Answer, error) { return decode(answerMagic, b, read
 func readAnswer(r *reader) Answer {
 	a := Answer{Cluster: r.uuid(), Key: transition.Key{Attempt: r.uuid(), Code: r.u16(), Instance: r.uuid()}, Launch: r.launch(), Request: r.hash()}
 	for range r.count(32) {
-		res := Result{Predecessor: r.hash(), Promise: r.bytes(), Outcome: Outcome(r.u8()), Epoch: r.u64(), Term: r.u64(), Existing: r.bytes(), LostRAM: r.flag()}
+		res := Result{Predecessor: r.hash(), Promise: r.bytes(), Outcome: Outcome(r.u8()), Epoch: r.u64(), Term: r.u64(), Existing: r.bytes(), RAM: RAM(r.u8())}
 		res.Frames = r.refs()
 		for range r.count(9) {
 			res.Rights = append(res.Rights, Right{Kind: fence.Kind(r.u8()), Frontier: r.u64()})
 		}
+		res.LastState = LastState(r.u8())
 		if last := r.refs(); len(last) == 1 {
 			res.Last = &last[0]
 		} else if len(last) > 1 {
@@ -284,9 +361,40 @@ func (r *reader) refs() []record.NormalRef {
 	return out
 }
 
-// ReadAnswer is the asker's check: raw is an answer to exactly this request,
-// made by the launch that it was meant for.
-func ReadAnswer(r Request, raw []byte) (Answer, error) {
+// Response is what a node sends for a request: the stored bytes, and around
+// them the launch that gives them now. A later launch hands on what an earlier
+// one answered; those bytes still speak for the earlier one only.
+type Response struct {
+	By     record.Launch
+	Answer []byte
+}
+
+// ErrHandedOn: a later launch hands on an answer to D3 or D4. The gate and the
+// RAM were those of a launch that is over, and before C1 nothing binds the
+// later one, so the asker must not go on as if the node had answered.
+var ErrHandedOn = errors.New("participant: gate or RAM of a launch that is over")
+
+// ReadResponse is the asker's check: resp holds an answer to exactly this
+// request, made by the launch that it was meant for. handedOn says that
+// another launch of the node gives it. That is an answer at C1 and C2, whose
+// promise binds the node and not the launch: it closes the rights of the
+// earlier launch and none of the later. At D3 and D4 it is ErrHandedOn.
+func ReadResponse(r Request, resp Response) (a Answer, handedOn bool, err error) {
+	if a, err = readAnswerTo(r, resp.Answer); err != nil {
+		return Answer{}, false, err
+	}
+	if !validLaunch(resp.By) || resp.By.Node != r.To.Node {
+		return Answer{}, false, fmt.Errorf("%w: answer from another node", ErrInvalid)
+	}
+	handedOn = resp.By != r.To
+	if handedOn && !hasPromise(r.Key.Code) {
+		return Answer{}, true, ErrHandedOn
+	}
+	return a, handedOn, nil
+}
+
+// readAnswerTo checks the bytes alone.
+func readAnswerTo(r Request, raw []byte) (Answer, error) {
 	if err := r.check(); err != nil {
 		return Answer{}, err
 	}
