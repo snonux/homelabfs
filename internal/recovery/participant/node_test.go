@@ -787,6 +787,18 @@ func TestSizeIsCheckedBeforeTheFirstEffect(t *testing.T) {
 	}
 	d.ledger.more = limit - 3
 	handle(t, d, requestTo(t, StepPreserve, self))
+
+	// What is counted is the size to the byte, when all of it is there.
+	for _, step := range []uint16{StepRights, StepPreserve} {
+		d = start(t, newDisk(t, 1, vfs.Lose), self)
+		d.ledger.more = -1 // two of the three frames of Preserve are one
+		r := requestTo(t, step, self)
+		size, _, err := d.node.largest(r)
+		resp, handled := d.node.Handle(t.Context(), r)
+		if err := errors.Join(err, handled); err != nil || size != len(resp.Answer) {
+			t.Fatalf("step %d: counted %d, the answer has %d bytes: %v", step, size, len(resp.Answer), err)
+		}
+	}
 }
 
 // Two large promises at the same counters do not fit into one answer. The

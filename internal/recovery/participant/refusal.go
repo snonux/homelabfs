@@ -85,10 +85,25 @@ const (
 )
 
 // fits refuses a request whose answer could be too large to be stored, before
-// anything is stopped: the effect would be there and could never be told. C1
-// counts what C2 of the same attempt adds, so that C2 does not fail behind it.
+// anything is stopped: the effect would be there and could never be told.
 func (n *Node) fits(r Request) error {
-	size, conflict := answerBytes, record.Hash{}
+	size, conflict, err := n.largest(r)
+	switch {
+	case err != nil:
+		return err
+	case size <= maxRecordBytes:
+		return nil
+	case conflict != (record.Hash{}):
+		return &Refusal{Reason: ReasonConflict, Predecessor: conflict}
+	}
+	return &Refusal{Reason: ReasonSize, Predecessor: r.Closes[0].Predecessor}
+}
+
+// largest is the size of the largest answer that r can get, and a predecessor
+// for which another promise is kept at the same counters. C1 counts what C2 of
+// the same attempt adds, so that C2 does not fail behind it.
+func (n *Node) largest(r Request) (size int, conflict record.Hash, err error) {
+	size = answerBytes
 	for _, want := range r.Closes {
 		c := n.closures[want.Predecessor]
 		size += resultBytes + len(want.Promise)
@@ -96,27 +111,21 @@ func (n *Node) fits(r Request) error {
 		case r.Key.Code == StepPreserve:
 			frames := c.Ledger.MaxPending()
 			if frames < 0 || frames > maxRecordBytes/record.NormalRefSize {
-				return &Refusal{Reason: ReasonSize, Predecessor: want.Predecessor}
+				return 0, conflict, &Refusal{Reason: ReasonSize, Predecessor: want.Predecessor}
 			}
 			size += frames * record.NormalRefSize
 		case hasPromise(r.Key.Code):
 			held, err := n.conflicting(c, want.Promise)
 			if err != nil {
-				return refusedBy(want.Predecessor, err)
+				return 0, conflict, refusedBy(want.Predecessor, err)
 			}
 			if held != 0 {
 				conflict = want.Predecessor
 			}
 			size += max(held, len(c.Rights)*rightBytes+record.NormalRefSize)
 		}
-		if size > maxRecordBytes && conflict != (record.Hash{}) {
-			return &Refusal{Reason: ReasonConflict, Predecessor: conflict}
-		}
 	}
-	if size > maxRecordBytes {
-		return &Refusal{Reason: ReasonSize, Predecessor: r.Closes[0].Predecessor}
-	}
-	return nil
+	return size, conflict, nil
 }
 
 // conflicting is the size of the largest other promise that is kept at the

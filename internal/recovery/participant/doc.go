@@ -14,7 +14,8 @@
 //     right that the launch holds. It stops the rights of every predecessor
 //     that is named before the first effect, and never starts one again.
 //     Its Response names the launch that gives the answer. A stored
-//     CLOSED(P) counts only while P is on disk.
+//     CLOSED(P) counts only while P is on disk. A request without an answer is
+//     refused by name: ErrNotYet, or ErrNever with a reason.
 //   - The codecs also give the P7 records and FENCE_COMPLETED of package fence
 //     their bytes. No log for them is here.
 //
