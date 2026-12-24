@@ -267,7 +267,7 @@ func (r *canaryRig) callCosts() string {
 // TestCanaryRoundHistoryCost measures the round without a wait between rounds
 // and holds it, with the surcharge of the real pace, to the plan's budget. It logs
 // the cost of every call by itself and of the round in its variants;
-// docs/design/Canary-plan.md ("CN4 as built") carries the numbers.
+// docs/design/Canary-plan/02-workload.md carries the numbers.
 func TestCanaryRoundHistoryCost(t *testing.T) {
 	r := newCanaryRig(t)
 	limit := r.operations()

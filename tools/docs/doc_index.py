@@ -207,6 +207,7 @@ LIVE = [
 
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
+    "docs/design/Canary-plan.md": "docs/design/Canary-plan/",
     "docs/design/Storage-core.md": "docs/design/Storage-core/",
     "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
     "docs/spec/Durability.md": "docs/spec/Durability/",
@@ -357,13 +358,13 @@ def render(root=ROOT):
     ]
     files = markdown_files(root)
     for group, docs in LIVE:
-        out += ["\n", f"## {group}\n", "\n"]
+        out += ["\n", f"## {group}\n"]  # no empty line after a heading: the index has a line limit
         for path, purpose in docs:
             out.append(f"- [{path}]({link(path)}) ({size_class(path, root)}): {purpose}\n")
             parts = parts_of(path, files)
             if parts:
                 out.append(parts_line(path, parts, root))
-    out += ["\n", "## History: do not load unless needed\n", "\n",
+    out += ["\n", "## History: do not load unless needed\n",
             "Frozen or superseded, one line per folder. Open a file only when a task names it.\n", "\n"]
     for target, patterns, desc in HISTORY:
         n = sum(1 for f in files if any(matches(f, p) for p in patterns))
