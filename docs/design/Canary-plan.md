@@ -244,9 +244,10 @@ Covered by open tasks, so no new one:
 
 ## The dataset tool (CN2, task qk5)
 
-`tools/lab/canary-dataset.sh`, fed on stdin like the jail tool. State on 2026-12-24: written, tested against a model of
-ZFS, reviewed (PASS with conditions; the report is on the branch `qk5-canary-review`), its conditions K1 to K5 and K8
-built in. On real ZFS only the VM script below called it, at the state before the review; **never on f3**, and no
+`tools/lab/canary-dataset.sh`, fed on stdin like the jail tool. State on 2026-12-25: written, tested against a model of
+ZFS, reviewed twice (PASS with conditions; the report is on the branch `qk5-canary-review`), the conditions K1 to K5,
+K8 and L2 to L4 built in. On real ZFS the VM script below called it, in a FreeBSD 15.1 VM, and passed (at the state
+of the first review's cure; L2 to L4 after it ran on the model only). **It never changed anything on f3**, and no
 driver calls it. `create` and `destroy` are dry runs without `--apply`: they print each changing command as `+ ...`
 and only read.
 
@@ -275,8 +276,10 @@ and only read.
   job of type `push`, `snap` or `source` without a block that was read, zrepl running without that file, `zrepl_config`
   in `rc.conf`. Also refused: a sanoid section for the dataset or one above it, periodic snapshots in
   `/etc/periodic.conf`, a znapzend property, a snapshot of the parent. The dataset gets `com.sun:auto-snapshot=false`.
-  Cron jobs and tools that are not in this list are not seen (K7: a person reads them on f3 before the first
-  `--apply`); a snapshot that is taken all the same makes `verify` and `destroy` refuse.
+  An entry with another indent than the first of its block, the same pattern twice and a backslash in a pattern are
+  UNREAD too. Cron jobs and tools that are not in this list are not seen (K7: a person reads the crontabs on f3 before
+  the first `--apply`); a snapshot that is taken all the same makes `verify` and `destroy` refuse. The reader reads the
+  file, not the zrepl that runs: [the list below](#the-exclusion-on-f3-before-the-first-apply-l1) is for that.
 - **No answer is not a good answer (K3, K4):** a check that fails or does not reach its end counts as failed. A dataset
   is absent only when ZFS says `dataset does not exist`; any other failure ends the call.
 - **Time (K8):** each call of `zfs`, `zpool`, `jls`, `fstat` and `mount` ends after 60 s, and the tool with it, so it
@@ -284,7 +287,18 @@ and only read.
   (CN5) still bounds the whole call and looks for one that runs before it goes on.
 - **After a cut:** `create` again takes the journal's mark and makes what is missing. `destroy` again finishes. After a
   destroy began, or when a made dataset is gone, the run makes no new one: a new dataset takes a new run name.
-  If ZFS made the dataset and could not mount it, both commands refuse and a person looks (M3).
+  If ZFS made the dataset and did not mount it, both commands refuse and a person looks. Real ZFS does that with
+  status 0 (M3), so the mount table is what tells it.
+- **After the time limit (L4):** a changing command that the limit ended is not "failed". The tool says
+  `FAIL '...' was ended by the time limit of 60 s: whether it still goes on, and what it did, is not known`, ends with
+  1, and for a destroy notes `cut destroy ... end=unknown` in place of a result. What to do: call the same action
+  again; it reads what is there. A destroy that ended its work in the kernel is then found done (`absent`, status 0). A
+  destroy that was ended between unmount and removal leaves the dataset there and not mounted: `destroy` and `create`
+  refuse and name the way on, which only a person takes: `zfs mount NAME`, then `destroy` again.
+- **Once a destroy began (L2):** after `zfs destroy` was called once for the dataset, `create` refuses for it, for
+  ever. `verify` fails while the journal has an `intent destroy` that no line closes (`rc=1`: ZFS refused;
+  `rc=not-run`: the second check refused and ZFS was not called): until then the dataset may go at any moment. Only
+  `destroy` goes on.
 
 Defaults taken for open points (safest first; a review may change them):
 
@@ -295,7 +309,7 @@ Defaults taken for open points (safest first; a review may change them):
 | A failed volume | never removed by the tool: the dataset is not empty. A person looks, empties it, then `destroy` |
 | The parent | made if absent, and removed only by a separate `destroy --dataset zroot/hfs-canary` of the run that made it |
 | Other pools | `--pool` takes only names `hfsct...` (a test pool on a file); the quota is 16 MiB to 4 GiB |
-| An emptied dataset | may use 8 MiB (`USED_MAX`); M11 of the VM script says how low it can be |
+| An emptied dataset | may use 8 MiB (`USED_MAX`). Measured (M11): below it 5 s after 96 MiB in one file were removed. The driver tries `destroy` again for about a minute; many small files are not measured |
 
 Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_*canary_dataset.py'` (about 4 minutes): each refusal,
 foreign properties, the shell killed before and after every changing command with a second call, the form of
@@ -313,8 +327,11 @@ root, with `canary-dataset.sh`, `canary-dataset-vm.sh`, `canary-quota-client.py`
 sh canary-dataset-vm.sh --homelabfs "$PWD/homelabfs"    # the NFS part needs python3; without --homelabfs it is left out
 ```
 
-Its first form (steps 1 to 9 of that time) ran on FreeBSD 15.1 on 2026-12-24: the dataset steps passed, the full
-quota gave the fault below. **The form of today, with the review's measurements and the way out, has not run.**
+**Measured on 2026-12-25, FreeBSD 15.1, real ZFS, with the daemon that has el5's cure: `RESULT PASS`, 16 steps,
+0 findings.** The client got status 28 (`NFS3ERR_NOSPC`) after 30,015,488 acknowledged bytes, and the volume opened
+again on the full dataset with every byte. M11: `used` fell below 8 MiB 5 s after the file was removed. M2 and M4 to
+M9 came as listed below. M3: `zfs create` with a file at the mount point ended with status **0**, made the dataset and
+did not mount it. The run before, on 2026-12-24 with the daemon of that day, gave the fault el5 (below).
 `ok N` is a step that must be so, `measured Mx` what real ZFS does (no verdict; the text after the colon is the
 answer), `FINDING` something that is not as it should be while the script goes on. It must print, in this order
 (`NNN`, dates, numbers and hashes differ):
@@ -342,7 +359,7 @@ measured M6 zfs destroy of a dataset with a bookmark: status 0, dataset there no
 measured M5 after zfs destroy the mount point's directory is left; the file in it is there
 ok 12 M2 zfs destroy with a process inside fails and leaves the dataset mounted (...)
 ok 13 M2 zfs destroy with a nullfs mount of the directory elsewhere fails and leaves the dataset mounted (...)
-measured M3 zfs create with a file at the mount point: status 1, dataset made yes, mounted no ...
+measured M3 zfs create with a file at the mount point: status 0, dataset made yes, mounted no ...
 not measured M10: a power cut after zfs create and zfs destroy needs a reset of the VM from outside
 ok 14 a full quota gives ENOSPC to the client: RESULT fill bytes=N status=28 (NFS3ERR_NOSPC) sha256=...
 ok 15 the volume opens again on the full dataset and gives every acknowledged byte back: RESULT check bytes=N of N sha256 same
@@ -350,13 +367,13 @@ ok 16 destroy removes exactly the dataset, then the parent; the pool is as befor
 RESULT PASS canary-dataset-vm, 16 steps, 0 findings, with the NFS part; logs in /var/tmp/hfsct.XXXXXX
 ```
 
-The values after `measured` are what I expect from the documentation, not what must come; M1 has a second form of
-its line if `mount -t zfs` is refused in the VM. Exit status: 0 pass, 3 passed with findings, 1 fail, 2 refused.
+The values after `measured` are those of the run of 2026-12-25 as it was reported (M3 word for word; the others "as
+expected", their texts were not copied here); M1 has a second form of its line if `mount -t zfs` is refused in the VM. Exit status: 0 pass, 3 passed with findings, 1 fail, 2 refused.
 A `FAIL ...` ends the script with `RESULT FAIL ...; kept for a person: ...`: the pool, the dataset and the jail stay.
 The client of the NFS part is `canary-quota-client.py`, a small NFSv3 client without a kernel mount, because the
 daemon serves MOUNT and NFS on one port and nothing may hang in the VM. It is not Rocky's kernel client.
 
-**With the daemon of today, steps 14 and 15 do not come (fault el5).** In their place the script must print:
+**With a daemon that has the fault el5 (before its cure), steps 14 and 15 do not come.** In their place the script prints:
 
 ```text
 FINDING el5: a full quota did not give ENOSPC to the client: RESULT fill bytes=N status=5 (NFS3ERR_IO) sha256=...; the daemon said: ...
@@ -375,7 +392,24 @@ exceeded`; with the quota raised to 160 MiB the daemon was ready after 12 s and 
 Before that the same was seen twice on Linux with a tmpfs of 48 and of 96 MiB in place of the dataset. So a full
 dataset ends the volume, and it opens again only with more room; nothing acknowledged was lost. The canary must never
 reach its quota: the limit "Dataset used 2.5 GiB of 4 GiB" of step 3 keeps it away, and raising the quota is the way
-back for a person.
+back for a person. With el5's build (2026-12-25) the client gets `NOSPC` and the volume opens again on the full dataset.
+
+### The exclusion on f3, before the first apply (L1)
+
+Read-only on f3, the tool's reader says rightly that the `snap` job with `"zroot<": true` covers `zroot/hfs-canary`:
+`create` refuses there today. A person, not a tool, changes `zrepl.yml` and keeps what each step printed:
+
+1. In `/usr/local/etc/zrepl/zrepl.yml`, under `filesystems:` of **every** job that covers `zroot` (each `push`, `snap`
+   or `source` job with `"zroot<": true` or `"<": true`), one line more, with the indent of the entries beside it:
+   `"zroot/hfs-canary<": false`. Without `<` it excludes only the parent. One job without the line still covers.
+2. `zrepl configcheck`: it must end with 0. A wrong indent is no YAML, and zrepl would not start with it.
+3. `service zrepl restart`: zrepl reads its file when it starts; without the restart the old filter goes on.
+4. For each job: `zrepl test filesystems --job JOB --input zroot/hfs-canary/canary-YYYYMMDD-rN` must say that the
+   dataset is not selected (the options are from memory: `zrepl test filesystems --help` on f3 decides).
+5. `canary-dataset.sh create --run RUN` as a dry run: it must not print `a zrepl job selects the dataset`.
+6. The crontabs of root and of every user, and `/etc/crontab`, for a job that snapshots `zroot` (K7).
+
+The replication to f2 ([Lab-replication](../Lab-replication.md)) uses the same file: only the one line is added.
 
 ## Where older documents disagree
 
@@ -404,10 +438,11 @@ Open points, each with the safest default taken. A review may change them.
 ## Not checked
 
 - Nothing was read on f3, f2 or Rocky, and the task list was not read. The state of a task is what documents say.
-- Whether a snapshot job on f3 would cover `zroot/hfs-canary`: unknown from this repository. CN2 refuses if it does.
+- A snapshot job on f3 covers `zroot/hfs-canary` today (`"zroot<": true`, read on 2026-12-25); CN2 refuses until the line of L1 is in.
 - Whether the jail tool accepts a run directory that is already a mounted dataset: its code keeps an existing directory, not run.
-- CN2: `canary-dataset.sh` after the review, and the VM script with the measurements, did not run on real ZFS; nothing of
-  CN2 met f3, its `zrepl.yml` or its crontabs. M10 (a power cut around `zfs create` and `zfs destroy`) is not measured.
+- CN2: the changes of the second look (L2 to L4) ran on the model only, and no real `zfs` was ever ended by the time
+  limit. On f3 only the reader ran, read-only; the crontabs are not read. Not measured: M10 (a power cut around
+  `zfs create` and `zfs destroy`) and `used` after very many small files.
 - Estimated times and the operations per round are not measured. No test of the code was run for this plan but the quick set.
 - What `sr3` is: documents only refer to it.
 - An unexplained failure of a storage crash test on small cloud machines, seen twice ([Progress-report](../Progress-report.md)), is
