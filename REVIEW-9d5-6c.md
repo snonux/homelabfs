@@ -17,6 +17,7 @@
 - **6c5c (`3f61e786`): PASS, may be merged (off by default).** V1 to V3 are closed. B1 (a file that cannot be read is never healed, and ZFS shows damage only so) is to be decided before 6c5d. See "6c5c".
 - **6c5c2 (`6132cadd`): PASS, may be merged.** B1 to B3 are closed; C1 and C2 are small. Without the key one thing changes, on purpose: a foreign pointer refuses a publication. See "6c5c2".
 - **6c5d (`ea010159`): PASS, may be merged (off by default).** No acknowledged write was lost in any attack. S1 (the status is too good in two cases) and S2 (two tests are gone that should be there) are small. See "6c5d".
+- **6c5e (`f1ff1dbc`): PASS, may be merged (off by default).** No frame goes that anything still needs. L1 (a full view can say "later" without an end, and the status is silent) is to be closed before a guest writes through this path. L2 is small. See "6c5e".
 
 # Design 6c
 
@@ -961,3 +962,40 @@ Both pass unchanged on `ea010159`; they are back on my branch under new names. "
 10. *Older tests:* S2. Every other change is the decided behaviour. The judges take the claims that the view once had, since it no longer has them, and `onTwoDisks` judges each frame instead of a count. The three daemons now write past 63. The checks of refused copies are stricter than before.
 
 Mine are green with `-race`; the branch has 100 of the 400 histories, about 30 s. `go vet` is clean, for FreeBSD too. Not done: the full suite, the lab, a real power loss, a run on FreeBSD.
+
+# 6c5e
+
+`f1ff1dbc` (with S1, `befdb5fd`) against main `2dabd84a`. Tests: branch `9d5-review-6c5e-tests` (`b6a27ca2`): `internal/normalnode/r9d56c5e_test.go`.
+
+**Verdict: PASS, may be merged (off by default).** No frame goes that anything still needs, and no operation is done twice. **L1 before a guest writes through this path** (no daemon connects the client path to the NFS front yet). L2 is small.
+
+**L1. "Later" does not always become `NoSpace`, and nobody is told** (`TestR9d56c5eLaterWithoutEnd` holds what happens today).
+A pass whose turn keeps the claims (`errKept`) counts as a good one: `failure()` is nil, and `looked` is not set. If the reason for keeping stays, so does the answer. Steps:
+
+1. The view is full, and A's copy has every frame of its slots.
+2. After them A's copy of B has a gap: a later frame came, the one before it did not. B does not come back.
+3. Each pass reads the copy whole up to K and is good. The release takes no word of a copy with a gap (`ErrNotYet`), so the memory role keeps B's slot, and the turn takes nothing.
+
+Ten passes in a row: `Unavailable` each time, no claim gone. `retirement` says `OK`, `last_pass` is empty, `refused` is empty, and the producer reports nothing. Only `obs.Kept` in memory knows ("the memory role still holds slot 2"). Once the missing frame came, one pass made room.
+For an NFS client `Unavailable` is JUKEBOX: it tries again without end, so the guest hangs where it got "no space" before this slice.
+It is rare: in order on one connection there is no gap, so A's copy must have lost frames that its checkpoint covers, and the origin must be gone as well. By reading, the catch-up then logs once that a frame was not taken; that line says nothing of the full view. The other lasting reasons for `errKept` (an answer that is not whole, a choice not at hand) I found only by injection.
+*Cure:* bound it, for instance `NoSpace` once passes over the same newest slot kept the claims for a few intervals; and name the reason of the last kept turn in the status in any case.
+
+**L2 (small). The six older checks should say which answer.** I ran all of them and printed the code: each gets `Unavailable`, every time, since a producer with the key is there and no pass has seen the full view. `Unavailable` is also what a lost session or a late slot holder gives, so `refusedAsFull` can take such a failure for a full view and measure or heal a view that is not full. *Cure:* want exactly `Unavailable` there, as `TestR9D56C5LeftoverClaims` does.
+
+The questions:
+
+1. *Can a needed frame go?* No. Only slots below K go, only after a turn that went through, only by the exact hash that this pass read. A slot in work or selected is above K; K's own frames stay; a pass that failed, was given up or kept its claims forgets nothing.
+   His claim holds: I went through every use of the store. `Machine.Resend` has the bytes of the slot under way; delivery to B and C and the start read journals; `isEvidence` takes a missing frame for evidence. A repeat that puts a frame back during a pass is collected by the next one. Transition and transfer get `Unavailable`; no daemon wires them.
+   A frame that is on no disk stays for ever. That is right, and there is little of it.
+2. *The DURABLE that waits.* An honest origin does not get there. For a retired slot its result is on A's disk, so the origin is at "resulted" and sends only the result again, which the answers table serves. `TestR9d56c5eOriginReturnsAfterForgetting`: C loses its session at each of the 13 messages of its write, B goes on, a pass runs, C comes back three times. In three of the cuts C's slot was in doubt and its frames gone. The last session always lived, no DURABLE waited, the slot ended once, and C wrote on. More than 64 lone DURABLE end a session, as before; only an origin that breaks the rules sends them.
+3. *His departure is right.* The ledger is asked first in the plan: a CREATE that was done hears `Stale` at a full view, before a pass, after a failed one and once its claim retired; a new ID hears `Exists`, `Unavailable` or `NoSpace` (`TestR9d56c5eRepeatedCreate`).
+   Twice, or `NoSpace` for one that took effect: no. Both answers come before a grant, and a mutation in doubt gets `IO`. The client sends nothing a second time; a try after "later" is a new operation, and the first left nothing.
+   One hole of the same kind is older: behind a slot that is open for too long, a finished operation sent again hears `Unavailable`, not `Stale` (`refuseBehind`, slice 2a; `TestR9d56c5eRepeatBehindALateHolder`). Nothing sends one twice today. Whoever adds that must change it.
+4. *Each way a pass can end.* Failed, contradiction, key missing, closed, no producer: `NoSpace`. Hanging, also while it waits for the authority: `NoSpace` after 30 s. A good pass that made no room: `NoSpace`. Kept: "later" without a bound, L1.
+   In between the client sees JUKEBOX, with the defaults for up to a minute after a kept pass, since the same newest slot presses only once. A pass that fails for a moment, such as a copy ten seconds behind, gives the guest a real "no space" until the next good one. That is as decided, but a program in the guest may give up on it.
+5. *The older checks:* L2.
+6. *S1 and `last_pass`.* Both cases of S1 now warn. `last_pass` stays during the next try, goes with a good pass, and says so when a pass is late or the producer closed. Not true enough in one case: a turn that keeps its claims is in no line (L1). While a new catch-up round still opens its copies the warning can come too early, which is the safe side. `ends` is in memory only, like the claims.
+7. *Key off.* The same answers: C's messages again, in order, backwards and changed, after a loss at each of 14 messages, give the same 45 transcripts on main and here (kinds, errors, and whether the bytes were sent before; not the raw bytes). A full view is `NoSpace` at the same mutation. By reading, only two fields are kept in addition.
+
+Mine are green with `-race`, about 50 s. `go vet` is clean, for FreeBSD too. Not done: the full suite, the lab, a run with a real NFS client, a run on FreeBSD.
