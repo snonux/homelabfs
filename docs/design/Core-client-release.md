@@ -127,6 +127,9 @@ magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame agai
 
 ## Next
 
+The design of 6c5 takes these up as its conditions 2 to 7, slices 6c5a and 6c5b ([The view retires](Core-client-retirement.md#the-view-retires-6c5)).
+It narrows two of them: a trim and a retirement exclude each other until the trim can wait (U3), and a cut seal in a lost copy stays refused (X2).
+
 **For 6c5: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
 in the memory role for ever and is reported at each step. Nothing trims today, and holding is the safe side.
 Once limits fall, such slots fill the role. Decided for 6c5: a trim of A's copy waits until the
