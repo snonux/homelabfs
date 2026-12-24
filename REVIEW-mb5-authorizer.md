@@ -1071,3 +1071,57 @@ Small: the text of the first slice still says that the format of the plans file 
 - `python3 tools/quickset.py` on `89191476`, which holds `41e93b85`: PASS, 245 s. A first run
   failed on a style remark about one of my own tests. The two renamed tests that it notes are those of the ninth part (M1, M2).
 - Not run: the full suite, the built command, anything on FreeBSD or f3.
+
+# Eleventh part: `mb5-broker-end` at `9f6f4b76` (guest by guest)
+
+**Verdict: PASS with conditions.** P1, P2, P4 and P5 are cured, and the three gap tests are turned round correctly. P3 stays as it was, due before `Submit`. It can
+merge. My tests are on `mb5-review-guest-by-guest-tests` (`e395278e`). No product code was changed.
+
+| | What | Due |
+|---|---|---|
+| Q1 | A second open operation of the same guest leads the run to the recorded exit that it wanted to leave alone | before `Submit` |
+| Q2 | A damaged proof that COMPLETED operations of two guests name refuses only one of them | before the first proof on a real store |
+| Q3 | A healthy `ntpd` can go over the limit of 1 s for a while | measure before the first run with `-apply` on f3 |
+
+## Q1: can a path still reach the exit of a guest that the run leaves alone?
+
+**With one open operation for each guest: no.** One guest waited, another had a recorded exit without a proof, and the clock jumped an hour or a day, back or forward, in the
+first call or after a wait. Not a byte of the exit's operation changed, and its proof could still be made each time (`TestNoClockReachesTheExitOfAnotherGuest`).
+
+**With two for the same guest: yes.** The look decides by operation, but `EndExpiredOf` goes by guest. Steps: a guest has a recorded exit without a proof and a second open operation. The look
+leaves the first and takes the second; the call then reaches both.
+
+- With a good clock the broker asks for the inventory, and the run stops. The exit stays.
+- If the clock goes back in that moment, below the start of the exit, the exit ends UNKNOWN and **its proof is lost**.
+
+No broker writes such a pair: it refuses a request while one of that guest is open. But no check of the records refuses the pair either, and `broker-show` says that a run would *end 1 of 2*. Cure, either is enough: leave a guest alone
+as soon as one of its operations has an obstacle, or give `EndExpiredOf` the operation instead of the guest. Test: `TestKnownGapASecondOperationReachesTheExit`.
+
+## One guest fails while another still waits: good
+
+I let each write of a run fail once, with the store going on afterwards. The guest of that write is named, the other one keeps its whole 120 s and is ended, each end is printed exactly once, and the next run ends
+the rest. The stored proof stays good (`TestOneFailedWriteWhileAnotherGuestWaits`).
+
+## Q2: the damaged proof
+
+- **No operation names it:** all three guests are refused, the run ends nothing and writes nothing, and with the bytes back everything ends. That is right (`TestADamagedProofNobodyNamesStopsTheRun`).
+- **Two operations name it:** `checkDamaged` stops at the first one. Steps: the COMPLETED states of two guests name the same file, and it is damaged. One guest is refused, by the order of the digests, and the other
+  two may start. No broker writes this, because each proof holds its own request. So one of the states is wrong, and nobody knows which: the file may be about a guest whose state is behind. Cure: if operations of more than one
+  guest name it, refuse for all, as if none did. Test: `TestKnownGapTwoOperationsClaimOneDamagedProof`.
+
+## Q3: `maxerror` on FreeBSD
+
+**Field and unit are right,** by the source (`releng/15.0`; for the unit also `main`). In `struct timex` it is the third `long` after `modes`, so it is at byte 24 where a `long` has 64 bits. The unit is always µs: the kernel
+copies `time_maxerror` as it is, while `offset`, `precision` and `jitter` change with `STA_NANO`. It grows by `MAXFREQ / 1000`, which is 500 µs each second. The buffer is larger than the struct, and other machines refuse.
+
+**The limit is tight.** `ntpd` sets `maxerror` only when it uses a new sample for the clock, and it does not use each one: a sample that is no better than an older one is skipped
+(`clock_filter` in `ntp_proto.c`). It may poll as rarely as every 1024 s, and in that time `maxerror` grows by 0.51 s. So two polls without a new sample, together with the 131 ms of f3, are more than 1 s, with nothing wrong.
+That is safe: the run refuses, or stops in the middle, and what is open stays open. But the operator is told that the source is gone, and the guest stays down until a later run. One value from f3 does not show how high it goes.
+
+Do before the first run: read `ntptime` on f3 every few minutes for a day, which changes nothing, and look at the highest value. Then keep 1 s, or take a limit above it. 16 s, as Linux has, is the upper end.
+
+## Checks
+
+- My six tests pass with `-race`. Trial merge with `main` at `3325fdff`: no conflict.
+- `python3 tools/quickset.py` on `e395278e`, which holds `9f6f4b76`: not finished when this was pushed.
+- Not run: the full suite, the built command, anything on FreeBSD or f3. The author's test against `ntptime` runs only on FreeBSD, and by the commit message it has not run yet: run it in the VM together with Q3.
