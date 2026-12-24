@@ -49,7 +49,9 @@ type ReplicationLag struct {
 // see, nor about how A's disk is by now. Refused names each origin whose copy on A's disk
 // is failed, in conflict, full or could not be read: as far as A knows, its slots are on
 // one disk only. Omitted counts those that did not fit. LastPass is why the last pass of
-// the producer failed: until one succeeds a full view answers NoSpace. State is OK, WARNING(one-disk) while Refused has an entry, or
+// the producer failed: until one succeeds a full view answers NoSpace. Kept is why the last
+// turn of the view gave nothing up, until one does; several such passes in a row count as
+// failed. State is OK, WARNING(claims-kept) with Kept, WARNING(one-disk) while Refused has an entry, or
 // STOPPED(contradiction) once A's view and its checkpoint differ: then A publishes and
 // retires nothing any more.
 type Retirement struct {
@@ -59,6 +61,7 @@ type Retirement struct {
 	Refused    []string `json:"refused"`
 	Omitted    int      `json:"omitted,omitempty"`
 	LastPass   string   `json:"last_pass,omitempty"`
+	Kept       string   `json:"kept,omitempty"`
 }
 
 // Ledger is how full A's ledger of operation IDs and objects is, with

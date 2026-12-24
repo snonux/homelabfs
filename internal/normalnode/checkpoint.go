@@ -150,7 +150,9 @@ type checkpointer struct {
 	// producer: both only for the retirement (client_retire.go).
 	back          freshRead
 	contradiction error
-	kept          bool // the pass under way found claims that cannot go yet, but later
+	kept          error  // why the pass under way took no claim, if a later one may (errKept)
+	keptAt        uint64 // the newest slot when passes began to keep the claims, and how
+	keptPasses    int    // many of them there were since (keptAgain)
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation

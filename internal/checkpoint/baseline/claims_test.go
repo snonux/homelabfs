@@ -426,7 +426,7 @@ func TestRestoreV2NeedsTheLedger(t *testing.T) {
 }
 
 // The rule of D3: whatever floor the image has, a replay on it needs no receipts up to the
-// cut, and the floor of an image that is written stays zero until 6c6.
+// cut. A floor that is not the image's own is not written.
 func TestRestoreDropsReceiptsUpToK(t *testing.T) {
 	b, _, _ := second(t, claimRetired)
 	at := b // an image with a history, which is only looked at

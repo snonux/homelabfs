@@ -94,7 +94,7 @@ func (s *Store) WriteRecovery(ctx context.Context, w io.Writer) error {
 // verifies the complete replacement and opens only its exact prior visible cut.
 // No unselected candidate becomes visible and no backing disk is consulted.
 func Restore(ctx context.Context, config Config, r io.Reader, proof []byte) (*Store, error) {
-	s, err := New(ctx, config)
+	s, err := open(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -308,9 +308,9 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 			return fsapi.Stale
 		}
 		saved := s.selected
-		s.selected = base
+		s.selected, s.floors = base, floorsOf(next)
 		expected, err := s.project(ctx, c.Stage.Operations)
-		s.selected = saved
+		s.selected, s.floors = saved, nil
 		if err != nil {
 			return err
 		}
@@ -326,6 +326,13 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	}
 	known, err := restoreLedger(state, claims, l)
 	if err != nil {
+		return err
+	}
+	floored := versions
+	if pendingCandidate != nil {
+		floored = append(slices.Clone(versions), pendingCandidate.next)
+	}
+	if err := known.coversFloors(floored, l); err != nil {
 		return err
 	}
 	for _, v := range versions {
@@ -455,11 +462,11 @@ func equalImages(a, b map[fsapi.UUID]storage.Snapshot, limits storage.Limits) er
 		if !ok {
 			return fsapi.Stale
 		}
-		lraw, err := storage.EncodeImage(left.Image, limits)
+		lraw, err := storage.EncodeFloored(left.Image, limits)
 		if err != nil {
 			return err
 		}
-		rraw, err := storage.EncodeImage(right.Image, limits)
+		rraw, err := storage.EncodeFloored(right.Image, limits)
 		if err != nil {
 			return err
 		}

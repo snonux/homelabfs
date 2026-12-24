@@ -41,8 +41,9 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 	return newClientWorldLimited(t, seed, options, simLimits)
 }
 
-// newClientWorldLimited is newClientWorldWith with other limits of A's view.
-func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) *clientWorld {
+// newClientWorldLimited is newClientWorldWith with other limits of A's view. edit changes
+// each node's roles at the end.
+func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits, edit ...func(*RoleConfig)) *clientWorld {
 	t.Helper()
 	c := &clientWorld{}
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
@@ -61,6 +62,9 @@ func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, lim
 		*rc = *cfg.Roles
 		carrier.planner, carrier.observe = cfg.Carrier.Planner, cfg.Carrier.Observe
 		c.hosts[i] = n
+		for _, e := range edit {
+			e(rc)
+		}
 	})
 	c.install()
 	for i, n := range c.hosts {

@@ -170,7 +170,8 @@ in base64 and would give no separate catalog and payload digest.
 ### Version 2 and its claim artifacts
 
 Since 2026-12-24 (9d5, 6c4; [design](../design/Core-client-retirement.md#checkpoint-and-restore)). Only the producer beside clients
-writes it, and only with `all_origin_retirement`. Header, catalog and payload are as above, with version 2.
+writes it, and only with `all_origin_retirement`. Header, catalog and payload are as above, with version 2, or **3** once the image has a
+[receipt floor](../design/Core-client-receipts.md) (6c6): then its catalog is of version 1.1. All else here holds for both.
 The **ledgers** are binary, all numbers big-endian; every list ascends strictly and has its count (4) before it:
 
 | Bytes | Field |
@@ -178,7 +179,7 @@ The **ledgers** are binary, all numbers big-endian; every list ascends strictly 
 | 4 + n | the canonical JSON of the state without claims, IDs, objects and allocations |
 | 4 + 17 each | operation ID, state: 1 refused after its reservation, 3 retired. An ID with a claim is always 3 here |
 | 4 + 48 each | object (home, allocation), the operation it was allocated for or zeros |
-| 8 | receipt floor of the image: zero; any other is refused by name until 6c6 |
+| 8 | receipt floor of the image, which must say the same: zero in version 2, never zero in version 3 |
 | 4 + 120 each | range: authority hash, first and last slot, then length, SHA-256 and chunk root of its claim artifact |
 
 The ranges of one authority join without a gap from slot 1. Those of K's authority are the last ones and end at K. An
@@ -188,10 +189,10 @@ A **claim artifact** has the claims of one range and is written once: magic `HFS
 cluster, closure, authority hash, first and last slot, then for each slot in order the length (4) and the
 canonical JSON of its claim. A reader (`Baseline.EachClaim`) takes one artifact at a time and refuses: other bytes
 than the hash says, another range, a claim without its own evidence, a slot that does not name the cut of the one
-before it, an ID that the ledger does not have as retired, and a last claim that is not K's.
+before it, an ID that the ledger does not have as retired, a last claim that is not K's, and (6c6) operations of one authority whose positions leave a gap or do not end at the image's.
 
 - `Baseline.Restore` reads the artifacts through `ClaimsFrom`, checks each claim and keeps none. It needs a view with a permanent
-  ledger. Software before 6c4 refuses version 2 as unknown. Version 1 is read and, without the key, written as before.
+  ledger. Software before 6c4 refuses version 2 as unknown, and that before 6c6 version 3. Version 1 is read and, without the key, written as before.
 - **Not to be offered to another node** until a resync copies the claim artifacts as well (`hb5`).
 
 ### What a pass reads

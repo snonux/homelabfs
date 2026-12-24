@@ -15,6 +15,16 @@ import (
 // New reserves ordinary and isolated recovery arenas before copying any image.
 // A failed verifier or incomplete source/baseline leaves the gate unopened.
 func New(ctx context.Context, config Config) (*Store, error) {
+	for _, baseline := range config.Baseline {
+		if baseline.Image.ReceiptFloor != 0 { // nobody would know the IDs below it
+			return nil, fmt.Errorf("%w: a new view on files with a receipt floor", fsapi.Unsupported)
+		}
+	}
+	return open(ctx, config)
+}
+
+// open is New, also for Restore, which replaces the baseline and the ledger.
+func open(ctx context.Context, config Config) (*Store, error) {
 	if err := configure(&config); err != nil {
 		return nil, err
 	}
@@ -343,6 +353,7 @@ func (s *Store) Retire(ctx context.Context, through record.SelectedRef, claims [
 	if err := s.verify(ctx, Retirement, Stage{}, Evidence{Selected: through, Proof: proof, Claims: slices.Clone(claims)}); err != nil {
 		return err
 	}
+	at := s.versions[slices.IndexFunc(s.versions, func(v *version) bool { return sameCut(v.cut, &through) })]
 	kept := s.versions[:0]
 	for _, v := range s.versions {
 		if v == s.selected || v == s.visible || v.pins > 0 || v.cut != nil && v.cut.Slot.Serial > through.Slot.Serial {
@@ -355,6 +366,7 @@ func (s *Store) Retire(ctx context.Context, through record.SelectedRef, claims [
 		delete(s.claims, id)
 		s.ledger.put(id, 3)
 	}
+	s.raiseFloors(at)
 	return nil
 }
 

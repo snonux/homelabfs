@@ -145,7 +145,7 @@ func TestR9d56c5dEveryDiskAlone(t *testing.T) {
 		for seed := range uint64(seeds) {
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
-				r9History(t, 51000+seed, &tally)
+				r9History(t, 51000+seed, &tally, 1)
 			})
 		}
 	})
@@ -160,23 +160,24 @@ type r9Write struct {
 	name, data string
 }
 
-func r9History(t *testing.T, seed uint64, tally *r9Tally) {
+// r9History is one history, longer by a factor of longer, and returns the world as it is then.
+func r9History(t *testing.T, seed uint64, tally *r9Tally, longer int) *retireWorld {
 	rng := rand.New(rand.NewPCG(seed, 5))
 	power := &r9Power{faults: map[int]error{}, hurt: map[string]error{}}
 	w, disks := r9World(t, seed, power)
 	power.mu.Lock()
 	base := power.step
 	if rng.IntN(3) > 0 {
-		power.off = base + 1 + rng.IntN(1500)
+		power.off = base + 1 + rng.IntN(1500)*longer
 	}
 	power.journals = rng.IntN(5) == 0
 	for range rng.IntN(9) {
-		power.faults[base+1+rng.IntN(1200)] = []error{errInjected, syscall.ENOSPC, syscall.EIO}[rng.IntN(3)]
+		power.faults[base+1+rng.IntN(1200)*longer] = []error{errInjected, syscall.ENOSPC, syscall.EIO}[rng.IntN(3)]
 	}
 	power.mu.Unlock()
 	var acked []r9Write
 	files := map[string]fsapi.ObjectID{}
-	for n := range 24 + rng.IntN(30) {
+	for n := range (24 + rng.IntN(30)) * longer {
 		if power.gone() {
 			break
 		}
@@ -258,6 +259,7 @@ func r9History(t *testing.T, seed uint64, tally *r9Tally) {
 	tally.faults.Add(int64(len(power.hurt)))
 	w.net.settle()
 	w.r9Judge(disks, acked, tally)
+	return w
 }
 
 // r9Try gives up after a while: nobody ends the wait for a slot whose disk failed.
