@@ -200,6 +200,9 @@ first (observer decisions under Paul's standing rule):
   first and then revokes; Revoke's nil result is the one "domain closed"
   condition (`Quiesced`). If it is not reached, the volume stays open until
   process exit (fail closed).
+- On a dataset that runs short of space growing commands get `NO_SPACE`, reads and removes
+  go on, and the volume opens again
+  ([el5](spec/Durability/05-full-dataset.md)).
 - Status is the read-only admin operation `nfs` (`homelabfs nfs-status`);
   `status` itself is unchanged.
 
