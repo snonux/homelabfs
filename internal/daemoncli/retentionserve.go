@@ -39,7 +39,7 @@ func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
 	if !c.AllOriginRetention {
 		return nil, nil
 	}
-	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention})
+	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space})
 }
 
 // dialBulk opens a bulk connection to peer on their current session.

@@ -327,3 +327,36 @@ func TestArtifactsAreStageable(t *testing.T) {
 		t.Fatalf("two chunks: %v", err)
 	}
 }
+
+// ToArchive is exactly what Archive then writes, and nothing for what is archived.
+func TestToArchive(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	need := func(when string, want uint64) {
+		t.Helper()
+		if got, err := f.s.ToArchive(testStream, f.src); err != nil || got != want {
+			t.Errorf("%s: %d bytes, %v, want %d", when, got, err, want)
+		}
+	}
+	before, err := f.s.ToArchive(testStream, f.src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := f.s.Archive(t.Context(), testStream, f.src)
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("%+v %v", refs, err)
+	}
+	if wrote := refs[0].Artifact.Length + refs[1].Artifact.Length; before != wrote {
+		t.Errorf("%d bytes announced, %d written", before, wrote)
+	}
+	need("archived", 0)
+	f.append(3)
+	if got, err := f.s.ToArchive(testStream, f.src); err != nil || got == 0 {
+		t.Errorf("a new instance: %d %v", got, err)
+	}
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ToArchive(testStream, f.src); err == nil {
+		t.Error("a closed store answers")
+	}
+}
