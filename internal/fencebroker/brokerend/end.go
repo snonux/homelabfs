@@ -92,7 +92,7 @@ func (e *end) locked(ctx context.Context) (retErr error) {
 		if open, err = e.round(ctx, s, b, open); err != nil || len(open) == 0 {
 			return err
 		}
-		if err := e.say("%d open; every launch of the three guests waits meanwhile", len(open)); err != nil {
+		if err := e.say("%d open and not over; every launch of the three guests is refused meanwhile", len(open)); err != nil {
 			return err
 		}
 		if err := e.Clock.Sleep(ctx, pace); err != nil {
