@@ -91,8 +91,8 @@ func TestFlushTakesTurns(t *testing.T) {
 			t.Fatalf("copy %d has checkpoints at %v", i, got)
 		}
 	}
-	if st := l.rcv.Status(late.stream); !st.Pending {
-		t.Fatalf("a copy that began during the pass: %+v", st)
+	if st := l.rcv.Status(late.stream); !st.Pending || len(l.checkpointsOf(late.stream)) != 0 {
+		t.Fatalf("a copy that began during the pass is not left to the next: %+v", st)
 	}
 }
 
@@ -134,4 +134,39 @@ func TestIdleFlushReadsTheRoomOnce(t *testing.T) {
 	if got := testing.AllocsPerRun(5, func() { l.flush() }); got >= n/2 || l.own.Next() != next {
 		t.Fatalf("%v allocations, %d frames written", got, l.own.Next()-next)
 	}
+}
+
+// A checkpoint that makes the own stream full stops those behind it in the same
+// turn that no trim waits for: they would use up held-back room.
+func TestTurnSeesTheRoomItUsed(t *testing.T) {
+	for last := 32; last < 128; last++ { // the budget of an instance, 4, is not what blocks
+		l := newLab(t, segment.OriginLimits{Instance: segment.Limits{Segments: 32, Bytes: 1 << 20}, Instances: 4})
+		l.mustKeep(l.sim, true)
+		pair := []*foreign{newForeign(t, origins[0]), newForeign(t, origins[1])}
+		one := func() {
+			for _, f := range pair {
+				l.ingest(f.next())
+			}
+		}
+		one()
+		l.flush()
+		fillOwn(t, l, last)
+		one()
+		l.flush() // both checkpoints are near the end now
+		if l.own.Reserve().Full {
+			break
+		}
+		one()
+		before, blocked := l.own.Next(), 0
+		l.flush()
+		for _, f := range pair {
+			if l.rcv.Status(f.stream).Blocked {
+				blocked++
+			}
+		}
+		if wrote := l.own.Next() - before; wrote == 1 && blocked == 1 {
+			return
+		}
+	}
+	t.Fatal("the second checkpoint was always written")
 }
