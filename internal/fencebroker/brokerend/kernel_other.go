@@ -1,7 +1,12 @@
-//go:build !linux && !freebsd
+//go:build !linux && !(freebsd && (amd64 || arm64))
 
 package brokerend
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
-func clockState() (int, error) { return 0, errors.New("nobody can ask this kernel about its clock") }
+func clockState() (int, time.Duration, error) {
+	return 0, 0, errors.New("nobody can ask this kernel about its clock")
+}

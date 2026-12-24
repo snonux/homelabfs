@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -150,15 +151,21 @@ func TestDecodeKey(t *testing.T) {
 func TestKernelsWord(t *testing.T) {
 	t.Parallel()
 	for state, ok := range map[int]bool{-1: false, 0: true, 1: true, 4: true, 5: false, 6: false} {
-		if err := stateError(state, nil); (err == nil) != ok {
+		if err := stateError(state, 131*time.Millisecond, nil); (err == nil) != ok {
 			t.Errorf("state %d: %v", state, err)
 		}
 	}
+	// The kernel still says 0 after its source is gone; only the error grows.
+	for maxError, ok := range map[time.Duration]bool{0: true, time.Second: true, time.Second + time.Microsecond: false, 16 * time.Second: false, -1: false} {
+		if err := stateError(0, maxError, nil); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), maxError.String()) {
+			t.Errorf("maximum error %v: %v", maxError, err)
+		}
+	}
 	failed := errors.New("no such call")
-	if err := stateError(0, failed); !errors.Is(err, failed) {
+	if err := stateError(0, 0, failed); !errors.Is(err, failed) {
 		t.Error(err)
 	}
-	if state, err := clockState(); err != nil || state < 0 || state > timeError {
-		t.Errorf("this kernel: %d, %v", state, err)
+	if state, maxError, err := clockState(); err != nil || state < 0 || state > timeError || maxError <= 0 {
+		t.Errorf("this kernel: %d, %v, %v", state, maxError, err)
 	}
 }

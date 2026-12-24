@@ -12,9 +12,12 @@ While it holds the store no guest starts ([limits](../Fence-store.md#limits)). S
 **At its start,** in this order. Until step 4 it takes no lock, reads no key and writes nothing, so a wait costs nothing: guests start,
 and the [120 s of a recorded exit](../Fence-store.md#looks-and-ends) do not run yet, because they count from `New`.
 
-1. **Clock.** It must be synchronized by the kernel's own word, and not be earlier than the newest time in the records. Else it refuses.
+1. **Clock.** It must be synchronized by the kernel's own word, which must also call an error of more than 1 s impossible, and not be earlier than the newest time in the records. Else it refuses.
+   FreeBSD's kernel goes on saying *synchronized* after its source is gone; only its `maxerror` grows, by 0.5 ms a second, so a lost source is noticed after about half an hour. **What neither can see:** a clock
+   that somebody set by hand, for state and `maxerror` stay as they are. The comparison with the newest time in the records stays the guard for that, and a small step, or one forward, passes it.
    A clock that is behind makes one refusal final (`TestAClockThatIsBehindMakesOneRefusalFinal`). If the
-   records are ahead because the clock was wrong when they were written, a flag says so; the operations begun then end at once. *To be shown on f3:* that FreeBSD's kernel says it reliably.
+   records are ahead because the clock was wrong when they were written, a flag says so; the operations begun then end at once. *Measured* on FreeBSD 15.1 in a VM: *not synchronized* after a boot without `ntpd` and for more than 150 s
+   while it settled (`maxerror` 16 s), then 12 ms; still *synchronized* after `ntpd` stopped and after `date` set the clock back an hour. On f3 `ntpd` runs, with 131 ms.
 2. **Store,** read without a lock by `filestore.Read` and `CheckRecords`, never through a `Broker`, which would write an incident. Damage or a newer build's record: it refuses
    and names it. Damage counts only if it is still there [with the broker stopped](../Fence-store.md#reading-beside-the-broker). Required are the plans of the **recorded exits** only: every other operation ends
    without its plan. Damage is looked for at every enrolled guest and at every other one with an open operation. It also refuses if an open operation was accepted under
