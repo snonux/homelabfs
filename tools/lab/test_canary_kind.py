@@ -468,6 +468,18 @@ class Owed(World):
                           % (CR, self.t, CLEANUP % (self.t, self.t))])
         self.assertNotIn('none of the', out)
 
+    def test_the_gates_tool_in_its_copy_does_not_make_it_a_gate(self):
+        """The canary's driver stands on guestgate.sh, so its copy holds that file:
+        the way out is still the canary's own cleanup."""
+        self.line()
+        self.journal('intent stage-f3', 'result stage-f3 rc=0', 'intent jail', 'result jail rc=0')
+        copy = self.t / 'c/reviewed/tools/lab'
+        copy.mkdir(parents=True)
+        (copy / 'guestgate.sh').write_text('# a copy\n')
+        out = self.owed()
+        self.assertIn('jail is not undone; stage-f3 is not undone): %s\n' % (CLEANUP % (self.t, self.t)), out)
+        self.assertNotIn('guestgate.sh cleanup', out)
+
     def test_every_step_counts_for_a_canary(self):
         """A step that the window's list does not know: a debt of a canary, none
         of a window with the same journal."""
