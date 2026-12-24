@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -20,6 +19,13 @@ import (
 const childEnv = "HFS_POWERCUT_CHILD"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && slices.Contains([]string{"node-init", "volume-init", "nfs-serve", "volume-repair-tail"}, os.Args[1]) {
+		if err := standIn(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	path := os.Getenv(childEnv)
 	if path == "" {
 		os.Exit(m.Run())
@@ -86,7 +92,7 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 	if err := start(cmd); err != nil {
 		t.Fatal(err)
 	}
-	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
+	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: fmt.Sprint("boot ", r.Number), BootAfter: fmt.Sprint("boot ", r.Number+1)}
 	done := cutOnRequest(t, dir, cmd.Process, record, cut)
 	times := DefaultTimes()
 	times.Drain = 200 * time.Millisecond
@@ -319,15 +325,7 @@ func TestLoopCut(t *testing.T) {
 		return all
 	})
 	for _, e := range all {
-		for i, r := range e.Results {
-			if r.Zeros != nil {
-				t.Logf("round %d %s: zeros from %d to %d of the journal, state after %d of %d", e.Round.Number, r.Job, r.Zeros.At, r.Zeros.Size, r.At, r.Logged)
-				e.Results[i].Outcome, e.Results[i].Tail = OutcomeTorn, r.Zeros
-				if m, ok := e.Acks.Missed[r.Job]; ok { // the start under the recorder met them too
-					e.Acks.Missed[r.Job] = Miss{Error: m.Error, Torn: true}
-				}
-			}
-		}
+		excuseZeros(t, e)
 	}
 	whole := PlanRound("rehearsal", "/x", 1, 0, Options{Trim: true}).Supported() == nil
 	for _, v := range JudgeCuts(all, Options{Trim: true}) {
@@ -335,6 +333,21 @@ func TestLoopCut(t *testing.T) {
 		lacks := !whole && (v.Name == CasePace || v.Name == CasePointer || v.Name == "all")
 		if v.Verdict != Pass && v.Verdict != Counted && (!lacks || v.Verdict != Inconclusive) {
 			t.Errorf("%s is %s", v.Name, v.Verdict)
+		}
+	}
+}
+
+// excuseZeros is the excuse of the rehearsals on ext4, and of nothing else.
+func excuseZeros(t *testing.T, e RoundEvidence) {
+	t.Helper()
+	for i, r := range e.Results {
+		if r.Zeros == nil {
+			continue
+		}
+		t.Logf("round %d %s: zeros from %d to %d of the journal, state after %d of %d", e.Round.Number, r.Job, r.Zeros.At, r.Zeros.Size, r.At, r.Logged)
+		e.Results[i].Outcome, e.Results[i].Tail = OutcomeTorn, r.Zeros
+		if m, ok := e.Acks.Missed[r.Job]; ok { // the start under the recorder met them too
+			e.Acks.Missed[r.Job] = Miss{Error: m.Error, Torn: true}
 		}
 	}
 }
@@ -352,7 +365,7 @@ func newLoop(t *testing.T) *loop {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &loop{t: t, shm: shm, root: t.TempDir(), file: filepath.Join(shm, "0.img")}
+	l := &loop{t: t, shm: shm, root: shortDir(t), file: filepath.Join(shm, "0.img")}
 	t.Cleanup(func() {
 		l.unmount()
 		_ = os.RemoveAll(shm)
@@ -400,9 +413,7 @@ func (l *loop) stat() []string {
 
 // cut stops the writer, copies the idle device and goes on with the copy.
 func (l *loop) cut(p *os.Process) {
-	if err := p.Signal(syscall.SIGSTOP); err != nil {
-		l.t.Error(err)
-	}
+	kill := stopAll(p) // the daemon of a daemon job too
 	l.copies++
 	next := filepath.Join(l.shm, fmt.Sprintf("%d.img", l.copies))
 	for {
@@ -413,8 +424,7 @@ func (l *loop) cut(p *os.Process) {
 			break
 		}
 	}
-	_ = p.Kill()
-	_, _ = p.Wait()
+	kill()
 	l.unmount()
 	if err := os.Remove(l.file); err != nil {
 		l.t.Error(err)

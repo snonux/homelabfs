@@ -17,6 +17,9 @@ import (
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
+// onlyOneUnlink is why a first trim is no sample behind its first unlink.
+const onlyOneUnlink = "the start found no second segment left of the first trim, so its point did not lie between two unlinks"
+
 // after is how many further commands a recovered volume must take and keep.
 const after = 20
 
@@ -44,6 +47,10 @@ func Verify(ctx context.Context, r Round, a *Acks) ([]Result, error) {
 		n := a.Count[j.Name]
 		if j.Resume {
 			n = j.Logged
+		}
+		if j.Kind == KindDaemon {
+			out = append(out, verifyDaemon(ctx, j, n))
+			continue
 		}
 		out = append(out, verifyVolume(ctx, j, n))
 	}
@@ -134,11 +141,23 @@ func zeros(dir string, refusal error) *Tail {
 	return &Tail{File: m[1], At: at, Size: int64(len(raw))}
 }
 
+// severalUnlinks reports that a first trim had a second segment to unlink behind its first
+// one. first is the first frame of the journal after the cut, removed how many segments the
+// start then took. The cut can bring the first segment back, whose unlink was not synced;
+// it is one of removed then, and says nothing of a second.
+func severalUnlinks(first uint64, removed int) bool {
+	return removed >= 2 || removed == 1 && first > 1
+}
+
 // check opens the volume, finds its state, runs further commands and starts
 // it once more. Its error is about opening or using the volume; a state that
 // is lost or wrong is an outcome.
 func (r *Result) check(ctx context.Context, j Job) error {
 	kept := keptWorkspace(j.Dir)
+	first, err := firstFrame(j.Dir)
+	if err != nil && j.Case == CaseFirstTrim {
+		return err
+	}
 	c, err := openVolume(ctx, j, nfsdev.GateOptions{})
 	if err != nil {
 		return err
@@ -150,6 +169,9 @@ func (r *Result) check(ctx context.Context, j Job) error {
 		if r.Journal, err = journalEnd(j.Dir); err != nil {
 			r.Unmeasured = err.Error()
 		}
+	}
+	if j.Case == CaseFirstTrim && !severalUnlinks(first, c.v.Service.Trim().Removed) {
+		r.Unmeasured = onlyOneUnlink
 	}
 	got, err := c.snapshot()
 	if err != nil {

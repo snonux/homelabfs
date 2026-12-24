@@ -6,6 +6,7 @@
 #   setup RUN            the run's own dataset hfsdata0/pc-RUN, which must be
 #                        new; everything else happens below it
 #   tool RUN SHA256      check the uploaded hfs-powercut and enable it
+#   extra RUN NAME SHA256   the same for homelabfs or storagecrash.test
 #   round RUN NN         make the round's volumes from rNN.json
 #   verify RUN NN        snapshot the volumes, then open and compare them
 #   left RUN NN          open and compare the volume that round NN left for a
@@ -15,6 +16,7 @@
 #   refill RUN K         raise that quota, start the volume again
 #   j0 RUN N             the sync of a whole journal of N segments
 #   bench RUN SIZE KIND REP   one measurement at one record size
+#   bound RUN redo|history   the bounds of a start over a trimmed journal, on ZFS
 #   look RUN OLD         read-only: all that the dataset of the older run OLD
 #                        holds; refused if a clone elsewhere depends on it
 #   clean RUN OLD        the same look, then destroy hfsdata0/pc-OLD, and
@@ -34,6 +36,8 @@ P=
 POOL=hfsdata0
 QUOTA=11 # GiB for the whole run
 FULL=96  # MiB for one journal that has to run full
+# The daemon job's server and client (internal/powercut/daemon.go), on lo0 alone.
+SERVED='10.254.254.1 10.254.254.2'
 
 refuse() {
 	echo "REFUSED $*" >&2
@@ -78,16 +82,33 @@ setup() {
 	flushes
 }
 
-tool() {
-	[ "$(sha256 -q "$TOOL.new")" = "$1" ] || refuse 'the uploaded tool differs'
-	chmod 0500 "$TOOL.new"
-	mv "$TOOL.new" "$TOOL"
+tool() { extra hfs-powercut "$1"; }
+extra() {
+	new=$ROOT/bin/$1
+	[ "$(sha256 -q "$new.new")" = "$2" ] || refuse "the uploaded $1 differs"
+	chmod 0500 "$new.new"
+	mv "$new.new" "$new"
 	# On the disk before the first cut: the run's tool and names must survive.
 	sync
 	zpool sync "$POOL"
 }
 
+# addresses: those of the daemon job, for as long as this boot lasts. The guest's
+# configuration stays as it is, and lo0 leads nowhere outside.
+addresses() {
+	[ -e "$ROOT/bin/homelabfs" ] || return 0
+	for a in $SERVED; do
+		on=$(ifconfig -a inet | awk -v a="$a" '/^[^ \t]/ {i = $1} $1 == "inet" && $2 == a {print i}')
+		case $on in
+		lo0:) ;;
+		'') ifconfig lo0 inet "$a/32" alias ;;
+		*) refuse "$a is in use on $on" ;;
+		esac
+	done
+}
+
 round() {
+	addresses
 	dirs=$("$TOOL" volumes -round "$ROOT/r$1.json")
 	for dir in $dirs; do
 		case $dir in "$ROOT/undo/"*) zfs create -o quota="${FULL}M" -o recordsize=16K "$SET/undo/r$1" ;; esac # its journal has to run full
@@ -111,6 +132,7 @@ mounted() {
 }
 verify() {
 	mounted
+	addresses
 	# As the cut left them, before the first open. A full dataset gets room
 	# first, or its snapshot could fail; that changes no file.
 	if zfs list -H -o name "$SET/undo/r$1" >/dev/null 2>&1; then
@@ -212,6 +234,15 @@ free() {
 
 j0() { "$TOOL" j0 -dir "$ROOT/j0-$1" -segments "$1"; }
 
+# bound: two tests of internal/storage/storagecrash with their directories on ZFS, in
+# 16K records like the workspaces of the rounds. They run no more than their name says.
+bound() {
+	case $1 in redo) t=TestRepeatedRedoBounded ;; history) t=TestRestartBoundedByHistory ;; esac
+	zfs create -o recordsize=16K "$SET/bound-$1"
+	cd "$ROOT/bound-$1"
+	TMPDIR=$ROOT/bound-$1 "$ROOT/bin/storagecrash.test" -test.run "^$t\$" -test.v
+}
+
 # written: KiB written to all disks since the boot. The guest does nothing else
 # meanwhile, and its other disk is idle.
 written() {
@@ -243,6 +274,8 @@ main() {
 	'setup ' | 'free ') ;;
 	'look '* | 'clean '*) match "$*" 'power-cut-[0-9]{8}-r[0-9]{1,2}' || refuse 'older run' ;;
 	'tool '*) match "$*" '[0-9a-f]{64}' || refuse 'sha256' ;;
+	'extra '*) match "$*" '(homelabfs|storagecrash\.test) [0-9a-f]{64}' || refuse 'extra binary' ;;
+	'bound '*) match "$*" '(redo|history)' || refuse 'bound arguments' ;;
 	'round '* | 'verify '* | 'left '*) match "$*" '[0-9]{2}' || refuse 'round' ;;
 	'fill '*) match "$*" '[1-9] (128K|16K)' || refuse 'fill arguments' ;;
 	'refill '*) match "$*" '[1-9]' || refuse 'attempt' ;;
