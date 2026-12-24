@@ -430,7 +430,7 @@ func TestReviewT52RandomHistories(t *testing.T) {
 				}
 				given[k] = resp.Answer
 				a, handedOn, err := ReadResponse(r, resp)
-				if handedOn != (to != self) || err != nil && !(handedOn && errors.Is(err, ErrHandedOn)) {
+				if handedOn != (to != self) || err != nil && (!handedOn || !errors.Is(err, ErrHandedOn)) {
 					t.Fatalf("seed %d: %v, %v", seed, handedOn, err)
 				}
 				if d.open() != 0 {
