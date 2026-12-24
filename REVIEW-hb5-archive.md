@@ -156,7 +156,13 @@ deleted. It passes neither the limit nor the status, so `FULL` does not stop it.
 
 ## Mutants
 
-MUTANTS
+19 mutants of the limit, the sum, the status and the free-space call. The author's tests kill 16.
+
+- **Two are killed only by my new tests,** and both would have been real faults: the loop asks once and shows that answer
+  for ever (`TestReviewSpaceIsAskedAgain`), and the sum leaves out the instances that an interrupted trim left below the
+  anchor (`TestReviewToArchiveCountsLowerInstances`).
+- **One survives:** free blocks with root's reserve instead of without. No test compares `Free` with the system's
+  answer. On ext4 5 % would count as free that are kept for root; on ZFS I expect no difference.
 
 ## Not checked
 
@@ -167,7 +173,8 @@ MUTANTS
 
 ## Tests
 
-On `hb5-review-archive-tests` (on `d3a83a05`): `internal/normalnode/archive_review_test.go`. QUICK
+On `hb5-review-archive-tests` (on `d3a83a05`): `internal/normalnode/archive_review_test.go`. and
+`internal/checkpoint/closurestore/archive_review_test.go`. They pass, also with `-race`. The quick set with lint passes.
 
 Four tests describe today's behaviour of F2, F4, F5 and the single question, and one that of `OK` in F7. They say so
 ("Today"), and the cures should turn them around.
