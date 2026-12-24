@@ -18,6 +18,7 @@ type Origin struct {
 	early   map[record.NormalRef]decoded
 	replies map[record.RequestID]Reply
 	out     []Message
+	sealed  map[record.Hash]bool
 	// NoSync sends the choice and the result without syncing them
 	// (NegativeSync of OriginTransactions.tla). Negative tests only.
 	NoSync bool
@@ -36,12 +37,18 @@ type originSlot struct {
 
 // NewOrigin returns the origin of streams' launch over its journal.
 func NewOrigin(streams *Streams, log Log) *Origin {
-	return &Origin{streams: streams, log: log, own: map[record.UUID]bool{}, slots: map[record.NormalRef]*originSlot{}, early: map[record.NormalRef]decoded{}, replies: map[record.RequestID]Reply{}}
+	return &Origin{streams: streams, log: log, own: map[record.UUID]bool{}, slots: map[record.NormalRef]*originSlot{}, early: map[record.NormalRef]decoded{}, replies: map[record.RequestID]Reply{}, sealed: map[record.Hash]bool{}}
 }
 
 // Own records that this origin submitted operation: only its own
 // operations get a COMMIT choice.
 func (o *Origin) Own(operation record.UUID) { o.own[operation] = true }
+
+// Seal ends this origin's part in one authority: it refuses every grant and
+// every step of an open slot there, so its journal can be surveyed. The
+// promise needs no record, because a restarted origin has a new launch and
+// refuses the grants of the old one.
+func (o *Origin) Seal(authority record.Hash) { o.sealed[authority] = true }
 
 // Reply returns the last reply A sent this origin for a request.
 func (o *Origin) Reply(id record.RequestID) (Reply, bool) {
@@ -89,6 +96,9 @@ func (o *Origin) granted(msg Message) error {
 	if g.header.OriginLaunch != o.streams.self {
 		return ErrRole
 	}
+	if o.sealed[g.header.Slot.Authority] {
+		return ErrSealed
+	}
 	s := o.slots[g.ref]
 	if s == nil {
 		s = &originSlot{grant: g}
@@ -126,6 +136,9 @@ func (o *Origin) prepared(msg Message) error {
 	if s == nil {
 		o.early[msg.Grant] = d
 		return nil
+	}
+	if o.sealed[s.grant.header.Slot.Authority] {
+		return ErrSealed
 	}
 	if s.value != 0 {
 		return o.sendChoice(s)
@@ -186,6 +199,9 @@ func (o *Origin) selected(msg Message) error {
 		return ErrBinding
 	}
 	h := s.grant.header
+	if o.sealed[h.Slot.Authority] {
+		return ErrSealed
+	}
 	d, sel, err := decodeAs[record.SlotSelection](msg.Frames[0], h.Slot.Sequencer)
 	if err != nil {
 		return err

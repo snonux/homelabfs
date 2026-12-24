@@ -16,6 +16,7 @@ type Memory struct {
 	held      map[record.NormalRef]*holding
 	out       []Message
 	lost      bool
+	sealed    bool
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -37,6 +38,28 @@ func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
 // phase, so no new completion rests on the lost copies.
 func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true }
 
+// Seal ends this holder: it accepts nothing more, so A can select nothing
+// more, and it returns every choice it accepted, each with its fragment and
+// its result. That is an Equivalent for an excluded origin of this authority.
+// A holder that lost anything proves nothing.
+func (m *Memory) Seal() ([][]byte, error) {
+	m.sealed = true
+	if m.lost {
+		return nil, ErrLost
+	}
+	var out [][]byte
+	for _, h := range m.held {
+		if h.choiceAccept.raw == nil {
+			continue
+		}
+		out = append(out, bytes.Clone(h.fragment.raw), bytes.Clone(h.choice.raw))
+		if h.result.raw != nil {
+			out = append(out, bytes.Clone(h.result.raw))
+		}
+	}
+	return out, nil
+}
+
 // Outbox drains the messages M emitted.
 func (m *Memory) Outbox() []Message {
 	out := m.out
@@ -49,6 +72,9 @@ func (m *Memory) Outbox() []Message {
 func (m *Memory) Handle(msg Message) error {
 	if m.lost {
 		return ErrLost
+	}
+	if m.sealed {
+		return ErrSealed
 	}
 	if msg.To != m.streams.self {
 		return ErrRole

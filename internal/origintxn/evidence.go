@@ -1,0 +1,227 @@
+package origintxn
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+)
+
+// This file reads the evidence of a recovery: which frame belongs to which
+// authority, and what is visibly missing.
+
+// slotAuthority names the authority of the slot a fragment, choice or result
+// belongs to, with the enclosed grant of a fragment. named is false for every
+// other kind of the shared origin stream (barriers, reports).
+func slotAuthority(d decoded) (authority record.Hash, g grant, named bool, err error) {
+	switch p := d.rec.Payload.(type) {
+	case record.OriginFragment:
+		if g, err = decodeGrant(p.GrantBytes); err != nil {
+			return authority, g, false, err
+		}
+		return g.header.Slot.Authority, g, true, nil
+	case record.OriginChoice:
+		return p.Slot.Authority, g, true, nil
+	case record.NormalResult:
+		return p.Selected.Slot.Authority, g, true, nil
+	}
+	return authority, g, false, nil
+}
+
+// HoldsAuthority reports whether any of a journal's frames belongs to a slot of
+// authority. A frame it cannot read is an error, never a no.
+func HoldsAuthority(frames [][]byte, authority record.Hash) (bool, error) {
+	for _, raw := range frames {
+		d, err := decode(raw)
+		if err != nil {
+			return false, err
+		}
+		got, _, named, err := slotAuthority(d)
+		if err != nil {
+			return false, err
+		}
+		if named && got == authority {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// evidence collects the frames of all journals and copies. A journal and the
+// copy of the same node complete each other, so nothing is judged as missing
+// before all of them are read.
+type evidence struct {
+	chains    map[record.Hash]*lineage
+	places    map[record.OriginStream]map[uint64]record.NormalRef
+	fragments map[record.NormalRef]record.NormalRef // to the grant each encloses
+	later     []decoded                             // choices and results
+	seen      map[record.Hash]record.Hash           // frame bytes to their slot's authority
+}
+
+// readLineages sorts the evidence by authority, in the installed order. A frame
+// of an authority the control root does not know is a contradiction.
+func readLineages(in RecoverInput) ([]*lineage, error) {
+	e := &evidence{chains: map[record.Hash]*lineage{}, places: map[record.OriginStream]map[uint64]record.NormalRef{}, fragments: map[record.NormalRef]record.NormalRef{}, seen: map[record.Hash]record.Hash{}}
+	var order []*lineage
+	for _, a := range in.Predecessors {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		c := &lineage{hash: hash, authority: a, grants: map[record.NormalRef]grant{}, chosen: map[record.NormalRef]bool{}, through: map[record.OriginStream]record.NormalRef{}}
+		e.chains[hash], order = c, append(order, c)
+	}
+	nodes := map[record.UUID]bool{}
+	for _, j := range in.Journals {
+		if nodes[j.Node] {
+			return nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
+		}
+		nodes[j.Node] = true
+		if err := e.read(j.Node, nil, j.Frames); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range in.Equivalents {
+		if e.chains[x.Authority] == nil {
+			return nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
+		}
+		if err := e.read(x.Missing, &x.Authority, x.Frames); err != nil {
+			return nil, err
+		}
+	}
+	if err := e.decisions(); err != nil {
+		return nil, err
+	}
+	return order, nil
+}
+
+// read takes one node's journal, or with only the copy its memory holder
+// retained under that one authority. A holder also retains other origins'
+// frames, which are skipped; under another authority it was another holder.
+func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) error {
+	for _, raw := range frames {
+		sum := record.Hash(sha256.Sum256(raw))
+		if authority, ok := e.seen[sum]; ok && only != nil && authority == *only {
+			continue // most of a copy is in the journal too
+		}
+		d, err := decode(raw)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrContradiction, err)
+		}
+		if d.ref.Stream.Origin != node {
+			if only != nil {
+				continue
+			}
+			return fmt.Errorf("%w: a frame of another origin in a journal", ErrContradiction)
+		}
+		authority, g, named, err := slotAuthority(d)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrContradiction, err)
+		}
+		if named && only != nil && authority != *only {
+			return fmt.Errorf("%w: a copy holds a frame of another authority", ErrContradiction)
+		}
+		if named && e.chains[authority] == nil {
+			return fmt.Errorf("%w: a slot of an authority that was never installed before", ErrContradiction)
+		}
+		if known, err := e.place(d.ref); err != nil {
+			return err
+		} else if known || !named {
+			continue
+		}
+		e.seen[sum] = authority
+		if _, ok := d.rec.Payload.(record.OriginFragment); !ok {
+			e.later = append(e.later, d)
+			continue
+		}
+		if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
+			return fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
+		}
+		c := e.chains[authority]
+		c.grants[g.ref], e.fragments[d.ref] = g, g.ref
+		c.cover(d.ref)
+	}
+	return nil
+}
+
+// place notes a frame's journal position and reports one that was read before,
+// from the node's other source.
+func (e *evidence) place(ref record.NormalRef) (known bool, err error) {
+	at := e.places[ref.Stream]
+	if at == nil {
+		at = map[uint64]record.NormalRef{}
+		e.places[ref.Stream] = at
+	}
+	old, known := at[ref.Sequence]
+	if known && old != ref {
+		return false, fmt.Errorf("%w: two frames at one journal position", ErrContradiction)
+	}
+	at[ref.Sequence] = ref
+	return known, nil
+}
+
+// decisions takes the choices and results. A choice is synced with its fragment
+// and before its result, so either one alone shows a hole, also at the end of a
+// journal, where nothing else would.
+func (e *evidence) decisions() error {
+	for _, d := range e.later {
+		p, ok := d.rec.Payload.(record.OriginChoice)
+		if !ok {
+			continue
+		}
+		c := e.chains[p.Slot.Authority]
+		g, whole := c.grants[p.Grant]
+		whole = whole && len(p.Fragment) > 0 && !slices.ContainsFunc(p.Fragment, func(f record.NormalRef) bool { return e.fragments[f] != p.Grant })
+		if !whole {
+			return fmt.Errorf("%w: a choice without the fragment of its grant", ErrWaiting)
+		}
+		if p.Slot != g.header.Slot {
+			return fmt.Errorf("%w: a choice for another slot", ErrContradiction)
+		}
+		c.choices, c.chosen[p.Grant] = append(c.choices, selection.ChoiceOf(d.ref, p)), true
+		c.cover(d.ref)
+	}
+	for _, d := range e.later {
+		p, ok := d.rec.Payload.(record.NormalResult)
+		if !ok {
+			continue
+		}
+		c := e.chains[p.Selected.Slot.Authority]
+		if !c.chosen[p.Grant] {
+			return fmt.Errorf("%w: a result without the choice of its grant", ErrWaiting)
+		}
+		c.results = append(c.results, selection.ResultOf(d.ref, p))
+	}
+	return nil
+}
+
+// memoryHolder is the slot rule's M for the grants of an origin node: B for the
+// sequencer's own node, else A.
+func memoryHolder(a record.NormalAuthority, origin record.UUID) record.Launch {
+	if origin == a.Sequencer.Node {
+		return a.OwnerPartner
+	}
+	return a.Sequencer
+}
+
+// covered requires, for every origin the authority admitted, its journal or the
+// copy its memory holder retained; without one an unseen COMMIT choice is
+// possible. A journal that lost its tail reads like a shorter one, and only
+// that copy can show the difference. So a journal counts alone only if the copy
+// is positively gone.
+func (c *lineage) covered(in RecoverInput) error {
+	for _, node := range c.authority.Admitted {
+		if slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash }) {
+			continue
+		}
+		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
+			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
+		}
+		if m := memoryHolder(c.authority, node); !slices.Contains(in.Gone, m) {
+			return fmt.Errorf("%w: launch %x of node %x may still hold choices that the journal of origin %x lost: seal it, or prove that it ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
+		}
+	}
+	return nil
+}

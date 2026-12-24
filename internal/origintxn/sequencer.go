@@ -60,11 +60,17 @@ type Sequencer struct {
 	queue      []work
 	sessions   map[fsapi.SessionID]record.NormalRef
 	affinity   map[record.UUID]record.NormalRef
+	retired    map[fsapi.SessionID]*retirement
 	txns       map[record.RequestID]*txn
 	barriers   []*barrier
 	generation uint64
 	out        []Message
 	err        error
+	// A successor's own: the chain it follows, the old frames its receipts
+	// are read from, and the adopted transactions it has not finished.
+	predecessors []record.Hash
+	past         map[record.NormalRef][]byte
+	resuming     []*txn
 }
 
 // NewSequencer returns A for one installed closure authority.
@@ -80,7 +86,7 @@ func NewSequencer(cfg Config) (*Sequencer, error) {
 	cfg.Domains = slices.Clone(cfg.Domains)
 	slices.SortFunc(cfg.Domains, func(a, b Domain) int { return bytes.Compare(a.ID[:], b.ID[:]) })
 	return &Sequencer{cfg: cfg, hash: hash, frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
-		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, txns: map[record.RequestID]*txn{}}, nil
+		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, retired: map[fsapi.SessionID]*retirement{}, txns: map[record.RequestID]*txn{}}, nil
 }
 
 // Err is the first internal failure. A fails closed on it: the reservation
@@ -384,7 +390,7 @@ func (s *Sequencer) PublishAffinity(o record.Launch, operations []record.UUID) e
 					cuts = append(cuts, record.NormalCut{Volume: m, Selected: *h.Predecessor})
 				}
 			}
-			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts}, nil
+			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts, Predecessors: s.predecessors}, nil
 		}
 		s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: volume, Operation: operations[i], Build: build}, reissue: true,
 			after: func(p protected) { s.affinity[volume] = p.ref }})

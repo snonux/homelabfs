@@ -87,7 +87,7 @@ func (t *txn) viewBarrier(s *Sequencer) (stepState, error) {
 // completed protects COMPLETE with the fixed outcome and only then advances
 // the closure's visibility generation: the result-before-publication rule.
 func (t *txn) completed(s *Sequencer) (stepState, error) {
-	t.outcome = record.TxnOutcome{Outcome: record.TxnAborted, Code: 17, Generation: t.generation}
+	t.outcome = record.TxnOutcome{Outcome: record.TxnAborted, Code: t.code, Generation: t.generation}
 	if t.commit {
 		source := t.plan.Source
 		t.outcome = record.TxnOutcome{Outcome: record.TxnCommitted, Source: &source, Replacement: t.plan.Replacement, Committed: t.cuts, Generation: t.generation}

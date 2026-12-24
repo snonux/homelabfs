@@ -61,7 +61,7 @@ type activeTransaction struct {
 	acks        []logicalview.Domain
 }
 
-var _ origintxn.Planner = (*transactionPlanner)(nil)
+var _ origintxn.Adopter = (*transactionPlanner)(nil)
 
 // transactionClaim is the view identity of a request: the same bytes always
 // have the same one, on every node and after every recovery.
@@ -91,6 +91,34 @@ func (p *transactionPlanner) Plan(id record.TxnID, original record.OriginalReque
 		return origintxn.Plan{}, code
 	}
 	return plan, fsapi.NoFailure
+}
+
+// Adopt holds the view for a transaction that an earlier authority decided. For
+// a COMMIT it prepares the effect and closes the view to readers at once: one of
+// them may have seen it already. Nothing is resolved or authorized again.
+func (p *transactionPlanner) Adopt(id record.TxnID, plan origintxn.Plan, commit bool) error {
+	if p.active != nil {
+		return fsapi.Busy
+	}
+	reservation, err := p.view.ReserveTransaction(p.ctx, transactionClaim(id))
+	if err != nil {
+		return err
+	}
+	a := &activeTransaction{id: id, reservation: reservation, installed: map[fsapi.UUID]bool{}}
+	if !commit {
+		p.active = a
+		return nil
+	}
+	reservation.Gate()
+	images, err := reservation.Images(p.ctx)
+	if err != nil {
+		return err
+	}
+	if code := p.prepare(a, newClosureCatalog(images), plan); code != fsapi.NoFailure {
+		return fmt.Errorf("%w: the decided effect does not fit the view (code %d)", fsapi.Unavailable, code)
+	}
+	p.active = a
+	return nil
 }
 
 // Install checks that the engine installs exactly the redo Plan projected.
@@ -312,13 +340,17 @@ func (p *transactionPlanner) resolve(a *activeTransaction, claim fsapi.UUID, r r
 	if err != nil {
 		return none, namespaceCode(err)
 	}
-	return p.prepare(a, claim, r, catalog, object.Attr.Object, *mutation.Mutation, authorizations)
+	plan := transactionPlan(r, object.Attr.Object, *mutation.Mutation, authorizations)
+	if code := p.prepare(a, catalog, plan); code != fsapi.NoFailure {
+		return none, code
+	}
+	return plan, fsapi.NoFailure
 }
 
-// prepare splits the redo by home, projects it in the view and names every
-// participant: the anchor, both namespace volumes, both object homes and the
-// home of every edited record.
-func (p *transactionPlanner) prepare(a *activeTransaction, claim fsapi.UUID, r record.OriginalRequest, catalog closureCatalog, object fsapi.ObjectID, m record.Mutation, authorizations []record.Authorization) (origintxn.Plan, fsapi.TransactionCode) {
+// transactionPlan splits the redo by home and names every participant: the
+// anchor, both namespace volumes, both object homes and the home of every edited
+// record.
+func transactionPlan(r record.OriginalRequest, object fsapi.ObjectID, m record.Mutation, authorizations []record.Authorization) origintxn.Plan {
 	out := origintxn.Plan{Intent: m.Intent, Redo: homeRedo(m.Redo), Authorizations: authorizations, Source: object,
 		Participants: []fsapi.UUID{r.ID.Session.Anchor, r.Source.Volume, r.Destination.Volume, object.Home}}
 	if rename, ok := m.Intent.Arguments.(record.Rename); ok && !rename.Noop && rename.Replaced != nil {
@@ -331,37 +363,53 @@ func (p *transactionPlanner) prepare(a *activeTransaction, claim fsapi.UUID, r r
 	}
 	slices.SortFunc(out.Participants, compareUUID)
 	out.Participants = slices.Compact(out.Participants)
+	return out
+}
+
+// prepare projects a plan in the view without making it visible.
+func (p *transactionPlanner) prepare(a *activeTransaction, catalog closureCatalog, plan origintxn.Plan) fsapi.TransactionCode {
+	operations, code := homeOperations(p.ctx, catalog, transactionClaim(a.id), plan)
+	if code != fsapi.NoFailure {
+		return code
+	}
+	if err := a.reservation.Prepare(p.ctx, operations); err != nil {
+		return admissionCode(err)
+	}
+	a.redo = map[fsapi.UUID]record.Redo{}
+	for _, volume := range plan.Participants {
+		a.redo[volume] = plan.Redo[volume]
+	}
+	a.change = transactionChange(a.id, plan)
+	return fsapi.NoFailure
+}
+
+// homeOperations is the projection of a plan, one operation for each home it
+// changes. Plan, Adopt and the replay of a recovery all use it, so a successor's
+// images are those of the authority before it.
+func homeOperations(ctx context.Context, catalog closureCatalog, claim fsapi.UUID, plan origintxn.Plan) ([]storage.Operation, fsapi.TransactionCode) {
 	var operations []storage.Operation
-	for _, volume := range out.Participants {
+	for _, volume := range plan.Participants {
 		position, member := catalog.positions[volume]
 		if !member {
-			return origintxn.Plan{}, fsapi.PlacementConflict
+			return nil, fsapi.PlacementConflict
 		}
 		if position.Sequence == math.MaxUint64 {
-			return origintxn.Plan{}, fsapi.ResourceLimit
+			return nil, fsapi.ResourceLimit
 		}
 		position.Sequence++
-		redo := out.Redo[volume]
+		redo := plan.Redo[volume]
 		// Like backing apply: a home without an effect uses no slot, but a
 		// rename always records one at its object's home.
-		if len(redo.Objects)+len(redo.Entries) == 0 && (m.Intent.Kind != 7 || object.Home != volume) {
+		if len(redo.Objects)+len(redo.Entries) == 0 && (plan.Intent.Kind != 7 || plan.Source.Home != volume) {
 			continue
 		}
-		op, err := apply.MutationOperation(p.ctx, catalog, claim, position, record.Mutation{Intent: m.Intent, Redo: redo})
+		op, err := apply.MutationOperation(ctx, catalog, claim, position, record.Mutation{Intent: plan.Intent, Redo: redo})
 		if err != nil {
-			return origintxn.Plan{}, namespaceCode(err)
+			return nil, namespaceCode(err)
 		}
 		operations = append(operations, op)
 	}
-	if err := a.reservation.Prepare(p.ctx, operations); err != nil {
-		return origintxn.Plan{}, admissionCode(err)
-	}
-	a.redo = map[fsapi.UUID]record.Redo{}
-	for _, volume := range out.Participants {
-		a.redo[volume] = out.Redo[volume]
-	}
-	a.change = transactionChange(a.id, m.Redo)
-	return out, fsapi.NoFailure
+	return operations, fsapi.NoFailure
 }
 
 // walk resolves an endpoint from its volume's root. It needs search permission
