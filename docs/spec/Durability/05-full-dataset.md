@@ -62,20 +62,19 @@ Measured, in bytes:
 
 | | Object, of 16,384 | Frame, of 2,048 | Start at its most, of its bound |
 |---|---:|---:|---:|
-| ZFS, empty files (1) | | | 10 %, long names 15 % |
-| ZFS, files of 4 KiB (1) | | | 28 %, long names 31 %, with a snapshot 24 % |
-| ZFS, files of 4 MiB (1) | | | 92 %, also with a snapshot |
-| ZFS, the most of all cases (1) | 1,856 | 1,185 | |
+| ZFS, sectors of 512 bytes (1) | up to 1,856 | up to 1,185 | empty files 10 %, 4 KiB 28 %, long names up to 31 %, 4 MiB 92 % |
+| ZFS, sectors of 4 KiB (1) | up to 10,176 | up to 1,102 | empty files 28 %, 4 KiB 45 %, long names up to 47 %, 4 MiB 93 % |
 | tmpfs, files of 4 KiB, names of 250 bytes | 4,103 | 1,168 | 40 % |
 | tmpfs, symlinks with 4 KiB of text | | 1,849 | |
 
-(1) Reported by the maintainer for all nine cases with `31518231`, which pass: FreeBSD 15.1, quota
-of 96 MiB, records of 128 KiB, no compression, sectors of 512 bytes. With sectors of 4 KiB an object
-takes more, by estimate up to 15 KiB; not measured. `copies=2` took 28 % of twice the bound.
+(1) Reported by the maintainer with `31518231`, all nine cases on each of two pools, which pass:
+FreeBSD 15.1, quota of 96 MiB, records of 128 KiB, no compression. With a snapshot no case took
+more than without. `copies=2` took 28 % and 41 % of twice the bound.
 
 **Large files fill 98 % of the payload's bound, and that is not a thin margin.** Their data is
-counted exactly, in whole records: 29,360,128 of the 29,396,480 bytes measured. What is
-estimated is the rest, 36,352 bytes where the bound had 590,292, so 16 times as much. Both grow
+counted exactly, in whole records: 29,360,128 of the 29,396,480 bytes measured with sectors of
+512 bytes. What is estimated is the rest: 36,352 bytes where the bound had 590,292, and 60,928 of
+588,244 with sectors of 4 KiB, so 16 and 9 times as much. Both grow
 with the file, so a larger one is no worse. Another record size is: with 16 KiB the pointers can take
 1/64 of the data, all that the bound had then, and with 8 KiB 1/32. So the part is 1/32 now.
 
@@ -176,9 +175,9 @@ the same on a small tmpfs.
 
 - **On ZFS** the maintainer's runs all opened again on the full dataset with every acknowledged
   byte: over NFS with `790eac20` (`NFS3ERR_NOSPC` after 30,015,488 bytes), and the cases above. Not
-  measured there yet: sectors of 4 KiB, and records other than 128 KiB. Near a quota's end `statfs` was at most
-  about 0.12 MiB late with synced appends; far from it up to 39 MiB, which matters only if others
-  fill the pool at once.
+  measured there yet: records other than 128 KiB, and files over 4 MiB. Near a quota's end
+  `statfs` was at most about 0.12 MiB late with synced appends; far from it up to 39 MiB, which
+  matters only if others fill the pool at once.
 - `df` on the client shows the logical budget, not the reserve: it can show free space while
   writes get `NO_SPACE`. `nfs-status` has both numbers.
 - Others can take the space between the question and the write. Then the volume stops as
