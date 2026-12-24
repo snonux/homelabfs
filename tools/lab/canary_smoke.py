@@ -17,8 +17,10 @@ stop and start come between the phases "before" and "after".
                                smoke (homelabfs_history_use)
 
 Verdict of one workload: pass for exactly one RESULT line, the last, with
-"ok": true; fail for one with "ok": false; unknown for anything else: no
-output, no RESULT line, two of them, a cut line. The whole smoke is fail if
+"ok": true; fail for one with "ok": false, or whose PROGRESS lines add up to
+more than its time limit; unknown for anything else: no output, no RESULT
+line, two of them, a cut line. The verdict knows nothing of the run's name,
+of a killed workload or of when an output was written: CN6 binds those. The whole smoke is fail if
 one failed or more than 2,000 operations were used, else unknown if anything
 is unknown (a use that was not given is), else pass.
 
@@ -77,6 +79,18 @@ def result_of(text):
     return r if isinstance(r, dict) and isinstance(r.get('ok'), bool) else None
 
 
+def seconds_of(text):
+    """The time of the completed operations, from the PROGRESS lines; None if one cannot be read."""
+    total = 0.0
+    for line in text.splitlines():
+        if line.startswith('PROGRESS '):
+            try:
+                total += float(line.split()[-1]) / 1000
+            except ValueError:
+                return None
+    return total
+
+
 def sha_for(name, outputs):
     """The hash a check after the restart has to find, or None while it is not known."""
     if name == 'mmap':
@@ -109,6 +123,11 @@ def judge_one(e, outputs):
         return 'unknown', 'the RESULT is of workload %s' % r.get('workload')
     if not r['ok']:
         return 'fail', r.get('error') or r.get('refused') or 'ok is false'
+    took = seconds_of(outputs[e['name']])
+    if took is None:
+        return 'unknown', 'a PROGRESS line whose time cannot be read'
+    if took > e['seconds']:
+        return 'fail', 'its operations took %.0f s, the limit is %d s' % (took, e['seconds'])
     for arg in e['args']:
         if arg.startswith('{sha:'):
             want = sha_for(arg[5:-1], outputs)

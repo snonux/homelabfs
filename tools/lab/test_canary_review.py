@@ -3,9 +3,9 @@ canary_smoke.py. No NFS, no host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; the
-number is the finding's in REVIEW-sk5.md. When the finding is cured, the test
-says "unexpected success": then remove the mark.
+The numbers N1 to N8 are the findings' in REVIEW-sk5.md of the branch
+sk5-review-1. 18 of these tests were marked as expected failures until the
+findings were cured (conditions C1 to C5 and the notes on the pace and the smoke).
 """
 from pathlib import Path
 from unittest import mock
@@ -35,7 +35,6 @@ def load(name, file):
 cc = load('canary_client_review', 'canary-client.py')
 smoke = load('canary_smoke_review', 'canary_smoke.py')
 SEED = 'hfs-canary-1'
-gap = unittest.expectedFailure
 
 
 class Cut(BaseException):
@@ -87,7 +86,6 @@ class Rig(unittest.TestCase):
 class BehindACut(Rig):
     """N1: the log itself proves more than the check takes from it."""
 
-    @gap
     def test_the_file_a_cut_round_never_got_to_remove(self):
         """Round 9 dies before its first call. f-000001 was acknowledged, and nobody removed it."""
         self.good(8)
@@ -95,7 +93,6 @@ class BehindACut(Rig):
         (self.vol / 'f-000001').unlink()
         self.assertEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_the_same_after_a_resume(self):
         """The next lifetime never removes that file, and its loss stays open to the end."""
         self.good(8)
@@ -105,7 +102,6 @@ class BehindACut(Rig):
         (self.vol / 'f-000001').unlink()
         self.assertEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_a_cut_file_that_was_read_back_later(self):
         """Round 4's rename was not acknowledged, but READ lines say that f-000004 was there."""
         self.good(3)
@@ -135,6 +131,7 @@ class BehindACut(Rig):
             shutil.rmtree(self.vol)
             self.vol.mkdir()
             self.log.unlink(missing_ok=True)
+            Path(str(self.log) + '.run').unlink(missing_ok=True)  # a new run, not one that lost its log
             n = rng.randint(2, 10)
             self.good(n)
             cuts = rng.randint(0, 2)
@@ -187,7 +184,6 @@ class BehindACut(Rig):
 class Forgotten(Rig):
     """N2, N3: what was seen once and is not in the log."""
 
-    @gap
     def test_a_failed_check_stays_failed(self):
         """An acknowledged file is missing at the periodic check and back a moment later."""
         real, looks = cc.read_volume, []
@@ -203,7 +199,6 @@ class Forgotten(Rig):
         self.assertEqual(code, 1)
         self.assertNotEqual(self.check()['verdict'], 'pass')
 
-    @gap
     def test_a_new_start_where_a_run_should_go_on(self):
         """The host lost the log, and the volume came back empty: nothing says that 5 rounds are gone."""
         self.good(5)
@@ -212,14 +207,12 @@ class Forgotten(Rig):
         self.vol.mkdir()
         self.assertNotEqual(self.paced(1)[1]['verdict'], 'pass')
 
-    @gap
     def test_nothing_written_is_no_pass(self):
         self.paced(3, '--max-seconds', '0')
         self.assertNotEqual(self.check()['verdict'], 'pass')
 
 
 class AnotherVolume(Rig):
-    @gap
     def test_the_volume_of_another_run(self):
         """N2: two runs with the seed that is the default. Their entries are the same, byte for byte."""
         other = self.top / 'other'
@@ -241,14 +234,12 @@ class AnotherVolume(Rig):
         self.paced(1)
         self.assertEqual(self.check(vol=self.top / 'old')['verdict'], 'fail')
 
-    @gap
     def test_the_directory_is_gone(self):
         """N4: everything acknowledged is lost. The mount is there and answers ENOENT."""
         self.good(5)
         shutil.rmtree(self.vol)
         self.assertEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_the_mount_goes_away_in_a_lifetime(self):
         """N5: the mount is looked at once, at the start; under the mount point is a local directory."""
         real = cc.one_round
@@ -262,7 +253,6 @@ class AnotherVolume(Rig):
             self.paced(3)
         self.assertEqual(os.listdir(self.vol), [])
 
-    @gap
     def test_another_mount_over_the_mount_point(self):
         """N5: of two mounts on one point the first is taken, and the calls go to the second."""
         info = self.top / 'mountinfo'
@@ -270,7 +260,6 @@ class AnotherVolume(Rig):
         info.write_text(line % (2, self.vol, 'nfs', cc.base.SOURCE + '/') + line % (3, self.vol, 'tmpfs', 'none'))
         self.assertEqual(cc.base.mount_of(str(self.vol), str(info))[0], 'tmpfs')
 
-    @gap
     def test_a_ledger_that_is_a_link(self):
         """N5: a name on the volume sends the append to a file outside it."""
         outside = self.top / 'outside'
@@ -282,7 +271,6 @@ class AnotherVolume(Rig):
 class FalseAlarms(Rig):
     """N6: fail means "no second try on this volume", so it must not come from the tool itself."""
 
-    @gap
     def test_a_torn_last_line_of_the_log(self):
         self.good(3)
         self.cut_after('ACK 4 ledger')
@@ -290,7 +278,6 @@ class FalseAlarms(Rig):
         self.assertEqual(self.check()['verdict'], 'unknown')
         self.assertEqual(self.paced(1)[1]['verdict'], 'unknown')
 
-    @gap
     def test_an_error_while_only_reading(self):
         self.good(3)
         flag = self.top / 'read-only'
@@ -311,7 +298,6 @@ class FalseAlarms(Rig):
             return real(path)
         return read
 
-    @gap
     def test_a_check_beside_the_workload(self):
         """The check reads the volume first and the log after it; a round in between is a loss to it."""
         self.good(3)
@@ -326,7 +312,6 @@ class FalseAlarms(Rig):
         with mock.patch.object(cc, 'read_volume', read):
             self.assertNotEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_a_second_workload_is_refused(self):
         """Another start with the same log, between two rounds of the first one."""
         real, codes = cc.one_round, []
@@ -339,7 +324,8 @@ class FalseAlarms(Rig):
             return ok
         with mock.patch.object(cc, 'one_round', one):
             _, result = self.paced(4)
-        self.assertNotEqual(result['verdict'], 'pass')  # holds: it never passes
+        # Before the lock the second one ruined the first one's log, so the first never passed. Now it is not touched.
+        self.assertEqual((result['verdict'], result['complete']), ('pass', 4))
         self.assertEqual((codes[0], self.check()['verdict']), (2, 'pass'))
 
 
@@ -351,7 +337,6 @@ class Clock(Rig):
             self.good(5)
         self.assertEqual(self.check()['verdict'], 'pass')
 
-    @gap
     def test_no_burst_after_a_long_wait(self):
         """N7: one operation that waits for an hour, then twelve rounds without a pause."""
         now, starts, real = [0.0], [], cc.one_round
@@ -369,7 +354,6 @@ class Clock(Rig):
             self.paced(16, '--interval', '300')
         self.assertGreaterEqual(min(b - a for a, b in zip(starts, starts[1:])), 299)
 
-    @gap
     def test_read_only_rounds_read_another_file_each(self):
         """N7: "another one each round" does not hold while the workload only reads."""
         self.good(8)
@@ -398,7 +382,6 @@ class Smoke(unittest.TestCase):
                 self.assertNotEqual(smoke.evaluate(dict(whole, **{name: text[:at]}), 0, 10)['verdict'], 'pass', (name, at))
             self.assertNotEqual(smoke.evaluate(dict(whole, **{name: text + text}), 0, 10)['verdict'], 'pass')
 
-    @gap
     def test_a_workload_over_its_time(self):
         """N8: the list has a limit for each, the verdict does not know how long it took."""
         out = self.outputs()

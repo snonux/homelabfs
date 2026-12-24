@@ -58,6 +58,9 @@ class Local(unittest.TestCase):
         code, result, _ = self.paced(rounds)
         self.assertEqual((code, result['verdict'], result['complete'], result['cut']), (0, 'pass', rounds, []), result)
 
+    def ident(self):
+        return cc.ident_of(self.log.read_text())
+
     def log_lines(self):
         return self.log.read_text().splitlines(keepends=True)
 
@@ -115,16 +118,17 @@ class Workload(Local):
     def test_sigterm_ends_after_the_round(self):
         real = os.rename
 
-        def rename(*args):
+        def rename(*args, **kw):
             os.kill(os.getpid(), signal.SIGTERM)
-            return real(*args)
+            return real(*args, **kw)
         with mock.patch.object(os, 'rename', rename):
             code, result, _ = self.paced(5)
         self.assertEqual((code, result['ended_by'], result['complete'], result['cut']), (0, 'SIGTERM', 1, []))
 
     def test_max_seconds_ends_it(self):
         code, result, _ = self.paced(5, '--max-seconds', '0')
-        self.assertEqual((code, result['ended_by'], result['rounds']), (0, 'max-seconds', 0))
+        self.assertEqual((code, result['ended_by'], result['rounds']), (3, 'max-seconds', 0))
+        self.assertEqual((result['verdict'], result['unknown']), ('unknown', ['no round was completed']))
 
     def test_read_only_flag_writes_nothing(self):
         self.good(3)
@@ -337,7 +341,7 @@ class LogAttacks(Local):
     def test_first_line_removed_or_of_another_run(self):
         self.without({0})
         self.assertFails('does not begin with this run')
-        self.write_log([cc.seal('LOG 1 other')] + self.log_lines())
+        self.write_log([cc.seal(cc.header('other', self.ident()))] + self.log_lines())
         self.assertFails('does not begin with this run')
 
     def test_line_changed(self):
@@ -350,7 +354,7 @@ class LogAttacks(Local):
         whole = self.log_lines()
         i = self.lines_of_round(4)[0]
         fields = cc.unseal(whole[i].rstrip('\n')).split()
-        fields[2] = cc.genesis(SEED)  # another place in the ledger
+        fields[2] = cc.genesis(SEED, self.ident())  # another place in the ledger
         self.write_log(whole[:i] + [cc.seal(' '.join(fields))] + whole[i + 1:])
         self.assertEqual(self.check()['verdict'], 'fail')
 
@@ -404,6 +408,7 @@ class CutRounds(Local):
                     shutil.rmtree(self.vol)
                     self.vol.mkdir()
                     self.log.unlink(missing_ok=True)
+                    Path(str(self.log) + '.run').unlink(missing_ok=True)  # a new run each time
                     self.good(8)  # round 9 is the first that removes a file
                     self.cut_at(what, before, nth)
                     self.assertCut(9, acks)
@@ -412,13 +417,20 @@ class CutRounds(Local):
                     self.assertEqual((result['complete'], result['rounds']), (8 + 3, 12))
 
     def test_log_cut_after_each_line_of_the_last_round(self):
-        """The volume has all of the round, the log only a part: never a pass, never a fail."""
+        """The volume has all of the round, the log only a part: never a pass. The log is on the
+        disk before the next step, and a round removes the old file only after `ACK file`: a log
+        that ends before it, with the old file gone, is a lost file (review, C1). From there on
+        the round is cut, and what it did not acknowledge is unknown."""
         self.good(10)
         whole, at = self.log_lines(), self.lines_of_round(10)
-        for i in at:
+        texts = [cc.unseal(whole[i].rstrip('\n')) for i in at]
+        self.assertEqual([t.split()[0] for t in texts], ['INTENT', 'ACK', 'ACK', 'ACK', 'READ', 'END'])
+        for i, text in zip(at, texts):
             self.log.write_text(''.join(whole[:i + 1]))
-            if i == at[-1]:
-                self.assertEqual(self.check()['verdict'], 'pass')  # END was written
+            if text.startswith('END'):
+                self.assertEqual(self.check()['verdict'], 'pass')
+            elif text.startswith(('INTENT', 'ACK 10 ledger')):
+                self.assertFails('f-000002 was acknowledged and is missing')
             else:
                 self.assertCut(10, '')
         self.log.write_text(''.join(whole[:at[-1]]) + whole[at[-1]][:5])  # END cut inside the line
@@ -478,29 +490,48 @@ class Judge(unittest.TestCase):
     """What cannot be read is unknown; a failure outweighs it."""
 
     def setUp(self):
-        self.log = cc.seal('LOG 1 ' + SEED)
+        self.log = cc.seal(cc.header(SEED, 'id-1'))
+        self.first = cc.genesis(SEED, 'id-1')
 
-    def test_empty_run_passes(self):
-        self.assertEqual(cc.judge(SEED, self.log, b'', {})['verdict'], 'pass')
+    def test_a_run_without_a_round_is_unknown(self):
+        """Review, C2: nothing was written, so nothing is shown."""
+        v = cc.judge(SEED, self.log, b'', {})
+        self.assertEqual((v['verdict'], v['unknown'], v['unreadable']), ('unknown', ['no round was completed'], False))
 
     def test_unreadable_parts(self):
-        for args in ((SEED, '!EIO', b'', {}), (SEED, self.log, 'EIO', {}), (SEED, None, b'', {})):
+        for args in ((SEED, '!EIO', b'', {}), (SEED, self.log, 'EIO', {}), (SEED, None, b'', {}), (SEED, self.log, 'ENOENT', {})):
             v = cc.judge(*args)
-            self.assertEqual((v['verdict'], v['failures']), ('unknown', []), args)
+            self.assertEqual((v['verdict'], v['failures'], v['unreadable']), ('unknown', [], True), args)
+
+    def one_round(self):
+        e = cc.entry(SEED, 1, self.first)
+        log = self.log + ''.join(cc.seal(t) for t in ('START 0', 'INTENT 1 %s - 0' % e['prev'], 'ACK 1 ledger', 'ACK 1 file', 'END 1 0'))
+        return log, cc.ledger_line(e).encode()
 
     def test_unreadable_file_is_unknown_and_a_failure_outweighs_it(self):
-        e = cc.entry(SEED, 1, cc.genesis(SEED))
-        log = self.log + ''.join(cc.seal(t) for t in ('START 0', 'INTENT 1 %s - 0' % e['prev'], 'ACK 1 ledger', 'ACK 1 file', 'END 1 0'))
-        ledger = cc.ledger_line(e).encode()
+        log, ledger = self.one_round()
         self.assertEqual(cc.judge(SEED, log, ledger, {'f-000001': cc.content(SEED, 1)})['verdict'], 'pass')
         v = cc.judge(SEED, log, ledger, {'f-000001': 'EIO'})
         self.assertEqual((v['verdict'], v['unknown']), ('unknown', ['f-000001 cannot be read: EIO']))
         self.assertEqual(cc.judge(SEED, log, b'', {'f-000001': 'EIO'})['verdict'], 'fail')
 
+    def test_the_directory_gone_after_an_acknowledgement_is_fail(self):
+        """Review, C4. Any other error of the directory stays unknown."""
+        log, _ = self.one_round()
+        self.assertEqual(cc.judge(SEED, log, 'ENOENT', {})['verdict'], 'fail')
+        self.assertEqual(cc.judge(SEED, log, 'EIO', {})['verdict'], 'unknown')
+        self.assertEqual(cc.judge(SEED, log, 'ESTALE', {})['verdict'], 'unknown')
+
     def test_another_seed_is_another_run(self):
-        e = cc.entry('other', 1, cc.genesis('other'))
+        e = cc.entry('other', 1, cc.genesis('other', 'id-1'))
         v = cc.judge(SEED, self.log, cc.ledger_line(e).encode(), {})
         self.assertEqual(v['verdict'], 'fail')
+
+    def test_the_same_seed_in_another_run_is_another_ledger(self):
+        """Review, C2: the chain starts from the run's own identity."""
+        log, ledger = self.one_round()
+        other = log.replace(self.log, cc.seal(cc.header(SEED, 'id-2')))
+        self.assertEqual(cc.judge(SEED, other, ledger, {'f-000001': cc.content(SEED, 1)})['verdict'], 'fail')
 
     def test_exit_status_of_unknown_is_not_zero(self):
         self.assertEqual(sorted(cc.EXIT.items()), [('fail', 1), ('pass', 0), ('unknown', 3)])
