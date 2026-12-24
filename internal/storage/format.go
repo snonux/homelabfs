@@ -117,20 +117,34 @@ func (s *Store) checkMarkers(ctx context.Context) error {
 		fs   Filesystem
 		role string
 	}{{s.data, "data"}, {s.journal, "journal"}} {
-		raw, e := readPrivate(ctx, r.fs, "format.json", s.config.OwnerUID, s.config.Limits.FileBytes)
-		if e != nil {
+		if e := checkMarker(ctx, r.fs, r.role, s.config); e != nil {
 			return e
-		}
-		var m marker
-		if e = strictJSON(raw, &m); e != nil {
-			return e
-		}
-		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, s.config.Volume.String(), toID(s.config.Root)}
-		if m != expected {
-			return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
 		}
 	}
 	return nil
+}
+
+func checkMarker(ctx context.Context, root Filesystem, role string, c Config) error {
+	raw, e := readPrivate(ctx, root, "format.json", c.OwnerUID, c.Limits.FileBytes)
+	if e != nil {
+		return e
+	}
+	var m marker
+	if e = strictJSON(raw, &m); e != nil {
+		return e
+	}
+	expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, role, c.Volume.String(), toID(c.Root)}
+	if m != expected {
+		return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
+	}
+	return nil
+}
+
+// checkDataMarker is checkMarker for the data root before there is a Store, whose
+// limits newStore would have filled in.
+func checkDataMarker(ctx context.Context, data Filesystem, c Config) error {
+	c.Limits.FileBytes = 64 << 10 // a marker has a few hundred bytes
+	return checkMarker(ctx, data, "data", c)
 }
 
 func newStore(data, journal Filesystem, c Config) (*Store, error) {
@@ -217,6 +231,11 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 	if err != nil {
 		return err
 	}
+	if reset && s.redo {
+		if err = s.finishIdentity(ctx, dir+"/identity.json", raw); err != nil {
+			return err
+		}
+	}
 	if err = s.immutable(ctx, dir+"/identity.json", raw); err != nil {
 		return err
 	}
@@ -257,6 +276,41 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 		return err
 	}
 	return s.data.SyncDir(ctx, dir)
+}
+
+// finishIdentity completes the identity file p that a power cut left between
+// its creation and its fsync (task 4d5). The caller redoes the creation of
+// the object: apply has checked that the kept checkpoint does not hold it,
+// so the file came from the lost interval and nothing depends on it yet.
+// Only a file that is shorter than raw and a beginning of it is unfinished,
+// and it only gets the bytes it lacks. Every other file stays as it is, and
+// immutable, which reads, compares and syncs the file next, refuses it.
+func (s *Store) finishIdentity(ctx context.Context, p string, raw []byte) error {
+	err := s.checkPrivate(ctx, p, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // immutable creates it
+	}
+	if err != nil {
+		return err
+	}
+	f, err := s.data.Open(ctx, p, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	old := make([]byte, len(raw))
+	n, err := f.ReadAt(ctx, old, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if n == len(raw) || !bytes.Equal(old[:n], raw[:n]) {
+		return nil
+	}
+	m, err := f.WriteAt(ctx, raw[n:], int64(n))
+	if err == nil && m != len(raw)-n {
+		err = io.ErrShortWrite
+	}
+	return err
 }
 
 func (s *Store) checkPrivate(ctx context.Context, p string, dir bool) error {
@@ -373,14 +427,7 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 			return fmt.Errorf("unexpected object")
 		}
 		fields := map[string]reflect.Type{}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			name := f.Tag.Get("json")
-			if name == "" {
-				name = f.Name
-			}
-			fields[name] = f.Type
-		}
+		jsonFields(typ, fields)
 		seen := map[string]bool{}
 		for d.More() {
 			key, e := d.Token()
@@ -414,6 +461,23 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// jsonFields enters the fields of typ by their JSON names, those of an embedded struct as
+// its own, as encoding/json does.
+func jsonFields(typ reflect.Type, fields map[string]reflect.Type) {
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.Anonymous {
+			jsonFields(f.Type, fields)
+			continue
+		}
+		name := f.Tag.Get("json")
+		if name == "" {
+			name = f.Name
+		}
+		fields[name] = f.Type
+	}
 }
 
 func jsonBytes(v any) ([]byte, error) { raw, err := json.Marshal(v); return append(raw, '\n'), err }

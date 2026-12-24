@@ -40,35 +40,83 @@ GUEST_SSH = r'''*172.31.253.11*)
 	*shutdown*) kill "$p" ;;
 	true) ;;
 	'cat >'*) f=${last#cat >}; f=$T/groot${f%% *}; sed "s#\"/pc-#\"$T/groot/pc-#" > "$f" ;;
-	'/bin/sh -s -- '*)
+	'/bin/sh -s -- '* | 'timeout '*' /bin/sh -s -- '*)
 		cat > "$T/gstdin.$$"
+		# $T/too-slow: the actions that the guest's own timeout ends.
+		a=${last#*/bin/sh -s -- }; a=${a%% *}
+		! grep -qx "$a" "$T/too-slow" 2>/dev/null || { echo "$last" >> "$T/cut-short"; exit 124; }
 		sed -i -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' "$T/gstdin.$$"
 		case "$last" in *'-- tool '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin.$$" ;; esac
-		eval "g sh -s -- ${last#/bin/sh -s -- }" < "$T/gstdin.$$" ;;
+		eval "g sh -s -- ${last#*/bin/sh -s -- }" < "$T/gstdin.$$" ;;
 	*'hfs-powercut write '*) echo $$ > "$T/writer"; exec "$T/tool" write -round "$T/groot${last##* }" ;;
-	*'hfs-powercut appends '*) echo 200 ;;
+	*'hfs-powercut appends '*) echo "$last" >> "$T/appends"; if [ -e "$T/appends-as" ]; then . "$T/appends-as"; else echo 200; fi ;;
 	*) echo "unexpected guest call $last" >&2; exit 99 ;;
 	esac ;;
+'''
+
+CONF = '''loader="bhyveload"
+cpu="2"
+memory="2G"
+disk0_type="nvme"
+disk0_name="disk0.img"
+disk1_type="%s"
+disk1_name="disk1.img"
+uuid="11111111-2222-3333-4444-555555555555"
+'''
+
+# sysrc FILE KEY=VALUE as FreeBSD's: it replaces the line in place.
+SYSRC = r'''#!/bin/sh
+case "$*" in *=*) ;; *) exec "$T/f3real/sysrc" "$@" ;; esac
+echo "sysrc $*" >> "$T/sysrc"
+sed -i "s#^${3%%=*}=.*#${3%%=*}=\"${3#*=}\"#" "$2"
 '''
 
 TOOL = r'''#!/bin/sh
 case $1 in
 fill-init | bench-init) mkdir -p "$3/workspaces" ;;
-fill) echo '{"name": "v", "acked": 300, "failed": "IO", "full": true, "size_at_failure": 9000, "frame_at": 5000}' ;;
-fill-verify) echo '{"name": "v", "acked": 300, "failed": "IO", "full": true, "size_at_failure": 9000, "frame_at": 5000,
- "result": {"job": "v", "outcome": "ok", "logged": 300, "at": 300, "reused": false}}' ;;
+fill | fill-verify)
+	# -dir DIR -run RUN -seed K: every attempt has its own name and filler.
+	r=null
+	[ "$1" = fill ] || r=$(tr '\n' ' ' <"$T/result")
+	sed -e "s#\"name\": \"v\"#\"name\": \"$5-full-$7\"#" -e "s#\"filler\": 1,#\"filler\": $7,#" -e "s#\"result\": null#\"result\": $r#" "$T/attempt" ;;
 j0 | bench) echo '{}' ;;
 *) exec "$T/real-tool" "$@" ;;
 esac
 '''
 
+# One attempt of `full` with every field that judge asks for.
+END = {'file': 's', 'size': 5000, 'frame': 5000}
+ATTEMPT = {'name': 'v', 'filler': 1, 'acked': 300, 'failed': 'IO', 'full': True, 'stop': '', 'file': 's', 'size_at_failure': 9000,
+           'frame_at': 5000, 'undo_stages': ['before-undo'], 'write_error': 'write: full', 'undo_error': 'truncate: full',
+           'start_error': '', 'refused': '', 'no_room': False, 'unmeasured': '', 'after': END, 'earlier': None, 'result': None}
+RESULT = {'job': 'v', 'outcome': 'ok', 'error': '', 'logged': 300, 'at': 300, 'reused': False, 'fallback': '', 'block': None,
+          'unverified': 0, 'tail': None, 'zeros': None, 'journal': END, 'unmeasured': '', 'streams': None}
+
+GUEST_SYSCTL = r'''#!/bin/sh
+case $2 in
+kern.disks) echo nda0 vtbd0 ;;
+kern.geom.disk.nda0.flags) echo '34<CANDELETE,UNMAPPEDBIO,DIRECTCOMPLETION>' ;;
+kern.geom.disk.vtbd0.flags) echo '3c<CANDELETE,CANFLUSHCACHE,UNMAPPEDBIO,DIRECTCOMPLETION>' ;;
+esac
+'''
+
 ZFS = r'''#!/bin/sh
-# $T/zfs: "NAME MOUNTPOINT" lines.
+# $T/zfs: "NAME MOUNTPOINT" lines, $T/snaps: names of snapshots, $T/origins: "NAME ORIGIN".
 echo "zfs $*" >> "$T/zfs-calls"
 for last; do :; done
+touch "$T/zfs" "$T/snaps" "$T/origins"
+below() { awk -v s="$1" '$1 == s || index($1, s "/") == 1 || index($1, s "@") == 1 {print $1}'; }
 case $1 in
 list)
 	case "$*" in
+	*name,origin*) { echo "hfsdata0 /"; cat "$T/zfs"; } | while read -r n m; do printf '%s\t%s\n' "$n" "$(awk -v n="$n" '$1 == n {print $2; f = 1} END {if (!f) print "-"}' "$T/origins")"; done ;;
+	'list -r hfsdata0') echo hfsdata0; cat "$T/zfs" ;;
+	*'-d 1 '*) awk '$1 !~ /\/.*\// {print $1 "\t" 3000000000}' "$T/zfs" ;;
+	*'-t all '*)
+		[ ! -e "$T/no-list" ] || exit 1
+		[ "$last" = hfsdata0 ] || grep -q "^$last " "$T/zfs" || exit 1
+		cat "$T/zfs" "$T/snaps" | below "$last"
+		[ "$last" = hfsdata0 ] || cat "$T/strange" 2>/dev/null || : ;;
 	*name,mounted*) awk -v s="$last" 'index($1, s) == 1 {print $1 "\t" (seen[$1]++ ? "" : "yes")}' "$T/zfs" | sed "s#^\($(cat "$T/unmounted" 2>/dev/null || echo none)\)	yes#\1	no#" ;;
 	*) grep -q "^$last " "$T/zfs" 2>/dev/null && echo "$last" ;;
 	esac ;;
@@ -76,6 +124,15 @@ create)
 	m=$(printf '%s\n' "$@" | sed -n 's/^mountpoint=//p')
 	[ -n "$m" ] || m=$(awk -v p="${last%/*}" '$1 == p {print $2}' "$T/zfs")/${last##*/}
 	mkdir -p "$m"; echo "$last $m" >> "$T/zfs" ;;
+destroy)
+	[ ! -e "$T/slow-destroy" ] || { touch "$T/destroying"; sleep 3; }
+	# Part of it goes, the snapshots, before it fails.
+	[ ! -s "$T/no-destroy" ] || { : > "$T/snaps"; cat "$T/no-destroy" >&2; exit 1; }
+	m=$(awk -v s="$last" '$1 == s {print $2}' "$T/zfs")
+	cat "$T/zfs" "$T/snaps" | below "$last" > "$T/gone"
+	for f in zfs snaps; do grep -vwFf "$T/gone" "$T/$f" > "$T/kept"; cp "$T/kept" "$T/$f"; done
+	rm -r "$m"; mkdir "$m" # ZFS leaves the mount point on the disk below
+	[ ! -e "$T/free-then" ] || cp "$T/free-then" "$T/guest-free" ;;
 get) case "$*" in *available*) cat "$T/guest-free" 2>/dev/null || echo 16000000000 ;; esac ;;
 esac
 '''
@@ -104,7 +161,9 @@ class Lab(fence.Lab):
         ssh = fence.SSH.replace('''*172.31.253.11*) case "$*" in *shutdown*) kill "$(cat "$T/pid-hfs-test0")" ;; esac ;;\n''', GUEST_SSH)
         self.assertIn('gstdin', ssh)
         write(t / 'bin/ssh', ssh)
-        for name in ('vm', 'procstat', 'zfs'):
+        self.conf = t / 'root/zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf'
+        write(self.conf, CONF % 'virtio-blk', 0o644)
+        for name in ('vm', 'procstat', 'zfs', 'sysrc'):
             (t / 'f3real').mkdir(exist_ok=True)
             (t / 'f3real' / name).symlink_to('../f3/.f3')
             (t / 'f3' / name).unlink()
@@ -119,22 +178,28 @@ for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; 
 echo " $2 bhyve 17 v r rw------- 1 0 - /zroot/bhyve/homelabfs-lab/hfs-test0/disk1.img"
 ''')
         write(t / 'f3/zfs', '#!/bin/sh\ncase "$*" in *available*) cat "$T/f3-free" 2>/dev/null || echo 99999999999 ;; *sync*) echo standard ;; *) echo zroot/x ;; esac\n')
+        write(t / 'f3/sysrc', SYSRC)
+        write(t / 'f3/bhyve', '#!/bin/sh\n[ "$*" = "-s help" ] || exit 4\nprintf "%s\\n" ahci-hd nvme virtio-blk virtio-net\n')
         write(t / 'f3/ktrace', '#!/bin/sh\necho "ktrace $*" >> "$T/ktrace"\n[ "$3" != -f ] || : > "$4"\n')
         write(t / 'f3/kdump', '''#!/bin/sh
 echo ' 1 vcpu CALL  ioctl(0x3,0xc0,0x11)'
 n=$(grep -c -- '-f' "$T/ktrace"); [ "$n" = 1 ] && n=205 || n=2
 seq "$n" | sed 's/.*/ 1 blk CALL  fsync(0x11)/'
 ''')
-        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', '#!/bin/sh\n'),
+        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', GUEST_SYSCTL),
+                           ('gpart', '#!/bin/sh\n[ "$2" != "$(cat "$T/data-disk" 2>/dev/null || echo vtbd0)" ] || echo "   label: hfs-data0"\n'),
                            ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n'),
                            ('iostat', '#!/bin/sh\necho x >> "$T/io"; echo "device r/i w/i kr/i kw/i"; echo "nda1 1 1 1 $(wc -l < "$T/io")"\n')):
             write(t / 'guest' / name, text)
         (t / 'groot').mkdir()
         (t / 'root/var/tmp').mkdir()
         write(t / 'tool', TOOL)
+        write(t / 'attempt', json.dumps(ATTEMPT))
+        write(t / 'result', json.dumps(RESULT))
         (t / 'real-tool').symlink_to(BUILT / 'tool')
         write(t / 'freebsd', '\x7fELF\x02\x01\x01\x09 fake')
         self.env['HFS_NFS7_MEM_WAIT'] = '5'
+        self.env['HFS_POWERCUT_TRACE'] = '6'
 
     def drive(self, action, *args, run=RUN, evidence='e'):
         return subprocess.run([str(WINDOW), action, '--run', run, '--evidence', str(self.t / evidence), *args],
@@ -179,6 +244,7 @@ class Scripts(Lab):
         self.assertIn('FD 17', out)
         self.assertEqual(out.count('fsync(0x11)'), 205)
         self.assertIn('CALLS 206', out)
+        self.assertEqual(sorted(l for l in out.splitlines() if l.startswith('COUNT')), ['COUNT fsync 205', 'COUNT ioctl 1'])
         self.assertIn('ktrace -c -p ' + pid, self.read('ktrace'))
 
     def test_host_facts(self):
@@ -190,6 +256,71 @@ class Scripts(Lab):
         self.ok(self.host('space', '15'))
         self.assertIn('BAD', self.ok(self.host('space', '21'), 1))
         self.assertIn('REFUSED', self.ok(self.host('space', '0'), 2))
+        self.ok(self.host('facts', '20'))
+        self.assertIn('want 21 GiB', self.ok(self.host('facts', '21'), 1))
+        self.assertIn('REFUSED', self.ok(self.host('facts', '0'), 2))
+
+    def test_facts_want_a_disk_that_takes_flushes(self):
+        self.assertIn('OK disk1_type virtio-blk', self.ok(self.host('facts')))
+        for kind in ('nvme', 'virtio-scsi', ''):
+            write(self.conf, CONF % kind, 0o644)
+            self.assertIn("BAD disk1_type '%s': bhyve announces no write cache" % kind, self.ok(self.host('facts'), 1))
+
+    def test_disktype_changes_one_line_and_back(self):
+        others = [self.t / 'root/zroot/bhyve' / p for p in ('rocky/rocky.conf', 'homelabfs-lab/hfs-test1/hfs-test1.conf')]
+        for p in others:
+            write(p, CONF % 'nvme')
+        write(self.conf, CONF % 'nvme', 0o644)
+        out = self.ok(self.host('disktype', 'nvme', 'virtio-blk'))
+        self.assertIn('hfs-test0.conf disk1_type=virtio-blk', out)
+        self.assertEqual((self.conf.read_text(), self.read('sysrc')), (CONF % 'nvme', ''))
+        out = self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'))
+        self.assertIn('every other line is as before', out)
+        self.assertEqual(self.conf.read_text(), CONF % 'virtio-blk')
+        self.assertIn('nothing to do', self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply')))
+        self.ok(self.host('disktype', 'virtio-blk', 'nvme', 'apply'))
+        self.assertEqual(self.conf.read_text(), CONF % 'nvme')
+        self.assertEqual({p.read_text() for p in others}, {CONF % 'nvme'})
+        self.assertEqual(list((self.t / 'root/var/tmp').iterdir()), [])
+        self.assertEqual((self.calls(), self.read('sysrc').count('sysrc')), ([], 2))
+
+    def test_disktype_refuses(self):
+        def refused(text, *args):
+            before = self.conf.read_text()
+            self.assertIn(text, self.ok(self.host('disktype', *args), 2))
+            self.assertEqual((self.conf.read_text(), self.read('sysrc')), (before, ''))
+        there = ('nvme', 'virtio-blk', 'apply')
+        for args in (('nvme', 'virtio-blk', 'aply'), ('nvme', 'nvme', 'apply'), ('nvme', 'ahci-hd', 'apply'), ('nvme',), ('hfs-test1', 'nvme', 'apply')):
+            refused('REFUSED', *args)
+        for text in (CONF % 'ahci-hd', CONF % 'nvme' + 'disk1_type="nvme"\n', (CONF % 'nvme').replace('="nvme"', '="nvme" # x'), (CONF % 'nvme').replace('disk1.img', 'x.img')):
+            write(self.conf, text, 0o644)
+            refused('REFUSED', *there)
+        write(self.conf, CONF % 'nvme', 0o644)
+        write(self.t / 'f3/bhyve', '#!/bin/sh\necho nvme\n')
+        refused('no device virtio-blk', *there)
+        write(self.t / 'extra-ps', "77 sh -s -- 'start-guest0'")
+        refused("start-guest0'", *there)
+        (self.t / 'extra-ps').unlink()
+        self.vm('start', 'hfs-test0')
+        refused('not Stopped', *there)
+        self.vm('stop', 'hfs-test0')
+        real = self.conf.with_name('elsewhere')
+        self.conf.rename(real)
+        self.conf.symlink_to(real)
+        refused('no file of root', *there)
+
+    def test_disktype_puts_back_what_changed_too_much(self):
+        write(self.conf, CONF % 'nvme', 0o644)
+        for more in ('sed -i "s/cpu=.*/cpu=4/" "$2"\n', 'echo >> "$2"\n', 'exit 1\n'):
+            write(self.t / 'f3/sysrc', SYSRC + more)
+            self.assertIn('the old content is back', self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'), 1))
+            self.assertEqual(self.conf.read_text(), CONF % 'nvme')
+
+    def test_the_guest_says_whether_its_disk_takes_flushes(self):
+        self.vm('start', 'hfs-test0')
+        for i, (disk, want) in enumerate((('vtbd0', 'vtbd0, takes flushes'), ('nda0', 'nda0, takes NO flushes'), ('none', 'is unknown'))):
+            write(self.t / 'data-disk', disk)
+            self.assertIn(want, self.ok(self.guest('setup', RUN[:-1] + str(i + 1))))
 
     def test_guest_uses_only_its_own_new_dataset(self):
         self.vm('start', 'hfs-test0')
@@ -216,7 +347,7 @@ class Scripts(Lab):
         write(self.t / ('groot%s/r01.json' % root), json.dumps({'run': RUN, 'number': 1, 'jobs': jobs}))
         self.ok(self.guest('round', RUN, '01'))
         calls = self.read('zfs-calls')
-        self.assertIn('zfs create -o quota=48M hfsdata0/pc-%s/undo/r01' % RUN, calls)
+        self.assertIn('zfs create -o quota=96M -o recordsize=16K hfsdata0/pc-%s/undo/r01' % RUN, calls)
         self.assertRegex(calls, r'zfs create -o recordsize=16K -o mountpoint=\S+/undo/r01/undo/workspaces hfsdata0/pc-%s/undows/r01' % RUN)
         write(self.t / ('groot%s/acks-01.json' % root), json.dumps({'count': {}, 'held_ms': {}, 'cut_asked': True, 'ended': 'silence'}))
         self.assertIn('"job": "undo"', self.ok(self.guest('verify', RUN, '01')))
@@ -224,13 +355,308 @@ class Scripts(Lab):
         self.assertRegex(self.read('zfs-calls'), r'(?s)set quota=256M \S+/undo/r01\n.*snapshot \S+/undo/r01@r01')
 
     def test_no_script_destroys(self):
-        for script in (WINDOW, HOST, GUEST):
+        """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
+        for script in (WINDOW, HOST, GUEST, HERE / 'power-cut-vm.sh'):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
+            the_one = '\t\terr=$(zfs destroy -r "$OLD" 2>&1) || undestroyed\n'
+            self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
+            code = code.replace(the_one, '')
             self.assertNotRegex(code, r'(zfs|vm) destroy|bhyvectl|zpool (create|destroy|export|labelclear)|rm -r[f ](?!"\$dir")')
             for line in code.splitlines():
                 if 'poweroff' in line:
                     self.assertIn('$GUEST', line)
         self.assertNotRegex(GUEST.read_text().replace('hfsdata0/data, journal', ''), r'\$POOL/(data|journal|control)')
+
+
+OLD = 'power-cut-20270101-r1'
+OLDER = 'power-cut-20261231-r12'
+STATE = '1 plan passed\n2 window started\n3 window passed\n4 finish passed\n'
+
+
+class Clean(Lab):
+    """--clean, the free space of the guest's pool, and the room on f3."""
+
+    def old_run(self, run=OLD, state=STATE):
+        """An older run: its evidence beside this run's, its datasets in the guest."""
+        d = self.t / ('%s-power-cut-%s' % (run[10:18], run.split('-')[-1]))
+        write(d / 'run', run + '\n')
+        write(d / 'state', state)
+        ds, root = 'hfsdata0/pc-' + run, self.t / 'groot' / ('pc-' + run)
+        write(root / 'vol/a', 'x')
+        with open(self.t / 'zfs', 'a') as f:
+            f.write('%s %s\n%s/vol %s/vol\n' % (ds, root, ds, root))
+        with open(self.t / 'snaps', 'a') as f:
+            f.write('%s/vol@r01\n' % ds)
+        return d
+
+    def datasets(self):
+        return [l.split()[0] for l in self.read('zfs').splitlines()]
+
+    def window(self, *args):
+        return self.drive('window', '--short', '--last', '1', *args)
+
+    def destroys(self):
+        return [l for l in self.read('zfs-calls').splitlines() if 'destroy' in l]
+
+    def test_old_runs_go_before_setup(self):
+        self.old_run()
+        self.old_run(OLDER)
+        other = 'hfsdata0/pc-power-cut-20270101-r10'  # begins with the same name
+        with open(self.t / 'zfs', 'a') as f:
+            f.write(other + ' /none\nhfsdata0/data /none\n')
+        write(self.t / 'guest-free', '1000')
+        write(self.t / 'free-then', '16000000000')
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--clean', OLDER, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, out)
+        self.assertEqual(self.destroys(), ['zfs destroy -r hfsdata0/pc-' + r for r in (OLD, OLDER)])
+        left = self.datasets()
+        self.assertEqual(left[:2], [other, 'hfsdata0/data'])
+        self.assertFalse([n for n in left if OLD in n and n != other or OLDER in n])
+        self.assertEqual([p.name for p in (self.t / 'groot').iterdir()], ['pc-' + RUN])
+        before = (self.t / 'e/clean' / (OLD + '.before')).read_text()
+        self.assertIn('hfsdata0/pc-%s/vol@r01' % OLD, before)
+        self.assertNotIn(OLD + '/vol', (self.t / 'e/clean' / (OLD + '.after')).read_text().split('OK the empty folder')[1])
+        calls = self.read('zfs-calls')
+        self.assertLess(calls.index('destroy'), calls.index('zfs create'))
+        # Free space after the cleaning and at the end.
+        free = (self.t / 'e/guest-free.txt').read_text()
+        self.assertEqual(re.findall(r'(?m)^(\S+) available (\d+)$', free), [('after-clean', '16000000000'), ('end', '16000000000')])
+        self.assertIn('end used hfsdata0/pc-%s 3000000000' % RUN, free)
+
+    def test_clean_says_what_the_evidence_holds(self):
+        """Review T7: state, verdict, unexplained rebuilds and unread rounds, and no refusal."""
+        shutil.copytree(REPO / 'docs/lab/results/20261223-power-cut-r4', self.t / '20261223-power-cut-r4')
+        d = self.old_run(state=STATE.replace('window passed', 'window failed'))
+        write(d / 'verdict.txt', 'FAIL write\n  lost\nFAIL all\n')
+        write(d / 'cut-04/round.json', '{}')
+        args = ('--clean', 'power-cut-20261223-r4', '--clean', OLD)
+        wants = ('--clean power-cut-20261223-r4: window passed; its verdict.txt: PASS all', 'judged now, alone: INCONCLUSIVE all; 18 rebuilds are not explained',
+                 '--clean %s: window failed; its verdict.txt: FAIL all' % OLD, 'never verified, so nobody has read these volumes: cut-04')
+        plan = self.ok(self.drive('plan', *args, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd')))
+        self.ok(self.drive('facts', *args))
+        dry = self.ok(self.window(*args), 3)
+        for out in (plan, dry):
+            for want in wants:
+                self.assertIn(want, out)
+        self.assertEqual((self.calls(), self.destroys()), ([], []))
+        out = self.drive('window', '--short', '--last', '1', *args, '--apply').stdout
+        for want in wants:
+            self.assertLess(out.index(want), out.index('== Rocky stops cleanly'))
+
+    def test_what_is_gone_already_does_not_stop(self):
+        self.old_run()
+        write(self.t / 'zfs', '')
+        write(self.t / 'snaps', '')
+        shutil.rmtree(self.t / ('groot/pc-' + OLD))
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone already' % OLD, out)
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_folder_with_something_in_it_stays(self):
+        self.old_run()
+        write(self.t / 'zfs', '')
+        write(self.t / 'snaps', '')
+        self.to_window()
+        self.assertIn('is no empty folder: it stays', self.ok(self.window('--clean', OLD, '--apply')))
+        self.assertTrue((self.t / ('groot/pc-%s/vol/a' % OLD)).exists())
+
+    def test_the_dry_run_and_the_plan_name_what_goes(self):
+        self.old_run()
+        self.assertIn('hfsdata0/pc-' + OLD, self.ok(self.drive('plan', '--clean', OLD, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd'))))
+        self.ok(self.drive('facts', '--clean', OLD))
+        self.assertRegex(self.ok(self.window('--clean', OLD), 3), r'\+ once hfs-test0 runs, before setup: .*hfsdata0/pc-%s\b' % OLD)
+        self.assertEqual((self.calls(), self.destroys()), ([], []))
+
+    def refused(self, text, *args, actions=(('facts',), ('window',), ('window', '--apply'))):
+        for action in actions:
+            out = self.ok(self.drive(*action, *args), 2)
+            self.assertIn('REFUSED', out)
+            self.assertIn(text, out)
+        self.assertEqual((self.calls(), self.read('zfs-calls')), ([], ''))
+        self.assertFalse((self.t / 'e/journal').exists())
+
+    def test_clean_refuses_every_other_name(self):
+        self.to_window()
+        for name in ('', 'power-cut-*', 'power-cut-20270101', 'hfsdata0/pc-' + OLD, OLD + '/vol', OLD + '@r01', 'fence-20270101-r1', 'data', OLD + ' ' + OLDER, OLD + '\nx'):
+            self.refused('wants the exact name', '--clean', name, actions=(('window', '--apply'),))
+
+    def test_clean_refuses_this_run_and_newer_ones(self):
+        self.to_window()
+        self.refused('that is this run', '--clean', RUN)
+        self.old_run('power-cut-20270102-r2')
+        self.refused('not older', '--clean', 'power-cut-20270102-r2')
+        self.refused('not older', '--clean', RUN.replace('r1', 'r01'))
+
+    def test_clean_refuses_a_run_named_twice(self):
+        self.old_run()
+        self.to_window()
+        self.refused('named twice', '--clean', OLD, '--clean', OLD)
+
+    def test_clean_refuses_without_the_evidence(self):
+        self.to_window()
+        self.refused('is not there', '--clean', OLD)
+        write(self.old_run() / 'run', OLDER + '\n')
+        self.refused('not the evidence of that run', '--clean', OLD)
+
+    def test_clean_refuses_without_finish_passed(self):
+        self.to_window()
+        for state in ('1 plan passed\n', '1 finish passed\n2 window started\n', STATE.replace('finish passed', 'finish failed'), '', None):
+            d = self.old_run(state=state or '')
+            if state is None:
+                (d / 'state').unlink()
+            # A window without its finish is refused as a debt before that.
+            self.refused('' if state != '1 plan passed\n' else "does not say 'finish passed'", '--clean', OLD)
+        write(d / 'state', STATE.replace('finish passed', 'finish closed by hand: x'))
+        self.refused("does not say 'finish passed'", '--clean', OLD)
+
+    def test_the_plan_refuses_too(self):
+        out = self.ok(self.drive('plan', '--clean', OLD, '--bin', str(self.t / 'real-tool'), '--guest-bin', str(self.t / 'freebsd')), 2)
+        self.assertIn('is not there', out)
+        self.assertFalse((self.t / 'e').exists())
+        self.ok(self.drive('finish', '--clean', OLD), 2)
+
+    def stopped(self, text):
+        """Any doubt in the guest: a STOP, nothing destroyed, Rocky back."""
+        self.old_run()
+        self.old_run(OLDER)
+        self.to_window()
+        out = self.ok(self.window('--clean', OLDER, '--clean', OLD, '--apply'), 1)
+        self.assertIn(text, out)
+        self.assertIn('STOP: ' + OLD, out)
+        self.assertIn('hfsdata0/pc-' + OLD, self.datasets())
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        self.assertIn('PASS Rocky is healthy', out)
+        self.assertIn('owes a finish', self.ok(self.drive('owed')))
+
+    def test_a_foreign_clone_is_a_stop(self):
+        write(self.t / 'zfs', 'hfsdata0/data /none\n')
+        write(self.t / 'origins', 'hfsdata0/data hfsdata0/pc-%s/vol@r01\n' % OLD)
+        self.stopped('these depend on it: hfsdata0/data')
+        # Not even the first one, which had no clone.
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_name_outside_is_a_stop(self):
+        self.old_run()
+        self.vm('start', 'hfs-test0')
+        write(self.t / 'strange', 'hfsdata0/data\n')
+        self.assertIn('not below it', self.ok(self.guest('clean', RUN, OLD), 2))
+        (self.t / 'strange').unlink()
+        write(self.t / 'no-list', '')
+        self.assertIn('cannot be listed', self.ok(self.guest('clean', RUN, OLD), 2))
+        for args in ((RUN,), ('hfsdata0/data',), (OLD, '-f'), (OLD + '/vol',), ()):
+            self.assertIn('REFUSED', self.ok(self.guest('clean', RUN, *args), 2))
+        self.assertEqual(self.destroys(), [])
+
+    def test_a_destroy_that_fails_is_a_stop(self):
+        write(self.t / 'no-destroy', 'cannot destroy: I/O error\n')
+        self.old_run()
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'), 1)
+        self.assertIn('hfsdata0/pc-%s could not be destroyed: cannot destroy: I/O error' % OLD, out)
+        self.assertNotIn('is busy', out)
+        self.assertRegex((self.t / 'e/clean' / (OLD + '.after')).read_text(), r'still there:\nhfsdata0/pc-%s\n' % OLD)
+        self.assertIn('is not cleaned', out)
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_a_busy_dataset_is_named_and_the_next_call_goes_on(self):
+        self.old_run()
+        self.vm('start', 'hfs-test0')
+        write(self.t / 'no-destroy', "cannot unmount '/pc-x': pool or dataset is busy\n")
+        out = self.ok(self.guest('clean', RUN, OLD), 2)
+        self.assertRegex(out.splitlines()[-1], 'REFUSED hfsdata0/pc-%s is busy: no running process may use or have mounted' % OLD)
+        # The snapshots are gone, the datasets are not.
+        self.assertEqual((self.read('snaps'), len(self.datasets())), ('', 2))
+        (self.t / 'no-destroy').unlink()
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, self.ok(self.guest('clean', RUN, OLD)))
+        self.assertEqual(self.datasets(), [])
+
+    def in_the_cleaning(self, sig):
+        self.old_run()
+        write(self.t / 'slow-destroy', '')
+        self.to_window()
+        # Files, no pipes: what a killed driver leaves would hold them open.
+        with open(self.t / 'out', 'w') as f:
+            p = subprocess.Popen([str(WINDOW), 'window', '--run', RUN, '--evidence', str(self.t / 'e'), '--short', '--clean', OLD, '--apply'],
+                                 env=self.env, stdout=f, stderr=f)
+            while not (self.t / 'destroying').exists():
+                self.assertIsNone(p.poll())
+                time.sleep(0.05)
+            p.send_signal(sig)
+            p.wait(timeout=120)
+        self.assertNotIn('zfs create', self.read('zfs-calls'))
+        return p.returncode
+
+    def test_an_interrupt_in_the_cleaning_brings_rocky_back(self):
+        self.assertEqual(self.in_the_cleaning(signal.SIGTERM), 1)
+        self.assertIn('PASS Rocky is healthy', (self.t / 'e/driver.log').read_text())
+        self.assertEqual((self.pid('hfs-test0'), bool(self.pid('rocky'))), ('', True))
+
+    def test_a_kill_in_the_cleaning_is_ended_by_finish(self):
+        self.assertEqual(self.in_the_cleaning(signal.SIGKILL), -signal.SIGKILL)
+        self.assertEqual(self.pid('rocky'), '')
+        self.assertIn('OWES FINISH ' + RUN, self.ok(self.drive('owed'), 1))
+        for _ in range(50):  # the last call of the killed driver holds the lock
+            r = self.drive('finish', '--apply')
+            if 'another driver holds' not in r.stdout:
+                break
+            time.sleep(0.2)
+        self.assertIn('PASS Rocky is healthy', self.ok(r))
+        self.assertEqual((self.pid('hfs-test0'), bool(self.pid('rocky'))), ('', True))
+
+    def test_facts_note_a_guest_without_room(self):
+        self.ok(self.plan())
+        self.assertIn('NOTE no evidence says', self.ok(self.drive('facts')))
+        # r12 is newer than r2: by number, not by letters.
+        write(self.old_run('power-cut-20261231-r2') / 'guest-free.txt', 'end available 99000000000\n')
+        write(self.old_run(OLDER) / 'guest-free.txt', 'after-clean available 1\nafter-clean used hfsdata0/pc-%s 9000000000\n' % OLDER +
+              'end available 4000000000\nend used hfsdata0/pc-%s 5000000000\nend used hfsdata0/pc-power-cut-20261231-r2 4000000000\n' % OLDER)
+        self.old_run(OLD)
+        note = 'NOTE setup wants 11 GiB'
+        out = self.ok(self.drive('facts'))
+        self.assertIn(note, out)
+        self.assertIn('about 3814 MiB (20261231-power-cut-r12/guest-free.txt)', out)
+        self.assertIn('about 8583 MiB after --clean ' + OLDER, self.ok(self.drive('facts', '--clean', OLDER)))
+        self.assertNotIn('NOTE', self.ok(self.drive('facts', '--clean', OLDER, '--clean', 'power-cut-20261231-r2')))
+
+    def test_a_guest_that_says_nothing_of_its_room_ends_nothing(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'free\n')
+        self.assertIn('NOTE the guest did not say', self.ok(self.window('--apply')))
+        self.assertFalse((self.t / 'e/guest-free.txt').exists())
+
+    def wanted(self, *args):
+        code = 'w=$1; shift; source "$w" && fence_parse facts --run %s "$@" && room_wanted' % RUN
+        return int(self.ok(subprocess.run(['bash', '-c', code, 'bash', str(WINDOW), *args], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)))
+
+    def test_the_room_on_f3_comes_from_the_cases(self):
+        for args, gib in (((), 22), (('--last', '24'), 28), (('--short', '--last', '24'), 17), (('--only-cuts', '--last', '2'), 6),
+                          (('--first', '13', '--last', '24', '--short'), 11), (('--undo', '--short'), 17),
+                          (('--trim', '--short'), 17), (('--trim', '--short', '--last', '24'), 29), (('--trim', '--undo', '--short'), 23),
+                          (('--trim', '--last', '24'), 40)):
+            self.assertEqual(self.wanted(*args), gib, args)
+        # r4, the full run with 24 rounds: twice what its log shows, and 5 GiB.
+        log = (REPO / 'docs/lab/results/20261223-power-cut-r4/driver.log').read_text()
+        free = [int(n) for n in re.findall(r'(?m)^OK (\d+) bytes free$', log)]
+        self.assertGreaterEqual(28, 2 * (free[0] - free[-1]) / 2**30 + 5)
+        # The check before each case holds as well: 15 GiB before j0.
+        self.assertGreaterEqual(28 - 2 * 24 / 4, 15)
+
+    def test_facts_ask_f3_for_that_room(self):
+        self.ok(self.plan())
+        write(self.t / 'f3-free', str(28 << 30))
+        self.ok(self.drive('facts', '--last', '24'))
+        self.assertIn('want 29 GiB', self.ok(self.drive('facts', '--trim', '--short', '--last', '24'), 1))
+
+    def test_a_window_with_more_cases_than_facts_saw_is_refused(self):
+        self.to_window()
+        for args in (('--last', '24'), ('--last', '24', '--apply'), ('--trim', '--apply')):
+            self.assertIn('run facts again', self.ok(self.drive('window', *args), 2))
+        (self.t / 'e/facts/room-wanted').unlink()
+        self.assertIn('an unknown number', self.ok(self.drive('window', '--apply'), 2))
+        self.assertEqual(self.calls(), [])
 
 
 class Window(Lab):
@@ -270,7 +696,7 @@ class Window(Lab):
         jobs = json.loads((self.t / 'e/cut-02/round.json').read_text())['jobs']
         self.assertEqual([j['logged'] for j in jobs if j.get('resume')],
                          [json.loads((self.t / 'e/cut-01/acks.json').read_text())['count']['left']])
-        self.assertNotRegex(json.dumps(jobs), '"(trim|undo)"')
+        self.assertEqual([j['name'] for j in jobs if j['trim'] or j['fill'] or j['case'] in ('trim', 'undo')], [])
         # The volume that the second left behind has its own result.
         self.assertFalse((self.t / 'e/cut-01/left.json').exists())
         self.assertEqual(json.loads((self.t / 'e/cut-02/left.json').read_text())['outcome'], 'ok')
@@ -278,8 +704,100 @@ class Window(Lab):
         self.assert_no_local_path()
         self.assertNotRegex(self.read('ssh'), r' f2( |$)')
         r = subprocess.run([str(WINDOW), 'judge', str(self.t / 'e')], env=dict(os.environ), text=True, stdout=subprocess.PIPE)
-        self.assertEqual((r.returncode, r.stdout), (4, verdict))
+        # The driver judged while its window ran, so its verdict names a window without an end.
+        running = [l for l in verdict.splitlines(True) if 'and no end: it runs yet, or its driver was killed' in l]
+        self.assertEqual(len(running), 2, verdict)
+        self.assertEqual((r.returncode, r.stdout), (4, ''.join(l for l in verdict.splitlines(True) if l not in running)))
         self.assertIn('ran already', self.ok(self.drive('window', '--apply'), 2))
+
+    def test_no_window_with_a_disk_that_takes_no_flush(self):
+        write(self.conf, CONF % 'nvme', 0o644)
+        self.ok(self.plan())
+        self.assertIn("BAD disk1_type 'nvme'", self.ok(self.drive('facts'), 1))
+        self.ok(self.drive('window', '--short', '--apply'), 2)
+        self.assertEqual(self.calls(), [])
+        # After the step the same run goes on.
+        self.ok(self.host('disktype', 'nvme', 'virtio-blk', 'apply'))
+        self.ok(self.drive('facts'))
+        self.ok(self.drive('window', '--short'), 3)
+
+    def test_a_zero_explains_itself(self):
+        self.to_window()
+        write(self.t / 'f3/kdump', '''#!/bin/sh
+echo ' 1 vcpu 1 CALL  ioctl(0x4,VM_RUN,0x1)'
+echo ' 1 vcpu 1 CALL  ioctl(0x4,VM_RUN,0x1)'
+echo ' 1 blk-4:1-0 CALL  pwritev(0x11,0x1,0x1,0)'
+echo ' 1 blk-4:1-0 CALL  getpid'
+''')
+        out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'), 1)
+        self.assertIn('FAIL the evidence so far', out)
+        self.assertEqual(json.loads((self.t / 'e/flush/flush.json').read_text())['calls'], {'getpid': 1, 'ioctl': 2, 'pwritev': 1})
+        self.assertRegex(self.judge(), r'FAIL flush\n.*\n  with fsync the trace saw these calls instead: ioctl 2, getpid 1, pwritev 1')
+        self.assertNotIn('case cut-01', out)
+
+    def slow_flush(self, appends):
+        self.to_window()
+        # No sync in the trace: a FAIL, if the guest had done its part in time.
+        write(self.t / 'f3/kdump', "#!/bin/sh\necho ' 1 vcpu CALL  ioctl(0x3,0xc0,0x11)'\n")
+        write(self.t / 'appends-as', appends)
+        out = self.ok(self.drive('window', '--short', '--last', '1', '--apply'))
+        self.assertIn('PASS case flush', out)
+        self.assertIn('PASS case cut-01', out)
+        self.assertIn('INCONCLUSIVE flush', self.judge())
+        return out
+
+    def test_appends_that_outlast_the_trace_are_inconclusive(self):
+        self.slow_flush('sleep 6; echo 200\n')
+        self.assertIn('a trace may have ended before the appends', self.judge())
+        self.assertTrue(json.loads((self.t / 'e/flush/flush.json').read_text())['synced_late'])
+        # The guest is asked to stop well before the end of the trace.
+        self.assertRegex(self.read('appends'), r'timeout 5 .* -n 200 -within 4s')
+
+    def test_an_append_that_hangs_is_inconclusive(self):
+        self.assertIn('did not end within the trace', self.slow_flush('exit 124\n'))
+        self.assertIn('the guest finished 0 and 0 of 200', self.judge())
+
+    def test_appends_that_fail_are_a_stop(self):
+        self.to_window()
+        write(self.t / 'appends-as', 'echo 3; exit 2\n')
+        self.assertIn('FAIL case flush', self.ok(self.drive('window', '--short', '--last', '1', '--apply'), 1))
+
+    def test_a_slow_measurement_is_left_out(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'j0\nbench\n')
+        out = self.ok(self.drive('window', '--last', '1', '--apply'))
+        self.assertRegex(out, r'(?m)^RESULT PASS window; left out for want of time: j0 64, j0 1024, bench 4K payload 1, ')
+        self.assertEqual(self.read('cut-short').count('j0'), 1)
+        self.assertRegex(self.read('cut-short'), r'timeout -k 10 900 /bin/sh -s -- j0')
+        self.assertIn('PASS case full', out)
+        self.assertIn('PASS full', self.judge())
+
+    def test_a_slow_cut_round_is_a_stop(self):
+        self.to_window()
+        write(self.t / 'too-slow', 'verify\n')
+        out = self.ok(self.drive('window', '--only-cuts', '--last', '1', '--apply'), 1)
+        self.assertIn('FAIL case cut-01', out)
+        self.assertIn('PASS Rocky is healthy', out)
+
+    def test_the_time_runs_out(self):
+        """After the limit no new case begins, but the last volume is opened, and
+        the window says what it left out."""
+        self.to_window()
+        write(self.t / 'bin/date', '''#!/bin/sh
+case "$*" in +%s) echo $(($(/usr/bin/date +%s) + $(cat "$T/shift" 2>/dev/null || echo 0))) ;; *) exec /usr/bin/date "$@" ;; esac
+''')
+        write(self.t / 'tool', TOOL.replace('case $1 in\n', '[ "$1" != verify ] || echo 5400 > "$T/shift"\ncase $1 in\n', 1))
+        out = self.ok(self.drive('window', '--last', '3', '--apply'))
+        self.assertEqual(re.findall(r'^PASS case (\S+)$', out, re.M), ['flush', 'cut-01', 'left'])
+        self.assertRegex(out, r'(?m)^RESULT PASS window; left out for want of time: cut-02, cut-03, j0, bench, full$')
+        self.assertFalse((self.t / 'e/cut-02').exists())
+        self.assertNotIn('nobody opened', self.judge())
+        self.assertIn('INCONCLUSIVE all', self.judge())
+
+    def test_the_driver_waits_longer_than_the_recorder(self):
+        go = (REPO / 'internal/powercut/record.go').read_text()
+        ready, hold = map(int, re.search(r'Ready: (\d+) \* time.Minute, Hold: (\d+) \* time.Minute', go).groups())
+        self.assertGreaterEqual(int(re.search(r'HFS_POWERCUT_READY:-(\d+)', WINDOW.read_text())[1]), 60 * (ready + hold) + 60)
 
     def test_dry_runs_change_nothing(self):
         self.to_window()

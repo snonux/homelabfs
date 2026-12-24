@@ -462,6 +462,16 @@ func TestTrimBoundsJournalAndRestart(t *testing.T) {
 	}
 }
 
+// reuseLines collects the start's lines with the reuse outcome. With Trim on a
+// start also logs how much of the history is used (task ac5).
+func reuseLines(lines *[]string) func(string, ...any) {
+	return func(format string, args ...any) {
+		if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, "fsservice: start: reuse ") {
+			*lines = append(*lines, line)
+		}
+	}
+}
+
 // TestTrimStartLine (plan 3 item 9): a start with Reuse on logs one line
 // with its reuse outcome; a clean stop of a trimmed volume reopens with
 // reused=true and no refusal.
@@ -471,7 +481,7 @@ func TestTrimStartLine(t *testing.T) {
 	n := attach(t, v, nil)
 	defer n.close()
 	n.v.Reuse = true
-	n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	n.c.Logf = reuseLines(&lines)
 	if err := n.start(0); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -504,7 +514,7 @@ func TestTrimKillMidRewriteReopens(t *testing.T) {
 			n := attach(t, v, nil)
 			defer n.close()
 			n.v.Reuse = true
-			n.c.Logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+			n.c.Logf = reuseLines(&lines)
 			if err = n.start(0); err != nil {
 				t.Fatalf("a volume killed mid-rewrite with Trim on did not open: %v", err)
 			}

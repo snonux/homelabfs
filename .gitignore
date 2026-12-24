@@ -8,3 +8,4 @@ __pycache__/
 # NFS7 window: binaries plan copies into the evidence folder, also a fresh
 # fill's own folder (YYYYMMDD-nfs7-rN); rebuild them from the fill README
 /docs/lab/results/*-nfs7*/*.bin
+/docs/lab/results/*-guest-gate*/*.bin

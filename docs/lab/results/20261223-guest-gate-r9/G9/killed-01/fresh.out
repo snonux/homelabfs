@@ -1,0 +1,5 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py sqlite-check --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PROGRESS sqlite-check 1 read-direct ok 2.2
+PROGRESS sqlite-check 2 direct-check ok 0.7
+PROGRESS sqlite-check 3 check ok 108.6
+RESULT {"direct_integrity": "ok", "direct_rows": 500, "integrity": "ok", "mutations": 0, "ok": true, "operations": 3, "rows": 500, "workload": "sqlite-check"}

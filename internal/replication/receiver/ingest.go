@@ -3,9 +3,11 @@ package receiver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -203,7 +205,11 @@ func (r *Receiver) Status(s record.OriginStream) Status {
 	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked}
 }
 
-// Quarantined returns the preserved conflicting byte sets for s.
+// Quarantined returns the preserved conflicting byte sets for s. It skips the
+// temporary file of a preservation that a power cut stopped: no frame was kept.
+// A file that does not hold the bytes its name promises (an older version could
+// leave one unfinished) is no evidence; the error names each, beside the others.
+// Both block the stream all the same.
 func (r *Receiver) Quarantined(ctx context.Context, s record.OriginStream) ([][]byte, error) {
 	dir := quarantineRoot + "/" + streamSuffix(s)
 	names, err := listNames(ctx, r.cfg.Backend, dir)
@@ -211,12 +217,20 @@ func (r *Receiver) Quarantined(ctx context.Context, s record.OriginStream) ([][]
 		return nil, err
 	}
 	out := make([][]byte, 0, len(names))
+	var damaged error
 	for _, n := range names {
+		if stageTemp.MatchString(n) {
+			continue
+		}
 		b, err := readWhole(ctx, r.cfg.Backend, dir+"/"+n)
 		if err != nil {
 			return nil, err
 		}
+		if !strings.HasSuffix(n, fmt.Sprintf("-%x.bin", sha256.Sum256(b))) {
+			damaged = errors.Join(damaged, fmt.Errorf("receiver: preserved frame %s/%s is unfinished or damaged (%d bytes): it proves that a conflict was seen, not what arrived; keep it, the stream stays blocked until the operator resolves the conflict", dir, n, len(b)))
+			continue
+		}
 		out = append(out, b)
 	}
-	return out, nil
+	return out, damaged
 }

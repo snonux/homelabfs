@@ -1,0 +1,1 @@
+{"acted": {"acks": "nodaemon", "check": "none"}, "attempt": "stopped-01", "ended": "2026-12-23T11:55:58Z", "format": 1, "gate": "G10", "planned": {"action": "gstop", "at": 1798026899, "from": 1798026900.291, "to": 1798026901.064}, "rc": 0, "run": "nfs7-20261223-r9", "started": "2026-12-23T11:54:51Z", "why": ""}

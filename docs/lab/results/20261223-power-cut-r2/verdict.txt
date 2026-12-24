@@ -1,0 +1,42 @@
+PASS runs
+  power-cut-20261223-r2: no round, FreeBSD binary 07512fde5f65
+  nothing else was read: every run that began has to be given, also one that ended early
+INCONCLUSIVE write
+  0 samples, 16 needed
+INCONCLUSIVE checkpoint
+  0 samples, 8 needed
+  storage.commit-flushed: 0 samples, 1 needed
+  storage.commit-pages: 0 samples, 1 needed
+  storage.commit-meta: 0 samples, 1 needed
+  storage.commit-reread: 0 samples, 1 needed
+INCONCLUSIVE rotation
+  0 samples, 6 needed
+  segment.before-rename: 0 samples, 1 needed
+  segment.before-create: 0 samples, 1 needed
+  segment.after-create: 0 samples, 1 needed
+INCONCLUSIVE start
+  0 samples, 6 needed
+  recover.index-opened: 0 samples, 1 needed
+  recover.redo-write: 0 samples, 1 needed
+  recover.redo-committed: 0 samples, 1 needed
+  recover.serving: 0 samples, 1 needed
+INCONCLUSIVE tear
+  0 samples, 96 needed
+  tear4k: 0 samples, 24 needed
+  tear66k: 0 samples, 24 needed
+  tear1m: 0 samples, 24 needed
+COUNTED torn tails
+  volumes: 0 of 0 starts were refused for half a frame
+FAIL flush
+  200 appends each: 0 syncs of the image with fsync, 0 without
+INCONCLUSIVE full
+  0 of 4 attempts, 0 with a write that failed inside a frame (1 needed)
+FAIL all
+  0 of 0 rounds count, 8 needed
+  write is INCONCLUSIVE
+  checkpoint is INCONCLUSIVE
+  rotation is INCONCLUSIVE
+  start is INCONCLUSIVE
+  tear is INCONCLUSIVE
+  flush is FAIL
+  full is INCONCLUSIVE

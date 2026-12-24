@@ -42,7 +42,7 @@ func adminFixture(t *testing.T, hooks bool) (Config, string, *localService, *adm
 		t.Fatal(err)
 	}
 	name := filepath.Join(base, "config.json")
-	if err := writeNewJSON(name, c); err != nil {
+	if err := writeNewJSON(t.Context(), name, c); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := initVolume(t.Context(), c); err != nil {
@@ -247,7 +247,7 @@ func TestAdminStatusRefusesAnotherNode(t *testing.T) {
 	if err := os.Remove(node); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeNewJSON(node, nodeIdentity{FormatVersion: formatVersion, NodeID: other.String()}); err != nil {
+	if err := writeNewJSON(t.Context(), node, nodeIdentity{FormatVersion: formatVersion, NodeID: other.String()}); err != nil {
 		t.Fatal(err)
 	}
 	c.NodeID = other.String()
@@ -277,6 +277,20 @@ func TestAdminStatusShowsCatalogSkips(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"pass_overdue":true`)) || !bytes.Contains(raw, []byte(`"catalog_checks_skipped":4`)) || !bytes.Contains(raw, []byte(`"state":"SERVING"`)) {
 		t.Fatalf("admin volume status %s", raw)
+	}
+}
+
+// TestAdminStatusShowsRefusedWrites (task gc5, review R2-N2): the reason, and
+// nothing when writes are taken.
+func TestAdminStatusShowsRefusedWrites(t *testing.T) {
+	for reason, want := range map[string]bool{"": false, "size-mismatch": true} {
+		raw, err := json.Marshal(volumeStatus("v", "g", fsservice.Status{State: fsservice.Serving, WritesRefused: reason}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(`"writes_refused"`)) != want || want && !bytes.Contains(raw, []byte(`"writes_refused":"size-mismatch"`)) {
+			t.Fatalf("admin volume status %s for %q", raw, reason)
+		}
 	}
 }
 

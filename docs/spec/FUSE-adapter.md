@@ -70,7 +70,8 @@ fake partner acknowledgement or kernel permission checks cannot supply them.
 
 ## Credentials and advisory owners
 
-The selected future retained-9p profile has a separate
+*Historical (9p); `d55` removed the bridge and its private control directory (tag
+`last-9p`):* the retained-9p profile has a separate
 [bridge 1.0 delegation/control schema](Retained-9p-protocol.md). It authenticates
 the actual exporter through native FUSE credentials, then validates a separate
 request-scoped trusted guest assertion. It must not substitute guest IDs into
@@ -79,7 +80,7 @@ fixed-credential fixtures as arbitrary guest admission. Private direct-I/O
 command/result/recall inodes use explicit positional cells and nonblocking
 response snapshots, not an assumed FreeBSD ioctl hook or one native FUSE handle
 per application fd. STOPPED/drain/DRAINED and installation must cover all admitted
-domains. The [`host component`](../../internal/guestbridge/README.md) now supplies those
+domains. The host component (`internal/guestbridge`) supplied those
 raw callbacks and delegated service seams, with mandatory external providers.
 There is no CLI enablement or installed/runtime acceptance; normal publication
 remains refused.

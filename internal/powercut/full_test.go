@@ -8,16 +8,48 @@ import (
 	"testing"
 )
 
+// together is the worse of the two verdicts on the full case.
+func together(vs []Verdict) Verdict {
+	v := vs[0]
+	v.Why = append(v.Why, vs[1].Why...)
+	if worse(vs[1].Verdict, v.Verdict) {
+		v.Verdict = vs[1].Verdict
+	}
+	return v
+}
+
+// TestFullHasTwoVerdicts: that no write failed inside a frame says nothing against the
+// volumes that opened, and the other way round.
+func TestFullHasTwoVerdicts(t *testing.T) {
+	between := []FullAttempt{fullAttempt(false), fullAttempt(false), fullAttempt(false), fullAttempt(false)}
+	lost := []FullAttempt{fullAttempt(true), fullAttempt(false), fullAttempt(false), fullAttempt(false)}
+	lost[2].Result = &Result{Outcome: OutcomeLost, At: 299, Journal: lost[2].Result.Journal}
+	for _, tc := range []struct {
+		a            []FullAttempt
+		full, inside string
+	}{{between, Pass, Counted}, {lost, Fail, Counted}, {nil, Inconclusive, Counted}} {
+		vs := JudgeFull(tc.a)
+		if vs[0].Name != CaseFull || vs[0].Verdict != tc.full || vs[1].Name != CaseInside || vs[1].Verdict != tc.inside {
+			t.Errorf("%+v, want %s and %s", vs, tc.full, tc.inside)
+		}
+	}
+}
+
+func failedAt(size, frame int64) WriteFailure {
+	return WriteFailure{File: "s", SizeAtFailure: &size, FrameAt: &frame}
+}
+
 func fullAttempt(inside bool) FullAttempt {
-	a := FullAttempt{Name: "a", Acked: 300, Failed: "no space", Full: true, Result: &Result{Outcome: OutcomeOK, Logged: 300, At: 300}}
+	a := FullAttempt{Name: "a", Acked: 300, Failed: "no space", Full: true, WriteFailure: failedAt(5096, 5096), After: &End{"s", 5096, 5096},
+		Result: &Result{Outcome: OutcomeOK, Logged: 300, At: 300, Journal: &End{"s", 9000, 9000}}}
 	if inside {
-		a.FrameAt, a.SizeAtFailure = 1000, 5096
+		a.WriteFailure, a.After = failedAt(5096, 1000), &End{"s", 1000, 1000}
 	}
 	return a
 }
 
-// TestJudgeFull: a volume whose dataset ran full must open once there is room,
-// and at least one write must have failed inside a frame.
+// TestJudgeFull: a volume whose dataset ran full must open once there is room, and no
+// half frame may stay. Where the write failed is only counted.
 func TestJudgeFull(t *testing.T) {
 	four := func(change func([]FullAttempt)) []FullAttempt {
 		a := []FullAttempt{fullAttempt(false), fullAttempt(true), fullAttempt(true), fullAttempt(false)}
@@ -30,7 +62,7 @@ func TestJudgeFull(t *testing.T) {
 		want string
 	}{
 		{"good", four(func([]FullAttempt) {}), Pass},
-		{"none inside a frame", four(func(a []FullAttempt) { a[1], a[2] = a[0], a[0] }), Inconclusive},
+		{"none inside a frame", four(func(a []FullAttempt) { a[1], a[2] = a[0], a[0] }), Pass},
 		{"too few", []FullAttempt{fullAttempt(true)}, Inconclusive},
 		{"half a frame refuses the start", four(func(a []FullAttempt) { a[1].Result.Outcome, a[1].Result.Tail = OutcomeTorn, &Tail{} }), Fail},
 		{"an acknowledged write is gone", four(func(a []FullAttempt) { a[0].Result.At = 299 }), Fail},
@@ -38,8 +70,21 @@ func TestJudgeFull(t *testing.T) {
 		{"no write failed", four(func(a []FullAttempt) { a[0].Failed = "" }), Inconclusive},
 		{"not verified", four(func(a []FullAttempt) { a[0].Result = nil }), Inconclusive},
 		{"nothing", nil, Inconclusive},
+		{"nobody measured the size", four(func(a []FullAttempt) { a[1].SizeAtFailure = nil }), Pass},
+		{"nobody measured the frame, as in r3 and r4", four(func(a []FullAttempt) { a[1].FrameAt = nil }), Pass},
+		{"nobody measured the end after the failure", four(func(a []FullAttempt) { a[1].After = nil }), Inconclusive},
+		{"nobody measured the end after the restart", four(func(a []FullAttempt) { a[1].Result.Journal = nil }), Inconclusive},
+		{"the same attempt again", four(func(a []FullAttempt) { a[1].copyOf = 1 }), Inconclusive},
+		{"a loss in a copy", four(func(a []FullAttempt) { a[1].copyOf, a[1].Result.At = 1, 299 }), Fail},
+		{"no command", four(func(a []FullAttempt) { a[1].Acked, a[1].Result.At = 0, 0 }), Inconclusive},
+		{"the undo left a part of the frame", four(func(a []FullAttempt) { a[1].After = &End{"s", 5096, 1000} }), Fail},
+		{"a part of the frame after the restart", four(func(a []FullAttempt) { a[1].Result.Journal = &End{"s", 5096, 1000} }), Fail},
+		{"a start on the full dataset was refused", four(func(a []FullAttempt) { a[1].Refused = "input/output error" }), Fail},
+		{"it had no room for its payload", four(func(a []FullAttempt) { a[1].Refused, a[1].NoRoom = "no space", true }), Inconclusive},
+		{"a start's truncate failed", four(func(a []FullAttempt) { a[1].StartError = "truncate: input/output error" }), Pass},
+		{"cut, and the undo returned an error", four(func(a []FullAttempt) { a[1].UndoError, a[1].Stages = "truncate: quota", []string{"before-undo"} }), Pass},
 	} {
-		if v := JudgeFull(tc.a); v.Verdict != tc.want || len(v.Why) == 0 {
+		if v := together(JudgeFull(tc.a)); v.Verdict != tc.want || len(v.Why) == 0 {
 			t.Errorf("%s: %+v, want %s", tc.name, v, tc.want)
 		}
 	}
@@ -60,26 +105,28 @@ func TestFillTmpfs(t *testing.T) {
 	}
 	mount("-t", "tmpfs", "-o", "size=24m", "tmpfs", dir)
 	t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
-	j := FullJob(filepath.Join(dir, "v"), 3)
+	j := FullJob(filepath.Join(dir, "v"), "rehearsal", firstPadded)
+	j.Filler = 1<<20 + 3*placeStep
 	a, err := Fill(t.Context(), j)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Failed == "" || !a.Full || a.Acked < 100 {
+	if a.Failed == "" || !a.Full || a.Acked < 50 {
 		t.Fatalf("%+v", a)
 	}
 	mount("-o", "remount,size=96m", dir)
 	r := VerifyFull(t.Context(), j, a)
 	a.Result = &r
 	t.Logf("%+v, result %+v", a, r)
-	v := JudgeFull([]FullAttempt{a, a, a, a})
+	v := together(JudgeFull([]FullAttempt{a, a, a, a}))
 	switch {
 	case r.Outcome == OutcomeOK && v.Verdict == Fail, r.Outcome == OutcomeTorn && v.Verdict != Fail:
 		t.Errorf("%+v", v)
 	case r.Outcome != OutcomeOK && r.Outcome != OutcomeTorn:
 		t.Errorf("the volume is %s: %s", r.Outcome, r.Error)
-	case r.Outcome == OutcomeTorn && !a.Inside():
-		t.Error("half a frame, but not counted as inside a frame")
+	}
+	if inside, known := a.place(); !inside || !known {
+		t.Errorf("no write failed inside a frame: %s", a.WriteFailure)
 	}
 	if r.Outcome == OutcomeTorn && !strings.Contains(strings.Join(v.Why, " "), "gc5") {
 		t.Errorf("the verdict does not name gc5: %+v", v)

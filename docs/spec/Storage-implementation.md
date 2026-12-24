@@ -2,7 +2,7 @@
 
 > **What:** The boundary of the local backing-store implementation
 > internal/storage. **When:** Before changing storage operations, allocation
-> or publication primitives. **Sections:** Semantic operations; Allocation and
+> or the catalog image codec. **Sections:** Semantic operations; Allocation and
 > crash behavior; Immutable publication primitives. This summary is not
 > normative; the text below decides.
 
@@ -104,7 +104,9 @@ object-directory existence; `Limits.Objects` bounds live objects and pending
 reservations (retired identities are counted, not limited, since S4b). A reservation is an immutable, synced
 `staging/<operation-uuid>/allocation.json` record containing magic
 `HOMELABFS-ALLOCATION`, major `1`, operation UUID and object ID. Its directory and
-parent are synced. Repeated allocation for the same operation returns the same
+parent are synced. It is written as `allocation.json.tmp` and renamed (task
+7d5); a leftover of that name reserves nothing. An unfinished record of an older
+version is refused by name, because the identity it held is unknown. Repeated allocation for the same operation returns the same
 identity. Collisions retry within a bounded attempt budget; retained descriptors
 and reservations prevent deliberate reuse. A reservation cannot be consumed by
 another creation operation.
@@ -135,30 +137,19 @@ descriptor, then replayed through the complete selected ordered suffix.
 
 ## Immutable publication primitives
 
-`StageCheckpoint` verifies the supplied image against the current catalog and
-payloads, syncs them, and writes/syncs immutable `catalog.json` and `manifest.json`
-in private checkpoint staging. A successful staging attempt freezes local apply
-at that cut. A failed attempt after installing this gate retains it and evidence
-for retry/recovery. The caller must also retain its external closure gate.
-
-`PublishCheckpoint` renames the complete staged directory into `checkpoints/`
-and syncs both parents. `PublishCurrent` revalidates the installed cut and exact
-manifest, writes/syncs a fresh `CURRENT.tmp-<publication-uuid>`, renames it over
-`CURRENT`, and syncs the root before releasing the local apply gate.
-`ReadCurrent` validates pointer, manifest and catalog lengths/hashes without
-claiming journal acceptance or distributed authority. Old checkpoint directories,
-staging and old journal evidence are never deleted by these helpers.
-
-The manifest includes a checkpoint UUID, volume/root IDs, exact cut, catalog
-length/SHA-256 and opaque canonical-base64 external dependency bytes. The caller
-must durably protect matching journal acceptance and closure evidence before
-`PublishCurrent`. No helper advances retention or publishes a closure peer.
-The later checkpoint engine must implement acceptance pairing, complete closure
-fan-out, predecessor selection and interrupted-publication reconciliation.
+Task p55 removed the helpers that staged a catalog and manifest, renamed them
+into `checkpoints/` and moved `CURRENT`. Nothing but their tests called them.
+The storage core replaced them: the committer writes the catalog and its
+checkpoint record to `index.db` in one transaction (synced only with
+`Config.Reuse` on; otherwise the index is a derived cache) and reads the record
+back before it counts ([storage core](../design/Storage-core.md)). `Open` still
+admits files of those names, ignores them and leaves them unchanged. What
+remains of the publication file are the allocation reservations above and the
+exclusive, synced write of immutable identity files.
 
 `EncodeImage(image, limits)` and `DecodeImage(bytes, limits)` apply the same
 configured catalog and byte limits. Zero fields select the default caps; larger
-explicitly admitted caps are retained through export, encoding and publication.
+explicitly admitted caps are retained through export and encoding.
 
 Catalog JSON uses magic `HOMELABFS-CATALOG`, major/minor `1/0`, exact canonical
 UUID strings, sorted object/entry/pin/allocation/receipt/payload arrays, integer
@@ -172,5 +163,5 @@ unsigned `Nanoseconds`; no floating-point or apply-time conversion occurs.
 Local tests cover Linux OS temp roots and the VFS crash simulator, primitive
 retries, replacement lifetime, allocation collisions, raw name bytes, strict
 markers/catalogs, unsafe physical trees, foreign dependency gates, dirty baseline
-rejection, complete ordered suffixes and immutable publication crash windows.
+rejection, complete ordered suffixes and old checkpoint files left untouched.
 They establish no lab, FreeBSD kernel, distributed-recovery or FUSE evidence.

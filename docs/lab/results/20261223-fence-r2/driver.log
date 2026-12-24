@@ -1,0 +1,183 @@
+== 2026-12-23T10:07:16Z facts apply=0 pid 3017345
+PASS every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 23 00:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 28 ms; wg0 active 7267 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 14993602424 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+RESULT PASS facts
+== 2026-12-23T10:07:36Z install apply=0 pid 3018143
++ ssh-keygen -t ed25519 -f ~/hfs-fence-20261223-r2/key (this run only)
++ mkdir -m 0700 /var/db/homelabfs-fence
++ mkdir -m 0700 /var/db/homelabfs-fence/bin /var/db/homelabfs-fence/launch
++ touch /var/db/homelabfs-fence/lock
++ upload ~/git/homelabfs-fence/internal/fencebroker/sshexec/hfs-fence-host.sh
++ f3: fence-host.sh install-finish fence-20261223-r2 1c70a222e55c94b43eecc94c82bdbd9afa6b7778591b1ead6a5b278b83c01d78 KEY apply
++ hfs-fence preflight, which must be refused because Rocky runs
+RESULT DRY RUN install: nothing was done
+== 2026-12-23T10:07:37Z install apply=1 pid 3018790
++ mkdir -m 0700 /var/db/homelabfs-fence
++ mkdir -m 0700 /var/db/homelabfs-fence/bin /var/db/homelabfs-fence/launch
++ touch /var/db/homelabfs-fence/lock
++ chown root:wheel /var/db/homelabfs-fence/bin/hfs-fence-host.new
++ chmod 0500 /var/db/homelabfs-fence/bin/hfs-fence-host.new
++ mv /var/db/homelabfs-fence/bin/hfs-fence-host.new /var/db/homelabfs-fence/bin/hfs-fence-host
+OK installed; key line enabled
+PASS refused: rocky is "
+RESULT PASS install
+== 2026-12-23T10:07:40Z window apply=0 pid 3019462
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14996371440 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
++ vms.sh --approved-action stop-rocky
+PASS the look at f3's processes is 5 s old where Rocky's stop would be asked for, limit 60
+== case clean-stop
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ clean-stop, as in the run-sheet; then stop hfs-test0 gracefully if it still runs
+== case changed-launch
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ changed-launch, as in the run-sheet; then stop hfs-test0 gracefully if it still runs
+== case lost-supervisor
++ lost-supervisor, as in the run-sheet; then stop hfs-test0 gracefully if it still runs
+== case hung-guest
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ hung-guest, as in the run-sheet; then stop hfs-test0 gracefully if it still runs
+== case lost-connection
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ lost-connection, as in the run-sheet; then stop hfs-test0 gracefully if it still runs
+== finish
++ f3: fence-host.sh key-off fence-20261223-r2 KEY apply
++ if this run's hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it
++ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt
+Rocky on f3 now: running. A dry run starts nothing: only finish --apply does
+RESULT DRY RUN window: nothing was done
+== 2026-12-23T10:08:21Z window apply=1 pid 3020928
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14996944864 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+== case clean-stop
+hfs-test0 runs: pid 48227, start Wed_Dec_23_10:08:41_2026
+OK slowest vm list 0.15 s (limit 1.5; arm fails at about 2)
+enrolled 1 guest(s); launch guard: none
+PASS refused: "rocky" is not enrolled
+PASS refused: target refused: "rocky"
+result: STOPPED 1 False hfs-test0 (rc 0)
+PASS case clean-stop
+== case changed-launch
+hfs-test0 runs: pid 56535, start Wed_Dec_23_10:09:11_2026
+PASS refused: changed since enrolment
+PASS case changed-launch
+== case lost-supervisor
+enrolled 1 guest(s); launch guard: none
++ kill -STOP 56535
+OK suspended 56535
++ pkill -KILL -fx pwait -v 56535
++ kill -CONT 56535
+OK continued 56535
+result: UNKNOWN 1 False hfs-test0 (rc 1)
+PASS case lost-supervisor
+== case hung-guest
+hfs-test0 runs: pid 80344, start Wed_Dec_23_10:11:32_2026
+enrolled 1 guest(s); launch guard: none
++ kill -STOP 80344
+OK suspended 80344
+result: UNKNOWN 1 False hfs-test0 (rc 1)
++ kill -CONT 80344
+OK continued 80344
+the guest powered off after SIGCONT
+PASS case hung-guest
+== case lost-connection
+hfs-test0 runs: pid 5288, start Wed_Dec_23_10:14:03_2026
+enrolled 1 guest(s); launch guard: none
+result: STOPPED 1 False hfs-test0 (rc 0)
+observations: 36, lost: 34
+PASS case lost-connection
+== finish
+OK authorized_keys is byte-identical to before
+admission: available 15176659312 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 51 ms; wg0 active 7023 ms after boot
+PASS Rocky is healthy
+RESULT PASS window
+== 2026-12-23T10:15:37Z uninstall apply=0 pid 3035203
++ f3: fence-host.sh key-off fence-20261223-r2 KEY apply
++ f3: fence-host.sh remove fence-20261223-r2 apply
++ rm -f ~/hfs-fence-20261223-r2/key ~/hfs-fence-20261223-r2/key.pub
+RESULT DRY RUN uninstall: nothing was done
+== 2026-12-23T10:15:50Z uninstall apply=1 pid 3035904
+OK key line is not there
+OK no lifecycle call runs
+OK vm list hfs-test0: Stopped
+OK no vmm context hfs-test0
+OK no process names hfs-test0
+OK vm list hfs-test1: Stopped
+OK no vmm context hfs-test1
+OK no process names hfs-test1
+OK vm list hfs-test2: Stopped
+OK no vmm context hfs-test2
+OK no process names hfs-test2
++ rm -f /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832/armed /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832/identity /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832/pwait.err /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832/pwait.out /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832/stop.3263011f3c4faf3781eeeaada1f96b64e6e4e1b9a0d461d8faff4d61f7ef0d98.1
++ rmdir /var/db/homelabfs-fence/launch/31976d82aa414035a82911b2e2502832
++ rm -f /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/armed /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/exit /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/identity /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/pwait.err /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/pwait.out /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac/stop.8fc2e6d31d971b074c8eb95fb9813593511649ca79ef568ac5542a0b4dd2ba69.1
++ rmdir /var/db/homelabfs-fence/launch/a2553ad50af642f0931de6f88223ccac
++ rm -f /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/armed /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/exit /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/identity /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/pwait.err /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/pwait.out /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f/stop.faaa61feb114054143bdff795e180082ab6dc91cfeff78dc0b545f833ccdb2b2.1
++ rmdir /var/db/homelabfs-fence/launch/a50ac347ba764b149e9eb9753c341c2f
++ rm -f /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/armed /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/exit /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/identity /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/pwait.err /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/pwait.out /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26/stop.0810e7e4783c85f10047c969cdeb9936ffcca41959fbe5e9fe69053fb1b2b428.1
++ rmdir /var/db/homelabfs-fence/launch/c6978ba8a20949a89e5d477a6494bb26
++ rm -f /var/db/homelabfs-fence/bin/hfs-fence-host /var/db/homelabfs-fence/bin/hfs-fence-host.new /var/db/homelabfs-fence/lock /var/db/homelabfs-fence/authorized_keys.before
++ rmdir /var/db/homelabfs-fence/launch /var/db/homelabfs-fence/bin
++ rm -f /var/db/homelabfs-fence/exercise-run
++ rmdir /var/db/homelabfs-fence
+OK /var/db/homelabfs-fence removed
+RESULT PASS uninstall

@@ -48,7 +48,7 @@ func images(names []string) int {
 
 // TestSuspendWritesOneImage (storage step S4a, plan 2.1): applying effects
 // writes no catalog image and no APPLIED, at replay and at every Advance;
-// only a controlled suspend (the frozen 9p restart) publishes one image and
+// only a controlled suspend (the restart of the removed 9p path) publishes one image and
 // APPLIED, a second suspend without a commit between reuses that image, and
 // the published cut reopens through the barriered restart.
 func TestSuspendWritesOneImage(t *testing.T) {

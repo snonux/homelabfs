@@ -1,0 +1,5 @@
+2026-12-23T15:55:48Z available 12876548592 abd_chunk:             4096,      0, 2183377,  377946,11922949,   0,   0,   0
+debug.uma_reclaim: 0 -> 0
+rc 0
+2026-12-23T15:55:48Z available 14864271856 abd_chunk:             4096,      0, 2183377,     242,11922949,   0,   0,   0
+all pools are healthy

@@ -1,0 +1,27 @@
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 51775
+RSS 25500
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"225e8fe6-fec0-11f1-af77-e8ff1ed7f3d7","generation":"383cabcc-da96-40a0-af56-b206b3f242ed","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":2,"refused_connections":0,"limited_connections":0,"calls":7,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean
+JAIL up
+LIFETIME life-1 MODE run
+ALIVE yes PID 51775
+RSS 28476
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"225e8fe6-fec0-11f1-af77-e8ff1ed7f3d7","generation":"383cabcc-da96-40a0-af56-b206b3f242ed","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":4,"refused_connections":0,"limited_connections":0,"calls":41,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 1 s
+VOLUME /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean
+JAIL up
+LIFETIME life-2 MODE run
+ALIVE yes PID 52306
+RSS 29128
+SWAP 0
+READY {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"225e8fe6-fec0-11f1-af77-e8ff1ed7f3d7","generation":"a3ad0273-41ca-48bf-a1df-ab67ac2545b9","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+NFSSTATUS {"enabled":true,"listen":"172.31.254.1:32049","client":"172.31.254.2","max_connections":4,"logical_bytes":67108864,"epoch":1,"serving":true,"domain_closed":false,"open_connections":1,"accepted_connections":3,"refused_connections":0,"limited_connections":0,"calls":19,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0}
+HEARTBEAT age 0 s

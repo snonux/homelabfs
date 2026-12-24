@@ -25,13 +25,23 @@ type view struct {
 // Check validates one normal 3.0 stream message. It denies everything without
 // installed authority, every 1.0-only stream kind, any frame naming a launch
 // other than its node's installed expected incarnation, unbound sessions, and anything other than SessionManifest,
-// SessionReady and historical forwarding before both READYs.
+// SessionReady, FormationVote, EarlierDataChecked and historical forwarding
+// before both READYs.
 func (a *Authorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
 	err := a.check(peer, f, d)
 	if err != nil {
 		a.emit(secevent.AuthzFrameDenied, peer, f.Kind, d)
 	}
 	return err
+}
+
+// AwaitsReady reports whether f is a live message from an admitted peer on a
+// session whose manifests are declared and that is not READY here. It may have
+// overtaken the peer's READY, which travels on the control class. It permits
+// nothing: whoever holds such a frame calls Check once the session is READY.
+func (a *Authorizer) AwaitsReady(peer cluster.Identity, f transport.Frame) bool {
+	v, err := a.snapshot(peer, f, transport.Incoming)
+	return err == nil && f.Class == transport.Live && v.session.declared && !v.session.ready
 }
 
 func (a *Authorizer) check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
@@ -131,6 +141,8 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Sequencer, Reader)
 	case record.FormationVote:
 		return v.formationVote(p)
+	case record.EarlierDataChecked:
+		return v.earlierDataChecked()
 	case record.SnapshotAsk:
 		return v.snapshotPair(v.sender, v.receiver)
 	case record.SnapshotAnswer:
@@ -147,6 +159,17 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Sequencer, Origin)
 	}
 	return fmt.Errorf("unknown control body")
+}
+
+// earlierDataChecked (9d5, 6a) is a node's word about its own disk, to the
+// installed sequencer only. It follows the sender's READY, before the
+// sequencer's may have come back, so it needs none. It lets the sequencer grant;
+// the header check above binds it to this launch, session and authority.
+func (v view) earlierDataChecked() error {
+	if v.receiver != v.auth.authority.Sequencer {
+		return fmt.Errorf("a check for earlier data goes only to the installed sequencer")
+	}
+	return nil
 }
 
 // formationVote (W1, z45): votes pass only on a lifetime with formation
@@ -316,7 +339,7 @@ func (v view) acceptance(r record.NormalRecord) error {
 // The transport codec enforces it too; Check does not rely on the caller.
 func controlClass(p any) transport.Class {
 	switch p.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
 		return transport.Control
 	}
 	return transport.Live

@@ -7,5 +7,3 @@
 # line, so keep it out of the reason); the split removes it with the doc:
 #   margin PATH: +N lines / +M bytes, reason, YYYY-MM-DD
 # Checked by check_doc_size.py.
-1415 104597 docs/design/Storage-core.md
-margin docs/design/Storage-core.md: +5 lines / +772 bytes, 4.1 reconciled with the S4b code (pinobj P17, record hash separator, orph, HFSIDX 2 row; review s4b1), 2026-12-18

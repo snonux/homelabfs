@@ -224,6 +224,9 @@ type Image struct {
 	Retired  []Descriptor
 	Receipts []Receipt
 	Payloads []Payload
+	// ReceiptFloor is the sequence at and below which Receipts has none any more. Only an
+	// image of a logical view may have one (floored.go).
+	ReceiptFloor uint64
 }
 
 // Store serializes catalog publication and payload I/O. After an I/O error its
@@ -235,7 +238,6 @@ type Store struct {
 	config        Config
 	position      fsapi.Position
 	ready         bool
-	checkpoint    fsapi.UUID
 	// idx is the HFSIDX 2.0 index: the block checksums (bucket sum, written
 	// by the worker) and the committed catalog (written by the committer);
 	// a derived cache at S4, rebuilt at every start. digests caches one
@@ -256,12 +258,19 @@ type Store struct {
 	// reread (nil before the first commit of this index): status reads it
 	// without the store mutex.
 	committed atomic.Pointer[index.Checkpoint]
+	// payloadsSynced is the journal frame of the last cut whose payload files
+	// C1 synced (PayloadsSynced). It decides nothing here.
+	payloadsSynced atomic.Uint64
 	// redo is set while a reused store redoes its journal suffix (S5,
 	// R7): no cut, so the suffix is committed once, at its end (R8).
 	redo bool
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool
+	// anchorFloor is the floor that this commit takes (AnchorFloor), else zero.
+	anchorFloor index.Mark
+	// cutWanted makes the next applied operation cut (RequestCut, ub5).
+	cutWanted bool
 	// closeEnd is the journal end a clean stop names (CloseClean, S6b):
 	// the final commit deletes the guard when its record names it.
 	closeEnd uint64

@@ -1,0 +1,4 @@
++ kill -TERM 30965
+exit status 0
+G8 window: refuse-all in 30 s unless release
++ kill -TERM 31331

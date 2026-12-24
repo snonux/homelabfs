@@ -114,6 +114,33 @@ class Acks(Local):
         _, have = self.run_gate('acks-check')
         self.assertPass(self.judged('G10', 'revoked', acks=acks, check=have))
 
+    def test_a_wal_database_maps_a_file_of_the_mount(self):
+        """Batch review 8, B1: so a page that the server does not give is a SIGBUS, and
+        what the driver then sees of the workload is status 135."""
+        import sqlite3
+        db = sqlite3.connect(str(self.dir / 'wal.db'))
+        self.addCleanup(db.close)
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('CREATE TABLE t (i INTEGER)')
+        self.assertIn(str(self.dir / 'wal.db-shm'), Path('/proc/self/maps').read_text())
+        child = 'import os, signal; signal.signal(signal.SIGBUS, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGBUS)'
+        p = subprocess.run(['bash', '-c', 'set -o pipefail; "$0" -c "$1" | tee /dev/null', sys.executable, child], stderr=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, ev.SIGBUS_STATUS)
+
+    def test_g9_the_guests_own_disk_is_full(self):
+        """The copy for the direct check is on the guest's /var/tmp: its ENOSPC is not
+        the server's, and the database is still checked in place."""
+        self.run_gate('sqlite-paced')
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        for target in ('tempfile.TemporaryDirectory', 'Path.write_bytes'):
+            with self.subTest(target), mock.patch.object(gc.tempfile if 'temp' in target else gc.Path, target.split('.')[1], side_effect=full):
+                rc, out = self.run_gate('sqlite-check')
+                r = json.loads(out.splitlines()[-1][7:])
+                self.assertEqual((rc, r['local'], r['direct_integrity'], r['integrity'], r['rows']), (1, 'ENOSPC', None, 'ok', 500), out)
+        with mock.patch.object(gc.base, 'read_direct', side_effect=full):  # the server's own
+            r = json.loads(self.run_gate('sqlite-check')[1].splitlines()[-1][7:])
+            self.assertEqual((r.get('error'), r.get('local')), ('ENOSPC', None))
+
     def test_g10_a_mount_that_still_works_after_the_error_fails(self):
         real, n = os.pwrite, [0]
 

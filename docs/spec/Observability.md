@@ -4,8 +4,9 @@
 > frontiers, lag and alert rules. **When:** Before adding a metric, readiness
 > rule or alert. **Sections:** Principles; Exposition and listener (Gap 10,
 > decision); Naming, units and labels; Scrape health; Liveness and readiness;
-> The five frontiers and origin durable sources; Retention, replica lag and
-> capacity; Original request counts and D10 placement counters; and 4 more.
+> History use; The five frontiers and origin durable sources; Retention,
+> replica lag and capacity; Original request counts and D10 placement counters;
+> and 4 more.
 > This summary is not normative; the text below decides.
 
 Status: specification, task `515` (SN12 of the layer-3 split, parent `qr3`),
@@ -175,6 +176,7 @@ All families use the prefix `homelabfs_`, base units (`_bytes`, `_seconds`,
 | `level` | `admit`, `throttle`, `pause` | 3 |
 | `condition` | `alive`, `recovery_ready`, `serving_ready`, `serving_admitted` | 4 |
 | `admin_state` | `RECOVERING`, `SERVING`, `BLOCKED` | 3 |
+| `limit` | `operations`, `frames`, `bytes`, `segments`, `reservations` | 5 |
 | `phase` | restart phase name (`recovery.Phase.String()`) | 7 |
 | `hold` | `running`, `waiting`, `needs_operator`, `quarantined` | 4 |
 | `kind` | request kind, see request counters | 8 |
@@ -215,7 +217,7 @@ family is absent, not zero.
 | `homelabfs_snapshot_age_seconds` | gauge | `volume` | Age of the published snapshot the exposition was built from. |
 | `homelabfs_operation_age_seconds` | gauge | `volume` | Time the volume's worker has been in its present operation, 0 when idle (`fsservice.Service.OperationAge`, read at the scrape); absent without a volume worker (p15). |
 | `homelabfs_frontend_serving` | gauge 0/1 | `volume` | `nfs-serve` only: 1 while the listener is open and the authority admits volume calls; 0 before, during a hold, with a closed domain and while closing (p15). With `nfs_csi` also 0 without a current claim, so while unstaged. |
-| `homelabfs_csi_guest_refused` | gauge 0/1 | `volume` | Only with `guest_vm`: 1 from a CSI `Stage` that was refused because its guest was [not proved](CSI-records.md#the-named-vm-is-the-nfs-client-cc5), until one is proved. It stays 1 if nobody asks again. No rule uses it yet (cc5). |
+| `homelabfs_csi_guest_refused` | gauge 0/1 | `volume` | Only with `guest_vm`: 1 from a CSI `Stage` that was refused because its guest was [not proved](CSI-records.md#the-named-vm-is-the-nfs-client-cc5), until one is proved. It stays 1 if nobody asks again. |
 | `homelabfs_metrics_dropped_series_total` | counter | `volume`, `reason` (`origin_cap`, `series_budget`, `reply_bound`) | Series not emitted from that volume's reply because of a bound. |
 
 ## Liveness and readiness
@@ -244,6 +246,24 @@ Kubernetes or supervisor probes, if any are added later, use: liveness ←
 `serving_ready` and `serving_admitted` (`homelabfs health` adds the ages and
 the front end: [daemon wiring](Observability-daemon-wiring.md)). Killing a process because `recovery_ready` or `serving_ready`
 is 0 destroys useful RAM and is forbidden (`docs/Recovery.md:34-42`).
+
+## History use
+
+Source: `VolumeStatus.History` of the volume's own row (task `ec5`), absent
+without a volume worker. The [tiers](Durability/02-journal-verification-and-limits.md)
+say what stops where; what to do is in
+[daemon wiring](Observability-daemon-wiring.md#when-a-volume-fills-its-history).
+On a blocked volume the use can be up to one segment and two frames low (the
+append that failed); nothing is admitted there, and the next start is exact.
+
+| Family | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `homelabfs_history_use` | gauge | `volume`, `limit` | What admission counts against the limit: what is there plus the releases and reclaims still owed. |
+| `homelabfs_history_growth_limit` | gauge | `volume`, `limit` | Use at which growing commands stop; one that would pass it is refused. |
+| `homelabfs_history_limit` | gauge | `volume`, `limit` | The limit a restart enforces. For `bytes` the smaller of the apply and the journal limit. |
+| `homelabfs_history_first_limit` | gauge 0/1 | `volume`, `limit` | One-hot: the largest use / growth limit, so the first one reached if the volume keeps filling in the same proportions. |
+| `homelabfs_unreclaimable_orphans` | gauge | `volume` | Removed files for whose reclaim the history had no room when last tried. Only files with more releases than one frame cites (4,096, or what a segment holds): the room of their shortened reclaim is not reserved. Orphans that wait for a pin or reference are not counted. |
+| `homelabfs_unreclaimable_orphan_bytes` | gauge | `volume` | Their logical sizes. |
 
 ## The five frontiers and origin durable sources
 
@@ -306,6 +326,7 @@ Sources: `retention.Report`, `StreamReport`, `ReplicaBacklog`, `Position`,
 | `homelabfs_admission_reasons` | gauge | `volume`, `reason` | Count of backpressure causes by the branch that raised them in `internal/retention/backpressure.go:17-59`: `capacity_unknown`, `reserve_exhausted`, `reserve_near`, `queue_missing`, `queue_duplicate`, `queue_invalid`, `queue_over_limit`, `queue_full`, `queue_high_water`. `Backpressure.Reasons` is free text today; SN13 must not parse it. A typed reason code beside the text is a prerequisite (a small retention change outside SN12); until then this family is absent. |
 | `homelabfs_sender_queue_bytes` | gauge | `volume`, `replica` | `Queue.Bytes`; `homelabfs_sender_queue_limit_bytes` carries `Limit`. |
 | `homelabfs_journal_dataset_bytes` | gauge | `volume`, `field` ∈ {`total`,`used`,`reserve`,`max_record`,`throttle_margin`} | `retention.Input.Capacity`, from the daemon's own statfs of the journal dataset and its configuration. |
+| `homelabfs_journals_left` | gauge | `volume`, `limit` ∈ {`streams`,`checkpoint_room`} | `normalnode.JournalsLeft`: how many more journals fit before trims (`streams`) or new work (`checkpoint_room`, only with retention) stop ([bounds](Checkpoints-W3-cleanup.md#how-many-journals-an-epoch-has-room-for)). |
 
 **Pool free space and snapshot-held space (no HomelabFS source).** ZFS
 snapshots and pool accounting are external (`docs/Journal-storage.md:133`).
@@ -372,6 +393,7 @@ and canary runs.
 | blocked cleanup reason | `HomelabFSRetentionBlocked` | `homelabfs_retention_blocked_streams > 0` or `homelabfs_retention_reasons{unknown="true"} > 0` | 30m |
 | active transfer pins | `HomelabFSTransferPinStuck` | `homelabfs_retention_pins{category="transfer"} > 0` | 6h |
 | dataset free space | `HomelabFSJournalDatasetLow` | Same formula as `internal/retention/backpressure.go:20-23`, from `homelabfs_journal_dataset_bytes` by `field`: page when `total − used − reserve < max_record` (admission pauses), warn when `total − used − reserve − max_record < throttle_margin` (admission throttles), and early-warn below 2 × `throttle_margin`. It does not depend on `homelabfs_admission_reasons`, which is absent until the typed reason code exists. | 5m |
+| room for more journals (hc5) | `HomelabFSJournalsLeftLow` | `homelabfs_journals_left < 16`; page at 0 | 5m |
 | pool free space | `HomelabFSPoolLow` | external ZFS exporter series (see above) | 5m / 15% |
 | snapshot-held space | `HomelabFSSnapshotHeld` | external ZFS exporter series | 1h / profile |
 | pause admission before exhaustion | `HomelabFSAdmissionPaused` | `homelabfs_admission_level{level="pause"} == 1` | 0m (page); `throttle` at 10m (warn) |
@@ -389,7 +411,10 @@ Readiness, frontier and placement rules (not in `Journal-storage.md:113`):
 | `HomelabFSFrontierUnknown` | `homelabfs_frontier_known == 0` while `serving_ready == 1` | 10m |
 | `HomelabFSPlacementIncomplete` | `increase(homelabfs_placement_incomplete_total[30m]) > 0` | warn only; placement is advisory |
 | `HomelabFSMetricsDropped` | `increase(homelabfs_metrics_dropped_series_total[1h]) > 0` | warn |
+| `HomelabFSHistoryFilling` | `homelabfs_history_use / homelabfs_history_growth_limit` above 0.8 (warn) or 0.95 (page) | 0m |
+| `HomelabFSOrphansUnreclaimable` | `homelabfs_unreclaimable_orphans > 0` | 1h (warn) |
 | `HomelabFSCSICredentialsExpire` | `homelabfs_csi_credentials_expiry_timestamp_seconds - time()` below 14 days (warn) or 2 days (page); from the [CSI node service](CSI-driver.md#metrics), not the daemon | 15m |
+| `HomelabFSCSIGuestRefused` | `homelabfs_csi_guest_refused == 1`; what to do: [runbook](CSI-records.md#runbook) | 10m (warn) |
 
 No rule restarts, fences or kills anything; alerts notify. Installing the rule
 file into the f3s Prometheus is outside SN13 and outside this project's
@@ -400,8 +425,8 @@ lab-only scope until the owner approves it.
 Decided 2026-12-13 under the owner's delegation; the owner may override. These
 settle points the sections above left open; `internal/metrics` implements them.
 
-- **Drop order.** The section order is health, readiness, frontiers,
-  retention, placement. Health families (`homelabfs_build_info`,
+- **Drop order.** The section order is health, readiness, history use,
+  frontiers, retention, placement. Health families (`homelabfs_build_info`,
   `homelabfs_up`, `homelabfs_snapshot_age_seconds`,
   `homelabfs_operation_age_seconds`, `homelabfs_frontend_serving`,
   `homelabfs_metrics_dropped_series_total`) are never dropped; the others are

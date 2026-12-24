@@ -50,6 +50,28 @@ func TestCopyEvidence(t *testing.T) {
 	kept("a copy in conflict")
 }
 
+// A copy can be read without a checkpoint of this lifetime, but not one that is
+// missing or in conflict.
+func TestCopy(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	f := newForeign(t, origins[0])
+	if _, err := l.rcv.Copy(f.stream); !errors.Is(err, ErrCopyUnusable) {
+		t.Fatalf("no copy: %v", err)
+	}
+	l.ingest(f.next())
+	l.ingest(f.next())
+	src, err := l.rcv.Copy(f.stream)
+	if err != nil || src.Next() != 3 {
+		t.Fatal(src, err)
+	}
+	r := f.record(2)
+	r.Operation = id(99)
+	l.ingest(f.encode(r))
+	if _, err := l.rcv.Copy(f.stream); !errors.Is(err, ErrCopyUnusable) {
+		t.Fatalf("a copy in conflict: %v", err)
+	}
+}
+
 // The copy is reopened when the trim changed files, also when it failed, and
 // a copy that does not reopen takes no other copy with it.
 func TestTrimCopy(t *testing.T) {

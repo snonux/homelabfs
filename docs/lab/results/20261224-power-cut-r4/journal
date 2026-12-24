@@ -1,0 +1,41 @@
+2026-12-24T09:29:24Z intent rocky-stopped
+2026-12-24T09:29:28Z result rocky-stopped rc=0
+2026-12-24T09:29:30Z intent guest-started
+2026-12-24T09:29:40Z intent clean power-cut-20261223-r4
+2026-12-24T09:31:46Z intent cut 01 of pid 35867
+2026-12-24T09:32:00Z result cut 01
+2026-12-24T09:32:01Z intent guest-started
+2026-12-24T09:32:27Z intent cut 02 of pid 39219
+2026-12-24T09:32:44Z result cut 02
+2026-12-24T09:32:45Z intent guest-started
+2026-12-24T09:33:11Z intent cut 03 of pid 42268
+2026-12-24T09:33:24Z result cut 03
+2026-12-24T09:33:25Z intent guest-started
+2026-12-24T09:33:49Z intent cut 04 of pid 45393
+2026-12-24T09:34:07Z result cut 04
+2026-12-24T09:34:09Z intent guest-started
+2026-12-24T09:34:33Z intent cut 05 of pid 48507
+2026-12-24T09:34:46Z result cut 05
+2026-12-24T09:34:48Z intent guest-started
+2026-12-24T09:35:14Z intent cut 06 of pid 51556
+2026-12-24T09:35:28Z result cut 06
+2026-12-24T09:35:30Z intent guest-started
+2026-12-24T09:35:57Z intent cut 07 of pid 54695
+2026-12-24T09:36:11Z result cut 07
+2026-12-24T09:36:12Z intent guest-started
+2026-12-24T09:36:39Z intent cut 08 of pid 57922
+2026-12-24T09:36:55Z result cut 08
+2026-12-24T09:36:56Z intent guest-started
+2026-12-24T09:37:20Z intent cut 09 of pid 61090
+2026-12-24T09:37:35Z result cut 09
+2026-12-24T09:37:36Z intent guest-started
+2026-12-24T09:38:02Z intent cut 10 of pid 64139
+2026-12-24T09:38:17Z result cut 10
+2026-12-24T09:38:19Z intent guest-started
+2026-12-24T09:38:44Z intent cut 11 of pid 67256
+2026-12-24T09:38:58Z result cut 11
+2026-12-24T09:39:00Z intent guest-started
+2026-12-24T09:39:28Z intent cut 12 of pid 70373
+2026-12-24T09:39:42Z result cut 12
+2026-12-24T09:39:44Z intent guest-started
+2026-12-24T10:07:30Z intent rocky-started

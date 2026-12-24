@@ -1,0 +1,132 @@
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 14787,
+ "p50_us": 34150,
+ "p99_us": 90499,
+ "max_us": 151328
+}
+RESULT recordsize 4K payload repeat 1: 212408 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-4K-1	35958784	35509760	1.00
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 115574,
+ "p50_us": 30410,
+ "p99_us": 55142,
+ "max_us": 126491
+}
+RESULT recordsize 4K index repeat 1: 133020 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-4K-1	11010048	5123584	1.00
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 13986,
+ "p50_us": 31779,
+ "p99_us": 75888,
+ "max_us": 89792
+}
+RESULT recordsize 16K payload repeat 1: 209924 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-16K-1	34697216	35231232	1.02
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 115092,
+ "p50_us": 30088,
+ "p99_us": 52084,
+ "max_us": 84337
+}
+RESULT recordsize 16K index repeat 1: 129020 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-16K-1	9035776	5085696	1.66
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 12337,
+ "p50_us": 25127,
+ "p99_us": 109169,
+ "max_us": 298128
+}
+RESULT recordsize 128K payload repeat 1: 223688 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-128K-1	34291712	35194368	1.02
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 117854,
+ "p50_us": 30020,
+ "p99_us": 65641,
+ "max_us": 437022
+}
+RESULT recordsize 128K index repeat 1: 129740 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-128K-1	8429568	5184000	2.01
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 15342,
+ "p50_us": 32572,
+ "p99_us": 131611,
+ "max_us": 430205
+}
+RESULT recordsize 128K payload repeat 2: 227048 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-128K-2	34291712	35194368	1.02
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 119020,
+ "p50_us": 30357,
+ "p99_us": 62713,
+ "max_us": 429180
+}
+RESULT recordsize 128K index repeat 2: 130764 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-128K-2	8515584	5187584	2.01
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 15029,
+ "p50_us": 31801,
+ "p99_us": 102537,
+ "max_us": 147169
+}
+RESULT recordsize 16K payload repeat 2: 210052 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-16K-2	34705408	35231232	1.02
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 127231,
+ "p50_us": 31654,
+ "p99_us": 68012,
+ "max_us": 453696
+}
+RESULT recordsize 16K index repeat 2: 131012 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-16K-2	9027584	5101056	1.65
+{
+ "kind": "payload",
+ "commands": 400,
+ "bytes": 26214400,
+ "ms": 14107,
+ "p50_us": 31829,
+ "p99_us": 80299,
+ "max_us": 99152
+}
+RESULT recordsize 4K payload repeat 2: 213668 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/payload-4K-2	35954688	35509760	1.00
+{
+ "kind": "index",
+ "commands": 4000,
+ "bytes": 101600,
+ "ms": 119486,
+ "p50_us": 30117,
+ "p99_us": 62094,
+ "max_us": 753247
+}
+RESULT recordsize 4K index repeat 2: 132964 KiB written to the disk
+hfsdata0/pc-power-cut-20261224-r4/bench/index-4K-2	11063296	5113856	1.00

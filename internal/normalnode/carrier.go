@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -42,8 +43,9 @@ import (
 //   - A REQUEST is refused unless a Planner is configured (G-09).
 //   - A message to the local launch is refused: an O = A loopback is not a
 //     transport session and is not carried.
-//   - RequestReply and ReadReply go to Observe; nil drops them. CANCEL,
-//     CANCEL_REPLY and barriers are not routed and close the session.
+//   - RequestReply and ReadReply go to Observe; nil drops them. Barriers are not
+//     routed and close the session, and so do CANCEL and CANCEL_REPLY without
+//     the client path.
 //   - Binding is the closure ID; the inbox holds at most maxInbox messages,
 //     and a full inbox closes the session the message arrived on.
 type SessionCarrier struct {
@@ -57,9 +59,13 @@ type SessionCarrier struct {
 	// session. It runs on the worker and must not wait. Set before the first
 	// session.
 	progress func(from record.Launch, session record.UUID, frame []byte) error
+	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
+	// the transport's write deadline. Set before the first session.
+	limit time.Duration
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node
+	early   map[fsapi.UUID][]inbound    // by session, before the peer's READY (receive)
 	inbox   []inbound
 	closing []fsapi.UUID // sessions to close on the worker
 	lastErr error
@@ -106,8 +112,11 @@ type carrierLink struct {
 	link   Link
 }
 
+// inbound is one message. on is the registration it arrived on: a later session
+// may have the same ID, which the peer can choose, and does not get it.
 type inbound struct {
 	session fsapi.UUID
+	on      *carrierLink
 	frame   transport.Frame
 }
 
@@ -169,12 +178,13 @@ func (s *SessionCarrier) register(peer cluster.Identity, header record.ControlHe
 	return nil
 }
 
-// forget drops a closed session's link (the OnSessionClose hook) and closes
-// it when the link can be closed (a SocketLink's sockets). It takes only the
-// carrier's lock, and closes outside it.
+// forget drops a closed session's link and the messages that wait for its READY
+// (the OnSessionClose hook) and closes the link when it can be closed (a
+// SocketLink's sockets). It takes only the carrier's lock, and closes outside it.
 func (s *SessionCarrier) forget(id record.UUID) {
 	var gone []Link
 	s.mu.Lock()
+	delete(s.early, id)
 	for node, l := range s.links {
 		if l.header.Session == id {
 			delete(s.links, node)
@@ -215,7 +225,7 @@ func (s *SessionCarrier) Close() error {
 		return nil
 	}
 	s.closed = true
-	s.inbox = nil
+	s.inbox, s.early = nil, nil
 	s.mu.Unlock()
 	s.stopReaders()
 	s.readers.Wait()

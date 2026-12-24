@@ -5,7 +5,8 @@
 > verification, the known limits of storage steps S4a and S4b, reuse (S5) and
 > journal trim (S6, S6b). **When:** before any change that affects when a
 > write is acknowledged, what a read may return, journal verification, reuse
-> or trim; load only the part you need. **Parts:** 3, in the table below;
+> or trim, or when a read journals a pin; load only the part you need.
+> **Parts:** 4, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -22,8 +23,8 @@
 > (a kill in a rotation reopens as a torn tail); Unfinished reservation
 > files (a kill inside reserve reopens; task f65); Removal of reservation
 > files (when nothing needs one any more; task vb5); Known limits of storage step
-> S4a (a full volume always reopens; reads end with `NO_SPACE` once the
-> journal's service share is used); Known limits of storage step S4b (the
+> S4a (a full volume always reopens; it stays readable, see
+> part 4); Known limits of storage step S4b (the
 > catalog index is still a derived cache; an index mismatch blocks the pass
 > after a confirmed second recount, refuses the open, or closes the store
 > and blocks the service on its next operation); Reuse of the store across
@@ -61,6 +62,7 @@ column.
 | [1. Decisions, acknowledgement, completion and reads](Durability/01-acknowledgement-and-reads.md) | Confirmed decisions; Local payload integrity (store 3.0, task g55); Positions and acknowledgement boundary; Successful operation completion; mmap and guest buffering; Read freshness and authority | 37-216 |
 | [2. Journal verification, rotation, reservations, S4 limits](Durability/02-journal-verification-and-limits.md) | Journal prefix verification (task f55, 2026-12-17); Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation files (task f65, 2026-12-18); Removal of reservation files (task vb5, 2026-12-22; new, not in the old file); Known limits of storage step S4a (task m55, 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18) | 217-465 |
 | [3. Reuse, journal trim and performance](Durability/03-reuse-trim-performance.md) | Reuse of the store across a restart (storage step S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2, 2026-12-18); Performance consequence and validation | 466-594 |
+| [4. Reads of a full history](Durability/04-reads-of-a-full-history.md) | The fault; Who needs the pin; Three ways; Decision; What is built; Step B: NFS reads without a pin (3d5, off by default); Tests; With ub5 and ac5; Not done (tasks xc5, 3d5) | new |
 
 ## Section map
 

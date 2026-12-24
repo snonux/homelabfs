@@ -119,7 +119,12 @@ func (r *Replication) pinFirst(peer cluster.Identity) {
 // negotiation.
 type endpointAuthorizer struct{ r *Replication }
 
+// Check leaves a live message that arrives before the peer's READY to the
+// carrier, which holds it and checks it then (SessionCarrier.receive).
 func (e endpointAuthorizer) Check(peer cluster.Identity, f transport.Frame, d transport.Direction) error {
+	if d == transport.Incoming && e.r.auth.AwaitsReady(peer, f) {
+		return nil
+	}
 	return e.r.auth.Check(peer, f, d)
 }
 
@@ -164,6 +169,9 @@ func (n *Node) InstallAuthority() (bool, error) {
 		return false, err
 	case authority.Cluster != n.Cluster():
 		return false, fmt.Errorf("installed authority names another cluster")
+	}
+	if err := n.refuseEarlierData(context.Background(), authority); err != nil {
+		return false, err // before the promise floor writes anything
 	}
 	// The grant read is bounded by the coordination client's own deadline
 	// (InstallAuthority takes no context); without a floor it is skipped.

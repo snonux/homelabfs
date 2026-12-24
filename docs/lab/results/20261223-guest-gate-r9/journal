@@ -1,0 +1,692 @@
+2026-12-23T10:18:13Z intent stage-f3
+2026-12-23T10:18:15Z result stage-f3 rc=0
+2026-12-23T10:18:15Z intent jail
+2026-12-23T10:18:15Z result jail rc=0
+2026-12-23T10:18:15Z intent net
+2026-12-23T10:18:21Z result net rc=0
+2026-12-23T10:18:21Z intent stage-rocky
+2026-12-23T10:18:22Z result stage-rocky rc=0
+2026-12-23T10:18:22Z intent stage-gate
+2026-12-23T10:18:23Z result stage-gate rc=0
+2026-12-23T10:19:16Z intent attempt G1/mount-01
+2026-12-23T10:19:17Z intent vol g1-mount-01
+2026-12-23T10:19:18Z result vol g1-mount-01 made
+2026-12-23T10:19:20Z intent G1/mount-01-basic
+2026-12-23T10:19:26Z result G1/mount-01-basic rc=0 acted=none
+2026-12-23T10:19:53Z result attempt G1/mount-01 rc=0
+2026-12-23T10:20:05Z intent attempt G1/mount-02
+2026-12-23T10:20:07Z intent vol g1-mount-02
+2026-12-23T10:20:07Z result vol g1-mount-02 made
+2026-12-23T10:20:09Z intent G1/mount-02-basic
+2026-12-23T10:20:14Z result G1/mount-02-basic rc=0 acted=none
+2026-12-23T10:20:35Z result attempt G1/mount-02 rc=0
+2026-12-23T10:20:45Z intent attempt G1/mount-03
+2026-12-23T10:20:47Z intent vol g1-mount-03
+2026-12-23T10:20:48Z result vol g1-mount-03 made
+2026-12-23T10:20:50Z intent G1/mount-03-basic
+2026-12-23T10:20:57Z result G1/mount-03-basic rc=0 acted=none
+2026-12-23T10:21:19Z result attempt G1/mount-03 rc=0
+2026-12-23T10:33:19Z intent attempt G2/ids-01
+2026-12-23T10:33:20Z intent vol g2-ids-01
+2026-12-23T10:33:21Z result vol g2-ids-01 made
+2026-12-23T10:33:22Z intent G2/ids-01-ids
+2026-12-23T10:33:28Z result G2/ids-01-ids rc=0 acted=none
+2026-12-23T10:33:49Z result attempt G2/ids-01 rc=0
+2026-12-23T10:33:58Z intent attempt G2/ids-02
+2026-12-23T10:33:59Z intent vol g2-ids-02
+2026-12-23T10:33:59Z result vol g2-ids-02 made
+2026-12-23T10:34:01Z intent G2/ids-02-ids
+2026-12-23T10:34:06Z result G2/ids-02-ids rc=0 acted=none
+2026-12-23T10:34:27Z result attempt G2/ids-02 rc=0
+2026-12-23T10:34:37Z intent attempt G3/kill-01
+2026-12-23T10:34:38Z intent vol g3-kill-01
+2026-12-23T10:34:38Z result vol g3-kill-01 made
+2026-12-23T10:34:39Z intent G3/kill-01-acks
+2026-12-23T10:35:20Z result G3/kill-01-acks rc=0 acted=none
+2026-12-23T10:35:33Z intent G3/kill-01-check
+2026-12-23T10:35:38Z result G3/kill-01-check rc=0 acted=none
+2026-12-23T10:35:59Z result attempt G3/kill-01 rc=0
+2026-12-23T10:36:05Z intent attempt G3/kill-02
+2026-12-23T10:36:06Z intent vol g3-kill-02
+2026-12-23T10:36:06Z result vol g3-kill-02 made
+2026-12-23T10:36:08Z intent G3/kill-02-acks
+2026-12-23T10:36:48Z result G3/kill-02-acks rc=0 acted=none
+2026-12-23T10:37:01Z intent G3/kill-02-check
+2026-12-23T10:37:06Z result G3/kill-02-check rc=0 acted=none
+2026-12-23T10:37:27Z result attempt G3/kill-02 rc=0
+2026-12-23T10:37:34Z intent attempt G3/kill-03
+2026-12-23T10:37:35Z intent vol g3-kill-03
+2026-12-23T10:37:36Z result vol g3-kill-03 made
+2026-12-23T10:37:37Z intent G3/kill-03-acks
+2026-12-23T10:38:17Z result G3/kill-03-acks rc=0 acted=none
+2026-12-23T10:38:30Z intent G3/kill-03-check
+2026-12-23T10:38:36Z result G3/kill-03-check rc=0 acted=none
+2026-12-23T10:38:56Z result attempt G3/kill-03 rc=0
+2026-12-23T10:39:03Z intent attempt G3/kill-04
+2026-12-23T10:39:04Z intent vol g3-kill-04
+2026-12-23T10:39:04Z result vol g3-kill-04 made
+2026-12-23T10:39:05Z intent G3/kill-04-acks
+2026-12-23T10:39:46Z result G3/kill-04-acks rc=0 acted=none
+2026-12-23T10:39:59Z intent G3/kill-04-check
+2026-12-23T10:40:04Z result G3/kill-04-check rc=0 acted=none
+2026-12-23T10:40:25Z result attempt G3/kill-04 rc=0
+2026-12-23T10:40:31Z intent attempt G3/kill-05
+2026-12-23T10:40:32Z intent vol g3-kill-05
+2026-12-23T10:40:33Z result vol g3-kill-05 made
+2026-12-23T10:40:34Z intent G3/kill-05-acks
+2026-12-23T10:41:10Z result G3/kill-05-acks rc=0 acted=none
+2026-12-23T10:41:22Z intent G3/kill-05-check
+2026-12-23T10:41:28Z result G3/kill-05-check rc=0 acted=none
+2026-12-23T10:41:48Z result attempt G3/kill-05 rc=0
+2026-12-23T10:41:55Z intent attempt G4/names-01
+2026-12-23T10:41:55Z intent vol g4-names-01
+2026-12-23T10:41:56Z result vol g4-names-01 made
+2026-12-23T10:41:57Z intent G4/names-01-names
+2026-12-23T10:42:53Z result G4/names-01-names rc=0 acted=none
+2026-12-23T10:43:06Z intent G4/names-01-fresh
+2026-12-23T10:43:11Z result G4/names-01-fresh rc=0 acted=none
+2026-12-23T10:43:34Z result attempt G4/names-01 rc=0
+2026-12-23T10:43:43Z intent attempt G4/names-02
+2026-12-23T10:43:43Z intent vol g4-names-02
+2026-12-23T10:43:44Z result vol g4-names-02 made
+2026-12-23T10:43:45Z intent G4/names-02-names
+2026-12-23T10:44:40Z result G4/names-02-names rc=0 acted=none
+2026-12-23T10:44:54Z intent G4/names-02-fresh
+2026-12-23T10:44:59Z result G4/names-02-fresh rc=0 acted=none
+2026-12-23T10:45:22Z result attempt G4/names-02 rc=0
+2026-12-23T10:45:31Z intent attempt G4/objects-01
+2026-12-23T10:45:32Z intent vol g4-objects-01
+2026-12-23T10:45:32Z result vol g4-objects-01 made
+2026-12-23T10:45:34Z intent G4/objects-01-fill
+2026-12-23T10:46:51Z result G4/objects-01-fill rc=0 acted=none
+2026-12-23T10:47:38Z intent G4/objects-01-check
+2026-12-23T10:47:43Z result G4/objects-01-check rc=0 acted=none
+2026-12-23T10:48:03Z result attempt G4/objects-01 rc=0
+2026-12-23T10:48:10Z intent attempt G4/payload-01
+2026-12-23T10:48:11Z intent vol g4-payload-01
+2026-12-23T10:48:11Z result vol g4-payload-01 made
+2026-12-23T10:48:13Z intent G4/payload-01-fill
+2026-12-23T10:48:24Z result G4/payload-01-fill rc=0 acted=none
+2026-12-23T10:48:48Z intent G4/payload-01-check
+2026-12-23T10:48:53Z result G4/payload-01-check rc=0 acted=none
+2026-12-23T10:49:14Z result attempt G4/payload-01 rc=0
+2026-12-23T10:49:23Z intent attempt G4/journal-01
+2026-12-23T10:49:24Z intent vol g4-journal-01
+2026-12-23T10:49:25Z result vol g4-journal-01 made
+2026-12-23T10:49:26Z intent G4/journal-01-fill
+2026-12-23T10:49:32Z result G4/journal-01-fill rc=0 acted=none
+2026-12-23T10:49:55Z intent G4/journal-01-check
+2026-12-23T10:50:01Z result G4/journal-01-check rc=0 acted=none
+2026-12-23T10:50:21Z result attempt G4/journal-01 rc=0
+2026-12-23T10:50:28Z intent attempt G5/mmap-01
+2026-12-23T10:50:29Z intent vol g5-mmap-01
+2026-12-23T10:50:30Z result vol g5-mmap-01 made
+2026-12-23T10:50:32Z intent G5/mmap-01-mmap
+2026-12-23T10:50:37Z result G5/mmap-01-mmap rc=0 acted=none
+2026-12-23T10:51:09Z result attempt G5/mmap-01 rc=0
+2026-12-23T10:51:17Z intent attempt G5/mmap-02
+2026-12-23T10:51:18Z intent vol g5-mmap-02
+2026-12-23T10:51:18Z result vol g5-mmap-02 made
+2026-12-23T10:51:20Z intent G5/mmap-02-mmap
+2026-12-23T10:51:26Z result G5/mmap-02-mmap rc=0 acted=none
+2026-12-23T10:51:58Z result attempt G5/mmap-02 rc=0
+2026-12-23T10:52:06Z intent attempt G5/mmap-03
+2026-12-23T10:52:07Z intent vol g5-mmap-03
+2026-12-23T10:52:07Z result vol g5-mmap-03 made
+2026-12-23T10:52:09Z intent G5/mmap-03-mmap
+2026-12-23T10:52:15Z result G5/mmap-03-mmap rc=0 acted=none
+2026-12-23T10:52:46Z result attempt G5/mmap-03 rc=0
+2026-12-23T10:52:55Z intent attempt G6/locks-01
+2026-12-23T10:52:56Z intent vol g6-locks-01
+2026-12-23T10:52:56Z result vol g6-locks-01 made
+2026-12-23T10:52:58Z intent G6/locks-01-locks
+2026-12-23T10:53:03Z result G6/locks-01-locks rc=0 acted=none
+2026-12-23T10:53:24Z result attempt G6/locks-01 rc=0
+2026-12-23T10:53:34Z intent attempt G6/locks-02
+2026-12-23T10:53:35Z intent vol g6-locks-02
+2026-12-23T10:53:35Z result vol g6-locks-02 made
+2026-12-23T10:53:37Z intent G6/locks-02-locks
+2026-12-23T10:53:42Z result G6/locks-02-locks rc=0 acted=none
+2026-12-23T10:54:03Z result attempt G6/locks-02 rc=0
+2026-12-23T10:54:13Z intent attempt G6/locks-03
+2026-12-23T10:54:14Z intent vol g6-locks-03
+2026-12-23T10:54:14Z result vol g6-locks-03 made
+2026-12-23T10:54:16Z intent G6/locks-03-locks
+2026-12-23T10:54:21Z result G6/locks-03-locks rc=0 acted=none
+2026-12-23T10:54:42Z result attempt G6/locks-03 rc=0
+2026-12-23T10:54:52Z intent attempt G7/pods-01
+2026-12-23T10:54:53Z intent vol g7-pods-01
+2026-12-23T10:54:53Z result vol g7-pods-01 made
+2026-12-23T10:54:55Z intent G7/pods-01-pods
+2026-12-23T10:55:11Z result G7/pods-01-pods rc=0 acted=none
+2026-12-23T10:55:33Z result attempt G7/pods-01 rc=0
+2026-12-23T10:55:40Z intent attempt G7/pods-02
+2026-12-23T10:55:41Z intent vol g7-pods-02
+2026-12-23T10:55:42Z result vol g7-pods-02 made
+2026-12-23T10:55:44Z intent G7/pods-02-pods
+2026-12-23T10:56:00Z result G7/pods-02-pods rc=0 acted=none
+2026-12-23T10:56:22Z result attempt G7/pods-02 rc=0
+2026-12-23T10:56:30Z intent attempt G8/open-01
+2026-12-23T10:56:31Z intent vol g8-open-01
+2026-12-23T10:56:31Z result vol g8-open-01 made
+2026-12-23T10:56:32Z intent G8/open-01-acks
+2026-12-23T10:57:13Z result G8/open-01-acks rc=0 acted=none
+2026-12-23T10:57:26Z intent G8/open-01-check
+2026-12-23T10:57:31Z result G8/open-01-check rc=0 acted=none
+2026-12-23T10:57:52Z result attempt G8/open-01 rc=0
+2026-12-23T10:57:59Z intent attempt G8/open-02
+2026-12-23T10:58:00Z intent vol g8-open-02
+2026-12-23T10:58:00Z result vol g8-open-02 made
+2026-12-23T10:58:02Z intent G8/open-02-acks
+2026-12-23T10:58:38Z result G8/open-02-acks rc=0 acted=none
+2026-12-23T10:58:51Z intent G8/open-02-check
+2026-12-23T10:58:56Z result G8/open-02-check rc=0 acted=none
+2026-12-23T10:59:17Z result attempt G8/open-02 rc=0
+2026-12-23T10:59:24Z intent attempt G8/open-03
+2026-12-23T10:59:25Z intent vol g8-open-03
+2026-12-23T10:59:26Z result vol g8-open-03 made
+2026-12-23T10:59:27Z intent G8/open-03-acks
+2026-12-23T11:00:08Z result G8/open-03-acks rc=0 acted=none
+2026-12-23T11:00:21Z intent G8/open-03-check
+2026-12-23T11:00:26Z result G8/open-03-check rc=0 acted=none
+2026-12-23T11:00:48Z result attempt G8/open-03 rc=0
+2026-12-23T11:00:57Z intent attempt G8/clean-01
+2026-12-23T11:00:58Z intent vol g8-clean
+2026-12-23T11:00:58Z result vol g8-clean made
+2026-12-23T11:01:00Z intent G8/clean-01-root-id
+2026-12-23T11:01:05Z result G8/clean-01-root-id rc=0 acted=none
+2026-12-23T11:01:19Z intent G8/clean-01-acks
+2026-12-23T11:01:25Z result G8/clean-01-acks rc=0 acted=none
+2026-12-23T11:01:30Z intent G8/clean-01-check
+2026-12-23T11:01:36Z result G8/clean-01-check rc=0 acted=none
+2026-12-23T11:01:57Z result attempt G8/clean-01 rc=0
+2026-12-23T11:02:03Z intent attempt G8/clean-02
+2026-12-23T11:02:06Z intent G8/clean-02-root-id
+2026-12-23T11:02:11Z result G8/clean-02-root-id rc=0 acted=none
+2026-12-23T11:02:24Z intent G8/clean-02-acks
+2026-12-23T11:02:30Z result G8/clean-02-acks rc=0 acted=none
+2026-12-23T11:02:34Z intent G8/clean-02-check
+2026-12-23T11:02:40Z result G8/clean-02-check rc=0 acted=none
+2026-12-23T11:03:01Z result attempt G8/clean-02 rc=0
+2026-12-23T11:03:07Z intent attempt G8/clean-03
+2026-12-23T11:03:10Z intent G8/clean-03-root-id
+2026-12-23T11:03:16Z result G8/clean-03-root-id rc=0 acted=none
+2026-12-23T11:03:28Z intent G8/clean-03-acks
+2026-12-23T11:03:34Z result G8/clean-03-acks rc=0 acted=none
+2026-12-23T11:03:38Z intent G8/clean-03-check
+2026-12-23T11:03:44Z result G8/clean-03-check rc=0 acted=none
+2026-12-23T11:04:05Z result attempt G8/clean-03 rc=0
+2026-12-23T11:04:11Z intent attempt G8/clean-04
+2026-12-23T11:04:13Z intent G8/clean-04-root-id
+2026-12-23T11:04:19Z result G8/clean-04-root-id rc=0 acted=none
+2026-12-23T11:04:32Z intent G8/clean-04-acks
+2026-12-23T11:04:37Z result G8/clean-04-acks rc=0 acted=none
+2026-12-23T11:04:42Z intent G8/clean-04-check
+2026-12-23T11:04:47Z result G8/clean-04-check rc=0 acted=none
+2026-12-23T11:05:08Z result attempt G8/clean-04 rc=0
+2026-12-23T11:05:14Z intent attempt G8/clean-05
+2026-12-23T11:05:17Z intent G8/clean-05-root-id
+2026-12-23T11:05:22Z result G8/clean-05-root-id rc=0 acted=none
+2026-12-23T11:05:35Z intent G8/clean-05-acks
+2026-12-23T11:05:41Z result G8/clean-05-acks rc=0 acted=none
+2026-12-23T11:05:45Z intent G8/clean-05-check
+2026-12-23T11:05:51Z result G8/clean-05-check rc=0 acted=none
+2026-12-23T11:06:10Z result attempt G8/clean-05 rc=0
+2026-12-23T11:06:16Z intent attempt G8/clean-06
+2026-12-23T11:06:19Z intent G8/clean-06-root-id
+2026-12-23T11:06:24Z result G8/clean-06-root-id rc=0 acted=none
+2026-12-23T11:06:37Z intent G8/clean-06-acks
+2026-12-23T11:06:43Z result G8/clean-06-acks rc=0 acted=none
+2026-12-23T11:06:47Z intent G8/clean-06-check
+2026-12-23T11:06:53Z result G8/clean-06-check rc=0 acted=none
+2026-12-23T11:07:15Z result attempt G8/clean-06 rc=0
+2026-12-23T11:07:22Z intent attempt G8/clean-07
+2026-12-23T11:07:24Z intent G8/clean-07-root-id
+2026-12-23T11:07:30Z result G8/clean-07-root-id rc=0 acted=none
+2026-12-23T11:07:43Z intent G8/clean-07-acks
+2026-12-23T11:07:49Z result G8/clean-07-acks rc=0 acted=none
+2026-12-23T11:07:53Z intent G8/clean-07-check
+2026-12-23T11:07:59Z result G8/clean-07-check rc=0 acted=none
+2026-12-23T11:08:20Z result attempt G8/clean-07 rc=0
+2026-12-23T11:08:27Z intent attempt G8/clean-08
+2026-12-23T11:08:29Z intent G8/clean-08-root-id
+2026-12-23T11:08:35Z result G8/clean-08-root-id rc=0 acted=none
+2026-12-23T11:08:48Z intent G8/clean-08-acks
+2026-12-23T11:08:53Z result G8/clean-08-acks rc=0 acted=none
+2026-12-23T11:08:58Z intent G8/clean-08-check
+2026-12-23T11:09:04Z result G8/clean-08-check rc=0 acted=none
+2026-12-23T11:09:24Z result attempt G8/clean-08 rc=0
+2026-12-23T11:09:30Z intent attempt G8/clean-09
+2026-12-23T11:09:33Z intent G8/clean-09-root-id
+2026-12-23T11:09:38Z result G8/clean-09-root-id rc=0 acted=none
+2026-12-23T11:09:51Z intent G8/clean-09-acks
+2026-12-23T11:09:57Z result G8/clean-09-acks rc=0 acted=none
+2026-12-23T11:10:01Z intent G8/clean-09-check
+2026-12-23T11:10:07Z result G8/clean-09-check rc=0 acted=none
+2026-12-23T11:10:27Z result attempt G8/clean-09 rc=0
+2026-12-23T11:10:32Z intent attempt G8/clean-10
+2026-12-23T11:10:35Z intent G8/clean-10-root-id
+2026-12-23T11:10:41Z result G8/clean-10-root-id rc=0 acted=none
+2026-12-23T11:10:54Z intent G8/clean-10-acks
+2026-12-23T11:10:59Z result G8/clean-10-acks rc=0 acted=none
+2026-12-23T11:11:04Z intent G8/clean-10-check
+2026-12-23T11:11:09Z result G8/clean-10-check rc=0 acted=none
+2026-12-23T11:11:30Z result attempt G8/clean-10 rc=0
+2026-12-23T11:11:36Z intent attempt G8/clean-11
+2026-12-23T11:11:39Z intent G8/clean-11-root-id
+2026-12-23T11:11:44Z result G8/clean-11-root-id rc=0 acted=none
+2026-12-23T11:11:57Z intent G8/clean-11-acks
+2026-12-23T11:12:03Z result G8/clean-11-acks rc=0 acted=none
+2026-12-23T11:12:08Z intent G8/clean-11-check
+2026-12-23T11:12:13Z result G8/clean-11-check rc=0 acted=none
+2026-12-23T11:12:34Z result attempt G8/clean-11 rc=0
+2026-12-23T11:12:40Z intent attempt G8/clean-12
+2026-12-23T11:12:43Z intent G8/clean-12-root-id
+2026-12-23T11:12:48Z result G8/clean-12-root-id rc=0 acted=none
+2026-12-23T11:13:01Z intent G8/clean-12-acks
+2026-12-23T11:13:07Z result G8/clean-12-acks rc=0 acted=none
+2026-12-23T11:13:12Z intent G8/clean-12-check
+2026-12-23T11:13:17Z result G8/clean-12-check rc=0 acted=none
+2026-12-23T11:13:38Z result attempt G8/clean-12 rc=0
+2026-12-23T11:13:44Z intent attempt G8/clean-13
+2026-12-23T11:13:47Z intent G8/clean-13-root-id
+2026-12-23T11:13:52Z result G8/clean-13-root-id rc=0 acted=none
+2026-12-23T11:14:05Z intent G8/clean-13-acks
+2026-12-23T11:14:11Z result G8/clean-13-acks rc=0 acted=none
+2026-12-23T11:14:16Z intent G8/clean-13-check
+2026-12-23T11:14:21Z result G8/clean-13-check rc=0 acted=none
+2026-12-23T11:14:42Z result attempt G8/clean-13 rc=0
+2026-12-23T11:14:48Z intent attempt G8/clean-14
+2026-12-23T11:14:51Z intent G8/clean-14-root-id
+2026-12-23T11:14:57Z result G8/clean-14-root-id rc=0 acted=none
+2026-12-23T11:15:10Z intent G8/clean-14-acks
+2026-12-23T11:15:15Z result G8/clean-14-acks rc=0 acted=none
+2026-12-23T11:15:20Z intent G8/clean-14-check
+2026-12-23T11:15:26Z result G8/clean-14-check rc=0 acted=none
+2026-12-23T11:15:47Z result attempt G8/clean-14 rc=0
+2026-12-23T11:15:53Z intent attempt G8/clean-15
+2026-12-23T11:15:57Z intent G8/clean-15-root-id
+2026-12-23T11:16:02Z result G8/clean-15-root-id rc=0 acted=none
+2026-12-23T11:16:15Z intent G8/clean-15-acks
+2026-12-23T11:16:21Z result G8/clean-15-acks rc=0 acted=none
+2026-12-23T11:16:26Z intent G8/clean-15-check
+2026-12-23T11:16:31Z result G8/clean-15-check rc=0 acted=none
+2026-12-23T11:16:53Z result attempt G8/clean-15 rc=0
+2026-12-23T11:17:00Z intent attempt G8/clean-16
+2026-12-23T11:17:03Z intent G8/clean-16-root-id
+2026-12-23T11:17:09Z result G8/clean-16-root-id rc=0 acted=none
+2026-12-23T11:17:22Z intent G8/clean-16-acks
+2026-12-23T11:17:27Z result G8/clean-16-acks rc=0 acted=none
+2026-12-23T11:17:32Z intent G8/clean-16-check
+2026-12-23T11:17:38Z result G8/clean-16-check rc=0 acted=none
+2026-12-23T11:17:59Z result attempt G8/clean-16 rc=0
+2026-12-23T11:18:06Z intent attempt G8/clean-17
+2026-12-23T11:18:09Z intent G8/clean-17-root-id
+2026-12-23T11:18:15Z result G8/clean-17-root-id rc=0 acted=none
+2026-12-23T11:18:28Z intent G8/clean-17-acks
+2026-12-23T11:18:33Z result G8/clean-17-acks rc=0 acted=none
+2026-12-23T11:18:38Z intent G8/clean-17-check
+2026-12-23T11:18:44Z result G8/clean-17-check rc=0 acted=none
+2026-12-23T11:19:06Z result attempt G8/clean-17 rc=0
+2026-12-23T11:19:12Z intent attempt G8/clean-18
+2026-12-23T11:19:15Z intent G8/clean-18-root-id
+2026-12-23T11:19:21Z result G8/clean-18-root-id rc=0 acted=none
+2026-12-23T11:19:34Z intent G8/clean-18-acks
+2026-12-23T11:19:39Z result G8/clean-18-acks rc=0 acted=none
+2026-12-23T11:19:45Z intent G8/clean-18-check
+2026-12-23T11:19:50Z result G8/clean-18-check rc=0 acted=none
+2026-12-23T11:20:12Z result attempt G8/clean-18 rc=0
+2026-12-23T11:20:18Z intent attempt G8/clean-19
+2026-12-23T11:20:22Z intent G8/clean-19-root-id
+2026-12-23T11:20:27Z result G8/clean-19-root-id rc=0 acted=none
+2026-12-23T11:20:40Z intent G8/clean-19-acks
+2026-12-23T11:20:46Z result G8/clean-19-acks rc=0 acted=none
+2026-12-23T11:20:51Z intent G8/clean-19-check
+2026-12-23T11:20:56Z result G8/clean-19-check rc=0 acted=none
+2026-12-23T11:21:18Z result attempt G8/clean-19 rc=0
+2026-12-23T11:21:24Z intent attempt G8/clean-20
+2026-12-23T11:21:28Z intent G8/clean-20-root-id
+2026-12-23T11:21:33Z result G8/clean-20-root-id rc=0 acted=none
+2026-12-23T11:21:46Z intent G8/clean-20-acks
+2026-12-23T11:21:52Z result G8/clean-20-acks rc=0 acted=none
+2026-12-23T11:21:57Z intent G8/clean-20-check
+2026-12-23T11:22:02Z result G8/clean-20-check rc=0 acted=none
+2026-12-23T11:22:24Z result attempt G8/clean-20 rc=0
+2026-12-23T11:22:30Z intent attempt G8/killed-01
+2026-12-23T11:22:31Z intent vol g8-killed
+2026-12-23T11:22:32Z result vol g8-killed made
+2026-12-23T11:22:33Z intent G8/killed-01-root-id
+2026-12-23T11:22:38Z result G8/killed-01-root-id rc=0 acted=none
+2026-12-23T11:22:51Z intent G8/killed-01-acks
+2026-12-23T11:22:57Z result G8/killed-01-acks rc=0 acted=none
+2026-12-23T11:23:02Z intent G8/killed-01-check
+2026-12-23T11:23:07Z result G8/killed-01-check rc=0 acted=none
+2026-12-23T11:23:29Z result attempt G8/killed-01 rc=0
+2026-12-23T11:23:35Z intent attempt G8/killed-02
+2026-12-23T11:23:37Z intent G8/killed-02-root-id
+2026-12-23T11:23:43Z result G8/killed-02-root-id rc=0 acted=none
+2026-12-23T11:23:56Z intent G8/killed-02-acks
+2026-12-23T11:24:01Z result G8/killed-02-acks rc=0 acted=none
+2026-12-23T11:24:06Z intent G8/killed-02-check
+2026-12-23T11:24:11Z result G8/killed-02-check rc=0 acted=none
+2026-12-23T11:24:32Z result attempt G8/killed-02 rc=0
+2026-12-23T11:24:39Z intent attempt G8/killed-03
+2026-12-23T11:24:41Z intent G8/killed-03-root-id
+2026-12-23T11:24:46Z result G8/killed-03-root-id rc=0 acted=none
+2026-12-23T11:24:59Z intent G8/killed-03-acks
+2026-12-23T11:25:05Z result G8/killed-03-acks rc=0 acted=none
+2026-12-23T11:25:10Z intent G8/killed-03-check
+2026-12-23T11:25:15Z result G8/killed-03-check rc=0 acted=none
+2026-12-23T11:25:36Z result attempt G8/killed-03 rc=0
+2026-12-23T11:25:42Z intent attempt G8/killed-04
+2026-12-23T11:25:45Z intent G8/killed-04-root-id
+2026-12-23T11:25:50Z result G8/killed-04-root-id rc=0 acted=none
+2026-12-23T11:26:03Z intent G8/killed-04-acks
+2026-12-23T11:26:08Z result G8/killed-04-acks rc=0 acted=none
+2026-12-23T11:26:13Z intent G8/killed-04-check
+2026-12-23T11:26:19Z result G8/killed-04-check rc=0 acted=none
+2026-12-23T11:26:40Z result attempt G8/killed-04 rc=0
+2026-12-23T11:26:46Z intent attempt G8/killed-05
+2026-12-23T11:26:49Z intent G8/killed-05-root-id
+2026-12-23T11:26:54Z result G8/killed-05-root-id rc=0 acted=none
+2026-12-23T11:27:07Z intent G8/killed-05-acks
+2026-12-23T11:27:13Z result G8/killed-05-acks rc=0 acted=none
+2026-12-23T11:27:17Z intent G8/killed-05-check
+2026-12-23T11:27:23Z result G8/killed-05-check rc=0 acted=none
+2026-12-23T11:27:44Z result attempt G8/killed-05 rc=0
+2026-12-23T11:27:51Z intent attempt G8/killed-06
+2026-12-23T11:27:53Z intent G8/killed-06-root-id
+2026-12-23T11:27:59Z result G8/killed-06-root-id rc=0 acted=none
+2026-12-23T11:28:12Z intent G8/killed-06-acks
+2026-12-23T11:28:17Z result G8/killed-06-acks rc=0 acted=none
+2026-12-23T11:28:22Z intent G8/killed-06-check
+2026-12-23T11:28:27Z result G8/killed-06-check rc=0 acted=none
+2026-12-23T11:28:49Z result attempt G8/killed-06 rc=0
+2026-12-23T11:28:55Z intent attempt G8/killed-07
+2026-12-23T11:28:58Z intent G8/killed-07-root-id
+2026-12-23T11:29:04Z result G8/killed-07-root-id rc=0 acted=none
+2026-12-23T11:29:17Z intent G8/killed-07-acks
+2026-12-23T11:29:22Z result G8/killed-07-acks rc=0 acted=none
+2026-12-23T11:29:27Z intent G8/killed-07-check
+2026-12-23T11:29:33Z result G8/killed-07-check rc=0 acted=none
+2026-12-23T11:29:54Z result attempt G8/killed-07 rc=0
+2026-12-23T11:30:00Z intent attempt G8/killed-08
+2026-12-23T11:30:03Z intent G8/killed-08-root-id
+2026-12-23T11:30:08Z result G8/killed-08-root-id rc=0 acted=none
+2026-12-23T11:30:21Z intent G8/killed-08-acks
+2026-12-23T11:30:27Z result G8/killed-08-acks rc=0 acted=none
+2026-12-23T11:30:32Z intent G8/killed-08-check
+2026-12-23T11:30:37Z result G8/killed-08-check rc=0 acted=none
+2026-12-23T11:30:58Z result attempt G8/killed-08 rc=0
+2026-12-23T11:31:04Z intent attempt G8/killed-09
+2026-12-23T11:31:07Z intent G8/killed-09-root-id
+2026-12-23T11:31:12Z result G8/killed-09-root-id rc=0 acted=none
+2026-12-23T11:31:25Z intent G8/killed-09-acks
+2026-12-23T11:31:31Z result G8/killed-09-acks rc=0 acted=none
+2026-12-23T11:31:36Z intent G8/killed-09-check
+2026-12-23T11:31:41Z result G8/killed-09-check rc=0 acted=none
+2026-12-23T11:32:02Z result attempt G8/killed-09 rc=0
+2026-12-23T11:32:08Z intent attempt G8/killed-10
+2026-12-23T11:32:11Z intent G8/killed-10-root-id
+2026-12-23T11:32:16Z result G8/killed-10-root-id rc=0 acted=none
+2026-12-23T11:32:29Z intent G8/killed-10-acks
+2026-12-23T11:32:35Z result G8/killed-10-acks rc=0 acted=none
+2026-12-23T11:32:40Z intent G8/killed-10-check
+2026-12-23T11:32:45Z result G8/killed-10-check rc=0 acted=none
+2026-12-23T11:33:05Z result attempt G8/killed-10 rc=0
+2026-12-23T11:33:11Z intent attempt G8/killed-11
+2026-12-23T11:33:14Z intent G8/killed-11-root-id
+2026-12-23T11:33:19Z result G8/killed-11-root-id rc=0 acted=none
+2026-12-23T11:33:33Z intent G8/killed-11-acks
+2026-12-23T11:33:39Z result G8/killed-11-acks rc=0 acted=none
+2026-12-23T11:33:44Z intent G8/killed-11-check
+2026-12-23T11:33:50Z result G8/killed-11-check rc=0 acted=none
+2026-12-23T11:34:10Z result attempt G8/killed-11 rc=0
+2026-12-23T11:34:16Z intent attempt G8/killed-12
+2026-12-23T11:34:18Z intent G8/killed-12-root-id
+2026-12-23T11:34:24Z result G8/killed-12-root-id rc=0 acted=none
+2026-12-23T11:34:37Z intent G8/killed-12-acks
+2026-12-23T11:34:42Z result G8/killed-12-acks rc=0 acted=none
+2026-12-23T11:34:47Z intent G8/killed-12-check
+2026-12-23T11:34:53Z result G8/killed-12-check rc=0 acted=none
+2026-12-23T11:35:14Z result attempt G8/killed-12 rc=0
+2026-12-23T11:35:20Z intent attempt G8/killed-13
+2026-12-23T11:35:23Z intent G8/killed-13-root-id
+2026-12-23T11:35:28Z result G8/killed-13-root-id rc=0 acted=none
+2026-12-23T11:35:41Z intent G8/killed-13-acks
+2026-12-23T11:35:47Z result G8/killed-13-acks rc=0 acted=none
+2026-12-23T11:35:52Z intent G8/killed-13-check
+2026-12-23T11:35:57Z result G8/killed-13-check rc=0 acted=none
+2026-12-23T11:36:18Z result attempt G8/killed-13 rc=0
+2026-12-23T11:36:24Z intent attempt G8/killed-14
+2026-12-23T11:36:27Z intent G8/killed-14-root-id
+2026-12-23T11:36:33Z result G8/killed-14-root-id rc=0 acted=none
+2026-12-23T11:36:46Z intent G8/killed-14-acks
+2026-12-23T11:36:51Z result G8/killed-14-acks rc=0 acted=none
+2026-12-23T11:36:57Z intent G8/killed-14-check
+2026-12-23T11:37:02Z result G8/killed-14-check rc=0 acted=none
+2026-12-23T11:37:23Z result attempt G8/killed-14 rc=0
+2026-12-23T11:37:29Z intent attempt G8/killed-15
+2026-12-23T11:37:32Z intent G8/killed-15-root-id
+2026-12-23T11:37:38Z result G8/killed-15-root-id rc=0 acted=none
+2026-12-23T11:37:51Z intent G8/killed-15-acks
+2026-12-23T11:37:56Z result G8/killed-15-acks rc=0 acted=none
+2026-12-23T11:38:02Z intent G8/killed-15-check
+2026-12-23T11:38:07Z result G8/killed-15-check rc=0 acted=none
+2026-12-23T11:38:28Z result attempt G8/killed-15 rc=0
+2026-12-23T11:38:34Z intent attempt G8/killed-16
+2026-12-23T11:38:38Z intent G8/killed-16-root-id
+2026-12-23T11:38:43Z result G8/killed-16-root-id rc=0 acted=none
+2026-12-23T11:38:56Z intent G8/killed-16-acks
+2026-12-23T11:39:02Z result G8/killed-16-acks rc=0 acted=none
+2026-12-23T11:39:07Z intent G8/killed-16-check
+2026-12-23T11:39:13Z result G8/killed-16-check rc=0 acted=none
+2026-12-23T11:39:34Z result attempt G8/killed-16 rc=0
+2026-12-23T11:39:41Z intent attempt G8/killed-17
+2026-12-23T11:39:44Z intent G8/killed-17-root-id
+2026-12-23T11:39:50Z result G8/killed-17-root-id rc=0 acted=none
+2026-12-23T11:40:03Z intent G8/killed-17-acks
+2026-12-23T11:40:08Z result G8/killed-17-acks rc=0 acted=none
+2026-12-23T11:40:14Z intent G8/killed-17-check
+2026-12-23T11:40:19Z result G8/killed-17-check rc=0 acted=none
+2026-12-23T11:40:41Z result attempt G8/killed-17 rc=0
+2026-12-23T11:40:48Z intent attempt G8/killed-18
+2026-12-23T11:40:51Z intent G8/killed-18-root-id
+2026-12-23T11:40:57Z result G8/killed-18-root-id rc=0 acted=none
+2026-12-23T11:41:10Z intent G8/killed-18-acks
+2026-12-23T11:41:15Z result G8/killed-18-acks rc=0 acted=none
+2026-12-23T11:41:21Z intent G8/killed-18-check
+2026-12-23T11:41:26Z result G8/killed-18-check rc=0 acted=none
+2026-12-23T11:41:48Z result attempt G8/killed-18 rc=0
+2026-12-23T11:41:54Z intent attempt G8/killed-19
+2026-12-23T11:41:58Z intent G8/killed-19-root-id
+2026-12-23T11:42:03Z result G8/killed-19-root-id rc=0 acted=none
+2026-12-23T11:42:16Z intent G8/killed-19-acks
+2026-12-23T11:42:22Z result G8/killed-19-acks rc=0 acted=none
+2026-12-23T11:42:28Z intent G8/killed-19-check
+2026-12-23T11:42:33Z result G8/killed-19-check rc=0 acted=none
+2026-12-23T11:42:55Z result attempt G8/killed-19 rc=0
+2026-12-23T11:43:01Z intent attempt G8/killed-20
+2026-12-23T11:43:05Z intent G8/killed-20-root-id
+2026-12-23T11:43:10Z result G8/killed-20-root-id rc=0 acted=none
+2026-12-23T11:43:23Z intent G8/killed-20-acks
+2026-12-23T11:43:29Z result G8/killed-20-acks rc=0 acted=none
+2026-12-23T11:43:34Z intent G8/killed-20-check
+2026-12-23T11:43:40Z result G8/killed-20-check rc=0 acted=none
+2026-12-23T11:44:02Z result attempt G8/killed-20 rc=0
+2026-12-23T11:44:11Z intent attempt G9/between-01
+2026-12-23T11:44:12Z intent vol g9-between-01
+2026-12-23T11:44:12Z result vol g9-between-01 made
+2026-12-23T11:44:13Z intent G9/between-01-sqlite
+2026-12-23T11:44:19Z result G9/between-01-sqlite rc=0 acted=none
+2026-12-23T11:44:21Z intent G9/between-01-check
+2026-12-23T11:44:26Z result G9/between-01-check rc=0 acted=none
+2026-12-23T11:44:39Z intent G9/between-01-fresh
+2026-12-23T11:44:45Z result G9/between-01-fresh rc=0 acted=none
+2026-12-23T11:45:05Z result attempt G9/between-01 rc=0
+2026-12-23T11:45:14Z intent attempt G9/between-02
+2026-12-23T11:45:15Z intent vol g9-between-02
+2026-12-23T11:45:16Z result vol g9-between-02 made
+2026-12-23T11:45:17Z intent G9/between-02-sqlite
+2026-12-23T11:45:23Z result G9/between-02-sqlite rc=0 acted=none
+2026-12-23T11:45:24Z intent G9/between-02-check
+2026-12-23T11:45:30Z result G9/between-02-check rc=0 acted=none
+2026-12-23T11:45:43Z intent G9/between-02-fresh
+2026-12-23T11:45:48Z result G9/between-02-fresh rc=0 acted=none
+2026-12-23T11:46:08Z result attempt G9/between-02 rc=0
+2026-12-23T11:46:18Z intent attempt G9/during-01
+2026-12-23T11:46:19Z intent vol g9-during-01
+2026-12-23T11:46:19Z result vol g9-during-01 made
+2026-12-23T11:46:21Z intent G9/during-01-sqlite
+2026-12-23T11:47:01Z result G9/during-01-sqlite rc=0 acted=none
+2026-12-23T11:47:02Z intent G9/during-01-check
+2026-12-23T11:47:07Z result G9/during-01-check rc=0 acted=none
+2026-12-23T11:47:20Z intent G9/during-01-fresh
+2026-12-23T11:47:26Z result G9/during-01-fresh rc=0 acted=none
+2026-12-23T11:47:46Z result attempt G9/during-01 rc=0
+2026-12-23T11:47:53Z intent attempt G9/during-02
+2026-12-23T11:47:54Z intent vol g9-during-02
+2026-12-23T11:47:55Z result vol g9-during-02 made
+2026-12-23T11:47:56Z intent G9/during-02-sqlite
+2026-12-23T11:48:31Z result G9/during-02-sqlite rc=0 acted=none
+2026-12-23T11:48:32Z intent G9/during-02-check
+2026-12-23T11:48:37Z result G9/during-02-check rc=0 acted=none
+2026-12-23T11:48:50Z intent G9/during-02-fresh
+2026-12-23T11:48:56Z result G9/during-02-fresh rc=0 acted=none
+2026-12-23T11:49:17Z result attempt G9/during-02 rc=0
+2026-12-23T11:49:23Z intent attempt G9/killed-01
+2026-12-23T11:49:24Z intent vol g9-killed-01
+2026-12-23T11:49:24Z result vol g9-killed-01 made
+2026-12-23T11:49:26Z intent G9/killed-01-sqlite
+2026-12-23T11:50:06Z result G9/killed-01-sqlite rc=0 acted=none
+2026-12-23T11:50:07Z intent G9/killed-01-check
+2026-12-23T11:50:13Z result G9/killed-01-check rc=0 acted=none
+2026-12-23T11:50:25Z intent G9/killed-01-fresh
+2026-12-23T11:50:31Z result G9/killed-01-fresh rc=0 acted=none
+2026-12-23T11:50:51Z result attempt G9/killed-01 rc=0
+2026-12-23T11:50:57Z intent attempt G9/killed-02
+2026-12-23T11:50:58Z intent vol g9-killed-02
+2026-12-23T11:50:59Z result vol g9-killed-02 made
+2026-12-23T11:51:00Z intent G9/killed-02-sqlite
+2026-12-23T11:51:41Z result G9/killed-02-sqlite rc=0 acted=none
+2026-12-23T11:51:41Z intent G9/killed-02-check
+2026-12-23T11:51:47Z result G9/killed-02-check rc=0 acted=none
+2026-12-23T11:52:00Z intent G9/killed-02-fresh
+2026-12-23T11:52:05Z result G9/killed-02-fresh rc=0 acted=none
+2026-12-23T11:52:26Z result attempt G9/killed-02 rc=0
+2026-12-23T11:52:32Z intent attempt G10/revoked-01
+2026-12-23T11:52:33Z intent vol g10-revoked-01
+2026-12-23T11:52:34Z result vol g10-revoked-01 made
+2026-12-23T11:52:36Z intent G10/revoked-01-acks
+2026-12-23T11:52:48Z result G10/revoked-01-acks rc=0 acted=none
+2026-12-23T11:53:07Z intent G10/revoked-01-check
+2026-12-23T11:53:12Z result G10/revoked-01-check rc=0 acted=none
+2026-12-23T11:53:33Z result attempt G10/revoked-01 rc=0
+2026-12-23T11:53:41Z intent attempt G10/revoked-02
+2026-12-23T11:53:42Z intent vol g10-revoked-02
+2026-12-23T11:53:43Z result vol g10-revoked-02 made
+2026-12-23T11:53:45Z intent G10/revoked-02-acks
+2026-12-23T11:53:58Z result G10/revoked-02-acks rc=0 acted=none
+2026-12-23T11:54:17Z intent G10/revoked-02-check
+2026-12-23T11:54:22Z result G10/revoked-02-check rc=0 acted=none
+2026-12-23T11:54:43Z result attempt G10/revoked-02 rc=0
+2026-12-23T11:54:51Z intent attempt G10/stopped-01
+2026-12-23T11:54:52Z intent vol g10-stopped-01
+2026-12-23T11:54:52Z result vol g10-stopped-01 made
+2026-12-23T11:54:54Z intent G10/stopped-01-acks
+2026-12-23T11:55:12Z result G10/stopped-01-acks rc=0 acted=nodaemon
+2026-12-23T11:55:32Z intent G10/stopped-01-check
+2026-12-23T11:55:37Z result G10/stopped-01-check rc=0 acted=none
+2026-12-23T11:55:58Z result attempt G10/stopped-01 rc=0
+2026-12-23T11:56:05Z intent attempt G10/stopped-02
+2026-12-23T11:56:06Z intent vol g10-stopped-02
+2026-12-23T11:56:07Z result vol g10-stopped-02 made
+2026-12-23T11:56:08Z intent G10/stopped-02-acks
+2026-12-23T11:56:27Z result G10/stopped-02-acks rc=0 acted=nodaemon
+2026-12-23T11:56:46Z intent G10/stopped-02-check
+2026-12-23T11:56:52Z result G10/stopped-02-check rc=0 acted=none
+2026-12-23T11:57:13Z result attempt G10/stopped-02 rc=0
+2026-12-23T11:58:59Z intent stop-g10-revoked-01
+2026-12-23T11:58:59Z result stop-g10-revoked-01 rc=0
+2026-12-23T11:58:59Z intent stop-g10-revoked-02
+2026-12-23T11:59:00Z result stop-g10-revoked-02 rc=0
+2026-12-23T11:59:00Z intent stop-g10-stopped-01
+2026-12-23T11:59:00Z result stop-g10-stopped-01 rc=0
+2026-12-23T11:59:00Z intent stop-g10-stopped-02
+2026-12-23T11:59:00Z result stop-g10-stopped-02 rc=0
+2026-12-23T11:59:00Z intent stop-g1-mount-01
+2026-12-23T11:59:00Z result stop-g1-mount-01 rc=0
+2026-12-23T11:59:00Z intent stop-g1-mount-02
+2026-12-23T11:59:00Z result stop-g1-mount-02 rc=0
+2026-12-23T11:59:00Z intent stop-g1-mount-03
+2026-12-23T11:59:01Z result stop-g1-mount-03 rc=0
+2026-12-23T11:59:01Z intent stop-g2-ids-01
+2026-12-23T11:59:01Z result stop-g2-ids-01 rc=0
+2026-12-23T11:59:01Z intent stop-g2-ids-02
+2026-12-23T11:59:01Z result stop-g2-ids-02 rc=0
+2026-12-23T11:59:01Z intent stop-g3-kill-01
+2026-12-23T11:59:01Z result stop-g3-kill-01 rc=0
+2026-12-23T11:59:01Z intent stop-g3-kill-02
+2026-12-23T11:59:01Z result stop-g3-kill-02 rc=0
+2026-12-23T11:59:01Z intent stop-g3-kill-03
+2026-12-23T11:59:02Z result stop-g3-kill-03 rc=0
+2026-12-23T11:59:02Z intent stop-g3-kill-04
+2026-12-23T11:59:02Z result stop-g3-kill-04 rc=0
+2026-12-23T11:59:02Z intent stop-g3-kill-05
+2026-12-23T11:59:02Z result stop-g3-kill-05 rc=0
+2026-12-23T11:59:02Z intent stop-g4-journal-01
+2026-12-23T11:59:02Z result stop-g4-journal-01 rc=0
+2026-12-23T11:59:02Z intent stop-g4-names-01
+2026-12-23T11:59:03Z result stop-g4-names-01 rc=0
+2026-12-23T11:59:03Z intent stop-g4-names-02
+2026-12-23T11:59:03Z result stop-g4-names-02 rc=0
+2026-12-23T11:59:03Z intent stop-g4-objects-01
+2026-12-23T11:59:03Z result stop-g4-objects-01 rc=0
+2026-12-23T11:59:03Z intent stop-g4-payload-01
+2026-12-23T11:59:03Z result stop-g4-payload-01 rc=0
+2026-12-23T11:59:03Z intent stop-g5-mmap-01
+2026-12-23T11:59:04Z result stop-g5-mmap-01 rc=0
+2026-12-23T11:59:04Z intent stop-g5-mmap-02
+2026-12-23T11:59:04Z result stop-g5-mmap-02 rc=0
+2026-12-23T11:59:04Z intent stop-g5-mmap-03
+2026-12-23T11:59:04Z result stop-g5-mmap-03 rc=0
+2026-12-23T11:59:04Z intent stop-g6-locks-01
+2026-12-23T11:59:04Z result stop-g6-locks-01 rc=0
+2026-12-23T11:59:04Z intent stop-g6-locks-02
+2026-12-23T11:59:04Z result stop-g6-locks-02 rc=0
+2026-12-23T11:59:04Z intent stop-g6-locks-03
+2026-12-23T11:59:05Z result stop-g6-locks-03 rc=0
+2026-12-23T11:59:05Z intent stop-g7-pods-01
+2026-12-23T11:59:05Z result stop-g7-pods-01 rc=0
+2026-12-23T11:59:05Z intent stop-g7-pods-02
+2026-12-23T11:59:05Z result stop-g7-pods-02 rc=0
+2026-12-23T11:59:05Z intent stop-g8-clean
+2026-12-23T11:59:05Z result stop-g8-clean rc=0
+2026-12-23T11:59:05Z intent stop-g8-killed
+2026-12-23T11:59:06Z result stop-g8-killed rc=0
+2026-12-23T11:59:06Z intent stop-g8-open-01
+2026-12-23T11:59:06Z result stop-g8-open-01 rc=0
+2026-12-23T11:59:06Z intent stop-g8-open-02
+2026-12-23T11:59:06Z result stop-g8-open-02 rc=0
+2026-12-23T11:59:06Z intent stop-g8-open-03
+2026-12-23T11:59:06Z result stop-g8-open-03 rc=0
+2026-12-23T11:59:06Z intent stop-g9-between-01
+2026-12-23T11:59:06Z result stop-g9-between-01 rc=0
+2026-12-23T11:59:06Z intent stop-g9-between-02
+2026-12-23T11:59:07Z result stop-g9-between-02 rc=0
+2026-12-23T11:59:07Z intent stop-g9-during-01
+2026-12-23T11:59:07Z result stop-g9-during-01 rc=0
+2026-12-23T11:59:07Z intent stop-g9-during-02
+2026-12-23T11:59:07Z result stop-g9-during-02 rc=0
+2026-12-23T11:59:07Z intent stop-g9-killed-01
+2026-12-23T11:59:07Z result stop-g9-killed-01 rc=0
+2026-12-23T11:59:07Z intent stop-g9-killed-02
+2026-12-23T11:59:08Z result stop-g9-killed-02 rc=0
+2026-12-23T11:59:08Z intent pods-rm
+2026-12-23T11:59:08Z result pods-rm rc=0
+2026-12-23T11:59:08Z intent ns-down
+2026-12-23T11:59:09Z result ns-down rc=0
+2026-12-23T11:59:09Z intent net-rollback
+2026-12-23T11:59:14Z result net-rollback rc=0
+2026-12-23T11:59:22Z intent jail-rollback
+2026-12-23T11:59:22Z result jail-rollback rc=0

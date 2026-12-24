@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: Paul's current
 > direction for all agents. When: before choosing or ordering work.
-> Sections: Current direction, Why, Direction (numbered items), How agents
+> Sections: Work in parallel, Current direction, Why, Direction (numbered items), How agents
 > apply this, Model choice for stuck work, Long term.
 
 Paul changed the guest path on 2026-12-17: from virtio-9p with a custom Linux
@@ -11,15 +11,35 @@ kernel to a local NFS mount with the stock Rocky kernel. The plan is
 changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
 2026-12-14 is kept below as history.
 
+## Work in parallel (Paul, 2026-12-24)
+
+Paul's decision of 2026-12-24, relayed by the observer session: more parallel
+work on HomelabFS, as a standing rule. It ends the pause of 2026-12-23 ("no new
+feature, no work across several servers except `9d5`"), whose goals `7b5`, `b55`
+and `o55` are reached. It lifts no safety rule and no review.
+
+1. Keep about six independent lines of work running, each with its own author,
+   branch and task, in the cloud where it needs nothing from the laptop. Six is
+   the observer's estimate of what review and merging can carry, not Paul's
+   number. When a line ends or waits, start the next ready task.
+2. Started with this rule, beside `9d5` and `rc5`: `hb5` (first step: review of
+   the branch `sc5-quiet-receiver`), `mb5`, `cw3`.
+3. Prefer tasks that open up others, and tasks in different areas. Two lines
+   that change the same files merge one after the other.
+4. Still one at a time: merges to `main`, and lab windows.
+5. Until the end of 2026-12-24 a finding becomes a task only if it can lose data
+   or make a volume unusable on a single server, or blocks a running line. Every
+   other one is a line on the open task of its area.
+
 ## Current direction
 
 1. **Two lines of work, side by side.** The NFS guest path (now `955`, `a55`,
    `b55`, then `d55`) and the distributed native proof (now `105` plus `s15`,
    then `205`). The y45 split is complete. If capacity is short, the NFS gate
    and the native proof go first.
-2. **9p is frozen.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
-   lab window. The code stays unchanged as the way back until the NFS gate has
-   passed; then NFS10 removes it.
+2. **9p is removed.** No new 9p, custom-kernel, exporter or zq3 work, and no zq3
+   lab window. NFS10 (`d55`) removed the code after the NFS gate had passed
+   (G1-G10, 2026-12-23); the tag `last-9p` has the last commit with it.
 3. **zq3 is superseded, not passed.** Its best result stays r40. The NFS guest
    gate G1-G10 replaces it.
 4. **Code wiring no longer waits for a guest gate** (observer decision under
@@ -40,8 +60,8 @@ changes it. It does not lift any hard rule in `AGENTS.md`. The direction of
      before `n65`, but W6 onward and `b55` require its fix. S5/S6, emergency
      wiring and documentation cleanup do not gate `b55`. Record each G gate
      separately and resume a failed gate on the same reviewed candidate instead
-     of repeating earlier passes. After `b55`, do `d55` promptly to remove the
-     frozen 9p path and its test burden.
+     of repeating earlier passes. `d55` then removed the 9p path and its
+     test burden.
    - **Native distributed proof:** `105` (daemon retention/resync) and `s15`
      (real isolated fence executor) precede `205`; `jr3` and the dependent
      native suites carry the later acceptance. Closing the old parent tasks is

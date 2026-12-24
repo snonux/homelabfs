@@ -2,6 +2,7 @@
 
 > **History since 2026-12-17:** the guest path is now [local NFS](../NFS-guest-path.md).
 > 9p, the custom kernel and zq3 are frozen. Start no new work from this document.
+> Task `d55` removed the code from `main`; find it at the tag `last-9p`.
 
 
 [Run plan](zq3-run-plan.md) · [zq3-r28 sheet](results/20261129-zq3-r28-filled-plan/run-sheet.md) ·

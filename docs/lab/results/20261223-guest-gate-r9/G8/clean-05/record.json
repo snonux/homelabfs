@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": {
+    "volume": "g8-clean",
+    "view": "gate",
+    "stage": 5
+  },
+  "target": "/var/tmp/hfs-nfs7-nfs7-20261223-r9/nm/g8-clean/mnt",
+  "source": "172.31.254.1:/",
+  "port": 32049,
+  "read_only": false,
+  "file_id": 10303518508239934298,
+  "boot_id": "3cbe9122-14d5-4f80-af3a-4191769f1685",
+  "phase": "unmounted",
+  "mounts": 1,
+  "mount_authority": "g8-clean/life-9",
+  "observed": {
+    "mount_id": 485,
+    "device": "0:45",
+    "source": "172.31.254.1:/"
+  },
+  "retiring": true,
+  "waits": [
+    {
+      "mount": 1,
+      "authority": "g8-clean/life-10",
+      "window": true,
+      "server_stop": "clean",
+      "attempts": 1,
+      "first_boottime_ns": 3033088194191,
+      "first_wall": "2026-12-23T11:05:43.96983683Z",
+      "last_boottime_ns": 3033109397897,
+      "last_worked": true,
+      "done_ns": 21203706,
+      "gone_ns": 37363426,
+      "outcome": "unmounted"
+    }
+  ]
+}

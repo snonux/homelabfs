@@ -64,6 +64,7 @@ func (w *world) complete(op byte, serial uint64) Status {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.previous = &selected
 	return st
 }
 
@@ -434,5 +435,32 @@ func TestPublishedNeedsMatchingResultAndCurrentAuthority(t *testing.T) {
 	}
 	if st, _ := w.o.Status(uid(0xad)); st.State != Resulted {
 		t.Fatalf("state %v, want Resulted (no reply)", st.State)
+	}
+}
+
+// An outcome exists from Replied on and never before: a client is told of a
+// mutation only by it.
+func TestOutcomeOnlyWhenReplied(t *testing.T) {
+	w := newWorld(t)
+	none := func(when string, op byte) {
+		t.Helper()
+		if out, ok := w.o.Outcome(uid(op)); ok {
+			t.Fatalf("%s: outcome %+v", when, out)
+		}
+	}
+	none("unknown", 9)
+	grant, _ := w.staged(1, 1)
+	none("granted", 1)
+	prepared, _ := w.accept(1, 1, grant, 1, grant, 0)
+	if err := w.o.HandleAcceptance(ctx, prepared); err != nil {
+		t.Fatal(err)
+	}
+	none("chosen and durable", 1)
+
+	w = newWorld(t)
+	st := w.complete(1, 1)
+	out, ok := w.o.Outcome(uid(1))
+	if !ok || out.NoEffect || out.Cut.Slot != w.slot(1) || len(out.After) != 1 || out.After[0].Object != object() {
+		t.Fatalf("outcome %+v, %v of %+v", out, ok, st)
 	}
 }

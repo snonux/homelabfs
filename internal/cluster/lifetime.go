@@ -70,9 +70,10 @@ func Start(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ 
 	if err := checkControl(controlDir); err != nil {
 		return nil, err
 	}
-	lock, err := openPrivate(filepath.Join(controlDir, "node.json"))
+	nodePath := filepath.Join(controlDir, "node.json")
+	lock, err := openPrivate(nodePath)
 	if err != nil {
-		return nil, err
+		return nil, nodeError(nodePath, err)
 	}
 	l := &Lifetime{lock: lock}
 	defer func() {
@@ -83,19 +84,8 @@ func Start(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ 
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive node lifecycle: %w", err)
 	}
-	data, err := io.ReadAll(io.LimitReader(lock, 4097))
-	if err != nil {
+	if err := checkIdentity(lock, node); err != nil {
 		return nil, err
-	}
-	var n nodeManifest
-	if len(data) > 4096 {
-		return nil, fmt.Errorf("oversized node identity")
-	}
-	if err := decodeStrict(data, &n); err != nil {
-		return nil, fmt.Errorf("node identity: %w", err)
-	}
-	if n.FormatVersion != 1 || n.Node != node.String() {
-		return nil, fmt.Errorf("node identity mismatch")
 	}
 	disk, err := vfs.NewOS(ctx, controlDir)
 	if err != nil {
@@ -104,10 +94,35 @@ func Start(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ 
 	defer func() { retErr = errors.Join(retErr, disk.Close()) }()
 	incarnation, err := persistLifetime(ctx, disk, cluster, node, freshUUID)
 	if err != nil {
-		return nil, fmt.Errorf("persist fresh node incarnation (resources preserved): %w", err)
+		return nil, fmt.Errorf("persist fresh node incarnation in %s (resources preserved): %w", controlDir, err)
 	}
 	l.identity = Identity{Cluster: cluster, Node: node, Incarnation: incarnation}
 	return l, nil
+}
+
+// checkIdentity checks that the locked node.json names node.
+func checkIdentity(lock *os.File, node fsapi.UUID) error {
+	data, err := io.ReadAll(io.LimitReader(lock, 4097))
+	if err != nil {
+		return err
+	}
+	if len(data) > 4096 {
+		return fmt.Errorf("node identity %s is oversized", lock.Name())
+	}
+	var n nodeManifest
+	if err := decodeStrict(data, &n); err != nil {
+		return nodeError(lock.Name(), err)
+	}
+	if n.FormatVersion != 1 || n.Node != node.String() {
+		return fmt.Errorf("node identity mismatch: %s names %s", lock.Name(), n.Node)
+	}
+	return nil
+}
+
+// nodeError names node.json. No start replaces it: a new one is another node.
+func nodeError(path string, err error) error {
+	return fmt.Errorf("node identity %s: %w; it is never made again by a start, because that would be another node: "+
+		"restore it from a snapshot if the node ran before", path, err)
 }
 
 // Identity returns this lifetime's immutable identity. Its use must remain
@@ -132,12 +147,12 @@ func persistLifetime(ctx context.Context, disk lifetimeDisk, cluster, node fsapi
 	if err := bindCluster(ctx, disk, cluster, node); err != nil {
 		return zero, err
 	}
-	if err := disk.Mkdir(ctx, "incarnations", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := disk.Mkdir(ctx, incarnationsDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return zero, err
 	}
 	// Revalidate even an existing directory before writing. vfs.Open rejects
 	// symlink traversal; Start's private administrative tree excludes replacement.
-	st, err := disk.Stat(ctx, "incarnations")
+	st, err := disk.Stat(ctx, incarnationsDir)
 	if err != nil {
 		return zero, err
 	}
@@ -157,72 +172,16 @@ func persistLifetime(ctx context.Context, disk lifetimeDisk, cluster, node fsapi
 	m := incarnationManifest{FormatVersion: 1, Cluster: cluster.String(), Node: node.String(), Incarnation: id.String()}
 	// O_EXCL prevents reusing any prior or uncertain attempt, even with a repeated
 	// random UUID. A collision fails; it never overwrites or resumes that file.
-	if err := writeNew(ctx, disk, "incarnations/"+id.String()+".json", m); err != nil {
+	if err := writeNew(ctx, disk, incarnationsDir+"/"+id.String()+".json", m); err != nil {
 		return zero, err
 	}
-	if err := disk.SyncDir(ctx, "incarnations"); err != nil {
+	if err := disk.SyncDir(ctx, incarnationsDir); err != nil {
 		return zero, err
 	}
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
 	return id, nil
-}
-
-func bindCluster(ctx context.Context, disk vfs.FS, cluster, node fsapi.UUID) error {
-	f, err := disk.Open(ctx, "cluster.json", os.O_RDONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		m := clusterManifest{FormatVersion: 1, Cluster: cluster.String(), Node: node.String()}
-		if err := writeNew(ctx, disk, "cluster.json", m); err != nil {
-			return err
-		}
-		return disk.SyncDir(ctx, ".")
-	}
-	if err != nil {
-		return err
-	}
-	var st vfs.Info
-	if statter, ok := f.(vfs.Statter); ok {
-		st, err = statter.Stat(ctx)
-	} else {
-		err = fmt.Errorf("cluster manifest requires descriptor metadata")
-	}
-	if err == nil && (st.Mode != 0o600 || st.UID != uint32(os.Geteuid()) || st.Links != 1 || st.Size > 4096) {
-		err = fmt.Errorf("invalid private cluster manifest")
-	}
-	var raw [4097]byte
-	n := 0
-	if err == nil {
-		n, err = f.ReadAt(ctx, raw[:], 0)
-		if errors.Is(err, io.EOF) {
-			err = nil
-		}
-	}
-	err = errors.Join(err, f.Close())
-	if err != nil {
-		return err
-	}
-	var m clusterManifest
-	if n > 4096 {
-		return fmt.Errorf("oversized cluster manifest")
-	}
-	if err := decodeStrict(raw[:n], &m); err != nil {
-		return err
-	}
-	if m.FormatVersion != 1 || m.Cluster != cluster.String() || m.Node != node.String() {
-		return fmt.Errorf("control directory belongs to another cluster/node")
-	}
-	// An earlier failed attempt may have left a valid but unsynced binding.
-	// Resync its exact bytes and directory before creating another incarnation.
-	f, err = disk.Open(ctx, "cluster.json", os.O_RDONLY, 0)
-	if err != nil {
-		return err
-	}
-	err = errors.Join(f.Sync(ctx), f.Close())
-	if err != nil {
-		return err
-	}
-	return disk.SyncDir(ctx, ".")
 }
 
 func writeNew(ctx context.Context, disk vfs.FS, name string, value any) (retErr error) {

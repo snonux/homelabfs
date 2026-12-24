@@ -44,17 +44,30 @@ func (l *lab) newWorker(name string, n int) *worker {
 	l.t.Helper()
 	w := &worker{l: l, name: name, ns: newNetns(l.t), guest: netip.AddrFrom4([4]byte{10, 77, byte(n), 2}), host: netip.AddrFrom4([4]byte{10, 77, byte(n), 1})}
 	join(l.t, w.ns, l.hosts, fmt.Sprintf("guest%d", n), w.guest.String(), w.host.String())
-	w.apiCert, w.apiKey = l.pki.issue(name+"-api", serverFor(w.host.String()))
-	for _, dir := range []string{"", "credentials", "state", "kubelet", "kubelet/plugins", "kubelet/plugins/driver", "kubelet/plugins/kubernetes.io", "kubelet/plugins/kubernetes.io/csi", "kubelet/pods"} {
+	for _, dir := range []string{"", "state", "kubelet", "kubelet/plugins", "kubelet/plugins/driver", "kubelet/plugins/kubernetes.io", "kubelet/plugins/kubernetes.io/csi", "kubelet/pods"} {
 		must(l.t, os.Mkdir(w.path(dir), 0o700))
 	}
-	cert, key := l.pki.issue(name+"-node", clientOf(csihostapi.Identity(l.cluster, name)))
+	w.makeCredentials(w.host.String())
+	return w
+}
+
+// makeCredentials issues the host API's certificate and the driver's.
+func (w *worker) makeCredentials(host string) {
+	l := w.l
+	l.t.Helper()
+	w.apiCert, w.apiKey = l.pki.issue(w.name+"-api", serverFor(host))
+	must(l.t, os.Mkdir(w.credentials(), 0o700))
+	cert, key := l.pki.issue(w.name+"-node", clientOf(csihostapi.Identity(l.cluster, w.name)))
 	for from, to := range map[string]string{cert: "node.crt", key: "node.key", l.pki.ca: "host-ca.crt"} {
 		raw, err := os.ReadFile(from)
 		must(l.t, err)
-		must(l.t, os.WriteFile(w.path("credentials", to), raw, 0o600))
+		must(l.t, os.WriteFile(w.credentials(to), raw, 0o600))
 	}
-	return w
+}
+
+// credentials is the driver's credentials directory, or a file there.
+func (w *worker) credentials(parts ...string) string {
+	return w.l.path(append([]string{"keys", w.name}, parts...)...)
 }
 
 func (w *worker) path(parts ...string) string {
@@ -88,10 +101,10 @@ func (w *worker) startDriverForAll() {
 	w.l.t.Helper()
 	var list []string
 	for _, e := range w.exports {
-		dir := w.path("credentials", e.volume.String())
+		dir := w.credentials(e.volume.String())
 		must(w.l.t, os.MkdirAll(dir, 0o700))
 		for _, name := range []string{"node.crt", "node.key", "host-ca.crt"} {
-			raw, err := os.ReadFile(w.path("credentials", name))
+			raw, err := os.ReadFile(w.credentials(name))
 			must(w.l.t, err)
 			must(w.l.t, os.WriteFile(filepath.Join(dir, name), raw, 0o600))
 		}
@@ -103,7 +116,7 @@ func (w *worker) startDriverForAll() {
 func (w *worker) startNode(host string) {
 	w.l.t.Helper()
 	w.run("driver", "node", "--endpoint=unix://"+w.socket(), "--cluster="+w.l.cluster.String(), "--worker="+w.name, host,
-		"--credentials="+w.path("credentials"), "--state="+w.path("state"), "--kubelet-dir="+w.path("kubelet"))
+		"--credentials="+w.credentials(), "--state="+w.path("state"), "--kubelet-dir="+w.path("kubelet"))
 }
 
 // address is where the volume's host API listens.
@@ -167,7 +180,7 @@ func (e *export) ask(o csihostapi.Operation, request, result any) error {
 
 func (e *export) exchange(body []byte, reply *csihostapi.Response) error {
 	w := e.w
-	cert, err := tls.LoadX509KeyPair(w.path("credentials/node.crt"), w.path("credentials/node.key"))
+	cert, err := tls.LoadX509KeyPair(w.credentials("node.crt"), w.credentials("node.key"))
 	if err != nil {
 		return err
 	}

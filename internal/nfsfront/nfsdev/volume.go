@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -18,16 +19,22 @@ import (
 	"slices"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
+	"git.buetow.org/homelabfs/internal/reuseptr"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
 
 const profile = "homelabfs-nfs1-dev-disposable-v1"
+
+const manifestName = "volume.json"
 
 // DefaultLimits returns today's disposable validation budget (as
 // internal/daemoncli): 4 MiB of logical data and 64 KiB per I/O. The NFS
@@ -92,6 +99,10 @@ func Init(ctx context.Context, dir string, rootMode uint16) error {
 	}
 	for _, name := range []string{dir, filepath.Join(dir, "source"), filepath.Join(dir, "reservations"), filepath.Join(dir, "workspaces")} {
 		if err := mkPrivate(name); err != nil {
+			if name == dir && errors.Is(err, fs.ErrExist) {
+				_, state := readManifest(dir)
+				err = errors.Join(err, state)
+			}
 			return err
 		}
 	}
@@ -107,13 +118,22 @@ func Init(ctx context.Context, dir string, rootMode uint16) error {
 	if err != nil {
 		return err
 	}
-	// The manifest is published last, after the genesis record is durable.
-	f, err := os.OpenFile(filepath.Join(dir, "volume.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// The manifest is published last, after the genesis record is durable, and
+	// never shows unfinished.
+	root, err := vfs.NewOS(ctx, dir)
 	if err != nil {
 		return err
 	}
-	_, werr := f.Write(raw)
-	return errors.Join(werr, f.Sync(), f.Close())
+	if err := errors.Join(vfs.PublishFile(ctx, root, manifestName+".tmp", manifestName, raw, nil), root.Close()); err != nil {
+		return err
+	}
+	// The volume's own directory holds the entries of the manifest and of
+	// source, reservations and workspaces; its parent holds the volume's
+	// (task dc5). A volume that Init reported is there after a power cut.
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(dir))
 }
 
 func serviceConfig(m manifest) (fsservice.Config, error) {
@@ -206,8 +226,9 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (*
 	return open(ctx, dir, func(c *fsservice.Config) error { c.Limits = limits; return nil })
 }
 
-// open opens the volume after configure has adjusted its service config.
-func open(ctx context.Context, dir string, configure func(*fsservice.Config) error) (_ *Volume, retErr error) {
+// open opens the volume after configure has adjusted its service config. The probes
+// wrap the root of the journal; only the power-cut gate has one.
+func open(ctx context.Context, dir string, configure func(*fsservice.Config) error, wrappers ...probes) (_ *Volume, retErr error) {
 	m, err := readManifest(dir)
 	if err != nil {
 		return nil, err
@@ -223,7 +244,7 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	v.Reclamation, _ = c.Reclamation.(*fsservice.LocalReclamation)
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, v.Close())
+			retErr = errors.Join(retErr, v.closeAfter(retErr))
 		}
 	}()
 	if err := v.lockVolume(dir); err != nil {
@@ -249,52 +270,93 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	c.Source, c.Reservations = v.roots[0], v.roots[1]
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
 	if c.Storage.Reuse {
-		c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
-			id, e := freshID()
-			if e != nil {
-				return fsservice.Workspace{}, e
-			}
-			nb, roots, e := v.newWorkspace(ctx, dir, id)
-			if e != nil {
-				return fsservice.Workspace{}, e
-			}
-			base = nb
-			return fsservice.Workspace{ID: id, Data: roots[0], Journal: roots[1], Progress: roots[2]}, nil
-		}
+		v.keepWorkspace(dir, &c, &base)
+	}
+	for _, p := range wrappers {
+		p.wrap(&c)
 	}
 	v.Service, err = fsservice.New(ctx, c)
 	if err != nil {
 		return nil, fmt.Errorf("nfsdev: replay into workspace %s: %w", base, err)
 	}
-	if c.Storage.Reuse {
-		if err = writeReusePointer(dir, filepath.Base(base)); err != nil {
-			return nil, err
-		}
-	}
 	v.Info = v.Service.FrontendInfo()
 	return v, nil
 }
 
+// keepWorkspace sets what Reuse needs: a new workspace after a refusal, and
+// the pointer to the one that serves (base). The pointer is durable before
+// the service may trim (task dc5): the start sweep's last commit can trim as
+// soon as the service allows it, and without genesis a start that finds no
+// pointer, or one to an older workspace, could never open the volume.
+func (v *Volume) keepWorkspace(dir string, c *fsservice.Config, base *string) {
+	c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
+		id, e := freshID()
+		if e != nil {
+			return fsservice.Workspace{}, e
+		}
+		nb, roots, e := v.newWorkspace(ctx, dir, id)
+		if e != nil {
+			return fsservice.Workspace{}, e
+		}
+		*base = nb
+		return fsservice.Workspace{ID: id, Data: roots[0], Journal: roots[1], Progress: roots[2]}, nil
+	}
+	fp := c.Storage.Failpoints
+	c.WorkspaceReady = func(ctx context.Context) error {
+		if fp != nil {
+			if err := fp.Hit(ctx, failpoint.NFSDevReusePointer); err != nil {
+				return err
+			}
+		}
+		return writeReusePointer(dir, filepath.Base(*base))
+	}
+}
+
 func readManifest(dir string) (manifest, error) {
 	var m manifest
-	raw, err := os.ReadFile(filepath.Join(dir, "volume.json"))
+	if _, err := os.Stat(dir); err != nil {
+		return m, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && vfs.UnfinishedJSON(raw) {
+		return m, unfinished(dir, err)
+	}
 	if err != nil {
 		return m, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return m, dec.Decode(&m)
+	if err := dec.Decode(&m); err != nil {
+		return m, fmt.Errorf("nfsdev: %s: %w", filepath.Join(dir, manifestName), err)
+	}
+	return m, nil
+}
+
+// unfinished says what to do about a volume.json that is missing (cause) or ends
+// early. Nothing replaces it: its random identities are the only key to the
+// journal. Removing the directory is advised only if it provably holds nothing
+// but what init makes.
+func unfinished(dir string, cause error) error {
+	if cause == nil {
+		cause = io.ErrUnexpectedEOF
+	}
+	name := filepath.Join(dir, manifestName)
+	unused := []string{filepath.Join(dir, "workspaces"), filepath.Join(dir, "reservations")}
+	if doubt := initleft.VolumeDoubt(dir, manifestName, filepath.Join(dir, "source"), unused); doubt != "" {
+		return fmt.Errorf("nfsdev: %s is unfinished or missing, and %s, so %s: %w", name, doubt, initleft.Keep, cause)
+	}
+	return fmt.Errorf("nfsdev: %s is unfinished or missing, and the directory holds only what an interrupted init leaves, no data: if nothing is to be mounted here and no init runs now, remove the directory %s and run init again: %w", name, dir, cause)
 }
 
 // lockVolume takes the exclusive per-volume lock; v.Close releases it.
 func (v *Volume) lockVolume(dir string) error {
-	fd, err := unix.Open(filepath.Join(dir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(filepath.Join(dir, manifestName), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	v.lock = os.NewFile(uintptr(fd), "nfsdev volume lock")
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("nfsdev: volume in use: %w", err)
+		return fmt.Errorf("nfsdev: volume in use: %w", segment.LockRefused(v.lock, err))
 	}
 	return nil
 }
@@ -328,7 +390,11 @@ func (v *Volume) openRoots(ctx context.Context, dir string, workspace fsapi.UUID
 }
 
 // Close drains the service and releases the volume.
-func (v *Volume) Close() error {
+func (v *Volume) Close() error { return v.closeAfter(nil) }
+
+// closeAfter is Close after an open that failed with cause. The volume's lock
+// stays while an undo of the journal still runs (segment.CloseLock).
+func (v *Volume) closeAfter(cause error) error {
 	var err error
 	if v.Service != nil {
 		err = v.Service.Close()
@@ -339,7 +405,7 @@ func (v *Volume) Close() error {
 	}
 	v.roots = nil
 	if v.lock != nil {
-		err = errors.Join(err, v.lock.Close())
+		err = errors.Join(err, segment.CloseLock(v.lock, errors.Join(cause, err)))
 		v.lock = nil
 	}
 	return err
@@ -369,49 +435,28 @@ func (v *Volume) newWorkspace(ctx context.Context, dir string, workspace fsapi.U
 }
 
 // reusePointer names the workspace a start with Reuse on serves from
-// (storage step S5, K10). It is written after a successful start; a
-// workspace it no longer names is preserved, never deleted.
-const reusePointer = "REUSE"
+// (storage step S5, K10). It is written when a start can serve, before the
+// first trim; a workspace it no longer names is preserved, never deleted.
+const reusePointer = keptstore.Pointer
 
 func readReusePointer(dir string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "workspaces", reusePointer))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
+	name, err := keptstore.Read(filepath.Join(dir, "workspaces"))
 	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(string(raw), "\n")
-	id, err := fsapi.ParseUUID(name)
-	if err != nil || id.String() != name {
-		return "", fmt.Errorf("nfsdev: %w: reuse pointer %q", fsapi.Invalid, raw)
-	}
-	if _, err = os.Stat(filepath.Join(dir, "workspaces", name, "data")); err != nil {
-		return "", fmt.Errorf("nfsdev: reuse pointer names a missing workspace: %w", err)
+		return "", fmt.Errorf("nfsdev: %w", err)
 	}
 	return name, nil
 }
 
-// writeReusePointer replaces the pointer durably: write, fsync, rename,
-// directory fsync.
-func writeReusePointer(dir, name string) error {
-	ws := filepath.Join(dir, "workspaces")
-	tmp := filepath.Join(ws, reusePointer+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(name + "\n")
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmp, filepath.Join(ws, reusePointer)); err != nil {
-		return err
-	}
-	d, err := os.Open(ws)
+// syncDir makes the entries of a directory durable (a variable so a test can
+// see the order and fail one).
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
 	return errors.Join(d.Sync(), d.Close())
+}
+
+func writeReusePointer(dir, name string) error {
+	return reuseptr.Write(filepath.Join(dir, "workspaces"), name, syncDir)
 }

@@ -132,6 +132,7 @@ func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fs
 	if s.c.View.ReadOnly && !observes(cmd) {
 		return fsapi.Result{}, fsapi.ReadOnlyFS
 	}
+	cmd.Unpinned = s.c.UnpinnedReads && takesReadReference(cmd)
 	r := fsapi.NewRequest(cred)
 	if err := s.c.Service.Dispatch(ctx, r, cmd); err != nil {
 		return fsapi.Result{}, s.final(cmd, err)
@@ -144,6 +145,13 @@ func (s *Server) do(ctx context.Context, cred fsapi.Cred, cmd fsapi.Command) (fs
 		return res, s.final(cmd, res.Code)
 	}
 	return res, nil
+}
+
+// takesReadReference reports the commands with which this front end takes a
+// reference to read: every lookup that takes one, and an open for reading. An
+// open for writing and a create keep their durable pin.
+func takesReadReference(cmd fsapi.Command) bool {
+	return cmd.Operation == fsapi.Lookup && !cmd.Unreferenced || cmd.Operation == fsapi.Open && cmd.Flags.Access == fsapi.ReadOnly && !cmd.Flags.Truncate
 }
 
 // FinalRefuser is implemented by a service that can tell a refusal which

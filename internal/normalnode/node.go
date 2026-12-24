@@ -19,10 +19,12 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -87,10 +89,12 @@ type Node struct {
 	promises    *promise.Store         // ReplicationConfig.Promises (W1), or nil
 	placement   *placementCounters     // ReplicationConfig.Placement (W6), or nil
 	exchange    *placementExchange     // with Placement and Carrier (W6), or nil
+	client      *Client                // ReplicationConfig.Client (9d5), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
+	catchUp     atomic.Pointer[CatchUp] // StartCatchUp (gb5), or nil
 
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
@@ -99,6 +103,9 @@ type Node struct {
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
+	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
+	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
+	earlier       earlierFinding
 	closed        bool // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
@@ -193,8 +200,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate or checkpoints without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints or client path without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -218,9 +225,16 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	if err := n.takeJournal(c.Client); err != nil {
+		return err
+	}
+	if c, err = n.prepareClient(c); err != nil {
+		return err
+	}
 	if c, err = n.startCarrier(c); err != nil {
 		return err
 	}
+	n.startClient()
 	if err := attachConfigured(r, c); err != nil {
 		return err
 	}
@@ -243,7 +257,14 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if n.emergencyActive {
 		return nil // no normal authority in an active emergency: unready
 	}
-	authority, ok, err := LoadAuthorityFile(c.AuthorityFile)
+	return n.installAtStart(ctx, clusterID)
+}
+
+// installAtStart installs the authority file, if there is one and nothing holds
+// it back. A node that is held back starts unready, and InstallAuthority tries
+// again.
+func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
+	authority, ok, err := LoadAuthorityFile(n.authorityFile)
 	switch {
 	case err != nil:
 		return err
@@ -251,10 +272,17 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
+	case n.refuseEarlierData(ctx, authority) != nil:
+		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
-	return r.Install(authority)
+	// The install looks at the disk once more. What only that look meets, a read error,
+	// holds the node back as the first look does.
+	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) {
+		return err
+	}
+	return nil
 }
 
 // startCarrier builds the SessionCarrier when c.Carrier asks for one and
@@ -331,6 +359,9 @@ func (n *Node) close() error {
 	n.closed = true // Attach adds nothing from here on
 	services := n.services
 	n.mu.Unlock()
+	if n.client != nil && n.endpoint != nil {
+		n.client.drain() // needs the sessions, which the endpoint closes
+	}
 	var err error
 	if n.endpoint != nil {
 		err = n.endpoint.Close()

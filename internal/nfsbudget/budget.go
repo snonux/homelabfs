@@ -1,8 +1,8 @@
 // Package nfsbudget is the reviewed volume budget for NFS-served disposable
 // volumes (task e55, NFS11). It is off by default: nothing uses it unless a
 // caller asks for it explicitly. The 4 MiB controlled profile
-// (internal/daemoncli serviceConfig, OpenControlled, internal/controlledruntime)
-// does not use this package and is unchanged.
+// (internal/daemoncli serviceConfig, OpenControlled) does not use this package
+// and is unchanged.
 //
 // A logical budget alone is not enough. Unlinked, unpinned orphans keep
 // counting until an authorized reclaim (docs/lab/D45-1-enospc.md), the owner
@@ -65,7 +65,7 @@ const (
 	// ProgressBytes bounds the progress images one serving lifetime writes
 	// to its workspace (the apply default, set explicitly). Since S4a (m55,
 	// commit A2) an applied operation writes no image: only a controlled
-	// suspend for the frozen 9p restart path publishes one, so this bound
+	// suspend (a hook the removed 9p path left) publishes one, so this bound
 	// no longer limits how many writes a serving lifetime takes (2,000
 	// writes leave 0 images, TestNFS11F1Evidence).
 	ProgressBytes int64 = 256 << 20

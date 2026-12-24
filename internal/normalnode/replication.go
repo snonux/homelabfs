@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -69,6 +70,10 @@ import (
 //
 // Checkpoints, nil by default, starts the checkpoint producer (task fb5,
 // checkpoint.go) on A; it needs Roles and SnapshotGate.
+//
+// Client, nil by default, builds the client path (task 9d5, client.go): this
+// node takes writes and reads for A, and A plans and answers them. It needs
+// Roles and a Carrier without Planner and Observe, which it supplies.
 type ReplicationConfig struct {
 	Enabled       bool
 	AuthorityFile string
@@ -83,6 +88,7 @@ type ReplicationConfig struct {
 	Placement     *PlacementOptions
 	SnapshotGate  bool
 	Checkpoints   *CheckpointOptions
+	Client        *ClientOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
@@ -120,6 +126,11 @@ type Replication struct {
 	authority *record.NormalAuthority
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
+	checked   record.Hash         // the authority this node's own disk passed the check for
+	confirmed map[fsapi.UUID]bool // nodes that said so of theirs, under hash (unconfirmed)
+	// earlier refuses an authority over data on this node's disk, whoever installs it.
+	// Set before the first install, and only with the client path (takeJournal); or nil.
+	earlier   func(context.Context, record.NormalAuthority) error
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
@@ -132,6 +143,9 @@ type Replication struct {
 	generation uint64
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh       bool          // sessions with every admitted node (joinMesh)
+	clients    bool          // the client path runs (startClient)
+	retired    retiredState  // what A's view gave up, for the status (client_retire.go)
+	keyMissing atomic.Bool   // A's checkpoints need all_origin_retirement (checkpointer.understands, keyMissingFor)
 	closed     bool
 
 	lease authorityLease // excludes a retention pass; taken before mu
@@ -156,7 +170,8 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
-// Authorizer, whose expectations are cleared too. A retention pass in progress
+// Authorizer, whose expectations are cleared too. Only one that is refused for
+// the data on the disk changes nothing (installChanging). A retention pass in progress
 // is stopped first, and Install waits for it to end (authorityLease); calls
 // that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
@@ -171,11 +186,21 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 
 // installChanging is Install inside a change of the authority lease, which the
 // caller holds. It returns the generation it ran as: every call that gets the
-// lock before ctx ends, failed or not, starts a new generation.
+// lock before ctx ends, failed or not, starts a new generation. Every way to an
+// authority comes through here, a transition too, so with the client path the disk is
+// asked here once more (6a): the node of a new A may never have published itself, and
+// would show an empty view beside the data. The look is before the lock, since it reads,
+// and so before anything is touched: a refusal leaves the installed authority and its
+// sessions as they are, like a request that never came.
 func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
+	}
+	if r.earlier != nil {
+		if err := r.earlier(ctx, authority); err != nil {
+			return 0, err
+		}
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -192,18 +217,7 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
-	r.authority, r.reads = nil, nil
-	r.resetRolesLocked(hash)                  // the previous install's roles are released first
-	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
-	if err == nil {
-		err = r.auth.Install(authority)
-	}
-	if err == nil {
-		r.authority, r.hash, r.reads = &authority, hash, reads
-	} else {
-		r.auth.Uninstall()
-		r.resetRolesLocked(record.Hash{})
-	}
+	err = r.replaceLocked(authority, hash)
 	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
@@ -211,6 +225,27 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 		hook()
 	}
 	return generation, err
+}
+
+// replaceLocked puts authority in the place of the installed one. If it fails, none is
+// installed.
+func (r *Replication) replaceLocked(authority record.NormalAuthority, hash record.Hash) error {
+	r.authority, r.reads = nil, nil
+	if r.hash != hash {
+		r.confirmed = nil // what a node showed holds for one authority only
+	}
+	r.resetRolesLocked(hash)                  // the previous install's roles are released first
+	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
+	if err == nil {
+		err = r.auth.Install(authority)
+	}
+	if err != nil {
+		r.auth.Uninstall()
+		r.resetRolesLocked(record.Hash{})
+		return err
+	}
+	r.authority, r.hash, r.reads = &authority, hash, reads
+	return nil
 }
 
 // onInstalled registers a hook that runs after every change of the installed
@@ -248,7 +283,8 @@ func (r *Replication) OnSessionClose(hook func(record.UUID)) {
 // admitted by it, the installed closure is ServingReady when a readiness
 // gate is attached (R22), and a READY session exists with every dependency:
 // A for a node other than A, and B for A (its owner-origin memory partner)
-// unless a readiness gate is attached (then OwnerOriginReady gates B).
+// unless a readiness gate is attached or the client path runs (then
+// OwnerOriginReady gates B).
 func (r *Replication) Ready() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -274,9 +310,10 @@ func (r *Replication) readyLocked() error {
 // recipient. With a readiness gate A has none: remote O+A completions need
 // no B (Cluster-and-ownership.md, "loss of B stops owner-origin
 // completions"; Replication-protocol.md, "B can remain unavailable under its
-// old binding"), and OwnerOriginReady gates B instead.
+// old binding"), and OwnerOriginReady gates B instead. The same holds with the
+// client path, which takes no owner-origin work at all.
 func (r *Replication) dependenciesLocked() []record.Launch {
-	if r.local == r.authority.Sequencer && r.gate != nil {
+	if r.local == r.authority.Sequencer && (r.gate != nil || r.clients) {
 		return nil
 	}
 	return []record.Launch{r.memoryRecipientLocked()}
@@ -324,6 +361,7 @@ func (r *Replication) dropAllLocked() []fsapi.UUID {
 	ids := make([]fsapi.UUID, 0, len(r.sessions))
 	for id := range r.sessions {
 		r.auth.Drop(id)
+		r.noteEndedLocked(id)
 		ids = append(ids, id)
 	}
 	clear(r.sessions)

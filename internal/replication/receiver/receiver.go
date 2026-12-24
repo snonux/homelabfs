@@ -72,6 +72,9 @@ type Config struct {
 	// Earlier are the own streams of r's earlier launches, when each launch
 	// writes another one. Open only reads their checkpoints (earlier.go).
 	Earlier []*segment.OriginSource
+	// EarlierUnknown: not every such stream could be read, so what r confirmed is
+	// not known in full, and no copy's cut end is set aside (cut.go).
+	EarlierUnknown bool
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool
@@ -146,13 +149,15 @@ type Receiver struct {
 	vol       record.NormalVolume
 	streams   map[record.OriginStream]*copyState
 	// departed: streams whose origin left S but whose latest checkpoint is
-	// still in r's own stream (keep.go).
+	// still in r's own stream, or in one of an earlier launch (keep.go).
 	departed  map[record.OriginStream]*copyState
 	ownCursor *segment.OriginCursor
 	ownNext   uint64
 	budget    checkpointUse         // of each own instance (budget.go)
 	used      map[int]checkpointUse // the checkpoints in each own instance
 	strays    []string
+	aside     []SetAside
+	kept      []KeptAside
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -285,7 +290,7 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 		c.state, c.err = StateFailed, err
 		return c, err
 	}
-	src, err := segment.OpenRollingOriginSource(ctx, r.copies, s, r.cfg.CopyLimits)
+	src, err := r.openCopy(ctx, c)
 	if err != nil {
 		c.state, c.err = StateFailed, err
 		return c, err

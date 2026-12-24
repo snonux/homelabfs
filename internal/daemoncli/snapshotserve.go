@@ -208,10 +208,12 @@ func (s *snapshotServe) config(in normalnode.SnapshotInstall, table *barrier.Mem
 	c := barrier.Config{Authority: in.Authority, Creator: s.self(), Holder: s.holder, Gate: s.repl.SnapshotGate(in.Generation), Pins: table, Replaced: s.served, Signer: s.signer,
 		Now: func() time.Duration { return time.Since(start) }, Conflict: s.node.SnapshotConflict,
 		Current: func() error { return s.node.SnapshotCurrent(in) }}
-	if s.capture == nil {
-		c.Capture, c.Conflict = noCapture{}, func() error { return errNoCapture }
-	} else {
+	if s.capture != nil {
 		c.Capture = s.capture(s.repl, in.Generation)
+	} else if p := s.node.CheckpointCapturer(in.Generation); p != nil {
+		c.Capture = p
+	} else {
+		c.Capture, c.Conflict = noCapture{}, func() error { return errNoCapture }
 	}
 	return c
 }

@@ -13,9 +13,18 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > **2026-12-17, aligned by task `c55`:** the guest path is now a local NFS
 > mount from the HomelabFS daemon on the guest's own FreeBSD host, with the
 > stock Rocky kernel ([plan](NFS-guest-path.md)). 9p, the custom kernel and
-> zq3 are frozen; zq3 is superseded, not passed (best run r40). Text marked
-> *Historical (9p)* describes the frozen path; run records and evidence stay
-> as they are. No NFS lab step has run yet. Open no zq3 window.
+> zq3 ended then and their code is removed (tag `last-9p`); zq3 was superseded, not
+> passed (best run r40). Text marked
+> *Historical (9p)* describes the removed path; run records and evidence stay
+> as they are. What has run on the lab is in the
+> [README](../README.md) status.
+
+> **One lab window at a time, driven from one terminal (2026-12-23).** The fence and the
+> power-cut drivers take a lock (`~/.hfs-fence.lock`); `nfs7-window.sh` and the guest gate
+> take none, so a second driver beside one of them is not refused. A lock for all is written,
+> not passed, and paused (tasks `vc5`, `zc5`). Before a window
+> `tools/lab/fence-window.sh owed` must name no run. After a crash of the workstation look
+> at Rocky on f3 first (`vm list`), then at `owed`.
 
 ## Two distinct test paths
 

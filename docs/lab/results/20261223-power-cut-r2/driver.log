@@ -1,0 +1,132 @@
+== 2026-12-23T12:40:45Z facts apply=0 pid 447211
+PASS every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 23 12:15 /dev/nmdm-rocky.1B vnc ADDR:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 51 ms; wg0 active 7023 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 14790099160 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+disk1.img is on zroot/bhyve/homelabfs-lab/hfs-test0, sync standard, recordsize 128K
+config: disk0_type="nvme"
+config: disk0_name="disk0.img"
+config: disk1_type="nvme"
+config: disk1_name="disk1.img"
+PASS what the test needs on f3 (facts/power-cut.txt)
+RESULT PASS facts
+== 2026-12-23T12:41:06Z window apply=0 pid 448505
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14792090800 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
++ vms.sh --approved-action stop-rocky
+PASS the look at f3's processes is 5 s old where Rocky's stop would be asked for, limit 60
+== case flush
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ flush, as in docs/lab/Power-cut.md
+== case cut-01
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case cut-02
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ make the volumes, write under the recorder; f3: power-cut-host.sh cut PID START apply; start hfs-test0 again; verify
+== case left
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ open and compare the volume that the last round left for a next one
+== finish
++ if this run's hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it
++ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt
+Rocky on f3 now: running. A dry run starts nothing: only finish --apply does
+RESULT DRY RUN window: nothing was done
+== 2026-12-23T12:57:13Z window apply=1 pid 461446
+== Rocky stops cleanly
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14811520880 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+== case flush
+OK 40239017984 bytes free
+hfs-test0 runs: pid 53287, start Wed_Dec_23_12:57:35_2026
+FAIL the evidence so far (verdict.txt):   200 appends each: 0 syncs of the image with fsync, 0 without
+== finish
+Sending ACPI shutdown to hfs-test0
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+admission: available 14997918480 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 46 ms; wg0 active 7054 ms after boot
+PASS Rocky is healthy
+INCONCLUSIVE tear
+  0 samples, 96 needed
+  tear4k: 0 samples, 24 needed
+  tear66k: 0 samples, 24 needed
+  tear1m: 0 samples, 24 needed
+COUNTED torn tails
+  volumes: 0 of 0 starts were refused for half a frame
+FAIL flush
+  200 appends each: 0 syncs of the image with fsync, 0 without
+INCONCLUSIVE full
+  0 of 4 attempts, 0 with a write that failed inside a frame (1 needed)
+FAIL all
+  0 of 0 rounds count, 8 needed
+  write is INCONCLUSIVE
+  checkpoint is INCONCLUSIVE
+  rotation is INCONCLUSIVE
+  start is INCONCLUSIVE
+  tear is INCONCLUSIVE
+  flush is FAIL
+  full is INCONCLUSIVE
+RESULT STOP window

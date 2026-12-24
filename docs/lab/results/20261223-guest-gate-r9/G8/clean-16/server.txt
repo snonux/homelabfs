@@ -1,0 +1,5 @@
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/released /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/deadman.stop
++ lifetime 31 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"225e8fe6-fec0-11f1-af77-e8ff1ed7f3d7","generation":"f8a22c26-56fd-4bbd-9963-18c746cfe2e7","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-clean/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/nfs7-serve.sh deadman --run nfs7-20261223-r9 --name g8-clean --apply

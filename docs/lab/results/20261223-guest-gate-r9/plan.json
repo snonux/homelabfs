@@ -1,0 +1,68 @@
+{
+ "artifacts": {
+  "guestgate-client.py": "2eb5c30adcd6c2787b4c0162620b6776abbf3180f221cae38252ff13d6907d1b",
+  "guestgate-f3.sh": "76e0e4eea8edfc3391d5e64040df3ef26d6a52a5e2bcf094b4ef8755060222d6",
+  "guestgate-mount": "21ef8c4b01f9e4c3601c57072e5e90ac50418a617681c5d430526f5eb24c0484",
+  "guestgate-pins.sh": "374018aae432b3114177af8fceb9f0777d6ad9927a58bff588418dcd14f53a77",
+  "guestgate-rocky.sh": "861ff5469e398fb0eb2410bbc076fcb1a52fff1cb2629fdc3bdbb598facf85f0",
+  "guestgate.sh": "ce264a84f76b0058d191c46741b8de2cdda3c73084204ad7331adf81b8c602af",
+  "guestgate_eval.py": "15bd47b9d930164407f5824203fdebecd952a00fd8a8e25cc9587a8af7c92783",
+  "homelabfs": "5504a9f2da0be5521f323f07943ec3149ca8fcf3921ddd8e0aecf59571634e23",
+  "nfs7-client.py": "408ab2590bd1c06d260c9fa14db78cdb5322195b95093e3affc766f223f14bdb",
+  "nfs7-client.sh": "9398025753874ff402802ef2d69999fda95be53769de226ca9ab99f43744c9f7",
+  "nfs7-jail.sh": "6cdf0436fd600ee055b723c7798e705162ac533f696546658ffe1e1cd58acba2",
+  "nfs7-net.sh": "af9e29b2172c15be07f0b85320a040405e8da1680aec05bbbbad16374fec39ce",
+  "nfs7-rocky.sh": "a3ca7b99e0142d099be2a6b1df4f8aa30ce80569d3751bf4ffb5e4c27e8f8970",
+  "nfs7-serve.sh": "148ec5bce1f1b20a21962a37392a8db4ab361534872f99ab9d60b4a8e084352a",
+  "nfs7-window.sh": "f61a77e3fe3ba60e09200e0330f605e8a33ef8f8b6b522ef0e9995a712ff1010",
+  "rocky-known_hosts": "d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5"
+ },
+ "placeholders": [
+  {
+   "from": "run name of the NFS7 window whose W6, W7, W8 and W9 passed",
+   "name": "R8_RUN",
+   "value": "nfs7-20261223-r8"
+  },
+  {
+   "from": "outcome of W9 in that window's state.json: passed",
+   "name": "R8_W9",
+   "value": "passed"
+  },
+  {
+   "from": "uname -r in that window's W9-final/rocky.txt",
+   "name": "KERNEL",
+   "value": "5.14.0-741.35.1.el9_9.x86_64"
+  },
+  {
+   "from": "the mount profile that W8 showed to be usable; must be p2, the one internal/nodemount mounts with",
+   "name": "PROFILE",
+   "value": "p2"
+  },
+  {
+   "from": "the full hash of the reviewed commit of main that contains vb5, 1c5 and 2c5; homelabfs and guestgate-mount are both built from a clean checkout of it",
+   "name": "HOMELABFS_COMMIT",
+   "value": "772ac14a1819bf91ffd180a3b3bd5eebd40eac49"
+  },
+  {
+   "from": "SHA-256 of homelabfs as the reviewer built it from HOMELABFS_COMMIT with the command of docs/lab/Guest-gate-run.md; not the binary of the window",
+   "name": "HOMELABFS_SHA256",
+   "value": "5504a9f2da0be5521f323f07943ec3149ca8fcf3921ddd8e0aecf59571634e23"
+  },
+  {
+   "from": "G5's stated time: 3 x the largest msync_ms of W8/p2/b/mmap.out, at most 60000",
+   "name": "MSYNC_LIMIT_MS",
+   "value": 822
+  },
+  {
+   "from": "the largest time of a PROGRESS line in W8/p2/a/put.out and W8/p2/e/rename.out; sets the time caps of G4",
+   "name": "OP_SLOWEST_MS",
+   "value": 16.8
+  },
+  {
+   "from": "full ID of a container image with sh, cat, date, dd, mv, sleep and tr that is in Rocky's podman store (podman images --no-trunc); nothing is pulled",
+   "name": "G7_IMAGE",
+   "value": "9e021fdeb530397bee9505039ee4349da531384721884871692ac86dc4119c21"
+  }
+ ],
+ "run": "nfs7-20261223-r9"
+}

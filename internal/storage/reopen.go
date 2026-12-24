@@ -88,13 +88,17 @@ func (s *Store) openKept(ctx context.Context) (rec index.Checkpoint, err error) 
 	if !ok || host.HostPath() == "" {
 		return rec, refuse("no persistent index on this backend")
 	}
-	if _, err = s.data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+	info, err := s.data.Stat(ctx, indexFile)
+	if errors.Is(err, fs.ErrNotExist) {
 		return rec, refuse("no index.db: no checkpoint to reuse")
 	} else if err != nil {
 		return rec, err
 	}
 	if err = s.checkPrivate(ctx, indexFile, false); err != nil {
 		return rec, refuse("index.db: %v", err)
+	}
+	if info.Size == 0 { // bbolt would fill it, and a refusal changes no file
+		return rec, refuse("open index: the file is empty")
 	}
 	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, Existing: true})
 	if err != nil {
@@ -211,6 +215,19 @@ func (s *Store) dropAllSums(id fsapi.ObjectID) error {
 	return indexErr(err)
 }
 
+// AnchorFloor makes anchor the floor of the redo's commit (review of rc5, N7). The
+// caller has read and proven the journal from anchor on, and the kept record has no
+// floor although the first trim ran: its commit was lost. Without a floor every
+// later start would redo unguarded, with no genesis to rebuild from, so one torn
+// block (S6b) would end the volume. The floor is true: anchor is the record's
+// next_floor and below its mark. It allows no trim before the commit after this one
+// (I7), and it is the one floor that a store takes with Trim off.
+func (s *Store) AnchorFloor(anchor index.Mark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.anchorFloor = anchor
+}
+
 // RecoverDone ends a reuse: the redo of the suffix is applied, and the
 // one commit at the journal's end (R8) makes it durable with the record
 // naming the journal end. C8 and C9 do not exist at S5 part 1, so there is
@@ -272,7 +289,8 @@ func KeptRecord(ctx context.Context, data Filesystem) (rec index.Checkpoint, fou
 	if !ok || host.HostPath() == "" {
 		return rec, false, nil
 	}
-	if _, err = data.Stat(ctx, indexFile); errors.Is(err, fs.ErrNotExist) {
+	info, err := data.Stat(ctx, indexFile)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && info.Size == 0 { // empty: as in openKept
 		return rec, false, nil
 	} else if err != nil {
 		return rec, false, err

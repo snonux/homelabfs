@@ -1,0 +1,6 @@
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a (first try)
++ in_ns timeout 60 umount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PASS umount /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a (first try)
+/var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-b is not mounted
+/var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a is not mounted

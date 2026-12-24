@@ -3,6 +3,7 @@
 > **2026-12-17:** 9p, the custom kernel and zq3 are frozen. The guest path is now
 > [local NFS](../NFS-guest-path.md). Text about 9p below is history until task
 > `c55` has aligned it. Open no zq3 window from this document.
+> Task `d55` removed the code from `main`; find it at the tag `last-9p`.
 
 Status: analysis, 2026-12-16. No lab time, no code, no fill change. It
 answers one question. Can a smaller or staged `cache=mmap` mapped-pressure

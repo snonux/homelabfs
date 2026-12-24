@@ -32,9 +32,11 @@ type RecordTimes struct {
 	Drain time.Duration // for lines still on their way when it is gone
 }
 
-// DefaultTimes are the bounds of a lab round.
+// DefaultTimes are the bounds of a lab round. Ready and Hold are for a disk that
+// honours flushes: until every job is ready a round writes about 130 MB in 4,000
+// syncs, which take 9 to 12 minutes at 250 kB/s (docs/lab/Power-cut.md, 2).
 func DefaultTimes() RecordTimes {
-	return RecordTimes{Ready: 4 * time.Minute, Hold: time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
+	return RecordTimes{Ready: 15 * time.Minute, Hold: 3 * time.Minute, Lead: 200 * time.Millisecond, Cut: 2 * time.Minute, Drain: 2 * time.Second}
 }
 
 // recorder is the state of one recording.
@@ -47,11 +49,13 @@ type recorder struct {
 	acks  *Acks
 	jobs  map[string]Job // by key
 	held  map[string]time.Time
-	began time.Time
-	goAt  time.Time // zero until the points were armed
-	ranAt time.Time // zero until the streams were let go
-	asked time.Time
-	gone  time.Time
+	// blocks are the reports that wait for the line that names their start.
+	blocks map[string]*BlockReport
+	began  time.Time
+	goAt   time.Time // zero until the points were armed
+	ranAt  time.Time // zero until the streams were let go
+	asked  time.Time
+	gone   time.Time
 }
 
 // logFile is acks.log; a test looks at the order of its calls.
@@ -86,7 +90,8 @@ func Record(ctx context.Context, r Round, dir string, in io.Reader, out io.Write
 
 func recordTo(ctx context.Context, r Round, dir string, log logFile, in io.Reader, out io.Writer, times RecordTimes) *Acks {
 	c := &recorder{round: r, dir: dir, times: times, log: log, out: out, jobs: map[string]Job{}, held: map[string]time.Time{},
-		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}}}
+		began: time.Now(), acks: &Acks{Count: map[string]int{}, Held: map[string]int64{}, Missed: map[string]Miss{}, Writes: map[string][]WriteFailure{}, Synced: map[string]int{}, SyncedThrough: map[string]uint64{}},
+		blocks: map[string]*BlockReport{}}
 	for _, j := range r.Jobs {
 		for _, k := range j.Keys() {
 			c.jobs[k] = j
@@ -216,7 +221,18 @@ func (c *recorder) line(text string) error {
 	case f[0] == "P" && len(f) == 3 && i >= 0 && c.round.Jobs[i].Point == f[2] && f[2] != "":
 		c.held[f[1]] = time.Now()
 	case i >= 0 && f[0] == "B" && len(f) == 3:
-		c.acks.Missed[f[1]] = Miss{Why: f[2]}
+		c.acks.Missed[f[1]] = Miss{Why: f[2], Block: c.blocks[f[1]]}
+	case i >= 0 && f[0] == "S" && len(f) == 3:
+		return c.synced(f[1], f[2])
+	case i >= 0 && f[0] == "K" && len(f) == 3:
+		b := &BlockReport{}
+		c.blocks[f[1]] = b
+		return json.Unmarshal([]byte(f[2]), b)
+	case i >= 0 && f[0] == "F" && len(f) == 3:
+		var w WriteFailure
+		err := json.Unmarshal([]byte(f[2]), &w)
+		c.acks.Writes[f[1]] = append(c.acks.Writes[f[1]], w)
+		return err
 	case i >= 0 && (f[0] == "N" || f[0] == "T" && len(f) == 3):
 		m := Miss{Torn: f[0] == "T"}
 		if len(f) == 3 {
@@ -227,6 +243,18 @@ func (c *recorder) line(text string) error {
 		return fmt.Errorf("line %q", text)
 	}
 	return nil
+}
+
+// synced keeps how far a job had synced its files: "COMMAND FRAME".
+func (c *recorder) synced(name, numbers string) error {
+	command, frame, _ := strings.Cut(numbers, " ")
+	n, err := strconv.Atoi(command)
+	if err != nil {
+		return err
+	}
+	through, err := strconv.ParseUint(frame, 10, 64)
+	c.acks.Synced[name], c.acks.SyncedThrough[name] = n, through
+	return err
 }
 
 // ack counts one acknowledgement and confirms it. The numbers of a key have
@@ -301,6 +329,11 @@ func (c *recorder) standing() bool {
 func (c *recorder) ask(now time.Time) {
 	for name, at := range c.held {
 		c.acks.Held[name] = now.Sub(at).Milliseconds()
+	}
+	for _, j := range c.round.Jobs {
+		if _, missed := c.acks.Missed[j.Name]; j.Point != "" && c.held[j.Name].IsZero() && !missed {
+			c.acks.Waiting = append(c.acks.Waiting, j.Name)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(c.dir, CutRequest), nil, 0o600); err != nil {
 		c.acks.Errors = append(c.acks.Errors, err.Error())

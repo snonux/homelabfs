@@ -23,7 +23,7 @@ eligibility allows admitted nodes outside that placement for a known volume;
 it does not install the authority, issue a grant or change either current
 configuration version, startup readiness or closed normal publication gates.
 
-The selected future retained-9p profile pins the exact
+*Historical (9p), removed by `d55`:* the retained-9p profile pins the exact
 [bridge 1.0 selection and limits](Retained-9p-protocol.md), owned Linux9p/lib9p
 patch/build identities, actual exporter/FUSE enrollment, authorized VM/export/
 volume sessions, namespace mapping, policy/registry/authority hashes, aggregate
@@ -164,7 +164,8 @@ are further keys allowed only with `all_origin:true` and read only by
   - *B answers nothing useful.* A logs only that B did not store or returned no
     item. The cause is in B's log, as `snapshot records, as the owner partner
     (fetch|store|decide)`: once, then hourly while it lasts, and at most four
-    such lines an hour for each operation. `suppressed_before` counts the failures
+    such lines an hour for each operation. Beyond that an outage gets its first
+    line once it has lasted 5 minutes. `suppressed_before` counts the failures
     not logged since the last line. `replication-serve fault ended` follows
     when the operation works again.
   - *Turning it off.* The sequencer A first. No snapshot pins are held then.
@@ -186,6 +187,56 @@ are further keys allowed only with `all_origin:true` and read only by
   that writes nothing itself stops confirming new frames after about 150,000
   checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
+- `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
+  `all_origin_snapshot_holder`): the client path through the distributed core,
+  slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
+  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
+  and only when all run this version. A grants the first write only after every node of the
+  authority told it that its disk holds no earlier data; one without the key never does, and
+  A's log names it. From then on A serves the other nodes without B. It refuses writes
+  behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
+  **After a restart of A or of all three nodes the data is kept, but not served until
+  `ad5`.** A new authority over a volume that was written, or whose journals cannot be
+  read, is refused by the daemon and by `authority-install`; for disposable data the only
+  way on is a new, empty `control_dir` on each node
+  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
+  For disposable data only; an authority takes at most 63 mutations.
+- `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
+  publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
+  `closure-v3/` of the journal directory
+  ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
+  **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
+  directory only grows. A failure is in the log as `checkpoint producer`; clients do not
+  notice it. Each node may have it on or off.
+- `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
+  memory role forgets a finished mutation once it is published and A's own copy on disk has
+  the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
+  A's disk holds, with their frames. So 63 bounds only the mutations since the last checkpoint; one too many gets `UNAVAILABLE` (try again) while a checkpoint may
+  still make room, and `NO_SPACE` after one that failed or five that could not. The history does not count in the volume's bytes ([6c6](../design/Core-client-receipts.md)). A copy that contradicts is in the log as `memory role`, and the
+  mutation stays in memory; a read of it that hangs, as `memory role release`. A's ledger of operation IDs and objects then takes 32,768 of each, refused
+  requests do not fill it, and a full one ends all writing on the volume for good
+  ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and
+  `replication-lag` has `ledger` and [`retirement`](../design/Core-client-release.md#after-it-the-view-gives-the-claims-up-6c5d). For disposable volumes only. Each node may have it on or off, but
+  **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
+  Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
+  Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
+  A restarted A, which refuses its authority for the data on its disk, says both too.
+  While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+
+### When the checkpoint store stays shut
+
+`closure-v3/` of A's journal directory. If `CURRENT`, the current manifest or the baseline is damaged when A
+starts again, the store does not open any more. While A ran it had the right bytes in memory; they are gone.
+
+- **What it means today:** no loss. A restarted A serves no data anyway (until `6e`), nothing reads the store, and
+  every acknowledged write is still in the journals: on its origin's disk, and once published also in A's copy.
+  A log line comes only from a daemon that opens the store; `zpool status -v` names files with bad blocks.
+- **Do not** delete or edit `closure-v3/`, `CURRENT` or the journals, and do not put an older `CURRENT` in place: a
+  checkpoint from before would hide the writes after it. Do not take the volume for empty.
+- **Do** keep the disk as it is, replace a bad device by ZFS's own means, and let a scrub run. If the file is whole
+  again after that, so is the store. If not, there is no tool yet: the volume waits for `6e`.
+- `damaged-...` files beside it are kept evidence, four at most, and read by nobody. They may be moved away.
+- *A pointer of another closure* in the log means that somebody copied a directory. A never writes over it.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`
@@ -201,6 +252,9 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 - `nfs_logical_bytes` (required): the volume budget, checked by
   `nfsbudget.New` (4-128 MiB in whole MiB).
 - `nfs_max_connections` (optional, 1-16, default 4).
+- `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
+  journal no pin, so reading uses up no history
+  ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
@@ -213,10 +267,13 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields but `guest_vm` are required:
+All fields but `read_only` and `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
-  view is the read-write whole volume, the only kind served (D8).
+  view is the whole volume; there is no key for a subtree (D8).
+- `read_only` (optional, default false): the view is read-only, and the front end refuses
+  every mutation. It never changes while a stage is recorded: the start is refused
+  ([how to switch](CSI-views.md#read-only-views)).
 - `dir`: a directory of this daemon alone, outside `control_dir`, `volume_dir` and
   `mountpoint`. `nfs-csi-init --config FILE --disposable-validation` makes it, once,
   with an empty record file; it refuses an existing one. It holds `records/`,
@@ -241,7 +298,7 @@ All fields but `guest_vm` are required:
 Missing or foreign records, bad files or a taken export port refuse the start. An
 unreachable etcd does not: a recorded stage answers `NFS3ERR_JUKEBOX` until its claim
 was checked. An API port that is taken is logged and retried. The ready line adds
-`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds);
+`csi_listen` and `csi_dir` (`device` and `inode` of `dir`, whose lock the daemon holds), and `read_only` if it is set;
 `drill_hold` is false: SIGUSR2 is ignored. `nfs-supervise` runs this daemon and answers
 in its place when it is gone ([supervisor](CSI-supervisor.md)). The volume's claim must
 exist before its first stage: [`nfs-csi-claim`](CSI-records.md#provisioning-a-claim-yb5)
@@ -249,8 +306,26 @@ makes it, once, through the running daemon.
 
 `metrics` (bool, off by default, with `all_origin` only together with
 `all_origin_admin`) serves the read-only `metrics` operation on the admin socket
-for `homelabfs metrics` and `homelabfs health`
+for `homelabfs metrics` and `homelabfs health`, and adds `history` to the status
 ([daemon wiring](Observability-daemon-wiring.md)).
+
+<a id="trim"></a>`trim` (bool, off by default; task rc5) lets the journal of a volume
+drop what a checkpoint holds, for `serve`, `mount`, `nfs-serve` and `nfs-supervise`,
+which read the same file ([Trim](Durability/03-reuse-trim-performance.md#journal-trim-storage-step-s6-task-k55-part-2-2026-12-18),
+[runbook](../Trim-runbook.md)). **Do not set it before the check list there is met.**
+The ready line then has `trim`. Off, a start is the one described below. On, it goes on
+from the workspace that `volume_dir/workspaces/REUSE` names and makes that name durable
+before the first trim. Off again after a trim it still starts from that workspace, and
+drops nothing more; off again before any trim it removes the name and is as before.
+`trim` is refused together with `all_origin`, with `normal-journal` or `incarnations`
+in `control_dir` (an earlier replication of any volume of this node), and by the
+controlled runtime; `all_origin` is refused for a volume that has `REUSE`, or whose
+journal does not go back to its beginning or cannot be read. The check of the
+configuration refuses. A start with `trim` looks again under the volume's lock and once
+more after it wrote `REUSE`, before the first trim; `replication-serve` looks again
+after it made `normal-journal`. So of two that start together at least one stops.
+A `REUSE` that is damaged or a link to nothing is refused, with the key on or off.
+`status` works with a refused pair of data and key, so that one can still look.
 
 `homelabfs authority-install --config FILE --authority FILE --cluster UUID` is
 the local authority installer (G-06, task y25). It runs offline (it never
@@ -370,7 +445,7 @@ volume over NFSv3 to the one `nfs_client` instead of mounting it: no FUSE
 mount, the volume opened with the explicit `nfs_logical_bytes` budget, an
 NFS serving authority granted epoch 1, the per-volume admin socket, and one
 JSON ready line (`profile`, `listen`, `client`, `volume_id`, `generation`,
-`logical_bytes`). It refuses `--self-client` and `--self-test` and a
+`logical_bytes`, and `unpinned_reads` if set). It refuses `--self-client` and `--self-test` and a
 configuration without the NFS keys. SIGINT or SIGTERM closes the server
 (calls in progress answered, connections closed with a FIN, listener
 closed), then revokes the authority; only once Revoke reports the front
@@ -425,6 +500,8 @@ initialization durably creates the source directory ancestry and a real
 `VOLUME_INIT` record before publishing the manifest. Files are created exclusively
 and their contents and parent directories are synced. Interrupted attempts remain
 preserved; creation never replaces an existing root or retries it as a fresh volume.
+Every start syncs the control and the volume directory again before it serves: an
+initialization killed before its last sync left names a power cut could still take.
 
 A nonblocking exclusive file lock on the volume manifest prevents two compliant
 daemons from opening the same source writer. It remains held through service
@@ -438,8 +515,14 @@ No other cleanup/GC is implicit.
 
 Startup refuses corrupt or torn source history and preserves the original
 bytes; no repair, source reset, checkpoint selection or automatic truncation is
-configured. The [checkpoint package](Checkpoints.md) is not integrated into this
-startup path. **Never trim the CLI volume's genesis source stream.** Aggregate
+configured. For half a frame at the very end there is an offline command:
+`homelabfs volume-repair-tail --config FILE --disposable-validation` says what it
+would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
+takes the volume's lock, refuses replication, and starts nothing. If
+`workspaces/REUSE` names a kept store, it reads that store and never changes it
+([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
+startup path. **Never trim the CLI volume's genesis source stream by hand**; only
+[`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate
 disk capacity must account for all retained workspaces, source and reservations;
 the 4 MiB logical limit is not a total disk-space limit. Node/volume identity is
 local admission metadata, not cryptographic cluster authentication or a fence.
@@ -474,7 +557,9 @@ runtime acceptance remains a separate approved gate.
 
 ## Retained bridge component boundary (`sz3`)
 
-[`guestbridge.Config`](../../internal/guestbridge/README.md) is an embedding
+Task `d55` removed the bridge (tag `last-9p`); this section is history.
+
+`guestbridge.Config` is an embedding
 component contract, not a new configuration-file/CLI serving option. It requires
 exact native enrollment, separate guest attestation, protected claims, verified
 execution and recall providers plus finite endpoint budgets. A named controlled

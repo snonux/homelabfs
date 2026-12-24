@@ -82,19 +82,19 @@ func (b replicaBackend) OpenDir(ctx context.Context, name string) (vfs.Dir, erro
 }
 
 // mkdirAll creates every missing private component of dir and syncs each
-// parent, so a created directory is durable before anything is written in it.
+// parent, so every directory is durable before anything is written in it. The
+// parent is synced also when the component exists: a lifetime that was killed
+// between Mkdir and SyncDir left a name that a power cut takes away, with all
+// that is written below it.
 func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 	cur := "."
 	for _, part := range strings.Split(dir, "/") {
 		next := path.Join(cur, part)
-		err := b.Mkdir(ctx, next, 0o700)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := b.Mkdir(ctx, next, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if err == nil {
-			if err := b.SyncDir(ctx, cur); err != nil {
-				return err
-			}
+		if err := b.SyncDir(ctx, cur); err != nil {
+			return err
 		}
 		cur = next
 	}
@@ -154,30 +154,14 @@ func readWhole(ctx context.Context, b segment.Backend, name string) (_ []byte, r
 }
 
 // preserve writes data once into dir under a name derived from its SHA-256,
-// syncing the file and dir. An identical earlier file is accepted unchanged;
-// nothing is ever overwritten.
+// durably and never unfinished under that name. An identical earlier file is
+// accepted unchanged; nothing is ever overwritten. A power cut can leave a
+// temporary file: it stays, and blocks the stream like the frame itself, because
+// the conflict is known and the frame may never arrive again.
 func preserve(ctx context.Context, b segment.Backend, dir, prefix string, data []byte) (string, error) {
 	if err := mkdirAll(ctx, b, dir); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	name := fmt.Sprintf("%s/%s-%x.bin", dir, prefix, sum)
-	f, err := b.Open(ctx, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		old, rerr := readWhole(ctx, b, name)
-		if rerr != nil || string(old) != string(data) {
-			return "", errors.Join(fmt.Errorf("receiver preserved file %s differs", name), rerr)
-		}
-		return name, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if n, err := f.WriteAt(ctx, data, 0); err != nil || n != len(data) {
-		return "", errors.Join(io.ErrShortWrite, err, f.Close())
-	}
-	if err := errors.Join(f.Sync(ctx), f.Close()); err != nil {
-		return "", err
-	}
-	return name, b.SyncDir(ctx, dir)
+	name := fmt.Sprintf("%s-%x.bin", prefix, sha256.Sum256(data))
+	return dir + "/" + name, publishVerified(ctx, b, dir, name, data, nil)
 }

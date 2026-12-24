@@ -1,0 +1,23 @@
+== 2026-12-23T09:27:04Z facts apply=0 pid 1739498
+BAD close these sessions, they name rocky: 31351 grep -Ev ^[0-9]+ (bhyve: rocky \\(bhyve\\)|.*/vm _run rocky *)$
+BAD other AuthorizedKeysFile: '    AuthorizedKeysFile /etc/ssh/authorized_keys.d/f3sctl', want ''
+FAIL every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 23 00:27 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: ADDR on enp0s5 (MAC), named by /etc/systemd/network/10-hfs-lan.link, connection 7e548eda-d2b1-4766-8c8c-98e331ac0e30 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 28 ms; wg0 active 7267 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 13929911784 < 13 GiB
+FAIL Rocky could be started again (13 GiB rule, projected)
+RESULT STOP facts

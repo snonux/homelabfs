@@ -1,0 +1,4 @@
++ kill -TERM 50264
+exit status 0
++ lifetime 2 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r9/g8-open-03/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"eb57b355-febf-11f1-af77-e8ff1ed7f3d7","generation":"5851d1c3-9680-4271-b0f4-a7e8f7223782","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}

@@ -33,7 +33,8 @@ compatibility result.
 
 ## Admission and serving authority
 
-The future [retained-9p bridge](Retained-9p-protocol.md) requires an explicitly
+*Historical (9p); `d55` removed the bridge (tag `last-9p`):* the
+[retained-9p bridge](Retained-9p-protocol.md) requires an explicitly
 delegated admission entry beside native credential admission: preserve the real
 exporter provenance, validate scoped current guest credentials/capabilities and
 resolve immutable original claims before path lookup. A forwarding retry retains
@@ -41,8 +42,8 @@ its original durable origin, payload and result; it cannot turn every nonowner
 write into an owner-local commit. Atomic create selects creator UID, logical
 parent GID and full supported mode in the same committed logical observation.
 Its reserved drains and exact installation acknowledgements must compose with
-[View barriers](View-barriers.md). The [`host component`](../../internal/guestbridge/README.md) implements the
-delegated admission/capability boundary and calls the shared logical planner.
+[View barriers](View-barriers.md). The host component (`internal/guestbridge`) implemented the
+delegated admission/capability boundary and called the shared logical planner.
 Normal source/public-binding execution remains external; `f04` separately owns a
 real-journal controlled execution provider, with null bridge publication. These
 are not existing v1 `Dispatch`/`Protocol` features or permission to weaken v1 checks.
@@ -54,7 +55,9 @@ history, fresh private data/journal reconstruction roots and a fresh workspace
 UUID. Startup remains RECOVERING until complete replay and external readiness
 checks succeed. It never accepts `CURRENT`, opens a dirty image as a baseline,
 formats a source or repairs/truncates a torn tail (the running writer undoes
-only its own failed write, task gc5). Suffix anchors and repair
+only its own failed write, task gc5). An operator can cut a torn tail while the
+service is stopped (`PlanTailRepair`, `RepairTail`; task 9c5,
+[design](../design/Torn-tail-repair.md)). Suffix anchors and repair
 callbacks are rejected by service configuration.
 
 Normal construction requires explicit `Protocol` and `PermissionPolicy`
@@ -160,7 +163,8 @@ readdir and does not silently acquire lookup references. Open and lookup first
 protect a conservative home HANDLE_PIN using a separate internal operation UUID,
 except for the volume root: its lifetime journals no pin or release (it is never
 reaped and has no parent entry), and its lookup/handle counts stay in memory
-only (task z94).
+only (task z94). So does a read-only open for whose pin there is no room
+([task xc5](Durability/04-reads-of-a-full-history.md)).
 The pin drains only after all local lookup/open obligations have drained. Old
 incarnation pins survive restart. Optional authenticated retirement, fencing and
 retention verification permits protected reclamation; absence of the verifier

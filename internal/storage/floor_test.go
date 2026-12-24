@@ -111,8 +111,8 @@ func commitAt(t *testing.T, f *fixture, seal, seq, slots uint64) index.Checkpoin
 // record K+1's next_floor is the last SEAL at or below record K's mark and
 // its floor is record K's next_floor, so the floor of every record is a
 // next_floor some earlier committed record already named. A blocking
-// holder keeps the floor; Trim off carries the floor and writes no
-// next_floor; the redo commit raises nothing.
+// holder keeps the floor; Trim off carries the floor and the next_floor
+// and names no new one; the redo commit raises nothing.
 func TestTrimFloorTrailsByOne(t *testing.T) {
 	f, _ := reuseFixture(t, true)
 	f.store.config.Trim = true
@@ -152,20 +152,27 @@ func TestTrimFloorTrailsByOne(t *testing.T) {
 	}
 	f.store.config.Holders = nil
 
-	// Trim off: the floor is carried, no next_floor is written.
+	// Trim off: both are carried, however many records follow, and no new SEAL
+	// is named (review of rc5, B1).
 	f.store.config.Trim = false
-	off := commitAt(t, f, 70, 75, 8)
-	if MarkSequence(off.Floor) != MarkSequence(last.Floor) || MarkSequence(off.NextFloor) != 0 {
-		t.Fatalf("Trim off: floor %d next_floor %d, want %d and none", MarkSequence(off.Floor), MarkSequence(off.NextFloor), MarkSequence(last.Floor))
+	for k := uint64(0); k < 3; k++ {
+		off := commitAt(t, f, 70+2*k, 71+2*k, 8+k)
+		if off.Floor != rec.Floor || off.NextFloor != rec.NextFloor {
+			t.Fatalf("Trim off: floor %d next_floor %d, want %d and %d", MarkSequence(off.Floor), MarkSequence(off.NextFloor), MarkSequence(rec.Floor), MarkSequence(rec.NextFloor))
+		}
 	}
 
+	// Trim on again raises the floor to the carried next_floor, no further.
 	// The redo commit (R8) raises nothing and keeps next_floor.
 	f.store.config.Trim = true
-	on := commitAt(t, f, 80, 85, 9)
+	on := commitAt(t, f, 80, 85, 11)
+	if MarkSequence(on.Floor) != MarkSequence(rec.NextFloor) {
+		t.Fatalf("Trim on again: floor %d, want %d", MarkSequence(on.Floor), MarkSequence(rec.NextFloor))
+	}
 	f.store.mu.Lock()
 	f.store.redoCommit = true
 	f.store.mu.Unlock()
-	redo := commitAt(t, f, 90, 95, 10)
+	redo := commitAt(t, f, 90, 95, 12)
 	if MarkSequence(redo.Floor) != MarkSequence(on.Floor) || MarkSequence(redo.NextFloor) != MarkSequence(on.NextFloor) {
 		t.Fatalf("redo commit moved floor %d->%d, next %d->%d", MarkSequence(on.Floor), MarkSequence(redo.Floor), MarkSequence(on.NextFloor), MarkSequence(redo.NextFloor))
 	}

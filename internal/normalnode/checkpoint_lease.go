@@ -412,11 +412,9 @@ func (c *checkpointLease) VerifyArchive(ctx context.Context, stream record.Origi
 		return fmt.Errorf("normalnode: the leased checkpoint does not cover frame %d of the stream of origin %s", through, stream.Origin)
 	}
 	if !c.baseline {
-		raw, err := c.e.store.Get(ctx, m.Baseline)
-		if err != nil {
-			return fmt.Errorf("normalnode: baseline of the leased checkpoint: %w", err)
-		}
-		if _, err := baseline.Decode(m, raw); err != nil {
+		// Also the claim artifacts that a baseline of version 2 names: without them it
+		// does not hold the claims.
+		if _, err := readContent(ctx, c.e.store, m, &baseline.Decoded{}); err != nil {
 			return fmt.Errorf("normalnode: baseline of the leased checkpoint: %w", err)
 		}
 		c.baseline = true

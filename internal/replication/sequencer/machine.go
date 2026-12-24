@@ -35,6 +35,10 @@ const (
 // ErrPoisoned reports that A's ledger refused an install; no grant follows.
 var ErrPoisoned = errors.New(errPrefix + ": ledger poisoned")
 
+// ErrLater is what a View gives for a candidate that it has no room for now and expects to
+// have soon. Like NoSpace it says that the view kept nothing of it.
+var ErrLater = fmt.Errorf("%s: no room in the view yet: %w", errPrefix, fsapi.Unavailable)
+
 type phase uint8
 
 const (
@@ -135,19 +139,59 @@ func (m *Machine) Submit(r Request) error {
 // never-granted request; GRANTED names the outstanding grant (only a durable
 // DECLINE can resolve it); otherwise UNKNOWN.
 func (m *Machine) Cancel(origin record.OriginStream, operation fsapi.UUID) record.CancelReply {
+	return m.cancel(operation, func(r Request) bool { return r.Wire.Origin == origin })
+}
+
+// CancelFrom is Cancel for a caller that knows the origin by its launch.
+func (m *Machine) CancelFrom(origin record.Launch, operation fsapi.UUID) record.CancelReply {
+	return m.cancel(operation, func(r Request) bool { return r.Launch == origin })
+}
+
+func (m *Machine) cancel(operation fsapi.UUID, by func(Request) bool) record.CancelReply {
 	reply := record.CancelReply{Operation: operation, State: cancelUnknown}
-	if lease := m.find(operation); lease != nil && m.queued[lease].Wire.Origin == origin {
+	if lease := m.find(operation); lease != nil && by(m.queued[lease]) {
 		if lease.Release() == nil {
 			delete(m.queued, lease)
 			reply.State = cancelWithdrawn
 		}
 		return reply
 	}
-	if s := m.slot; s != nil && s.phase >= granted && s.request.Wire.Operation == operation && s.request.Wire.Origin == origin {
+	s := m.slot
+	if s == nil || s.request.Wire.Operation != operation || !by(s.request) {
+		return reply
+	}
+	switch {
+	case s.phase >= granted:
 		grant := s.grant
 		reply.State, reply.Grant = cancelGranted, &grant
+	case !s.staged && s.lease.Release() == nil: // dispatched, but it waits for a plan or for room
+		m.slot = nil
+		reply.State = cancelWithdrawn
 	}
 	return reply
+}
+
+// Withdraw takes back every request that arrived on a closed session and was
+// not granted. Nobody waits for an answer on it any more, and a grant for a node
+// that is gone would hold the closure's one slot. The dispatched request goes
+// too while nothing of it is staged; once the view holds its candidate it stays,
+// as a granted one does. The next Step dispatches what is left.
+func (m *Machine) Withdraw(session record.UUID) error {
+	if !session.Valid() {
+		return nil
+	}
+	var errs []error
+	for lease, r := range m.queued {
+		if r.Session == session {
+			delete(m.queued, lease)
+			errs = append(errs, lease.Release())
+		}
+	}
+	if s := m.slot; s != nil && s.phase <= planned && !s.staged && s.request.Session == session {
+		m.slot = nil
+		errs = append(errs, s.lease.Release())
+	}
+	return errors.Join(errs...)
 }
 
 // Step dispatches the next queued request when no slot is outstanding. It
@@ -273,6 +317,12 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
+		if errors.Is(err, fsapi.NoSpace) || errors.Is(err, ErrLater) {
+			// The view has no room for the candidate and kept nothing of it, and
+			// no grant exists. A request that kept the head of the closure would
+			// stop every later one, for ever or for a wait without a limit.
+			return m.deny(ctx, err)
+		}
 		if err != nil {
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}

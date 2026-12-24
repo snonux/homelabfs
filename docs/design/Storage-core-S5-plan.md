@@ -426,7 +426,10 @@ the journal ends at a complete frame after the stop (the writer's undo could
 truncate at the quota), the start serves every acknowledged write, and the
 next clean stop works. Repeat with the pool itself full. Also record J0's
 time at start for a journal of the default maximum size. Until this has run,
-both are argued from OpenZFS behaviour only.
+both are argued from OpenZFS behaviour only. The writer alone has been measured
+on full datasets, with power cuts (2026-12-23,
+[Durability](../spec/Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset));
+the service with these switches has not.
 
 **Rollback.**
 
@@ -483,7 +486,7 @@ on ZFS with the default interval.
 | K5 | Reuse `checkpoint.Trim` or `retention.Trim`? | Neither is wired. Copy the unlink order of `checkpoint.Trim` into T2; `checkpoint` v1 stays untouched for `p55`; `retention.Trim` is for normal3 streams. |
 | K6 | f55 kept the running SHA-256, not the D5 chain. | S5 commit A1 switches to the chain with the property test; it is in-process only. |
 | K7 | Is the trim evaluated on every commit? | Yes, C3 of every commit (cheap: holders read values published at the cut); T2 only when the floor rose or leftovers exist. |
-| K8 | Does S5 write `next_floor`? | No. S5 writes `Floor` and `NextFloor` as none, so no S5 record can authorize a trim; S6 starts computing them. A volume that ran S5 and switches trim on raises its first floor two commits later. |
+| K8 | Does S5 write `next_floor`? | No. S5 writes `Floor` and `NextFloor` as none, so no S5 record can authorize a trim; S6 starts computing them. (Since rc5 a record written with trim off carries both marks of the record before it; a volume that never trimmed has none.) A volume that ran S5 and switches trim on raises its first floor two commits later. |
 | K9 | The frozen 9p controlled restart and controlled source/view read the whole history. | They refuse while `Trim` is on (design 9); with only `Reuse` on they keep working. |
 | K10 | A new workspace per start (`internal/nfsfront/nfsdev/volume.go:231`) prevents reuse. | Reuse on: open the existing workspace; a refused one is kept and a new one rebuilt (K3). Reuse off: as today. |
 | K11 | Background pass switch (S4 P10: "decided again at S5"). | Stays on, no switch. With reuse on a false mismatch now survives a restart, so a mismatch blocks and preserves; with floor none the K3 rebuild is the way out. |

@@ -15,7 +15,8 @@
 //  5. the bytes are one canonical request for one of the eight operations;
 //  6. the volume and view are in the canary allowlist;
 //  7. the fields are well formed, and the operation is not one that is always
-//     refused (RequestExclusion, and RO or subtree views).
+//     refused (RequestExclusion, subtree views, and an access mode that is not of
+//     the view's kind, read-only or not).
 //
 // Every refusal among these is a security event and never reaches the Backend.
 // The worker is never a request field: it comes from the certificate alone.

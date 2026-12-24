@@ -1,0 +1,11 @@
+{"time":"2026-12-23T10:08:50.561386902Z","step":"arm"}
+{"time":"2026-12-23T10:08:52.329948368Z","step":"running","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:08:52.338930084Z","step":"stop","attempt":1}
+{"time":"2026-12-23T10:08:54.635810902Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:08:56.118647538Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:08:57.365698742Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:08:58.602667334Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:08:59.952432693Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:09:01.218927654Z","step":"observe","observation":{"exited":false,"continuous":true,"no_domain":false,"no_replacement":false,"stopped":"0001-01-01T00:00:00Z"}}
+{"time":"2026-12-23T10:09:02.707968331Z","step":"observe","observation":{"exited":true,"continuous":true,"no_domain":true,"no_replacement":true,"stopped":"2026-12-23T10:09:01Z"}}
+{"time":"2026-12-23T10:09:02.708975204Z","step":"end-STOPPED"}

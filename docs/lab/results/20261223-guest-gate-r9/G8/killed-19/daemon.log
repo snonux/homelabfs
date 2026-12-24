@@ -1,0 +1,540 @@
+== life-1/server.err 223 bytes
+{"time":"2026-12-23T11:22:32.595636968Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-10/server.err 444 bytes
+{"time":"2026-12-23T11:27:15.00273147Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:27:42.4262483Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:27:42.433100252Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-11/server.err 223 bytes
+{"time":"2026-12-23T11:27:52.770609373Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-12/server.err 446 bytes
+{"time":"2026-12-23T11:28:19.411274544Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:28:47.396578013Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:28:47.40349011Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-13/server.err 223 bytes
+{"time":"2026-12-23T11:28:57.856185785Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-14/server.err 447 bytes
+{"time":"2026-12-23T11:29:24.997142386Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:29:52.254980879Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:29:52.261946638Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-15/server.err 223 bytes
+{"time":"2026-12-23T11:30:02.396349393Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-16/server.err 447 bytes
+{"time":"2026-12-23T11:30:29.345860431Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:30:56.628139578Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:30:56.635175374Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-17/server.err 223 bytes
+{"time":"2026-12-23T11:31:06.420784306Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-18/server.err 447 bytes
+{"time":"2026-12-23T11:31:33.189972891Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:32:00.319860249Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:32:00.327892519Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-19/server.err 223 bytes
+{"time":"2026-12-23T11:32:10.332887093Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-2/server.err 447 bytes
+{"time":"2026-12-23T11:22:59.154368255Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:23:26.551806022Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:23:26.578807266Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-20/server.err 447 bytes
+{"time":"2026-12-23T11:32:37.221102964Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:33:03.397715177Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:33:03.406374551Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-21/server.err 223 bytes
+{"time":"2026-12-23T11:33:13.535938232Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-22/server.err 447 bytes
+{"time":"2026-12-23T11:33:41.541231319Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:34:08.169412891Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:34:08.176555768Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-23/server.err 223 bytes
+{"time":"2026-12-23T11:34:18.001337984Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-24/server.err 447 bytes
+{"time":"2026-12-23T11:34:45.021872739Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:35:11.962015919Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:35:11.968987159Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-25/server.err 223 bytes
+{"time":"2026-12-23T11:35:22.215945685Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-26/server.err 447 bytes
+{"time":"2026-12-23T11:35:49.465306414Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:36:16.822344467Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:36:16.829672747Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-27/server.err 222 bytes
+{"time":"2026-12-23T11:36:27.11796785Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-28/server.err 447 bytes
+{"time":"2026-12-23T11:36:54.322058446Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:37:21.385179671Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:37:21.392422259Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-29/server.err 223 bytes
+{"time":"2026-12-23T11:37:31.763179307Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-3/server.err 223 bytes
+{"time":"2026-12-23T11:23:37.063514292Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-30/server.err 447 bytes
+{"time":"2026-12-23T11:37:59.020558101Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:38:26.376795318Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:38:26.384157017Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-31/server.err 223 bytes
+{"time":"2026-12-23T11:38:37.549559226Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-32/server.err 447 bytes
+{"time":"2026-12-23T11:39:05.066233996Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:39:32.466188677Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:39:32.474660371Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-33/server.err 223 bytes
+{"time":"2026-12-23T11:39:43.801356084Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-34/server.err 447 bytes
+{"time":"2026-12-23T11:40:11.279924545Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:40:39.047491522Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:40:39.054687393Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-35/server.err 223 bytes
+{"time":"2026-12-23T11:40:50.676722773Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-36/server.err 447 bytes
+{"time":"2026-12-23T11:41:18.336321227Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:41:45.693409342Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:41:45.700628426Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-37/server.err 223 bytes
+{"time":"2026-12-23T11:41:57.315180154Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-38/server.err 447 bytes
+{"time":"2026-12-23T11:42:24.865370769Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:42:52.752183017Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:42:52.773193903Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-4/server.err 447 bytes
+{"time":"2026-12-23T11:24:03.451715037Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:24:30.942189131Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:24:30.948996334Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-5/server.err 223 bytes
+{"time":"2026-12-23T11:24:40.599646144Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-6/server.err 447 bytes
+{"time":"2026-12-23T11:25:07.193720401Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:25:34.361491667Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:25:34.368429322Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-7/server.err 223 bytes
+{"time":"2026-12-23T11:25:44.163013994Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-8/server.err 447 bytes
+{"time":"2026-12-23T11:26:10.719603694Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T11:26:38.055936852Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T11:26:38.063307708Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-9/server.err 223 bytes
+{"time":"2026-12-23T11:26:48.112616219Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+
+== life-1/server.exit 4 bytes
+137
+
+== life-10/server.exit 2 bytes
+0
+
+== life-11/server.exit 4 bytes
+137
+
+== life-12/server.exit 2 bytes
+0
+
+== life-13/server.exit 4 bytes
+137
+
+== life-14/server.exit 2 bytes
+0
+
+== life-15/server.exit 4 bytes
+137
+
+== life-16/server.exit 2 bytes
+0
+
+== life-17/server.exit 4 bytes
+137
+
+== life-18/server.exit 2 bytes
+0
+
+== life-19/server.exit 4 bytes
+137
+
+== life-2/server.exit 2 bytes
+0
+
+== life-20/server.exit 2 bytes
+0
+
+== life-21/server.exit 4 bytes
+137
+
+== life-22/server.exit 2 bytes
+0
+
+== life-23/server.exit 4 bytes
+137
+
+== life-24/server.exit 2 bytes
+0
+
+== life-25/server.exit 4 bytes
+137
+
+== life-26/server.exit 2 bytes
+0
+
+== life-27/server.exit 4 bytes
+137
+
+== life-28/server.exit 2 bytes
+0
+
+== life-29/server.exit 4 bytes
+137
+
+== life-3/server.exit 4 bytes
+137
+
+== life-30/server.exit 2 bytes
+0
+
+== life-31/server.exit 4 bytes
+137
+
+== life-32/server.exit 2 bytes
+0
+
+== life-33/server.exit 4 bytes
+137
+
+== life-34/server.exit 2 bytes
+0
+
+== life-35/server.exit 4 bytes
+137
+
+== life-36/server.exit 2 bytes
+0
+
+== life-37/server.exit 4 bytes
+137
+
+== life-38/server.exit 2 bytes
+0
+
+== life-4/server.exit 2 bytes
+0
+
+== life-5/server.exit 4 bytes
+137
+
+== life-6/server.exit 2 bytes
+0
+
+== life-7/server.exit 4 bytes
+137
+
+== life-8/server.exit 2 bytes
+0
+
+== life-9/server.exit 4 bytes
+137
+
+== life-1/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"d49d63f9-756f-4662-b775-bdff68102187","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-10/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"4b8f84c6-62c8-48b4-856d-65fe304782e9","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-11/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"86570ae9-9f25-44fb-8c60-eb91b2ef82f4","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-12/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"f45c5222-2f96-4291-bc18-940a28e1f419","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-13/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"4d2c4bb5-e841-4e03-b80f-ca76efc170bc","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-14/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"31b52b42-e08a-4ccf-9bb0-c3d313ca3b8c","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-15/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"b8bf63cf-5852-423c-8b51-a4d0d39235ec","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-16/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"bee0016a-600c-473e-a1d7-eb228e54a485","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-17/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"6257adbc-f784-4980-93c9-6dae0ac84368","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-18/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"f3d1dc82-400d-43a5-a5f7-b013ab339a9f","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-19/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"d407655e-3c70-4db1-a4c9-8770ddd397ad","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-2/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"d44b579b-5fdc-47e7-849e-0c30f5b09a4f","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-20/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"45dbf867-2ba4-4748-bd5b-0bbc3bd4c4d8","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-21/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"87846c02-19d4-4a1a-9c28-7915d5492661","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-22/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"7f1553c6-4a14-4162-9918-d6bee73b6630","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-23/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"5a961582-a953-4827-8681-938274a49273","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-24/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"e1b8f22a-a69b-4a07-adfa-655e0dc9a28c","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-25/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"9b7b008a-a11e-496c-924e-6442a3de772e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-26/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"79da2ce7-d6df-49df-9637-a35b1eb63890","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-27/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"45fedf6b-cf04-4c44-a35f-07d64b652f14","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-28/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"f9955af3-0299-495f-95d4-b0ce2ac770c6","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-29/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"3fe587e6-0cbe-42e6-b5b3-08ce3ca21d34","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-3/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"3381cee8-0d18-468e-aaa2-8238f3e49c9f","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-30/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"bb5401c9-fc2d-4433-ae8b-908482dd1769","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-31/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"305e0ecc-c374-4b28-a249-966175a4aeda","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-32/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"86d537cb-e114-460f-8485-ea9c01b1266b","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-33/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"11f29394-2269-4f5b-889c-fda09de114a0","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-34/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"cfebb0f8-356d-4032-bcfd-338a09f510d1","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-35/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"810a21ca-2bcf-4658-a06d-c7b201e9529e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-36/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"381a91a3-cc14-4b3a-9e73-1e016b90e3d3","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-37/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"9393ee40-0079-4725-99ed-ed77c2754ec3","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-38/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"0a6113f7-6064-47f3-aecb-1288ef079ab1","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-4/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"085ba936-cf4f-4b06-98ee-8a6134352053","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-5/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"d843f40b-83f7-4245-b9dc-5050b292a1b9","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-6/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"99edf3b2-9f50-4023-a360-1de3f99e4e7c","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-7/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"b634d961-5344-4a4f-9fea-b9a32f2fcd45","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-8/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"f6922856-77ee-4f98-b2f7-e160ab6ccd87","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== life-9/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"042cd01e-0e74-443a-87ad-cb733c40d2c1","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== init.log 569 bytes
+{"format_version":1,"profile":"homelabfs-cli-disposable-self-client-v1","node_id":"9227f75f-2b9f-4d6b-a7d0-eb4487f2d3ed","volume_id":"252ace61-fec3-11f1-af77-e8ff1ed7f3d7","generation":"a1ee83b4-c6c2-4d2c-9881-567d475b08cb","configuration":"36ffcd98-d83f-48c0-9ad5-a151a809791a","root_allocation":"25877dcd-9e3d-49b3-bcb6-6ac7714353a3","fixture_partner":"846e5124-bd7f-4a09-b0f7-6c69d75e4d8d","fixture_async":"398e9a7f-5230-4c59-a249-41d6fbb5d554","owner_incarnation":"cfccebd1-b329-40c9-a509-2674e29d3657","partner_incarnation":"0e224616-a4df-4740-83fd-a87e05ce4d44"}
+
+== serve.journal, lines of g8-killed
+2026-12-23T11:22:32Z g8-killed intent volume-init
+2026-12-23T11:22:32Z g8-killed result volume-init rc=0
+2026-12-23T11:22:32Z g8-killed intent start life-1 run
+2026-12-23T11:22:32Z g8-killed result start life-1 rc=0
+2026-12-23T11:22:58Z g8-killed intent kill9 life-1 pid=85457
+2026-12-23T11:22:58Z g8-killed result kill9 rc=0
+2026-12-23T11:22:59Z g8-killed intent start life-2 run
+2026-12-23T11:22:59Z g8-killed result start life-2 rc=0
+2026-12-23T11:23:26Z g8-killed intent stop life-2 after=none
+2026-12-23T11:23:26Z g8-killed result stop rc=0
+2026-12-23T11:23:36Z g8-killed intent start life-3 run
+2026-12-23T11:23:37Z g8-killed result start life-3 rc=0
+2026-12-23T11:24:02Z g8-killed intent kill9 life-3 pid=86673
+2026-12-23T11:24:02Z g8-killed result kill9 rc=0
+2026-12-23T11:24:03Z g8-killed intent start life-4 run
+2026-12-23T11:24:03Z g8-killed result start life-4 rc=0
+2026-12-23T11:24:30Z g8-killed intent stop life-4 after=none
+2026-12-23T11:24:31Z g8-killed result stop rc=0
+2026-12-23T11:24:40Z g8-killed intent start life-5 run
+2026-12-23T11:24:40Z g8-killed result start life-5 rc=0
+2026-12-23T11:25:06Z g8-killed intent kill9 life-5 pid=87939
+2026-12-23T11:25:06Z g8-killed result kill9 rc=0
+2026-12-23T11:25:06Z g8-killed intent start life-6 run
+2026-12-23T11:25:07Z g8-killed result start life-6 rc=0
+2026-12-23T11:25:34Z g8-killed intent stop life-6 after=none
+2026-12-23T11:25:34Z g8-killed result stop rc=0
+2026-12-23T11:25:43Z g8-killed intent start life-7 run
+2026-12-23T11:25:44Z g8-killed result start life-7 rc=0
+2026-12-23T11:26:09Z g8-killed intent kill9 life-7 pid=89273
+2026-12-23T11:26:09Z g8-killed result kill9 rc=0
+2026-12-23T11:26:10Z g8-killed intent start life-8 run
+2026-12-23T11:26:10Z g8-killed result start life-8 rc=0
+2026-12-23T11:26:38Z g8-killed intent stop life-8 after=none
+2026-12-23T11:26:38Z g8-killed result stop rc=0
+2026-12-23T11:26:47Z g8-killed intent start life-9 run
+2026-12-23T11:26:48Z g8-killed result start life-9 rc=0
+2026-12-23T11:27:14Z g8-killed intent kill9 life-9 pid=90790
+2026-12-23T11:27:14Z g8-killed result kill9 rc=0
+2026-12-23T11:27:14Z g8-killed intent start life-10 run
+2026-12-23T11:27:15Z g8-killed result start life-10 rc=0
+2026-12-23T11:27:42Z g8-killed intent stop life-10 after=none
+2026-12-23T11:27:42Z g8-killed result stop rc=0
+2026-12-23T11:27:52Z g8-killed intent start life-11 run
+2026-12-23T11:27:52Z g8-killed result start life-11 rc=0
+2026-12-23T11:28:18Z g8-killed intent kill9 life-11 pid=92198
+2026-12-23T11:28:18Z g8-killed result kill9 rc=0
+2026-12-23T11:28:18Z g8-killed intent start life-12 run
+2026-12-23T11:28:19Z g8-killed result start life-12 rc=0
+2026-12-23T11:28:47Z g8-killed intent stop life-12 after=none
+2026-12-23T11:28:47Z g8-killed result stop rc=0
+2026-12-23T11:28:57Z g8-killed intent start life-13 run
+2026-12-23T11:28:57Z g8-killed result start life-13 rc=0
+2026-12-23T11:29:24Z g8-killed intent kill9 life-13 pid=93652
+2026-12-23T11:29:24Z g8-killed result kill9 rc=0
+2026-12-23T11:29:24Z g8-killed intent start life-14 run
+2026-12-23T11:29:25Z g8-killed result start life-14 rc=0
+2026-12-23T11:29:52Z g8-killed intent stop life-14 after=none
+2026-12-23T11:29:52Z g8-killed result stop rc=0
+2026-12-23T11:30:01Z g8-killed intent start life-15 run
+2026-12-23T11:30:02Z g8-killed result start life-15 rc=0
+2026-12-23T11:30:28Z g8-killed intent kill9 life-15 pid=95242
+2026-12-23T11:30:28Z g8-killed result kill9 rc=0
+2026-12-23T11:30:28Z g8-killed intent start life-16 run
+2026-12-23T11:30:29Z g8-killed result start life-16 rc=0
+2026-12-23T11:30:56Z g8-killed intent stop life-16 after=none
+2026-12-23T11:30:56Z g8-killed result stop rc=0
+2026-12-23T11:31:05Z g8-killed intent start life-17 run
+2026-12-23T11:31:06Z g8-killed result start life-17 rc=0
+2026-12-23T11:31:32Z g8-killed intent kill9 life-17 pid=96792
+2026-12-23T11:31:32Z g8-killed result kill9 rc=0
+2026-12-23T11:31:32Z g8-killed intent start life-18 run
+2026-12-23T11:31:33Z g8-killed result start life-18 rc=0
+2026-12-23T11:32:00Z g8-killed intent stop life-18 after=none
+2026-12-23T11:32:00Z g8-killed result stop rc=0
+2026-12-23T11:32:09Z g8-killed intent start life-19 run
+2026-12-23T11:32:10Z g8-killed result start life-19 rc=0
+2026-12-23T11:32:36Z g8-killed intent kill9 life-19 pid=98388
+2026-12-23T11:32:36Z g8-killed result kill9 rc=0
+2026-12-23T11:32:36Z g8-killed intent start life-20 run
+2026-12-23T11:32:37Z g8-killed result start life-20 rc=0
+2026-12-23T11:33:03Z g8-killed intent stop life-20 after=none
+2026-12-23T11:33:03Z g8-killed result stop rc=0
+2026-12-23T11:33:12Z g8-killed intent start life-21 run
+2026-12-23T11:33:13Z g8-killed result start life-21 rc=0
+2026-12-23T11:33:40Z g8-killed intent kill9 life-21 pid=55
+2026-12-23T11:33:40Z g8-killed result kill9 rc=0
+2026-12-23T11:33:40Z g8-killed intent start life-22 run
+2026-12-23T11:33:41Z g8-killed result start life-22 rc=0
+2026-12-23T11:34:08Z g8-killed intent stop life-22 after=none
+2026-12-23T11:34:08Z g8-killed result stop rc=0
+2026-12-23T11:34:17Z g8-killed intent start life-23 run
+2026-12-23T11:34:18Z g8-killed result start life-23 rc=0
+2026-12-23T11:34:43Z g8-killed intent kill9 life-23 pid=1751
+2026-12-23T11:34:43Z g8-killed result kill9 rc=0
+2026-12-23T11:34:44Z g8-killed intent start life-24 run
+2026-12-23T11:34:45Z g8-killed result start life-24 rc=0
+2026-12-23T11:35:11Z g8-killed intent stop life-24 after=none
+2026-12-23T11:35:12Z g8-killed result stop rc=0
+2026-12-23T11:35:21Z g8-killed intent start life-25 run
+2026-12-23T11:35:22Z g8-killed result start life-25 rc=0
+2026-12-23T11:35:48Z g8-killed intent kill9 life-25 pid=3503
+2026-12-23T11:35:48Z g8-killed result kill9 rc=0
+2026-12-23T11:35:48Z g8-killed intent start life-26 run
+2026-12-23T11:35:49Z g8-killed result start life-26 rc=0
+2026-12-23T11:36:16Z g8-killed intent stop life-26 after=none
+2026-12-23T11:36:16Z g8-killed result stop rc=0
+2026-12-23T11:36:26Z g8-killed intent start life-27 run
+2026-12-23T11:36:27Z g8-killed result start life-27 rc=0
+2026-12-23T11:36:52Z g8-killed intent kill9 life-27 pid=5457
+2026-12-23T11:36:52Z g8-killed result kill9 rc=0
+2026-12-23T11:36:53Z g8-killed intent start life-28 run
+2026-12-23T11:36:54Z g8-killed result start life-28 rc=0
+2026-12-23T11:37:21Z g8-killed intent stop life-28 after=none
+2026-12-23T11:37:21Z g8-killed result stop rc=0
+2026-12-23T11:37:30Z g8-killed intent start life-29 run
+2026-12-23T11:37:31Z g8-killed result start life-29 rc=0
+2026-12-23T11:37:57Z g8-killed intent kill9 life-29 pid=7310
+2026-12-23T11:37:57Z g8-killed result kill9 rc=0
+2026-12-23T11:37:58Z g8-killed intent start life-30 run
+2026-12-23T11:37:59Z g8-killed result start life-30 rc=0
+2026-12-23T11:38:26Z g8-killed intent stop life-30 after=none
+2026-12-23T11:38:26Z g8-killed result stop rc=0
+2026-12-23T11:38:36Z g8-killed intent start life-31 run
+2026-12-23T11:38:37Z g8-killed result start life-31 rc=0
+2026-12-23T11:39:03Z g8-killed intent kill9 life-31 pid=9182
+2026-12-23T11:39:03Z g8-killed result kill9 rc=0
+2026-12-23T11:39:03Z g8-killed intent start life-32 run
+2026-12-23T11:39:05Z g8-killed result start life-32 rc=0
+2026-12-23T11:39:32Z g8-killed intent stop life-32 after=none
+2026-12-23T11:39:32Z g8-killed result stop rc=0
+2026-12-23T11:39:42Z g8-killed intent start life-33 run
+2026-12-23T11:39:43Z g8-killed result start life-33 rc=0
+2026-12-23T11:40:09Z g8-killed intent kill9 life-33 pid=11104
+2026-12-23T11:40:09Z g8-killed result kill9 rc=0
+2026-12-23T11:40:10Z g8-killed intent start life-34 run
+2026-12-23T11:40:11Z g8-killed result start life-34 rc=0
+2026-12-23T11:40:39Z g8-killed intent stop life-34 after=none
+2026-12-23T11:40:39Z g8-killed result stop rc=0
+2026-12-23T11:40:49Z g8-killed intent start life-35 run
+2026-12-23T11:40:50Z g8-killed result start life-35 rc=0
+2026-12-23T11:41:16Z g8-killed intent kill9 life-35 pid=13097
+2026-12-23T11:41:16Z g8-killed result kill9 rc=0
+2026-12-23T11:41:17Z g8-killed intent start life-36 run
+2026-12-23T11:41:18Z g8-killed result start life-36 rc=0
+2026-12-23T11:41:45Z g8-killed intent stop life-36 after=none
+2026-12-23T11:41:45Z g8-killed result stop rc=0
+2026-12-23T11:41:56Z g8-killed intent start life-37 run
+2026-12-23T11:41:57Z g8-killed result start life-37 rc=0
+2026-12-23T11:42:23Z g8-killed intent kill9 life-37 pid=15114
+2026-12-23T11:42:23Z g8-killed result kill9 rc=0
+2026-12-23T11:42:23Z g8-killed intent start life-38 run
+2026-12-23T11:42:24Z g8-killed result start life-38 rc=0
+2026-12-23T11:42:52Z g8-killed intent stop life-38 after=none
+2026-12-23T11:42:52Z g8-killed result stop rc=0
+== watchdog.log, lines of g8-killed
+LOGS END

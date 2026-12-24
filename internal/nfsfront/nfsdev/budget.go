@@ -3,6 +3,7 @@ package nfsdev
 import (
 	"context"
 
+	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 )
@@ -45,10 +46,13 @@ func OpenReusing(ctx context.Context, dir string, b nfsbudget.Budget) (*Volume, 
 
 // TrimSizes are test sizes for OpenTrimming: zero keeps the default.
 type TrimSizes struct {
-	// SegmentBytes is the journal segment size (Trim default 8 MiB).
+	// SegmentBytes is the journal segment size (the volume's default is 1 MiB).
 	SegmentBytes uint64
 	// IntervalBytes is the checkpoint interval (storage default).
 	IntervalBytes int64
+	// Failpoints are the test points of the store and of the open; nil, as
+	// everywhere outside tests, has none.
+	Failpoints *failpoint.Registry
 }
 
 // OpenTrimming is OpenReusing with storage step S6's Trim switch on as
@@ -62,6 +66,7 @@ func OpenTrimming(ctx context.Context, dir string, b nfsbudget.Budget, sizes Tri
 		c.Limits = fsservice.Limits{}
 		err := b.Apply(c)
 		c.Storage.Reuse, c.Storage.Trim = true, true
+		c.Storage.Failpoints = sizes.Failpoints
 		if sizes.SegmentBytes != 0 {
 			c.Segment.MaximumBytes = sizes.SegmentBytes
 		}

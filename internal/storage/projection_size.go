@@ -65,7 +65,7 @@ func imageBytes(image Image, limits Limits, maxBytes int64) (int64, error) {
 	}
 	counter := imageCounter{max: min(maxBytes, fileBytes)}
 	// EncodeImage appends one newline to the JSON catalog.
-	if err := counter.record(imageHeader(image), 1); err != nil {
+	if err := counter.record(withFloor(imageHeader(image), image.ReceiptFloor), 1); err != nil {
 		return 0, err
 	}
 	for i, o := range image.Objects {

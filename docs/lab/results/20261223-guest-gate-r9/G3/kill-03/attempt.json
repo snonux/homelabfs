@@ -1,0 +1,1 @@
+{"acted": {"acks": "none", "check": "none"}, "attempt": "kill-03", "ended": "2026-12-23T10:38:56Z", "format": 1, "gate": "G3", "planned": {"action": "kill9", "at": 1798022262, "from": 1798022263.332, "to": 1798022264.686}, "rc": 0, "run": "nfs7-20261223-r9", "started": "2026-12-23T10:37:34Z", "why": ""}

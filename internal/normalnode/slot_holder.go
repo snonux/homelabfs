@@ -1,0 +1,203 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// The holder of A's one slot stops, goes away or is slow (task 9d5, slice 2a;
+// docs/design/Core-client-io.md, "A holder that stops, goes away or is slow").
+// Only the client path has any of this. The holder alone ends its grant; here A
+// answers what it sends again, and does not let the others wait for it without a
+// bound.
+
+// slotHolderWait is how long the requests of others wait behind one open slot.
+// A looks ten times in that time, so one waits up to a tenth longer.
+const slotHolderWait = 5 * time.Second
+
+// slotHold is what A knows about the age of the open slot. serial and since
+// belong to the stream lock.
+type slotHold struct {
+	serial uint64 // of the slot seen last, 0: none was open
+	since  time.Time
+	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
+}
+
+// checkHolder denies what waits behind a slot that has been open for limit. The
+// slot stays: no clock is a proof that its write did not happen. Without an open
+// slot it dispatches what a withdrawn or failed request ahead has left waiting.
+func (c *closure) checkHolder(now time.Time, limit time.Duration) error {
+	return c.serial.Sequence(context.Background(), func(ctx context.Context) error {
+		h, open := c.machine.Holder()
+		switch {
+		case !open:
+			c.hold.serial = 0
+			c.hold.late.Store(nil)
+			_, err := c.pump(ctx, record.UUID{})
+			return err
+		case h.Slot.Serial != c.hold.serial:
+			c.hold.serial, c.hold.since = h.Slot.Serial, now
+			c.hold.late.Store(nil)
+		case now.Sub(c.hold.since) >= limit:
+			c.hold.late.Store(&h)
+			return c.machine.DenyQueued(ctx, fsapi.Unavailable)
+		}
+		return nil
+	})
+}
+
+// refuseBehind denies a request that comes while the slot open now is one that
+// was open for too long, and reports whether it did. It runs inside
+// serial.Sequence. Never granted, the request has no effect; Unavailable tells
+// its client to try again later.
+//
+// An operation that A's permanent ledger knows gets Stale instead, whether a slot is open
+// or not. It would hear that from the plan too (AskLedger), but only once it is its turn,
+// and "later" for what was done could make a client do it twice.
+func (c *closure) refuseBehind(ctx context.Context, q sequencer.Request) (sequencer.Event, bool, error) {
+	if c.machine.InUse(q.Wire.Operation) {
+		return sequencer.Event{}, false, nil
+	}
+	if errors.Is(c.view.AskLedger(q.Wire.Operation), fsapi.Stale) {
+		return c.deny(ctx, q, fsapi.Stale)
+	}
+	late := c.hold.late.Load()
+	if h, open := c.machine.Holder(); late == nil || !open || h != *late {
+		return sequencer.Event{}, false, nil
+	}
+	return c.unavailable(ctx, q)
+}
+
+// unavailable denies a request that was never granted, inside serial.Sequence.
+func (c *closure) unavailable(ctx context.Context, q sequencer.Request) (sequencer.Event, bool, error) {
+	return c.deny(ctx, q, fsapi.Unavailable)
+}
+
+func (c *closure) deny(ctx context.Context, q sequencer.Request, code fsapi.Errno) (sequencer.Event, bool, error) {
+	e := sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: code}
+	return e, true, c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: e.Operation, State: replyDenied, Code: uint16(e.Code)})
+}
+
+// repeat answers a choice or a result that A accepted before, whose answers the
+// origin may have missed: PUBLISHED if the slot is done, else the Machine's step
+// for it (which does nothing a second time) and its last message. A repeated
+// fragment needs the acceptance alone, which accept sends. It runs inside
+// serial.Sequence.
+func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Acceptance, next func(context.Context, record.NormalRef) error) error {
+	if next == nil {
+		return nil
+	}
+	r, err := record.DecodeNormal(a.Frame)
+	if err != nil {
+		return err
+	}
+	accepted := r.Payload.(record.MemoryAcceptance)
+	h, open := c.machine.Holder()
+	if done, err := c.published.again(ctx, to, accepted, open && h.Slot == accepted.Slot); done || err != nil {
+		return err
+	}
+	if err := next(ctx, a.Ref); err != nil {
+		return err
+	}
+	if err := c.machine.Resend(ctx); err != nil {
+		return err
+	}
+	_, err = c.pump(ctx, record.UUID{})
+	return err
+}
+
+// cancel answers CANCEL. An origin that cancels after a lost session may never
+// have got its grant, so A sends the same one again; O declines it.
+func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q record.Cancel) error {
+	return c.serial.Sequence(ctx, func(ctx context.Context) error {
+		reply := c.machine.CancelFrom(header.Sender, q.Operation)
+		if err := c.carrier.Control(ctx, header.Sender, record.NormalControl{Header: reversed(header), Payload: reply}); err != nil {
+			return err
+		}
+		if reply.Grant != nil {
+			return c.machine.Resend(ctx)
+		}
+		_, err := c.pump(ctx, record.UUID{})
+		return err
+	})
+}
+
+// checkSlotHolder runs checkHolder on A, and nothing on any other node.
+func (r *Replication) checkSlotHolder(now time.Time, limit time.Duration) error {
+	if cl := r.clientClosure(); cl != nil {
+		return cl.checkHolder(now, limit)
+	}
+	return nil
+}
+
+// SlotWait reports on A that one node has held the closure's slot for longer
+// than slotHolderWait, so that writes are refused, or nil. It takes no lock that
+// a step of A holds.
+func (r *Replication) SlotWait() error {
+	cl := r.clientClosure()
+	if cl == nil {
+		return nil
+	}
+	h := cl.hold.late.Load()
+	if h == nil {
+		return nil
+	}
+	return fmt.Errorf("WAITING(slot-holder): node %v has not ended slot %d; every other write is refused until it does, or until a new authority", h.Launch.Node, h.Slot.Serial)
+}
+
+// AnswersFault reports on A the first published slot whose answer could not be put into
+// the answers table, or nil. Its origin still gets the answer, from the memory role.
+func (r *Replication) AnswersFault() error {
+	cl := r.clientClosure()
+	if cl == nil {
+		return nil
+	}
+	if err := cl.published.unfinished.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// clientClosure is A's closure for the installed authority, or nil on another
+// node or without the client path.
+func (r *Replication) clientClosure() *closure {
+	_, hash, _, ok := r.installedAt()
+	if !ok || !r.resumes() {
+		return nil
+	}
+	cl, err := r.roles.closureFor(hash)
+	if err != nil {
+		return nil
+	}
+	return cl
+}
+
+// resumes reports whether this node has the client path, whose origins resume
+// after a lost session. Every node of a cluster has it, or none (ClientOptions).
+func (r *Replication) resumes() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.roles != nil && r.roles.cfg.planner != nil
+}
+
+// resumeOrigin sends again what this node's origin has in doubt, once session,
+// which the origin returned to, is READY (origin.Resume). For any other session
+// there is nothing to send.
+func (r *Replication) resumeOrigin(ctx context.Context, session fsapi.UUID) error {
+	if !r.resumes() || !r.SessionReady(session) {
+		return nil
+	}
+	o, err := r.Origin()
+	if err != nil {
+		return nil // this node has none, or not yet
+	}
+	return o.Resume(ctx)
+}

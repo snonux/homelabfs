@@ -35,7 +35,7 @@ import (
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
 	"all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control",
-	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention"}
+	"all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement"}
 
 // configName is the configuration file newServeCluster writes for c.
 func configName(c Config) string { return filepath.Join(filepath.Dir(c.ControlDir), "config.json") }
@@ -137,15 +137,63 @@ func settledGoroutines(want int) int {
 	return n
 }
 
+// goroutines returns the stack of each goroutine that runs now, by its ID.
+func goroutines() map[string]string {
+	buf := make([]byte, 1<<16)
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	out := map[string]string{}
+	for _, stack := range strings.Split(string(buf[:n]), "\n\n") {
+		id, _, _ := strings.Cut(strings.TrimPrefix(stack, "goroutine "), " ")
+		out[id] = stack
+	}
+	return out
+}
+
+// newGoroutines waits up to 5 s until want goroutines run that are not in
+// before, and returns their stacks. A plain count is not enough: a goroutine that
+// an earlier test left (an etcd that shuts down) can end in between, which looks
+// like one too few and could hide one too many.
+func newGoroutines(before map[string]string, want int) []string {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var stacks []string
+		for id, stack := range goroutines() {
+			if _, old := before[id]; !old {
+				stacks = append(stacks, stack)
+			}
+		}
+		if len(stacks) == want || time.Now().After(deadline) {
+			return stacks
+		}
+	}
+}
+
+func TestNewGoroutinesIgnoresWhatEndsMeanwhile(t *testing.T) {
+	old, fresh := make(chan struct{}), make(chan struct{})
+	go func() { <-old }()
+	before := goroutines()
+	go func() { <-fresh }()
+	close(old)
+	if got := newGoroutines(before, 1); len(got) != 1 || !strings.Contains(got[0], "TestNewGoroutinesIgnoresWhatEndsMeanwhile") {
+		t.Fatalf("one new goroutine while an old one ends: %q", got)
+	}
+	close(fresh)
+	if got := newGoroutines(before, 0); len(got) != 0 {
+		t.Fatalf("left: %q", got)
+	}
+}
+
 // Default-path proof (task 155): with every W1 key absent the serve
 // configuration file names none of them, the wiring handed to Start is what
 // replication-serve built before (Enabled, the authority file, the roles
 // and a zero carrier option, every W1 option nil), and a started serve
 // path builds no readiness gate, promise store, grant client or admin
 // socket. Its control directory holds exactly main's entries, the
-// formation steps refuse and write nothing, and the goroutine count while
-// started and after close equals main's (the same body measured on main
-// 17cac4b: +2 while started, back to the start after close).
+// formation steps refuse and write nothing, and the new goroutines while
+// started and after close are main's (the same body measured on main
+// 17cac4b: 2 while started, none after close).
 func TestW1KeysAbsentChangeNothing(t *testing.T) {
 	s := newServeCluster(t)
 	raw, err := os.ReadFile(configName(s.configs[0]))
@@ -167,9 +215,11 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("serve wiring without W1 keys: %+v, want %+v", got, want)
 	}
 
-	before := runtime.NumGoroutine()
+	before := goroutines()
 	serve := startSolo(t, s, 0, defaultServeOptions, func(*Config) {})
-	started := settledGoroutines(before + 2)
+	if started := newGoroutines(before, 2); len(started) != 2 {
+		t.Fatalf("%d new goroutines while started, want 2:\n%s", len(started), strings.Join(started, "\n\n"))
+	}
 	if serve.catchUp != nil {
 		t.Fatal("catch-up built without its key")
 	}
@@ -191,8 +241,8 @@ func TestW1KeysAbsentChangeNothing(t *testing.T) {
 		t.Fatalf("control directory %v, want %v", got, wantListing)
 	}
 	closeSolo(t, serve)
-	if after := settledGoroutines(before); started != before+2 || after != before {
-		t.Fatalf("goroutines %d -> %d -> %d, want %d -> %d -> %d", before, started, after, before, before+2, before)
+	if left := newGoroutines(before, 0); len(left) != 0 {
+		t.Fatalf("%d goroutines left after close:\n%s", len(left), strings.Join(left, "\n\n"))
 	}
 }
 
@@ -233,6 +283,9 @@ func TestW1KeysNeedAllOrigin(t *testing.T) {
 		"promises":    func(c *Config) { off(c); c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String() },
 		"generation":  func(c *Config) { off(c); c.AllOriginPromiseGeneration = uuidN(11).String() },
 		"retention":   func(c *Config) { off(c); c.AllOriginRetention = true },
+		"client io":   func(c *Config) { off(c); c.AllOriginClientIO = true },
+		"checkpoints": func(c *Config) { off(c); c.AllOriginCheckpoints = true },
+		"retirement":  func(c *Config) { off(c); c.AllOriginRetirement = true },
 		"etcd ca":     func(c *Config) { off(c); c.AllOriginEtcdCA = "/ca" },
 		"etcd":        func(c *Config) { withEtcd(c); off(c) },
 	})
@@ -262,6 +315,10 @@ func TestW1KeysCombinations(t *testing.T) {
 		"accept loss without admin":       func(c *Config) { c.AllOriginAcceptLoss = true },
 		"retention without promises":      func(c *Config) { c.AllOriginAdmin, c.AllOriginRetention = true, true },
 		"retention without admin":         func(c *Config) { withRetention(c); c.AllOriginAdmin = false },
+		"client io without retention":     func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
+		"client io with a snapshot gate":  func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
+		"checkpoints without client io":   func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
+		"retirement without checkpoints":  func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
 		"promises without generation":     func(c *Config) { c.AllOriginPromises = true },
 		"promises with a bad generation":  func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, "not-a-uuid" },
 		"promises with a zero generation": func(c *Config) { c.AllOriginPromises, c.AllOriginPromiseGeneration = true, fsapi.UUID{}.String() },

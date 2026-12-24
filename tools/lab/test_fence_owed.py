@@ -100,7 +100,8 @@ class Found(Owed):  # W1
     def test_a_first_step_that_was_refused_leaves_no_alarm(self):
         self.ok(self.drive('facts'), 2)
         out = self.owed_says(1)
-        self.assertIn('NO RUN', out)
+        # The committed runs in docs/lab/results count too, so it is one of the two.
+        self.assertRegex(out, 'NO RUN|NO RECORD')
         self.assertNotIn('OWES', out)
 
     def test_a_living_driver_is_the_first_line(self):  # X2

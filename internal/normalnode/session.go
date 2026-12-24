@@ -39,6 +39,7 @@ type session struct {
 	sentReady     bool
 	peerReady     bool
 	ready         bool
+	checked       bool // the peer said that it looked for earlier data (peerChecked)
 	// vote is the peer's latest FORMATION_VOTE on this session (W1, z45),
 	// or nil; it ends with the session.
 	vote *record.FormationVote
@@ -61,6 +62,7 @@ func (r *Replication) Open(peer cluster.Identity, id fsapi.UUID, descriptor []by
 	for old, s := range r.sessions {
 		if s.peer.Node == launch.Node {
 			delete(r.sessions, old)
+			r.noteEndedLocked(old)
 			dropped = append(dropped, old)
 		}
 	}
@@ -77,6 +79,9 @@ func (r *Replication) CloseSession(id fsapi.UUID) {
 	r.mu.Lock()
 	_, ok := r.sessions[id]
 	delete(r.sessions, id)
+	if ok {
+		r.noteEndedLocked(id)
+	}
 	r.auth.Drop(id)
 	hooks := r.hooksLocked()
 	r.mu.Unlock()
@@ -212,14 +217,19 @@ func (r *Replication) markLocked(id fsapi.UUID, s *session) error {
 		return err
 	}
 	s.ready = true
+	r.confirmLocked(s)
 	return nil
 }
 
 // buildOriginLocked builds this node's origin when s is its first READY
-// session with its memory recipient M (A for O != A, B for O = A).
+// session with its memory recipient M (A for O != A, B for O = A). A later one
+// returns to that origin.
 func (r *Replication) buildOriginLocked(id fsapi.UUID, s *session) error {
 	if r.roles == nil || s.peer != r.memoryRecipientLocked() {
 		return nil
+	}
+	if built, err := r.roles.originReturns(r.hash, id, s.remote); built || err != nil {
+		return err
 	}
 	return r.roles.buildOrigin(*r.authority, r.hash, id)
 }

@@ -35,24 +35,24 @@ func (s *SessionCarrier) Deliver(class transport.Class, wire []byte) error {
 	if conn, err := l.link.Connection(class); err != nil || conn != f.Connection {
 		return fmt.Errorf("normalnode: envelope connection is not the session's")
 	}
-	return s.enqueue(inbound{session: l.header.Session, frame: f})
+	return s.enqueue(inbound{session: l.header.Session, on: l, frame: f})
 }
 
 // sessionOf returns the registered session f was sent on, to this launch.
-func (s *SessionCarrier) sessionOf(f transport.Frame) (carrierLink, error) {
+func (s *SessionCarrier) sessionOf(f transport.Frame) (*carrierLink, error) {
 	local := s.repl.local
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, ok := s.links[f.Source]
 	switch {
 	case s.closed:
-		return carrierLink{}, ErrCarrierClosed
+		return nil, ErrCarrierClosed
 	case !ok || f.SourceIncarnation != l.launch.Incarnation || f.Session != l.header.Session:
-		return carrierLink{}, fmt.Errorf("%w: envelope for no registered session", ErrNotReady)
+		return nil, fmt.Errorf("%w: envelope for no registered session", ErrNotReady)
 	case f.Destination != local.Node || f.DestinationIncarnation != local.Incarnation:
-		return carrierLink{}, fmt.Errorf("normalnode: envelope for another launch")
+		return nil, fmt.Errorf("normalnode: envelope for another launch")
 	}
-	return *l, nil
+	return l, nil
 }
 
 // enqueue queues one message. A full inbox drops it and closes its session
@@ -89,7 +89,7 @@ func (s *SessionCarrier) run() {
 				s.repl.CloseSession(id)
 			}
 			if m != nil {
-				if err := s.dispatch(ctx, *m); err != nil {
+				if err := s.receive(ctx, *m); err != nil {
 					s.fail(m.session, err)
 				}
 			}
@@ -131,15 +131,15 @@ func (s *SessionCarrier) fail(id fsapi.UUID, err error) {
 // dispatch checks one message with the Authorizer (Incoming) and hands it to
 // Replication. A message whose session was dropped meanwhile is discarded.
 func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
-	l, ok := s.current(m.session)
-	if !ok {
+	l := m.on
+	if !s.current(l) {
 		return nil
 	}
 	if err := s.repl.auth.Check(l.peer, m.frame, transport.Incoming); err != nil {
 		return fmt.Errorf("normalnode: inbound refused: %w", err)
 	}
 	if m.frame.Kind == transport.NormalControl {
-		return s.control(ctx, l, m.frame.Body)
+		return s.control(ctx, *l, m.frame.Body)
 	}
 	if m.frame.Kind == transport.Progress && s.progress != nil {
 		return s.progress(l.launch, l.header.Session, m.frame.Body)
@@ -154,15 +154,11 @@ func (s *SessionCarrier) idle() {
 	s.mu.Unlock()
 }
 
-func (s *SessionCarrier) current(id fsapi.UUID) (carrierLink, bool) {
+// current reports whether l is still registered.
+func (s *SessionCarrier) current(l *carrierLink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, l := range s.links {
-		if l.header.Session == id {
-			return *l, true
-		}
-	}
-	return carrierLink{}, false
+	return s.links[l.peer.Node] == l
 }
 
 // control routes one control body: the session facts drive READY, REQUEST
@@ -179,20 +175,29 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	id := l.header.Session
 	switch c.Payload.(type) {
 	case record.SessionManifest:
-		return s.peerManifest(ctx, l, raw)
+		if err := s.peerManifest(ctx, l, raw); err != nil {
+			return err
+		}
+		return s.repl.resumeOrigin(ctx, id)
 	case record.SessionReady:
-		return s.repl.PeerReady(id, raw)
+		if err := s.repl.PeerReady(id, raw); err != nil {
+			return err
+		}
+		return s.repl.resumeOrigin(ctx, id)
 	case record.Request:
 		return s.request(ctx, c)
 	case record.ReadRequest:
 		return s.read(ctx, l, c)
 	case record.RequestReply, record.ReadReply:
+		s.repl.requestRefused(c)
 		if s.observe != nil {
 			s.observe(c)
 		}
 		return nil
 	case record.FormationVote:
 		return s.repl.formationVote(id, c)
+	case record.EarlierDataChecked:
+		return s.repl.peerChecked(id)
 	case record.SnapshotAsk, record.SnapshotAnswer:
 		return s.repl.snapshotControl(ctx, s, l, c)
 	case record.PlacementSummary, record.PlacementAck:
@@ -205,7 +210,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 }
 
 // peerManifest records the peer's manifest and sends READY unless the local
-// manifest still names a missing dependency.
+// manifest still names a missing dependency. A node that looked for earlier data
+// tells A so right after its READY, on the same connection.
 func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []byte) error {
 	id := l.header.Session
 	if err := s.repl.PeerManifest(id, raw); err != nil {
@@ -218,7 +224,13 @@ func (s *SessionCarrier) peerManifest(ctx context.Context, l carrierLink, raw []
 	if err != nil {
 		return err
 	}
-	return s.sendControl(ctx, l.launch, ready, transport.Control)
+	if err := s.sendControl(ctx, l.launch, ready, transport.Control); err != nil {
+		return err
+	}
+	if !s.repl.tellsChecked(l.launch) {
+		return nil
+	}
+	return s.controlTo(ctx, l.launch, record.EarlierDataChecked{Rule: earlierDataRule})
 }
 
 // read serves one READ_REQUEST and sends its reply. A read the server

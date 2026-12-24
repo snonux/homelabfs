@@ -136,7 +136,7 @@ func TestVerdictLooks(t *testing.T) {
 	pool(t, "wait", nil)
 	judge := func(what, want string, prepare func(*supervisor)) {
 		t.Helper()
-		before := readTree(t, r.file.Dir)
+		before := verdictTree(t, r.file.Dir)
 		s, log := inProcess(t, r)
 		defer s.rec.close()
 		s.last = fromOutside("")
@@ -152,7 +152,7 @@ func TestVerdictLooks(t *testing.T) {
 		if strings.Count(text, "would ") != 1 || !strings.Contains(text, expect) || !strings.Contains(text, want) {
 			t.Errorf("%s: %s, want %s because of %q", what, text, expect, want)
 		}
-		if after := readTree(t, r.file.Dir); after != before {
+		if after := verdictTree(t, r.file.Dir); after != before {
 			t.Errorf("%s: the verdict changed the directory", what)
 		}
 	}
@@ -197,8 +197,8 @@ func TestVerdictLooks(t *testing.T) {
 	judge("a key that others can read", "etcd_key", nil)
 }
 
-// readTree is every name and content below dir. The supervisor's own lock file is empty.
-func readTree(t *testing.T, dir string) string {
+// verdictTree is every name and content below dir. The supervisor's own lock file is empty.
+func verdictTree(t *testing.T, dir string) string {
 	t.Helper()
 	var out strings.Builder
 	for _, e := range listing(t, dir) {

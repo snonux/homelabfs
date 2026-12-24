@@ -15,10 +15,14 @@ import (
 // Stream is one verified durable contiguous prefix of an origin stream,
 // starting at sequence Anchor. Capture never reads RAM-only frames: owner
 // A's committed RAM overlay is capture input only once it is durable here.
+//
+// It has either all its Frames, or Read (stream.go), of which only the frames that a
+// manifest needs are kept.
 type Stream struct {
 	Stream record.OriginStream
 	Anchor uint64
 	Frames [][]byte
+	Read   *Read
 }
 
 // View is a committed view of the closure at the capture gate: the
@@ -48,19 +52,13 @@ type Meta struct {
 	Anchors map[record.OriginStream]uint64
 }
 
-// Frames indexes every frame of the view by its exact ref.
+// Frames indexes every frame of the view that is in memory by its exact ref.
 func (v View) Frames() (map[record.NormalRef][]byte, error) {
 	out := map[record.NormalRef][]byte{}
 	for _, s := range v.Streams {
-		for i, raw := range s.Frames {
-			ref, err := record.NormalReference(raw)
-			if err != nil {
-				return nil, err
-			}
-			if ref.Stream != s.Stream || ref.Sequence != s.Anchor+uint64(i) {
-				return nil, fmt.Errorf("closure capture: frame %d of origin %s is not contiguous", i, s.Stream.Origin)
-			}
-			out[ref] = raw
+		err := s.each(func(ref record.NormalRef, raw []byte) error { out[ref] = raw; return nil })
+		if err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
@@ -77,20 +75,20 @@ type index struct {
 }
 
 func newIndex(v View) (*index, error) {
-	frames, err := v.Frames()
-	if err != nil {
-		return nil, err
-	}
-	ix := &index{frames: frames, selections: map[record.NormalRef]record.SlotSelection{}, grants: map[record.NormalRef]record.NormalGrant{},
+	ix := &index{frames: map[record.NormalRef][]byte{}, selections: map[record.NormalRef]record.SlotSelection{}, grants: map[record.NormalRef]record.NormalGrant{},
 		choices: map[record.NormalRef]record.OriginChoice{}, results: map[record.NormalRef]record.NormalRef{}}
-	for _, s := range v.Streams {
-		for i, raw := range s.Frames {
+	for _, s := range v.Streams { // in order: of two results for one selection the later counts
+		err := s.each(func(ref record.NormalRef, raw []byte) error {
 			r, err := record.DecodeNormal(raw)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			ref := record.NormalRef{Stream: s.Stream, Sequence: s.Anchor + uint64(i), Creator: r.Creator, SHA256: sha256.Sum256(raw)}
+			ix.frames[ref] = raw
 			ix.add(ref, r.Payload)
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	return ix, nil
@@ -99,17 +97,13 @@ func newIndex(v View) (*index, error) {
 func (ix *index) add(ref record.NormalRef, payload any) {
 	switch p := payload.(type) {
 	case record.SlotSelection:
-		ref.Kind = record.NormalSelectionKind
 		ix.selections[ref] = p
 	case record.NormalGrant:
-		ref.Kind = record.NormalGrantKind
 		ix.grants[ref] = p
 		ix.order = append(ix.order, ref)
 	case record.OriginChoice:
-		ref.Kind = record.NormalChoiceKind
 		ix.choices[ref] = p
 	case record.NormalResult:
-		ref.Kind = record.NormalResultKind
 		ix.results[p.Selected.Certificate] = ref
 	}
 }
@@ -250,10 +244,13 @@ func volumeCuts(a record.NormalAuthority, ix *index, slots []record.SlotMapping,
 func sourceCuts(streams []Stream, anchors map[record.OriginStream]uint64) ([]record.SourceCut, error) {
 	out := make([]record.SourceCut, 0, len(streams))
 	for _, s := range streams {
-		c := record.SourceCut{Stream: s.Stream, Anchor: s.Anchor, Through: s.Anchor - 1 + uint64(len(s.Frames))}
+		c := record.SourceCut{Stream: s.Stream, Anchor: s.Anchor, Through: s.Through()}
 		if n := len(s.Frames); n > 0 {
 			ref, _ := record.NormalReference(s.Frames[n-1]) // checked by View.Frames
 			c.Last = &ref
+		} else if s.Read != nil && s.Read.count > 0 {
+			last := s.Read.last
+			c.Last = &last
 		}
 		if first, ok := anchors[s.Stream]; ok {
 			if first == 0 || first > s.Anchor {

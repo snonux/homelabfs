@@ -77,6 +77,8 @@ type RetentionOptions struct {
 	WindowFrames   uint64
 	Interval       time.Duration
 	ReleaseTimeout time.Duration
+	// Records lets snapshot records go that it holds; nil keeps them all.
+	Records SnapshotRecords
 }
 
 // RetentionLeaser takes a fresh E4 lease of a volume. It must refuse rather
@@ -174,6 +176,13 @@ type retentionGC struct {
 	releases    func(ctx context.Context, release record.NormalRef) ([]byte, error)
 }
 
+// errTrimAndRetirement refuses both ways to a trim (startRetention, newCatchUp) beside
+// ClientOptions.Retirement (task 9d5, 6c5a). A trim takes frames of a slot that A's memory
+// role still holds, so A's copy can never prove them and the slot stays for ever (U3).
+// Once A gives up claims too, the copy may be A's only place for them. It ends when a trim
+// waits for the memory role and the view.
+var errTrimAndRetirement = errors.New("normalnode: this node trims its journals and retires finished mutations; a trim does not wait for that yet, so only one of them may be on")
+
 func (n *Node) startRetention(c ReplicationConfig) error {
 	o, d := c.Retention, c.Delivery
 	if o == nil {
@@ -185,6 +194,8 @@ func (n *Node) startRetention(c ReplicationConfig) error {
 		held = slices.IndexFunc(d.Held, func(h delivery.Held) bool { return h.Stream == o.Stream })
 	}
 	switch {
+	case c.Client != nil && c.Client.Retirement:
+		return errTrimAndRetirement
 	case held < 0 || o.Stream.Origin != id.Node:
 		return fmt.Errorf("retention needs the delivery loop to hold this node's own stream")
 	case c.Promises == nil:
@@ -417,7 +428,13 @@ func (t *gcTrim) stream() record.OriginStream {
 // reports whether src was reopened.
 func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.OriginSource, p *gcPass) (bool, error) {
 	t.cleanup(ctx, src)
-	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src)
+	other, err := elsewhere{records: t.g.o.Records}, error(nil)
+	if own := t.g.o.Stream; t.stream() != own {
+		if other.checkpoints, err = ownCheckpoints(ctx, t.g.self.Node, own, in.Frames, t.g.src); err != nil {
+			return false, err
+		}
+	}
+	pins, err := ownEvidencePins(ctx, t.g.self.Node, t.stream(), in.Frames, src, other)
 	if err != nil {
 		return false, err
 	}

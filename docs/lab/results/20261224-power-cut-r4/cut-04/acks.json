@@ -1,0 +1,69 @@
+{
+ "count": {
+  "commit": 163,
+  "control.0": 325,
+  "left": 273,
+  "plain": 317,
+  "reuse": 291,
+  "rotate": 471,
+  "tear1m.0": 69,
+  "tear1m.1": 73,
+  "tear1m.2": 69,
+  "tear1m.3": 68,
+  "tear4k.0": 84,
+  "tear4k.1": 82,
+  "tear4k.2": 87,
+  "tear4k.3": 83,
+  "tear66k.0": 86,
+  "tear66k.1": 87,
+  "tear66k.2": 81,
+  "tear66k.3": 82
+ },
+ "held_ms": {
+  "commit": 2530,
+  "rotate": 1905
+ },
+ "missed": {
+  "start": {
+   "error": "",
+   "why": "storage: kept store not reused: redo source sequence 623: IO: payload block checksum mismatch: block 0",
+   "torn": false,
+   "block": {
+    "sequence": 623,
+    "block": 0,
+    "file": "f000032",
+    "command": 164,
+    "checkpoint": 163,
+    "rewritten": 164,
+    "rewritten_at": 623,
+    "redone": false,
+    "found": "at the checkpoint",
+    "parts": [
+     150
+    ],
+    "border": 0,
+    "sha256": "80f3c7ed6bc42560ba10fe1586f888ae1a3e4b574dde3912310c37fd27a3958d",
+    "error": ""
+   }
+  }
+ },
+ "waiting": null,
+ "writes": {},
+ "synced": {
+  "commit": 160,
+  "left": 272,
+  "reuse": 289,
+  "rotate": 470
+ },
+ "synced_through": {
+  "commit": 619,
+  "left": 1054,
+  "reuse": 1081,
+  "rotate": 1803
+ },
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 0,
+ "errors": null
+}

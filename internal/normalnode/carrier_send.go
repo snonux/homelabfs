@@ -3,9 +3,11 @@ package normalnode
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -16,12 +18,41 @@ var _ Carrier = (*SessionCarrier)(nil)
 
 // Reply sends A's REQUEST reply to O.
 func (s *SessionCarrier) Reply(ctx context.Context, to record.Launch, r record.RequestReply) error {
-	return s.controlTo(ctx, to, r)
+	l, err := s.link(to)
+	if err != nil {
+		return err
+	}
+	raw, err := record.EncodeControl(record.NormalControl{Header: l.header, Payload: r})
+	if err != nil {
+		return err
+	}
+	return s.sendOrEnd(ctx, l, transport.NormalControl, transport.Live, raw)
 }
 
 // Grant sends A's grant frame to its origin.
 func (s *SessionCarrier) Grant(ctx context.Context, to record.Launch, frame []byte) error {
-	return s.dataTo(ctx, to, frame)
+	l, err := s.link(to)
+	if err != nil {
+		return err
+	}
+	return s.sendOrEnd(ctx, l, transport.Data, transport.Live, slices.Clone(frame))
+}
+
+// sendOrEnd sends a message that A's dispatch or publication made. When that
+// fails it ends the session, on the worker: the message is lost, and its receiver
+// would wait for ever on a session that lives. The step that made the message is
+// often that of another node, or goes on without it (PublishedLog.Published), so
+// its caller cannot do this (closure.pump).
+func (s *SessionCarrier) sendOrEnd(ctx context.Context, l carrierLink, kind transport.Kind, class transport.Class, body []byte) error {
+	err := s.send(ctx, l, kind, class, body)
+	if err != nil {
+		s.mu.Lock()
+		s.lastErr = err
+		s.closing = append(s.closing, l.header.Session)
+		s.mu.Unlock()
+		s.signal()
+	}
+	return err
 }
 
 // Selected sends A's selection certificate to its origin.
@@ -37,7 +68,18 @@ func (s *SessionCarrier) Data(ctx context.Context, to record.Launch, frame []byt
 
 // Published sends A's PUBLISHED to an origin.
 func (s *SessionCarrier) Published(ctx context.Context, to record.Launch, p record.Published) error {
-	return s.controlTo(ctx, to, p)
+	if s.limit == 0 { // without the client path the Machine sends it again
+		return s.controlTo(ctx, to, p)
+	}
+	l, err := s.link(to)
+	if err != nil {
+		return err
+	}
+	raw, err := record.EncodeControl(record.NormalControl{Header: l.header, Payload: p})
+	if err != nil {
+		return err
+	}
+	return s.sendOrEnd(ctx, l, transport.NormalControl, controlClass(p), raw)
 }
 
 // Control sends an origin's control body. Its header must be the current
@@ -45,10 +87,10 @@ func (s *SessionCarrier) Published(ctx context.Context, to record.Launch, p reco
 func (s *SessionCarrier) Control(ctx context.Context, to record.Launch, c record.NormalControl) error {
 	l, err := s.link(to)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", origin.ErrNotSent, err)
 	}
 	if c.Header != l.header {
-		return fmt.Errorf("%w: control header is not the current session's", ErrNotReady)
+		return fmt.Errorf("%w: %w: control header is not the current session's", origin.ErrNotSent, ErrNotReady)
 	}
 	raw, err := record.EncodeControl(c)
 	if err != nil {
@@ -114,35 +156,51 @@ func (s *SessionCarrier) readyLinks() []carrierLink {
 	return slices.DeleteFunc(links, func(l carrierLink) bool { return !s.repl.SessionReady(l.header.Session) })
 }
 
-// send frames body on l, checks it with the Authorizer as the socket
-// Endpoint would (Outgoing) and writes the exact 3.0 envelope.
+// send writes body on l. Every error of which nothing left this node is an
+// origin.ErrNotSent: that of the envelope, and the bare net.ErrClosed, which the
+// transport returns for a message that it never began to write.
 func (s *SessionCarrier) send(ctx context.Context, l carrierLink, kind transport.Kind, class transport.Class, body []byte) error {
+	wire, err := s.envelope(l, kind, class, body)
+	if err != nil {
+		return fmt.Errorf("%w: %w", origin.ErrNotSent, err)
+	}
+	if s.limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.limit) // its end closes the connection
+		defer cancel()
+	}
+	err = l.link.Send(ctx, class, wire)
+	if err == net.ErrClosed { //nolint:errorlint // a wrapped one comes from the socket, in the middle of a write
+		return fmt.Errorf("%w: %w", origin.ErrNotSent, err)
+	}
+	return err
+}
+
+// envelope frames body for l as the exact 3.0 envelope and checks it with the
+// Authorizer as the socket Endpoint would (Outgoing).
+func (s *SessionCarrier) envelope(l carrierLink, kind transport.Kind, class transport.Class, body []byte) ([]byte, error) {
 	conn, err := l.link.Connection(class)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	correlation, err := newCorrelation()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	local := s.repl.local
 	f := transport.Frame{Kind: kind, Class: class, Session: l.header.Session, Connection: conn, Source: local.Node, SourceIncarnation: local.Incarnation,
 		Destination: l.launch.Node, DestinationIncarnation: l.launch.Incarnation, Correlation: correlation, Binding: l.header.Closure, Body: body}
 	if err := s.repl.auth.Check(l.peer, f, transport.Outgoing); err != nil {
-		return fmt.Errorf("normalnode: outbound refused: %w", err)
+		return nil, fmt.Errorf("normalnode: outbound refused: %w", err)
 	}
-	wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
-	if err != nil {
-		return err
-	}
-	return l.link.Send(ctx, class, wire)
+	return transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
 }
 
 // controlClass is the transport class fixed by control kind (Transport.md,
 // R01 addendum): session facts and DURABLE/PUBLISHED on Control, the rest Live.
 func controlClass(payload any) transport.Class {
 	switch payload.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
 		return transport.Control
 	}
 	return transport.Live

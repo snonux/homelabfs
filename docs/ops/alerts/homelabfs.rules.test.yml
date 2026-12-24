@@ -336,6 +336,35 @@ tests:
               summary: "Reclaimable journal bytes on volume v1 are not decreasing while admission is throttled or paused"
               description: "Space that could be reclaimed is not; check the reclaimer and `homelabfs status`."
 
+  # hc5: the room for more journals: 16 is enough, 15 warns, 0 also pages.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_journals_left{limit="streams",volume="v3",node="n1"}'
+        values: '16x20'
+      - series: 'homelabfs_journals_left{limit="streams",volume="v1",node="n1"}'
+        values: '15x20'
+      - series: 'homelabfs_journals_left{limit="checkpoint_room",volume="v2",node="n1"}'
+        values: '16x5 0x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HomelabFSJournalsLeftLow
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: HomelabFSJournalsLeftLow
+        exp_alerts:
+          - exp_labels: {severity: warn, limit: streams, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Node n1 has room for 15 more journals of volume v1 (streams)"
+              description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+          - exp_labels: {severity: warn, limit: checkpoint_room, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Node n1 has room for 0 more journals of volume v2 (checkpoint_room)"
+              description: "Look for a node that restarts again and again. At 0, checkpoint_room stops new work and streams stops every trim. See docs/spec/Checkpoints-W3-cleanup.md, How many journals an epoch has room for."
+          - exp_labels: {severity: page, limit: checkpoint_room, volume: v2, node: n1}
+            exp_annotations:
+              summary: "Node n1 has no room for another journal of volume v2 (checkpoint_room)"
+              description: "The next restart, or for checkpoint_room of a peer, stops new work or every trim, if it did not already. For checkpoint_room raise the instance bound and restart; else a new epoch is needed."
+
   # p15: a stale snapshot (v1), a hung worker under a fresh snapshot (v4), an
   # idle or busy one (v2, v3), and a BLOCKED volume with and without a held closure.
   - interval: 1m
@@ -382,6 +411,114 @@ tests:
             exp_annotations:
               summary: "Volume v1 on node n1 is BLOCKED"
               description: "The volume refuses work for good; `homelabfs status` shows the wait reason. A held closure pages as HomelabFSOperatorNeeded instead."
+
+  # qc5: v1 stays refused, v2 is proved after 5 minutes, v3 was never refused.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_csi_guest_refused{volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_csi_guest_refused{volume="v2",node="n1"}'
+        values: '1x5 0x15'
+      - series: 'homelabfs_csi_guest_refused{volume="v3",node="n1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HomelabFSCSIGuestRefused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HomelabFSCSIGuestRefused
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "The host n1 refuses to stage volume v1 for its guest"
+              description: "The VM that guest_vm names was not proved to be the NFS client, so new pods hang in ContainerCreating; what is mounted goes on. The daemon's log has the reason. After an upgrade of FreeBSD run TestRealClient (CSI-records.md, Runbook). It also stays on after a refusal that nobody repeated."
+
+  # ec5: growing stops at 1000. operations is over 80%, frames over 95% and
+  # bytes exactly at 80%. v2 is far from its limits and has no orphans.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_history_use{limit="operations",volume="v1",node="n1"}'
+        values: '801x70'
+      - series: 'homelabfs_history_growth_limit{limit="operations",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_limit{limit="operations",volume="v1",node="n1"}'
+        values: '1143x70'
+      - series: 'homelabfs_history_use{limit="frames",volume="v1",node="n1"}'
+        values: '951x70'
+      - series: 'homelabfs_history_growth_limit{limit="frames",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_use{limit="bytes",volume="v1",node="n1"}'
+        values: '800x70'
+      - series: 'homelabfs_history_growth_limit{limit="bytes",volume="v1",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_history_use{limit="operations",volume="v2",node="n1"}'
+        values: '10x70'
+      - series: 'homelabfs_history_growth_limit{limit="operations",volume="v2",node="n1"}'
+        values: '1000x70'
+      - series: 'homelabfs_unreclaimable_orphans{volume="v1",node="n1"}'
+        values: '2x70'
+      - series: 'homelabfs_unreclaimable_orphans{volume="v2",node="n1"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts:
+          - exp_labels: {severity: warn, limit: operations, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 has used more than 80% of its operations before writes stop"
+              description: &filling "For bytes and segments, raise nfs_logical_bytes. For operations and frames, plan the copy to a new volume now: every file stays readable, also on a full volume and after a restart, but while there is room the first read of each file uses history that writes need. At 100% writes and creates are refused. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+          - exp_labels: {severity: warn, limit: frames, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 has used more than 80% of its frames before writes stop"
+              description: *filling
+          - exp_labels: {severity: page, limit: frames, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 refuses writes or is about to: more than 95% of its frames used"
+              description: &full "Stop what writes. For bytes and segments, raise nfs_logical_bytes. For operations and frames, copy the data to a new volume: every file stays readable, also on a full volume and after a restart. Removes still work but do not lower the use. See \"When a volume fills its history\" in Observability-daemon-wiring.md."
+      - eval_time: 59m
+        alertname: HomelabFSOrphansUnreclaimable
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: HomelabFSOrphansUnreclaimable
+        exp_alerts:
+          - exp_labels: {severity: warn, volume: v1, node: n1}
+            exp_annotations:
+              summary: "2 removed files on volume v1 keep their space"
+              description: "The journal history has no room for their reclaim. A start with a larger history limit, or a trim and then a start, gives the space back. Their size is in homelabfs_unreclaimable_orphan_bytes; no data is at risk."
+
+  # ec5: a volume with the daemon's limits that fills by one small file (6
+  # operations) a second from 50%: 80% in minute 12, 95% in minute 18, full in
+  # minute 20. Both alerts must be there before that, and stay.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_history_use{limit="operations",volume="v1",node="n1"}'
+        values: '7168+360x19 14336x10'
+      - series: 'homelabfs_history_growth_limit{limit="operations",volume="v1",node="n1"}'
+        values: '14336x30'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts:
+          - &warned
+            exp_labels: {severity: warn, limit: operations, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 has used more than 80% of its operations before writes stop"
+              description: *filling
+      - eval_time: 18m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts:
+          - *warned
+          - &paged
+            exp_labels: {severity: page, limit: operations, volume: v1, node: n1}
+            exp_annotations:
+              summary: "Volume v1 on node n1 refuses writes or is about to: more than 95% of its operations used"
+              description: *full
+      - eval_time: 25m
+        alertname: HomelabFSHistoryFilling
+        exp_alerts: [*warned, *paged]
 
   # sb5: the evaluation starts at Unix 0, so a value is what is left then. At 20m
   # a has over 14 days, b under 14, c under 2, and d ended at 5m.

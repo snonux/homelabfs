@@ -1,0 +1,2 @@
++ kill -TERM 7822
+exit status 0

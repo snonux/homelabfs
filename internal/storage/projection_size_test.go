@@ -48,6 +48,14 @@ func TestSnapshotBytesMatchesCanonicalEncodingAtExactBoundary(t *testing.T) {
 	if _, err := SnapshotBytes(snapshot, Limits{FileBytes: int64(len(raw)) - 1}, want); !errors.Is(err, fsapi.NoSpace) {
 		t.Fatal("catalog exceeded exact storage cap", err)
 	}
+	// The cap can be reached in any part of the catalog: objects, names,
+	// entries, pins, retired, receipts, payloads. Only the removed 9p tests
+	// reached it at a pin (d55).
+	for limit := int64(1); limit < int64(len(raw)); limit++ {
+		if _, err := SnapshotBytes(snapshot, Limits{FileBytes: limit}, want); !errors.Is(err, fsapi.NoSpace) {
+			t.Fatalf("catalog of %d bytes passed a cap of %d: %v", len(raw), limit, err)
+		}
+	}
 }
 
 func TestProjectedBytesMatchesRealProjectionAndRejectsMetadataGrowth(t *testing.T) {

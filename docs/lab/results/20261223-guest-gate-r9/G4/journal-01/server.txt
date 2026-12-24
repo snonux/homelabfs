@@ -1,0 +1,7 @@
++ mkdir -m 0700 /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01
+PASS volume-init /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/released /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/g8-deadline.start /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/deadman.stop
++ lifetime 1 (run): in jail hfsnfs7, daemon(8) /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/config.json --disposable-validation
+ready: {"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"85033617-febe-11f1-af77-e8ff1ed7f3d7","generation":"61dbe550-e137-487b-883f-172b00cadf72","logical_bytes":16777216,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
++ rm -f /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/deadman.stop
++ daemon -f -p /var/tmp/hfs-nfs7-nfs7-20261223-r9/g4-journal-01/deadman.pid /bin/sh /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/nfs7-serve.sh deadman --run nfs7-20261223-r9 --name g4-journal-01 --apply

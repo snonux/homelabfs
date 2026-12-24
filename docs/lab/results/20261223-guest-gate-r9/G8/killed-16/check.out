@@ -1,0 +1,25 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/guestgate-client.py acks-check --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a --tag -16
+PROGRESS acks-check 1 read-direct ok 8.9
+HAVE sync 0 7ba810840e754e33217d2b413b1dc986181dabae7991ba260de12d700eac4b29
+HAVE sync 2 6d8d7087d69942d2d20c8ac9fec3558309f3698e6bd8099849363c5a95843a51
+HAVE sync 4 3f7411042ee5568bd95b3903b29ee2d14d5b9dc22aa3b46cfac6cb4b6341878d
+HAVE sync 6 cc19e369f27387692d89f24f53f9bf2f07b02c4cac5e7cbb23331af62a1403e3
+HAVE sync 8 dcc193605253f20a707c1e5e99a0ed6949a265bff74f146a1aec99358b9b5340
+HAVE sync 10 ab93710b66026dad098984f2628b9668d248a47c1adecd05504d65ca2051bb54
+HAVE sync 12 a3a4bc28f715b355d8f18bdce4c84ed7ab6017ba4feb42bad7d9dca0b9ac0ff3
+HAVE sync 14 82ee7fdee59d072c93c031c31ba2ea6ba4f63b12f8e5bf666685a739f5d70b00
+HAVE sync 16 5f929731cc2060662ce4f64fee9bc782d95c9ab01031bc42224ce667db5f663e
+HAVE sync 18 6d23572934b4caf90239c2d29a74fccbc8564b10075b5b8e7feb963836becd3c
+PROGRESS acks-check 2 read-direct ok 2.7
+HAVE fsync 1 aac7433b64a2b32874787a39ef1c95b81b175308e003d03fa611a0caa96c5a66
+HAVE fsync 3 4e46f6e2c59e678b2e865e87bb8286d6243933b8ea734dc5dda0483c52940169
+HAVE fsync 5 99c09eed98d3adbc00b4ecb31b47144974ad74cb3bdae47ff39f5a21e0ff3e4d
+HAVE fsync 7 b48bbcba725188a40e6b858c74a35475fbcae86478cc623132b7dc40f4419715
+HAVE fsync 9 4a367e2d6f6cdbdead2f92fbdb48c703e881a8a91baebebe273e12910ef56d7f
+HAVE fsync 11 1745f9457dd59ea05f3935325b836a5db1bf579f7d7ee1332b5c2cecfe51b887
+HAVE fsync 13 648363f95e3efbc2fa847063d5852434ae79249cac6c38664875e59a4b51e361
+HAVE fsync 15 3a3a6dc8ae4f5ac9518649bab8f76fa90dc28361eff5574c0e3825258dbee9a4
+HAVE fsync 17 ef2d55e5314e935b31daa2de3f6b27b4190df190c28e6c0c6e5a8383aaa85b2d
+HAVE fsync 19 b41798faf4fe449a494712498e3a3441c297daf519b4cd2d1585f483b9720e7e
+PROGRESS acks-check 3 list ok 1.1
+RESULT {"mutations": 0, "ok": true, "operations": 3, "probe_files": [], "records": 20, "workload": "acks-check"}

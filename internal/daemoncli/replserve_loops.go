@@ -166,7 +166,15 @@ func (s *replicationServe) step(ctx context.Context) {
 			s.report("dial", peer.Node, err)
 		}
 	}
-	if ready := r.Ready() == nil; ready != s.ready {
+	ready := r.Ready() == nil
+	if ready { // a gate without a session is no news; one beside it stays
+		s.report("origin", fsapi.UUID{}, r.OriginGate())
+	}
+	s.report("writes", fsapi.UUID{}, r.SlotWait())
+	s.report("answers", fsapi.UUID{}, r.AnswersFault())
+	s.reportLedger()
+	s.report("first write", fsapi.UUID{}, r.FirstWriteWait())
+	if ready != s.ready {
 		s.ready = ready
 		s.log.Info("replication READY changed", "ready", ready)
 	}
@@ -214,8 +222,8 @@ func (s *replicationServe) report(op string, peer fsapi.UUID, err error) {
 	s.faults.report(op, peer, err)
 }
 
-// logFault logs one failure, or the end of a fault when err is nil; only faults
-// calls it.
+// logFault logs one failure, or the end of a fault when err is nil. Only
+// faults calls it, and checkpointReport for a hang.
 func (s *replicationServe) logFault(op string, peer fsapi.UUID, err error, suppressed int) {
 	attrs := []any{"operation", op}
 	if err != nil {

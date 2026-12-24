@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -83,6 +84,9 @@ type Options struct {
 	GroupCommit  bool
 	Failpoint    func(string) error
 	Recovery     RecoveryOptions
+	// Logf, if set, gets a line when an undo is put off, durable or given up,
+	// also from its goroutine, and when a start's writes have to wait.
+	Logf func(string, ...any)
 }
 
 // Receipt identifies immutable stored bytes. Wait reports local durability only;
@@ -112,6 +116,9 @@ type Recovery struct {
 	Stream   Stream
 	Segments []Summary
 	Next     uint64
+	// leftovers are the files below the anchor of a trimmed journal, by first
+	// sequence (retained skips them), with their sizes.
+	leftovers map[uint64]int64
 }
 
 // Writer serializes local appends and barriers. Any I/O/failpoint error poisons
@@ -122,11 +129,15 @@ type Writer struct {
 	stream   Stream
 	opts     Options
 	file     vfs.File
+	path     string // of file
 	current  Summary
 	next     uint64
 	previous *record.FrameRef
 	segments map[record.UUID]struct{}
 	bytes    int64
+	// leftovers are the files that a trim below the anchor has still to
+	// unlink. Every discovery counts them, so segments and bytes do too.
+	leftovers map[uint64]int64
 	// base is the sequence before the first retained frame: the anchor of
 	// a trimmed stream, 0 from genesis (S6).
 	base    uint64
@@ -134,6 +145,9 @@ type Writer struct {
 	pending []*completion
 	err     error
 	closed  bool
+	redo    *redoing // the undo of a failed write goes on (undo.go)
+	owed    error    // why the start's truncate failed; settle repeats it
+	refusal atomic.Value
 }
 
 // Directory returns the canonical journal-format path for this stream.

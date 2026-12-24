@@ -58,6 +58,7 @@ type CatchUp struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
+	late      time.Duration // when a release that still runs is reported (release)
 
 	// mu guards round. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
@@ -112,6 +113,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if err := n.Attach(c); err != nil {
 		return nil, errors.Join(err, c.Close())
 	}
+	n.catchUp.Store(c)
 	return c, nil
 }
 
@@ -124,6 +126,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if !ok {
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
+	if o.Retention != nil && repl.roles.cfg.holds != nil {
+		return nil, errTrimAndRetirement
+	}
 	if t := o.Retention; t != nil && (t.Leases == nil || t.Interval < 0 || t.ReleaseTimeout < 0) {
 		return nil, fmt.Errorf("normalnode: invalid retention configuration")
 	} else if t != nil && t.ReleaseTimeout == 0 {
@@ -134,7 +139,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
+	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
 	if o.Retention != nil {
@@ -178,7 +183,8 @@ func (c *CatchUp) run(ctx context.Context) {
 }
 
 // step brings the round in line with the installed authority, writes the due
-// checkpoints and sends them.
+// checkpoints and sends them, and lets A's memory role go through what the copies
+// have by now.
 func (c *CatchUp) step(ctx context.Context) {
 	a, _, generation, ok := c.repl.installedAt()
 	if r := c.current(); r != nil && (!ok || r.generation != generation) {
@@ -197,6 +203,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		if err != nil {
 			return
 		}
+	}
+	if cl := c.repl.releasing(); cl != nil {
+		c.release(cl)
 	}
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
@@ -269,11 +278,12 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		earlier = append(earlier, j.OriginSource)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, Interval: c.o.Interval,
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval,
 		CheckpointLoan: true}) // else a node that writes little stops confirming (task sc5)
 	if err != nil {
 		return err
 	}
+	c.reportCuts(rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
@@ -283,6 +293,33 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	}
 	r.receiver = rcv
 	return nil
+}
+
+// reportCuts reports the ends of cut writes that the open of the copies set aside, and
+// what earlier opens had: a kill between a move and its report would hide that one.
+func (c *CatchUp) reportCuts(rcv *receiver.Receiver) {
+	var cut, kept error
+	for _, a := range rcv.SetAside() {
+		what := fmt.Sprintf("within frame %d, %d bytes of it: a write was cut off. That frame is in no receiver checkpoint of this node, and its creator sends it again", a.Sequence, a.Length)
+		if a.Seal {
+			what = fmt.Sprintf("within the seal behind frame %d, %d bytes of it: a write was cut off. Every frame is there, and the next one writes the seal again", a.Sequence-1, a.Length)
+		}
+		cut = errors.Join(cut, fmt.Errorf("normalnode: the copy of node %s's journal %s ended %s. The bytes are kept as %s, and the copy goes on after frame %d",
+			a.Stream.Origin, a.Stream.Journal, what, a.Path, a.Sequence-1))
+	}
+	for _, k := range rcv.KeptAside() {
+		if k.Err != nil {
+			kept = errors.Join(kept, fmt.Errorf("normalnode: whether ends of cut writes to the copy of node %s's journal %s are kept in %s is unknown; the copy itself is open: %w", k.Stream.Origin, k.Stream.Journal, k.Directory, k.Err))
+			continue
+		}
+		kept = errors.Join(kept, fmt.Errorf("normalnode: %d ends of cut writes to the copy of node %s's journal %s, set aside by earlier starts, are kept in %s", k.Files, k.Stream.Origin, k.Stream.Journal, k.Directory))
+	}
+	if cut != nil {
+		c.o.Report("copy cut short", record.UUID{}, cut)
+	}
+	if kept != nil {
+		c.o.Report("cut writes kept", record.UUID{}, kept)
+	}
 }
 
 // end stops the round; afterwards nobody uses its receiver.
@@ -343,6 +380,36 @@ func (r *catchUpRound) flush(ctx context.Context) error {
 		}
 		return r.receiver.Flush(context.WithoutCancel(ctx))
 	})
+}
+
+// inventory lists every stream of the volume beside this node's current own one,
+// with this node's durable copy of it: the copies of the other nodes' streams
+// and the own streams of earlier lifetimes. It refuses rather than leave one
+// out. The caller holds the authority lease, so the install stays; no trim may
+// run.
+func (c *CatchUp) inventory() ([]CheckpointStream, error) {
+	_, _, generation, ok := c.repl.installedAt()
+	r := c.current()
+	switch {
+	case !ok || r == nil || r.generation != generation:
+		return nil, fmt.Errorf("%w: no catch-up round runs under this install", ErrNotReady)
+	case r.unknown != nil:
+		return nil, fmt.Errorf("normalnode: not every earlier own stream is known: %w", r.unknown)
+	case r.receiver == nil:
+		return nil, errors.New("normalnode: this node keeps no copies of the volume")
+	}
+	var out []CheckpointStream
+	for _, j := range r.earlier {
+		out = append(out, CheckpointStream{Stream: j.Stream(), Source: j})
+	}
+	for _, s := range r.receiver.Copies() {
+		src, err := r.receiver.Copy(s)
+		if err != nil {
+			return nil, fmt.Errorf("normalnode: copy of origin %s: %w", s.Origin, err)
+		}
+		out = append(out, CheckpointStream{Stream: s, Source: src})
+	}
+	return out, nil
 }
 
 func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,6 +33,9 @@ type serveCluster struct {
 	cancels [3]func()
 	logs    [3]*syncBuffer
 	pairs   uint64 // earlier pairs: each new one takes a new epoch
+	// published: an A that published closes with Busy, as its view still
+	// retains published claims (normalnode.Replication.Close).
+	published bool
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -94,23 +98,29 @@ func newServeCluster(t *testing.T) *serveCluster {
 
 // start starts every daemon through loadConfig and runs its loops.
 func (s *serveCluster) start(opts serveOptions) {
-	t := s.t
-	for m, c := range s.configs {
-		ctx, cancel := context.WithCancel(t.Context())
-		s.cancels[m] = cancel
-		loaded, err := loadConfig(ctx, filepath.Join(filepath.Dir(c.ControlDir), "config.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.logs[m] = &syncBuffer{}
-		serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(s.logs[m], nil)), opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.serves[m], s.done[m] = serve, make(chan error, 1)
-		go func() { s.done[m] <- serve.run(ctx) }()
+	for m := range s.configs {
+		s.startOne(m, opts)
 	}
-	t.Cleanup(s.stop)
+	s.t.Cleanup(s.stop)
+}
+
+// startOne starts daemon m through loadConfig and runs its loops.
+func (s *serveCluster) startOne(m int, opts serveOptions) {
+	t := s.t
+	ctx, cancel := context.WithCancel(t.Context())
+	s.cancels[m] = cancel
+	loaded, err := loadConfig(ctx, filepath.Join(filepath.Dir(s.configs[m].ControlDir), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.logs[m] = &syncBuffer{}
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewJSONHandler(s.logs[m], nil)), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	s.serves[m], s.done[m] = serve, done
+	go func() { done <- serve.run(ctx) }()
 }
 
 // stop cancels every daemon and waits for its clean close.
@@ -126,7 +136,7 @@ func (s *serveCluster) stopOne(m int) {
 		return
 	}
 	s.cancels[m]()
-	if err := <-s.done[m]; err != nil {
+	if err := <-s.done[m]; err != nil && (!s.published || !errors.Is(err, fsapi.Busy)) {
 		s.t.Errorf("daemon %d closed with %v", m, err)
 	}
 	s.done[m] = nil
@@ -316,10 +326,6 @@ func TestReplicationServeRefusesReadOnA(t *testing.T) {
 	auth := s.install(0, 1)
 	s.await("three daemons READY", s.allReady)
 	a, c := s.serves[0], s.serves[2]
-	session, ok := a.node.Replication().SessionWith(c.node.Identity().Node)
-	if !ok {
-		t.Fatal("A has no session with C")
-	}
 	hash, err := record.NormalAuthorityHash(auth)
 	if err != nil {
 		t.Fatal(err)
@@ -328,8 +334,19 @@ func TestReplicationServeRefusesReadOnA(t *testing.T) {
 	name := "x"
 	read := record.ReadRequest{Kind: 1, Read: uuidN(90), Volume: uuidN(7), View: a.roles.PermissionView, Object: record.ObjectID{Home: uuidN(7), Allocation: uuidN(91)}, Name: &name}
 	request := record.NormalControl{Header: record.ControlHeader{Authority: hash, Closure: auth.Closure, Sender: record.Launch{Node: cl.Node, Incarnation: cl.Incarnation},
-		Receiver: record.Launch{Node: al.Node, Incarnation: al.Incarnation}, Session: session}, Payload: read}
-	reply, err := a.node.Replication().Reads().Serve(t.Context(), request)
+		Receiver: record.Launch{Node: al.Node, Incarnation: al.Incarnation}}, Payload: read}
+	// On a busy machine a session can leave READY for a moment. That refusal
+	// comes before the one this test is about, so it asks again.
+	var reply record.NormalControl
+	s.await("a READY session of C at A", func() bool {
+		session, ok := a.node.Replication().SessionWith(cl.Node)
+		if !ok {
+			return false
+		}
+		request.Header.Session = session
+		reply, err = a.node.Replication().Reads().Serve(t.Context(), request)
+		return err == nil || !strings.Contains(err.Error(), "session not READY")
+	})
 	if err == nil || !strings.Contains(err.Error(), "no trust delegate for phase 2") {
 		t.Fatalf("A served a read: %+v %v", reply, err)
 	}

@@ -101,6 +101,9 @@ func (r *Records) Append(ctx context.Context, creator record.Launch, kind uint16
 		return record.NormalRef{}, errors.New("snapshot book: creator is not this launch")
 	}
 	frame, err := r.book.place(ctx, func() ([]byte, error) { return r.link.Place(ctx, setOf(payload), payload) })
+	if b, ok := payload.(record.SnapshotBarrier); ok && b.Phase == record.SnapshotRequested && errors.Is(err, segment.ErrNoRoom) {
+		return record.NormalRef{}, fmt.Errorf("snapshot book: %w: %w", barrier.ErrNoSetRoom, err)
+	}
 	if err != nil {
 		// The record may be in the stream all the same. Nothing may follow
 		// it, a decision least of all: it could contradict it. A refused one

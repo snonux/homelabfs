@@ -3,12 +3,14 @@ package sequencer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -208,6 +210,46 @@ func TestMachineDeniesNoStagedRequest(t *testing.T) {
 		t.Fatalf("denied a staged request: %v, %v", denied, err)
 	}
 	source.full = false
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+}
+
+// fullView has no room for a candidate, as a view whose versions are used up.
+type fullView struct {
+	sequencer.View
+	err error
+}
+
+func (v *fullView) Stage(ctx context.Context, s logicalview.Stage) (record.Hash, error) {
+	if v.err != nil {
+		return record.Hash{}, v.err
+	}
+	return v.View.Stage(ctx, s)
+}
+
+// A candidate that the view has no room for is denied without a grant or a
+// slot, and the next request goes on. Any other failure to stage keeps the
+// request, as before.
+func TestMachineDeniesWhatTheViewHasNoRoomFor(t *testing.T) {
+	f := newFixture(t)
+	view := &fullView{View: f.view, err: fmt.Errorf("versions: %w", fsapi.NoSpace)}
+	f.stages = view
+	f.rebuildMachine(f.ledger)
+	next := f.ledger.Next()
+	f.submit(launchO1, 1, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	if e := f.step(sequencer.Denied); !errors.Is(e.Code, fsapi.NoSpace) {
+		t.Fatalf("denied with %v", e.Code)
+	}
+	if r := f.net.last(t, "reply"); r.reply.State != 2 || r.reply.Code != uint16(fsapi.NoSpace) || r.reply.Grant != nil || f.ledger.Next() != next || f.net.count("grant") != 0 || !f.machine.Quiescent() {
+		t.Fatalf("reply %+v, next %d, %d grants", r, f.ledger.Next(), f.net.count("grant"))
+	}
+
+	view.err = fsapi.IO
+	f.submit(launchO1, 2, fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3})
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, fsapi.IO) || f.machine.Quiescent() {
+		t.Fatalf("a failed stage: %v", err)
+	}
+	view.err = nil
 	f.step(sequencer.Granted)
 	f.origin(launchO1).complete(true)
 }

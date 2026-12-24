@@ -1,0 +1,1 @@
+{"acted": {"acks": "none", "check": "none"}, "attempt": "revoked-02", "ended": "2026-12-23T11:54:43Z", "format": 1, "gate": "G10", "planned": {"action": "fail", "at": 1798026830, "from": 1798026831.524, "to": 1798026832.539}, "rc": 0, "run": "nfs7-20261223-r9", "started": "2026-12-23T11:53:41Z", "why": ""}

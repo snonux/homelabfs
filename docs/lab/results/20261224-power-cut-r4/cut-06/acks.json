@@ -1,0 +1,47 @@
+{
+ "count": {
+  "commit": 157,
+  "control.0": 92,
+  "left": 199,
+  "plain": 206,
+  "reuse": 195,
+  "rotate": 473,
+  "tear1m.0": 34,
+  "tear1m.1": 31,
+  "tear1m.2": 34,
+  "tear1m.3": 33,
+  "tear4k.0": 45,
+  "tear4k.1": 45,
+  "tear4k.2": 40,
+  "tear4k.3": 38,
+  "tear66k.0": 35,
+  "tear66k.1": 42,
+  "tear66k.2": 44,
+  "tear66k.3": 38
+ },
+ "held_ms": {
+  "commit": 758,
+  "rotate": 203,
+  "start": 365
+ },
+ "missed": {},
+ "waiting": null,
+ "writes": {},
+ "synced": {
+  "commit": 157,
+  "left": 199,
+  "reuse": 194,
+  "rotate": 471
+ },
+ "synced_through": {
+  "commit": 596,
+  "left": 754,
+  "reuse": 738,
+  "rotate": 1782
+ },
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 0,
+ "errors": null
+}

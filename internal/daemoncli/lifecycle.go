@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/fuseadapter"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -23,6 +24,7 @@ type localService struct {
 	paths   []string
 	roots   []*vfs.OS
 	lock    *os.File
+	start   keptStart // how it treated the kept workspace (trim.go)
 	faults  *testFaults
 	// frontend reports whether nfs-serve's front end admits volume calls;
 	// nil elsewhere. Only the metrics sampler reads it (task p15).
@@ -39,6 +41,7 @@ type readyMessage struct {
 	Generation        string `json:"generation"`
 	Session           string `json:"session"`
 	NormalPublication bool   `json:"normal_publication"`
+	Trim              bool   `json:"trim,omitempty"` // task rc5; absent when off
 }
 
 func openLocal(ctx context.Context, c Config) (_ *localService, retErr error) {
@@ -67,48 +70,47 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	local := &localService{faults: &testFaults{}}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, local.close())
+			retErr = errors.Join(retErr, local.closeAfter(retErr))
 		}
 	}()
-	fd, err := unix.Open(filepath.Join(c.VolumeDir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
+	if local.lock, err = lockVolume(c); err != nil {
 		return nil, err
-	}
-	local.lock = os.NewFile(uintptr(fd), "volume lifecycle lock")
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive volume lifecycle: %w", err)
 	}
 	fc, err := config(v)
 	if err != nil {
 		return nil, err
 	}
 	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
-	workspace, err := freshID()
+	fc.ReportHistory = c.Metrics // the only reader that warns anybody (task ec5)
+	if local.start, err = chooseStart(ctx, c, sourcePath(c), fc); err != nil {
+		return nil, err
+	}
+	if local.start.trim {
+		if err = dropUnusedJournal(c); err != nil {
+			return nil, err
+		}
+	}
+	generation, err := freshID()
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(c.VolumeDir, "workspaces", workspace.String())
-	paths, parents := workspacePaths(c, workspace.String())
-	for _, name := range parents {
-		if err := createPrivate(name); err != nil {
+	workspace, isNew := generation.String(), local.start.kept == ""
+	if !isNew {
+		workspace = local.start.kept
+	}
+	base := filepath.Join(workspacesDir(c), workspace)
+	if isNew {
+		if err = createWorkspace(c, workspace); err != nil {
 			return nil, err
 		}
 	}
-	for _, name := range paths[2:] {
-		if err := createPrivate(name); err != nil {
-			return nil, err
-		}
-	}
-	local.paths = paths
-	for _, name := range paths {
-		root, err := vfs.NewOS(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		local.roots = append(local.roots, root)
+	local.paths, _ = workspacePaths(c, workspace)
+	if err = local.openRoots(ctx, local.paths); err != nil {
+		return nil, err
 	}
 	fc.Source, fc.Reservations = local.roots[0], local.roots[1]
-	fc.Workspace = fsservice.Workspace{ID: workspace, Data: local.roots[2], Journal: local.roots[3], Progress: local.roots[4]}
+	fc.Workspace = local.workspace(generation)
+	local.keepWorkspace(c, local.start, workspace, &fc)
 	if c.EnableTestHooks {
 		fc.Segment.Failpoint = local.faults.journal
 	}
@@ -119,7 +121,47 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	return local, nil
 }
 
-func (l *localService) close() error {
+// lockVolume takes the lock that keeps a second daemon out, and makes the names of
+// the identities durable before anything is made or acknowledged under it.
+func lockVolume(c Config) (*os.File, error) {
+	lock, err := flockVolume(c)
+	if err != nil {
+		return nil, err
+	}
+	// An init that was killed after it renamed volume.json or node.json did not
+	// sync the name (task 2d5). A power cut would take it, and with volume.json
+	// the only key to the journal, after this start has acknowledged writes.
+	for _, dir := range []string{c.ControlDir, c.VolumeDir} {
+		if err := syncDir(dir); err != nil {
+			return nil, errors.Join(fmt.Errorf("make the identity in %s durable: %w", dir, err), lock.Close())
+		}
+	}
+	return lock, nil
+}
+
+// flockVolume takes the lock alone and writes nothing.
+func flockVolume(c Config) (_ *os.File, retErr error) {
+	fd, err := unix.Open(filepath.Join(c.VolumeDir, "volume.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	lock := os.NewFile(uintptr(fd), "volume lifecycle lock")
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, lock.Close())
+		}
+	}()
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, fmt.Errorf("exclusive volume lifecycle: %w", segment.LockRefused(lock, err))
+	}
+	return lock, nil
+}
+
+func (l *localService) close() error { return l.closeAfter(nil) }
+
+// closeAfter is close after a start that failed with cause. The volume's lock
+// stays while an undo of the journal still runs (segment.CloseLock).
+func (l *localService) closeAfter(cause error) error {
 	var err error
 	if l.service != nil {
 		err = l.service.Close()
@@ -130,7 +172,7 @@ func (l *localService) close() error {
 	}
 	l.roots = nil
 	if l.lock != nil {
-		err = errors.Join(err, l.lock.Close())
+		err = errors.Join(err, segment.CloseLock(l.lock, errors.Join(cause, err)))
 		l.lock = nil
 	}
 	return err
@@ -185,8 +227,9 @@ func serve(ctx context.Context, c Config, selfTest bool, output io.Writer, logge
 		return fmt.Errorf("mounted identity check failed: %w", err)
 	}
 	logger.Info("disposable self-client mount ready", "mountpoint", c.Mountpoint, "volume", c.VolumeID, "normal_publication", false, "mmap", false)
+	local.logTrim(logger)
 	identity := a.Identity()
-	if err := json.NewEncoder(output).Encode(readyMessage{Profile: validationName, Mountpoint: c.Mountpoint, VolumeID: identity.Volume.String(), Generation: identity.Generation.String(), Session: identity.Session.String()}); err != nil {
+	if err := json.NewEncoder(output).Encode(readyMessage{Profile: validationName, Mountpoint: c.Mountpoint, VolumeID: identity.Volume.String(), Generation: identity.Generation.String(), Session: identity.Session.String(), Trim: c.Trim}); err != nil {
 		return err
 	}
 	if selfTest {

@@ -79,6 +79,13 @@ type Config struct {
 	// View limits what this server exports (view.go, task oa5). The zero
 	// value is the whole volume, read-write.
 	View View
+	// UnpinnedReads takes the references of LOOKUP and READ without a durable
+	// pin (task 3d5), so reading uses up none of the volume's history. The
+	// references are kept in memory alone. It is safe while no reference of
+	// this front end outlives the service's serving generation; a live handover
+	// or a second node that serves these reads would have to turn it off. Off
+	// by default.
+	UnpinnedReads bool
 }
 
 // Connection deadlines used when Config leaves them zero.

@@ -1,0 +1,15 @@
+READY
+FD 7
+   884 mevent   CALL  read(0x8,0x4490a54cdc38,0x10000)
+   884 blk-4:1-6 CALL  fsync(0x7)
+   884 blk-4:1-7 CALL  fsync(0x7)
+   884 blk-4:1-5 CALL  fsync(0x7)
+   884 blk-4:1-7 CALL  fsync(0x7)
+COUNT kevent 18
+COUNT pwritev 91
+COUNT _umtx_op 254
+COUNT read 38
+COUNT writev 19
+COUNT fsync 4
+COUNT ioctl 1205
+CALLS 1629

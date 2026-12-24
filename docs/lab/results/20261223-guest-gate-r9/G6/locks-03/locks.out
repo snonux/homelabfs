@@ -1,0 +1,6 @@
++ in_ns python3 /var/tmp/hfs-nfs7-nfs7-20261223-r9/bin/nfs7-client.py locks --dir /var/tmp/hfs-nfs7-nfs7-20261223-r9/mnt-a
+PROGRESS locks 1 create ok 9.6
+PROGRESS locks 2 write ok 0.0
+PROGRESS locks 3 flock-take ok 0.0
+PROGRESS locks 4 fcntl-take ok 0.1
+RESULT {"conflicts": {"fcntl": true, "flock": true}, "mutations": 2, "ok": true, "operations": 4, "workload": "locks"}

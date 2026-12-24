@@ -100,6 +100,19 @@ func (c *client) run(o Op) error {
 	return errors.Join(err, c.release(h))
 }
 
+// runAligned is run, but it gives a pad the length that brings the next frame to a
+// record border of the journal file.
+func (c *client) runAligned(dir string, o Op) error {
+	if o.Pad {
+		size, err := journalSize(dir)
+		if err != nil {
+			return err
+		}
+		o.Data = o.Data[:padLength(size)]
+	}
+	return c.run(o)
+}
+
 // names lists the root directory.
 func (c *client) names() ([]string, error) {
 	var names []string

@@ -8,6 +8,27 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// Between is true only while nothing of a slot is in the view or in the stream.
+func TestBetween(t *testing.T) {
+	for name, x := range map[string]struct {
+		m    Machine
+		want bool
+	}{
+		"idle":              {Machine{}, true},
+		"queued":            {Machine{queued: map[*admission.Lease]Request{nil: {}}}, true},
+		"planning again":    {Machine{slot: &outstanding{phase: idle}}, true},
+		"waits for room":    {Machine{slot: &outstanding{phase: planned, waited: true}}, true},
+		"staged":            {Machine{slot: &outstanding{phase: planned, waited: true, staged: true}}, false},
+		"granted":           {Machine{slot: &outstanding{phase: granted, staged: true}}, false},
+		"poisoned":          {Machine{poisoned: true}, false},
+		"a barrier is open": {Machine{barrier: &barrier{}}, false},
+	} {
+		if got := x.m.Between(); got != x.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 type replies struct {
 	Network
 	n int

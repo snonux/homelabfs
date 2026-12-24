@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,9 +41,17 @@ type fullModel struct {
 	clock  time.Time
 	nodes  []*fullNode
 	lease  int
-	cut    [2]*fullNode // these two do not reach each other
-	loan   bool         // receiver.Config.CheckpointLoan
-	timed  bool         // the test moves the clock, not each look at it
+	cut    [2]*fullNode  // these two do not reach each other
+	left   []record.UUID // these are not in S
+	loan   bool          // receiver.Config.CheckpointLoan
+	timed  bool          // the test moves the clock, not each look at it
+}
+
+func (m *fullModel) authority() record.NormalAuthority {
+	a := deliveryAuthority()
+	here := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return slices.Contains(m.left, n) })
+	a.Admitted, a.Volumes[0].Replicas = here, here
+	return a
 }
 
 // reserveFor turns the reserve on for self's stream among nodes 2 to 4.
@@ -78,11 +87,12 @@ func (m *fullModel) open(n *fullNode) {
 	if n.src, err = segment.OpenRollingOriginSource(ctx, n.disk, n.stream, m.limits); err != nil {
 		m.t.Fatal(err)
 	}
-	if err := reserveFor(n.src, n.id); err != nil {
+	if err := n.src.ReserveRelease(ctx, peersOf(m.authority(), n.id)); err != nil {
 		m.t.Fatal(err)
 	}
-	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: deliveryAuthority(), Volume: id(13),
-		Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second, CheckpointLoan: m.loan, Now: m.now})
+	n.rcv, err = receiver.Open(ctx, receiver.Config{Backend: n.disk, Self: n.self, Authority: m.authority(), Volume: id(13),
+		Earlier: n.earlier, Own: n.src, OwnStream: n.stream, OwnLimits: m.limits, Interval: time.Second,
+		CheckpointLoan: m.loan, Now: m.now})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -212,7 +222,7 @@ func (m *fullModel) trim(n *fullNode) {
 	ctx := context.Background()
 	stream := n.stream
 	frames, _ := ownFramesFrom(m.t, n.src)
-	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src)
+	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, elsewhere{})
 	if err != nil {
 		m.t.Fatal(err)
 	}

@@ -6,9 +6,11 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -43,10 +45,12 @@ import (
 //     (admission.DefaultConfig cannot hold A's committed view), so role
 //     state without them is refused at attach.
 //   - One origin per install: when the session it is bound to closes it is
-//     revoked (gated, durable state kept) and its journal fenced. Every
-//     install (the identical authority included) releases it, and the next
-//     READY session with M builds a new one over the reopened journal.
-//     Recovery reopening a revoked origin without an install is RC/W work.
+//     gated (durable state kept), and the next READY session with the same M
+//     lifts that gate only if nothing is in doubt (task 1d5,
+//     origin_return.go). Every install (the identical authority included)
+//     releases it and fences its journal, and the next READY session with M
+//     builds a new one over the reopened journal. Resolving what is in doubt
+//     without an install is RC/W work.
 //   - A re-install of the identical authority keeps A's closure (Machine,
 //     committed view, published history). Any other install, a failed one
 //     and Close release it: its journal is fenced and its view closed, which
@@ -55,6 +59,8 @@ import (
 //     (fenced, unreachable, reservation counted, retried on every reset),
 //     and while one is held A builds no new closure: such an install fails
 //     closed with fsapi.Busy, and Replication.Close reports it (task y25).
+//     Once a view that published anything was released, no other is built in this
+//     lifetime, also if it closed (errGone).
 //   - A's closure starts at its committed baseline with no trusted selected
 //     cut; restoring an existing normal3 history (RC21, W1) is not wired.
 type RoleConfig struct {
@@ -66,6 +72,13 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+
+	// planner wraps the planner of A's Machine; only the client path sets it
+	// (client.go). Nil leaves the logical planner alone.
+	planner func(*fsservice.LogicalPlanner) sequencer.Planner
+	// holds lets A's memory role release published slots (client_release.go); only
+	// ClientOptions.Retirement sets it. Nil, the role holds everything.
+	holds holdsFunc
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
@@ -145,15 +158,19 @@ func baselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error
 type roleState struct {
 	cfg   RoleConfig
 	local record.Launch
+	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
+	// view and the status ask it how its last pass ended.
+	producer atomic.Pointer[checkpointer]
 
 	mu      sync.Mutex
 	closure *closure   // A's closure state of the last built authority
 	held    []*closure // released closures whose view still retains claims
+	gone    bool       // a released view had published: build refuses for good (errGone)
 	origin  *boundOrigin
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to
-// the session with M it was built on.
+// the session with M it was built on or returned to (under roleState.mu).
 type boundOrigin struct {
 	origin  *origin.Origin
 	hash    record.Hash
@@ -213,13 +230,23 @@ func (s *roleState) carrier() Carrier {
 	return s.cfg.Carrier
 }
 
-// sessionClosed revokes the origin bound to a closed session.
+// sessionClosed gates the origin bound to a closed session (origin.Away), drops
+// the DURABLE assertions that wait on it and withdraws its queued requests
+// (Replication-protocol, cancellation). The withdrawal comes last: with the
+// client path it waits for the stream lock, and so perhaps for a Send of A's to
+// another node.
 func (s *roleState) sessionClosed(id fsapi.UUID) {
 	s.mu.Lock()
-	o := s.origin
+	o, c := s.origin, s.closure
 	s.mu.Unlock()
-	if o != nil && o.session == id {
-		o.origin.Revoke(fmt.Errorf("session with the memory recipient closed"))
+	if c != nil {
+		c.early.drop(id)
+	}
+	if o != nil {
+		o.origin.Away(id)
+	}
+	if c != nil {
+		c.withdraw(id)
 	}
 }
 

@@ -86,7 +86,7 @@ func rehearse(t *testing.T, r Round, mounts func(), cut func(*os.Process)) Round
 	if err := start(cmd); err != nil {
 		t.Fatal(err)
 	}
-	record :=&Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
+	record := &Cut{PID: cmd.Process.Pid, Start: "rehearsal", BootBefore: "before", BootAfter: "after"}
 	done := cutOnRequest(t, dir, cmd.Process, record, cut)
 	times := DefaultTimes()
 	times.Drain = 200 * time.Millisecond
@@ -225,16 +225,16 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			// checkpoint, and says so. That one reason is accepted; everything
 			// else has to stand at its point.
 			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why)) {
-				t.Errorf("round %d: %s never stood at %s: %s%s", n, j.Name, j.Point, m.Error, m.Why)
+			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0)) {
+				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
 		if n == last {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback) {
-				t.Errorf("round %d: %+v", n, r)
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
+				t.Errorf("round %d: %+v: %s", n, r, r.Block)
 			}
 		}
 		all = append(all, e)
@@ -254,7 +254,9 @@ func TestKillInUndo(t *testing.T) {
 		root := t.TempDir()
 		r := PlanRound("rehearsal", root, n, 0, Options{Undo: true})
 		r.Jobs = slices.DeleteFunc(r.Jobs, func(j Job) bool { return j.Case != CaseUndo && j.Case != CaseControl })
-		vol := r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })].Dir
+		job := &r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })]
+		job.Filler = 1<<20 + int64(n)*placeStep // a small tmpfs
+		vol := job.Dir
 		if err := os.MkdirAll(filepath.Dir(vol), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -295,8 +297,8 @@ func TestKillInUndo(t *testing.T) {
 // then refused although nothing is lost. That is a fault of ours, not of ext4,
 // and work for task 9c5; ZFS is not expected to leave such ends. This rehearsal,
 // and nothing else, excuses it if everything acknowledged is in front of the
-// zeros. A FINDING is not excused: a cut can empty an object's identity.json, which
-// the redo refuses, and then this test fails (Power-cut.md section 9).
+// zeros. A FINDING is not excused. An identity.json that a cut left empty is none:
+// the redo completes it (4d5, Power-cut.md section 9).
 func TestLoopCut(t *testing.T) {
 	if os.Getenv("HFS_POWERCUT_LOOP") != "1" {
 		t.Skip("set HFS_POWERCUT_LOOP=1 (root, loop devices, 6 GiB in /dev/shm)")

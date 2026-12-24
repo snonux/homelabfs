@@ -145,6 +145,14 @@ class DocSizeTests(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(want, found[0])
 
+    def test_empty_list_is_accepted_and_stays_empty(self):
+        # The state after the last split (Storage-core, task v55): comments only.
+        empty, base = "# only comments\n", "700 90000 docs/a.md\n"
+        self.assertEqual(size.read_exemptions(empty), ({}, {}))
+        self.assertEqual(size.base_problems(empty, base), [])
+        self.assertEqual(size.base_problems(empty, empty), [])
+        self.assertIn("not listed at the base", size.base_problems(base, empty)[0])
+
     def test_unreadable_base_list_is_a_failure(self):
         with self.assertRaises(ValueError):
             size.base_problems("700 90000 docs/a.md\n", "700 docs/a.md\n")
@@ -315,7 +323,7 @@ class SplitTests(unittest.TestCase):
             self.assertIn(want, found)
 
     def test_keep_cuts_prose_before_the_first_heading(self):
-        # viewcontrol README: almost all of its text precedes its only ##.
+        # viewcontrol README (removed by d55): almost all of its text precedes its only ##.
         cfg = dict(sd.SPLITS["docs/Long.md"], keep=2, split_on="2026-12-22",
                    topics={"01-one.md": "Intro prose; One"},
                    parts=[("01-one.md", "Intro and one", 3, 14, "first."),

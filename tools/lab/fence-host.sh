@@ -122,28 +122,40 @@ guests_down() {
 }
 
 # after_stop: the memory f3 has once Rocky is down: free pages, the ARC above
-# its floor and what Rocky's bhyve really holds, its RSS. Inactive pages are
-# left out: they may be Rocky's and would count twice. The RSS is read first, so
-# a page that Rocky takes meanwhile counts too little, not twice.
+# its floor and what Rocky's bhyve really holds. That is its RSS or, if larger,
+# the resident pages of its largest memory object, the guest's memory: the RSS
+# leaves out the pages that bhyve has no mapping for just now, half of them on
+# 2026-12-23. One object only (PRES of procstat -v, the same number in each of
+# its mappings), so no page counts twice. Inactive pages in general are left
+# out: they may be Rocky's. Rocky's part is read first, so a page that it takes
+# meanwhile counts too little, not twice.
 number() { # number CMD...: its output if that is one number, else "unread"
 	n=$("$@" 2>/dev/null | tr -d ' ') || n=
 	if match "$n" '[0-9]{1,15}'; then echo "$n"; else echo unread; fi
+}
+# guest_pages PID: the resident pages of the largest anonymous ("sw") object
+# that PID maps. Columns: PID START END PRT RES PRES REF SHD FLAG TP.
+guest_pages() {
+	procstat -v "$1" | awk '$1 ~ /^[0-9]+$/ && $10 == "sw" && $6 ~ /^[0-9]+$/ && $6 + 0 > max {max = $6 + 0} END {if (max) printf "%d\n", max}'
 }
 after_stop() {
 	pid=$(vm_state rocky | tr -d '()')
 	match "$pid" '[1-9][0-9]{1,9}' || { bad "memory was not read: Rocky has no pid: $pid"; return 0; }
 	rss=$(number ps -p "$pid" -o rss=)
+	object=$(number guest_pages "$pid")
 	page=$(number sysctl -n hw.pagesize)
 	free=$(number sysctl -n vm.stats.vm.v_free_count)
 	arc=$(number sysctl -n kstat.zfs.misc.arcstats.size)
 	floor=$(number sysctl -n kstat.zfs.misc.arcstats.c_min)
-	echo "memory: RSS of Rocky's bhyve $rss KiB, $free free pages of $page, ARC $arc, its floor $floor"
-	case " $rss $page $free $arc $floor " in
+	echo "memory: RSS of Rocky's bhyve $rss KiB, its largest object $object pages, $free free pages of $page, ARC $arc, its floor $floor"
+	case " $rss $object $page $free $arc $floor " in
 	*unread* | ' 0 '*) bad 'memory was not read'; return 0 ;;
 	esac
 	above=$((arc - floor))
 	[ "$above" -gt 0 ] || above=0
-	echo "AFTER-STOP $((rss * 1024 + free * page + above))"
+	held=$((rss * 1024))
+	[ "$((object * page))" -le "$held" ] || held=$((object * page))
+	echo "AFTER-STOP $((held + free * page + above))"
 }
 # before_stop: the checks of rocky-down and guests-down that Rocky's own
 # running bhyve does not answer. What they find would keep Rocky down.
@@ -151,7 +163,10 @@ before_stop() {
 	in_flight rocky
 	guests_down
 	no_zq3
-	others=$(named rocky | grep -Ev '^[0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *)$' || true)
+	# Two steps, not one pipe: the filter's own command line names rocky, and in
+	# a pipe it may already run when named reads the processes.
+	others=$(named rocky)
+	others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)
 	if [ -n "$others" ]; then bad "close these sessions, they name rocky: $others"; else ok 'only bhyve and vm-bhyve name rocky'; fi
 	after_stop
 }
@@ -271,7 +286,11 @@ facts() {
 	key_file
 	check 'authorized_keys type and owner' "Regular File $KEY_USER" "$(stat -f '%HT %Su' "$KEYS" 2>&1)"
 	echo "authorized_keys: $(wc -l <"$KEYS" | tr -d ' ') lines, sha256 $(sha256 -q "$KEYS")"
-	other=$(awk 'tolower($1) == "authorizedkeysfile" && $2 != ".ssh/authorized_keys"' "$P/etc/ssh/sshd_config")
+	# A "Match User NAME" block of one other, plainly named user is not about
+	# this key. Any other Match (a list, a pattern, a group) still counts, and
+	# so does a spelling that sshd takes and this does not (quotes, "=").
+	other=$(awk -v user="$KEY_USER" 'tolower($1) ~ /^"?match/ {foreign = tolower($1) == "match" && NF == 3 && tolower($2) == "user" && $3 ~ /^[a-z0-9_-]+$/ && $3 != user}
+		!foreign && tolower($1) ~ /^"?authorizedkeysfile/ && !(tolower($1) == "authorizedkeysfile" && NF == 2 && $2 == ".ssh/authorized_keys")' "$P/etc/ssh/sshd_config")
 	check 'other AuthorizedKeysFile' '' "$other"
 	grep -Ei '^[[:space:]]*(match|allowusers|allowgroups|denyusers|denygroups|forcecommand|pubkeyauthentication)' "$P/etc/ssh/sshd_config" | sed 's/^/sshd_config: /' || true
 	ds=$(zfs list -H -o name "$P/var/db") || ds=unknown

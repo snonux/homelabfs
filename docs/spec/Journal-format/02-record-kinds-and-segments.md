@@ -25,7 +25,7 @@ already defined apply with their bounds. There are no unspecified trailing bytes
 | 4 | BARRIER | `scope:u8 (1 file,2 directory,3 volume,4 closure), object:optional<ObjectID>, data_only:u8, covered:Vector, decisions:array<DecisionRef>, visibility:Visibility`. File/directory require object; other scopes forbid it. Covers captured prior admission order; not later concurrent requests or an application transaction. |
 | 5 | HANDLE_PIN | `pin:uuid, object:ObjectID, serving_generation:uuid, incarnation:uuid, reasons:u8`. Bits 0 open,1 mapping,2 kernel lookup; nonzero, remaining zero. Home-owned conservative lifetime pin precedes exposing a handle/node. |
 | 6 | HANDLE_RELEASE | `pin:uuid, object:ObjectID, serving_generation:uuid, incarnation:uuid, reason:u8 (1 all obligations drained,2 fenced incarnation), fence:optional<FrameRef>`. Reason 2 requires verified FENCE; reason 1 requires service-observed zero open/mapping/lookup obligations. Uncertainty retains pin. |
-| 7 | RECLAIM | `object:ObjectID, expected_object_revision:u64, expected_ledger_revision:u64, retention:FrameRef, pins_released:array<FrameRef>`. Home-owned permanent allocation tombstone; only after zero references and all recovery/snapshot/handle pins released. Physical deletion is bounded resumable GC after this protected authorization. |
+| 7 | RECLAIM | `object:ObjectID, expected_object_revision:u64, expected_ledger_revision:u64, retention:FrameRef, pins_released:array<FrameRef>`. Home-owned permanent allocation tombstone; only after zero references and all recovery/snapshot/handle pins released. `pins_released` is a gapless tail of the object's selected releases, not always all of them ([task ac5](../Durability/02-journal-verification-and-limits.md#reclaim-of-an-object-with-many-released-pins-task-ac5-2026-12-23)). Physical deletion is bounded resumable GC after this protected authorization. |
 | 8 | PIN | `pin:uuid, action:u8 (1 acquire,2 release), purpose:u8 (1 snapshot,2 transfer,3 replica baseline,4 recovery,5 transaction,6 session), objects:array<ObjectID>, history:Vector, artifacts:array<Artifact>, predecessor:optional<FrameRef>`. Release matches acquisition contents and references it; no expiry. Lists sorted, bound recovery/data dependencies. |
 | 9 | ORDINARY_RESULT | `mutation:FrameRef, commit:optional<FrameRef>, outcome:u8 (1 committed,2 aborted), code:u16, object:optional<ObjectID>, accepted_bytes:u32, resolution:optional<FrameRef>, dependencies:array<FrameRef>, evidence:Evidence`. Stable header operation UUID returns the same internal result. Commit requires COMMIT and complete acceptance graph; abort requires protected safe resolution, never a timeout. accepted_bytes is nonzero only for WRITE and equals its exact data length. Codes use TerminalResult codes. |
 | 16 | SESSION | `principal:Principal, anchor:uuid, nonce:uuid, floor:u64 (=0), state:u8 (=1 live)`. At anchor; registration protects identity and lifetime pin before any claim. |
@@ -224,9 +224,11 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   initialized volume.
 - **The writer's own undo (task gc5) is not such a repair.** When a frame
   write (a record, SEAL or OPEN) returns an error or a short count, the
-  writer that made it truncates the open file to where that write began,
-  syncs it, and then reports the error, which stays sticky. It needs no
-  authority: that end is the end of the last complete frame it wrote, or the
+  writer that made it truncates the open file to where that write began and
+  reports the error, which stays sticky. The cut is synced before the report,
+  or, if the truncate returned an error, in the background once one succeeds
+  ([full dataset](../Durability/03-reuse-trim-performance.md#the-undo-on-a-full-zfs-dataset)).
+  It needs no authority: that end is the end of the last complete frame it wrote, or the
   end it verified and synced when it opened the file, and all bytes after it
   come from the one write that failed. No receipt, sync or reader has seen
   them. Complete frames before it stay, also a MUTATION whose COMMIT failed
@@ -236,7 +238,8 @@ a history by filename, timestamp, highest sequence, or valid CRC alone.
   finish: the init command reports the error, writes no `volume.json`, and
   keeps what it made; create the volume in a new directory). If the truncate
   fails, or is not yet durable at a power cut, the rule above applies to what
-  is left.
+  is left. The file's size decides whether it failed: a full ZFS dataset cuts
+  and still returns `EDQUOT`.
 - A fully present frame with invalid CRC, impossible length, invalid schema,
   unknown format or mismatched identity is corruption/unsupported data, even at
   EOF. Do not call it a torn write and erase it. A verified peer may rebuild a

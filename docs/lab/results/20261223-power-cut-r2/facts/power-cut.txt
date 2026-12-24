@@ -1,0 +1,7 @@
+OK commands
+OK 40239017984 bytes free
+disk1.img is on zroot/bhyve/homelabfs-lab/hfs-test0, sync standard, recordsize 128K
+config: disk0_type="nvme"
+config: disk0_name="disk0.img"
+config: disk1_type="nvme"
+config: disk1_name="disk1.img"

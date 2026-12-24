@@ -137,6 +137,61 @@ func TestReportBoundsAnAlternatingFault(t *testing.T) {
 	}
 }
 
+// 6d5, N7 of batch review 8: short faults used up the lines of this faultRepeat.
+// An outage that then lasts is still logged, once and with its end. One that is
+// shorter than longFault is only counted.
+func TestReportALongOutageBeyondTheLimit(t *testing.T) {
+	r := newFaultRig()
+	fail := func(text string, tries int) {
+		for range tries {
+			r.s.report("dial", uuidN(1), errors.New(text))
+			r.now = r.now.Add(30 * time.Second)
+		}
+	}
+	for range maxFaultLines {
+		fail("short", 1)
+		r.s.report("dial", uuidN(1), nil)
+	}
+	tries := int(longFault / (30 * time.Second))
+	fail("shorter", tries) // the last one 30 s before longFault
+	r.s.report("dial", uuidN(1), nil)
+	r.want(t, "shorter", 0)
+	r.want(t, faultEnd, maxFaultLines)
+	fail("outage", tries)
+	r.want(t, "outage", 0)
+	fail("outage", 1)
+	r.want(t, "outage\" peer="+uuidN(1).String()+" suppressed_before="+strconv.Itoa(2*tries), 1)
+	fail("outage", tries)
+	fail("another cause", 1)
+	r.want(t, "\n", 2*maxFaultLines+1)
+	r.s.report("dial", uuidN(1), nil)
+	r.want(t, faultEnd, maxFaultLines+1)
+	r.want(t, "suppressed_before="+strconv.Itoa(tries+1)+"\n", 1)
+}
+
+// 6d5, N8 of batch review 8: a success is a report too. The memory of a peer that
+// worked a moment ago is not dropped for another one, nor is its open count.
+func TestReportKeepsAPeerThatWorks(t *testing.T) {
+	r := newFaultRig()
+	for range maxFaultLines {
+		r.s.report("dial", uuidN(1), errors.New("refused"))
+		r.s.report("dial", uuidN(1), nil)
+	}
+	r.s.report("dial", uuidN(1), errors.New("refused"))
+	for i := range maxFaults - 1 {
+		r.s.report("dial", fsapi.UUID{1, byte(i)}, errors.New("refused"))
+	}
+	r.now = r.now.Add(faultRepeat / 2)
+	r.s.report("dial", uuidN(1), nil)
+	r.now = r.now.Add(faultRepeat / 2)
+	r.s.report("dial", uuidN(2), errors.New("refused")) // needs room
+	if n := len(r.s.faults.faults); n != 2 {
+		t.Fatalf("%d memories, want those of the two peers", n)
+	}
+	r.s.report("dial", uuidN(1), nil)
+	r.want(t, faultEnd+" operation=dial peer="+uuidN(1).String()+" suppressed_before=1\n", 1)
+}
+
 // yc5: a memory that got no report for faultRepeat makes room for another peer.
 func TestReportForgetsSilentPeers(t *testing.T) {
 	r := newFaultRig()
@@ -236,6 +291,50 @@ func TestReportBoundsTheMemories(t *testing.T) {
 		t.Fatalf("%d memories", n)
 	}
 	r.want(t, "\n", maxFaults+1)
+}
+
+// slowEnd is a log that takes a second for the line of an ended fault.
+type slowEnd struct{ slog.Handler }
+
+func (h slowEnd) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level == slog.LevelInfo {
+		time.Sleep(time.Second)
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// 6d5, N8 of batch review 8: a run that fails while its success is still being
+// logged. The log has the success first; else its last word would be "listens again".
+func TestServeHostAPILogsTheSuccessBeforeTheFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out syncBuffer
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		runs := 0
+		serveHostAPI(ctx, func(context.Context) error {
+			switch runs++; runs {
+			case 1:
+				return errors.New("port in use")
+			case 2:
+				time.Sleep(csiSteady + time.Second/2)
+				return errors.New("accept failed")
+			}
+			cancel()
+			return nil
+		}, slog.New(slowEnd{slog.NewTextHandler(&out, nil)}))
+		time.Sleep(2 * time.Second) // of fake time: a line that nobody waited for
+		var order []string
+		for line := range strings.Lines(out.String()) {
+			for _, text := range []string{"port in use", "listens again", "accept failed"} {
+				if strings.Contains(line, text) {
+					order = append(order, text)
+				}
+			}
+		}
+		if !slices.Equal(order, []string{"port in use", "listens again", "accept failed"}) {
+			t.Fatalf("the order is %q:\n%s", order, out.String())
+		}
+	})
 }
 
 // hostAPIRun is one run of a host API: how long it lasts and how it fails.

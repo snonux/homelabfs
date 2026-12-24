@@ -19,6 +19,11 @@ import (
 // frame to a non-empty stream. The directory hierarchy must already be durable. Append
 // accepts newly authored records only; replica import must preserve creator
 // bytes and structural frames through a separate protocol, not this allocator.
+//
+// Precondition: every earlier writer of the stream has been closed. Nothing
+// here checks it. The product keeps it with the flock on the volume and one
+// service per open volume. A failed writer that is still open goes on cutting
+// its half frame off; it stops when it sees that the file has changed.
 func NewWriter(ctx context.Context, backend Backend, stream Stream, options Options) (*Writer, error) {
 	if options.Structural == nil || options.NewSegment == nil || options.MaximumBytes == 0 || options.MaximumBytes > 268435456 {
 		return nil, fmt.Errorf("invalid writer options")
@@ -36,7 +41,7 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 	if r.Next == math.MaxUint64 {
 		return nil, ErrLimit
 	}
-	w := &Writer{fs: backend, stream: stream, opts: options, next: r.Next, state: state, previous: cloneReference(options.Recovery.PreviousSeal), segments: make(map[record.UUID]struct{}, len(r.Segments)+1)}
+	w := &Writer{fs: backend, stream: stream, opts: options, next: r.Next, state: state, previous: cloneReference(options.Recovery.PreviousSeal), segments: make(map[record.UUID]struct{}, len(r.Segments)+1), leftovers: r.leftovers}
 	if p := options.Recovery.PreviousSeal; p != nil {
 		w.base = p.Position.Sequence
 	}
@@ -44,17 +49,25 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		w.segments[s.Open.Segment] = struct{}{}
 		w.bytes += s.Size
 	}
+	// The room for a SEAL is asked of the retained journal alone: leftovers go
+	// at the next trim, and until then admission refuses what needs the room.
+	kept := w.bytes
+	for _, size := range r.leftovers {
+		w.bytes += size
+	}
 	if len(r.Segments) > 0 {
 		w.current = r.Segments[len(r.Segments)-1]
 		w.previous = cloneReference(w.current.Seal)
 		if w.current.Seal == nil {
-			if sealBytes > w.opts.Recovery.Limits.Bytes-w.bytes {
+			if sealBytes > w.opts.Recovery.Limits.Bytes-kept {
 				return nil, ErrLimit
 			}
 			w.file, err = backend.Open(ctx, w.current.Name, os.O_RDWR, 0)
 			if err != nil {
 				return nil, err
 			}
+			w.path = w.current.Name
+			w.logSize(ctx)
 			if err := syncFile(ctx, w.file, options.Failpoint); err != nil {
 				_ = w.file.Close()
 				return nil, err
@@ -73,8 +86,9 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		return w, nil
 	}
 	if err := w.create(ctx); err != nil {
-		if w.file != nil {
-			_ = w.file.Close()
+		// This also ends an undo of the failed OPEN.
+		if closed := w.Close(); errors.Is(closed, ErrUndoRunning) {
+			err = errors.Join(err, closed)
 		}
 		return nil, err
 	}
@@ -99,6 +113,9 @@ func (w *Writer) Append(ctx context.Context, r record.Record) (Receipt, error) {
 	switch r.Payload.(type) {
 	case record.SegmentOpen, record.SegmentSeal:
 		return Receipt{}, fmt.Errorf("structural frames are writer-owned")
+	}
+	if err := w.settle(ctx); err != nil {
+		return Receipt{}, err
 	}
 	if w.current.Seal != nil {
 		if err := w.create(ctx); err != nil {
@@ -131,7 +148,7 @@ func (w *Writer) Append(ctx context.Context, r record.Record) (Receipt, error) {
 		if uint64(len(data))+sealBytes+uint64(w.successorOpenBytes()) > w.opts.MaximumBytes {
 			return Receipt{}, ErrLimit
 		}
-		if len(w.segments) >= w.opts.Recovery.Limits.Segments || int64(len(data)+2*sealBytes+w.successorOpenBytes()) > w.opts.Recovery.Limits.Bytes-w.bytes {
+		if w.files() >= w.opts.Recovery.Limits.Segments || int64(len(data)+2*sealBytes+w.successorOpenBytes()) > w.opts.Recovery.Limits.Bytes-w.bytes {
 			return Receipt{}, ErrLimit
 		}
 		if err := w.seal(ctx); err != nil {
@@ -201,6 +218,9 @@ func (w *Writer) Seal(ctx context.Context) error {
 	if w.current.Seal != nil {
 		return nil
 	}
+	if err := w.settle(ctx); err != nil {
+		return err
+	}
 	if err := w.seal(ctx); err != nil {
 		return w.fail(err)
 	}
@@ -208,23 +228,26 @@ func (w *Writer) Seal(ctx context.Context) error {
 }
 
 // Close releases the descriptor and fails pending unsynced receipts. It adds no
-// barrier. After any uncertain failure, recover through a fresh writer.
+// barrier, but ends the undo of a failed write (undo.go), for which it waits at
+// most undoStop and without w.mu; ErrUndoRunning says that it gave up. After
+// any uncertain failure, recover through a fresh writer.
 func (w *Writer) Close() error {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return nil
-	}
+	first, redo := !w.closed, w.redo
 	w.closed = true
 	w.finish(ErrClosed)
-	if w.file != nil {
+	w.mu.Unlock()
+	if !redo.end() {
+		return UndoRunning{Done: redo.released}
+	}
+	if first && w.file != nil {
 		return w.file.Close()
 	}
 	return nil
 }
 
 func (w *Writer) create(ctx context.Context) error {
-	if w.next >= math.MaxUint64-1 || len(w.segments) >= w.opts.Recovery.Limits.Segments {
+	if w.next >= math.MaxUint64-1 || w.files() >= w.opts.Recovery.Limits.Segments {
 		return ErrLimit
 	}
 	open := record.SegmentOpen{Segment: w.opts.NewSegment(), StreamKind: w.stream.Kind, First: w.next, PreviousSeal: cloneReference(w.previous), MaximumBytes: w.opts.MaximumBytes}
@@ -252,7 +275,7 @@ func (w *Writer) create(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w.file = f
+	w.file, w.path = f, name
 	w.segments[open.Segment] = struct{}{}
 	if err := hit(w.opts.Failpoint, "after-create"); err != nil {
 		return err
@@ -352,49 +375,6 @@ func (w *Writer) write(ctx context.Context, data []byte) error {
 	return hit(w.opts.Failpoint, "after-append")
 }
 
-// undo takes back a frame write that failed or came up short (task gc5):
-// it cuts the open file to where that write began and syncs it, so that a
-// full pool leaves no half frame, which every later start would refuse. It
-// returns the write's error either way; the caller makes it sticky, and the
-// stream still needs a fresh writer.
-//
-// The cut is at state.offset: the end of the last complete frame this
-// writer wrote to this file, or the end NewWriter verified and synced, or 0
-// in a file create has just made. Everything after it came from the one
-// write that failed. No receipt was handed out for it, no sync ran since,
-// and Append had not returned, so no answer, sync or reader rests on it.
-//
-// Frames before the cut stay, also those of the same command (a MUTATION
-// before its failed COMMIT) and those with a pending receipt: they are
-// complete, their receipts were handed out and they may have been read. A
-// MUTATION without its COMMIT is not selected. The sync here may make them
-// durable, but their receipts fail with the writer, as after any failure.
-//
-// If the cut fails, the torn tail stays and the next start refuses it, as
-// before. If only its sync fails, the file is short but a power cut may
-// bring the half frame back.
-func (w *Writer) undo(ctx context.Context, cause error) error {
-	// A canceled context may be the cause; it must not stop the undo.
-	ctx = context.WithoutCancel(ctx)
-	err := hit(w.opts.Failpoint, "before-undo")
-	if err == nil {
-		err = w.file.Truncate(ctx, w.state.offset)
-	}
-	if err == nil {
-		err = hit(w.opts.Failpoint, "undo-truncated")
-	}
-	if err == nil {
-		err = w.file.Sync(ctx)
-	}
-	if err == nil {
-		err = hit(w.opts.Failpoint, "undo-synced")
-	}
-	if err != nil {
-		return errors.Join(cause, fmt.Errorf("undo of the failed write: %w", err))
-	}
-	return cause
-}
-
 func (w *Writer) structuralHeader(sequence uint64) record.Header {
 	h := w.opts.Structural(sequence)
 	h.Volume = w.stream.Volume
@@ -483,16 +463,21 @@ func (w *Writer) End() (sequence uint64, ok bool) {
 // Usage reports what a reader of the whole stream will count: frames (every
 // position used so far, structural OPEN and SEAL frames included), their
 // bytes, the number of segments, and the bytes the current segment still
-// takes before a rotation (0 when it is sealed). It changes nothing.
+// takes before a rotation (0 when it is sealed). Bytes and segments include
+// the files below the anchor that a trim has still to unlink: a reader's
+// discovery counts them too. It changes nothing.
 func (w *Writer) Usage() Usage {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	u := Usage{Frames: int64(w.next - 1 - w.base), Bytes: w.bytes, Segments: len(w.segments), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
+	u := Usage{Frames: int64(w.next - 1 - w.base), Bytes: w.bytes, Segments: w.files(), SegmentBytes: int64(w.opts.MaximumBytes), BytesLimit: w.opts.Recovery.Limits.Bytes, SegmentsLimit: w.opts.Recovery.Limits.Segments}
 	if w.current.Seal == nil {
 		u.Left = int64(w.current.Open.MaximumBytes) - w.state.offset - sealBytes
 	}
 	return u
 }
+
+// files is the number of segment files of the stream. Callers hold w.mu.
+func (w *Writer) files() int { return len(w.segments) + len(w.leftovers) }
 
 // Released tells the writer that a trim (TrimClosed, storage step S6)
 // unlinked these closed segments of its stream: their bytes, frames and
@@ -508,6 +493,9 @@ func (w *Writer) Released(removed []Removed) {
 		if _, ok := w.segments[r.Segment]; ok {
 			delete(w.segments, r.Segment)
 			w.bytes -= r.Size
+		} else if size, ok := w.leftovers[r.First]; ok {
+			delete(w.leftovers, r.First)
+			w.bytes -= size
 		}
 		if r.Last > w.base && r.Last < w.next {
 			w.base = r.Last

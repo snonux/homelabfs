@@ -113,12 +113,26 @@ elif me == 'ps':
     if '-ax' in a:
         for p in vms: print(p, args(p)); print(int(p) + 1, '/bin/sh /usr/local/sbin/vm _run %%s ' %% vms[p])
         print(rd('extra-ps')) if rd('extra-ps') else None
+        if rd('ps-late'):  # f3 shows what else runs in the same pipe by then
+            time.sleep(0.3)
+            for d in os.listdir('/proc'):
+                try:
+                    if d.isdigit() and os.getpgid(int(d)) == os.getpgrp() and int(d) not in (os.getpid(), os.getppid()):
+                        w = open('/proc/' + d + '/cmdline').read().split('\0')
+                        if w[0] == 'grep': print(d, ' '.join(w))
+                except OSError: pass
     else:
         p = a[a.index('-p') + 1]
         if not alive(p): sys.exit(1)
         st = open('/proc/%%s/stat' %% p).read().rsplit(')', 1)[1].split()[0]
         print({'args=': lambda: args(p), 'lstart=': lambda: 'Thu Dec 24 10:00:%%02d 2026' %% (int(p) %% 60), 'wchan=': lambda: 'kqread',
                'state=': lambda: st, 'pid=': lambda: p, 'rss=': lambda: rd('rss', ' %%d' %% RSS).replace('unread', '')}[cols[0]]())
+elif me == 'procstat' and a[0] == '-v':
+    # f3, 2026-12-23: the guest's memory is one object in two mappings.
+    n = rd('guest-pages', str(RSS // 4))
+    print('  PID START END PRT  RES PRES REF SHD FLAG  TP PATH')
+    for res, pres, tp in ((537150, n, 'sw'), (82685, n, 'sw'), (8192, 8192, 'sw'), (682, 9999999, 'vn /lib/libcrypto.so.35')):
+        if n != 'unread': print(a[1], '0x1000 0x2000 rw-', res, pres, '9 0 --S--', tp)
 elif me == 'procstat': print('  PID COMM OSREL PATH\n%%s bhyve 1501000 %%s' %% (a[1], rd('binary') or '/usr/sbin/bhyve'))
 elif me == 'pwait':
     while alive(a[1]): time.sleep(0.05)
@@ -376,15 +390,34 @@ class HostScript(Lab):
         def status(): write(lab / 'hfs-test0/vm-bhyve.log', 'x: bhyve exited with status 0\nx: stopped\n')
         def link(): shutil.move(lab, self.t / 'real'); lab.symlink_to(self.t / 'real')
         def keyfile(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile /etc/keys\n')
+        def mine(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\nMatch User paul\n  AuthorizedKeysFile /etc/keys\n')
+        def pattern(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User p*\n  AuthorizedKeysFile /etc/keys\n')
+        def names(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other,paul\n  AuthorizedKeysFile /etc/keys\n')
+        def equals(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\nMatch=User paul\n  AuthorizedKeysFile /etc/keys\n')
+        def quoted(): write(self.t / 'root/etc/ssh/sshd_config', 'Match User other\n"Match" User paul\n  AuthorizedKeysFile /etc/keys\n')
+        def second(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile .ssh/authorized_keys /etc/keys\n')
+        def joined(): write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile=/etc/keys\n')
         for change, want in ((slow, 'BAD slowest vm list'), (session, 'BAD processes name hfs-test0'),
                              (console, 'BAD close these sessions, they name rocky'), (installed, 'exists: an earlier install'),
                              (status, 'BAD exit status of the last guest stop'), (keyfile, 'BAD other AuthorizedKeysFile'),
+                             (mine, 'BAD other AuthorizedKeysFile'), (pattern, 'BAD other AuthorizedKeysFile'), (names, 'BAD other AuthorizedKeysFile'),
+                             (equals, 'BAD other AuthorizedKeysFile'), (quoted, 'BAD other AuthorizedKeysFile'),
+                             (second, 'BAD other AuthorizedKeysFile'), (joined, 'BAD other AuthorizedKeysFile'),
                              (link, 'BAD %s type and owner' % lab)):
             with self.subTest(change.__name__):
                 change()
                 self.assertIn(want, self.ok(self.host('facts'), 1))
             for f in ('slow', 'extra-ps'):
                 (self.t / f).unlink(missing_ok=True)
+
+    def test_keys_of_another_user_do_not_matter(self):
+        write(self.t / 'root/etc/ssh/sshd_config', 'AuthorizedKeysFile\t.ssh/authorized_keys\nMatch User f3sctl\n    AuthorizedKeysFile /etc/ssh/authorized_keys.d/f3sctl\n')
+        self.assertIn('OK other AuthorizedKeysFile', self.ok(self.host('facts')))
+
+    def test_the_filter_is_no_session(self):
+        """f3, 2026-12-23: ps showed the grep that filters its own output."""
+        write(self.t / 'ps-late', '1')
+        self.assertIn('OK only bhyve and vm-bhyve name rocky', self.ok(self.host('before-stop')))
 
     def test_down_needs_state_context_and_processes(self):
         self.assertIn('BAD vmm context rocky', self.ok(self.host('rocky-down'), 1))

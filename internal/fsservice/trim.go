@@ -62,8 +62,8 @@ type trimState struct {
 	mu     sync.Mutex
 	status TrimStatus
 	// ready opens T2 once the service serves: commits of the start's
-	// replay or redo raise floors but unlink nothing; the first trim
-	// after the start unlinks everything at or below its floor.
+	// replay or redo raise floors but unlink nothing. Then the start
+	// itself trims to its anchor (trimLeftovers).
 	ready bool
 }
 
@@ -80,7 +80,11 @@ func (s *Service) Trim() TrimStatus {
 type trimmer struct{ s *Service }
 
 func (t trimmer) Trim(ctx context.Context, floor index.Mark) error {
-	return t.s.trimJournal(ctx, floor)
+	err := t.s.trimJournal(ctx, floor)
+	if t.s.history != nil {
+		t.s.copyHistory(nil)
+	}
+	return err
 }
 
 // trimJournal is T2 for one committed floor.
@@ -93,6 +97,11 @@ func (s *Service) trimJournal(ctx context.Context, floor index.Mark) error {
 	}
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
+	return s.trimTo(ctx, floor)
+}
+
+// trimTo is trimJournal under the source lock, which the caller holds.
+func (s *Service) trimTo(ctx context.Context, floor index.Mark) error {
 	ref := apply.FrameOf(floor)
 	fp := s.config.Storage.Failpoints
 	fail := func(stage string) error {
@@ -141,10 +150,14 @@ const (
 // the controlled suspend read, export or rebuild from the complete history
 // and the catalog image 1.0, which a trimmed journal and receipt window no
 // longer have. They refuse while Trim is on: the design's minimal
-// fail-closed guard on the frozen 9p path, not new 9p work.
+// fail-closed guard for the controlled hooks that the removed 9p path left.
+// A volume that was trimmed before lacks the same history with Trim off now.
 func (s *Service) refuseTrimmed() error {
 	if s.config.Storage.Trim {
 		return fmt.Errorf("%w: the controlled paths need the complete journal; Storage.Trim is on (S6, K9)", fsapi.Unavailable)
+	}
+	if s.trimmedStart {
+		return fmt.Errorf("%w: the controlled paths need the complete journal; this one was trimmed (S6, K9)", fsapi.Unavailable)
 	}
 	return nil
 }
@@ -155,6 +168,26 @@ func (s *Service) openTrim() {
 	s.trim.mu.Lock()
 	s.trim.ready = true
 	s.trim.mu.Unlock()
+}
+
+// trimLeftovers unlinks, before the first command, what is left below the
+// start's anchor: a clean stop commits a floor and unlinks nothing, and a
+// killed trim leaves files too. They count against the journal's limits
+// (segment.Writer.Usage). In a volume near a limit they would refuse the
+// commands whose commits lead to the next trim. The kept record names the
+// anchor, so this is the trim that the last run did not finish. A failure
+// is one of a trim: it is reported (TrimStatus), and the files still count.
+// The start sweep's last commit may trim at the same time and move the anchor,
+// so it is read under the source lock.
+func (s *Service) trimLeftovers(ctx context.Context) {
+	if !s.config.Storage.Trim {
+		return
+	}
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	if storage.MarkSequence(s.anchor) != 0 {
+		_ = s.trimTo(ctx, s.anchor)
+	}
 }
 
 func (s *Service) closeTrim() {
@@ -169,53 +202,95 @@ func (s *Service) closeTrim() {
 // startAnchor (S6, B3) chooses where a start reads the journal from: after
 // the kept record's floor when it names one, or after its next_floor when
 // the files up to the floor are gone and the first one left starts right
-// after the next_floor (a lost commit, D4). Genesis otherwise. Any other
-// start of the journal fails closed: the kept index is stale.
+// after the next_floor (a lost commit, D4), also when there is no floor yet.
+// Genesis otherwise. Any other start of the journal fails closed: the kept
+// index is stale.
+//
+// After a lost first trim the redo of this start has no floor and so no guard
+// (S6b): a torn block refuses it. Its commit takes the floor, so later redos have
+// one (storage.AnchorFloor).
 //
 // Every start also runs J0 here (syncSuffix), before the first frame is
 // read: with Reuse off, with no store or record, and over a kept record with
 // a floor or without (task gc5).
 func (s *Service) startAnchor(ctx context.Context) error {
 	s.anchor = index.Mark{}
-	if !s.config.Storage.Reuse {
-		return s.syncSuffix(ctx, index.Checkpoint{})
+	var data storage.Filesystem
+	if s.config.Storage.Reuse {
+		data = s.config.Workspace.Data
 	}
-	kept, err := holdsStore(ctx, s.config.Workspace.Data)
+	a, err := chooseAnchor(ctx, &s.config, data, keptRecord)
+	s.trimmedStart = storage.MarkSequence(a.record.Floor) != 0 || storage.MarkSequence(a.mark) != 0
 	if err != nil {
 		return err
 	}
-	if !kept {
-		return s.syncSuffix(ctx, index.Checkpoint{})
+	if !s.trimmedStart {
+		return s.syncSuffix(ctx, a.record)
 	}
-	rec, found, err := storage.KeptRecord(ctx, s.config.Workspace.Data)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return s.syncSuffix(ctx, index.Checkpoint{})
-	}
-	floor, next := rec.Floor, rec.NextFloor
-	if storage.MarkSequence(floor) == 0 {
-		return s.syncSuffix(ctx, rec)
-	}
-	s.trimmedStart = true
-	first, err := segment.FirstRetained(ctx, s.config.Source, s.config.Stream, s.config.Segment.Recovery.Limits)
-	if err != nil {
-		return err
-	}
-	switch {
-	case first != 0 && first <= storage.MarkSequence(floor)+1:
-		s.anchor = floor
-	case storage.MarkSequence(next) != 0 && first == storage.MarkSequence(next)+1:
-		s.anchor = next
-	default:
-		return fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, storage.MarkSequence(floor), storage.MarkSequence(next))
-	}
+	s.anchor = a.mark
 	if s.config.Validation == nil {
 		return fmt.Errorf("%w: a trimmed journal is served only by the disposable validation profile at S6", fsapi.Unavailable)
 	}
 	s.trim.status.Anchor = s.anchor
-	return s.syncSuffix(ctx, rec)
+	return s.syncSuffix(ctx, a.record)
+}
+
+// anchorChoice is where a read of the journal begins: after mark, or at genesis
+// if it is zero. record is the kept one, zero without one.
+type anchorChoice struct {
+	record index.Checkpoint
+	mark   index.Mark
+}
+
+// recordReader reads the kept record of a data root.
+type recordReader func(context.Context, storage.Filesystem) (index.Checkpoint, bool, error)
+
+// keptRecord is the start's reader: a record that cannot be read is none, and the
+// reuse decides later what that means.
+func keptRecord(ctx context.Context, data storage.Filesystem) (index.Checkpoint, bool, error) {
+	kept, err := holdsStore(ctx, data)
+	if err != nil || !kept {
+		return index.Checkpoint{}, false, err
+	}
+	return storage.KeptRecord(ctx, data)
+}
+
+// chooseAnchor is startAnchor's choice, without J0. The torn tail repair (task
+// 9c5) makes the same one with a reader that does not guess. data is the root of
+// the workspace that is reused, nil for none. It changes nothing.
+func chooseAnchor(ctx context.Context, c *Config, data storage.Filesystem, read recordReader) (a anchorChoice, err error) {
+	if data == nil {
+		return a, nil
+	}
+	rec, found, err := read(ctx, data)
+	if err != nil || !found {
+		return a, err
+	}
+	a.record = rec
+	floor, next := storage.MarkSequence(rec.Floor), storage.MarkSequence(rec.NextFloor)
+	if floor == 0 && next == 0 {
+		return a, nil
+	}
+	first, err := segment.FirstRetained(ctx, c.Source, c.Stream, c.Segment.Recovery.Limits)
+	if err != nil {
+		return a, err
+	}
+	switch {
+	case first != 0 && first <= floor+1:
+		a.mark = rec.Floor // none before the first trim: genesis
+	case next != 0 && (first == next+1 || floor == 0 && first != 0 && first <= next):
+		// The commit that raised the floor to next was lost, and its trim was not.
+		// The very first trim is no exception, although its record has no floor yet
+		// (review of rc5, N1); it drops many segments, so it may also have been
+		// interrupted. next is at or below the record's mark, so the store holds
+		// what is missing, and the OPEN after it has to name that SEAL.
+		a.mark = rec.NextFloor
+	case floor == 0:
+		// Read from genesis, where the missing first frame refuses the start.
+	default:
+		return a, fmt.Errorf("%w: %w: the journal starts at %d, after neither the floor %d nor the next floor %d of the kept checkpoint: stale index", fsapi.IO, storage.ErrReuseRefused, first, floor, next)
+	}
+	return a, nil
 }
 
 // syncSuffix is J0 of storage step S6b (task m65, plan section 2): every
@@ -249,9 +324,12 @@ func (s *Service) syncSuffix(ctx context.Context, rec index.Checkpoint) error {
 // recovery is the journal recovery options of every read: anchored at the
 // current floor of a trimmed journal.
 func (s *Service) recovery() segment.RecoveryOptions {
-	o := s.config.Segment.Recovery
-	if storage.MarkSequence(s.anchor) != 0 {
-		ref := apply.FrameOf(s.anchor)
+	return recoveryFrom(s.config.Segment.Recovery, s.anchor)
+}
+
+func recoveryFrom(o segment.RecoveryOptions, anchor index.Mark) segment.RecoveryOptions {
+	if storage.MarkSequence(anchor) != 0 {
+		ref := apply.FrameOf(anchor)
 		o.PreviousSeal, o.Trimmed = &ref, true
 	}
 	return o

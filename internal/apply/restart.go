@@ -163,6 +163,8 @@ func (r *Result) publishCut(ctx context.Context, h history, image storage.Image)
 	existing, err := readFile(ctx, r.progress, name, r.config.Storage.OwnerUID, maxImageBytes(r.config))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fsapi.Invalid) || err == nil && len(existing) < len(raw) && bytes.HasPrefix(raw, existing):
+		return errors.Join(fmt.Errorf("%w: progress image %s is unfinished or cannot be read; it stays: no APPLIED names an unfinished one, so if APPLIED does not name it, move it away and suspend again", fsapi.Stale, name), err)
 	case err != nil:
 		return err
 	case !bytes.Equal(existing, raw):

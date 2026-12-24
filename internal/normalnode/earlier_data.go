@@ -1,0 +1,394 @@
+package normalnode
+
+// Never an empty volume over earlier data (task 9d5, slice 6a;
+// docs/design/Core-client-io.md, "Restart and retirement"). A's view starts from
+// the empty baseline under every new authority. Over a disk that holds what an
+// earlier authority acknowledged, the volume would look empty and take new
+// writes. So with the client path a node installs no authority while its journal
+// root holds data of the volume that is not of that same authority, and A grants
+// nothing before every node said that it looked (earlier_report.go).
+//
+// It only reads. It repairs, moves and deletes nothing, and no option skips it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// ErrEarlierData refuses an authority over a volume of which this node's disk
+// already holds data, or something that it cannot read.
+var ErrEarlierData = errors.New("normalnode: this authority is not installed over what the disk already holds")
+
+// errSameAuthority ends a scan: the data is of the authority that is asked for.
+var errSameAuthority = errors.New("the same authority")
+
+// CheckEarlierData refuses a unless root, a node's journal root, holds no file of
+// a's volumes, or holds a frame that names a itself. Such a frame is written only
+// under an installed authority, so this node passed the check before and only
+// restarted. The scan covers every tree, generation, configuration and epoch;
+// empty directories, which each lifetime leaves behind, are no data. What cannot
+// be read or decoded counts as data, never as nothing.
+func CheckEarlierData(ctx context.Context, root segment.Backend, a record.NormalAuthority) error {
+	_, err := checkEarlierData(ctx, root, a)
+	return err
+}
+
+// checkEarlierData is CheckEarlierData. unread reports that a refusal rests on a
+// read that failed, which a later look may not meet again.
+func checkEarlierData(ctx context.Context, root segment.Backend, a record.NormalAuthority) (unread bool, err error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return false, err
+	}
+	s := &earlierScan{root: root, authority: a, hash: hash, trees: map[string]int{}}
+	switch err := s.directory(ctx, "."); {
+	case errors.Is(err, errSameAuthority):
+		return false, nil
+	case err != nil:
+		return false, err
+	case s.files == 0 && s.damage == nil:
+		return false, nil
+	}
+	return s.unread, s.refusal()
+}
+
+// earlierScan is one read-only walk and what it found.
+type earlierScan struct {
+	root      segment.Backend
+	authority record.NormalAuthority
+	hash      record.Hash
+
+	files  int
+	bytes  int64
+	first  string              // the first file, in the order of the walk
+	trees  map[string]int      // files by top directory
+	other  *record.OrderedSlot // the first slot of another authority
+	damage error               // the first thing that could not be read or decoded
+	unread bool                // the disk failed a read, which can pass
+}
+
+// directory walks dir. Only an ended ctx and errSameAuthority stop the walk;
+// everything else that fails is damage.
+func (s *earlierScan) directory(ctx context.Context, dir string) error {
+	entries, err := readEntries(ctx, s.root, dir)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		s.unread = true
+		s.damaged(dir, err)
+	}
+	for _, e := range entries {
+		name := path.Join(dir, e.Name)
+		if s.foreign(name) {
+			continue
+		}
+		if e.Info.Mode.IsDir() {
+			err = s.directory(ctx, name)
+		} else {
+			err = s.file(ctx, name, e.Info)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readEntries lists dir in the order of the names, so that every scan of the
+// same disk reports the same.
+func readEntries(ctx context.Context, root segment.Backend, dir string) (out []vfs.Entry, err error) {
+	d, err := root.OpenDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	for {
+		entries, err := d.ReadDir(ctx, 256)
+		out = append(out, entries...)
+		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
+			slices.SortFunc(out, func(x, y vfs.Entry) int { return strings.Compare(x.Name, y.Name) })
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+	}
+}
+
+// streamTrees are the trees whose names go <tree>/<cluster>/<volume>/....
+var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3"}
+
+// foreign reports whether name is the directory of a volume that the authority
+// does not name. A name that is no volume ID, and every tree that is not one of
+// streamTrees, is not foreign: it counts.
+func (s *earlierScan) foreign(name string) bool {
+	parts := strings.Split(name, "/")
+	at := 2
+	if len(parts) > 1 && (parts[1] == "torn-evidence" || parts[1] == "divergent-evidence") {
+		at = 3
+	}
+	if len(parts) != at+1 || !slices.Contains(streamTrees, parts[0]) {
+		return false
+	}
+	id, err := fsapi.ParseUUID(parts[at])
+	return err == nil && !slices.ContainsFunc(s.authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == id })
+}
+
+// file counts one file. A frame's file is also read, for the authority it names.
+func (s *earlierScan) file(ctx context.Context, name string, info vfs.Info) error {
+	s.files++
+	s.bytes += info.Size
+	s.trees[strings.SplitN(name, "/", 2)[0]]++
+	if s.first == "" {
+		s.first = name
+	}
+	if base := path.Base(name); info.Mode.IsRegular() && (!strings.HasPrefix(base, "s") || !strings.HasSuffix(base, ".hfsn")) {
+		return nil // no frame: a seal, an anchor or a leftover
+	}
+	slot, named, err := s.frame(ctx, name, info)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		s.damaged(name, err)
+	case named && slot.Authority == s.hash:
+		return errSameAuthority
+	case named && s.other == nil:
+		s.other = &slot
+	}
+	return nil
+}
+
+// frame reads one frame and returns the slot it belongs to, if it names one.
+func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (slot record.OrderedSlot, named bool, err error) {
+	if !info.Mode.IsRegular() || info.Size < 1 || info.Size > record.MaxFrame {
+		return slot, false, fmt.Errorf("mode %v, %d bytes: %w", info.Mode, info.Size, segment.ErrCorrupt)
+	}
+	raw, err := s.read(ctx, name, info.Size)
+	if err != nil {
+		s.unread = true
+		return slot, false, err
+	}
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return slot, false, err
+	}
+	return slotOf(r.Payload)
+}
+
+func (s *earlierScan) read(ctx context.Context, name string, size int64) ([]byte, error) {
+	f, err := s.root.Open(ctx, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	raw := make([]byte, size)
+	n, err := f.ReadAt(ctx, raw, 0)
+	if n == len(raw) && errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return raw, errors.Join(err, f.Close())
+}
+
+// slotOf returns the slot of a frame that belongs to one. Every write starts with
+// a grant at A and its fragment at O, so no node holds a write without such a
+// frame; the frames that name no slot only accompany them.
+func slotOf(payload any) (slot record.OrderedSlot, named bool, err error) {
+	switch p := payload.(type) {
+	case record.NormalGrant:
+		return p.Slot, true, nil
+	case record.OriginFragment:
+		r, err := record.DecodeNormal(p.GrantBytes)
+		if err != nil {
+			return slot, false, err
+		}
+		if g, ok := r.Payload.(record.NormalGrant); ok {
+			return g.Slot, true, nil
+		}
+		return slot, false, fmt.Errorf("a fragment without a grant: %w", segment.ErrCorrupt)
+	case record.OriginChoice:
+		return p.Slot, true, nil
+	case record.MemoryAcceptance:
+		return p.Slot, true, nil
+	case record.SlotSelection:
+		return p.Slot, true, nil
+	}
+	return slot, false, nil
+}
+
+func (s *earlierScan) damaged(name string, err error) {
+	if s.damage == nil {
+		s.damage = fmt.Errorf("%s cannot be read: %w", name, err)
+	}
+}
+
+// refusal says what was found. The status is the one that Takeover (G-12) gives
+// the closure: a changed A, or an A that nothing readable shows, waits for the
+// sequencer transition, a changed B under the same A for the partner's.
+func (s *earlierScan) refusal() error {
+	status, owner := "WAITING(sequencer-transition)", "no readable frame names its authority, so it can also be of this same one"
+	if s.other != nil {
+		owner = fmt.Sprintf("it is of authority %x, not of %x", s.other.Authority[:6], s.hash[:6])
+		if s.other.Sequencer == s.authority.Sequencer {
+			status = "WAITING(partner-transition)"
+		}
+	}
+	var volumes, trees []string
+	for _, v := range s.authority.Volumes {
+		volumes = append(volumes, v.Volume.String())
+	}
+	for _, tree := range slices.Sorted(maps.Keys(s.trees)) {
+		trees = append(trees, fmt.Sprintf("%s %d", tree, s.trees[tree]))
+	}
+	found := fmt.Sprintf("%d files with %d bytes (%s), first %q; %s", s.files, s.bytes, strings.Join(trees, ", "), s.first, owner)
+	after := "The data is still on the disk, but it is not served. A new authority for disposable data needs new, empty directories"
+	switch {
+	case s.files == 0:
+		found, after = "a directory that cannot be read", "What cannot be read is not taken for empty"
+	case s.other == nil && s.damage != nil && !s.unread:
+		after += ". " + cutFirstFrame
+	}
+	err := fmt.Errorf("%s: %w: volume %s: found %s. Nothing was written. %s",
+		status, ErrEarlierData, strings.Join(volumes, ", "), found, after)
+	if s.damage != nil {
+		err = fmt.Errorf("%w. Damaged: %w", err, s.damage)
+	}
+	return err
+}
+
+// cutFirstFrame is for damage beside which nothing shows an authority. The disk
+// proves neither its cause nor that the write was not acknowledged: a copy in
+// replica-v3, or a frame that went bad later, can be of an acknowledged one. So
+// the node stays refused.
+const cutFirstFrame = "A power cut while a file was written can leave this, also under the authority that is installed already; so can a later fault of the disk. " +
+	"The disk does not show which, nor whether the write was acknowledged; also a copy in replica-v3 can be of an acknowledged write. " +
+	"Only if you know that nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
+	"Otherwise keep this disk"
+
+// takeJournal keeps the journal root for the check, which only the client path has: for
+// the node's own install, and for any other (Replication.installChanging).
+func (n *Node) takeJournal(o *ClientOptions) error {
+	if o == nil {
+		return nil
+	}
+	if o.Journal == nil {
+		return fmt.Errorf("the client path without the journal root to look for earlier data in")
+	}
+	n.journal, n.repl.earlier = o.Journal, n.lookForEarlierData
+	return nil
+}
+
+// refuseEarlierData runs the check before this node installs its authority file, if it has
+// the client path, and keeps a pass for A (tellsChecked).
+func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) error {
+	if n.journal == nil {
+		return nil
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	if err := n.lookForEarlierData(ctx, a); err != nil {
+		return err
+	}
+	n.repl.keyMissing.Store(false)
+	n.repl.selfChecked(hash)
+	return nil
+}
+
+// lookForEarlierData is every look of a running node at its disk, whoever asks. A finding
+// is kept for the authority: the data does not go away while the daemon has its journal
+// root open, a disk of another authority is read whole, and an install is tried again and
+// again. Only a read error is looked at again (earlierFinding.keep). A pass is not kept:
+// the next authority that is installed may write.
+func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority) error {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	if err := n.earlierKept(hash); err != nil {
+		return err
+	}
+	unread, err := checkEarlierData(ctx, n.journal, a) // without the lock: it can take long
+	if err != nil && !errors.Is(err, ErrEarlierData) {
+		return err // the scan did not end
+	}
+	if err != nil && n.keyMissingFor(ctx, a) {
+		n.repl.keyMissing.Store(true)
+		err = fmt.Errorf("%w. And: %w", err, errRetirementKey)
+	}
+	n.earlierMu.Lock()
+	defer n.earlierMu.Unlock()
+	if err != nil {
+		n.earlier.keep(hash, err, unread)
+		return n.earlier.err
+	}
+	if n.earlier.hash == hash {
+		n.earlier = earlierFinding{}
+	}
+	return nil
+}
+
+// earlierKept returns the finding that still answers for hash, or nil.
+func (n *Node) earlierKept(hash record.Hash) error {
+	n.earlierMu.Lock()
+	defer n.earlierMu.Unlock()
+	if n.earlier.due(hash) {
+		return nil
+	}
+	return n.earlier.err
+}
+
+// How often and how soon a daemon looks again at a disk that it could not read:
+// ten times within about half an hour.
+const (
+	earlierRereads  = 10
+	earlierPause    = 5 * time.Second
+	earlierPauseMax = 5 * time.Minute
+)
+
+// earlierFinding is the last refusal of lookForEarlierData, and when to look again.
+type earlierFinding struct {
+	hash  record.Hash
+	err   error
+	left  int // further looks; 0 keeps err until the restart
+	next  time.Time
+	pause time.Duration
+}
+
+// keep takes a refusal. One with something that could not be read is due for
+// another look after a pause, which doubles, for at most earlierRereads times.
+func (e *earlierFinding) keep(hash record.Hash, err error, unread bool) {
+	if e.err == nil || e.hash != hash || !unread {
+		*e = earlierFinding{hash: hash, left: earlierRereads + 1, pause: earlierPause}
+	}
+	e.err = err
+	if !unread {
+		e.left = 0
+		return
+	}
+	e.left--
+	e.next = time.Now().Add(e.pause)
+	e.pause = min(2*e.pause, earlierPauseMax)
+	if e.err = fmt.Errorf("%w. A read error can pass: the daemon looks again, up to %d more times", err, e.left); e.left == 0 {
+		e.err = fmt.Errorf("%w. The daemon looked %d times and looks again only after a restart", err, earlierRereads+1)
+	}
+}
+
+// due reports whether e does not answer for hash (any more).
+func (e *earlierFinding) due(hash record.Hash) bool {
+	return e.err == nil || e.hash != hash || e.left > 0 && !time.Now().Before(e.next)
+}

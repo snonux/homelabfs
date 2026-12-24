@@ -112,13 +112,13 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	options.NewSegment = func() fsapi.UUID { id, _ := s.newUUID(); return id }
 	options.Recovery = s.recovery()
+	options.Logf = s.logf
 	s.writer, err = segment.NewWriter(ctx, c.Source, c.Stream, options)
 	if err != nil {
 		return nil, err
 	}
 	if err = s.check(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	// The verified tail starts from a complete verification before the first
 	// serve (task f55).
@@ -127,28 +127,42 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	err = s.rebuildTail(ctx)
 	s.tail.mu.Unlock()
 	if err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
 	}
 	// The journal is read and synced and the catalog open: no reservation
 	// file of an earlier run is needed any more (task vb5). A file that
 	// cannot be removed does not refuse the start.
 	if err = s.releaseReservations(ctx); err != nil {
-		_ = s.writer.Close()
-		return nil, err
+		return nil, s.closeWriter(err)
+	}
+	if err = s.startPace(ctx); err != nil {
+		return nil, s.closeWriter(err)
 	}
 	// Leftover orphans are offered once before the first serve, when no
 	// front-end reference can exist (task 265, S4 plan 5 and P8).
 	if err = s.startSweep(ctx); err != nil {
-		_ = s.writer.Close()
+		return nil, s.closeWriter(err)
+	}
+	if err = s.workspaceReady(ctx); err != nil {
 		return nil, err
 	}
-	s.setState(Serving, "")
 	s.openTrim()
+	s.trimLeftovers(ctx)
+	s.logHistory(ctx)
+	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
 	s.startPass()
 	return s, nil
+}
+
+// closeWriter ends a start that failed with err after it had its writer. An undo
+// that still runs is part of the error: the caller must keep the volume's lock.
+func (s *Service) closeWriter(err error) error {
+	if closed := s.writer.Close(); errors.Is(closed, segment.ErrUndoRunning) {
+		return errors.Join(err, closed)
+	}
+	return err
 }
 
 // Dispatch snapshots arguments before bounded admission. Cancellation affects
@@ -158,6 +172,9 @@ func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comman
 		return fsapi.Invalid
 	}
 	if c.Unreferenced && (c.Operation != fsapi.Lookup || s.config.RequireControlledViews) {
+		return fsapi.Invalid
+	}
+	if c.Unpinned && (!onlyReads(c) || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
 	if err := r.Validate(); err != nil {
@@ -283,6 +300,7 @@ func (s *Service) run() {
 		if cmd.controlled != nil {
 			s.tail.busy.Add(1)
 			cmd.controlled(ctx)
+			s.publishHistory()
 			s.tail.busy.Add(-1)
 			s.retryLocks(ctx)
 			continue
@@ -307,6 +325,7 @@ func (s *Service) run() {
 		}
 		s.tail.busy.Add(1)
 		result := s.evaluate(ctx, cmd)
+		s.publishHistory()
 		s.tail.busy.Add(-1)
 		if cmd.value.Operation == fsapi.WaitLock && result.Code == fsapi.WouldBlock {
 			s.pending[cmd.value.Lock.WaitID] = cmd
@@ -388,7 +407,7 @@ func (s *Service) reader(ctx context.Context) (*segment.Reader, error) {
 func (s *Service) discover(ctx context.Context) error {
 	r, err := s.reader(ctx)
 	if err != nil {
-		return err
+		return s.tornHelp(err)
 	}
 	defer func() { _ = r.Close() }()
 	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1"), Anchor: s.anchor}
@@ -533,6 +552,10 @@ func (s *Service) checkProtect(ctx context.Context, recovered bool, id fsapi.UUI
 // journalProtected appends the checked effects, has them protected and
 // applies them; any failure after the first append blocks the service.
 func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsapi.UUID, later, payloads []any) error {
+	step, err := s.historyDue(ctx)
+	if err != nil {
+		return err
+	}
 	s.sourceCut.Lock()
 	defer s.sourceCut.Unlock()
 	// A trim since the last command moved the journal's start (S6).
@@ -541,61 +564,21 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	// The journal reserves refuse before the first append, so a refused
 	// command leaves nothing behind and the service keeps serving.
-	if err := s.admitJournal(ctx, tier, id, payloads, later); err != nil {
+	if step, err = s.admitPaced(ctx, step, tier, id, payloads, later); err != nil {
 		return err
 	}
-	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
-	for _, p := range payloads {
-		if m, ok := p.(record.Mutation); ok {
-			e, err := s.append(ctx, id, m)
-			if err != nil {
-				return s.block(err)
-			}
-			proposal.Frames = append(proposal.Frames, e)
-			p = record.Commit{Mutation: e.Reference, Authority: s.config.Authority, Dependencies: []fsapi.Position{s.selection.Through.Position}}
-		}
-		e, err := s.append(ctx, id, p)
-		if err != nil {
+	before := s.writer.Usage()
+	if step {
+		if err = s.takeStep(ctx); err != nil {
 			return s.block(err)
 		}
-		proposal.Frames = append(proposal.Frames, e)
-		proposal.Through = e.Reference
-		proposal.Selection.Through = e.Reference
-		proposal.Selection.Effects = append(proposal.Selection.Effects, e.Reference)
 	}
-	type answer struct {
-		proof []byte
-		err   error
-	}
-	ch := make(chan answer, 1)
-	if s.config.Validation == nil {
-		go func() { p, e := s.config.Protocol.Protect(ctx, cloneProposal(proposal)); ch <- answer{p, e} }()
-	} else {
-		ch <- answer{proof: []byte("disposable-local-validation-v1")}
-	}
-	if err := s.tail.hit("appended"); err != nil {
+	proposal, err := s.appendBatch(ctx, id, payloads)
+	if err != nil {
 		return s.block(err)
 	}
-	s.publishStatus("local-journal-flush")
-	localErr := s.writer.Flush(ctx)
-	if s.config.Validation == nil {
-		s.publishStatus("partner-protection")
-	}
-	remote := <-ch
-	if localErr != nil {
-		return s.block(localErr)
-	}
-	if remote.err != nil {
-		return s.block(remote.err)
-	}
-	if len(remote.proof) == 0 || len(remote.proof) > 1<<20 {
-		return s.block(fsapi.Invalid)
-	}
-	proposal.Selection.Proof = slices.Clone(remote.proof)
-	if err := s.check(ctx); err != nil {
-		return s.block(err)
-	}
-	if err := s.tail.hit("synced"); err != nil {
+	s.grew(before, len(payloads))
+	if err = s.protectBatch(ctx, &proposal); err != nil {
 		return s.block(err)
 	}
 	// Read back and verify only the frames just appended (task f55,
@@ -615,6 +598,70 @@ func (s *Service) journalProtected(ctx context.Context, tier journalTier, id fsa
 	}
 	s.publishStatus("")
 	return nil
+}
+
+// appendBatch appends the frames of one batch, each MUTATION with its
+// COMMIT, and returns the proposal that selects them.
+func (s *Service) appendBatch(ctx context.Context, id fsapi.UUID, payloads []any) (Proposal, error) {
+	proposal := Proposal{Previous: s.selection.Through, Selection: cloneSelection(s.selection)}
+	for _, p := range payloads {
+		if m, ok := p.(record.Mutation); ok {
+			e, err := s.append(ctx, id, m)
+			if err != nil {
+				return proposal, err
+			}
+			proposal.Frames = append(proposal.Frames, e)
+			p = record.Commit{Mutation: e.Reference, Authority: s.config.Authority, Dependencies: []fsapi.Position{s.selection.Through.Position}}
+		}
+		e, err := s.append(ctx, id, p)
+		if err != nil {
+			return proposal, err
+		}
+		proposal.Frames = append(proposal.Frames, e)
+		proposal.Through = e.Reference
+		proposal.Selection.Through = e.Reference
+		proposal.Selection.Effects = append(proposal.Selection.Effects, e.Reference)
+	}
+	return proposal, nil
+}
+
+// protectBatch syncs the appended frames locally while the partner protects
+// them, and puts the proof into the proposal's selection. Every error
+// follows an append, so the caller blocks the service on it.
+func (s *Service) protectBatch(ctx context.Context, proposal *Proposal) error {
+	type answer struct {
+		proof []byte
+		err   error
+	}
+	ch := make(chan answer, 1)
+	if s.config.Validation == nil {
+		go func() { p, e := s.config.Protocol.Protect(ctx, cloneProposal(*proposal)); ch <- answer{p, e} }()
+	} else {
+		ch <- answer{proof: []byte("disposable-local-validation-v1")}
+	}
+	if err := s.tail.hit("appended"); err != nil {
+		return err
+	}
+	s.publishStatus("local-journal-flush")
+	localErr := s.writer.Flush(ctx)
+	if s.config.Validation == nil {
+		s.publishStatus("partner-protection")
+	}
+	remote := <-ch
+	if localErr != nil {
+		return localErr
+	}
+	if remote.err != nil {
+		return remote.err
+	}
+	if len(remote.proof) == 0 || len(remote.proof) > 1<<20 {
+		return fsapi.Invalid
+	}
+	proposal.Selection.Proof = slices.Clone(remote.proof)
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.tail.hit("synced")
 }
 func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Entry, error) {
 	r := record.Record{Header: s.header(id), Payload: p}
@@ -703,6 +750,11 @@ func configure(c *Config) error {
 	}
 	if c.Storage.Trim && !c.Storage.Reuse {
 		return fmt.Errorf("%w: Storage.Trim requires Storage.Reuse (S6, K2)", fsapi.Invalid)
+	}
+	// A partner that catches up needs frames a trim drops, and an operation ID
+	// may come back once its frame is gone: nobody has argued either (task rc5).
+	if c.Storage.Trim && (c.Protocol != nil || c.Validation == nil) {
+		return fmt.Errorf("%w: Storage.Trim and replication exclude each other: only the local validation profile without a Protocol trims its journal", fsapi.Invalid)
 	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}

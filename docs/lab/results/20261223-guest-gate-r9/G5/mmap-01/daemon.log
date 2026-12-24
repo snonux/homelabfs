@@ -1,0 +1,23 @@
+== life-1/server.err 447 bytes
+{"time":"2026-12-23T10:50:30.473801773Z","level":"INFO","msg":"disposable NFS front end ready","listen":"172.31.254.1:32049","client":"172.31.254.2","volume":"ab81a1c6-febe-11f1-af77-e8ff1ed7f3d7","logical_bytes":67108864}
+{"time":"2026-12-23T10:51:07.439371928Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-23T10:51:07.444415377Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+
+== life-1/server.exit 2 bytes
+0
+
+== life-1/server.out 294 bytes
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"172.31.254.1:32049","client":"172.31.254.2","volume_id":"ab81a1c6-febe-11f1-af77-e8ff1ed7f3d7","generation":"4528220e-955e-4d2d-9822-14846077073e","logical_bytes":67108864,"fail_for_good":true,"drill_hold":true,"refuse_all":false}
+
+== init.log 569 bytes
+{"format_version":1,"profile":"homelabfs-cli-disposable-self-client-v1","node_id":"6dcbf846-7e95-4107-bb7f-820678269dc7","volume_id":"ab81a1c6-febe-11f1-af77-e8ff1ed7f3d7","generation":"438aecd0-daea-442a-a86e-0b71696565f3","configuration":"038a8d72-8a03-40c4-a6b5-5a09fb87cc77","root_allocation":"d4e5d7c4-51f7-4d3e-8c1a-767c708d23cd","fixture_partner":"2b70cdcd-ab1a-4aab-9be6-0544473eb810","fixture_async":"3c8f0333-fc24-41bf-abe6-381dbb617c15","owner_incarnation":"1bd2c82f-c6c1-4141-a69a-4d027cbb06fb","partner_incarnation":"8e9abee3-746d-4228-90f3-53b04e59f0cf"}
+
+== serve.journal, lines of g5-mmap-01
+2026-12-23T10:50:29Z g5-mmap-01 intent volume-init
+2026-12-23T10:50:29Z g5-mmap-01 result volume-init rc=0
+2026-12-23T10:50:30Z g5-mmap-01 intent start life-1 run
+2026-12-23T10:50:30Z g5-mmap-01 result start life-1 rc=0
+2026-12-23T10:51:07Z g5-mmap-01 intent stop life-1 after=none
+2026-12-23T10:51:07Z g5-mmap-01 result stop rc=0
+== watchdog.log, lines of g5-mmap-01
+LOGS END

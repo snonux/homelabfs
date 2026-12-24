@@ -3,10 +3,11 @@ package normalnode
 import (
 	"context"
 	"fmt"
-	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -17,13 +18,17 @@ import (
 // AtLeast, learnt from a READ_REPLY or from PUBLISHED, is never refused as
 // invalid (the R11 duty in sequencer.ReadConfig). A conflicting certificate
 // at a recorded serial is refused and not sent. Entries are kept for the
-// lifetime of the sequencer launch; the read server answers only for what is
-// retained.
+// lifetime of the sequencer launch (answers); the read server answers only for
+// what is retained.
 type PublishedLog struct {
 	next sequencer.Network
-
-	mu        sync.Mutex
-	published map[uint64]record.SelectedRef
+	answers
+	// frames has A's acceptances, from which an entry learns what to answer an origin
+	// that asks again. Only the client path sets it, before the first slot; without
+	// it the entries have the cuts alone.
+	frames sequencer.Frames
+	// unfinished is the first entry that did not become complete, or nil.
+	unfinished atomic.Pointer[error]
 }
 
 var (
@@ -36,38 +41,62 @@ func NewPublishedLog(next sequencer.Network) (*PublishedLog, error) {
 	if next == nil {
 		return nil, fmt.Errorf("normalnode: no sequencer network")
 	}
-	return &PublishedLog{next: next, published: map[uint64]record.SelectedRef{}}, nil
-}
-
-// PublishedAt returns the visible cut A published at serial.
-func (p *PublishedLog) PublishedAt(serial uint64) (record.SelectedRef, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	ref, ok := p.published[serial]
-	return ref, ok
-}
-
-// Newest returns the cut A published at the highest recorded serial.
-func (p *PublishedLog) Newest() (record.SelectedRef, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var newest record.SelectedRef
-	for serial, ref := range p.published {
-		if serial > newest.Slot.Serial {
-			newest = ref
-		}
-	}
-	return newest, newest.Slot.Serial != 0
+	return &PublishedLog{next: next}, nil
 }
 
 // Published records the visible cut, then sends. A resend of the same
 // certificate is recorded once; a send error keeps the record, since the
 // Machine resends the exact message.
+//
+// Where the table can answer, a send error is none for the Machine: the write is
+// published and every proof was held before, so the slot can end. Its origin
+// lost the session with the message and gets it again from there.
 func (p *PublishedLog) Published(ctx context.Context, to record.Launch, m record.Published) error {
 	if _, err := p.record(m.Visible); err != nil {
 		return err
 	}
-	return p.next.Published(ctx, to, m)
+	err := p.next.Published(ctx, to, m)
+	if a := p.complete(m.Visible.Slot.Serial); a != nil && a.published() == m {
+		return nil
+	}
+	return err
+}
+
+// finished completes the entry of a slot that the view published. The slot is
+// published whatever happens here, so an error is only kept for the report
+// (Replication.AnswersFault): without a complete entry the memory role answers.
+func (p *PublishedLog) finished(e logicalview.Evidence) {
+	if p.frames == nil || len(e.Acceptances) == 0 {
+		return
+	}
+	frame, ok := p.frames.Frame(e.Acceptances[len(e.Acceptances)-1])
+	err := fmt.Errorf("normalnode: A does not hold its acceptance: %w", fsapi.Unavailable)
+	if ok {
+		err = p.finish(e, frame)
+	}
+	if err != nil {
+		err = fmt.Errorf("slot %d is published, but its answer is only in the memory role: %w", e.Selected.Slot.Serial, err)
+		p.unfinished.CompareAndSwap(nil, &err)
+	}
+}
+
+// again sends the PUBLISHED of the slot that a is about once more, if there was one. a
+// is the acceptance that the memory role gives again. An incomplete entry has the cut
+// alone, but a names the rest: the role accepted one result for the slot, the one that
+// was published. It counts only for an acceptance of a result, and once the Machine is
+// done with the slot (open is false): until then the Machine must take its step.
+func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance, open bool) (bool, error) {
+	if done := p.complete(a.Slot.Serial); done != nil {
+		if done.grant.ref() != a.Grant {
+			return false, nil
+		}
+		return true, p.next.Published(ctx, to, done.published())
+	}
+	cut, ok := p.PublishedAt(a.Slot.Serial)
+	if !ok || open || a.Phase != resultPhase || cut.Slot != a.Slot {
+		return false, nil
+	}
+	return true, p.next.Published(ctx, to, record.Published{Grant: a.Grant, Selected: cut, Result: a.Target, Visible: cut, Generation: cut.Slot.Serial})
 }
 
 // Reply forwards a REQUEST reply.
@@ -83,30 +112,4 @@ func (p *PublishedLog) Grant(ctx context.Context, to record.Launch, frame []byte
 // Selected forwards a selection certificate.
 func (p *PublishedLog) Selected(ctx context.Context, to record.Launch, frame []byte) error {
 	return p.next.Selected(ctx, to, frame)
-}
-
-// record adds the visible cut at its serial before it is announced or made
-// visible. It reports whether this call added it; a conflicting certificate
-// at a recorded serial is refused.
-func (p *PublishedLog) record(visible record.SelectedRef) (bool, error) {
-	serial := visible.Slot.Serial
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if old, ok := p.published[serial]; ok {
-		if old != visible {
-			return false, fmt.Errorf("normalnode: conflicting PUBLISHED at serial %d: %w", serial, fsapi.Invalid)
-		}
-		return false, nil
-	}
-	p.published[serial] = visible
-	return true, nil
-}
-
-// forget removes a cut that record added and that never became visible.
-func (p *PublishedLog) forget(visible record.SelectedRef) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.published[visible.Slot.Serial] == visible {
-		delete(p.published, visible.Slot.Serial)
-	}
 }

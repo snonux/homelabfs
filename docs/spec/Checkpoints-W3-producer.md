@@ -2,16 +2,20 @@
 
 > **Summary (not normative; the text below decides).** What: how a node writes,
 > publishes and proves its closure checkpoints and their artifacts; off by
-> default and not reachable from any configuration key; part of
+> default; only its variant beside clients has a configuration key; part of
 > [Checkpoints](Checkpoints.md) (E1, E5, E6) and the evidence source of the
 > [retention GC](Checkpoints-W3-daemon-retention.md). When: before changing
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, capture at A, decisions, the survey, default path, tests, not done.
+> artifact, claim artifacts, what a pass reads, healing, capture at A, decisions, the survey, evidence for a snapshot barrier
+> (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
-daemon command starts it.
+daemon command starts it. Since 2026-12-23 `all_origin_checkpoints` starts a variant
+beside the client path, over the same store and format: no gate, no archives and no
+lease ([Core client I/O, 6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
+What follows about the capture, the survey and the wiring is about the gated one.
 
 ## The store
 
@@ -30,7 +34,8 @@ cluster's, the closure's) that group or others can write is refused with
 | `artifact-<sha256>` | one artifact, exactly its bytes |
 | `manifest-<D>` | the closure checkpoint object (E6) with digest D |
 | `CURRENT` | the pointer to the published manifest |
-| `tmp-<random>` | a file being written; never read |
+| `tmp-<32 hex digits>` | a file being written; never read, and removed by the next open |
+| `damaged-<name>-<16 hex digits>` | a copy of a damaged file, with the start of its hash, for inspection; never read, never removed |
 
 An `ArtifactRef` names its artifact by the hexadecimal SHA-256 of its bytes,
 which fits the 64 bytes of `[a-z0-9-]` that E6 allows. The same content is
@@ -53,7 +58,8 @@ The rule: **a published pointer never names bytes that are not durable.**
    renamed to its name when that is absent, directory synced.
 2. `Publish` refuses a manifest of another closure, one whose `Predecessor` is
    not exactly the current D (absent for the first), and one naming an artifact
-   this store does not know to be durable.
+   this store does not know to be durable. The producer hands it the claim artifacts too,
+   which only the baseline names. Durable is what this store wrote, or read back and verified (`Get`).
 3. The pointer: written to `tmp-<random>`, file synced; the caller's `permit` is
    asked a last time; renamed over `CURRENT`; directory synced.
 
@@ -64,12 +70,16 @@ The rule: **a published pointer never names bytes that are not durable.**
   before anything is exposed or reused. No ordering property of ZFS is relied
   on.
 - Before a rename, a failure leaves the store usable and the old checkpoint
-  current; the temporary file is removed when possible. From a rename on, the
+  current; the temporary file is removed when possible, also after a failed
+  rename. From a rename on, the
   outcome is unknown (`ErrUncertain`): every call fails until the store is
   opened again, which finds the old or the new checkpoint, whole.
+- An open that has verified the store removes the temporary files that are left,
+  under the lock: private regular files with exactly that name form. If this fails,
+  the open goes on. A store that is refused keeps every file.
 - Cancellation is honored up to the rename and not between it and its sync.
 - An existing file must hold exactly the same bytes; one that differs is
-  `ErrCorrupt` and never replaced. A missing file that a durable one names is
+  `ErrCorrupt` and never replaced; the one exception is [healing](#healing). A missing file that a durable one names is
   `ErrCorrupt` too, not absence.
 - Open verifies the pointer and the current manifest in full, and only presence,
   mode and size of the artifacts. `Get` and `VerifyArchive` read every byte.
@@ -157,6 +167,74 @@ Not reused, and why: the v1 local baseline (`checkpoint-v1`) binds one stream
 and `apply.Baseline`, not a closure's K; the plain recovery JSON embeds images
 in base64 and would give no separate catalog and payload digest.
 
+### Version 2 and its claim artifacts
+
+Since 2026-12-24 (9d5, 6c4; [design](../design/Core-client-retirement.md#checkpoint-and-restore)). Only the producer beside clients
+writes it, and only with `all_origin_retirement`. Header, catalog and payload are as above, with version 2, or **3** once the image has a
+[receipt floor](../design/Core-client-receipts.md) (6c6): then its catalog is of version 1.1. All else here holds for both.
+The **ledgers** are binary, all numbers big-endian; every list ascends strictly and has its count (4) before it:
+
+| Bytes | Field |
+| ---: | --- |
+| 4 + n | the canonical JSON of the state without claims, IDs, objects and allocations |
+| 4 + 17 each | operation ID, state: 1 refused after its reservation, 3 retired. An ID with a claim is always 3 here |
+| 4 + 48 each | object (home, allocation), the operation it was allocated for or zeros |
+| 8 | receipt floor of the image, which must say the same: zero in version 2, never zero in version 3 |
+| 4 + 120 each | range: authority hash, first and last slot, then length, SHA-256 and chunk root of its claim artifact |
+
+The ranges of one authority join without a gap from slot 1. Those of K's authority are the last ones and end at K. An
+artifact's name is its hash, and its chunk size the constant, as everywhere in the store.
+
+A **claim artifact** has the claims of one range and is written once: magic `HFSNCLMS`, version 1, reserved 0,
+cluster, closure, authority hash, first and last slot, then for each slot in order the length (4) and the
+canonical JSON of its claim. A reader (`Baseline.EachClaim`) takes one artifact at a time and refuses: other bytes
+than the hash says, another range, a claim without its own evidence, a slot that does not name the cut of the one
+before it, an ID that the ledger does not have as retired, a last claim that is not K's, and (6c6) operations of one authority whose positions leave a gap or do not end at the image's.
+
+- `Baseline.Restore` reads the artifacts through `ClaimsFrom`, checks each claim and keeps none. It needs a view with a permanent
+  ledger. Software before 6c4 refuses version 2 as unknown, and that before 6c6 version 3. Version 1 is read and, without the key, written as before.
+- **Not to be offered to another node** until a resync copies the claim artifacts as well (`hb5`).
+
+### What a pass reads
+
+Of the producer beside clients, since 2026-12-24 (9d5, 6c4b). Every pass that writes reads every byte of the claim artifacts and of the
+streams, **once**; it does not hold them.
+
+- **Claim artifacts** (`baseline.Decoded`). The first time one is met, it is decoded and checked in full. After that its bytes are read and
+  hashed in each pass. *What that proves:* the name is the SHA-256 of the bytes, so equal bytes are the bytes that were decoded, and each check that depends
+  on them alone would end as it did then. What depends on something else is checked again in each pass, from facts that were kept:
+  the cut before the first claim, the last cut, and that this baseline's ledger has each ID as retired.
+- *A disk that changes bytes in between* gives another hash. The artifact is damaged from then on, whatever was known of it: the checkpoint
+  loses its proof, the log names file and slots, and the bytes are never decoded. A change after the read of a pass is found by the next one.
+- **The order.** The old artifacts are read before anything is written, by the look for the checkpoint to build on. The new one is read
+  back after it was written, with the baseline, both manifests and `CURRENT`.
+- **The streams.** Each frame is read and checked. In memory stay only the frames of the slots after the checkpoint before, and its first and last
+  position of each stream: a manifest names nothing else. If a frame were wrongly dropped, the capture would fail for want of it.
+- **Cost,** simulated disk, writes of 16 KiB, slot 320: 0.22 s instead of 0.81, 22 reads instead of 41. Known claims come at about 460 MB/s, decoded
+  ones at 95. Most of the rest is decoding the streams, and it still grows with the history.
+- **The lease** (`VerifyArchive`) takes a baseline of version 2 only with all its claim artifacts, each decoded.
+
+### Healing
+
+Of the producer beside clients with `all_origin_retirement` (9d5, 6c5c; [why](../design/Core-client-retirement.md#when-the-view-is-full)): its store
+(`OpenHealing`) is the only one that writes over a name that exists.
+
+- **What allows it:** the file is the store's own kind (mode 0600, one link, at most 1 GiB), it was read to its end, and its length or hash is not that of
+  the right bytes. Nothing changes for whole bytes, another mode, a second link, a file that cannot be opened or is missing.
+- **Unreadable (6c5c2):** ZFS gives no byte of a block with a wrong checksum, but `EIO`, each time. A manifest or artifact, whose name is the hash of its content, is
+  written again if its reads failed in three passes in a row for that (`vfs.Unreadable`: `EIO`; also ZFS's own `ECKSUM`, `EBADE` on Linux and `EINTEGRITY` on
+  FreeBSD, which `zfs_read` turns into `EIO`). One whole read ends the count, and so do the healing itself and a restart. Never `CURRENT`, and never for another error.
+- **The steps:** right bytes to `tmp-`, synced; copy of the damaged bytes (an unreadable file gets a second name instead), as far as that works; one line in the log with name, length, hash and copy (at most 4 different ones an hour, the rest are counted);
+  rename over the name; directory synced. A failure or a kill leaves the damaged file or the right one. It is no `ErrUncertain`, and the next pass
+  repeats it. Until the directory is synced, every call of the store tries that first and fails without it: a crash could bring the damage back.
+  A second name whose rename did not come is taken back by the next call or open, or the file would be refused for its two links.
+- **At most four** `damaged-` files stay in a store. Of later ones the log line tells alone ("kept of it is nothing"). Nobody deletes them; an operator may.
+- **Where from:** `Put` and `Publish` from the caller's bytes; `Mend` both manifests, `Point` the pointer, from what the store knows.
+- **The pointer** has no hash for a name. It is written after the files are proven, if it is damaged or that of the checkpoint before (a lost write).
+  A whole one that names a checkpoint of this closure which this lifetime does not know is refused at the open and by `Point`, but `Publish` writes over it.
+  One of another cluster or closure stays and is refused everywhere, by `Publish` too.
+- **After `ErrUncertain`** the next open gets what the last store knew and puts manifest and pointer right; an artifact of a wrong length is left to the pass.
+
 ## Capture at A
 
 `ReplicationConfig.Checkpoints` (`normalnode/checkpoint.go`) starts the producer.
@@ -220,8 +298,8 @@ the inventory no longer lists, refuses the capture.
   most 4096), or the inventory has a stream that the current one does not list: no
   trim accepts that one any more. Otherwise it writes nothing.
 - **For the barrier.** `Node.CheckpointCapturer` is a `barrier.Capturer` that
-  captures the same way at the barrier's closed gate. It always publishes. bb5 is
-  merged, but nothing sets the daemon's `serveOptions.capture` to it yet.
+  captures the same way at the barrier's closed gate. It always publishes. The
+  daemon's barrier uses it if the node runs a producer; no configuration starts one.
 - **After a trim** the manifest keeps the chain's `Anchor`, provided the chain
   archives everything up to the first frame still present; else it refuses.
 - **Another authority.** A checkpoint of another authority is not succeeded:
@@ -234,7 +312,7 @@ the inventory no longer lists, refuses the capture.
   waiting: `CheckpointObservation.ChangesWaiting` shows those, and the
   observation itself never waits for a disk.
 - A's own stream, and the other copies together, are bounded by 256 MiB each in
-  memory.
+  memory. The producer beside clients keeps the bound, but not the frames.
 
 Safest defaults, taken without a question (AGENTS.md):
 
@@ -246,9 +324,9 @@ Safest defaults, taken without a question (AGENTS.md):
 - **One volume per baseline.** A's role state has exactly one volume per
   authority; a closure of more is refused (`Unsupported`), not half written.
 - **An unknown baseline version is refused**, never skipped or converted. A new
-  field means version 2.
-- **Nothing is deleted**: superseded manifests, artifacts of failed attempts and
-  temporary files stay. The store grows with every checkpoint.
+  field means a new version.
+- **No checkpoint is deleted**: superseded manifests and artifacts of failed attempts
+  stay. The store grows with every checkpoint. Temporary files are removed.
 
 ## The survey
 
@@ -296,10 +374,57 @@ before is seen. **Condition:** every capture of the barrier goes through
 `VerifyArchive` refuses another stream, a frame beyond the leased cut, and any use
 after `Release`. The producer's `Close` ends a survey and waits for it.
 
+## Evidence for a snapshot barrier
+
+Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
+(`normalnode.SnapshotEvidence`):
+
+| Evidence | From fb5's producer | In a daemon today |
+| --- | --- | --- |
+| K, A's own stream to its end, the view at K | yes | no: nothing is ever published |
+| A's durable copy of every other listed stream, at least to what K covers | reads it, refuses a gap | no copy exists |
+| baseline, archives, predecessor, promise | yes; the promise from the caller | no producer runs |
+| the manifest, durable before CUT | yes, on A's disk only | no |
+| B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the key |
+| one hold-ack for each dataset | not its part: the hold tool | yes, over the socket |
+
+**Main forbids it in `replication-serve`.** The first refusal hides the others:
+
+| Refusal | Lifted by |
+| --- | --- |
+| `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | the producer's wiring ("Not done" 2), after the next rows |
+| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | `all_origin_retention` (gb5) has rolling journals, delivery and copies. The inventory and the promise still have to be connected |
+| "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline | the REQUEST mapping (G-09) and a trust delegate over a real committed store (RC21/W1). **No task on main names them** |
+| No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
+
+Also required before wiring: 7, 10, 12, 14, 15 and 16 of "Not done". The way of a
+checkpoint to other nodes (3) stops no barrier: a set holds every dataset, A's
+with the checkpoint included. It limits trims, and what can be restored without
+A's part.
+
+**The slice.** `snapshotServe` takes `Node.CheckpointCapturer` if the node runs a
+producer. No configuration starts one, so the first refusal stays. Tests start one
+through `serveOptions.assemble`, which no configuration sets either, and supply
+what the table says is missing: rolling journals, a planner for the REQUEST, a
+trust delegate that accepts, a grant reader without grants, and a copy of the
+others' streams on A appended frame by frame. Real are the three daemons and
+their sockets, origins, Machine, journals, promise floor, producer, barrier, book
+and `restore.Validate`. The data is a file in the committed baseline that is then
+truncated, and new files, directories and symbolic links. A `Write` needs an open
+handle in A's view, which nothing outside `normalnode` can get today.
+
+**Found on the way, fixed for every all-origin daemon.** A session was closed, and
+its origin gated until the next install, when a `DURABLE` overtook its DATA or
+the first live message overtook READY ([Transport](Transport.md), "Ordering").
+
+**Wiring this for real** needs, in this order: the inventory from gb5's
+copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
+
 ## Default path
 
-`Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
-no `daemoncli` code sets it, nor builds a `CheckpointLeaser`. New code in shared packages is
+`ReplicationConfig.Checkpoints` is nil: no store, goroutine or hold exists. No configuration key and
+no `daemoncli` code sets it, nor builds a `CheckpointLeaser`; only tests do, through
+`serveOptions.assemble` (`TestSnapshotRefusedWithoutAProducer`). New code in shared packages is
 `OriginSource.SealedInstance`, `segment.VerifySealedInstance`,
 `logicalview.Store.CheckpointState` and `vfs.Locker`, which nothing else calls. The
 gate's owner is a parameter now; the barrier's is unchanged. One change is not
@@ -320,7 +445,8 @@ its mutex over the file. They return the same bytes and errors.
 - `internal/journal/segment/origin_source_instance_test.go`;
   `origin_source_hang_test.go`: an append goes on while a read hangs.
 - `internal/checkpoint/baseline/baseline_test.go`: round trip, every single
-  changed byte, every manifest field, consistent but wrong sections.
+  changed byte, every manifest field, consistent but wrong sections. `claims_test.go`: version 2 and the
+  claim artifacts. `internal/normalnode/client_checkpoint_claims_test.go`: their producer and Restore.
 - `internal/logicalview/checkpoint_test.go`: a view restored from the artifact
   alone, same bytes for the same state, refusals.
 
@@ -339,8 +465,19 @@ its mutex over the file. They return the same bytes and errors.
   state; two passes with checkpoints published in between; each source missing or
   failing; the barrier held back from its CUT; damage; an install; a new stream; a
   transaction's frame before a plain one; the promise; `Close` during a check.
+- `internal/daemoncli/snapshotevidence*_test.go` (9b5): one barrier over three
+  daemons, restored from the artifacts and compared byte for byte; A, B or the
+  third node stopped at seven points (in process, A's next start on a copy of its
+  disk from that moment: no SIGKILL, no lost page cache); a slow B; missing
+  evidence and a missing ack; an install and a new pair; A's stream full at each
+  kind of record. An incomplete set is never reported or accepted as captured.
 
 ## Not done
+
+Beside the client path 7, 10, 12, 14, 15 and 16 are gone through one by one
+([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)): 7 does
+not arise there, 16 is done with that key, and the rest waits for a trim, a barrier or a
+new install. For the gated producer they stay as written.
 
 1. **Sources of the survey** for REPLICA (removed replicas), CATCHUP, transfer,
    PITR, MEMBERSHIP and the RECOVERY holds. The leaser exists ("The survey"), but
@@ -353,7 +490,7 @@ its mutex over the file. They return the same bytes and errors.
 3. The way of a checkpoint to the other creators, which trim against it.
 4. The first checkpoint after a transition. `closure.Capture` also starts at the
    predecessor's K + 1 there, where the verifier wants 1: it refuses today.
-5. Removing superseded checkpoints and temporary files.
+5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
    a discharge repeats it.
 7. **Where a guest's write waits during a capture (required before wiring; review
@@ -426,12 +563,21 @@ its mutex over the file. They return the same bytes and errors.
     final record either. The snapshot pins are then unknown, so no trim makes room:
     only the stream of a new epoch helps. The review of slice 4 tested the first part
     (a refused CUT: gate closed, pins unknown, nothing trimmed); the rest is from
-    reading. The barrier needs room that is set aside for its records.
+    reading. That a new pair then ends the set is tested without the reserve
+    (`TestSnapshotEvidenceFullJournal`: each record refused in turn; a refused
+    `REQUESTED` began nothing). Done with the reserve on (hc5): `REQUESTED` counts
+    [room for the whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), or it
+    is refused as `no-room` and nothing is closed
+    (`TestSnapshotEvidenceReservedJournal`). Without the reserve this item stays:
+    `all_origin_snapshot_holder` does not need it, and no daemon turns it on before
+    it has a retention lease holder.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
-    these records. gb5 pins them (`ownEvidencePins`, commit `07c1c211`, not merged).
-    On this code alone a trim removes them (review of slice 4, by test). So **gb5
-    must land before any wiring**.
+    these records. gb5 pins them (`ownEvidencePins`), since qb5 only from the first
+    one on that the book does not hold durably. One in doubt is never among those.
+    Without the pins a trim removes them (review of slice 4, by test). **Do not pass
+    `Records` yet** (review of qb5, Q1): after such a trim the book can hold the only
+    copy, and a lost or older book file is not noticed.
 14. **One transaction frame stops the trim for good (required before wiring).** A
     retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
     RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of
@@ -441,3 +587,12 @@ its mutex over the file. They return the same bytes and errors.
 15. **The cost of the survey** (review of slice 4, N8), not measured: each pass reads
     A's whole stream once more under the authority lease. That holds back a capture of
     the barrier, up to its cut timeout. Measure it before wiring.
+16. **An origin with an operation in doubt does not come back after its session
+    with its memory recipient closes (required before wiring; 9b5, 1d5).** It stays
+    gated until the next install (RC/W), while its daemon reports READY and logs the
+    gate. A session without traffic closes at the transport's timeout, 30 s, also
+    under a longer HELD. With nothing in doubt the origin goes on with the next
+    session ([part 2](Replication-protocol/02-reads-and-daemon-wiring.md), "An origin
+    after its session"). Also, once A published,
+    its close and an install of another authority in the same process end with
+    `BUSY`: only a restart goes on.

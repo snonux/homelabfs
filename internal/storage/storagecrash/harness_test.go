@@ -360,6 +360,8 @@ type crashCase struct {
 	// (cutKinds) after the arming in half, with ENOSPC (undo_append_test.go).
 	CutFrame string
 	CutAt    uint64
+	// CutLess, when set, leaves all but that many bytes instead of half.
+	CutLess int
 }
 
 // The values of crashCase.Reopen.
