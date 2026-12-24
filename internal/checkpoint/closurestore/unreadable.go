@@ -78,7 +78,7 @@ func (s *Store) readFailed(name string, err error) error {
 	return fmt.Errorf("%w: %s failed in %d passes: %w", ErrUnreadable, name, f.passes, err)
 }
 
-// wasRead ends the count of name: all of it was read.
+// wasRead ends the count of name: all of it was read, or it is a new file.
 func (s *Store) wasRead(name string) {
 	if s.heal != nil {
 		delete(s.heal.reads.files, name)

@@ -132,6 +132,35 @@ func TestUnreadableIsHealedInTheThirdPass(t *testing.T) {
 	}
 }
 
+// The file that a healing wrote gets three passes of its own: one failed read of it, right
+// after the rename or later, does not make it unreadable.
+func TestHealedFileIsCountedAnew(t *testing.T) {
+	for _, target := range []string{"artifact", "manifest", "manifest before"} {
+		f, name, heal := healingFixture(t, vfs.Config{}, target)
+		d := f.breaks(name, syscall.EIO)
+		for range 2 {
+			f.s.NextPass()
+			f.unchanged(heal, syscall.EIO)
+		}
+		f.s.NextPass()
+		if err := heal(); err != nil {
+			t.Fatal(err)
+		}
+		i, err := f.w.Stat(t.Context(), f.s.dir+"/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.file = i.Identity.File
+		for pass := range 3 {
+			f.s.NextPass()
+			_, _, err := f.s.sum(t.Context(), name)
+			if !errors.Is(err, syscall.EIO) || errors.Is(err, ErrUnreadable) != (pass == 2) {
+				t.Fatalf("%s: pass %d after the healing: %v", target, pass+1, err)
+			}
+		}
+	}
+}
+
 // The count goes over to the next store of the same process, whose open is a pass too.
 func TestUnreadableIsCountedOverReopenedStores(t *testing.T) {
 	f, name, _ := healingFixture(t, vfs.Config{}, "manifest")

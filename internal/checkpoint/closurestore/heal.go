@@ -53,6 +53,10 @@ type healer struct {
 	unsettled bool
 	// half is the second name of a file that linkAside made and settle did not look at yet.
 	half string
+	// renamed is the file that the healing under way replaced. Its count of failed reads
+	// was the old file's. It ends when the rename is durable, before anybody reads the new
+	// one: until then a crash can bring the old one back.
+	renamed string
 }
 
 // OpenHealing is Open for a producer that can make damaged files again: Put and Publish
@@ -179,7 +183,8 @@ func (s *Store) settle(ctx context.Context) error {
 	if err := s.b.SyncDir(ctx, s.dir); err != nil {
 		return fmt.Errorf("closure store: a healed file is not durable yet: %w", err)
 	}
-	s.heal.unsettled = s.heal.half != ""
+	s.wasRead(s.heal.renamed)
+	s.heal.renamed, s.heal.unsettled = "", s.heal.half != ""
 	return nil
 }
 
@@ -210,6 +215,7 @@ func (s *Store) mend(ctx context.Context, name string, data []byte) error {
 		_ = s.b.Unlink(ctx, temp)
 		return fmt.Errorf("closure store: %s stays damaged: %w", name, err)
 	}
+	s.heal.renamed = name
 	return s.settle(ctx)
 }
 

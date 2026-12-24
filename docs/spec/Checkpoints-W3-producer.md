@@ -222,7 +222,7 @@ Of the producer beside clients with `all_origin_retirement` (9d5, 6c5c; [why](..
   the right bytes. Nothing changes for whole bytes, another mode, a second link, a file that cannot be opened or is missing.
 - **Unreadable (6c5c2):** ZFS gives no byte of a block with a wrong checksum, but `EIO`, each time. A manifest or artifact, whose name is the hash of its content, is
   written again if its reads failed in three passes in a row for that (`vfs.Unreadable`: `EIO`; also ZFS's own `ECKSUM`, `EBADE` on Linux and `EINTEGRITY` on
-  FreeBSD, which `zfs_read` turns into `EIO`). One whole read ends the count, and a restart does. Never `CURRENT`, and never for another error.
+  FreeBSD, which `zfs_read` turns into `EIO`). One whole read ends the count, and so do the healing itself and a restart. Never `CURRENT`, and never for another error.
 - **The steps:** right bytes to `tmp-`, synced; copy of the damaged bytes (an unreadable file gets a second name instead), as far as that works; one line in the log with name, length, hash and copy (at most 4 different ones an hour, the rest are counted);
   rename over the name; directory synced. A failure or a kill leaves the damaged file or the right one. It is no `ErrUncertain`, and the next pass
   repeats it. Until the directory is synced, every call of the store tries that first and fails without it: a crash could bring the damage back.
@@ -230,7 +230,8 @@ Of the producer beside clients with `all_origin_retirement` (9d5, 6c5c; [why](..
 - **At most four** `damaged-` files stay in a store. Of later ones the log line tells alone ("kept of it is nothing"). Nobody deletes them; an operator may.
 - **Where from:** `Put` and `Publish` from the caller's bytes; `Mend` both manifests, `Point` the pointer, from what the store knows.
 - **The pointer** has no hash for a name. It is written after the files are proven, if it is damaged or that of the checkpoint before (a lost write).
-  A whole one that names a checkpoint which this lifetime does not know, or that is of another cluster or closure, stays and is refused, by a publication too.
+  A whole one that names a checkpoint of this closure which this lifetime does not know is refused at the open and by `Point`, but `Publish` writes over it.
+  One of another cluster or closure stays and is refused everywhere, by `Publish` too.
 - **After `ErrUncertain`** the next open gets what the last store knew and puts manifest and pointer right; an artifact of a wrong length is left to the pass.
 
 ## Capture at A
