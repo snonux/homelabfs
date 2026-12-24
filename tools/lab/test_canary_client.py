@@ -486,6 +486,228 @@ class CutRounds(Local):
         self.assertCut(3, 'ledger')
 
 
+class Starts(Local):
+    """Review, C2: a run that should go on never starts anew, and a failure is not forgotten."""
+
+    def test_resume_without_the_log_writes_nothing(self):
+        code, result, _ = self.paced(2, '--resume')
+        self.assertEqual((code, result['verdict'], os.listdir(self.vol), os.listdir(self.top)), (3, 'unknown', [], ['acks.log.lock', 'volume']), result)
+
+    def test_the_log_lost_and_the_identity_left(self):
+        self.good(3)
+        ledger = (self.vol / 'ledger').read_bytes()
+        self.log.unlink()
+        code, result, _ = self.paced(2)
+        self.assertEqual((code, result['verdict'], (self.vol / 'ledger').read_bytes(), self.log.exists()), (3, 'unknown', ledger, False))
+        self.assertIn('not the run\'s first start', result['unknown'][0])
+
+    def test_first_where_a_log_is_and_both_flags(self):
+        self.assertEqual(self.paced(2, '--first')[0], 0)
+        log = self.log.read_bytes()
+        self.assertEqual((self.paced(2, '--first')[0], self.paced(2, '--first', '--resume')[0], self.log.read_bytes()), (2, 2, log))
+        self.assertEqual(self.paced(2, '--resume')[1]['complete'], 4)
+
+    def test_two_runs_with_one_seed_have_other_ledgers_and_the_same_files(self):
+        self.good(3)
+        first = self.ident(), (self.vol / 'ledger').read_bytes(), (self.vol / 'f-000002').read_bytes()
+        shutil.rmtree(self.top)
+        self.top.mkdir()
+        self.vol.mkdir()
+        self.good(3)
+        self.assertNotEqual(self.ident(), first[0])
+        self.assertNotEqual((self.vol / 'ledger').read_bytes(), first[1])
+        self.assertEqual((self.vol / 'f-000002').read_bytes(), first[2])
+        self.assertEqual(Path(str(self.log) + '.run').read_text(), self.ident() + '\n')
+
+    def test_a_failed_periodic_check_is_in_the_log_for_good(self):
+        real, calls = cc.full_check, []
+
+        def spoil(run, a):
+            calls.append(1)
+            if len(calls) == 1:
+                os.rename(self.vol / 'f-000002', self.top / 'away')
+            return real(run, a)
+        with mock.patch.object(cc, 'full_check', spoil):
+            code, result, _ = self.paced(9, '--check-every', '3')
+        self.assertEqual((code, result['lifetime_rounds']), (1, 3))
+        os.rename(self.top / 'away', self.vol / 'f-000002')  # it is back, as if nothing had been
+        failed = [line for line in self.log_lines() if cc.unseal(line.rstrip('\n')).startswith('FAILED ')]
+        self.assertEqual(len(failed), 2, failed)  # the periodic check and the last one
+        self.assertFails('an earlier check failed: f-000002 was acknowledged and is missing')
+        ledger = (self.vol / 'ledger').read_bytes()
+        self.assertEqual((self.paced(2)[0], (self.vol / 'ledger').read_bytes()), (1, ledger))  # and no round after it
+
+    def test_the_log_cannot_be_trusted_while_a_workload_writes(self):
+        self.good(3)
+        real = cc.read_volume
+
+        def read(run, a):
+            with open(self.log, 'a') as f:
+                f.write(cc.seal('STOP 0'))
+            return real(run, a)
+        with mock.patch.object(cc, 'read_volume', read), mock.patch.object(cc.time, 'sleep', lambda s: None):
+            result = self.check()
+        self.assertEqual((result['verdict'], result['failures']), ('unknown', []))
+        self.assertIn('a workload wrote to the log', result['unknown'][0])
+
+
+class Place(Local):
+    """Review, C3: nothing is written beside the mount, and no link is followed."""
+
+    def test_dir_that_is_a_link_or_a_mount_point(self):
+        link = self.top / 'link'
+        link.symlink_to(self.vol)
+        out = io.StringIO()
+        with mock.patch.object(cc, 'mount_point', lambda path: path):
+            self.assertEqual(self.paced(1)[0], 2)
+        self.assertEqual(cc.main(['paced', '--dir', str(link), '--log', str(self.log), '--rounds', '1', '--interval', '0'], out), 0)
+        self.assertEqual(sorted(os.listdir(self.vol)), ['f-000001', 'ledger'])  # the directory itself, opened once
+
+    def planted(self, plant):
+        """A lifetime of one round, with plant() run after the start's look and before the round."""
+        real = cc.still_there
+
+        def first(a):
+            plant()
+            return real(a)
+        with mock.patch.object(cc, 'still_there', first):
+            return self.paced(1)
+
+    def test_names_that_are_links_are_not_written_through(self):
+        self.good(2)
+        outside = self.top / 'outside'
+        code, result, _ = self.planted(lambda: (self.vol / 'tmp-000003').symlink_to(outside))
+        self.assertEqual((code, result['error'], outside.exists()), (3, 'EEXIST', False))
+        self.assertEqual(self.paced(1)[0], 3)  # round 3 stays cut; its tmp name is left alone
+        self.assertTrue((self.vol / 'tmp-000003').is_symlink())
+        self.assertFalse(outside.exists())
+
+    def test_a_ledger_that_became_a_link_is_not_appended_to(self):
+        self.good(2)
+        copy = self.top / 'copy'
+
+        def plant():
+            os.rename(self.vol / 'ledger', copy)
+            (self.vol / 'ledger').symlink_to(copy)
+        before = (self.vol / 'ledger').read_bytes()
+        code, result, _ = self.planted(plant)
+        self.assertEqual((code, result['error'], copy.read_bytes()), (3, 'ELOOP', before))
+        self.assertEqual(self.check()['verdict'], 'unknown')
+
+    def test_a_file_that_became_a_link_is_not_read_through(self):
+        self.good(3)
+        copy = self.top / 'copy'
+        os.rename(self.vol / 'f-000002', copy)
+        (self.vol / 'f-000002').symlink_to(copy)
+        result = self.check()
+        self.assertEqual((result['verdict'], result['unknown']), ('unknown', ['f-000002 cannot be read: ELOOP']))
+
+    def test_the_directory_swapped_between_two_rounds(self):
+        real = cc.still_there
+
+        def swap(a):
+            if len(os.listdir(a.dirfd)) == 3:  # after round 2
+                os.rename(self.vol, self.top / 'unmounted')
+                self.vol.mkdir()
+            return real(a)
+        with mock.patch.object(cc, 'still_there', swap):
+            code, result, _ = self.paced(4)
+        self.assertEqual((code, result['verdict'], result['lifetime_rounds'], os.listdir(self.vol)), (3, 'unknown', 2, []))
+        self.assertIn('no longer the directory that was opened', result['moved'])
+        os.rmdir(self.vol)
+        os.rename(self.top / 'unmounted', self.vol)
+        self.assertEqual(self.check()['verdict'], 'pass')  # nothing was cut: the round had not begun
+
+    def test_another_mount_root_is_seen(self):
+        real, n = os.stat, []
+
+        def other(path, **kw):
+            st = real(path, **kw)
+            if n and path == n[0]:
+                return mock.Mock(st_dev=st.st_dev, st_ino=st.st_ino + 1)
+            return st
+        real_round = cc.one_round
+
+        def one(run, a, log, st):
+            if st['n'] == 2:
+                n.append(a.point)
+            return real_round(run, a, log, st)
+        with mock.patch.object(cc.os, 'stat', other), mock.patch.object(cc, 'one_round', one):
+            code, result, _ = self.paced(3)
+        self.assertEqual((code, result['lifetime_rounds'], sorted(os.listdir(self.vol))), (3, 1, ['f-000001', 'ledger']))
+
+    def test_of_two_mounts_on_one_point_the_last_counts(self):
+        info = self.top / 'mountinfo'
+        line = '%d 1 0:%d / %s rw - %s %s rw\n'
+        info.write_text(line % (1, 1, '/', 'xfs', '/dev/x') + line % (2, 2, '/mnt/a', 'nfs', 'h:/') + line % (3, 3, '/mnt/a', 'tmpfs', 'none')
+                        + line % (4, 4, '/mnt/a\\040b', 'nfs', 'h:/'))
+        self.assertEqual(cc.mount_point('/mnt/a/canary', str(info)), '/mnt/a')
+        self.assertEqual(cc.mount_point('/mnt/a b/canary', str(info)), '/mnt/a b')
+        self.assertEqual(cc.mount_point('/mnt/ab', str(info)), '/')
+        self.assertEqual(cc.base.mount_of('/mnt/a/canary', str(info)), ('tmpfs', 'none'))
+
+    def test_buffered_reads_are_refused_on_a_mount(self):
+        with mock.patch.object(cc.base, 'REQUIRE_MOUNT', True), mock.patch.object(cc.base, 'require_nfs', lambda d: None):
+            self.assertEqual(self.paced(1, '--buffered')[0], 2)
+        self.assertEqual(os.listdir(self.vol), [])
+
+
+class OwnFaults(Local):
+    """Review, C5 and the pace: what the tool itself may do wrong is no failure of the volume."""
+
+    def test_short_writes_to_the_log_are_finished(self):
+        real = os.write
+
+        def short(fd, data):
+            return real(fd, data[:7])
+        with mock.patch.object(cc.os, 'write', short):
+            self.good(2)
+        self.assertEqual(self.check()['verdict'], 'pass')
+        self.assertEqual((self.vol / 'f-000002').read_bytes(), cc.content(SEED, 2))
+
+    def test_only_a_line_before_a_start_may_be_torn(self):
+        self.good(2)
+        self.cut_at('rename', True)
+        torn = self.log.read_text()[:-4]
+        self.log.write_text(torn)
+        self.assertEqual(self.paced(2)[1]['verdict'], 'unknown')  # it goes on, and round 3 stays cut
+        lines = self.log_lines()
+        at = next(i for i, line in enumerate(lines) if cc.unseal(line.rstrip('\n')) is None)
+        self.assertTrue(cc.unseal(lines[at + 1].rstrip('\n')).startswith('START '))
+        result = self.check()
+        self.assertEqual((result['verdict'], result['cut'], result['complete'], result['failures']), ('unknown', [3], 4, []))
+        self.log.write_text(''.join(lines[:at + 1] + lines[at + 2:]))  # the same line, with no START after it
+        self.assertFails('line %d is damaged' % (at + 1))
+
+    def test_the_lock_is_let_go_when_the_workload_dies(self):
+        self.good(1)
+        self.cut_at('append', False)
+        self.assertEqual(self.paced(1)[0], 3)  # not 2: it runs, and the cut round stays unknown
+
+    def test_missed_rounds_are_skipped_and_counted(self):
+        now, starts, real = [0.0], [], cc.one_round
+
+        def one(run, a, log, st):
+            starts.append(now[0])
+            now[0] += 750 if st['n'] == 2 else 2  # round 2 waits over two slots
+            return real(run, a, log, st)
+
+        def sleep(seconds):
+            now[0] += seconds
+        clock = mock.Mock(wraps=cc.time, monotonic=lambda: now[0], sleep=sleep)
+        with mock.patch.object(cc, 'time', clock), mock.patch.object(cc, 'one_round', one):
+            code, result, _ = self.call('paced', '--rounds', '8', '--interval', '300')
+        # round 2 began at 300 and ended at 1050: the slots at 600 and 900 are gone, the next is 1200
+        self.assertEqual(starts, [0.0, 300.0, 1200.0, 1500.0, 1800.0, 2100.0])
+        self.assertEqual((code, result['lifetime_rounds'], result['skipped_rounds'], result['complete']), (0, 6, 2, 6))
+        self.assertEqual([cc.unseal(line.rstrip('\n')) for line in self.log_lines() if 'SKIP' in line], ['SKIP 2'])
+
+    def test_call_uses_interval_zero_once(self):
+        """The helper's own --interval comes first; a later one wins."""
+        code, result, _ = self.call('paced', '--rounds', '2', '--interval', '0')
+        self.assertEqual((code, result['skipped_rounds']), (0, 0))
+
+
 class Judge(unittest.TestCase):
     """What cannot be read is unknown; a failure outweighs it."""
 

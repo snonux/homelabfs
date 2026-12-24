@@ -494,7 +494,7 @@ def one_round(run, a, log, st):
     st['open'] = True
     fd, _ = run.op('open-ledger', lambda: os.open('ledger', os.O_WRONLY | os.O_APPEND | os.O_CREAT | NOFOLLOW, 0o600, dir_fd=at))
     try:
-        run.op('append', os.write, fd, ledger_line(e).encode(), mutation=True)
+        run.op('append', write_all, fd, ledger_line(e).encode(), mutation=True)
         run.op('fsync', os.fsync, fd)
     finally:
         os.close(fd)
@@ -503,7 +503,7 @@ def one_round(run, a, log, st):
     tmp = 'tmp-%06d' % n
     fd, _ = run.op('create', lambda: os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=at), mutation=True)
     try:
-        run.op('write', os.write, fd, data, mutation=True)
+        run.op('write', write_all, fd, data, mutation=True)
         run.op('fsync', os.fsync, fd)
     finally:
         os.close(fd)
