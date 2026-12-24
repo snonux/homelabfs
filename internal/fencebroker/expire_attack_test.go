@@ -78,6 +78,9 @@ func (s storm) run(t *testing.T, raw []byte) (ends [2]bool) {
 		t.Errorf("%+v: %d stops, running %v, and it is not revoked", s, r.exec.stopCalls, running)
 	}
 	if revoked { // the way to start again
+		if err := r.b.GiveUpProof(t.Context(), vm, old, "a person"); (err == nil) == proven {
+			t.Errorf("%+v: proven %v, given up: %v", s, proven, err)
+		}
 		if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, freshLaunch(), request(t, 0, 1).Authorization); err != nil {
 			t.Errorf("%+v: no recovery launch: %v", s, err)
 		}

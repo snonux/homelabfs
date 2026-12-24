@@ -375,6 +375,22 @@ send the same request once more. **Keep a plan configured until its operations a
 UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
 the same plan back and send the same request.
 
+**After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
+([`ErrUnproven`](../spec/Fence-store.md#looks-and-ends)) while there is no proof that the launch before
+ended. The way depends on the reason in the result:
+
+1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
+   right and send a **new** request about the old launch, before f3 starts again. The guest is
+   down already; the helper still shows its exit.
+2. *no positive completion within the 120 s budget*: see why the guest did not end, then the same. If f3 has
+   started again since, no request can bring the proof any more.
+3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
+   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
+   Then authorize the recovery launch.
+
+No command does step 3 or the authorization yet; they come with the broker process. Never help
+yourself by changing the store.
+
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
 the open operation could not be finished with it. Look for open operations first. If
@@ -385,6 +401,10 @@ enrolment names, and send the same request.
 
 Needed when the helper or a package below `hfs-fence` has changed since the
 installation, also before a second attempt with a rebased ON. As root on f3:
+
+Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
+know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
+[damaged](#incident), run `store-check` with the newest build.
 
 1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
    `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.

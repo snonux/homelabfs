@@ -38,6 +38,8 @@ var (
 	ErrIncident = errors.New("fencebroker: guard incident")
 	// ErrInhibited: the launch is revoked or not the authorized recovery launch.
 	ErrInhibited = errors.New("fencebroker: launch inhibited")
+	// ErrUnproven: a recovery launch would lose the missing proof about the launch before.
+	ErrUnproven = errors.New("fencebroker: the launch before is not proven to have ended")
 	// ErrCorrupt: a durable broker record does not decode.
 	ErrCorrupt = errors.New("fencebroker: corrupt broker record")
 )

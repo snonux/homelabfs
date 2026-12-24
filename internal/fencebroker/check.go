@@ -94,6 +94,8 @@ func (s opState) reached(a AuditRecord) bool {
 		step = StepGuarded
 	case EventStopSignalled, EventStopFailed:
 		step = StepStopping
+	case EventProofGivenUp:
+		return s.Step == StepUnknown && s.GuardRevision > 0
 	case EventCompleted, EventUnknown:
 		// The terminal steps differ; one never becomes the other.
 		return s.Step == StepCompleted && a.Event == EventCompleted || s.Step == StepUnknown && a.Event == EventUnknown

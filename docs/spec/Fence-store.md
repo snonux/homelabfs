@@ -414,7 +414,8 @@ refusal. The end of the caller's context is neither. The broker looks:
 If a view turned out to live in another guest, its clients go on there, and a proof would
 allow two writers. Nothing but the proof is lost: a new request with a new authorization, right
 this time, gets it for the guest that is already down, because the helper still shows the exit
-that its supervisor saw. That ends with the next start of f3. So an Authorizer must be able
+that its supervisor saw. That ends with the next start of f3, and with the next launch of this
+guest: the inventory then names that one. So an Authorizer must be able
 to say yes for a guest that is down. After a kill between exit and proof the broker looks again; only
 bytes that are in the store already, after a yes, are completed without a look.
 
@@ -436,6 +437,20 @@ its proof is looked at and signed at once, before the authorization runs out. Th
 of the guest with them: an exit that is recorded but not yet proven, while its plan is not
 configured, because its look needs the plan; and records that contradict each other, which
 a person has to resolve.
+
+**A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
+is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
+grant would lose that proof for good. Two things end this:
+
+- a new request about that launch, with the right documents, that ends COMPLETED;
+- `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
+  the request that revoked the launch and the name. It counts for this launch only, until somebody asks for
+  the proof again. It permits no launch by itself, and a takeover that needs the proof then never gets
+  it. The broker cannot check the name; the caller has to know the person. No command calls it yet.
+
+It is decided from the stored states and not from the reason of the UNKNOWN: a kill can lose that. A grant
+that an earlier build recorded stays valid. A build from before this rule refuses a store with
+a *proof given up* as corrupt.
 
 ## Recorded stop
 
