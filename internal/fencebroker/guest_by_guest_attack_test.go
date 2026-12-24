@@ -29,27 +29,40 @@ func (e *ending) accept(raw []byte) {
 	}
 }
 
-// Finding Q1: one guest has a recorded exit without a proof and a second open operation. No broker of today accepts that, but the
-// records pass every check. The look leaves the exit alone and takes the other one, and EndExpiredOf goes by guest, so
-// it reaches the exit all the same. With a clock that goes back in that moment its proof is lost. When this
-// fails the gap is closed: turn it round.
-func TestKnownGapASecondOperationReachesTheExit(t *testing.T) {
+// Finding Q1, closed: one guest has a recorded exit without a proof and a second open operation. No broker of today accepts that,
+// but the records pass every check. EndExpiredOf goes by guest and would reach the exit, so the run leaves the
+// whole guest alone, whatever the clock does, and ends the operation of another guest. The proof can still be made.
+func TestASecondOperationDoesNotReachTheExit(t *testing.T) {
 	t.Parallel()
 	for _, back := range []time.Duration{0, -time.Hour} {
-		e := newEnding(killedAs(t, saysMissing))
-		e.accept(e.RequestOn(0, e.Old(0), 0x77))
-		if out, err := e.show(); strings.Contains(out, "FAIL") || !strings.Contains(out, "end 1 of 2") {
+		s, _ := both(t, saysMissing) // the exit is of guest 1
+		e := newEnding(s)
+		second := e.RequestOn(1, e.Old(1), 0x77)
+		e.accept(second)
+		if out, err := e.show(); strings.Contains(out, "FAIL") || !strings.Contains(out, "end 1 of 3") {
 			t.Fatalf("%v\n%s", err, out)
 		}
+		exit := filepath.Join(e.dir, fmt.Sprintf("ops/%x", sha256.Sum256(e.RequestOn(1, e.Old(1), 0x31))))
+		other := filepath.Join(e.dir, fmt.Sprintf("ops/%x", sha256.Sum256(second)))
+		before := tree(t, exit) + tree(t, other)
 		e.InventoryGone()
 		e.onKey = func() { e.Advance(back) }
 		err := e.end()
-		if !errors.Is(err, brokerend.ErrRefused) || !strings.Contains(err.Error(), "asked for a guest, an inventory") {
-			t.Errorf("%v: the exit was not reached, the gap is closed: %v", back, err)
+		if !errors.Is(err, brokerend.ErrRefused) || strings.Contains(err.Error(), "asked for a guest") {
+			t.Errorf("%v: %v", back, err)
 		}
-		if out, _ := e.show(); strings.Contains(out, saysMissing) != (back == 0) {
-			t.Errorf("%v: the gap is closed\n%s", back, out)
+		if back == 0 && (!strings.Contains(err.Error(), "its proof is not stored") || !strings.Contains(err.Error(), "another operation of its guest")) {
+			t.Errorf("not both are named: %v", err)
 		}
+		if tree(t, exit)+tree(t, other) != before || strings.Count(e.out.String(), " ended ") != 1 {
+			t.Errorf("%v: guest 1 was touched, or guest 0 is not ended\n%s", back, &e.out)
+		}
+		e.Advance(-back)
+		e.onKey = nil
+		if out, _ := e.show(); !strings.Contains(out, "would refuse to start") {
+			t.Errorf("%v: only guest 1 is left\n%s", back, out)
+		}
+		e.refuses("only guest 1 is left", "its proof is not stored")
 	}
 }
 

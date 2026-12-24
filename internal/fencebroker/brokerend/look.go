@@ -25,7 +25,8 @@ type sight struct {
 }
 
 // look is steps 1 and 2: the clock, the records and the plans. The error refuses the whole run: a clock, a store or a plans file
-// that cannot be used. An obstacle of one guest is only in what stays. broker-show says the same of a store.
+// that cannot be used. An obstacle of one guest is only in what stays. The broker ends by guest, so a guest is left
+// alone as soon as one of its operations has an obstacle. broker-show says the same of a store.
 func (e *end) look(s fencebroker.Reader) (sight, error) {
 	if err := e.Synchronized(); err != nil {
 		return sight{}, refusal(fmt.Errorf("clock: %w", err))
@@ -48,12 +49,22 @@ func (e *end) look(s fencebroker.Reader) (sight, error) {
 	}
 	bad, stays := e.records(s, allow, open)
 	found := sight{stays: stays}
-	for _, o := range open {
-		if err := e.obstacle(o, bad[o.Target.VM]); err != nil {
-			found.stays = append(found.stays, fmt.Errorf("%s operation %x of run %v stays open: %w", e.names[o.Target.VM], o.Request[:8], o.Run, err))
+	why := make([]error, len(open))
+	alone := map[record.UUID]bool{}
+	for i, o := range open {
+		if why[i] = e.obstacle(o, bad[o.Target.VM]); why[i] != nil {
+			alone[o.Target.VM] = true
+		}
+	}
+	for i, o := range open {
+		if !alone[o.Target.VM] {
+			found.can = append(found.can, o)
 			continue
 		}
-		found.can = append(found.can, o)
+		if why[i] == nil {
+			why[i] = errors.New("another operation of its guest must be left alone")
+		}
+		found.stays = append(found.stays, fmt.Errorf("%s operation %x of run %v stays open: %w", e.names[o.Target.VM], o.Request[:8], o.Run, why[i]))
 	}
 	return found, nil
 }

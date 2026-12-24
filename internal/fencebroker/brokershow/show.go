@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -156,13 +157,20 @@ func (r *report) start(behind bool, refused map[record.UUID]bool, open []fencebr
 	if len(refused) > 0 {
 		why = append(why, "records fail")
 	}
+	alone := maps.Clone(refused) // a run leaves a guest alone as soon as one of its operations has an obstacle
 	for _, o := range open {
-		switch said := o.Obstacle(); {
-		case refused[o.Target.VM]:
-		case said == "":
-			can++
-		case !slices.Contains(why, said):
+		said := o.Obstacle()
+		if refused[o.Target.VM] || said == "" {
+			continue
+		}
+		alone[o.Target.VM] = true
+		if !slices.Contains(why, said) {
 			why = append(why, said)
+		}
+	}
+	for _, o := range open {
+		if !alone[o.Target.VM] {
+			can++
 		}
 	}
 	switch {
