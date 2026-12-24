@@ -80,7 +80,7 @@ func loopback(m int) netip.Addr { return netip.AddrFrom4([4]byte{127, 0, 1, byte
 
 // dial opens x's control and live connections to y and accepts them at y.
 func (s *socketNet) dial(x, y int) (mine, theirs *SocketLink, err error) {
-	ctx, cancel := context.WithTimeout(s.w.t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.w.t.Context(), gcWait)
 	defer cancel()
 	addr, err := s.endpoints[y].Address()
 	if err != nil {
@@ -136,7 +136,7 @@ func (s *socketNet) open(x, y int) (fsapi.UUID, *SocketLink) {
 	return id, mine
 }
 
-func (s *socketNet) await(what string, cond func() bool) { s.awaitWithin(20*time.Second, what, cond) }
+func (s *socketNet) await(what string, cond func() bool) { s.awaitWithin(gcWait, what, cond) }
 
 func (s *socketNet) awaitWithin(d time.Duration, what string, cond func() bool) {
 	deadline := time.Now().Add(d)
@@ -293,7 +293,7 @@ func (w *watchedAuth) Check(peer cluster.Identity, f transport.Frame, d transpor
 // session.
 func (w *watchedAuth) awaitManifest(t *testing.T, session fsapi.UUID) {
 	t.Helper()
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(gcWait)
 	for {
 		w.mu.Lock()
 		ok := w.manifests[session]

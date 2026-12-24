@@ -282,7 +282,7 @@ func (n *memNet) open(x, y int) fsapi.UUID {
 // settle waits until every carrier's inbox is empty and its worker idle,
 // twice in a row.
 func (n *memNet) settle() {
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(gcWait)
 	for quiet := 0; quiet < 2; {
 		if time.Now().After(deadline) {
 			n.b.w.t.Fatal("carriers did not settle")

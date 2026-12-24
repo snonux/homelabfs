@@ -118,7 +118,8 @@ A never ends a grant by itself: the holder may have a durable COMMIT that A has 
 seen. There is no second authority and no clock in that decision.
 
 **What is bounded is the wait of the others, not the slot.** After `slotHolderWait`
-(5 s, looked at every 0.5 s) with the same slot open, A denies every request that waits
+(5 s, looked at every 0.5 s, counted from A's first look at the slot, which a hanging
+grant can put off by as much again) with the same slot open, A denies every request that waits
 behind it, and every new one at once, with `Unavailable`. Such a request was never
 granted, so it had no effect and the client may try again (NFS: JUKEBOX). Reads go on,
 with one exception: A has one worker for all sessions, so while a message to one node
@@ -564,8 +565,8 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 
 8. *A request that waits for room in A's journal* holds no grant, so the bound above does
    not apply: every write behind it waits without a limit, and no `WAITING` names it.
    Reserves of retention can keep it so while another node is away
-   (`TestClientBehindARequestWithoutRoom`). Such a request could be denied after
-   `slotHolderWait` as well: it was never granted.
+   (`TestClientBehindARequestWithoutRoom`). With room again it gets its slot, and the bound
+   counts from then. It could be denied after `slotHolderWait` too: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
 Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63
@@ -592,7 +593,8 @@ published stops with `Busy` in its exit: its view still holds claims.
   WRITE is checked against the file's mode: there is no handle.
 - READDIR, handles, `Sync` and locks answer `Unsupported`, never a false success.
 - A read waits at most 5 s for A. A write waits at most about 5.5 s behind another node's
-  slot; beyond that it has no time limit, and its session's end ends it.
+  slot, and about 10.5 s if A's grant to that node hangs in its connection: A counts from its first look at
+  the slot, and the grant holds the stream until then. Beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
 - 6a acts only with this key: without it a new authority over old journals goes on as before.
 - 6a asks every named node once, not a majority: any one may hold the only copy.
