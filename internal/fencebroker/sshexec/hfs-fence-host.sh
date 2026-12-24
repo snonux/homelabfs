@@ -117,6 +117,16 @@ rocky_state() {
 	echo "${row##* }"
 }
 
+# closed: only the launch guard can start this guest (docs/spec/Fence-store.md,
+# "Closing the open paths"). bhyve ends at once without the guard's permit file,
+# and vm-bhyve does not run it again after a reboot from inside or a fault. The
+# lines must stand exactly so: vm-bhyve does not read the file as sysrc does.
+closed() {
+	[ "$(grep -c on_restart "$conf")" = 1 ] && grep -Fqx 'on_restart="shutdown"' "$conf" &&
+		[ "$(grep -c bhyve_options "$conf")" = 1 ] && grep -Fqx "bhyve_options=\"-k $ROOT/permit-$name\"" "$conf" &&
+		[ "$(grep -c on_fault "$conf")" = 0 ]
+}
+
 start_of() { ps -ww -p "$1" -o lstart= | awk 'NF { $1 = $1; gsub(/ /, "_"); print }'; }
 
 config_facts() {
@@ -216,7 +226,13 @@ inspect() {
 		inode=$(stat -f '%i' "$f")
 		echo "disk=${f##*/}:$inode"
 	done
-	echo "launch_guard=$GUARD"
+	if closed; then
+		echo 'closed=yes'
+		echo "launch_guard=$GUARD"
+	else
+		echo 'closed=no'
+		echo 'launch_guard=none'
+	fi
 }
 
 arm() {
@@ -271,6 +287,8 @@ observe() {
 	if has_context "$name"; then no_domain=no; fi
 	row=$(vm_row "$name")
 	case $row in *" Stopped") ;; *) no_replacement=no ;; esac
+	# A permit left by a killed guard lets anyone start the guest.
+	if [ -e "$ROOT/permit-$name" ] || [ -L "$ROOT/permit-$name" ]; then no_replacement=no; fi
 	echo "exited=$exited"
 	echo "continuous=$continuous"
 	echo "status=$status"

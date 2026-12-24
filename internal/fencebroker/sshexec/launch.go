@@ -64,6 +64,9 @@ func (h launchHost) Look(name string) (launchguard.Facts, error) {
 	if f.Context, err = r.flag("context"); err != nil {
 		return launchguard.Facts{}, err
 	}
+	if f.Closed, err = r.flag("closed"); err != nil {
+		return launchguard.Facts{}, err
+	}
 	// Only the guard itself is left out: a doas or ssh command that names the
 	// guest counts too, as the helper cannot tell it from a start.
 	own := strconv.Itoa(os.Getpid())

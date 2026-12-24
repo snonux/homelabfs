@@ -59,6 +59,7 @@ func TestRefusalsStartNothing(t *testing.T) {
 		"neither up nor down":  {facts(func(f *Facts) { f.Stopped = false }), ErrHost},
 		"a late start":         {facts(func(f *Facts) { f.Others = []string{"5000"} }), ErrHost},
 		"a vmm context":        {facts(func(f *Facts) { f.Context = true }), ErrHost},
+		"others can start it":  {facts(func(f *Facts) { f.Closed = false }), ErrHost},
 		"no answer":            {func(w *world) { w.host.lookErr = os.ErrDeadlineExceeded }, ErrHost},
 		"no helper lock":       {remove("store/lock"), ErrBusy},
 		"writable helper lock": {func(w *world) { must(w.t, os.Chmod(filepath.Join(w.store, "lock"), 0o666)) }, ErrBusy},
@@ -178,6 +179,7 @@ func TestBeforeTheStart(t *testing.T) {
 		t.Errorf("command missing: %v", err)
 	}
 	w.wantLocks(false, "after both")
+	w.wantPermit("hfs-test0", false, "after both")
 }
 
 // A helper call that ends in time only delays the launch; one that does not
@@ -205,6 +207,54 @@ func TestHelperLockIsWaitedFor(t *testing.T) {
 	must(t, f.Close())
 	if _, err := lockHelper(path, os.Getuid()+1, nil); !errors.Is(err, ErrBusy) {
 		t.Errorf("foreign owner: %v", err)
+	}
+}
+
+// A guard that was killed after its start leaves its permit. The next one, also
+// one that refuses, removes it, and never the other guest's.
+func TestALeftPermitIsTakenAway(t *testing.T) {
+	w := newWorld(t)
+	w.write("store/permit-hfs-test0", nil)
+	w.write("store/permit-hfs-test1", nil)
+	w.stop(identity(0), 1)
+	w.refused("fenced", "hfs-test0", Identity{}, fencebroker.ErrInhibited)
+	w.wantPermit("hfs-test1", true, "the other guest")
+	if _, err := w.launch("hfs-test1", Identity{}); err != nil {
+		t.Error(err)
+	}
+	w.wantPermit("hfs-test1", false, "after its launch")
+}
+
+// Locks and permit go together: while the permit cannot be removed the guard
+// stays, and one that cannot be removed at the beginning refuses.
+func TestThePermitGoesBeforeTheLocks(t *testing.T) {
+	w := newWorld(t)
+	path := w.guard().permitPath("hfs-test0")
+	blocked := filepath.Join(path, "x")
+	w.host.onStart = func() {
+		must(t, os.Remove(path))
+		must(t, os.MkdirAll(blocked, 0o700)) // not empty: cannot be removed
+	}
+	g := w.guard()
+	pauses := 0
+	g.sleep = func(time.Duration) {
+		if pauses++; pauses == 5 {
+			must(t, os.Remove(blocked))
+		}
+		w.wantLocks(true, "with the permit there")
+	}
+	if s, err := g.Launch(t.Context(), "hfs-test0", Identity{}); err != nil || s.PID != "4242" || pauses != 5 {
+		t.Fatalf("%+v %v after %d pauses", s, err, pauses)
+	}
+	if said := strings.Join(w.said, "\n"); strings.Count(said, "its permit stays") != 1 {
+		t.Errorf("said %s", said)
+	}
+	w.wantLocks(false, "after the launch")
+	w.wantPermit("hfs-test0", false, "after the launch")
+	must(t, os.MkdirAll(blocked, 0o700))
+	starts := len(w.host.starts)
+	if _, err := w.launch("hfs-test0", Identity{}); !errors.Is(err, ErrPermit) || len(w.host.starts) != starts {
+		t.Errorf("a permit that stays: %v", err)
 	}
 }
 

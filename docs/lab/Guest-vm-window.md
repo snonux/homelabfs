@@ -263,7 +263,7 @@ waiting is right. Leave Ctrl-\ alone.
 | `guest-end` | `the end is decided and not complete`, `PASS the next daemon finished the end` | The daemon lost or never saw the end: the key stays refused |
 | `two-guests` | Four `PASS VM ...`: 0-0 and 1-1 right, 0-1 and 1-0 wrong | A proved wrong VM is the worst result: the proof is not usable |
 | `duplicate` | `the wrong proof was seen`, then right and wrong as before | See below |
-| `end-reboot` | `ended=true` with another launch, `PASS ... again` | An end is reported too early, never, or an old PID keeps the tap |
+| `end-reboot` | `ended=true` with another launch, `PASS ... again`. Once the [launch guard's lines](../spec/Fence-store.md#closing-the-open-paths) are on f3: `runs=none`, `PASS ... gone`, then a new start | An end is reported too early, never, or an old PID keeps the tap |
 | `end-shutdown`, `end-stop` | `ended=true runs=none`, `PASS ... gone` | The same |
 | `finish` | `PASS Rocky is healthy` | Section 6 |
 | After Rocky's return | `PASS the new boot gets IO or JUKEBOX`, `PASS one stage of the new boot, one unproven stage` | The new boot is served without a stage, or gets none |

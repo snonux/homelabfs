@@ -529,7 +529,9 @@ procedure, external copy and reader (lb5) exist as code and documents only.
      order exclusion, read, `PermitLaunch`, launch, release when visible, and the
      list of launch paths.
    - **5b, closing the open paths** of that list: reboot from inside, `vm start`
-     by hand, start of f3. First read-only on f3: what vm-bhyve 1.7.5 offers.
+     by hand, start of f3. [Code](../Fence-store.md#closing-the-open-paths), off: a
+     permit file of the guard, and two lines in each guest's configuration, which a
+     person [sets on f3](../../lab/Fence-store.md#close-the-guests-configurations).
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
@@ -541,12 +543,13 @@ independent fencing review before the next:
 
 | Step | Slice | Why here |
 |---|---|---|
-| 1 | 5a | stands alone; needs only the store of lb5. **Built, review pending** |
+| 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
 | 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
-| 6 | 1, 2, 5b, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
+| next | 5b, the code | before 5c in any case. **Built, review pending** |
+| 6 | 1, 2 with the step of 5b on f3, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
 
 ### Profiles and reserved decisions
 

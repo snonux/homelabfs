@@ -1,5 +1,12 @@
 # Fence broker store: installation and incidents (lb5)
 
+> **What:** how the fence broker's store, copy and key are installed on f3, and what to
+> do in an incident, with a launch guard that waits, or with an open operation (lb5, mb5).
+> **When:** before installing, and when a check or a guest start says so.
+> **Sections:** Install; Incident; A launch that does not end; Close the guests'
+> configurations; Plans while an operation is open. This summary is not normative; the
+> text below decides.
+
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
 [Lab operations](../Lab-operations.md) first. Never print or copy the private
@@ -47,7 +54,8 @@ helper is uninstalled: both use `/var/db/homelabfs-fence`.
 
    No code reads this file yet. PKCS#8 PEM is the default until the broker
    process pins its format.
-6. Run the [preflight](Fence-exercise.md#run) with
+6. First [close the guests' configurations](#close-the-guests-configurations). Then
+   run the [preflight](Fence-exercise.md#run) with
    `-allowlist FILE -attestation-key HEX`. Put that one file into the store and
    the copy as `allowlist.bin`, root-owned, mode 0400.
 7. Run the check. Every line must say `ok`:
@@ -131,6 +139,71 @@ and waits for good. If Rocky runs already, leave both and stop Rocky cleanly fir
    with `kill -9`. That is the way out: it catches every signal of a terminal.
 4. In any other case leave it and preserve the state. The guests stay
    unavailable for the policy until then.
+
+After a `kill -9` the guest's permit file can be left. It lets anyone start the
+guest, so look (`ls /var/db/homelabfs-fence/permit-*`) and, with no guard running,
+remove it with `rm`. The next `hfs-fence launch` of that guest removes it too.
+
+## Close the guests' configurations
+
+**Not done; a step for a person, once,** as root on f3, in a window with Rocky
+stopped. Why: [Closing the open paths](../spec/Fence-store.md#closing-the-open-paths).
+
+**When:** in the installation above, after step 5 and before step 6, because the
+enrolment pins the digest of these files. Not before the change that turns the guard
+on (slice 5c) is reviewed and ready: from here until it is merged **no lab guest
+starts by the scripts.** An enrolment or allowlist from before no longer matches.
+
+1. `fence-window.sh owed` names no run and all three guests are `Stopped`.
+   Only their three files change, never Rocky's or f3's `rc.conf`.
+2. Look. The `grep` must print nothing, for otherwise a guest has such a line already;
+   `vm_list` must name no `hfs-test`. Else stop and ask.
+
+   ```sh
+   cd /zroot/bhyve/homelabfs-lab
+   grep -E 'on_restart|on_fault|bhyve_options' hfs-test?/hfs-test?.conf
+   sysrc -n vm_list
+   ```
+
+3. Keep the old files and add the two lines. The `grep` must then print six:
+
+   ```sh
+   for g in hfs-test0 hfs-test1 hfs-test2; do
+     cp -p $g/$g.conf $g/$g.conf.before-guard
+     sysrc -f $g/$g.conf on_restart="shutdown" bhyve_options="-k /var/db/homelabfs-fence/permit-$g"
+   done
+   grep -E 'on_restart|on_fault|bhyve_options' hfs-test?/hfs-test?.conf
+   ```
+
+4. **Show that a typed start ends without a guest.** `ls
+   /var/db/homelabfs-fence/permit-*` finds nothing. Then:
+
+   ```sh
+   vm start hfs-test0
+   ```
+
+   Within a minute `vm-bhyve.log` must say `bhyve exited with status 4` and `vm list`
+   `Stopped`, and the guest must not have answered. **If it comes up, the paths are
+   open:** shut it down from inside, put the old files back and stop.
+5. **The one start with a permit made by hand,** because the enrolment needs running
+   guests and the guard needs the enrolment. No fence exists yet that it could break;
+   never do it again later:
+
+   ```sh
+   touch /var/db/homelabfs-fence/permit-hfs-test0 /var/db/homelabfs-fence/permit-hfs-test1 /var/db/homelabfs-fence/permit-hfs-test2
+   ```
+
+   Run `vms.sh --approved-action start-lab` from the workstation. Once `vm list` shows
+   all three as `Running`, remove the three files with `rm`. Go on with step 6 of the
+   installation.
+6. **Show that a reboot ends the guest:** after the enrolment run `shutdown -r now`
+   inside hfs-test0. It must become `Stopped` and stay so.
+
+From then on nobody types a `bhyve` command for a guest, makes a permit file or
+edits these three files: nothing on f3 stops root from it.
+
+Way back, only before a fence or together with turning the guard off: put the three
+old files back.
 
 ## Plans while an operation is open
 

@@ -22,7 +22,8 @@ const (
 	theGuard              // the guard's own start
 	otherVM               // starts a VM that is no fence target, by its literal name
 	onlyText              // prints or matches the words
-	open                  // starts an enrolled guest without the guard
+	proof                 // a person types it once to see it fail
+	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
 )
 
 // inventory is every launch path in the repository: the file, the exact line
@@ -38,8 +39,11 @@ var inventory = map[string]kind{
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
 	`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`:                                                      onlyText,
-	// A reboot from inside: vm-bhyve starts bhyve again by itself.
-	`tools/lab/guest-vm-window.sh: watched again guest_ssh 'shutdown -r now' || return 1`: open,
+	// The person's proof that a typed start ends without a guest.
+	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
+	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the
+	// guest's configuration on f3 is closed. The case then starts it by vms.sh.
+	`tools/lab/guest-vm-window.sh: watched "$end" guest_ssh 'shutdown -r now' || return 1`: open,
 }
 
 // guardBlock stands, byte for byte, in every script that starts a guest.
@@ -173,6 +177,20 @@ func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
 	}
 	if scripts != 2 {
 		t.Errorf("%d scripts start guests", scripts)
+	}
+}
+
+// The guard, the helper and the runbook mean the same store and permit file.
+func TestThePermitIsOneFile(t *testing.T) {
+	for name, want := range map[string]string{
+		"internal/fencebroker/sshexec/hfs-fence-host.sh": "\nROOT=" + InstalledStore + "\n",
+		"docs/lab/Fence-store.md":                        `on_restart="shutdown" bhyve_options="-k ` + Guard{Store: InstalledStore}.permitPath("$g") + `"`,
+	} {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		must(t, err)
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s has no %q", name, want)
+		}
 	}
 }
 

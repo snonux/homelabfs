@@ -190,7 +190,7 @@ func TestAGrantStartsNothingElse(t *testing.T) {
 		w.refused(what, "hfs-test0", id, fencebroker.ErrInhibited)
 	}
 	// The host shows hfs-test2 as a fine, stopped guest; only the allowlist lacks it.
-	w.host.facts["hfs-test2"] = Facts{Target: w.host.facts["hfs-test1"].Target, Stopped: true}
+	w.host.facts["hfs-test2"] = Facts{Target: w.host.facts["hfs-test1"].Target, Stopped: true, Closed: true}
 	for _, name := range []string{"hfs-test2", "rocky", "freebsd", "hfs-test0 ", "HFS-TEST0", "hfs-test0/../rocky", "-f", ""} {
 		w.refused("name "+name, name, identity(1), ErrTarget)
 	}

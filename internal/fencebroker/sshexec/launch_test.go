@@ -50,13 +50,13 @@ func TestLookBesideTheHeldLock(t *testing.T) {
 		t.Errorf("another caller: %v", err)
 	}
 	l := h.local()
-	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, PID: "4242", Others: []string{"4242"}, Context: true}) {
+	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, PID: "4242", Others: []string{"4242"}, Context: true, Closed: true}) {
 		t.Errorf("running: %+v %v", got, err)
 	}
 	h.put("vms/hfs-test0", stoppedRow)
 	h.put("exit", "1")
 	h.remove("vmm/hfs-test0")
-	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, Stopped: true}) {
+	if got, err := l.Look("hfs-test0"); err != nil || !reflect.DeepEqual(got, launchguard.Facts{Target: pinned, Stopped: true, Closed: true}) {
 		t.Errorf("stopped: %+v %v", got, err)
 	}
 	h.wantNoStop()
@@ -82,6 +82,78 @@ func TestLookOfAnUnclearGuest(t *testing.T) {
 				t.Errorf("%+v %v", f, err)
 			}
 		})
+	}
+}
+
+// Only the two exact lines close a guest's configuration, and without them no
+// enrolment gets a launch guard.
+func TestOnlyTheExactLinesCloseAGuest(t *testing.T) {
+	h := newHost(t)
+	h.install(testGuard)
+	const conf = "lab/hfs-test0/hfs-test0.conf"
+	base, _, _ := strings.Cut(h.get(conf), "on_restart")
+	restart, permit, _ := strings.Cut(strings.TrimSuffix(h.closing(), "\n"), "\n")
+	for name, c := range map[string]struct {
+		lines  []string
+		closed bool
+	}{
+		"both":                  {[]string{restart, permit}, true},
+		"other order":           {[]string{permit, restart}, true},
+		"neither":               {nil, false},
+		"no permit":             {[]string{restart}, false},
+		"no on_restart":         {[]string{permit}, false},
+		"restart":               {[]string{`on_restart="restart"`, permit}, false},
+		"an earlier on_restart": {[]string{`on_restart="restart"`, restart, permit}, false},
+		"other options first":   {[]string{restart, `bhyve_options="-p 1:1"`, permit}, false},
+		"more options":          {[]string{restart, strings.TrimSuffix(permit, `"`) + ` -p 1:1"`}, false},
+		"another guest's":       {[]string{restart, strings.Replace(permit, "permit-hfs-test0", "permit-hfs-test1", 1)}, false},
+		"comment":               {[]string{restart, "#" + permit}, false},
+		"indented":              {[]string{restart, " " + permit}, false},
+		"restart after a fault": {[]string{restart, permit, `on_fault="restart"`}, false},
+	} {
+		h.put(conf, base+strings.Join(append(c.lines, ""), "\n"))
+		f, err := h.local().Look("hfs-test0")
+		if err != nil || f.Closed != c.closed {
+			t.Errorf("%s: %+v %v", name, f, err)
+		}
+		want := noGuard
+		if c.closed {
+			want = testGuard
+		}
+		if g := h.enrol().Guests[0]; g.LaunchGuard != want {
+			t.Errorf("%s: enrolled with guard %q, want %q", name, g.LaunchGuard, want)
+		}
+	}
+}
+
+// A permit that a killed guard left lets others start the guest, so nothing is
+// attested until it is gone.
+func TestALeftPermitDeniesTheProof(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	g := h.armed()
+	if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := h.settled(g); err != nil || !o.positive() {
+		t.Fatalf("without a permit: %+v %v", o, err)
+	}
+	permit := filepath.Join(h.dir, "root/permit-hfs-test0")
+	for what, leave := range map[string]func() error{
+		"file": func() error { return os.WriteFile(permit, nil, 0o400) },
+		"link": func() error { return os.Symlink("nowhere", permit) },
+	} {
+		if err := leave(); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoReplacement || o.positive() {
+			t.Errorf("%s: %+v %v", what, o, err)
+		}
+		h.remove("root/permit-hfs-test0")
+	}
+	h.put("root/permit-hfs-test1", "")
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || !o.positive() {
+		t.Errorf("another guest's permit: %+v %v", o, err)
 	}
 }
 
