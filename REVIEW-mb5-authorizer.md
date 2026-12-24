@@ -688,3 +688,13 @@ has to go with it, or the first way of L2 stays there.
 operation stays down while f3 has no time source.
 
 Remark, no condition: the test "not one byte or time of the store changes" should leave out the access time. Reading can change it.
+
+## Checks of the sixth part
+
+| Check | Result |
+|---|---|
+| My 6 new tests, with `-race` | pass; the three gap tests show L1, L2 and L3 |
+| `python3 tools/quickset.py` on `4e4bcd44`, which holds `6e1a5033` | PASS, 202 s, lint included |
+| Trial merge with `main` at `471c1164` | no conflict |
+
+Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
