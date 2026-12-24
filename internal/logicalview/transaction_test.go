@@ -315,6 +315,28 @@ func TestTransactionCapacityIsRefusedBeforeAdmission(t *testing.T) {
 	requireError(t, err, fsapi.NoSpace)
 }
 
+// The object part of a permanent ledger ends transactions as it ends every other
+// mutation; a known claim stays Stale. Without a permanent ledger only the IDs count.
+func TestTransactionInAFullLedger(t *testing.T) {
+	config, _, _ := viewConfig(t) // two objects
+	for _, c := range []struct {
+		identities, ledger int
+		want               error
+	}{{32, 2, fsapi.NoSpace}, {32, 3, nil}, {2, 0, nil}} {
+		config.Limits.Identities, config.Limits.Ledger = c.identities, c.ledger
+		view, err := logicalview.New(t.Context(), config)
+		if err == nil {
+			err = view.ClaimTransactionOrder()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = view.ReserveTransaction(t.Context(), uid(70)); !errors.Is(err, c.want) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
 // Every aborted identity stays, so their number is bounded; and the evidence of
 // a publication must fit before anything is decided.
 func TestTransactionIdentityHomeAndEvidenceBounds(t *testing.T) {

@@ -212,10 +212,11 @@ are further keys allowed only with `all_origin:true` and read only by
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)). No limit falls yet: still at
   most 63 mutations. A copy that contradicts is in the log as `memory role`, and the
-  mutation stays in memory. A's ledger of operation IDs and objects then takes 32,768 of each, refused
+  mutation stays in memory; a read of it that hangs, as `memory role release`. A's ledger of operation IDs and objects then takes 32,768 of each, refused
   requests do not fill it, and a full one ends all writing on the volume for good
   ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and
-  `replication-lag` has `ledger`. For disposable volumes only. Each node may have it on or off.
+  `replication-lag` has `ledger`. For disposable volumes only. Each node may have it on or off, but
+  **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

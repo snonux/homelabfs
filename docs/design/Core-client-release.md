@@ -29,6 +29,10 @@ claim of the view.
 **What keeps a slot.** A copy that is behind or has a gap is no fault: A asks again. A copy in
 conflict, failed, full or with other bytes is reported in A's log as `memory role`, and the slot stays.
 
+**A read that never returns** stops A's catch-up, not the writes: no PROGRESS, no receiver checkpoint, and a stop of the daemon
+waits for it. After 30 s A's log says so as `memory role release`, again each hour, and once when it ends. The time only
+makes that line; it decides nothing. The catch-up's other disk calls (its checkpoints, the start of a round) can hang unreported as before.
+
 **What a released slot still answers.**
 
 | Asked for | Answer |
