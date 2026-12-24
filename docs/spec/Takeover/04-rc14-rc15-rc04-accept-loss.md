@@ -1,8 +1,10 @@
 # Ownership, fencing and takeover, part 4 of 10: RC14/RC15 decisions; RC04 restart, report and accept-loss
 
 > **What:** part 4 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 1454-1907 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the RC14 and RC15 decisions, full-cluster restart,
+> lines 1454-1907 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: a pointer to
+> the pair at `D1`.
+> **When:** for the RC14 and RC15 decisions, full-cluster restart,
 > exclusion after a cold reboot, the recovery evidence report and accept-loss.
 > **Sections:** RC14 promotion decisions; RC15 returning-owner implementation
 > decisions; Full-cluster restart (gr3); Exclusion after a cold reboot; Manual
@@ -38,7 +40,9 @@ override.**
   the replaced node, the former A or otherwise ineligible holds
   `NEEDS_OPERATOR(preference-refused)` and is never substituted. An eligible
   preferred A' without a distinct B' is `WAITING(partner-unavailable)`.
-- **M1 ranking.** `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
+- **M1 ranking.** (Since T2 the pair is recorded at `D1`,
+  [part 3](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b).)
+  `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
   cannot fall through to a third node; a node that turns ineligible at `M1`
   leaves `M1` in `WAITING(pair-unavailable)` and the next attempt chooses
   again.

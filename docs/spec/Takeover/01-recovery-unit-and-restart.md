@@ -1,8 +1,11 @@
 # Ownership, fencing and takeover, part 1 of 10: Recovery unit, state machine, R17 restart and exclusion
 
 > **What:** part 1 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 12-484 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the all-origin recovery unit and evidence, the
+> lines 12-484 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: at `SURVEYING` a launch is
+> closed by its own answer or by exclusion, and a seal that ends too early proves
+> no NO_EFFECT.
+> **When:** for the all-origin recovery unit and evidence, the
 > transition state machine, loss and composition boundaries, and R17 restart
 > phases, owner discovery and positive exclusion. **Sections:** All-origin
 > recovery unit and evidence; All-origin transition state machine; Worked
@@ -111,6 +114,16 @@ Resolve grants in predecessor order, before admitting a successor grant:
 - An unchosen grant can become NO_EFFECT only after complete sealed survey or
   verified equivalents proves closed absence of any durable COMMIT. Pre-close
   absence and silence do not suffice. Incompatible COMMIT/DECLINE evidence blocks.
+- <a id="t2-short-seal"></a>**A seal can end too early** (T2, decided 2026-12-24 under
+  the owner's delegation; the owner may override). A disk that was set back, or lost its
+  synced end, seals less than it once held, in good faith. So the sealed report of O
+  proves closed absence only if it ends at or above every durable statement about O's
+  stream that another node holds: receiver checkpoints, copies, `DurableThrough` in
+  choices and results, the slots that A released. If it ends below one of them, or one
+  is unknown or lost, nothing becomes NO_EFFECT by it and the closure waits. If every
+  such trace is gone too, nobody can notice.
+  *Before:* the seal alone was enough. *Code:* `selection.Select` does not compare them
+  and answers NO_EFFECT; whoever builds its input from journals must refuse first.
 - Transactions use their protected prepare/decision rules: all bound prepares
   precede COMMIT; an existing COMMIT never becomes ABORT. Unknown decisions gate
   the whole closure. Ordinary DECLINE is not a transaction timeout-abort rule.

@@ -1,8 +1,11 @@
 # Ownership, fencing and takeover, part 5 of 10: RC04 generations and loss record; RC02 entry and record
 
 > **What:** part 5 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 1908-2417 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for recovery generations, request identity, the
+> lines 1908-2417 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: a new attempt
+> takes over what the old one did, not its proofs; the broker's nonce has 32 bytes;
+> the pair is evidence of `D1`.
+> **When:** for recovery generations, request identity, the
 > normal3 loss record, R08/R09 steps, RC16, and RC02 entry and controller
 > record layout. **Sections:** Generation-scoped request identity; Loss
 > namespace in normal3; Normal3 loss record; R08 and R09 simulation step
@@ -345,8 +348,9 @@ or on a cold all-node start that cannot prove a continuous A (`gr3`).
   reservation (step `D2`) serializes them: exactly one attempt holds the
   reservation, and the others stay in their WAITING hold and watch the
   `reservations/<volume>` keys.
-- **Nothing reaches a participant before the reservation.** `D1` only reads.
-  The first step that sends anything to a participant is `D3`, after `D2`
+- **Nothing reaches a participant before the reservation.** `D1` only reads; its
+  status query of the candidates for the pair changes nothing at them.
+  The first step that sends a participant anything to act on is `D3`, after `D2`
   committed, so an attempt that loses the reserve race has sent nothing and
   simply ends (SUPERSEDED in its own log). The gate that must hold before the
   reservation is not a controller action, and its scope depends on the entry
@@ -514,7 +518,7 @@ RC09 pins the codec with a hand-assembled golden vector.
 | Recovery UUID | `Attempt`; etcd `transitions/<attempt>`. |
 | Predecessor vectors, closure/predecessor manifests | `AttemptHeader.Members`/`Predecessors`; the authority objects as class-2 evidence of `D1`. |
 | Allocation identity | etcd attempt record with its reserved per-member histories, class-5 evidence of `D2`; the successor grants, class-5 evidence of `I4`. |
-| Intended roles | Class-6 evidence of `M1`; final in the transition manifest fields `Sequencer` and `Partner`. |
+| Intended roles | Class-6 evidence of `D1`, confirmed by that of `M1` (the code has only `M1`'s); final in the transition manifest fields `Sequencer` and `Partner`. |
 | Highest promises | Participants' durable promises (RC01); acknowledgements as class-6 evidence of `C1`. |
 | Source/checkpoint and selected-cut vectors, acceptances/dependencies | Journal frames: the `NormalRecovery` of `M2`/`M3` (class 1). |
 | Fence references | Class-3 and class-4 evidence of `C3` and `S3`. |

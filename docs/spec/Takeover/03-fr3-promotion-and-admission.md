@@ -1,8 +1,10 @@
 # Ownership, fencing and takeover, part 3 of 10: fr3: promotion, partner replacement and admission
 
 > **What:** part 3 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 914-1453 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the prospective pair, losing B, replacement
+> lines 914-1453 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: the pair is
+> chosen and recorded at `D1`, `M1` only confirms it.
+> **When:** for the prospective pair, losing B, replacement
 > membership, joint node and replica-set admission (nr3, EM21) and returning
 > owners. **Sections:** Vocabulary; Choosing the prospective pair (A', B');
 > Losing B while A stays continuous; Replacement B membership; Joint node and
@@ -38,11 +40,37 @@ report. A recovery never treats B as holding W's operations.
 
 ### Choosing the prospective pair (A', B')
 
-The controller chooses the prospective pair once per attempt, at `DISCOVERED`,
-and records it in the allocation as the attempt's intended roles. A changed
+The controller chooses the prospective pair once per attempt, at `D1`
+(`DISCOVERED`), and records both exact launches in its log with the COMPLETE of
+`D1`, so before `D2` reserves anything. A changed
 pair needs a successor attempt with fresh allocation and higher epochs/terms;
 the allocated vector is never edited in place (see
 [Allocation is separate from activation](09-v1-authority-and-fence.md#allocation-is-separate-from-activation)).
+
+*Decided 2026-12-24 under the owner's delegation (task `ad5`, T2); the owner may
+override:*
+
+- The successor authorities in a broker request (`C3`) name this pair. Right
+  before the INTENT of that request both launches must still be the living ones.
+- `M1` confirms the pair: the same two launches, still eligible. It does not rank
+  again. Another launch of either node ends the attempt; a new attempt chooses
+  anew. A node that is the same launch but not ready is waited for.
+- What a candidate says at `D1` about its durable coverage is not verified yet, and
+  after a cold start no survey has run. This may cost a needless transfer, never
+  history (rule 5): `M1` to `M4` verify.
+- A launch that does not exist yet cannot be in a pair. If C is away and A's old
+  guest still has to be stopped, there is no B', and `D1` is
+  `WAITING(partner-unavailable)`: rule 2 helps two survivors only if the returning
+  launch already lives at `D1`.
+
+*Before:* this section chose "at `DISCOVERED`" and recorded the pair "in the
+allocation". [Part 6](06-rc02-steps-and-partner-trigger.md#closure-wide-coordination-key-codec) and
+[Coordination](../Coordination.md#closure-reservation-rc02-addendum) said that A'
+is not known until `M1`, which comes after the request of `C3` that has to name it.
+
+*Code:* `transition.Materialize` chooses at `M1` among the candidates that its caller
+gives it. `transition.Steps` takes only class 2 at `D1`, so the log has no place for
+the pair there, and the etcd attempt record has no field for it.
 
 1. **Eligible set.** A node is eligible for A' or B' only if it is in the
    installed R of **every** closure member, is an admitted normal member of S,
@@ -53,7 +81,7 @@ the allocated vector is never edited in place (see
    moving it into R is a separate placement transition (`nr3`).
 2. **The replaced node.** The node whose loss caused the transition is not
    eligible as A' in that transition. A former A that returns in a new
-   recovery-only launch may become **B' only**, and only after its
+   recovery-only launch that lives at `D1` may become **B' only**, and only after its
    classification below is complete and it meets the same `MATERIALIZING`
    predicate as any B'. This keeps a two-survivor closure recoverable without
    giving the old owner back its role.

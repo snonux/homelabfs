@@ -1,8 +1,10 @@
 # Ownership, fencing and takeover, part 7 of 10: RC09/RC12 decisions; RC01 promise persistence (P1)
 
 > **What:** part 7 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 2765-3198 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the RC09 controller skeleton, RC12 materialize and
+> lines 2765-3198 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: what the
+> promise lists in `Exclusions` (P1e), evidence at `S3` and `I5`, 32-byte nonce.
+> **When:** for the RC09 controller skeleton, RC12 materialize and
 > install, and where a participant persists its promise (RC01 P1).
 > **Sections:** RC09 controller skeleton decisions; RC12 materialize and
 > install decisions; Where a participant persists its promise (P1). This
@@ -105,7 +107,9 @@ under the owner's delegation; the owner may override.**
   log's COMPLETE evidence, so a restart rebuilds identical requests. `M1`
   records the pair as two class-6 items, one per member: the locator is the
   member's actual launch, the digest binds the role and both launches.
-- **`M1` eligibility.** A candidate (RC03 ranking, best first) is eligible
+- **`M1` eligibility.** (Since T2 the pair is chosen at `D1` and `M1` only confirms
+  it, [part 3](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b); this code still
+  chooses here.) A candidate (RC03 ranking, best first) is eligible
   when its actual incarnation answers, it is RecoveryReady and it reports
   every durable prefix the closure recorded for that node at least as long.
   The recorded floor is keyed by node: a different disk identity never
@@ -273,6 +277,30 @@ authority**. All of them share `Transition`, `Epoch`, `Term` and
 A volume belongs to exactly one predecessor authority, so every volume gets
 exactly one promise from the transition, and no two promises of one
 transition ever meet at the same volume floor.
+
+<a id="t2-exclusions"></a>
+**What `Exclusions` lists (P1e).** *Decided 2026-12-24 under the owner's
+delegation (task `ad5`, T2); the owner may override.* The promise is sent before
+anything is closed, so it can list no proof of a close, and it lists none. For each
+member volume of the predecessor, `Exclusions` holds the ref of the selection
+certificate of the last selected slot of which the sender durably holds a verified
+copy; the set is without repeats and in canonical order. This holds for `C1`, `I8` and
+[joint admission](03-fr3-promotion-and-admission.md#em21-implementation-decisions),
+where the last selected slot is the boundary. A volume without such a slot adds
+nothing. If no volume has one, no promise is built and the attempt sends nothing.
+
+Nobody may read the field as the proof of a stop or a close, or as the end of the
+selected cut: only the survey finds that. The sender's certificate can be older than
+another node's. So the bytes are built once and stored before they are sent
+([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)).
+
+*Before:* the 3.0 codec demanded at least one entry; RC02
+([part 6](06-rc02-steps-and-partner-trigger.md#open-after-rc02)) left its meaning at
+`C1` to RC01, and RC01 did not give one.
+
+*Code:* `placement.Actions` builds it this way. For `C1` nothing outside the simulator
+builds a promise, and the simulator lists an invented close ref. No store or verifier
+of a promise looks at what the field names.
 
 **Volume scope.** A participant applies a promise to every volume of its
 predecessor authority and writes one file per volume. It acknowledges only

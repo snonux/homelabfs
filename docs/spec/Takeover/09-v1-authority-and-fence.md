@@ -1,8 +1,11 @@
 # Ownership, fencing and takeover, part 9 of 10: v1 appendix: authority, serving and native fence policy
 
 > **What:** part 9 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 3572-4001 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the fixed-owner v1 appendix: authority scope,
+> lines 3572-4001 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: the verifier
+> joins guest launch and daemon launch, and a recorded attestation outlives a
+> recovery launch; both rules are in part 8.
+> **When:** for the fixed-owner v1 appendix: authority scope,
 > explicit serving authority and the native-vm-stop-v1 fence policy (SN18,
 > SN19, the SSH executor and enrolment of s15, and the remaining slices
 > of 8b5; its store is in [Fence broker store](../Fence-store.md)). **Sections:** Appendix: scoped fixed-owner v1 design and evidence;

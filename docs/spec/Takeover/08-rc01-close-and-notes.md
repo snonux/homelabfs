@@ -1,14 +1,18 @@
 # Ownership, fencing and takeover, part 8 of 10: RC01 P4-P7, decision summary, RC07 and RC08 notes
 
 > **What:** part 8 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 3199-3571 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for promise monotonicity, session rights, the
-> per-domain close handshake, detected versus fence-completed records and
-> RC07/RC08. **Sections:** Graph rule for promise monotonicity (P4); A new
-> incarnation cannot revive old session rights (P5); Per-domain close
-> handshake (P6); Detected versus fence-completed records (P7); RC01 decision
-> summary; RC07 implementation notes; and 1 more. This summary is not
-> normative; the text below decides.
+> lines 3199-3571 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: what counts as
+> detection (P7), and the section on proofs and requests: one close per old launch,
+> guard continuity, a proof belongs to one attempt, guest launch and daemon launch,
+> bytes first and one nonce per operation.
+> **When:** for promise monotonicity, session rights, the
+> per-domain close handshake, detected versus fence-completed records, which proof
+> or request a step may use, and RC07/RC08. **Sections:** Graph rule for promise
+> monotonicity (P4); A new incarnation cannot revive old session rights (P5);
+> Per-domain close handshake (P6); Detected versus fence-completed records (P7);
+> Proofs and requests in the steps (T2); RC01 decision summary; RC07 implementation
+> notes; and 1 more. This summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ### Graph rule for promise monotonicity (P4)
@@ -217,8 +221,9 @@ the code is behind, the attempt refuses or waits, and no daemon runs the control
 yet.
 
 <a id="t2-close-per-launch"></a>
-**One close per old launch (`C4`, `S3`, `I5`).** Under one attempt an old launch is
-closed in exactly one of two ways:
+**One close per old launch (`C4`, `S3`, `I5`).** For `SEQUENCER` and `COLD`; a
+`PARTNER` attempt keeps its [own inventory](06-rc02-steps-and-partner-trigger.md#amendment-of-rc01-p6-for-partner).
+Under one attempt an old launch is closed in exactly one of two ways:
 
 - **by its own answers:** that very launch answered `CLOSED(P)` for every right
   and domain that the inventory lists for it, and the answers are in the
@@ -369,7 +374,7 @@ test. No such log exists outside tests, so the record version stays 1.0.
 
 | ID | Decision |
 | --- | --- |
-| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/`): promise files `p<epoch20>-<term20>.hfsp` (`HFSNPRM`) and etcd-derived counter files `c<epoch20>-<term20>.hfsc` (`HFSNPRC`). One transition uses common counters across all members (RC10/RC02 obligation) and issues one promise per predecessor authority. Floor synced before the report embedding it. Stream copies inside close reports are evidence only. No kind 16. |
+| P1 | Promise floor lives in the control root (`promise-v1/…/<volume>/`): promise files `p<epoch20>-<term20>.hfsp` (`HFSNPRM`) and etcd-derived counter files `c<epoch20>-<term20>.hfsc` (`HFSNPRC`). One transition uses common counters across all members (RC10/RC02 obligation) and issues one promise per predecessor authority. Floor synced before the report embedding it. Stream copies inside close reports are evidence only. No kind 16. `Exclusions` lists the last selected certificates and proves no close (P1e, T2). |
 | P2 | Order within one `(Cluster, RecoveryGeneration)`, resolved from the retained predecessor authority: both counters strictly rise; equal counters with different promise bytes conflict; equal counters against a counter floor need a fresh `GetGrant` match; exhaustion needs an operator and a new generation. |
 | P3 | Startup floor from control root, own-stream report promises and a linearizable `GetGrant` per volume; a stream above the control root quarantines; a higher grant writes a counter floor; etcd unreachable waits. Checkpoints never touch the store; floor evidence in checkpoints is RC05's. |
 | P4 | `VerifyNormalGraph` rules G-P1 to G-P5, one promise per predecessor, one generation per graph; in-graph consistency only. |

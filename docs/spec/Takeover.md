@@ -1,19 +1,24 @@
 # Ownership, fencing and takeover
 
 > **What:** the all-origin ownership, fencing, takeover and closure recovery
-> contract (safety spec, unimplemented): recovery unit and transition state
+> contract (safety spec; its parts exist as libraries, no daemon runs a takeover): recovery unit and transition state
 > machine, restart and readiness (R17), promotion and returning owner (fr3),
 > full-cluster restart and accept-loss (RC04), the crash-transition controller
 > (RC02), promise persistence and domain close (RC01), and the scoped
-> fixed-owner v1 appendix. **When:** before touching internal/takeover,
-> internal/fence, the transition controller, promotion or accept-loss; load
+> fixed-owner v1 appendix. **When:** before touching internal/recovery,
+> internal/fencebroker, internal/coord reservations, promotion or accept-loss; load
 > only the part that holds your section. **Parts:** 10, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
 <!-- kept text below, unchanged (task v55) -->
 
-Status: all-origin recovery contract, `gz3`, 2026-10-31. **Unimplemented.**
+Status: all-origin recovery contract, `gz3`, 2026-10-31. **No takeover runs in a
+daemon.** Parts exist as libraries and in the simulator: `internal/recovery`
+(`transition`, `fence`, `promise`, `selection`, `promotion`, `fullrestart`, `rejoin`
+and others) and `internal/fencebroker`. The daemon uses some of them, such as the
+promise floor, only under keys that are off by default. Each part below says what is implemented. (Until 2026-12-24 this line said
+"Unimplemented", and the summary named packages that do not exist.)
 This section and the linked [normal protocol](Replication-protocol.md) govern
 normal recovery. The v1 appendix below preserves its original assumptions,
 representation and bounded evidence; its storage-majority/single-owner-stream
@@ -27,9 +32,11 @@ production migration or loss-selection permission.
 ## Parts
 
 Split on 2026-12-17 (task v55) from this file at commit `3f20c935`. The parts
-hold the rest of the old text unchanged except rebased links; `python3
-tools/docs/split_doc.py verify docs/spec/Takeover.md` proves it. Line numbers
-cited elsewhere refer to the old single file: find them in the last column.
+hold the rest of the old text, moved unchanged except for links and corrected in places
+since, so `split_doc.py verify` now lists differences. Line numbers cited elsewhere refer to the old single file: find them in
+the last column. The corrections of 2026-12-24 (T2), where two texts contradicted each
+other, are marked in place; most are in
+[part 8](Takeover/08-rc01-close-and-notes.md#proofs-and-requests-in-the-steps-t2).
 
 | Part | Sections | Old lines |
 |---|---|---|
@@ -40,7 +47,7 @@ cited elsewhere refer to the old single file: find them in the last column.
 | [5. RC04 generations and loss record; RC02 entry and record](Takeover/05-rc04-generations-rc02-entry.md) | Generation-scoped request identity; Loss namespace in normal3; Normal3 loss record; R08 and R09 simulation step lists; RC16 implementation decisions; Consistency with the dz3 model; Which v1 controller rules stay normative; Entry into the transition; Controller record layout | 1908-2417 |
 | [6. RC02: R10 step list, partner trigger and codecs](Takeover/06-rc02-steps-and-partner-trigger.md) | Transition step list (R10); Partner-trigger step scoping (RC02b); Closure-wide coordination key codec; Forwarded report and transition manifest; Admin status fields; Open after RC02 | 2418-2764 |
 | [7. RC09/RC12 decisions; RC01 promise persistence (P1)](Takeover/07-rc09-rc12-rc01-promise-store.md) | RC09 controller skeleton decisions; RC12 materialize and install decisions; Where a participant persists its promise (P1) | 2765-3198 |
-| [8. RC01 P4-P7, decision summary, RC07 and RC08 notes](Takeover/08-rc01-close-and-notes.md) | Graph rule for promise monotonicity (P4); A new incarnation cannot revive old session rights (P5); Per-domain close handshake (P6); Detected versus fence-completed records (P7); RC01 decision summary; RC07 implementation notes; RC08 implementation notes | 3199-3571 |
+| [8. RC01 P4-P7, decision summary, RC07 and RC08 notes](Takeover/08-rc01-close-and-notes.md) | Graph rule for promise monotonicity (P4); A new incarnation cannot revive old session rights (P5); Per-domain close handshake (P6); Detected versus fence-completed records (P7); Proofs and requests in the steps (T2); RC01 decision summary; RC07 implementation notes; RC08 implementation notes | 3199-3571 |
 | [9. v1 appendix: authority, serving and native fence policy](Takeover/09-v1-authority-and-fence.md) | Appendix: scoped fixed-owner v1 design and evidence; Authority and transition scope; Explicit serving authority; no clock lease assumption; Approved isolated fence policy: native-vm-stop-v1 | 3572-4001 |
 | [10. v1 appendix: controller state, promises, rejoin, validation](Takeover/10-v1-controller-and-validation.md) | Durable controller state and resumable steps; Promise and history-selection rules; Activation, partner changes and rejoin; All-node reboot and exceptional recovery; Model and validation obligations | 4002-4379 |
 
@@ -112,6 +119,7 @@ Every heading of the old single file under its old anchor, so links to
   - <a id="a-new-incarnation-cannot-revive-old-session-rights-p5"></a>[A new incarnation cannot revive old session rights (P5)](Takeover/08-rc01-close-and-notes.md#a-new-incarnation-cannot-revive-old-session-rights-p5)
   - <a id="per-domain-close-handshake-p6"></a>[Per-domain close handshake (P6)](Takeover/08-rc01-close-and-notes.md#per-domain-close-handshake-p6)
   - <a id="detected-versus-fence-completed-records-p7"></a>[Detected versus fence-completed records (P7)](Takeover/08-rc01-close-and-notes.md#detected-versus-fence-completed-records-p7)
+  - <a id="proofs-and-requests-in-the-steps-t2"></a>[Proofs and requests in the steps (T2)](Takeover/08-rc01-close-and-notes.md#proofs-and-requests-in-the-steps-t2)
   - <a id="rc01-decision-summary"></a>[RC01 decision summary](Takeover/08-rc01-close-and-notes.md#rc01-decision-summary)
   - <a id="rc07-implementation-notes"></a>[RC07 implementation notes](Takeover/08-rc01-close-and-notes.md#rc07-implementation-notes)
   - <a id="rc08-implementation-notes"></a>[RC08 implementation notes](Takeover/08-rc01-close-and-notes.md#rc08-implementation-notes)
