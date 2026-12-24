@@ -146,7 +146,7 @@ holds. Each choice is
      *Left to 4d:* the wire: a feature bit for B's word, and the certificates beside a
      grant and ahead of one. A sends them ahead at the latest after 256 slots, so that
      neither its RAM nor one message grows without a bound while B is the M of nothing.
-   - *4d, the joining:* the exported switch, `ClaimTransactionOrder` no longer shuts
+   - *4d, the joining* ([part 6](06-one-order-joining.md) decides the details): the exported switch, `ClaimTransactionOrder` no longer shuts
      out ordinary writes, and the engine's own serials go in the same merge; the
      simulation of mixed histories. The service names the session of each request, and
      4d says who keeps a successor's Machine from granting a write before its first run
