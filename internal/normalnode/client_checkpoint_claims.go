@@ -80,16 +80,23 @@ func (b base) last() uint64 {
 // checkpoint that ends before lowest-1 is of no use, where lowest is the first slot of
 // which the view still has the claim: nobody would have the claims in between. So the look
 // goes back no further than the view reaches, and stops at once if the view gave claims up.
-func (e *checkpointEvidence) lastWhole(ctx context.Context, lowest uint64) (b base, err error) {
+//
+// If only the baseline of the current one is damaged, its list of claim artifacts comes from
+// memory: after a full retirement nobody else has it. Each artifact is read all the same.
+func (e *checkpointEvidence) lastWhole(ctx context.Context, lowest uint64, ids []logicalview.RecoveryIdentity) (b base, err error) {
 	if e.current == nil {
 		return b, nil
 	}
 	for at := *e.current; at.Manifest.Cut.Slot.Serial+1 >= lowest; {
 		b.Baseline, err = readContent(ctx, e.store, at.Manifest, &e.p.decoded)
+		whole := err == nil
+		if !whole {
+			whole = e.p.remembered(ctx, e, at.Digest, ids, &b.Baseline)
+		}
 		if ctx.Err() != nil {
 			return b, ctx.Err()
 		}
-		if err == nil {
+		if whole {
 			b.found = true
 			return b, nil
 		}
@@ -117,7 +124,7 @@ func (e *checkpointEvidence) newClaims(ctx context.Context, state logicalview.Re
 	for claims[lowest-1].Evidence != nil {
 		lowest--
 	}
-	b, err := e.lastWhole(ctx, lowest)
+	b, err := e.lastWhole(ctx, lowest, state.Identities)
 	if err != nil {
 		return err
 	}

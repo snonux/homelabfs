@@ -8,7 +8,7 @@
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, claim artifacts, what a pass reads, capture at A, decisions, the survey, evidence for a snapshot barrier
+> artifact, claim artifacts, what a pass reads, healing, capture at A, decisions, the survey, evidence for a snapshot barrier
 > (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
@@ -35,6 +35,7 @@ cluster's, the closure's) that group or others can write is refused with
 | `manifest-<D>` | the closure checkpoint object (E6) with digest D |
 | `CURRENT` | the pointer to the published manifest |
 | `tmp-<32 hex digits>` | a file being written; never read, and removed by the next open |
+| `damaged-<name>-<16 hex digits>` | a copy of a damaged file, with the start of its hash, for inspection; never read, never removed |
 
 An `ArtifactRef` names its artifact by the hexadecimal SHA-256 of its bytes,
 which fits the 64 bytes of `[a-z0-9-]` that E6 allows. The same content is
@@ -78,7 +79,7 @@ The rule: **a published pointer never names bytes that are not durable.**
   the open goes on. A store that is refused keeps every file.
 - Cancellation is honored up to the rename and not between it and its sync.
 - An existing file must hold exactly the same bytes; one that differs is
-  `ErrCorrupt` and never replaced. A missing file that a durable one names is
+  `ErrCorrupt` and never replaced; the one exception is [healing](#healing). A missing file that a durable one names is
   `ErrCorrupt` too, not absence.
 - Open verifies the pointer and the current manifest in full, and only presence,
   mode and size of the artifacts. `Get` and `VerifyArchive` read every byte.
@@ -211,6 +212,21 @@ streams, **once**; it does not hold them.
 - **Cost,** simulated disk, writes of 16 KiB, slot 320: 0.22 s instead of 0.81, 22 reads instead of 41. Known claims come at about 460 MB/s, decoded
   ones at 95. Most of the rest is decoding the streams, and it still grows with the history.
 - **The lease** (`VerifyArchive`) takes a baseline of version 2 only with all its claim artifacts, each decoded.
+
+### Healing
+
+Of the producer beside clients with `all_origin_retirement` (9d5, 6c5c; [why](../design/Core-client-retirement.md#when-the-view-is-full)): its store
+(`OpenHealing`) is the only one that writes over a name that exists.
+
+- **What allows it:** the file is the store's own kind (mode 0600, one link, at most 1 GiB), it was read to its end, and its length or hash is not that of
+  the right bytes. Nothing changes for whole bytes, a read error, another mode, a second link or a missing file.
+- **The steps:** right bytes to `tmp-`, synced; copy of the damaged bytes, as far as that works; one line in the log with name, length, hash and copy (at most 4 different ones an hour, the rest are counted);
+  rename over the name; directory synced. A failure or a kill leaves the damaged file or the right one. It is no `ErrUncertain`, and the next pass
+  repeats it. Until the directory is synced, every call of the store tries that first and fails without it: a crash could bring the damage back.
+- **Where from:** `Put` and `Publish` from the caller's bytes; `Mend` both manifests, `Point` the pointer, from what the store knows.
+- **The pointer** has no hash for a name. It is written after the files are proven, if it is damaged or that of the checkpoint before (a lost write).
+  A whole one that names a checkpoint which this lifetime does not know stays, and is refused.
+- **After `ErrUncertain`** the next open gets what the last store knew and puts manifest and pointer right; an artifact of a wrong length is left to the pass.
 
 ## Capture at A
 

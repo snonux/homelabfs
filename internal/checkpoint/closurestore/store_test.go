@@ -110,7 +110,9 @@ func (w *witness) Rename(ctx context.Context, from, to string) error {
 		if err := w.Simulator.Rename(ctx, from, to); err != nil {
 			return err
 		}
-		w.unlinked[to] = true
+		if !strings.Contains(to, "/"+damagedPrefix) { // a copy that nothing names
+			w.unlinked[to] = true
+		}
 		return nil
 	})
 }

@@ -346,9 +346,10 @@ func TestClaimRangeAfterTheLastProven(t *testing.T) {
 	}
 }
 
-// A damaged manifest does not end the store after a retirement. The checkpoint after it
-// cannot be proven, for want of its predecessor (6c0), but its claims are whole, and the
-// one after that builds on them and is proven.
+// A damaged manifest does not end the store after a retirement. The lifetime that wrote it
+// heals it (6c5c). For another one the checkpoint after it cannot be proven, for want of its
+// predecessor (6c0), but its claims are whole, and the one after that builds on them and is
+// proven.
 func TestClaimsBehindADamagedManifest(t *testing.T) {
 	for _, again := range []bool{false, true} {
 		w := newClaimWorld(t, 9370, 256)
@@ -358,11 +359,17 @@ func TestClaimsBehindADamagedManifest(t *testing.T) {
 		w.more(2)
 		w.damageAtPublication("HFSN")
 		w.more(1)
-		if err := w.p.pass(t.Context()); !errors.Is(err, errNotProven) || w.p.observed().Published != 3 {
-			t.Fatalf("after the damaged manifest: %v", err)
-		}
+		before := fmt.Sprintf("/manifest-%x", w.p.observed().Current)
+		w.mustPass(w.p)
+		w.provenAt(w.p, w.disk, 6)
 		if again {
+			if damage(t, w.disk.Simulator, before, nil) != 1 {
+				t.Fatal("no such file")
+			}
 			w.restart()
+			if err := w.p.pass(t.Context()); !errors.Is(err, errNotProven) || !strings.Contains(err.Error(), "the one before it") {
+				t.Fatalf("after the damaged manifest: %v", err)
+			}
 		}
 		w.more(1)
 		w.mustPass(w.p)

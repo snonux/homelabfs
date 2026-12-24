@@ -104,8 +104,9 @@ type Node struct {
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
-	earlier       earlierFinding  // guarded by installMu once the node has started
-	closed        bool            // guarded by mu
+	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
+	earlier       earlierFinding
+	closed        bool // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
 }
@@ -276,7 +277,12 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
-	return n.repl.Install(authority)
+	// The install looks at the disk once more. What only that look meets, a read error,
+	// holds the node back as the first look does.
+	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) {
+		return err
+	}
+	return nil
 }
 
 // startCarrier builds the SessionCarrier when c.Carrier asks for one and

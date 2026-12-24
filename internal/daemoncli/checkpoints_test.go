@@ -290,6 +290,23 @@ func TestCheckpointsEachHangIsLogged(t *testing.T) {
 	r.want(t, faultEnd+` operation="checkpoint pass"`, 1)
 }
 
+// Two damaged files are two lines, also if they differ only in their names, whatever used
+// up the producer's lines. The same damage again is none.
+func TestCheckpointsEachHealingIsLogged(t *testing.T) {
+	r := newFaultRig()
+	report := r.s.checkpointReport()
+	for i := range maxFaultLines {
+		report(errors.New("cause " + string(rune('a'+i))))
+	}
+	for range 2 {
+		for file := range 2 {
+			report(fmt.Errorf("%w: artifact-%064x had 7 bytes", normalnode.ErrCheckpointHealing, file))
+		}
+	}
+	r.want(t, "a damaged file is written again", 2)
+	r.want(t, fmt.Sprintf("artifact-%064x", 1), 1)
+}
+
 // Only the producer's errors are compared without their numbers: a peer's address
 // stays a part of the cause.
 func TestCauseOfOtherOperations(t *testing.T) {

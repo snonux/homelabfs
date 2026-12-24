@@ -169,7 +169,8 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // forgets the closure statuses (forgetStatusLocked). A failed
 // install (an authority the Authorizer refuses, or A's read source failing)
 // leaves no authority installed anywhere: neither here nor in the
-// Authorizer, whose expectations are cleared too. A retention pass in progress
+// Authorizer, whose expectations are cleared too. Only one that is refused for
+// the data on the disk changes nothing (installChanging). A retention pass in progress
 // is stopped first, and Install waits for it to end (authorityLease); calls
 // that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
@@ -187,15 +188,18 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 // lock before ctx ends, failed or not, starts a new generation. Every way to an
 // authority comes through here, a transition too, so with the client path the disk is
 // asked here once more (6a): the node of a new A may never have published itself, and
-// would show an empty view beside the data. The look is before the lock, since it reads.
+// would show an empty view beside the data. The look is before the lock, since it reads,
+// and so before anything is touched: a refusal leaves the installed authority and its
+// sessions as they are, like a request that never came.
 func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
 	}
-	var refused error
 	if r.earlier != nil {
-		refused = r.earlier(ctx, authority)
+		if err := r.earlier(ctx, authority); err != nil {
+			return 0, err
+		}
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -212,7 +216,7 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
-	err = r.replaceLocked(authority, hash, refused)
+	err = r.replaceLocked(authority, hash)
 	installed := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
@@ -222,19 +226,15 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	return generation, err
 }
 
-// replaceLocked puts authority in the place of the installed one. If it fails, or was
-// refused before, none is installed.
-func (r *Replication) replaceLocked(authority record.NormalAuthority, hash record.Hash, refused error) error {
+// replaceLocked puts authority in the place of the installed one. If it fails, none is
+// installed.
+func (r *Replication) replaceLocked(authority record.NormalAuthority, hash record.Hash) error {
 	r.authority, r.reads = nil, nil
 	if r.hash != hash {
 		r.confirmed = nil // what a node showed holds for one authority only
 	}
-	r.resetRolesLocked(hash) // the previous install's roles are released first
-	var reads *sequencer.ReadServer
-	err := refused
-	if err == nil {
-		reads, err = r.newReadsLocked(authority) // before the Authorizer sees it
-	}
+	r.resetRolesLocked(hash)                  // the previous install's roles are released first
+	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
 	if err == nil {
 		err = r.auth.Install(authority)
 	}

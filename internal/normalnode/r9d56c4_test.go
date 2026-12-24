@@ -69,7 +69,8 @@ func (w *r9d56c4World) command(n int) {
 }
 
 // r9d56c4State is a view's state without what a restore changes by design: live claims
-// become retired IDs, and marks of the backing are not in a checkpoint's cut.
+// become retired IDs, and marks of the backing are not in a checkpoint (6c5, Z4): a
+// restored view must have none, which its caller checks.
 func r9d56c4State(t *testing.T, view *logicalview.Store, w *claimWorld) string {
 	t.Helper()
 	s, err := view.CheckpointState(t.Context(), w.ledger[len(w.ledger)-1].Evidence.Selected)
@@ -77,6 +78,7 @@ func r9d56c4State(t *testing.T, view *logicalview.Store, w *claimWorld) string {
 		t.Fatal(err)
 	}
 	s.Claims = nil
+	s.Frontiers.Installed, s.Frontiers.Durable = nil, nil
 	for i := range s.Identities {
 		if s.Identities[i].State == 2 {
 			s.Identities[i].State = 3
@@ -141,6 +143,9 @@ func TestR9d56c4RestoreIsTheLiveView(t *testing.T) {
 			view, err := w.restore(k.whole)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if f := view.Frontiers(); f.Installed != nil || f.Durable != nil {
+				t.Fatal("the restored view has a backing")
 			}
 			if r9d56c4State(t, view, w.claimWorld) != r9d56c4State(t, w.closureOfA().view, w.claimWorld) {
 				t.Fatal("the restored view is not A's")
