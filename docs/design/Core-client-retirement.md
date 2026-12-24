@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and eight sub-slices with their tests. Design only; nothing here is built.
+> and eight sub-slices with their tests. Design only; 6c0 alone is built, on its own branch.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
 > findings; What is retired and by whose word; What a retired claim still answers; The
@@ -54,8 +54,9 @@ authority over an old store, waits for 6e). Sub-slice 6c0 does it, and retires n
 
 - *F1: published is not readable.* `closurestore.Open` compares an artifact's size only.
   One changed byte goes unnoticed, and once the view gave its claims up by that file, every
-  later checkpoint is refused. So a checkpoint counts only when it is **proven**: manifest
-  and baseline were read back from the disk and decoded, in this lifetime. That happens
+  later checkpoint is refused. So a checkpoint counts only when it is **proven**: its manifest,
+  its predecessor's (without it nobody can verify the manifest) and the baseline were read
+  back from the disk and verified, in this lifetime. That happens
   after each publication and for the one found at the first open. One that fails is reported, and
   the next slot makes a new one due: the view still has every claim, so it replaces the
   damaged file completely. 6c5 reads it back once more right before it retires.

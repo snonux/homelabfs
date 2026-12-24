@@ -472,7 +472,7 @@ waiting capture before each step: behind a full queue the next slot opens in the
 - The store only grows: old checkpoints, and what a failed try left. It shares the disk
   with the journals, so it can help to fill it.
 - An install of another authority, and `Close`, wait for a pass on a disk that hangs, as with
-  the gated producer. Clients do not. Nothing in the daemon shows it yet (6c0).
+  the gated producer. Clients do not. A pass of more than 30 s is reported while it runs (6c0).
 - A node of the authority whose stream A has no copy of, or a failed copy, stops the
   publishing until it is there again. A's log names it.
 - On a disk with a store the check of 6a counts its files as data. A's own frames beside
