@@ -287,7 +287,8 @@ An unknown outcome is reconciled by linearizable reads, as for `Allocate`:
 retry invents a predecessor revision, and nothing is deleted. A reservation or
 activation key authorizes starting or continuing the transition only; every
 gate in Takeover still applies. A daemon reads `activations/<volume>` once in
-`STARTING` as a hint, never per operation.
+`STARTING` as a hint, never per operation; the
+[etcd watch](Replication-protocol-W1-config.md#etcd-watch-ad5-t1) reads it for its report only.
 
 ### RC10 implementation decisions
 

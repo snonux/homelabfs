@@ -220,3 +220,35 @@ func TestEtcdWatchEndIsNoOutage(t *testing.T) {
 		t.Fatalf("%+v after %d calls:\n%s", s, e.quorum+e.single, log.String())
 	}
 }
+
+// The same with real clients and an endpoint that nobody listens on: sixty
+// rounds leave no goroutine, and so no connection, behind.
+func TestEtcdWatchLeavesNothingBehind(t *testing.T) {
+	ca, cert, key := newEtcdPKI(t).client(t)
+	config := coord.EtcdConfig{Cluster: uuidN(1), Capability: coord.Daemon, Endpoints: []string{closedEndpoint(t)}, CAFile: ca, CertFile: cert, KeyFile: key,
+		DialTimeout: 30 * time.Millisecond, RequestTimeout: 30 * time.Millisecond, Quiet: true}
+	before := goroutines()
+	w, _ := watchOf(&scriptedEtcd{}, 1)
+	w.open = func(ctx context.Context) (etcdReader, error) { return coord.NewEtcd(ctx, config) }
+	w.reopened = func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	var err error
+	if w.client, err = w.open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 60 {
+		w.round(t.Context())
+	}
+	if s := w.observed(); s.State != etcdNoAnswer {
+		t.Fatalf("%+v", s)
+	}
+	if err := w.close(); err != nil {
+		t.Fatal(err)
+	}
+	if left := newGoroutines(before, 0); len(left) != 0 {
+		t.Fatalf("%d goroutines left:\n%s", len(left), strings.Join(left, "\n\n"))
+	}
+}
