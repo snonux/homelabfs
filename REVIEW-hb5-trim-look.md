@@ -42,7 +42,8 @@ at what the open slot keeps.
 **L3. The question before a release is no reservation (test).** `ownRelease` asks for three files and writes one; the intent and the anchor
 come passes later, when the others have confirmed, and ask nobody. In between the next stream asks the same question. With 5 small files above
 the slot B wrote three releases in one round (own, earlier, copy); 9 files are due. By the sizes of `write_floor.go` the open slot loses
-2(k-1) files with k releases waiting, and k is the number of streams that have a trim due: from what is kept, 14 releases and most of the slot.
+2(k-1) files with k releases waiting, and k is the number of streams that have a trim due: from what is kept 13 releases pass, and by those sizes
+their intents and anchors are more than the slot.
 In the test nothing is lost, since the unlinks of one trim come before the intent of the next and tmpfs gives the room back at once; real
 files are also far smaller than 130 KiB. `TestLookShowsSeveralReleasesTakeTheRoomOfOne`. *Cure:* ask for `ownRelease` plus two files for each
 release of this node that still waits, or begin no second one below what is kept.
