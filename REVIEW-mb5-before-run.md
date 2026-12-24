@@ -101,3 +101,36 @@ It refuses just as much, but is neither damage nor an incident and writes nothin
 | `python3 tools/quickset.py` on `05e55d7e` | PASS, 267 s, lint included. It notes two tests that are gone since `main`: my gap tests of F1 and F2, turned round by their cures. The merge has to say so |
 
 Not run: the full suite, the author's own runs, anything on f3 or on FreeBSD.
+
+# Second part: the cures, and the longer time of a recorded exit
+
+Under review: `mb5-recorded-stop-2` at `d67adef4` and its further commit `be656e3e`. Tests: branch
+`mb5-review-last-look-tests` at `d2cb6259`. H1 to H4 and the takeover specs are in `REVIEW-mb5-authorizer.md`, fifth part, with the
+two conditions that remain, K1 and K2.
+
+**Verdict: PASS.** J1, J2a and J2b are cured, and the further commit does what was decided. No new condition here.
+
+| | Result | How I know |
+|---|---|---|
+| J1 | cured | An early refusal leaves the exit open; the first refusal after the time ends it. Without the cure the turned test fails |
+| J2a | cured | The runbook says when the way back closes, and that the new programs then go in again |
+| J2b | cured | A newer record has its own error, and nothing is written beside it. Without either half the turned test fails. A damaged one is still damage |
+
+J2a has the limit that I named: builds that exist already still call the newer record corrupt.
+
+## `be656e3e`: 120 s from the later of two starts
+
+| Attack | Result |
+|---|---|
+| f3 was away for long, and the same **request** comes instead of `EndExpired` | the exit stays open for 120 s from the start of the broker |
+| The broker starts again and again, 20 times, each time within its 120 s | the exit stays open, the guest blocked, and no stop is sent. The first broker that lives for 120 s ends it |
+| The broker has run for an hour when the request comes | the operation has its own 120 s and no more |
+| The clock goes back by a nanosecond after a refusal | it ends at once, although the broker is young |
+| No exit was recorded | the bound from the stored start holds (the author's test, read, and run once with mine) |
+
+**One limit, which the text has:** if the clock of f3 is behind when the broker process starts, one refusal is final and the proof
+is lost (`TestAClockThatIsBehindMakesOneRefusalFinal`). The spec says that the process may start only when the clock is set. **Step 8 has
+to enforce that**, because nothing in this code can see it.
+
+**Remark, no condition:** the runbook gives a person 120 s to put an inventory or an authorization right. That is short. It could say that a new
+start of the broker process, before they are over, gives another 120 s.
