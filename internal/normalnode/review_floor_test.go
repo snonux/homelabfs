@@ -15,9 +15,14 @@ import (
 
 // Second look of the review of the write floor (REVIEW-hb5-floor.md): what A asks in which order
 // since the plan also compares itself with the request. The ledger comes first, then the floor,
-// then the comparison. A known ID is "known" whatever the disk has. A request that is refused by
+// then the comparison. With the permanent ledger a known ID is "known" whatever the disk has. A request that is refused by
 // the floor or by the comparison leaves nothing behind, and its ID can be used again.
 func TestReviewLedgerThenFloorThenComparison(t *testing.T) {
+	t.Run("ledger", func(t *testing.T) { reviewOrder(t, 9970, true) })
+	t.Run("no ledger", func(t *testing.T) { reviewOrder(t, 9971, false) })
+}
+
+func reviewOrder(t *testing.T, seed uint64, ledger bool) {
 	var free atomic.Uint64
 	var asked, broken atomic.Int64
 	free.Store(1 << 40)
@@ -28,9 +33,17 @@ func TestReviewLedgerThenFloorThenComparison(t *testing.T) {
 		}
 		return vfs.Space{Free: free.Load()}, nil
 	}, simLimits)
+	limits := simLimits
+	if ledger {
+		limits = ledgerLimits(64)
+	}
 	// Only A plans, so only A has this disk.
-	c := newClientWorldLimited(t, 9970, ClientOptions{ReadTimeout: gcWait, HolderWait: testHolderWait}, ledgerLimits(64), func(rc *RoleConfig) {
-		rc.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, room} }
+	var planner clientWrites
+	c := newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: gcWait, HolderWait: testHolderWait, Retirement: ledger}, limits, func(rc *RoleConfig) {
+		rc.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner {
+			planner = clientWrites{p, room}
+			return planner
+		}
 	})
 	a, b := c.file(roleC, "a"), c.file(roleC, "b")
 	c.net.settle()
@@ -44,7 +57,9 @@ func TestReviewLedgerThenFloorThenComparison(t *testing.T) {
 		if code != want || !c.quiescent() || c.published() != slots || c.frames(roleA) != frames {
 			t.Fatalf("%s: %v, not %v; A free %v, slot %d of %d, %d frames of %d", what, code, want, c.quiescent(), c.published(), slots, c.frames(roleA), frames)
 		}
-		c.enters()
+		if ledger {
+			c.enters()
+		}
 	}
 	set(low, 0)
 	before := asked.Load()
@@ -57,29 +72,41 @@ func TestReviewLedgerThenFloorThenComparison(t *testing.T) {
 	refused("the disk does not say", c.asks(roleC, right, a), fsapi.Unavailable)
 	set(room.floor(), 0)
 	refused("another plan at the floor", c.asks(roleC, wrong, b), fsapi.Unavailable)
+	refused("another plan with the same ID", c.asks(roleC, wrong, b), fsapi.Unavailable)
 	if code := c.asks(roleC, right, a); code != fsapi.OK {
 		t.Fatalf("the same ID at the floor: %v", code)
 	}
 	c.net.settle()
-	c.enters()
 	slots, frames = c.published(), c.frames(roleA)
 	known := c.unlinks(roleB, "b", b)
 	known.Operation = right.Operation
+	// Without the permanent ledger the plan would find the ID only after the floor, so a low disk
+	// hides it. No origin sends a request twice (replication/origin/resume.go), so nobody hears it.
 	for _, d := range []struct {
 		free   uint64
 		silent int64
-	}{{1 << 40, 0}, {low, 0}, {0, 0}, {0, 1}} {
+		plain  fsapi.Errno // without the ledger
+	}{{1 << 40, 0, fsapi.Stale}, {low, 0, fsapi.NoSpace}, {0, 0, fsapi.NoSpace}, {0, 1, fsapi.Unavailable}} {
 		set(d.free, d.silent)
-		before := asked.Load()
-		refused("a known ID", c.asks(roleB, known, b), fsapi.Stale)
-		if asked.Load() != before {
+		before, want := asked.Load(), d.plain
+		if ledger {
+			want = fsapi.Stale
+		}
+		refused("a known ID", c.asks(roleB, known, b), want)
+		if ledger && asked.Load() != before {
 			t.Error("the disk was asked for a known ID")
+		}
+		// A hears of a known ID before it plans. The planner alone says the same.
+		if _, err := planner.PlanExact(t.Context(), nil, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Unlink}, right.Operation, fsapi.ObjectID{}, nil); ledger && !errors.Is(err, fsapi.Stale) {
+			t.Errorf("the planner with %+v: %v", d, err)
 		}
 	}
 	set(1<<40, 0)
 	c.writes(roleB, "of B")
 	c.writes(roleC, "of C")
-	c.enters()
+	if ledger {
+		c.enters()
+	}
 }
 
 // Shows what no floor stops: the node that trims appends its own release, whatever its disk has.
