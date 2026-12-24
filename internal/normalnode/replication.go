@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -140,6 +141,7 @@ type Replication struct {
 	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh       bool          // sessions with every admitted node (joinMesh)
 	clients    bool          // the client path runs (startClient)
+	keyMissing atomic.Bool   // A's checkpoints need all_origin_retirement (checkpointer.understands)
 	closed     bool
 
 	lease authorityLease // excludes a retention pass; taken before mu

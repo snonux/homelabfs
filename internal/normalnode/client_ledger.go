@@ -59,10 +59,14 @@ func (r *Replication) Ledger() (use logicalview.LedgerUse, view fsapi.UUID, ok b
 	return cl.view.Ledger(), cl.view.Generation(), true
 }
 
-// adminLedger is Ledger for the admin socket, or nil.
+// adminLedger is Ledger for the admin socket, or nil. An A whose store needs the ledger,
+// and that has none, says so: it publishes nothing.
 func (r *Replication) adminLedger() *admin.Ledger {
 	u, _, ok := r.Ledger()
 	if !ok {
+		if r.keyMissing.Load() && r.clientClosure() != nil {
+			return &admin.Ledger{State: "MISSING(all_origin_retirement)"}
+		}
 		return nil
 	}
 	return &admin.Ledger{State: LedgerState(u), IDs: u.IDs, Objects: u.Objects, Limit: u.Limit, Percent: u.Percent(), WithoutEffect: u.WithoutEffect}

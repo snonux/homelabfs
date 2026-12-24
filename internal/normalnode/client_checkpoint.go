@@ -118,6 +118,11 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	release, err := p.reservePass(a, cl)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if due, err := p.due(ctx, a, generation, cl); err != nil {
 		return err
 	} else if !due {
@@ -145,7 +150,8 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 // touches the disk.
 func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, generation uint64, cl *closure) (bool, error) {
 	k, ok := cl.published.Newest()
-	if !ok || k.Slot.Serial < p.slots {
+	enough := p.dueAfter(cl)
+	if !ok || k.Slot.Serial < enough {
 		return false, nil
 	}
 	if err := p.r.SnapshotCurrent(generation); err != nil {
@@ -161,11 +167,13 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	}
 	serial := current.Manifest.Cut.Slot.Serial
 	if !p.proven(current.Digest) {
-		if err := p.prove(ctx, a, store); err != nil {
+		if err := p.prove(ctx, a, store); errors.Is(err, errRetirementKey) {
+			return false, err
+		} else if err != nil {
 			return p.replaces(ctx, serial, k.Slot.Serial, err)
 		}
 	}
-	return k.Slot.Serial >= serial+p.slots, nil
+	return k.Slot.Serial >= serial+enough, nil
 }
 
 // clientCut is what a capture takes from A's memory, all of one moment: the
@@ -244,7 +252,12 @@ func (p *checkpointer) awaitCut(ctx context.Context, a record.NormalAuthority, c
 // captureBeside reads the streams behind cut and names the artifacts. A's frames
 // below the cut's end, and a copy's, never change.
 func (e *checkpointEvidence) captureBeside(ctx context.Context, cl *closure, cut clientCut) (view ckpt.View, meta ckpt.Meta, err error) {
-	if e.state, err = e.wholeLedger(ctx, cut.state, cut.Cut); err != nil {
+	if e.p.ranged() {
+		err = e.newClaims(ctx, cut.state, cut.Cut)
+	} else {
+		e.state, err = e.wholeLedger(ctx, cut.state, cut.Cut)
+	}
+	if err != nil {
 		return view, meta, err
 	}
 	if err := e.awaitCopies(ctx, cut.Covered); err != nil {
@@ -316,28 +329,20 @@ func coveredBy(k record.OrderedSlot, frame []byte) (bool, error) {
 // wholeLedger returns state with exactly one resolved claim for each slot from 1
 // to k. A retirement takes claims out of the view and keeps only their IDs; those
 // are carried over from the current checkpoint. A slot that neither has refuses
-// the checkpoint: whoever retired it had no proof of it.
+// the checkpoint: whoever retired it had no proof of it. This is version 1; newClaims does
+// the same for version 2.
 func (e *checkpointEvidence) wholeLedger(ctx context.Context, state logicalview.RecoveryState, k record.SelectedRef) (logicalview.RecoveryState, error) {
-	claims := map[uint64]logicalview.Claim{}
-	for _, c := range state.Claims {
-		slot := c.Stage.Slot
-		if _, twice := claims[slot.Serial]; twice || !resolvedUpTo(c, k.Slot) {
-			return state, fmt.Errorf("%w: slot %d is in doubt, above the cut or there twice", errLedger, slot.Serial)
-		}
-		claims[slot.Serial] = c
+	claims, err := claimsUpTo(state.Claims, k)
+	if err != nil {
+		return state, err
 	}
 	if uint64(len(claims)) < k.Slot.Serial {
 		if err := e.carryRetired(ctx, claims, state.Identities, k.Slot); err != nil {
 			return state, err
 		}
 	}
-	for serial := uint64(1); serial <= k.Slot.Serial; serial++ {
-		if _, ok := claims[serial]; !ok {
-			return state, fmt.Errorf("%w: slot %d is missing", errLedger, serial)
-		}
-	}
-	if claims[k.Slot.Serial].Evidence.Selected != k {
-		return state, fmt.Errorf("%w: the last claim is of another cut", errLedger)
+	if err := everySlot(claims, 1, k); err != nil {
+		return state, err
 	}
 	state.Claims = state.Claims[:0:0]
 	for _, c := range claims {
@@ -345,6 +350,33 @@ func (e *checkpointEvidence) wholeLedger(ctx context.Context, state logicalview.
 	}
 	slices.SortFunc(state.Claims, func(a, b logicalview.Claim) int { return bytes.Compare(a.Stage.Claim[:], b.Stage.Claim[:]) })
 	return state, nil
+}
+
+// claimsUpTo returns the claims of a view by slot. Each must be resolved, of a slot up to k,
+// and there once.
+func claimsUpTo(all []logicalview.Claim, k record.SelectedRef) (map[uint64]logicalview.Claim, error) {
+	claims := map[uint64]logicalview.Claim{}
+	for _, c := range all {
+		slot := c.Stage.Slot
+		if _, twice := claims[slot.Serial]; twice || !resolvedUpTo(c, k.Slot) {
+			return nil, fmt.Errorf("%w: slot %d is in doubt, above the cut or there twice", errLedger, slot.Serial)
+		}
+		claims[slot.Serial] = c
+	}
+	return claims, nil
+}
+
+// everySlot wants a claim for each slot from first to k, the last one for k's very cut.
+func everySlot(claims map[uint64]logicalview.Claim, first uint64, k record.SelectedRef) error {
+	for serial := first; serial <= k.Slot.Serial; serial++ {
+		if _, ok := claims[serial]; !ok {
+			return fmt.Errorf("%w: slot %d is missing", errLedger, serial)
+		}
+	}
+	if claims[k.Slot.Serial].Evidence.Selected != k {
+		return fmt.Errorf("%w: the last claim is of another cut", errLedger)
+	}
+	return nil
 }
 
 // claimRetired is the identity state of a retired claim (logicalview.Retire).
@@ -363,11 +395,16 @@ func (e *checkpointEvidence) carryRetired(ctx context.Context, claims map[uint64
 	if err != nil {
 		return err
 	}
+	return carry(claims, before.State.Claims, ids, k)
+}
+
+// carry adds to claims those of before that the view retired, as ids says.
+func carry(claims map[uint64]logicalview.Claim, before []logicalview.Claim, ids []logicalview.RecoveryIdentity, k record.OrderedSlot) error {
 	retired := map[fsapi.UUID]bool{}
 	for _, id := range ids {
 		retired[id.ID] = id.State == claimRetired
 	}
-	for _, c := range before.State.Claims {
+	for _, c := range before {
 		serial := c.Stage.Slot.Serial
 		if now, ok := claims[serial]; ok {
 			if now.Stage.Claim != c.Stage.Claim {

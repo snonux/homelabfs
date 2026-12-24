@@ -455,6 +455,43 @@ func TestPublishCanceledAtEveryStep(t *testing.T) {
 	}
 }
 
+// An artifact that the manifest does not name itself, such as one with claims, must be
+// durable too: made by this store, or read back and verified by it. Being there is not
+// enough, and a damaged one is never enough.
+func TestPublishWantsArtifactsBeside(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 5)
+	ctx := t.Context()
+	base, err := f.s.Put(ctx, []byte("baseline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := f.s.Put(ctx, []byte("claims"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := beside
+	unknown.Name, unknown.SHA256 = strings.Repeat("ab", 32), record.Hash(bytes.Repeat([]byte{0xab}, 32))
+	m := f.manifest(base, nil)
+	if _, err := f.s.Publish(ctx, m, nil, beside, unknown); !errors.Is(err, ErrRefused) {
+		t.Fatalf("without the second one: %v", err)
+	}
+	if f.s, err = f.reopen(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Get(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(ctx, m, nil, beside); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a file that this store never looked at: %v", err)
+	}
+	if _, err := f.s.Get(ctx, beside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(ctx, m, nil, beside); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPublishRefusals(t *testing.T) {
 	f := newFixture(t, vfs.Config{}, 7)
 	archive, err := f.s.Archive(t.Context(), testStream, f.src)

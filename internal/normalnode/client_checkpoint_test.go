@@ -115,12 +115,34 @@ func (c *clientWorld) chain(disk *vfs.Simulator) (out []publishedCheckpoint) {
 			break
 		}
 		k.state, k.files, k.whole = b.State, b.Snapshot, b
+		if b.Ranged() {
+			if k.whole, k.state.Claims, err = readClaims(c.t.Context(), s, b); err != nil {
+				break
+			}
+		}
 		out, at = append(out, k), before
 	}
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	return out
+}
+
+// readClaims reads the claim artifacts that b names from s. The baseline that it returns
+// has them in memory, so a test can restore it when s is gone.
+func readClaims(ctx context.Context, s *closurestore.Store, b baseline.Baseline) (baseline.Baseline, []logicalview.Claim, error) {
+	kept := map[string][]byte{}
+	for _, r := range b.Ranges {
+		raw, err := s.Get(ctx, r.Artifact)
+		if err != nil {
+			return b, nil, err
+		}
+		kept[r.Artifact.Name] = raw
+	}
+	b = b.ClaimsFrom(func(_ context.Context, ref record.ArtifactRef) ([]byte, error) { return kept[ref.Name], nil })
+	var claims []logicalview.Claim
+	err := b.EachClaim(ctx, func(claim logicalview.Claim) error { claims = append(claims, claim); return nil })
+	return b, claims, err
 }
 
 // claims are A's resolved claims in the order of their slots.

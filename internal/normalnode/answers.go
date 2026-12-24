@@ -182,6 +182,15 @@ func (t *answers) Newest() (record.SelectedRef, bool) {
 // bytes again stays incomplete: the memory role, which must then keep the slot, answers
 // with the first frame, and repeat takes PUBLISHED from the cut (PublishedLog.again).
 func (t *answers) finish(e logicalview.Evidence, accepted []byte) error {
+	result, err := record.NormalReference(e.Result)
+	if err != nil {
+		return err
+	}
+	return t.finishAt(e.Selected.Slot.Serial, result, accepted)
+}
+
+// finishAt is finish for the slot serial and the origin's result, by its reference.
+func (t *answers) finishAt(serial uint64, result record.NormalRef, accepted []byte) error {
 	r, err := record.DecodeNormal(accepted)
 	if err != nil {
 		return err
@@ -191,12 +200,12 @@ func (t *answers) finish(e logicalview.Evidence, accepted []byte) error {
 		return err
 	}
 	p, ok := r.Payload.(record.MemoryAcceptance)
-	if result, err := record.NormalReference(e.Result); err != nil || !ok || p.Target != result {
+	if !ok || p.Target != result {
 		return fmt.Errorf("normalnode: not the acceptance of the published result: %w", fsapi.Invalid)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	old := t.serials[e.Selected.Slot.Serial]
+	old := t.serials[serial]
 	if old == nil || old.complete {
 		return nil
 	}

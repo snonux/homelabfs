@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -83,6 +84,49 @@ func (s *catchUpCluster) latest(m int) (serial uint64, b baseline.Baseline) {
 		s.t.Fatal(err)
 	}
 	return c.Manifest.Cut.Slot.Serial, b
+}
+
+// With the key all_origin_retirement, and the ledger and budget that the daemon gives it,
+// A publishes version 2: its memory has room for a pass, each checkpoint writes the new
+// claims alone, and a reader finds every slot in the artifacts. Nothing is retired yet.
+func TestCheckpointsWithThePermanentLedger(t *testing.T) {
+	s := newCheckpointCluster(t)
+	for m := range s.configs {
+		s.configs[m].AllOriginRetirement = true
+		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+	}
+	s.run(everyFourSlots())
+	for round := range uint64(2) {
+		for n := range 6 {
+			s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", round, " ", n)))
+		}
+		s.await("a checkpoint", func() bool { o := s.checkpoints(0); return o.Published > round && o.Err == nil })
+	}
+	s.stop()
+	serial, b := s.latest(0)
+	last := b.Ranges[len(b.Ranges)-1]
+	if serial < 8 || len(b.Ranges) < 2 || last.Last != serial || len(b.State.Claims) != 0 || uint64(len(b.State.Identities)) != serial {
+		t.Fatalf("a checkpoint at %d with ranges %v and %d IDs", serial, b.Ranges, len(b.State.Identities))
+	}
+	if claims := s.claimsOf(0, b); claims != serial {
+		t.Fatalf("%d claims of %d slots", claims, serial)
+	}
+}
+
+// claimsOf reads the claim artifacts of b in daemon m's store and counts the claims.
+func (s *catchUpCluster) claimsOf(m int, b baseline.Baseline) (n uint64) {
+	s.t.Helper()
+	disk := s.disk(m)
+	defer func() { _ = disk.Close() }()
+	store, err := closurestore.Open(s.t.Context(), disk, s.auth.Cluster, s.auth.Closure)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := b.ClaimsFrom(store.Get).EachClaim(s.t.Context(), func(logicalview.Claim) error { n++; return nil }); err != nil {
+		s.t.Fatal(err)
+	}
+	return n
 }
 
 // A publishes while clients write, from the copies that the daemon really has,

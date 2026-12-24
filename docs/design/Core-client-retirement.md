@@ -457,7 +457,22 @@ The two reviews of this page (findings D1 to D7) are worked in: D1 in 6c2, D2 in
 - `TestLedgerAgainstTheOldMaps`: random steps against a plain map as the model.
 - `TestLedgerFitsTheArena`, with the limits of the daemon; `TestRestoreRetiredIdentities`.
 
-**6c4: claims written once.** Baseline version 2, claim artifacts, Restore. Needs 6c3; with the key.
+**6c4: claims written once. Built.** Baseline version 2, claim artifacts, Restore. Needs 6c3; with the key.
+The bytes are in [the producer's spec](../spec/Checkpoints-W3-producer.md#version-2-and-its-claim-artifacts). What differs from the text above, or was decided:
+- *The last whole one instead of the last proven one.* The range starts after the newest checkpoint whose baseline and
+  claims are read back whole **in this very pass**, also if it was proven before. Its manifest need not be provable: a
+  damaged manifest also keeps the one *after* it from being proven (6c0), and nobody can walk back past it. With D6 to the letter
+  one damaged manifest after a retirement would have ended the store, with every claim whole on the disk
+  (`TestClaimsBehindADamagedManifest`). What may be *retired* does not change: only what a proven checkpoint holds.
+- *A checkpoint that goes bad after its proof* loses the proof at the next pass that builds on it, and the log says so once.
+- *Each pass reads all claim artifacts twice*, before it writes and in the proof: 20 artifacts of 210 KB in 0.07 s. It grows
+  with the history: near a full ledger, about 430 MB each time (calculated).
+- *The claims in Restore* are checked as the view would check them, and only those of K's own authority: the limits and rules of an
+  earlier one are not known there. The answers table is built by `restoreAnswers`; nobody but tests calls it.
+- *The receipt floor* is in the format and must be zero. The rule of D3 is `Baseline.ReplayFloor`.
+- *The memory of a pass* is reserved, and V3 is in: [the ledger's page](Core-client-ledger.md).
+
+Its tests, beside those for the memory, V3 and the seeded model:
 - `TestBaselineV2RoundTrip`, `TestBaselineV1StillReads`, `TestBaselineChainOfBothVersions`.
 - `TestProducerWithoutTheKeyOverV2`: it refuses the store by name and writes nothing; 6b's format could not
   carry the earlier claims. The status says that the key is missing.
@@ -537,6 +552,9 @@ Each is the one that fails closed or does less.
 
 ## Still open
 
+0. *From 6c4.* The order of two authorities in the ranges, and whether an earlier one had more slots than its ranges say,
+   cannot be checked: the lineage has fence hashes, not authority hashes. For 6e; until then the producer refuses another
+   authority's store. And reading everything twice in each pass is for 6c5 to weigh against its measurement.
 1. *Request IDs* of the clients: `RETIRED_ID` on the wire, and a floor per session. Without the floor a
    volume ends at 32,768 mutations: a condition for any use beyond tests.
 2. *A capture from the checkpoint before* instead of A's whole stream (the 256 MiB).

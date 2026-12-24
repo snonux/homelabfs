@@ -519,13 +519,13 @@ acceptance need besides.
 
 It is per authority, in RAM, never drops an entry, and is in the budget since 6c3. **Built, key
 `all_origin_retirement`:** 6c2, the memory role releases a published slot ([release](Core-client-release.md)); 6c3,
-the permanent ledger of IDs, which refused requests do not fill ([ledger](Core-client-ledger.md)). No limit falls yet.
+the permanent ledger of IDs ([ledger](Core-client-ledger.md)); 6c4, claims written once ([design](Core-client-retirement.md)). No limit falls yet.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
-holds it makes every later checkpoint refuse. `logicalview.Restore` takes a baseline with
-carried claims (their IDs have state 3) only with the key (6c3), and refuses one with more claims than
-`Limits.Claims`; 6c4 must teach it that. The view gives up its claims, but the
-baseline does not, so each checkpoint grows with the volume's history. `Versions` in the
+holds it makes every later checkpoint refuse. With the key a baseline of version 2 (6c4) names
+its claims in artifacts of their own, and Restore takes any number of them, as retired. In version 1,
+without the key, the baseline has them all and Restore refuses more than
+`Limits.Claims`. `Versions` in the
 baseline is K's alone.
 
 6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
@@ -534,7 +534,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c3 are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 are built.
 
 | # | Content | Proof |
 |---|---|---|

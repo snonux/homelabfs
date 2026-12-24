@@ -16,6 +16,7 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
 const (
@@ -184,7 +185,16 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 	p.obs.Current, p.obs.Proven, p.obs.ProvenCut = current.Digest, record.Hash{}, 0
 	p.mu.Unlock()
 	serial := current.Manifest.Cut.Slot.Serial
-	if err := readBack(ctx, a, store, current.Digest); err != nil {
+	b, err := readBaseline(ctx, a, store, current.Digest)
+	if err == nil || b.Ranged() { // also with a damaged claim artifact
+		if err := p.understands(b); err != nil {
+			return err
+		}
+	}
+	if err == nil {
+		err = store.Named(ctx)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err() // a stop, or another authority: no damage
 		}
@@ -196,36 +206,51 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 	return nil
 }
 
-// readBack reads the manifest d, that of its predecessor and every byte of its
-// baseline from the disk, and verifies them. A manifest can only be verified beside
-// its predecessor's: one that follows a damaged manifest is not proven either, but
-// the one after it is. The pointer comes last: d is known here from memory, and a
-// later lifetime knows it from there alone.
+// readBack reads all of the current checkpoint d from the disk (readBaseline). The
+// pointer comes last: d is known here from memory, and a later lifetime knows it from
+// there alone.
 func readBack(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash) error {
-	c, err := store.Checkpoint(ctx, d)
-	if err != nil {
-		return err
-	}
-	in := ckpt.Inputs{Authority: a}
-	if before := c.Manifest.Predecessor; before != nil {
-		b, err := store.Checkpoint(ctx, *before)
-		if err != nil {
-			return fmt.Errorf("the one before it: %w", err)
-		}
-		in.Predecessor = &b.Manifest
-	}
-	m, err := ckpt.VerifyObject(c.Object, d, in)
-	if err != nil {
-		return err
-	}
-	raw, err := store.Get(ctx, m.Baseline)
-	if err != nil {
-		return err
-	}
-	if _, err = baseline.Decode(m, raw); err != nil {
+	if _, err := readBaseline(ctx, a, store, d); err != nil {
 		return err
 	}
 	return store.Named(ctx)
+}
+
+// readBaseline reads the manifest d, that of its predecessor and every byte of its
+// baseline and of its claim artifacts from the disk, and verifies them. A manifest can
+// only be verified beside its predecessor's: one that follows a damaged manifest is not
+// proven either, but the one after it is. With an error for a claim artifact the baseline
+// itself, which is whole, comes too.
+func readBaseline(ctx context.Context, a record.NormalAuthority, store *closurestore.Store, d record.Hash) (b baseline.Baseline, err error) {
+	c, err := store.Checkpoint(ctx, d)
+	if err != nil {
+		return b, err
+	}
+	in := ckpt.Inputs{Authority: a}
+	if before := c.Manifest.Predecessor; before != nil {
+		p, err := store.Checkpoint(ctx, *before)
+		if err != nil {
+			return b, fmt.Errorf("the one before it: %w", err)
+		}
+		in.Predecessor = &p.Manifest
+	}
+	m, err := ckpt.VerifyObject(c.Object, d, in)
+	if err != nil {
+		return b, err
+	}
+	return readContent(ctx, store, m)
+}
+
+// readContent reads and verifies what m names: the baseline and its claim artifacts.
+func readContent(ctx context.Context, store *closurestore.Store, m record.ClosureCheckpoint) (b baseline.Baseline, err error) {
+	raw, err := store.Get(ctx, m.Baseline)
+	if err != nil {
+		return b, err
+	}
+	if b, err = baseline.Decode(m, raw); err != nil || !b.Ranged() {
+		return b, err
+	}
+	return b, b.ClaimsFrom(store.Get).EachClaim(ctx, func(logicalview.Claim) error { return nil })
 }
 
 // proven reports whether prove succeeded for d in this lifetime.
@@ -233,6 +258,23 @@ func (p *checkpointer) proven(d record.Hash) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.obs.Proven == d
+}
+
+// disprove takes the proof of the current checkpoint d back, which was whole in this
+// lifetime and is not any more, and tells it. Nobody may rest on it from now on.
+func (p *checkpointer) disprove(d record.Hash, serial uint64, damage error) {
+	p.mu.Lock()
+	was := p.obs.Proven == d
+	if was {
+		p.obs.Proven, p.obs.ProvenCut = record.Hash{}, 0
+	}
+	p.mu.Unlock()
+	if !was {
+		return // the proof failed before, and that was told
+	}
+	p.telling.Lock()
+	defer p.telling.Unlock()
+	p.tell(fmt.Errorf("%w any more, at slot %d: %w", errNotProven, serial, damage))
 }
 
 // replaces decides about a current checkpoint at serial that could not be read

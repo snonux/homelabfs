@@ -75,13 +75,11 @@ called retired, and a live ID whose claim is lost. Without the key it refuses st
     and `New` knows only what is in a baseline. `ad5` must build one.
   - *Transactions* are not in it. Their claims are derived from the transaction's ID and are not the operation of a
     grant. They exclude the client path today; who lifts that must enter them as well.
-- **`6c4`**: `Restore` still refuses more claims than the view takes; and a checkpoint writes the whole ledger as JSON,
-  about 14 MB each time at a full one, while the producer's encoding is in no budget. The compact form is part of 6c4.
-  So is **a checkpoint at the stop**: one is due only after 16 new slots, and a full ledger gives no more.
-  Up to 15 published slots, and their IDs, then stay out of the last checkpoint for good. They are in the
-  journals, so nothing is lost, but this volume is about to be copied away. With a full ledger any published slot above
-  the current checkpoint's makes one due. Test: a ledger that fills 1, 15 and 16 slots after a checkpoint; the
-  last checkpoint has every ID, and no further one is written.
+- **`6c4`, built.** A checkpoint has the ledger in binary form: 2.2 MB at a full one instead of about 14 MB of JSON. What a pass of
+  the producer needs is reserved first, in the memory pool: 25.4 MB with the daemon's limits, of which at most 21 MB were
+  measured with a full ledger and 63 large claims. Without room the pass fails, and no client is refused for it.
+  **A checkpoint at the stop:** with a full ledger any published slot above the current checkpoint's makes one due, not only
+  the 16th, so the last checkpoint has every ID (`TestLastSlotsBeforeTheStop`).
 - **`6c5`**: until the view retires, it takes at most 63 claims, so the daemon cannot fill this ledger yet. No limit falls with
   6c3; only refused requests stop costing one.
 - **The key, once on, stays on for good for that volume**, however few entries it has. Without it `Restore` refuses more

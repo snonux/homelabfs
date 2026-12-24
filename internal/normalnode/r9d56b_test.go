@@ -50,8 +50,14 @@ func (c *clientWorld) r9Reader(disk *vfs.Simulator) (serials []uint64, err error
 		if err != nil {
 			return serials, err
 		}
-		if _, err := baseline.Decode(m, raw); err != nil {
+		b, err := baseline.Decode(m, raw)
+		if err != nil {
 			return serials, err
+		}
+		if b.Ranged() { // version 2 keeps its claims in artifacts of their own
+			if _, _, err := readClaims(ctx, s, b); err != nil {
+				return serials, err
+			}
 		}
 		serials, at = append(serials, m.Cut.Slot.Serial), before
 	}
