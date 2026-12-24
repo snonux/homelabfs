@@ -343,6 +343,19 @@ class SmokeProbeTest(unittest.TestCase):
                     self.enter_with(lines, mnt_id=mnt_id)
                 self.assertEqual(os.listdir(self.directory.name), [])
 
+    def test_odd_mount_elsewhere_stops_the_probe_before_a_write(self):
+        # REVIEW cw3: the kernel escapes neither a carriage return nor a byte that is
+        # not UTF-8. One such mount anywhere in the guest refuses the approved one:
+        # closed, but with an error that does not name the cause.
+        record = self.approve_mount()
+        path = os.path.join(self.directory.name, "mountinfo")
+        for odd in (b"/mnt/a\rb", b"/mnt/a\xffb"):
+            with self.subTest(odd):
+                with open(path, "wb") as out:
+                    out.write(record.encode() + b"24 1 0:9 / " + odd + b" rw - tmpfs x rw\n")
+                with open(path, encoding="utf-8") as lines, self.assertRaises(ValueError):
+                    probe_module.mounts_at(self.probe.volume["guest_mount"], lines)
+
     def test_old_protocol_or_export_is_refused(self):
         for holder, key, value in ((self.probe.request, "protocol", "hfs-live-v1"),
                                    (self.probe.volume, "export", "hfs-smoke-unit-fake")):
