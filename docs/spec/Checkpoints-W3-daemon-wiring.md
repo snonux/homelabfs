@@ -429,9 +429,9 @@ add up its own writes (decided 2026-12-24). This holds for what was measured: an
 that others write to at the same time was not.
 
 A node that stays below the floor falls behind. Nothing trims yet, so the others keep every frame for it, and only more disk helps.
-With trims, **a low node trims for itself first**, which needs nothing that it lacks: the others take the releases of its own streams, and
+With trims, **a low node trims for itself first**, which needs nothing that it lacks while it is the only low one: the others take the releases of its own streams, and
 for a copy that lags it keeps the newest checkpoint of each replica that lies within the copy, beside the newest one. With that room it takes
-the ordinary frames it lacks and the others' releases behind them; until then their trims wait. **A node with nothing sealed that a
+the ordinary frames it lacks and the others' releases behind them; until then their trims wait. **Two low nodes wait for each other**, each for the other's copy of its release, until one gets room (nothing is lost; to be cured before the first trim). **A node with nothing sealed that a
 checkpoint covers needs more disk.** So may one that was restarted while low: those older checkpoints are in memory only.
 
 ## Before any lease holder
