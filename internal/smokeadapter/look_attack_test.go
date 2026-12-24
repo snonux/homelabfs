@@ -63,7 +63,7 @@ func ownersThatDiffer(t *testing.T) {
 	}
 }
 
-// F1: the look lets go of the volume's lock before the removal begins. What happens after
+// F2: the look lets go of the volume's lock before the removal begins. What happens after
 // its parts, here while the last of them runs, is not seen.
 func afterTheLookToday(t *testing.T) {
 	for name, tc := range map[string]struct{ then, gone string }{
@@ -103,7 +103,7 @@ func (m *machines) endByHand() {
 	}
 }
 
-// F2: the list of names is split at blanks, so a name of blanks alone is not seen.
+// F3: the list of names is split at blanks, so a name of blanks alone is not seen.
 func blankNameToday(t *testing.T) {
 	for _, name := range []string{volumeAt + "/ ", volumeAt + "/volume/\n"} {
 		m := fakeMachinesWithAgent(t)
@@ -115,7 +115,7 @@ func blankNameToday(t *testing.T) {
 	}
 }
 
-// F3: the log is copied before the removal, which does not compare it again.
+// F4: the log is copied before the removal, which does not compare it again.
 func logGrowsAfterCopyToday(t *testing.T) {
 	m := fakeMachinesWithAgent(t)
 	m.mustCreate(t)
