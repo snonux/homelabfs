@@ -184,3 +184,75 @@ func TestNoDamageHidesBehindAnInterruptedWrite(t *testing.T) {
 		t.Errorf("%d answers", met)
 	}
 }
+
+// K2 once more: the later launch was stopped before, so the attested tombstone holds no grant any more, but
+// its revision is not that of the revocation. The first check takes this proof too;
+// the recorded stop refuses it (TestAStoppedGrantIsNotForgotten).
+func TestKnownGapTheFirstCheckTakesAnEndSeenAfterALaterLaunch(t *testing.T) {
+	t.Parallel()
+	r := unproven(t, true)
+	if err := errors.Join(r.giveUp(oldLaunch(0)), r.authorize(freshLaunch())); err != nil {
+		t.Fatal(err)
+	}
+	later := request(t, 0, 2)
+	later.Target.Launch = freshLaunch()
+	mustComplete(t, r, encode(t, later))
+	res := mustComplete(t, r, encode(t, request(t, 0, 3)))
+	if err := verifier(t, r).Verify(fenceAtt(res, oldLaunch(0))); err != nil {
+		t.Errorf("%v: the gap is closed", err)
+	}
+}
+
+// The longer time of a recorded exit, for the request sent again: a broker that starts again and again
+// keeps the exit open and the guest blocked, sends nothing, and the first one that runs for 120 s ends it.
+func TestABrokerThatStartsAgainAndAgain(t *testing.T) {
+	t.Parallel()
+	raw := encode(t, request(t, 0, 1))
+	r := observedRig(t, raw)
+	r.exec.inventoryErr = errGone
+	stops := r.exec.stopCalls
+	for range 20 {
+		r.clock.Advance(TotalBudget - time.Second)
+		r.restart()
+		r.clock.Advance(TotalBudget - time.Second)
+		if res, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCollateral) || res.Outcome != 0 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if err := r.b.CheckLaunch(uid(0x10), freshLaunch()); !errors.Is(err, ErrInhibited) {
+			t.Fatal(err)
+		}
+	}
+	r.clock.Advance(time.Second)
+	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Unknown || r.exec.stopCalls != stops {
+		t.Errorf("%+v %v, %d stops", res, err, r.exec.stopCalls-stops)
+	}
+}
+
+// A broker that runs for long gives a later operation no more than its own 120 s, and a clock that went back
+// between two looks ends the recorded exit although the broker has just started.
+func TestTheLongerTimeHasItsBounds(t *testing.T) {
+	t.Parallel()
+	for _, back := range []bool{false, true} {
+		r := newRig(t)
+		r.clock.Advance(time.Hour)
+		r.exec.exitAfter = 0
+		looks := 0
+		r.exec.onLook = func() {
+			if looks++; looks == 4 {
+				r.exec.inventoryErr = errGone
+			}
+		}
+		raw := encode(t, request(t, 0, 1))
+		if _, err := r.b.Submit(t.Context(), raw); !errors.Is(err, ErrCollateral) {
+			t.Fatal(err)
+		}
+		if back {
+			r.clock.Advance(-time.Nanosecond)
+		} else {
+			r.clock.Advance(TotalBudget)
+		}
+		if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Unknown {
+			t.Errorf("back %v: %+v %v", back, res, err)
+		}
+	}
+}
