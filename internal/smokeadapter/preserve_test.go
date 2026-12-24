@@ -118,7 +118,7 @@ func TestPreservationAfterACleanL10(t *testing.T) {
 	}
 	m.preserves(t)
 	n := len(m.sent(t))
-	if r, err := m.step(t, "L10"); err != nil || r.Success || !strings.Contains(r.Message, noHostHealth) || !r.PreservedFailedData || !slices.Equal(m.since(t, n), []string{"views-after", "stop", "kept"}) {
+	if r, err := m.step(t, "L10"); err != nil || r.Success || !strings.Contains(r.Message, noFacts) || !r.PreservedFailedData || !slices.Equal(m.since(t, n), []string{"views-after", "stop", "kept"}) {
 		t.Fatalf("%q, %v, %q", r.Message, err, m.since(t, n))
 	}
 	m.adapter.health = health

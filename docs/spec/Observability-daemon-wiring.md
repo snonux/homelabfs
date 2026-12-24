@@ -2,8 +2,8 @@
 
 > **What:** which metrics and alerts the daemon wires today, behind one key.
 > **When:** before you turn metrics on, change a family or an alert, or ask why
-> a volume warns. **Sections:** turning it on, what the daemon emits, alert
-> rules, when a volume fills its history, remaining slices. The summary is not
+> a volume warns. **Sections:** turning it on, what the daemon emits, what
+> it says of its use and its host, alert rules, when a volume fills its history, remaining slices. The summary is not
 > normative.
 
 Part of [Observability](Observability.md), which stays normative for families,
@@ -20,7 +20,7 @@ With `all_origin` it needs `all_origin_admin`, whose socket answers it; `serve`,
 no sampler and `metrics` stays an unrecognized operation, denied and audited.
 There is no network listener with or without it. One thing is kept with the key
 absent: the worker's progress mark, one clock read and two atomic stores per
-operation, which nothing then reads.
+operation, which nothing then reads. So is the sum of the used bytes.
 
 - The admin operation `metrics` is Read level, authorized like `status`, not
   audited and without control fields. Its reply is the one exception to the
@@ -79,6 +79,7 @@ operation, which nothing then reads.
 | `homelabfs_csi_guest_refused` | the last CSI `Stage` | `nfs-serve` with `guest_vm` only | absent |
 | `homelabfs_admin_state` | `fsservice.Status` | yes | from the closure status |
 | history use, unreclaimable orphans (`ec5`) | `fsservice.Status.History`, also `history` in the admin status | yes | absent (no volume worker) |
+| `homelabfs_used_bytes`, `homelabfs_disk_bytes`, `homelabfs_history_disk_bytes`, `homelabfs_disk_age_seconds` | [below](#what-the-daemon-says-of-its-use-and-its-host) | yes | absent (no volume worker) |
 | other readiness families | `recovery.Status` of the installed closure | absent | with `all_origin_readiness` |
 | `homelabfs_journals_left` | `Node.MetricsObservation` | absent | with `all_origin_retention`, while a round runs |
 | frontier, retention and lag, placement | none wired | absent | absent |
@@ -93,6 +94,46 @@ unknown status claims none. Without that key readiness is absent, not 0.
 retention (except `HomelabFSJournalsLeftLow`), lag, admission, journal dataset, frontier and placement rules are
 silent, which does not mean healthy. No rule notices a node whose textfile was
 never written: the stale-file rule needs a first run.
+
+## What the daemon says of its use and its host
+
+Members of `nfs-status`, at its top level and in `host`; the first four also as
+`homelabfs_` families. A member that is not known is **absent, never 0**. No
+question scans the volume or waits for the worker or a disk.
+
+| Member | Meaning |
+| --- | --- |
+| `used_bytes` | What counts against `logical_bytes`, as in `df` on the guest: the sizes of all files, with holes, and of removed files until they are reclaimed. Current: copied before each answer to a command. |
+| `disk_bytes` | Blocks that the volume's directory takes, without the history: the present workspace, those of earlier starts (each start without `trim` leaves one) and the reservations. |
+| `history_disk_bytes` | Blocks that the journal's history takes. It grows with every write, also when `used_bytes` does not. |
+| `disk_age_seconds` | How long ago the look for these two began. |
+| `host.boot_id` | The kernel's random ID of this boot, 32 hexadecimal digits. Another one: the host was started again. |
+| `host.daemon_uptime_seconds` | How long this daemon runs, not the host. |
+| `host.daemon_memory_bytes` | What the daemon's Go runtime holds now. |
+| `host.daemon_memory_peak_bytes` | The most memory the kernel saw this process use. It never falls. |
+| `host.fs_total_bytes`, `host.fs_free_bytes` | The file system of the journal, as this daemon may use it. On ZFS the total is what the data set uses and may still use: a quota limits it, and so does what others take from the pool. Which of them does, the daemon does not know. |
+| `host.fs_age_seconds` | How long ago the file system was asked. |
+
+- **The disk is asked in the background**, by two goroutines, so a long look at the
+  directories delays no question to the file system: that one comes every 10 s, the
+  look every minute. The look reads the names and sizes of the files
+  of the present workspace and the journal, never their contents, and takes at most
+  a hundredth of the time, so after one of over 1.8 s `disk_age_seconds` can pass 180; earlier
+  workspaces are read once in a daemon's life. If a question hangs or is
+  refused, the last answer stays and its age grows: check the age. A young answer
+  does not prove a healthy disk: a suspended ZFS pool may answer from memory (not tried).
+- **After an unclean stop** `used_bytes` is exact: a start counts it from what it recovered,
+  so it is the sum of the recovered files. It can differ from the last answer
+  before the stop by commands that were not acknowledged. The disk numbers
+  are not carried over: they are absent until the first look, and the
+  workspace that the stop left behind then counts in `disk_bytes`.
+- Disk numbers are blocks, so compression makes them smaller than the data. ZFS
+  brings them up to date some seconds after a write; snapshots and copies are in none.
+- A blocked volume keeps its last `used_bytes`.
+- **Nothing here judges.** The daemon says nothing about other services, the pool's
+  health or the rest of the host's memory. Compare two answers: the same `boot_id`
+  and a grown uptime are the same run of host and daemon.
+- They are there under `nfs-serve`, and with `metrics` on; else nothing looks at the disk.
 
 ## Alert rules
 

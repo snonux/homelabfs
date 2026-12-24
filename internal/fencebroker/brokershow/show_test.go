@@ -66,7 +66,11 @@ func TestWordsOfAnOperation(t *testing.T) {
 		var out bytes.Buffer
 		r := &report{out: &out}
 		r.operation("guest", c.op, c.damaged)
-		r.start(false, c.damaged, []fencebroker.OpenOperation{c.op})
+		refused := map[record.UUID]bool{}
+		if c.damaged {
+			refused[c.op.Target.VM] = true
+		}
+		r.start(false, refused, []fencebroker.OpenOperation{c.op})
 		if r.err != nil || !strings.Contains(out.String(), c.say) || !strings.Contains(out.String(), c.run) {
 			t.Errorf("%s: %v\n%s", name, r.err, &out)
 		}

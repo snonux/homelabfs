@@ -100,8 +100,21 @@ func TestBNeedsEachCertificateBetween(t *testing.T) {
 	if err := take(next); !errors.Is(err, memory.ErrOrder) {
 		t.Fatalf("a slot beside the open one: %v", err)
 	}
-	if err := order.Learn(nil); !errors.Is(err, memory.ErrOrder) {
-		t.Fatalf("certificates beside an open slot: %v", err)
+	// What B knows may come again beside the open slot (C5 of the review of 4d), no other row.
+	for n := range len(raws) + 1 {
+		if err := order.Learn(raws[:n]); err != nil || order.Taken() != nil {
+			t.Fatalf("%d known certificates beside an open slot: %v", n, err)
+		}
+	}
+	above := w.grant(grantOptions{serial: 5, predecessor: &cuts[3], cuts: []record.NormalCut{}})
+	above.choose(2, nil)
+	accepted := above.choiceRef
+	accepted.Kind = record.NormalAcceptanceKind
+	above.resolve(2, accepted)
+	for name, c := range map[string][][]byte{"the open slot's own": append(slices.Clone(raws), above.selection), "another line": fork} {
+		if err := order.Learn(c); !errors.Is(err, memory.ErrOrder) {
+			t.Fatalf("%s beside an open slot: %v", name, err)
+		}
 	}
 	run(t, r, s, 2)
 	cut := s.selected()
