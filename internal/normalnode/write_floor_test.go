@@ -173,7 +173,7 @@ func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 			if w.trimmed(s.Stream()) != c.done {
 				t.Errorf("trimmed: %v, C: %+v", !c.done, node.current().receiver.Status(s.Stream()))
 			}
-			free.Store(1 << 40)
+			free.Store(node.roles.room.kept()) // no room for ordinary frames is needed to go on
 			w.finish(s.Stream())
 		})
 	}

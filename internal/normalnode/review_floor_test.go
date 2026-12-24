@@ -133,7 +133,7 @@ func TestReviewAReleaseAsksForRoom(t *testing.T) {
 			for _, low := range []uint64{0, limit - 1} {
 				free.Store(low)
 				for range 20 {
-					if p := w.pass(s); !errors.Is(p.err, ErrWriteFloor) || p.stop != nil {
+					if p := w.pass(s); !errors.Is(p.err, ErrWriteFloor) || p.stop != nil || p.trim.Changed {
 						t.Fatalf("%+v", p)
 					}
 					w.tick()
