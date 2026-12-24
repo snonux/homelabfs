@@ -176,7 +176,8 @@ func chains(t *testing.T, starts []int, length int, chain func(t *testing.T, fir
 
 // TestKillKeepsEveryAcknowledgement: a killed writer loses nothing, because
 // the kernel keeps what it wrote. So every volume is whole, also the one that
-// is killed again in its next start, and the judge refuses such rounds as
+// is killed again in its next start, or has a torn tail with every
+// acknowledgement in front of it (as JudgeCuts), and the judge refuses such rounds as
 // blunt: a kill is no power cut. A start may rebuild instead of standing at its
 // point, which the moment of the kill decides, but one at least has to stand
 // there: if none does, further chains get their chance.
@@ -221,11 +222,9 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			t.Fatalf("round %d: %+v", n, e.Acks)
 		}
 		for _, j := range e.Round.Jobs {
-			// A start rebuilds if a block was rewritten after the last
-			// checkpoint, and says so. That one reason is accepted; everything
-			// else has to stand at its point.
-			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0)) {
+			// What JudgeCuts accepts and no more: a rebuild for a rewritten
+			// block, or a start that met the torn tail of the volume before it.
+			if m := e.Acks.Missed[j.Name]; neverStood(e, j) {
 				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
@@ -233,8 +232,16 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
-				t.Errorf("round %d: %+v: %s", n, r, r.Block)
+			// A torn tail is no loss when every acknowledgement is in front of
+			// it (killResult, as judge.go); a lost acknowledgement always is.
+			torn, wrong := killResult(r)
+			if wrong == "" && r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
+				wrong = "rebuilt: " + r.Fallback
+			}
+			if wrong != "" {
+				t.Errorf("round %d: %s: %+v: %s", n, wrong, r, r.Block)
+			} else if torn {
+				t.Logf("round %d: %s: a torn tail at %d of %d, every acknowledgement in front of it", n, r.Job, r.Tail.At, r.Tail.Size)
 			}
 		}
 		all = append(all, e)
