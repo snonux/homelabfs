@@ -9,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/replication/verify"
 )
 
 // phases counts the slots of runs in the chain.
@@ -157,5 +158,39 @@ func TestReviewAWriteWithoutEvidenceCanBeDenied(t *testing.T) {
 	x.machine.CancelFrom(launchO2, uid(101))
 	if x.machine.InUse(uid(101)) {
 		t.Error("a cancel does not take it back")
+	}
+}
+
+// The view is behind by a write and a refused transaction: the write between them is not
+// taken for a slot without effect, whichever cut the proof starts from.
+func TestReviewAnUnseenWriteIsNeverSkipped(t *testing.T) {
+	x, _ := newSeen(t, true)
+	x.setup(launchO1)
+	x.settle()
+	x.write(launchO2, 1)
+	x.settle()
+	x.plans.reject = fsapi.DestinationExists
+	x.rename(launchO1, 1)
+	x.settle()
+	chain := x.chain()
+	write := len(setupKinds) // its index
+	for from := 0; from <= write; from++ {
+		var visible *record.SelectedRef
+		if from > 0 {
+			visible = chain[from-1].selected
+		}
+		for to := write + 1; to < len(chain); to++ {
+			c := verify.Config{Authority: x.authority, Frames: x.frames, Delegate: allow{}, Trusted: visible,
+				Transactions: &verify.Transactions{Frames: &engineFrames{x: x}, Runs: true}}
+			v, err := verify.New(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // a refusal is not remembered as a proof
+				if err := v.Descends(t.Context(), visible, chain[to].selected); err == nil {
+					t.Fatalf("slot %d is hidden between %d and %d", write+1, from, to+1)
+				}
+			}
+		}
 	}
 }
