@@ -209,8 +209,9 @@ are further keys allowed only with `all_origin:true` and read only by
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
   **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
-  directory only grows. A failure is in the log as `checkpoint producer`; clients do not
-  notice it. Each node may have it on or off.
+  directory only grows. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
+  notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
@@ -225,6 +226,19 @@ are further keys allowed only with `all_origin:true` and read only by
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
   A restarted A, which refuses its authority for the data on its disk, says both too.
   While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+
+### What a full disk does
+
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`.
+
+| Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | No byte left |
+|---|---|---|
+| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if even an empty disk is below it | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
+| `all_origin_client_io` | nothing stops | on that node new calls get `UNAVAILABLE` until a restart, and a write in flight `IO`: in doubt. If it is A, on every node, and a restarted A serves no data |
+| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | the same |
+| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. It goes on by itself once a checkpoint has room | as for client I/O |
+
+No acknowledged write is lost. The way out is more disk or a higher quota. Never delete journals or `closure-v3/`.
 
 ### When the checkpoint store stays shut
 

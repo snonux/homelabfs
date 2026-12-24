@@ -154,7 +154,7 @@ release frame always goes into the current own stream.
 | `checkpoints_blocked` | copies whose checkpoint waits for the own stream to roll ("Limits") |
 | `streams` | per stream: passes, trims, `through`, and of the last pass what blocked it, which replicas lack the release frame, and the error |
 | `omitted` | streams left out |
-| `archive` | free space, size and [limit](#the-archive-and-its-limit) of the disk with the journals, and `OK`, `FULL` or `UNKNOWN`: whether an archive would be written now |
+| `archive` | free space, size and [limit](#the-archive-and-its-limit) of the disk with the journals, and `OK`, `FULL`, `TOO_SMALL` or `UNKNOWN`. `OK`: at least the limit is free, and this node's last checkpoint was not refused for want of room (`refused` says why it was) |
 
 `refused_copies` is there without the key too, on every node, while there is such a copy: one that the node does not read, trim or count on.
 
@@ -223,8 +223,8 @@ path does not need it. An older A ends the session when its budget is full, whic
 
 ## The archive and its limit
 
-Trimmed frames live on only in the archive. Built: the limit at the gated producer and its line in
-`replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
+Trimmed frames live on only in the archive. Built: the limit at both checkpoint producers and its line
+in `replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
 
 **What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
 admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
@@ -232,20 +232,64 @@ the frames stay in the journal until a trim. Before the first trim every *replic
 and all that it names, read back on its own disk. A replica that is away stops the trim, not the writes.
 
 **The limit.** Archive and journals share a file system, and the archive may not take the room of the journals.
-Limit: 10 % of the file system, at least 4 GiB. A capture that would leave less, counting all it still has to
-archive, is refused **before it writes a byte or closes the gate** (the snapshot barrier holds its own gate
-already). So is one that cannot learn the free space, and below the limit also one with nothing new to archive.
-Baseline and manifest are not counted: they may go below the limit once, and then no other capture follows.
+Limit: 10 % of the file system, at most 16 GiB, but always at least **four of the largest checkpoints that this
+node can write**. The numbers and their reasons stand in one place, `archiveLimit` in `archive_room.go`:
+
+- *10 %* is room for the journals to grow while somebody sees to the disk.
+- *Four checkpoints*, for a small disk: one because its own bytes are not asked for and may go below the limit, one
+  for the frames of what a full view still took meanwhile, and half of the limit stays for the write floor. The largest is
+  worked out from the bounds of the view: 8.8 MB in a daemon, 14.9 MB with `all_origin_retirement`.
+- *16 GiB*, because a tenth of 10 TiB would stop checkpoints with 1 TiB free.
+
+| File system | Limit with `all_origin_retirement` | Which rule |
+|---|---|---|
+| 1 GiB | 102 MiB | 10 % |
+| 4 GiB | 410 MiB | 10 % |
+| 16 GiB | 1.6 GiB | 10 % |
+| 200 GiB | 16 GiB | the cap, from 160 GiB up |
+| under 567 MiB | 57 MiB | four checkpoints; without the key 34 MiB, under 336 MiB |
+
+`replication-lag` has `limit`, `free` and `total` under `archive`, and a `state`: `OK`, `FULL` (less than the limit is
+free, or this node's last checkpoint was refused), `UNKNOWN` (the disk does not answer), or `TOO_SMALL`: the whole file
+system has no more than the limit, so not even an empty one gets a checkpoint, and only a larger one helps.
+
+A capture that would leave less than the limit, counting all it still has to archive, is refused **before it writes
+a byte or closes the gate** (the snapshot barrier holds its own gate already). So is one that cannot learn the free
+space, and below the limit also one with nothing new to archive. Baseline and manifest are not counted: they may go
+below the limit once, and then no other capture follows. The space is asked again before each artifact, so journals
+that grow meanwhile stop the capture there.
+
+The producer beside clients (`all_origin_checkpoints`) archives no frames, but it writes a baseline each time and
+nothing deletes one. It keeps the same limit, asked once in each pass before it writes. A damaged current checkpoint
+is still made whole below it. Without checkpoints a view that retires claims fills up, and A then answers `no space`.
+
+*On ZFS* free is what this dataset may still get, quotas and reservations counted. The total is not the disk's: it
+is what the dataset holds plus what is free, and shrinks when others fill the pool. So the limit shrinks with it, in the end
+to the four checkpoints, and only those really protect. That is enough for the checkpoints, not for journals that go on
+growing: a pool that others can fill needs a reservation for this dataset.
 
 **What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
 
 | What | Dropped |
 |---|---|
 | archive artifacts, and every manifest of the chain (the proof walks back through them) | never |
-| what the current checkpoint names; what a release, a snapshot set or a running transfer names | never |
+| all that a **kept** checkpoint needs: what its manifest names, *and* the claim artifacts, which only its baseline names. Kept are the current one and each that a release, a snapshot set or a running transfer names | never |
+| the stores of earlier closures, each in a directory of its own, which nobody opens any more: they may hold the only copy of trimmed frames | never, until a rule of their own |
 | `damaged-` files | never by the daemon: they are evidence |
-| `tmp-` files | at every open, as today |
-| artifacts that no manifest names; baselines of superseded checkpoints | later, by a rule of its own; not while a book is in doubt (S1) |
+| `tmp-` files | at every open of their store, as today; only A opens one, so on a former A they stay |
+| **the rest**: baselines and claim artifacts of superseded checkpoints that no kept baseline names, and what an attempt left that neither a manifest nor a kept baseline names | later, by the dropping rule (step 5 below) |
+
+**What an attempt left** (a crash, or a disk that filled up, between its first artifact and `CURRENT`) belongs to the
+rest. Its *archive artifacts* need no room twice: before a capture is refused, A looks for them by their hash and
+does not count what it finds. It reads each instance for that once in a daemon's life. The next checkpoint names
+them, and from then on they are in the first row. Its *baseline and claims* are of a cut that hardly comes again.
+They stay until the dropping rule. Then A's producer may take them, under the authority lease and the store's lock,
+since then no attempt is under way. It is not built: the one deletion that exists, of `tmp-` files, goes by the
+name alone, but this one has to read every kept baseline first, or it takes what is needed.
+
+A baseline that cannot be read names nothing, so while one of a kept checkpoint cannot be read, no claim artifact
+goes. Each checkpoint has a copy of the volume in its baseline, up to 1 GiB, so on a small disk superseded
+baselines fill the archive long before the frames do.
 
 **What a full archive does to writes.** At first nothing: they go on while the archive stands still. Without new
 checkpoints nothing more is trimmed, so the streams grow, and one of two bounds ends it, both before a write is
@@ -253,10 +297,41 @@ acknowledged:
 
 - a stream at its own bound refuses new work unwritten, as today;
 - **the write floor**, half the limit: a node with less free space takes no new write from its guests, and A
-  grants none. The answer is "no space"; what was granted ends. *Not built.* Until then an append that finds the
-  disk full fails and blocks its origin until a restart: no acknowledged write is lost, but it is not early.
+  grants none. The answer is "no space"; what was granted ends. *Not built.*
 
-The way out is more disk. Trims against a checkpoint that every replica holds already go on; they need little room.
+The way out is more disk. Trims against a checkpoint that every replica holds already go on and need little room.
+But on ZFS a trim gives nothing back while a snapshot has the files, and a snapshot set takes that of the journals
+too: then the set has to go first.
+
+**A disk that is full all the same** loses no acknowledged write, but it stops the trims of that node. The append
+fails with half a frame in the own journal and blocks the origin. After a restart the node takes writes again, in a
+new journal, but it cannot open the torn one, so it does not know all its streams and trims nothing. More disk does
+not cure that: it takes [journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal), with
+replication stopped on every node.
+
+*Does the write floor prevent it? Mostly, not surely (proposal, not built).* It keeps HomelabFS itself from filling the
+disk only if it also holds back the copies of other nodes' frames. Even then another dataset, a lower quota or an
+answer that is a moment old can take the last bytes in the middle of an append. So two lines are proposed:
+
+1. The write floor, copies included, before any trim. It makes the full disk rare.
+2. While less than the *limit* is free, or the free space is unknown, a node appends its own frames through a
+   spool: written and synced beside the stream, then renamed into it. A full disk then fails before the rename and the
+   journal stays whole, so after a restart it opens and its trims go on.
+
+   **A frame that fails in the spool still ends the stream until a restart**, as a failed append does today, and for
+   *every* writer of it: the origin, the receiver's checkpoints and the trims. The frame may have been sent while it was
+   being written, so another node may hold *n*. If anybody then wrote another frame *n* here, two nodes would have
+   different frames for one number. After the restart the node goes on in a new journal, as after a power cut, and *n* is
+   never used again. Only the journal stays whole; the stream does not go on.
+
+   `AppendSpooled` cannot be used for it as it is. After a failure it leaves the stream open, on purpose, for the trim. And
+   it takes its room from the [reserve](Checkpoints-W3-cleanup.md) of the trim's own frames: client frames there would use up what the
+   release frames need. It takes a writer of its own, with the normal class of each frame. The price is three directory syncs for each
+   frame, of the spool's parent, the stream and the spool, but only on a disk that is nearly full.
+
+What stays: a disk that fills from above the limit between two answers, and a power cut in a direct append. For
+those the command stays the way out. A seal can go through the spool too: it is sent to nobody, and a journal without one
+opens today. **To be settled by the review of the floor:** what the syncs cost on ZFS.
 
 **What may still be asked.** A replica that lacks trimmed frames gets a resync from D, not frames from the
 archive. The survey may ask one thing: does this node hold frames *x* to *y* of a stream, verified? Yes needs
@@ -275,12 +350,25 @@ The archive never says that a frame is *not needed*, nor who needs it.
 A reader takes the journal first. Two different frames for one sequence are `ErrCorrupt`, never a choice, and a
 frame in neither is a named gap, never skipped. *No such reader is built.*
 
-**Order from here, and S1.** (1) this limit; (2) the archive on every replica; (3) the write floor; (4) **the
-cure of S1**; (5) the lease and the first trim. S1 of the
+**Order from here, and S1.** (1) this limit; (2) the archive on every replica, where one that is *full* stops the
+trims of all nodes, like one that is away; (3) the write floor; (4) **the cure of S1**; (5) the dropping rule;
+(6) the lease and the first trim. Nothing is dropped while a book is in doubt: a forgotten set may name it. S1 of the
 [review](https://github.com/snonux/homelabfs/blob/hb5-review-h1h4/REVIEW-hb5-h1-h4.md): a record book that was
 healed, or is new on a node that has written before, stays in doubt until every replica's book was read; in
 doubt its pins are an error, so no lease is given. It must come before any lease holder with `Records`. The
 archive is no substitute: it keeps the frames of a forgotten snapshot set, but not that they belong to one.
+
+A replica that is gone for good would leave the doubt for ever. So an **operator** can end it, by a command and never
+the daemon by itself: it names each replica whose book was not read, says that snapshot sets which **no readable
+book knows** lose their pins (also those that only this node's own lost book had), and needs the digest of this plan to go on, like
+[journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal). The decision stays in the book. If
+such a node comes back, its book is read all the same: its sets pin again what is still there, before the next trim, and
+one that already lost frames is reported, not taken for whole. *Not built.* Two conditions for whoever builds it:
+
+1. It refuses while a named replica is connected, and once its book could be read after all. A node that is only
+   rebooting is not gone for good.
+2. The digest covers the state of every book that was read. A set recorded after the plan was printed changes it, so
+   the command stops instead of taking that set's pins.
 
 ## Before any lease holder
 

@@ -337,7 +337,7 @@ func TestRetentionServeTellsTheArchiveRoom(t *testing.T) {
 	s.run(opts)
 	var got *admin.ArchiveRoom
 	s.await("the free space", func() bool { got = s.retention(1).Archive; return got != nil })
-	if got.Total == 0 || got.Limit < got.Total/10 || got.Limit < 4<<30 || got.Error != "" || (got.State == "FULL") != (got.Free < got.Limit) {
+	if got.Total == 0 || got.Limit < min(got.Total/10, 16<<30) || got.Limit < 32<<20 || got.Error != "" || (got.State == "FULL") != (got.Free < got.Limit) {
 		t.Errorf("%+v", *got)
 	}
 }

@@ -22,6 +22,11 @@ func fileSystemSpace(d *os.File) (Space, error) {
 		}
 		break
 	}
-	// The types differ between the two systems: FreeBSD's Bavail is signed.
-	return spaceOf(uint64(stat.Bsize), uint64(stat.Blocks), int64(stat.Bavail))
+	return spaceIn(&stat)
+}
+
+// spaceIn takes Bavail and not Bfree, which counts what only root may use. The types differ
+// between the two systems: FreeBSD's Bavail is signed.
+func spaceIn(stat *unix.Statfs_t) (Space, error) {
+	return spaceOf(blockSize(stat), uint64(stat.Blocks), int64(stat.Bavail))
 }

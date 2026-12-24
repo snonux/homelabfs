@@ -136,7 +136,7 @@ func rank(e admin.LagEntry) int {
 }
 
 func (c *CatchUp) adminRetention(r *catchUpRound) *admin.Retention {
-	out := &admin.Retention{Refused: c.refusals(r), Streams: []admin.RetentionStream{}, Archive: c.room.Load()}
+	out := &admin.Retention{Refused: c.refusals(r), Streams: []admin.RetentionStream{}, Archive: c.repl.adminArchive(c.room.Load())}
 	if r.receiver != nil {
 		for _, s := range r.receiver.Copies() {
 			if r.receiver.Status(s).Blocked {

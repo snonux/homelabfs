@@ -186,14 +186,19 @@ func (c *CatchUp) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		c.step(ctx)
-		if c.o.Space != nil {
-			c.room.Store(adminArchiveRoom(ctx, c.o.Space, time.Now()))
-		}
+		c.askRoom(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// askRoom asks the disk of the journals for its space, for the admin socket.
+func (c *CatchUp) askRoom(ctx context.Context) {
+	if c.o.Space != nil {
+		c.room.Store(adminArchiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), time.Now()))
 	}
 }
 
