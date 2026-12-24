@@ -2,7 +2,7 @@
 
 > **What:** independent review, report only, of `39046a9d` (`sk5-canary-workload`). It merges cleanly with
 > `origin/main` `3325fdff`. **Read it** before the merge, and before CN5, CN6 and CN8 use the tools. **Sections:** verdict,
-> conditions, notes, the questions, what to measure on Rocky, what ran, **second look (`82a4f2ae`)**.
+> conditions, notes, the questions, what to measure on Rocky, what ran, second look (`82a4f2ae`), **third look: what is shown late (`3a3c12a4`)**.
 
 ## Verdict of the first look, `39046a9d`: PASS with conditions
 
@@ -235,3 +235,59 @@ different volumes get different device numbers is not shown. As said above, the 
   The six with real mounts need root and are skipped without it.
 - Also `test_canary_review.py` and `test_nfs7_client.py`: green. `python3 tools/quickset.py origin/main`: PASS, 176 s.
 - Not run: the author's `test_canary_client.py`, the idle test of 11 minutes, the full suite, FreeBSD, NFS. No lab host was used, no product code changed.
+
+# Third look: what is shown late (`3a3c12a4`)
+
+## Verdict: PASS with conditions
+
+The fact is confirmed, and my second look missed it: I ran on ext4 only. On a real btrfs `82a4f2ae` has 93 failures in the canary's tests, and
+`3a3c12a4` has none; on xfs and ext4 it has none either. D1 to D5 stay as they are. Two conditions come with it, both a wrong `fail`.
+
+| # | What | Due |
+|---|---|---|
+| D6 | One list alone decides that a file is missing | before the 24 hours (CN10) |
+| D7 | The client's own `.nfsXXXX` names count as foreign files | before the 24 hours (CN10) |
+
+### D6. The same assumption is still in `read_volume`
+
+`list_names` makes the list fresh. But a name that is not in it is never asked for: the file counts as missing, and without `ledger` in the
+list **every** acknowledged entry does. In a lifetime, one such list writes `FAILED`, and the volume is given up for good, though
+the file could be read by its name all along.
+
+An NFS client may list from its memory while the directory's times look unchanged, and a list of several replies can end early if the
+server forgets a cookie (`internal/nfsfront/readdir.go` names that case). The canary's few names should fit into one reply. *Cure:* for each name that
+has to be there, `ledger` included, also open it by name. Missing is `fail` only if both say so; if they differ, look
+again, then `unknown`. A name that only the list has needs nothing: that case is already right.
+
+### D7. `.nfsXXXX`
+
+If a process on the same mount has a file open, the client does not remove it: it renames it to `.nfsXXXX` and removes that at
+the last close, or never if the host dies first. A `check` beside the workload is allowed, and it opens the oldest file. If the
+workload removes it just then, the next look finds `.nfs...`: "belongs to no round", `fail`, for good. The moment is short,
+but it grows when the server is slow, as in F1 and F2. *Cure:* such a name is no failure: `unknown` while it is there, and not written as
+`FAILED`. Until then CN5 runs no `check` on the workload's own mount while the workload runs.
+
+## The other places
+
+| What is held or cached | What the tool says | |
+|---|---|---|
+| Held directory, calls by name (`dir_fd`) | Goes to the server, or ends with ESTALE | `unknown`, no `FAILED`. Tried for each kind of call |
+| Held directory is gone on the server | ESTALE in the lifetime: `unknown`. A later `check` opens anew, gets ENOENT: `fail` | Right |
+| `os.stat` in `still_there` answered from the cache, the directory already another one | The round still goes to the held one; the new one gets nothing | Right, tried |
+| Held root | Only device and inode number are compared, which do not change for one mount | Right, by reading |
+| A removed name still in the list | The open says ENOENT, the name is dropped | `pass`, right, tried |
+| Size of a file (`fstat` in `read_direct`) | Opening asks the server for the attributes, unless mounted with `nocto` | Right, by reading; CN9 checks the mount options |
+| Names on a second mount (`nosharecache`) or after a change on the server | May be up to 60 s late (`acdirmax`), or longer if the directory's times do not change | So: the last check on a fresh mount, as the plan has it |
+| First start: "the directory is empty" | A late list could hide what another mount has made | Harmless: a later check says `fail` |
+
+`guestgate-client.py` and `nfs6-client.py` list by path, so with an open of its own each time.
+
+**To measure in CN9:** on Rocky, hold the directory open, make a file, and list both ways. Then keep a file open, remove it from another process, and
+list. That settles both cases for the real client. What is said here about it is from memory of its source.
+
+## What ran
+
+- `sk5-review-3-tests`, on top of `3a3c12a4`: `tools/lab/test_canary_review3.py`, 9 tests, 4 of them marked `expectedFailure` (D6, D7).
+- All `test_canary*.py`, with those of the second look, on btrfs and xfs (loop devices in a mount namespace of their own); without those of the
+  second look on ext4: green, with the 14 (ext4: 4) expected failures.
+- `python3 tools/quickset.py origin/main`: PASS, 289 s. Not run: the full suite, NFS, a lab host. No product code changed.
