@@ -1,7 +1,7 @@
 # Cross-volume transactions, part 5: one order for ordinary and phase grants (r15 slice 4)
 
 Status: text of 2026-12-24 with the wording of its reviews (F1 to F8, C1 to C5);
-parts 4a and 4b are built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
+parts 4a, 4b and 4c are built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
 holds. Each choice is
 *decided under the owner's delegation; the owner may override.*
 
@@ -124,6 +124,21 @@ holds. Each choice is
      answers (slice 5).
    - *4c, M:* item 6 in both memory roles, and B's word that it knows it. Needs 4a.
      `memory.checkOrder` stays as it is with runs disabled.
+     Decided while building: `memory.OneOrder` is one object for both roles of a node,
+     set in `memory.Config.OneOrder` and by `origintxn.Memory.Share`, nil by default. It
+     knows the last slot and the one that is open, and refuses a second slot beside an
+     open one of either role. A gives it `Machine.Last`, which is the predecessor also in
+     the middle of a run. B gets with a grant exactly the certificates after the last
+     slot that it knows, oldest first; one too few or too many refuses. They may go ahead
+     in parts (`Learn`, then `PartnerLearned`). A keeps them in RAM until B has them. A
+     barrier is refused beside an open slot of either role; on A it names the Machine's
+     last slot, on B it may be above what B knows, as today. Without B's word
+     (`PartnerKnowsOrder`, for the life of its launch) a run is refused `BUSY`, and a
+     successor's first one waits. A phase role that is not shared refuses a serial it has
+     seen and a fork of its last slot; it knows nothing of the other M's slots.
+     *Left to 4d:* the wire: a feature bit for B's word, and the certificates beside a
+     grant and ahead of one. A sends them ahead at the latest after 256 slots, so that
+     neither its RAM nor one message grows without a bound while B is the M of nothing.
    - *4d, the joining:* the exported switch, `ClaimTransactionOrder` no longer shuts
      out ordinary writes, and the engine's own serials go in the same merge; the
      simulation of mixed histories. The service names the session of each request, and

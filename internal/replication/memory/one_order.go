@@ -137,9 +137,6 @@ func (o *OneOrder) descends(r Reservation) error {
 		}
 		return nil
 	}
-	if len(r.Certificates) != 0 {
-		return fmt.Errorf("%w: A got certificates of its own order", ErrOrder)
-	}
 	if !sameCut(o.head(), r.Predecessor) {
 		return fmt.Errorf("%w: the predecessor is not the Machine's last slot", ErrOrder)
 	}
@@ -187,7 +184,7 @@ func (o *OneOrder) follow(certificates [][]byte) (*record.SelectedRef, error) {
 			return nil, err
 		}
 		s, ok := rec.Payload.(record.SlotSelection)
-		if !ok || rec.Creator != o.sequencer || s.Slot.Authority != o.authority || s.Slot.Sequencer != o.sequencer {
+		if !ok || s.Slot.Authority != o.authority || s.Slot.Sequencer != o.sequencer { // the codec ties the creator to the sequencer
 			return nil, fmt.Errorf("%w: not a certificate of A", ErrInvalid)
 		}
 		if !sameCut(s.Predecessor, at) { // the codec ties the serial to the predecessor's

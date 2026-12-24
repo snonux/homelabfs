@@ -16,7 +16,9 @@ func certificates(t *testing.T, w *world, n uint64) (raws [][]byte, cuts []recor
 	for serial := uint64(1); serial <= n; serial++ {
 		s := w.grant(grantOptions{serial: serial, predecessor: last})
 		s.choose(2, nil)
-		s.resolve(2, s.choiceRef.accepted())
+		accepted := s.choiceRef // some acceptance: a certificate only names it
+		accepted.Kind = record.NormalAcceptanceKind
+		s.resolve(2, accepted)
 		cut := s.selected()
 		raws, cuts, last = append(raws, s.selection), append(cuts, cut), &cut
 	}
@@ -42,7 +44,9 @@ func ordered(t *testing.T, w *world, self record.Launch, head func() *record.Sel
 func TestBNeedsEachCertificateBetween(t *testing.T) {
 	w := newWorld(t)
 	raws, cuts := certificates(t, w, 4)
-	fork, _ := certificates(t, newForkWorld(t), 4)
+	elsewhere := newWorld(t)
+	elsewhere.sequences[nodeA] = 100
+	fork, _ := certificates(t, elsewhere, 4)
 	r, order := ordered(t, w, launchB, nil)
 	s := w.grant(grantOptions{owner: true, serial: 5, predecessor: &cuts[3]})
 	take := func(s *slot, c ...[]byte) error {
@@ -65,6 +69,19 @@ func TestBNeedsEachCertificateBetween(t *testing.T) {
 	}
 	if err := take(s, raws[0], s.fragment, raws[2], raws[3]); !errors.Is(err, memory.ErrInvalid) {
 		t.Errorf("a frame that is no certificate: %v", err)
+	}
+	rec, err := record.DecodeNormal(raws[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := rec.Payload.(record.SlotSelection) // of another authority of A's
+	selection.Slot.Authority[0] ^= 1
+	previous := *selection.Predecessor
+	previous.Slot.Authority = selection.Slot.Authority
+	selection.Predecessor = &previous
+	_, foreign := w.add(launchA, rec.Operation, selection)
+	if err := take(s, raws[0], foreign); !errors.Is(err, memory.ErrInvalid) {
+		t.Errorf("a certificate of another authority: %v", err)
 	}
 	if !order.Empty() {
 		t.Fatal("a refusal left something")
@@ -221,11 +238,84 @@ func second(_ *memory.OneOrder, err error) error { return err }
 func TestWithoutAnOrderNothingIsProved(t *testing.T) {
 	w := newWorld(t)
 	raws, cuts := certificates(t, w, 2)
+	if _, err := recipient(t, w, options{}).Prepare(memory.Prepare{Fragment: w.grant(grantOptions{}).fragment, Certificates: raws}); !errors.Is(err, memory.ErrOrder) {
+		t.Fatalf("the first slot with certificates: %v", err)
+	}
 	r := recipient(t, w, options{self: launchB})
 	s := w.grant(grantOptions{owner: true, serial: 3, predecessor: &cuts[1]})
 	for _, c := range [][][]byte{nil, raws} {
 		if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: slices.Clone(c)}); !errors.Is(err, memory.ErrOrder) {
 			t.Fatalf("with %d certificates: %v", len(c), err)
 		}
+	}
+}
+
+// A barrier waits for the open slot of either role, and names on A the Machine's last
+// slot, on B none behind the last one that B knows.
+func TestABarrierKeepsTheOrder(t *testing.T) {
+	w := newWorld(t)
+	raws, cuts := certificates(t, w, 3)
+	head := &cuts[2]
+	a, _ := ordered(t, w, launchA, func() *record.SelectedRef { return head })
+	b, order := ordered(t, w, launchB, nil)
+	if err := order.Learn(raws); err != nil {
+		t.Fatal(err)
+	}
+	retain := func(r *memory.Recipient, origin record.Launch, cut record.SelectedRef) error {
+		_, in := w.barrier(origin, cut, nil)
+		_, err := r.RetainBarrier(in)
+		return err
+	}
+	fork := record.SelectedRef{Slot: cuts[2].Slot, Certificate: cuts[1].Certificate}
+	for name, err := range map[string]error{
+		"A, behind": retain(a, launchO, cuts[1]),
+		"A, a fork": retain(a, launchO, fork),
+		"B, behind": retain(b, launchA, cuts[1]),
+		"B, a fork": retain(b, launchA, fork),
+	} {
+		if !errors.Is(err, memory.ErrOrder) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := errors.Join(retain(a, launchO, cuts[2]), retain(b, launchA, cuts[2])); err != nil {
+		t.Fatal(err)
+	}
+	// The other role of B has a slot open.
+	if _, err := order.Admit(memory.Reservation{Grant: record.NormalRef{Kind: record.TxnClaimKind}, Slot: record.OrderedSlot{Authority: cuts[2].Slot.Authority, Sequencer: launchA, Serial: 4}, Predecessor: &cuts[2]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := retain(b, launchA, cuts[2]); !errors.Is(err, memory.ErrState) {
+		t.Fatalf("beside an open slot: %v", err)
+	}
+}
+
+// A phase engine that counts its own serials has no proof of a gap, but one serial is
+// granted once.
+func TestPhasesAloneTakeASerialOnce(t *testing.T) {
+	w := newWorld(t)
+	_, cuts := certificates(t, w, 4)
+	a, _ := authorityFor(t, launchA)
+	order := memory.PhasesAlone(launchB, a)
+	admit := func(serial uint64, grant byte, previous *record.SelectedRef) error {
+		ref := record.NormalRef{Kind: record.TxnClaimKind, SHA256: record.Hash{grant}}
+		_, err := order.Admit(memory.Reservation{Grant: ref, Slot: record.OrderedSlot{Authority: cuts[0].Slot.Authority, Sequencer: launchA, Serial: serial}, Predecessor: previous})
+		if err == nil {
+			order.Protected(ref, cuts[serial-1].Certificate)
+		}
+		return err
+	}
+	if err := admit(3, 1, &cuts[1]); err != nil { // 1 and 2 went to the other M
+		t.Fatal(err)
+	}
+	for serial, previous := range map[uint64]*record.SelectedRef{1: nil, 2: &cuts[0], 3: &cuts[1]} {
+		if err := admit(serial, 2, previous); !errors.Is(err, memory.ErrConflict) {
+			t.Errorf("serial %d again: %v", serial, err)
+		}
+	}
+	if err := admit(4, 2, &record.SelectedRef{Slot: cuts[2].Slot, Certificate: cuts[0].Certificate}); !errors.Is(err, memory.ErrOrder) {
+		t.Fatalf("a fork: %v", err)
+	}
+	if err := admit(4, 2, &cuts[2]); err != nil {
+		t.Fatal(err)
 	}
 }
