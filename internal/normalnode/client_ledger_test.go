@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"sync"
@@ -366,8 +368,25 @@ func TestAnswersAreBudgeted(t *testing.T) {
 }
 
 // answerBytes is not less than what an entry takes, at the sizes at which Go's maps have
-// the most room to spare.
+// the most room to spare. It measures in a process of its own: the heap belongs to the whole
+// process, and what earlier tests leave behind goes while this one measures.
 func TestAnswerBytes(t *testing.T) {
+	const own = "HFS_TEST_ANSWER_BYTES"
+	if os.Getenv(own) == "" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAnswerBytes$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), own+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil || !bytes.Contains(out, []byte("--- PASS: TestAnswerBytes")) {
+			t.Fatalf("the measuring process: %v", err)
+		}
+		return
+	}
+	measureAnswerBytes(t)
+}
+
+func measureAnswerBytes(t *testing.T) {
+	t.Helper()
 	c := newClientWorld(t, 9195, time.Second)
 	c.writes(roleC, "one")
 	first := c.closureOfA().published.complete(1)
