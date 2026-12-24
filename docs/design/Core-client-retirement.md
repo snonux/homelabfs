@@ -510,16 +510,9 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before
 - **6c5e, the frames go and a full view says "later".** **Built** ([what was decided](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)). `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
   `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
 
-**6c6: receipts leave the volume's bytes.** An image gets a receipt floor: receipts up to the
-floor are left out, and their number is sequence minus floor. The floor is at most the K of the last
-retirement. It moves only between two slots, and only the *next* candidate gets it: a
-version that exists is never changed. An operation at or below the floor is refused; the
-ledger knows its ID. The field is left out at zero, so local storage does not change. Needs 6c5.
-- `TestReceiptFloorRefusesOldOperation`, `TestReceiptFloorZeroKeepsTheBytes`.
-- `TestReceiptFloorSameForPlanAndStage`, `TestReceiptFloorInBaselineAndRestore`.
-- `TestReceiptFloorReplayFits` (D3): checkpoint, retirement, the volume filled up, A gone before the next
-  checkpoint: the replay takes every acknowledged write.
-- `TestClientBeyond460`: 1,000 mutations; the time of one no longer grows with the history.
+**6c6: receipts leave the volume's bytes.** An image gets a receipt floor, at most the K of the last retirement; only the *next* candidate gets
+it, and the ledger knows the IDs below. Design, format (left out at zero, so local storage does not change), bounds, cost and tests:
+[Core-client-receipts.md](Core-client-receipts.md).
 
 **6c7: O's memory.** `origin.go` keeps request, grant and grant frame of each operation for
 ever. After PUBLISHED it keeps only the newest cut; a late message for an older slot is
