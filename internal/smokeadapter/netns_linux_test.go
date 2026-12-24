@@ -94,7 +94,7 @@ func realJournal(t *testing.T, m *machines) {
 	said, last := lastLine(string(out))
 	from := *to
 	from.Sequence = 1
-	if _, err := replay([]byte(said), &from, to, "none"); last != "hfs-smoke journal done" || err == nil || !strings.Contains(err.Error(), "frame 2 is record.VolumeInit") {
+	if _, err := replay([]byte(said), &from, to, operation{Directory: "none"}); last != "hfs-smoke journal done" || err == nil || !strings.Contains(err.Error(), "frame 2 is record.VolumeInit") {
 		t.Errorf("%q, %v", last, err)
 	}
 }

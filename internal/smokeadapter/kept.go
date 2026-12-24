@@ -25,11 +25,12 @@ import (
 
 const (
 	// journalBody prints the last three segments of the owner's journal, each after a line
-	// with its name and size. $1 host directory, $2 how many bytes they may have.
+	// with its name and size. The last words need a line of their own, also after a part of
+	// a segment. $1 host directory, $2 how many bytes they may have.
 	journalBody = `LC_ALL=C; export LC_ALL; cd "$1/volume/source/segments" || no journal; ` +
-		`l=$(find . -type f -name "*.hfj" -path "*/owner/*" | sort | tail -n 3); [ "$l" ] || no segments; a=0; ` +
-		`for f in $l; do s=$(($(wc -c <"$f"))); a=$((a+s)); [ "$a" -le "$2" ] || no journal that is small enough; ` +
-		`echo "$f $s"; [ "$s" -eq 0 ] || head -c "$s" "$f" || no whole segment; done; echo`
+		`l=$(find . -type f -name "*.hfj" -path "*/owner/*" | sort | tail -n 3); [ "$l" ] || no segments; a=0; lost() { echo; no whole segment; }; ` +
+		`for f in $l; do s=$(wc -c <"$f") || lost; s=$((s)); a=$((a+s)); [ "$a" -le "$2" ] || no journal that is small enough; ` +
+		`echo "$f $s"; [ "$s" -eq 0 ] || head -c "$s" "$f" || lost; done; echo`
 	maxJournal = 8 << 20 // a segment is 1 MiB, or one frame more
 	frameHead  = 144     // docs/spec/Journal-format.md
 	// maxKept is the size that the probe's own limit allows a file.
@@ -57,7 +58,7 @@ func (a adapter) keptByOwner(ctx context.Context, t *Transport, v labrunner.Smok
 		if err != nil {
 			return nil, err
 		}
-		kept, err := replay([]byte(out), from, to, o.Directory)
+		kept, err := replay([]byte(out), from, to, o)
 		if err == nil {
 			err = o.matches(kept)
 		}
@@ -114,6 +115,9 @@ func (k keptFile) said() keptFile { k.data = nil; return k }
 
 // replayed is a volume as far as the frames of one step make it.
 type replayed struct {
+	step    operation
+	root    record.ObjectID          // of the export, as far as a frame named it
+	inside  map[record.ObjectID]bool // the step's directory and all that was made in it
 	names   map[record.ObjectID]map[string]record.ObjectID
 	objects map[record.ObjectID]*object
 	pending map[uint64]waiting
@@ -131,13 +135,13 @@ type waiting struct {
 	hash record.Hash
 }
 
-// replay applies the frames after from and up to to, all of them, and returns what the one
-// directory of that name, made in them, then holds.
-func replay(segments []byte, from, to *admin.Position, directory string) (map[string]keptFile, error) {
+// replay applies the frames after from and up to to, all of them, and returns what the step's
+// directory, made in them in the export's root, then holds. They change nothing else.
+func replay(segments []byte, from, to *admin.Position, o operation) (map[string]keptFile, error) {
 	if from == nil || to == nil || to.Sequence <= from.Sequence || from.Volume != to.Volume || from.Generation != to.Generation || from.Configuration != to.Configuration || from.Epoch != to.Epoch {
 		return nil, refused("the daemon's position went from %+v to %+v", from, to)
 	}
-	r := replayed{map[record.ObjectID]map[string]record.ObjectID{}, map[record.ObjectID]*object{}, map[uint64]waiting{}}
+	r := &replayed{step: o, inside: map[record.ObjectID]bool{}, names: map[record.ObjectID]map[string]record.ObjectID{}, objects: map[record.ObjectID]*object{}, pending: map[uint64]waiting{}}
 	next := from.Sequence + 1
 	for len(segments) > 1 && next <= to.Sequence { // the last byte ends the script's line
 		data, rest, err := oneSegment(segments)
@@ -174,7 +178,10 @@ func replay(segments []byte, from, to *admin.Position, directory string) (map[st
 	if next <= to.Sequence {
 		return nil, refused("the journal ends before frame %d, the daemon is at %d", next, to.Sequence)
 	}
-	return r.directory(directory)
+	if len(r.pending) != 0 {
+		return nil, refused("the journal has %d mutations without a commit up to frame %d", len(r.pending), to.Sequence)
+	}
+	return r.directory()
 }
 
 // oneSegment splits off the first segment that journalBody printed.
@@ -191,7 +198,7 @@ func oneSegment(out []byte) (data, rest []byte, err error) {
 
 // frame applies one frame. A mutation counts when its commit comes. Of the other kinds only
 // those pass that change no name, attribute or content.
-func (r replayed) frame(f record.Record, hash record.Hash) error {
+func (r *replayed) frame(f record.Record, hash record.Hash) error {
 	n := f.Header.Sequence
 	switch p := f.Payload.(type) {
 	case record.Mutation:
@@ -212,7 +219,10 @@ func (r replayed) frame(f record.Record, hash record.Hash) error {
 	}
 }
 
-func (r replayed) apply(m record.Mutation) error {
+func (r *replayed) apply(m record.Mutation) error {
+	if err := r.ofTheStep(m.Redo); err != nil {
+		return err
+	}
 	for _, e := range m.Redo.Entries {
 		if r.names[e.Parent] == nil {
 			r.names[e.Parent] = map[string]record.ObjectID{}
@@ -247,6 +257,34 @@ func (r replayed) apply(m record.Mutation) error {
 	return nil
 }
 
+// ofTheStep refuses a change outside the step's directory. That one name in the export's root
+// is the step's, and so are the root's own attributes.
+func (r *replayed) ofTheStep(redo record.Redo) error {
+	for _, e := range redo.Entries {
+		switch {
+		case r.inside[e.Parent]:
+		case e.Name == r.step.Directory && fileID(e.Parent) == r.step.RootFileID:
+			r.root = e.Parent
+		default:
+			return refused("the step changed the name %q outside its directory", e.Name)
+		}
+		if e.After.Target != nil {
+			r.inside[*e.After.Target] = true
+		}
+	}
+	for _, e := range redo.Objects {
+		if o := r.objects[e.Object]; e.ExpectedRevision != 0 && (o == nil || !o.made) && fileID(e.Object) != r.step.RootFileID {
+			return refused("the step changed an object outside its directory")
+		}
+	}
+	return nil
+}
+
+// fileID is what NFS clients see of an object, as internal/nfsfront makes it.
+func fileID(id record.ObjectID) uint64 {
+	return max(binary.BigEndian.Uint64(id.Allocation[:8])^binary.BigEndian.Uint64(id.Allocation[8:]), 1)
+}
+
 // grown is data with at least size bytes, the new ones zero.
 func grown(data []byte, size int) []byte {
 	if len(data) >= size {
@@ -255,19 +293,14 @@ func grown(data []byte, size int) []byte {
 	return append(slices.Clone(data), make([]byte, size-len(data))...)
 }
 
-// directory lists the directory that was made with this name.
-func (r replayed) directory(name string) (map[string]keptFile, error) {
-	var found []record.ObjectID
-	for _, names := range r.names {
-		if id, ok := names[name]; ok {
-			found = append(found, id)
-		}
-	}
-	if len(found) != 1 || r.objects[found[0]] == nil || !r.objects[found[0]].made || r.objects[found[0]].meta.Type != 2 {
-		return nil, refused("the owner's journal has %d directories %s made in this step", len(found), name)
+// directory lists the step's directory.
+func (r *replayed) directory() (map[string]keptFile, error) {
+	at, ok := r.names[r.root][r.step.Directory]
+	if o := r.objects[at]; !ok || o == nil || !o.made || o.meta.Type != 2 {
+		return nil, refused("the owner's journal has no directory %s made in this step", r.step.Directory)
 	}
 	kept := map[string]keptFile{}
-	for name, id := range r.names[found[0]] {
+	for name, id := range r.names[at] {
 		o := r.objects[id]
 		if o == nil {
 			kept[name] = keptFile{}

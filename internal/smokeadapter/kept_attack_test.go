@@ -76,7 +76,7 @@ func TestJournalCopyAttacks(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	out, from, to, o := journalOf(t)
 	judge := func(said string) error {
-		kept, err := replay([]byte(said), from, to, o.Directory)
+		kept, err := replay([]byte(said), from, to, o)
 		if err == nil {
 			err = o.matches(kept)
 		}
@@ -112,6 +112,9 @@ func TestJournalCopyAttacks(t *testing.T) {
 			host, names := segmentsOnDisk(t, out, 3)
 			open := names[2]
 			said, err := copied(t, host, tc.program, at, fmt.Sprintf(tc.before, names[0], open, strings.Replace(open, "open", fmt.Sprintf("%020d", to.Sequence), 1)))
+			if err != nil && !strings.Contains(err.Error(), "failed: whole segment") {
+				t.Errorf("%s, call %d: no last words: %v", name, at, err)
+			}
 			if err == nil {
 				err = judge(said)
 			}
@@ -141,7 +144,7 @@ func TestReplayAtEachPosition(t *testing.T) {
 	for n := from.Sequence + 1; n <= to.Sequence; n++ {
 		at := *to
 		at.Sequence = n
-		kept, err := replay(out, from, &at, o.Directory)
+		kept, err := replay(out, from, &at, o)
 		if err == nil && o.matches(kept) == nil {
 			pass = append(pass, fmt.Sprintf("%d %s", n, kinds[n]))
 			if kinds[n] == "record.Mutation" {
@@ -154,9 +157,12 @@ func TestReplayAtEachPosition(t *testing.T) {
 			}
 			return raw
 		})
-		if kept, err := replay(without, from, to, o.Directory); err == nil {
+		if kept, err := replay(without, from, to, o); err == nil {
 			t.Errorf("without frame %d (%s): %v", n, kinds[n], kept)
 		}
+	}
+	if len(open) != 0 || len(pass) == 0 {
+		t.Errorf("with an open mutation the record is met at %q, in all at %q", open, pass)
 	}
 	t.Logf("frames %d to %d; the record is met at %q; with an open mutation at %q", from.Sequence+1, to.Sequence, pass, open)
 }

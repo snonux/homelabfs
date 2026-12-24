@@ -71,6 +71,9 @@ func operationPath(req labrunner.SmokeRequest) string {
 	return filepath.Join(req.Plan.StateDir, "smoke-operation."+req.Volume+"."+req.Step.ID+".json")
 }
 
+// nfsNames are what an NFS client makes of a removed file that is still open.
+const nfsNames = ".nfs*"
+
 // operationOf follows tools/lab/smoke-probe.py; TestProbeWritesWhatTheRecordSays compares.
 func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) operation {
 	o := operation{PlanHash: req.PlanHash, Step: req.Step.ID, Operation: req.Operation, Volume: req.Volume, Directory: "hfs-smoke-" + req.Plan.RunID + "-" + req.Operation,
@@ -86,8 +89,7 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, f)
 	case "L03":
 		o.Files = append(o.Files, file("b", "fi"))
-		// The last is what an NFS client makes of a removed file that is still open.
-		o.OnlyIfCut = append(o.OnlyIfCut, "directory", "a", "link", ".nfs*")
+		o.OnlyIfCut = append(o.OnlyIfCut, "directory", "a", "link", nfsNames)
 	case "L04":
 		f := file("private", "private")
 		f.Owner, f.Mode = own, "0600"
@@ -96,7 +98,7 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, file("locked", "mmap"+strings.Repeat("\x00", 4092)))
 	case "L06":
 		o.Unpredicted = append(o.Unpredicted, "database-DELETE", "database-WAL")
-		o.OnlyIfCut = append(o.OnlyIfCut, "database-DELETE-journal", "database-WAL-journal", "database-WAL-wal", "database-WAL-shm")
+		o.OnlyIfCut = append(o.OnlyIfCut, "database-DELETE-journal", "database-WAL-journal", "database-WAL-wal", "database-WAL-shm", nfsNames) // SQLite removes the last while it is open
 	case "L09":
 		for i := range 8 {
 			n := strconv.Itoa(i)

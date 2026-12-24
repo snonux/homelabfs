@@ -235,6 +235,10 @@ func fakeDaemon(dir string, args []string) {
 		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
 			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
 			fail(publishMirror(dir, c))
+			v, err := nfsdev.Open(context.Background(), filepath.Join(dir, "mirror"))
+			fail(err)
+			fail(os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600))
+			fail(v.Close())
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
@@ -266,9 +270,13 @@ func fakeDaemon(dir string, args []string) {
 		if err != nil {
 			connections = []byte("0")
 		}
+		root, err := os.ReadFile(filepath.Join(dir, "root"))
+		if err != nil {
+			root = []byte("1")
+		}
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
-		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, connections, digest(string(program)))
+		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, root, c.Bytes, connections, digest(string(program)))
 	}
 }
 

@@ -10,8 +10,6 @@ import (
 
 // S1: SQLite unlinks the shared memory of a WAL database while it is open, so an NFS client
 // renames it, and a cut there leaves a .nfs name in L06's directory. The record must say so.
-//
-// THIS TEST IS RED until S1 is cured.
 func TestDatabasesCanLeaveAnNFSName(t *testing.T) {
 	var req labrunner.SmokeRequest
 	req.Operation, req.Plan.Live = "L06", &labrunner.LivePlan{}
@@ -20,10 +18,7 @@ func TestDatabasesCanLeaveAnNFSName(t *testing.T) {
 	}
 }
 
-// S2: the frames of the step also say what it changed outside its own directory. The journal
-// has it, and the step passes.
-//
-// THIS TEST IS RED until S2 is cured.
+// S3: the frames of the step also say what it changed outside its own directory.
 func TestStepThatWritesElsewhere(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	m := writing(t, "\nplain = Probe.semantics\ndef more(self):\n    plain(self)\n    os.mkdir('../elsewhere')\nProbe.semantics = more\n")

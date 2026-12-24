@@ -405,7 +405,8 @@ A5. With it, each step:
    gave before and after the probe, and compares names, sizes, digests, owners and modes in the step's directory
    with the record. The journal is used because the volume's `source` directory has no files by name, and no command
    of the daemon reads one. A frame that is missing, of another volume, without its commit or of a kind that the
-   adapter does not know fails the step. Of L06's files it looks only at names and SQLite's first bytes. A `.nfs*` name gets two more tries.
+   adapter does not know fails the step, and so does a change of any name or object outside that directory, which
+   must be in the root that is mounted. Of L06's files it looks only at names and SQLite's first bytes. A `.nfs*` name gets two more tries.
 
 L09 proves only `bounded-mix`. `bounded-lag` has no replicas, `bounded-resources` no used bytes, and
 `health-after` no health of a host; the receipt names all three.

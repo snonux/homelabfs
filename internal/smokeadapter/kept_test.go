@@ -100,7 +100,7 @@ func frames(t *testing.T, out []byte, change func(record.Record, []byte) []byte)
 func TestReplayRefusals(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	out, from, to, o := journalOf(t)
-	kept, err := replay(out, from, to, o.Directory)
+	kept, err := replay(out, from, to, o)
 	if err != nil || o.matches(kept) != nil {
 		t.Fatalf("%v, %v, %v", kept, err, o.matches(kept))
 	}
@@ -162,7 +162,7 @@ func TestReplayRefusals(t *testing.T) {
 		"another epoch":          {out, &restarted, to, "position went"},
 		"another volume":         {out, func() *admin.Position { p := *from; p.Volume = other.Volume; return &p }(), &other, "is of volume"},
 		"the daemon is further":  {out, from, at(to, 1), "ends before frame"},
-		"begins after its mkdir": {out, at(from, 5), to, "directories"},
+		"begins after its mkdir": {out, at(from, 5), to, "outside its directory"},
 		"begins too early":       {without(from.Sequence + 1), from, to, "is due"},
 		"a frame is missing":     {without(write), from, to, "is due"},
 		"nothing arrived":        {[]byte("\n"), from, to, "ends before frame"},
@@ -183,17 +183,26 @@ func TestReplayRefusals(t *testing.T) {
 		}), from, to, "is not in this step or another one"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			kept, err := replay(tc.out, tc.from, tc.to, o.Directory)
+			kept, err := replay(tc.out, tc.from, tc.to, o)
 			wantRefused(t, err, tc.want)
 			if kept != nil {
 				t.Error(kept)
 			}
 		})
 	}
-	// A change without its commit does not count. The last one is the mode.
-	before, err := replay(out, from, at(to, int(commit)-1-int(to.Sequence)), o.Directory)
+	// The last change is the mode. Before its mutation the file has another one, and where only
+	// its commit is missing the step has not ended.
+	before, err := replay(out, from, at(to, int(commit)-2-int(to.Sequence)), o)
 	if err != nil || before["b"].Mode != "0600" || kept["b"].Mode == "0600" {
-		t.Errorf("%+v before the last commit, %+v after it, %v", before["b"].said(), kept["b"].said(), err)
+		t.Errorf("%+v before the last mutation, %+v after it, %v", before["b"].said(), kept["b"].said(), err)
+	}
+	if kept, err := replay(out, from, at(to, int(commit)-1-int(to.Sequence)), o); err == nil || !strings.Contains(err.Error(), "without a commit") {
+		t.Errorf("%v, %v", kept, err)
+	}
+	// The root is the mounted one.
+	o.RootFileID++
+	if kept, err := replay(out, from, to, o); err == nil || !strings.Contains(err.Error(), "outside its directory") {
+		t.Errorf("%v, %v", kept, err)
 	}
 }
 
