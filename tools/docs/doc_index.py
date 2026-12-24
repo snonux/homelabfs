@@ -182,7 +182,6 @@ LIVE = [
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
-        ("docs/FreeBSD-lab-preparation.md", "How the prepared FreeBSD lab on f3 was set up."),
         ("docs/Prepared-lab-preflight.md", "Prepared lab admission driver."),
         ("docs/Live-smoke-runner.md", "Stage 2 live smoke runner (hfs-smoke-driver)."),
         ("docs/Native-fault-runner.md", "Native fault primitives and evidence."),
@@ -257,8 +256,9 @@ HISTORY = [
     ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
     # The PoC used the 9p guest path, removed on 2026-12-17.
-    ("docs/", ["docs/PoC-*.md"],
-     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks."),
+    # The lab was set up once and must not be again (AGENTS.md).
+    ("docs/", ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two; r8 passed with all three.

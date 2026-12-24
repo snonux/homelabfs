@@ -167,7 +167,6 @@
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.
-- [docs/FreeBSD-lab-preparation.md](FreeBSD-lab-preparation.md) (S): How the prepared FreeBSD lab on f3 was set up.
 - [docs/Prepared-lab-preflight.md](Prepared-lab-preflight.md) (M): Prepared lab admission driver.
 - [docs/Live-smoke-runner.md](Live-smoke-runner.md) (M): Stage 2 live smoke runner (hfs-smoke-driver).
 - [docs/Native-fault-runner.md](Native-fault-runner.md) (M): Native fault primitives and evidence.
@@ -194,7 +193,7 @@ Frozen or superseded, one line per folder. Open a file only when a task names it
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
 - [docs/](./) (4 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755).
-- [docs/](./) (3 files): The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks.
+- [docs/](./) (4 files): The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat).
 - [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (31 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5.
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

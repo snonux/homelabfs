@@ -20,8 +20,15 @@ directory and `SEGMENT` for a journal file.
 
 Only on disposable lab and canary volumes, and only when every gate in
 [When Trim may go on](spec/Durability/03-reuse-trim-performance.md#redo-of-a-torn-block-storage-step-s6b-task-m65-2026-12-19)
-is met. Know these two things first:
+is met. **On 2026-12-24 not every gate is met, so do not set the key yet:** open are the
+undo of half a frame on a full dataset, the ZFS measurements of the plan, and a power-cut
+window with this key through the daemon (task o55 cut the mechanism 20 times, not this key).
+Know these three things first:
 
+- **The disk must honour flushes.** bhyve's NVMe disk does not; `virtio-blk` does
+  ([Power-cut.md](lab/Power-cut.md), section 5.1). On a disk that leaves out a sync, a local
+  test twice served wrong content after a power cut without an error, and a trimmed volume has
+  no full journal to be rebuilt from.
 - **Half a frame** after a kill or a power cut is repaired as on any other volume,
   with `volume-repair-tail`. Read
   [A trimmed volume](NFS-guest-path.md#a-trimmed-volume) there.
