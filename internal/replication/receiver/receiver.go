@@ -91,9 +91,10 @@ type Config struct {
 	// the others. It must not call r.
 	OwnRoom func(awaited bool) bool
 	// Room is asked before a new frame of size bytes goes into a copy; nil means always.
+	// trims: a trim may wait for it on every node (trimWaits).
 	// Without room the frame is not taken (Blocked), and nothing is written or lost: its
 	// creator still owes it. It must not call r.
-	Room func(size int) bool
+	Room func(size int, trims bool) bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -120,6 +121,8 @@ type Status struct {
 	// Pending: a checkpoint is due. Blocked: the last attempt was refused by
 	// the checkpoint budget (CHECKPOINT_BLOCKED).
 	Pending, Blocked bool
+	// TrimWaits: Config.Room refused the next frame, and a trim may wait for that.
+	TrimWaits bool
 }
 
 // checkpointInfo is the latest valid checkpoint for one stream in r's stream.
@@ -145,6 +148,8 @@ type copyState struct {
 	lostLaunch bool
 	// released is the newest SourceRelease frame seen in the copy.
 	released uint64
+	// trimWaits: see Status.
+	trimWaits bool
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
 	gated bool
 	ck    *checkpointInfo

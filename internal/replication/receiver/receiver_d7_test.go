@@ -211,7 +211,7 @@ func TestCopyWaitsForRoomOnTheDisk(t *testing.T) {
 	l := newLab(t, segment.OriginLimits{})
 	var asked []int
 	free := true
-	l.room = func(size int) bool { asked = append(asked, size); return free }
+	l.room = func(size int, _ bool) bool { asked = append(asked, size); return free }
 	l.open()
 	f, other := newForeign(t, origins[0]), newForeign(t, origins[1])
 	one, two := f.next(), f.next()
@@ -234,6 +234,35 @@ func TestCopyWaitsForRoomOnTheDisk(t *testing.T) {
 	free = true
 	if rep := l.ingest(two); rep.Action != Appended || asked[len(asked)-1] != len(two) {
 		t.Errorf("with room: %+v, asked %v", rep, asked)
+	}
+}
+
+// A release and the checkpoints in front of it go into a copy as long as there is room for what a
+// trim waits for, an ordinary frame does not, nor one behind it. The status says which one waits.
+func TestCopyTakesAReleaseWithoutRoomForOthers(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	l.open()
+	f := newForeign(t, origins[0])
+	l.ingest(f.next())
+	low := false
+	l.rcv.cfg.Room = func(_ int, trims bool) bool { return trims && low }
+	checkpoint, release := f.nextCheckpoint(), f.release()
+	want := func(frame []byte, action Action, through uint64, waits bool) {
+		t.Helper()
+		rep := l.ingest(frame)
+		if st := l.rcv.Status(f.stream); rep.Action != action || st.Through != through || st.TrimWaits != waits || st.State != StateOK {
+			t.Fatalf("%+v, %+v", rep, st)
+		}
+	}
+	want(checkpoint, Blocked, 1, true)
+	low = true
+	want(checkpoint, Appended, 2, false)
+	want(release, Appended, 3, false)
+	want(f.next(), Blocked, 3, false)
+	low = false
+	release = f.release()
+	if rep := l.ingest(release); rep.Action != Hole {
+		t.Fatalf("a release behind an ordinary frame: %+v", rep)
 	}
 }
 
