@@ -4,7 +4,7 @@
 > do in an incident, with a launch guard that waits, a vmm context that stays or an open
 > operation (lb5, mb5).
 > **When:** before installing, and when a check or a guest start says so.
-> **Sections:** One window for all of it; Install; Incident; A launch that does not end;
+> **Sections:** One window for all of it (Back to a running Rocky; The second pool); Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
 > is open. This summary is not normative; the text below decides.
 
@@ -25,7 +25,10 @@ rebased on exactly that `main`. Do not merge ON before step 11 has passed.
 
 **Before the window,** changing nothing on f3:
 
-- f3 has two pools (step 1 of [Install](#install-once)). With one there is no window.
+- f3 has two pools on two disks ([The second pool](#the-second-pool)). With one there is
+  no window.
+- **No other plan is open:** NFS7, guest gate, fence, power cut and guest-VM plans pin
+  `vms.sh` by its hash, and ON changes it. A plan made before the merge is made again.
 - No case of the [fence exercise](Fence-exercise-sheet.md) is still wanted: once the
   store is there, its installer refuses. No [Power-cut](Power-cut.md) `disktype` is open.
 - The full suite passed on ON. `fence-window.sh owed` names no run.
@@ -36,10 +39,26 @@ rebased on exactly that `main`. Do not merge ON before step 11 has passed.
 - `config.json` for all three guests, as in [Fence exercise](Fence-exercise.md#configuration).
 - Everybody knows of the window: from step 4 until the merge OFF's scripts start no
   guest, and still look successful.
+- The lab lock is held from before step 1 until Rocky runs again. `vms.sh` takes none, so
+  without it an NFS7 window, a guest gate or a power cut could start in between. On the
+  workstation, in OFF, open this shell and give every command of the window in it:
+
+  ```sh
+  bash -c '
+  die() { echo "$*" >&2; exit 1; }
+  . tools/lab/fence-owed.sh || exit 1
+  take_lock
+  echo "lab lock held: keep this shell until Rocky runs"
+  exec bash'
+  ```
+
+**Rocky is down from step 1 to step 12,** and only this sheet knows it: `owed` does not name
+this window, and no tool starts Rocky after it. Whoever breaks off, after any step, ends
+with [Back to a running Rocky](#back-to-a-running-rocky).
 
 | Step | Do | Must show | If not, or to go back |
 |---|---|---|---|
-| 1 | OFF `vms.sh --approved-action stop-rocky` | `vm list`: Rocky and all three guests `Stopped`; `/dev/vmm` empty or not there | never force it; end the window with `start-rocky` |
+| 1 | OFF `vms.sh --approved-action stop-rocky` | `vm list`: Rocky and all three guests `Stopped`; `/dev/vmm` empty or not there | never force it; [back to Rocky](#back-to-a-running-rocky) |
 | 2 | [Install](#install-once) 1 to 5 | `store-check`, run with ON's program from a root-only folder: `FAIL` only for `allowlist.bin`, in both places, and for the records that need it | leave what is there; never delete or remake the key. Nothing uses it yet |
 | 3 | Install the programs, below | the three digests below | as step 2 |
 | 4 | [Close the configurations](#close-the-guests-configurations) 1 to 4 | six lines; the typed start ends with status 4 | put the three old files back |
@@ -50,7 +69,47 @@ rebased on exactly that `main`. Do not merge ON before step 11 has passed.
 | 9 | `vms.sh --approved-action stop-lab` | all three `Stopped`, no entry in `/dev/vmm` | wait; never force. [A context that stays](#a-vmm-context-that-stays) |
 | 10 | **ON** `vms.sh --approved-action start-lab` | three lines `NAME runs: pid ...`; `vm list` shows these pids; ssh answers; no permit file | a refusal started nothing: read its reason. `both locks stay held`: [this section](#a-launch-that-does-not-end), and no Rocky |
 | 11 | `stop-lab` as in 9, then the typed start of step 4 once more | ends with status 4 again: the guard left nothing open | as step 5 |
-| 12 | Merge ON to `main`. Then `vms.sh --approved-action start-rocky` | `main` has `launch_guard=on` in both scripts; Rocky is healthy | not merged: the whole way back |
+| 12 | No other plan is open: merge ON to `main`. Then [back to a running Rocky](#back-to-a-running-rocky) | `main` has `launch_guard=on` in both scripts; Rocky is healthy | not merged: the whole way back |
+
+### Back to a running Rocky
+
+The last step of every end of the window, also of a broken one. Nothing that this window
+changes on f3 hinders Rocky's start.
+
+1. No guard waits: `ps -ax -ww -o pid,args` on f3 shows no `hfs-fence launch`. Else first
+   [A launch that does not end](#a-launch-that-does-not-end).
+2. No permit is left: `ls /var/db/homelabfs-fence/permit-*` finds none; else remove them as in
+   step 5 of [Close the configurations](#close-the-guests-configurations).
+3. `vms.sh --approved-action stop-lab`. `vm list`: all three `Stopped`; `/dev/vmm` empty or
+   not there. Else wait, never force, and start no Rocky. An entry that stays:
+   [A vmm context that stays](#a-vmm-context-that-stays).
+4. `vms.sh --approved-action start-rocky`. If it refuses it names the guest that is not
+   `Stopped`, and nothing was started: step 3 again.
+5. `vm list` shows Rocky with a pid, its ssh answers, and it is healthy as before the window.
+   Only then leave the shell with the lab lock.
+
+If f3 restarted in between, it started Rocky by itself, and the guests stay down. A permit
+survives that: do 1 and 2 first. A new attempt begins at step 1 of the table.
+
+### The second pool
+
+**Not there: f3 has one pool, `zroot` on `ada0p4`.** Before anybody makes the second one,
+this line is filled in and reviewed:
+
+> Device of the second pool: model ________, serial number ________. **Not chosen yet.**
+
+- **Never `da0`, f3's USB stick with the encryption keys** (`/dev/ufs/F3S_KEYS`, mounted at
+  `/keys`): never write, relabel, partition or unplug it. A name such as `da0` can move to
+  another stick at a restart, so go by the serial number and by what is mounted, not by the name.
+- A new device of its own, best a fixed disk. No partition of `ada0` and no file.
+- Look twice before `zpool create`: `geom disk list`, `glabel status`, `mount -p`, `zpool
+  status -P`. The device has the serial number above, and nothing on it is mounted, labelled
+  or in a pool. Never use `-f`: if `zpool create` refuses, stop.
+- Create it on the plain name of the disk or partition (`/dev/daN`, `/dev/daNp1`), not on a
+  label: `store-check` compares the disks of both pools and refuses what it cannot tell.
+- If the device is missing at a start, every launch and stop is refused until `zpool import`
+  has brought the pool back. Pulled out **while in use** it can hang the guard, the helper
+  and each command that lists the pools. This is from the sources; nothing was tried.
 
 **Install the programs** (step 3), as root on f3, from ON only. Copy
 `hfs-fence-host.sh` and `hfs-fence.f3` into a folder of root's first, and go there:
@@ -82,6 +141,8 @@ The first and third line must be the noted `helper-sha256`, the second that of
 4. OFF's `start-lab` must bring up all three guests.
 5. Store, copy, key, allowlist and programs stay. Nothing calls them, and with an open
    configuration the helper reports `launch_guard=none`, so no fence is possible.
+6. The three guests run now and Rocky is still down: [Back to a running
+   Rocky](#back-to-a-running-rocky).
 
 Steps 2 and 3 in the other order are safe too: until both are done no guest starts.
 For a second attempt begin at step 4 and leave out the second half of 6, and 7. The
@@ -94,8 +155,8 @@ Only after the [fence exercise](Fence-exercise-sheet.md) (7b5) has run and its
 helper is uninstalled: both use `/var/db/homelabfs-fence`.
 
 1. Find the pools and the root dataset: `zpool list -H -o name`, `mount -p`. The
-   store and the copy need **two pools**. With only one, stop: the policy stays
-   unavailable. Do not put the copy on the store's pool.
+   store and the copy need **two pools** on [two disks](#the-second-pool). With only
+   one, stop: the policy stays unavailable. Do not put the copy on the store's pool.
 2. Create both datasets, never below the root dataset's container
    (`POOL/ROOT`):
 
