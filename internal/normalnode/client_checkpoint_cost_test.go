@@ -362,3 +362,41 @@ func stoppedGC(t *testing.T) bool {
 	}
 	return false
 }
+
+// TestCheckpointBytes holds the largest checkpoint against what the archive's limit takes it
+// for: a view as full as it gets of the largest writes, without a permanent ledger, where the
+// baseline has every claim itself, and with one, which is full.
+func TestCheckpointBytes(t *testing.T) {
+	size := func(disk *gcDisk) (n uint64) {
+		for name, data := range diskFiles(t, disk) {
+			if strings.Contains(name, "closure-v3") {
+				n += uint64(len(data))
+			}
+		}
+		return n
+	}
+	check := func(name string, got, most uint64) {
+		t.Logf("%s: %d bytes of %d", name, got, most)
+		if got > most || got < most/8 {
+			t.Errorf("%s: a checkpoint of %d bytes is taken for at most %d", name, got, most)
+		}
+	}
+	plain := newClientWorld(t, 9820, time.Second)
+	disk := newStoreDisk(t, vfs.Config{})
+	p := plain.producerAt(roleA, disk, 1)
+	defer stopProducer(t, p)
+	file, code := plain.file(roleC, "file"), fsapi.OK
+	for code == fsapi.OK {
+		code = plain.done(roleC, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)}).Code
+	}
+	if code != fsapi.NoSpace {
+		t.Fatal(code)
+	}
+	plain.mustPass(p)
+	check("without a ledger", size(disk), plain.nodes[roleA].r.largestCheckpoint())
+
+	w := newClaimWorld(t, 9830, 256)
+	w.untilFull(w.file(roleC, "file"), 16<<10)
+	w.fullPass()
+	check("with a full ledger", size(w.disk), checkpointBytes(ledgerLimits(daemonLedger)))
+}

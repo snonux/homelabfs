@@ -11,13 +11,24 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// The free space that an archive leaves: a tenth of the file system, at least 4 GiB.
+// The free space that checkpoints and the archive leave (archiveLimit): a tenth of the file
+// system, but never less than four of the largest checkpoints that this node can write, and
+// never more than 16 GiB unless four of those are more.
+//
+// A tenth is room for the journals to grow while somebody sees to the disk. Four checkpoints,
+// since a small file system has no tenth worth the name: one, because its own bytes are not
+// asked for and may go below the limit; one for the frames of the mutations that a full view
+// still took meanwhile; and half of the limit stays for the write floor, which is not built.
+// 16 GiB, because past that a larger disk needs no more of it: a tenth of 10 TiB would stop
+// checkpoints with 1 TiB free.
 const (
-	archiveFreeShare = 10
-	archiveFreeLeast = 4 << 30
+	archiveFreeShare       = 10
+	archiveFreeCheckpoints = 4
+	archiveFreeMost        = 16 << 30
 )
 
 // ErrArchiveFull says that a checkpoint would leave less free space than the archive must.
@@ -26,16 +37,45 @@ var ErrArchiveFull = errors.New("normalnode: the archive is full")
 // SpaceSource asks the file system that holds the journals and the archive for its space.
 type SpaceSource func(context.Context) (vfs.Space, error)
 
-func archiveLimit(s vfs.Space) uint64 { return max(s.Total/archiveFreeShare, archiveFreeLeast) }
+// archiveLimit is what must stay free of s on a node whose largest checkpoint takes largest.
+func archiveLimit(s vfs.Space, largest uint64) uint64 {
+	return max(min(s.Total/archiveFreeShare, archiveFreeMost), archiveFreeCheckpoints*largest)
+}
+
+// checkpointBytes is the most that one checkpoint takes on disk under l, without the archive
+// of the frames: the files with their catalog; the claims of a full view, as JSON; for each
+// entry of the permanent ledger an ID, an object and the name of a claim artifact that has
+// only this one slot; and what else the state has, as the view counts it. TestCheckpointBytes
+// holds a real one against it.
+func checkpointBytes(l logicalview.Limits) uint64 {
+	l = l.WithDefaults()
+	return uint64(l.MaxSnapshotBytes) + 2*uint64(l.MaxClaimBytes)*uint64(l.Claims+1) + checkpointLedgerBytes*uint64(l.Ledger) +
+		1024*uint64(l.Identities) + 256*uint64(l.Handles) + 512*uint64(l.Dependencies)
+}
+
+// checkpointLedgerBytes: 17 for an ID, 48 for an object and 120 for a claim artifact's name.
+const checkpointLedgerBytes = 17 + 48 + 120
+
+// largestCheckpoint is checkpointBytes of this node's view.
+func (r *Replication) largestCheckpoint() uint64 {
+	if r.roles == nil {
+		return checkpointBytes(logicalview.Limits{})
+	}
+	return checkpointBytes(r.roles.cfg.Limits)
+}
 
 // archiveRoom refuses to archive need more bytes when less than the limit would stay free. It
 // also refuses when the free space is unknown.
-func archiveRoom(ctx context.Context, ask SpaceSource, need uint64) error {
+func archiveRoom(ctx context.Context, ask SpaceSource, largest, need uint64) error {
 	s, err := ask(ctx)
 	if err != nil {
 		return fmt.Errorf("normalnode: no archive, since the free space is unknown: %w", err)
 	}
-	if limit := archiveLimit(s); s.Free < limit || s.Free-limit < need {
+	limit := archiveLimit(s, largest)
+	if s.Total <= limit {
+		return fmt.Errorf("%w: the file system has %d bytes in all and %d must stay free, so it is too small for any checkpoint", ErrArchiveFull, s.Total, limit)
+	}
+	if s.Free < limit || s.Free-limit < need {
 		return fmt.Errorf("%w: %d bytes of %d are free, %d are to be archived and %d must stay free", ErrArchiveFull, s.Free, s.Total, need, limit)
 	}
 	return nil
@@ -43,7 +83,7 @@ func archiveRoom(ctx context.Context, ask SpaceSource, need uint64) error {
 
 // askRoom is archiveRoom for this producer, and the admin socket hears of a refusal.
 func (p *checkpointer) askRoom(ctx context.Context, need uint64) error {
-	err := archiveRoom(ctx, p.o.Space, need)
+	err := archiveRoom(ctx, p.o.Space, p.r.largestCheckpoint(), need)
 	p.noteRoom(ctx, err)
 	return err
 }
@@ -74,7 +114,7 @@ func (e *checkpointEvidence) roomForAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	full := archiveRoom(ctx, e.p.o.Space, need)
+	full := archiveRoom(ctx, e.p.o.Space, e.p.r.largestCheckpoint(), need)
 	if need > 0 && errors.Is(full, ErrArchiveFull) {
 		for _, s := range e.streams() {
 			if err := e.store.FindArchived(ctx, s.Stream, s.Source); err != nil {
@@ -84,7 +124,7 @@ func (e *checkpointEvidence) roomForAll(ctx context.Context) error {
 		if need, err = e.toArchive(); err != nil {
 			return err
 		}
-		full = archiveRoom(ctx, e.p.o.Space, need)
+		full = archiveRoom(ctx, e.p.o.Space, e.p.r.largestCheckpoint(), need)
 	}
 	e.p.noteRoom(ctx, full)
 	return full
@@ -123,15 +163,18 @@ func (r *Replication) adminArchive(asked *admin.ArchiveRoom) *admin.ArchiveRoom 
 }
 
 // adminArchiveRoom is what the admin socket says of an answer of ask at now.
-func adminArchiveRoom(ctx context.Context, ask SpaceSource, now time.Time) *admin.ArchiveRoom {
+func adminArchiveRoom(ctx context.Context, ask SpaceSource, largest uint64, now time.Time) *admin.ArchiveRoom {
 	out := &admin.ArchiveRoom{State: "UNKNOWN", Asked: now.UTC().Format(time.RFC3339)}
 	s, err := ask(ctx)
 	if err != nil {
 		out.Error = cutText(err.Error())
 		return out
 	}
-	out.Free, out.Total, out.Limit, out.State = s.Free, s.Total, archiveLimit(s), "OK"
-	if s.Free < out.Limit {
+	out.Free, out.Total, out.Limit, out.State = s.Free, s.Total, archiveLimit(s, largest), "OK"
+	switch {
+	case s.Total <= out.Limit:
+		out.State = "TOO_SMALL"
+	case s.Free < out.Limit:
 		out.State = "FULL"
 	}
 	return out

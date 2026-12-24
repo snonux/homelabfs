@@ -427,7 +427,7 @@ func TestReviewNotOKWhileRefused(t *testing.T) {
 	}
 	says := func(state string, refused bool) {
 		t.Helper()
-		if got := c.a.adminArchive(adminArchiveRoom(t.Context(), c.p.o.Space, time.Now())); got.State != state || (got.Refused != "") != refused {
+		if got := c.a.adminArchive(adminArchiveRoom(t.Context(), c.p.o.Space, 0, time.Now())); got.State != state || (got.Refused != "") != refused {
 			t.Fatalf("%+v, want %s", got, state)
 		}
 	}

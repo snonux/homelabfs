@@ -98,7 +98,8 @@ type Retention struct {
 // ArchiveRoom says whether the file system of the journals has room for an archive of trimmed
 // frames, as it was at Asked. State is OK while at least Limit is free and this node's last
 // checkpoint was not refused for want of room, else FULL, or UNKNOWN with Error. Refused is why
-// that checkpoint was refused: it can need more than there is above Limit. FULL and UNKNOWN stop
+// that checkpoint was refused: it can need more than there is above Limit. TOO_SMALL: the whole
+// file system has no more than Limit, so even an empty one gets no checkpoint. All but OK stop
 // new checkpoints and with them new trims. No daemon writes an archive yet, but with
 // all_origin_checkpoints A writes checkpoints.
 type ArchiveRoom struct {

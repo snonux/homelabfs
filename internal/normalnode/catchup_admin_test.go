@@ -68,7 +68,7 @@ func TestCatchUpAdminReplyFits(t *testing.T) {
 	}
 	lag := boundedLag(o)
 	lag.Retention = &admin.Retention{Refused: []string{noLeaseHolder, cutText(long.Error()), cutText(long.Error()), cutText(long.Error())}, CheckpointsBlocked: math.MaxInt,
-		Archive: adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{}, long }, time.Now())}
+		Archive: adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{}, long }, 0, time.Now())}
 	lag.Retention.Archive.Free, lag.Retention.Archive.Total, lag.Retention.Archive.Limit = math.MaxUint64, math.MaxUint64, math.MaxUint64
 	lag.AdmissionFull, lag.Retention.Archive.Refused = math.MaxUint64, cutText(long.Error())
 	lag.Retention.Streams, lag.Retention.Omitted = boundedStreams(streams)

@@ -21,7 +21,7 @@ func roomy(context.Context) (vfs.Space, error) {
 	return vfs.Space{Total: roomTotal, Free: roomTotal}, nil
 }
 
-var roomLimit = archiveLimit(vfs.Space{Total: roomTotal})
+var roomLimit = archiveLimit(vfs.Space{Total: roomTotal}, 0)
 
 func TestArchiveRoom(t *testing.T) {
 	for _, c := range []struct {
@@ -32,13 +32,16 @@ func TestArchiveRoom(t *testing.T) {
 		{100 << 30, 10<<30 + 5, 6, true},
 		{100 << 30, 10 << 30, 0, false},
 		{100 << 30, 10<<30 - 1, 0, true},
-		{20 << 30, 4 << 30, 0, false}, // a tenth would be less than 4 GiB
+		{20 << 30, 4 << 30, 0, false}, // a tenth would be less than four checkpoints
 		{20 << 30, 4<<30 - 1, 0, true},
-		{1 << 30, 1 << 30, 0, true}, // a disk that is smaller than the limit
+		{1 << 30, 1 << 30, 0, true},    // a disk that is smaller than the limit
+		{4 << 30, 4 << 30, 0, true},    // one that is just as large: any file ends its room
+		{10 << 40, 16 << 30, 0, false}, // a tenth would be 1 TiB
+		{10 << 40, 16<<30 - 1, 0, true},
 		{100 << 30, 50 << 30, 1<<64 - 1, true},
 	} {
 		s := vfs.Space{Total: c.total, Free: c.free}
-		err := archiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return s, nil }, c.need)
+		err := archiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return s, nil }, 1<<30, c.need)
 		if errors.Is(err, ErrArchiveFull) != c.full || (err != nil) != c.full {
 			t.Errorf("%+v: %v", c, err)
 		}
@@ -158,7 +161,7 @@ func TestAdminArchiveRoom(t *testing.T) {
 		free  uint64
 		err   error
 	}{{"OK", roomLimit, nil}, {"FULL", roomLimit - 1, nil}, {"UNKNOWN", roomTotal, errInjected}} {
-		got := adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: c.free}, c.err }, now)
+		got := adminArchiveRoom(t.Context(), func(context.Context) (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: c.free}, c.err }, 0, now)
 		known := c.err == nil
 		if got.State != c.state || got.Asked != "2023-11-14T22:13:20Z" || (got.Error == "") != known || known != (got.Free == c.free && got.Total == roomTotal && got.Limit == roomLimit) {
 			t.Errorf("%s: %+v", c.state, got)

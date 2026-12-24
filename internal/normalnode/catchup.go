@@ -187,7 +187,7 @@ func (c *CatchUp) run(ctx context.Context) {
 	for {
 		c.step(ctx)
 		if c.o.Space != nil {
-			c.room.Store(adminArchiveRoom(ctx, c.o.Space, time.Now()))
+			c.room.Store(adminArchiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), time.Now()))
 		}
 		select {
 		case <-ctx.Done():

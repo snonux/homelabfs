@@ -18,27 +18,45 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Today: an empty file system of 4 GiB or less is always below the limit, so a capture is
-// refused there for ever. The lab's pool of 16 GiB has room until 12 GiB are in use.
-func TestReviewSmallDisksAreAlwaysFull(t *testing.T) {
+// An empty small file system has room with the limits of the daemon and a permanent ledger:
+// the review found that one of 4 GiB or less was always below the limit. The status names one
+// that is too small even when it is empty.
+func TestReviewSmallDisksHaveRoom(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		total uint64
-		full  bool
-	}{{"a volume of 64 MiB", 64 << 20, true}, {"a journal tree of the canary plan", 1152 << 20, true}, {"a quota of 4 GiB", 4 << 30, true}, {"the lab's data disk", 16 << 30, false}} {
+		limit uint64
+		state string
+	}{
+		{"nothing for a checkpoint", 48 << 20, daemonLeast, "TOO_SMALL"},
+		{"a volume of 64 MiB", 64 << 20, daemonLeast, "OK"},
+		{"a volume's journals in the canary plan", 128 << 20, daemonLeast, "OK"},
+		{"a journal tree of the canary plan", 1152 << 20, 1152 << 20 / 10, "OK"},
+		{"a quota of 4 GiB", 4 << 30, 4 << 30 / 10, "OK"},
+		{"the lab's data disk", 16 << 30, 16 << 30 / 10, "OK"},
+		{"a large disk", 200 << 30, 16 << 30, "OK"},
+	} {
 		empty := func(context.Context) (vfs.Space, error) { return vfs.Space{Total: c.total, Free: c.total - 1<<20}, nil }
-		if err := archiveRoom(t.Context(), empty, 0); errors.Is(err, ErrArchiveFull) != c.full {
+		if err := archiveRoom(t.Context(), empty, checkpointBytes(ledgerLimits(daemonLedger)), 0); errors.Is(err, ErrArchiveFull) != (c.state != "OK") {
 			t.Errorf("%s: %v", c.name, err)
+		}
+		if got := adminArchiveRoom(t.Context(), empty, checkpointBytes(ledgerLimits(daemonLedger)), time.Now()); got.State != c.state || got.Limit != c.limit {
+			t.Errorf("%s: %+v", c.name, got)
 		}
 	}
 }
 
-// Today: with retirement such a disk ends the writes of the volume after the claims that the
-// view has room for, though the checkpoint that would make room is far smaller than what is
-// free. Nothing that was acknowledged is lost, and one answer above the limit cures it.
-func TestReviewSmallDiskEndsTheWrites(t *testing.T) {
+// daemonLeast is the smallest limit of a daemon with all_origin_retirement: 57 MiB.
+const daemonLeast = 4 * 14_876_672
+
+// With retirement a disk below its limit ends the writes of the volume after the claims that
+// the view has room for. Nothing that was acknowledged is lost, and one answer above the limit
+// cures it. On a small disk the limit is small too: the review found that one of 4 GiB, though
+// it was empty, ended the writes for good.
+func TestReviewSmallDiskMakesRoom(t *testing.T) {
 	w := newRetireWorld(t, 12010, 16)
-	free := uint64(4<<30 - 1<<20)
+	limit := archiveLimit(vfs.Space{Total: 4 << 30}, w.nodes[roleA].r.largestCheckpoint())
+	free := limit - 1
 	w.p.o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 4 << 30, Free: free}, nil }
 	file, code := w.full()
 	if code != fsapi.Unavailable {
@@ -57,7 +75,7 @@ func TestReviewSmallDiskEndsTheWrites(t *testing.T) {
 	if got := w.done(roleC, fsapi.Command{Operation: fsapi.Read, Object: file, Size: 4}); string(got.Data) != "more" {
 		t.Errorf("a read: %+v", got)
 	}
-	free = 4 << 30
+	free = limit
 	if err := w.p.timed(t.Context()); err != nil {
 		t.Fatal(err)
 	}
