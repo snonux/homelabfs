@@ -300,7 +300,7 @@ func TestLookShowsTwoLowNodesWaitForEachOther(t *testing.T) {
 			cTrimmed := false
 			var pb, pc gcPass
 			passes := func(most int, b bool) {
-				for n := 0; n < most && !((!b || w.trimmed(ofB)) && cTrimmed); n++ {
+				for n := 0; n < most && (b && !w.trimmed(ofB) || !cTrimmed); n++ {
 					if b {
 						pb = w.pass(ofB)
 					}
