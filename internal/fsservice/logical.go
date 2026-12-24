@@ -34,7 +34,8 @@ type LogicalPlanner struct{ config LogicalConfig }
 
 // Planned owns the exact input binding, redo, afterimages and stable result.
 // Cut identifies the predecessor used for planning and permissions. Claim and
-// allocation identities are reserved in RAM, separately from backing creation.
+// allocation identities are reserved in RAM, separately from backing creation: by the
+// plan, or with a permanent ledger by the view's Stage (logicalview.PlanIdentity).
 type Planned struct {
 	Claim     fsapi.UUID
 	Cut       *record.SelectedRef
@@ -76,6 +77,10 @@ func NewLogicalPlanner(config LogicalConfig) (*LogicalPlanner, error) {
 	return &LogicalPlanner{config: config}, nil
 }
 
+// AskLedger is what every plan asks first (logicalview.Store.AskLedger). A planner that
+// looks at the view before it calls Plan asks it itself.
+func (p *LogicalPlanner) AskLedger(claim fsapi.UUID) error { return p.config.View.AskLedger(claim) }
+
 // Plan resolves a mutation and permissions at one captured visible cut. Claim
 // and allocation are chosen once by the caller's immutable origin request.
 // A creation requires a never-used home allocation; other operations require a
@@ -96,6 +101,9 @@ func (p *LogicalPlanner) PlanDelegatedWrite(ctx context.Context, observation *lo
 }
 
 func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, maxEnd *int64) (Planned, error) {
+	if err := p.config.View.AskLedger(claim); err != nil {
+		return Planned{}, err
+	}
 	if err := p.boundCommand(cred, c); err != nil {
 		return Planned{}, err
 	}
@@ -148,7 +156,7 @@ func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Obse
 		if creation && (!allocation.Valid() || allocation.Home != c.Mount) {
 			return fsapi.UUID{}, fsapi.ObjectID{}, fsapi.Invalid
 		}
-		if err := p.config.View.ReserveIdentity(ctx, claim, allocation); err != nil {
+		if err := p.config.View.PlanIdentity(ctx, claim, allocation); err != nil {
 			return fsapi.UUID{}, fsapi.ObjectID{}, err
 		}
 		return claim, allocation, nil

@@ -17,18 +17,24 @@ import (
 // Release retires a RESULT-accepted obligation on verified equivalent durable
 // coverage: an authenticated SourceCoverage of O's stream, held by an admitted
 // node other than O, through at least the retained result frame.
+//
+// The verifier runs without the lock: it may read a disk, and M's steps for the
+// other slots go on meanwhile. A holding never changes after its result, so what was
+// verified is still true if the same holding is there afterwards.
 func (r *Recipient) Release(grant record.NormalRef, c record.SourceCoverage) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	h, err := r.lookup(grant)
+	h, err := r.settled(grant)
 	if err != nil {
 		return err
 	}
-	if h.phase != ResultAccepted {
-		return ErrState
-	}
 	if err := r.checkCoverage(h, c); err != nil {
 		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now, err := r.lookup(grant); err != nil {
+		return err // released or transferred meanwhile
+	} else if now != h {
+		return ErrState
 	}
 	evidence := fmt.Sprintf("coverage:%s:%d", hex.EncodeToString(c.Holder.Node[:]), c.Through)
 	if err := r.retire(h, evidence); err != nil {
@@ -38,6 +44,39 @@ func (r *Recipient) Release(grant record.NormalRef, c record.SourceCoverage) err
 	return nil
 }
 
+// settled returns the holding of grant once its result is accepted.
+func (r *Recipient) settled(grant record.NormalRef) (*holding, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h, err := r.lookup(grant)
+	if err == nil && h.phase != ResultAccepted {
+		err = ErrState
+	}
+	return h, err
+}
+
+// Settled names an obligation that has its result, and O's result frame.
+type Settled struct {
+	Grant  record.NormalRef
+	Slot   record.OrderedSlot
+	Result record.NormalRef
+}
+
+// Settled lists the obligations that Release may be asked for, by slot.
+func (r *Recipient) Settled() []Settled {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Settled
+	for ref, h := range r.held {
+		if h.phase == ResultAccepted {
+			out = append(out, Settled{Grant: ref, Slot: h.grant.Slot, Result: h.resultRef})
+		}
+	}
+	slices.SortFunc(out, func(a, b Settled) int { return cmp.Compare(a.Slot.Serial, b.Slot.Serial) })
+	return out
+}
+
+// checkCoverage needs a settled holding; r.mu is not held.
 func (r *Recipient) checkCoverage(h *holding, c record.SourceCoverage) error {
 	g := h.grant
 	tail := c.Last.Stream == c.Stream && c.Last.Sequence == c.Through && (c.Through > h.resultRef.Sequence || c.Last == h.resultRef)
@@ -47,7 +86,8 @@ func (r *Recipient) checkCoverage(h *holding, c record.SourceCoverage) error {
 	if r.cfg.Coverage == nil {
 		return fmt.Errorf("%w: no coverage verifier configured", ErrCoverage)
 	}
-	if err := r.cfg.Coverage.VerifyCoverage(Coverage{Grant: h.grantRef, Slot: g.Slot, Source: c}); err != nil {
+	frames := append([]record.NormalRef{h.fragmentRef, h.choiceRef, h.resultRef}, g.Dependencies...)
+	if err := r.cfg.Coverage.VerifyCoverage(Coverage{Grant: h.grantRef, Slot: g.Slot, Source: c, Frames: frames}); err != nil {
 		return fmt.Errorf("%w: %w", ErrCoverage, err)
 	}
 	return nil

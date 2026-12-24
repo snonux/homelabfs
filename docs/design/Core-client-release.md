@@ -1,0 +1,293 @@
+# A's memory role gives finished slots up (task 9d5, slice 6c2)
+
+> **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
+> off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
+> **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
+> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
+> whose last frame was cut off, Before 6e (conditions for later). This summary is not normative; the text below decides.
+
+**What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
+role on A forget a slot: the frames of its origin and the credits of its three acceptances.
+It is the first part that gives memory up; the view and the frame store follow (below). Without the key A holds every slot.
+
+**When a slot may go.** Both must hold, and nothing else counts for one of them:
+
+1. *It is published*, and its entry in the answers table (6c1) is complete and names the same slot,
+   grant and result. An accepted result is not enough: if `Publish` failed after it, only the
+   memory role can answer the repeat that ends the slot. An incomplete entry never lets a slot go.
+2. *A's own disk has the fragment, the choice and the result*, each with the hash that the role
+   holds. Only A's receiver is asked. It takes a frame into its copy after file and directory are
+   synced, and `Holds` reads each file again. The word of another node, a reply or a time is not
+   taken. The origin's disk is the second one: it made the frames durable before A accepted them.
+
+So the bytes that were on O's disk and in A's memory are on O's disk and on A's.
+
+**When A looks.** At each step of the catch-up, and nowhere else. The disk is read without the memory
+role's lock, outside A's stream lock and not on the worker that handles A's sessions, so a slow disk
+holds up no slot and no node. No write needs the release first: the role has room for every
+claim of the view. A pass of the checkpoint producer releases too, right before the view retires.
+
+**What keeps a slot.** A copy that is behind or has a gap is no fault: A asks again. A copy in
+conflict, failed, full or with other bytes is reported in A's log as `memory role`, and the slot stays.
+
+**A read that never returns** stops A's catch-up, not the writes: no PROGRESS, no receiver checkpoint, and a stop of the daemon
+waits for it. After 30 s A's log says so as `memory role release`, again each hour, and once when it ends. The time only
+makes that line; it decides nothing. The catch-up's other disk calls (its checkpoints, the start of a round) can hang unreported as before.
+
+**What a released slot still answers.**
+
+| Asked for | Answer |
+|---|---|
+| The result again, or its DURABLE | the first PUBLISHED and RESULT_ACCEPT, byte for byte, from the table |
+| A read that names its cut | served |
+| CANCEL | as before the release |
+| The fragment or the choice again | refused, and the session ends. A correct origin repeats only its result |
+
+**A refusal by the memory role** no longer says that nobody needs the frame: the role also refuses a slot
+that it released. A frame that the evidence of a resolved slot names is therefore never dropped
+(`isEvidence`, with or without the key). No other step of A takes the role's refusal for more than an error.
+
+**Not in it.** A restart: the memory role is in RAM and starts empty, as before. The trims of A's copy
+are those of the [retention](../spec/Checkpoints-W3-daemon-wiring.md), which need a checkpoint that
+covers the frames; a release adds no reason to trim.
+
+## After it: the view gives the claims up (6c5d)
+
+Built, with the same key. Each pass of the checkpoint producer ends with A's view retiring **every claim up to the cut K of the checkpoint, or none**.
+The conditions and why they are enough are in [the design](Core-client-retirement.md#the-view-retires-6c5). The bound of 63 is then one of the
+claims that no checkpoint has yet; the bound of about 460 for the volume fell with [6c6](Core-client-receipts.md).
+
+**The order in a pass.** Checkpoint published, or healed if it was damaged; read back whole; copies and A's own stream read; claims and files
+compared; the memory role's release; the turn under A's stream lock, in memory only. Healing never comes after a turn: a claim that is gone heals nothing.
+What one pass read counts for no other: the next one starts from nothing.
+
+**What was decided while building.**
+
+- *The answer decides too.* If A's complete answer for a slot names another cut, grant or result than the claim, that is a contradiction like a differing hash.
+- *A contradiction* ends this producer: nothing is published or retired until A restarts, its checkpoint counts as unproven, so no lease rests on it,
+  and clients go on until the view is full. Log and status say it.
+- *"Not yet" is no failure.* A slot that the memory role still holds since a copy is behind keeps all claims, and the pass counts as good. The next one reads
+  checkpoint and streams again, each minute, until it is through. The fifth in a row over the same newest slot counts as failed (since 6c6).
+- *A copy that ends before what the last checkpoint has of it* ends the pass, and names its origin.
+- *The hashes of whole claims* live for one pass. An artifact with claims that are left over is decoded once more in the next one.
+
+**The status.** `replication-lag` of A has `retirement`: `last_pass` (why the producer's last pass failed, if it did), `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
+as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `kept` is why the last turn took nothing, from the first such pass on, with
+`WARNING(claims-kept)`: until a turn goes through it is never `OK`. `WARNING(one-disk)`: as far as A knows, the slots of those
+origins are on one disk only. It is said too, without waiting for a pass, for a copy that is missing or ends before a frame of a retired slot (a new catch-up
+round knows only what it finds on the disk), and if the release finds damage in a later slot while the turn goes through. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
+
+**Tests.** `client_retire_test.go`, `client_retire_model_test.go`; in three real daemons `TestCheckpointsWithThePermanentLedger`.
+
+## The frames go, and a full view says "later" (6c5e)
+
+Built, with the same key. A's `FrameStore` held every frame of every slot. Right after a turn that went through it forgets each frame of a slot *below* K that
+this very pass read from A's disk, with exactly this hash: also frames of slots that were retired before, and frames that no claim names, such as the
+fragment of a cancelled mutation. A frame that the pass did not read stays, and the next pass looks again. K's own frames stay until a later K. A turn that takes
+nothing forgets nothing. Measured over 300 small writes with a checkpoint at every tenth (`TestFramesOfTheNewestCutStay`; the store alone, frames and
+their bytes right before a pass):
+
+| Mutations | Before 6c5e | With it |
+|---|---|---|
+| 100 | 800 frames, 1.11 MB | 88 frames, 0.12 MB |
+| 200 | 1,600 frames, 2.23 MB | the same |
+| 300 | 2,400 frames, 3.34 MB | the same |
+
+**Who still asks the `FrameStore`, and what a question for a forgotten frame gets.** "Forgotten" is always a retired slot below K.
+
+| Who asks | What it gets now |
+|---|---|
+| Fragment or choice again (`data`, `repeated`) | refused as `Stale`, not kept, and the session ends. Before, the memory role refused it |
+| DURABLE for a fragment or choice without its frame (`durable`) | it waits for the frame like one that overtook it: no answer, at most 64 in a session, gone with the session. The frame then is refused. Before, a choice was refused here and a fragment ignored |
+| Result again, with or without DURABLE | never asks: the answers table gives the first PUBLISHED and RESULT_ACCEPT |
+| CANCEL, a read that names its cut | never ask |
+| `accept` (is the acceptance there already?), the certificate in a result's DURABLE, `finished` | ask only for a slot that the memory role holds, and the role lets it go before the claim |
+| `isEvidence` | the choices of claims that the view still has are there. A frame that is gone counts as evidence, so nothing is dropped because of it |
+| The Machine (`choiceOutcome`) and the verifier | only frames of the slot under way. Its predecessor is checked against the view's cut; K's frames stay all the same |
+| `Machine.Resend`, after a session of B or C came back | never asks: it has the bytes of the slot under way. An older slot has nothing to send |
+| The delivery of A's stream to B and C, and its repeats | never ask: they read A's journal |
+| The producer (`behind`) | the choices of claims that are not retired: there |
+| Transition and transfer (`transferredPayload`), barriers | `Unavailable`, as for any frame that is missing. No daemon wires either |
+| Recovery, and a restart of A | never ask: the store is in RAM and starts empty; the journals have the frames |
+
+**A full view.** The mutation too many got `NoSpace`. Now it gets `Unavailable` ("later") while a pass may still make room. `NoSpace` stays:
+
+- after a pass that failed, until one succeeds, also while the next try runs; a pass that hangs counts as failed after 30 s. `last_pass` and the log say why;
+- after five good passes in a row that kept the claims over this same newest slot (`keptLimit`, about five minutes), until one takes them. The
+  reason may stay: a frame that A's copy lacks, of a node that never comes back. Such a pass counts as failed, so `last_pass` and the log say why here too;
+- without a producer, or once it is closed;
+- after a pass that saw this very slot as the newest one and left nothing to try: it made no room, so the next would not either;
+- without the key, and for a full ledger, volume or journal, whatever the passes do.
+
+Both answers come before any grant: no frame in A's journal, no slot, no ledger entry. The place is the one of before, the view's refusal of the candidate, and not
+`DenyQueued` as the design had it: that would answer before the plan, and an operation that was done and is sent again would hear "later" instead of
+`Stale`. Its client could then do it a second time. A pass that keeps the claims for now, since a copy is a moment behind, is not a failed one.
+For the same reason A asks the ledger before it lets a request wait behind another node's slot, or refuses it there (`refuseBehind`, since 6c6).
+
+**Tests.** `client_frames_test.go`; `TestR9d56c5eLaterWithoutEnd`, `TestKeptPassesAreCountedOverOneSlot`, `TestFinishedOperationBehindAHolder`; `TestRetirementModel` holds the store to the claims that are left.
+
+## O's memory (6c7)
+
+The other sections are about A. The origin of a node that is not A (O) kept every operation of its clients for as long as it lived:
+request, grant and grant frame. With the key it drops one that is over (`origin.ForgetAnswered`). Without the key nothing changes.
+
+**When.** *After PUBLISHED, and once the call has its answer.* PUBLISHED alone is too early: the call asks the origin for the outcome
+only after it was woken, and an operation that the origin does not know counts as never sent. Its client would hear "had no effect" for a write
+that is done. So the client path says when: its mutations run one by one, and between two of them no call is left that asks. An operation that A
+denied goes the same way.
+
+**What stays.**
+
+- *Whatever is in doubt*, in every state from the REQUEST to the durable result, although its client heard `IO` long ago. `Resume` and `Drain` need
+  it. Once it is over, the next mutation of this node takes it along.
+- *A withdrawn operation* (A answered its CANCEL). Should a grant come all the same, only O can decline it, and a grant that nobody declines
+  holds A's only slot for ever. This is the one thing that still grows: a request (its data, at most 16 KiB, and about 1 KiB) for each session that is lost
+  between a REQUEST and its grant.
+- *The newest cut* of all that was forgotten. `Return` still refuses an M that comes back without it.
+
+**A late message.** A sends again what O may have missed, also for slots that are over; an error would end the session. It is dropped without an
+error if O knows no operation for it and its slot is not newer than the newest forgotten one. That is safe, since A opens a slot only after
+the one before has ended, and a slot granted to O ends only by O's own durable choice: up to there nothing waits for O any more. Still refused: a
+newer slot, another authority or sequencer, a grant to another launch, an acceptance for another origin, and for the newest forgotten slot
+another certificate. What O can no longer see is a contradiction about an older slot, also
+about one whose own operation is still in doubt: a message under another grant for it is dropped. It has no effect either, since the
+operation in doubt is found by its exact grant alone, and a second grant under its own ID and slot is still refused.
+
+**It is never an answer to another operation.** The known operations are looked at first, by the exact grant, and the slot must be that grant's. A
+grant is matched by its operation ID; one of a slot that is over is dropped even if that ID is in use again. No client uses an ID twice, and A's
+ledger answers `Stale` to one that does.
+
+**Measured** (2026-12-24, in memory, no lab). An operation that stays takes 8 KB with a write of 3 bytes, and 13 KB with one of 1,000 bytes on the
+client path. With the key the heap of the origin grew by 59 KB over 16,000 operations, 41 KB of it in the first 4,000; the last 10,000 added less than
+2 bytes each. Barriers are not on the client path and stay as they were.
+
+**Tests.** `origin/forget_test.go`: `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`,
+`TestOriginStillRefusesAfterForget`, `TestOriginMemoryIsFlat`. On the client path `client_forget_test.go`: a session lost at each message of a write.
+
+## A copy whose last frame was cut off
+
+Built (finding U1), for every receiver and without a key. A kill or a power cut within the write of a
+copy's last frame closed the whole copy: `Holds` refused the released frames in it, although they are whole
+on the disk, and it took no frame any more. `segment.OpenCutCopy` opens it again. The rules are those of the
+[torn tail repair](Torn-tail-repair.md#conditions); the move is `ReleaseOriginTornTail`.
+
+- *What is whole counts.* Every frame before the end is read and checked and the open instance synced anew, as at
+  each open. `Holds` serves them, and the copy ends at the last of them.
+- *What is cut off is never a frame.* It is not served, counted or confirmed. It is moved unchanged to
+  `replica-v3/torn-evidence/`; no code deletes it. A's log says `copy cut short`, with the frame and the path.
+- *No confirmed frame can be in it.* The copy confirms a frame after file and directory are synced, and a kill does
+  not shorten a synced file. The disk is asked all the same: a frame at or below this node's latest checkpoint of the
+  stream stays where it is.
+- *A kill within the repair* leaves the frame in one of the two places. The next open syncs both and comes to the same end.
+  The same frame may be cut at the same byte again.
+- *Each later start names what lies there* as `cut writes kept`, with the directory and the number of files: a kill
+  between the move and its log line hides nothing. If the directory cannot be listed, that line says so with the
+  error, and the whole copy opens all the same (X3): the list is for the log only.
+
+**A seal that was cut off** (U1b). A seal of 80 bytes ends each instance (4096 frames or 64 MiB in the daemon). It is written
+after every frame of the instance is synced and before the next frame, so no frame is missing and its bytes follow from
+the frames. The part that is there is moved like a cut frame, as `x<number>.<sha>.partial`; the log names the seal, and the next
+frame writes the same seal again. Surely a cut seal is only this, and all of it is checked before anything moves:
+
+- it is the last seal, right behind the last instance, shorter than 80 bytes, and the exact beginning of the seal that
+  the frames on the disk give;
+- every frame of the copy is whole, none is missing, and no frame, whole or cut, lies behind that instance: its write
+  would have needed the whole seal;
+- the instance is full: it has all its frames, or the largest frame would not fit;
+- this node's latest checkpoint names no frame behind it, and the frame that it names is there with its hash.
+
+**Refused as before**, with the old error and not a byte changed: a last frame of full length with wrong bytes, or
+one with zeros for a part of its magic, version, stream or sequence; the beginning of another frame; a whole frame with wrong
+length fields; frames behind it, or one missing before it; a cut frame in a sealed instance; a frame that this
+node confirmed, or another one than confirmed before it; a seal for which one of the points above does not hold; and any cut frame or seal while one of this node's earlier journals does
+not open, because then nobody knows what it confirmed.
+
+**Who learns that the copy is shorter.**
+
+| Who | What it had | What happens |
+|---|---|---|
+| O | nothing for the cut frame. What it heard of the copy's end beyond the last checkpoint is in RAM and never moves its start | sends again from behind this node's last checkpoint; frames that are there are compared and change nothing |
+| C, or A if the copy is B's | nothing: a node reports only its own copy | nothing |
+| This node | the memory role starts empty | its next checkpoint names the end that is there |
+
+**Without any new key** three things change. A copy with a cut last frame or seal opens, where the catch-up said "journal stream corruption"
+until somebody acted. The open of each copy looks at the disk for `torn-evidence` and lists it. And a node may have that directory.
+A node's *own* stream with a cut end, a seal too, is refused as before: others may have been told of it.
+
+**Limits.** A frame that was confirmed by a reply only, with no checkpoint yet, and whose file was shortened by a
+fault of the disk later, looks the same as a cut one. It is set aside, and O still has it: O lets frames go only on
+checkpoints. If the disk lost synced bytes *and* the checkpoint, the copy just ends earlier, as it did when whole files were lost.
+
+A receiver checkpoint is not the only thing that rests on a copy (W4). A *closure checkpoint* of A and a *release* of the memory role
+rest on synced frames of A's copy that no receiver checkpoint may name yet. No kill and no power loss cuts those. A fault of the disk
+after the sync can, and then the frame is set aside like a cut one: O still has it and sends it again, but until then
+A has it neither in the copy nor in the memory role. So the log says only what the code knows: the frame "is in no receiver checkpoint of this node".
+
+What was set aside is not compared with the frame that comes for its place (W5, `TestR9d5U1AnotherFrameForThePlace`).
+An honest origin cannot send another one: its own stream has one frame per number. The bytes are kept for whoever wants to compare.
+
+**Still open.**
+
+- A last frame of *full length* with wrong bytes, and damage in the middle, refuse the whole copy, also the whole frames before
+  it (W2). A disk that makes the length durable before the data ends most power losses within a write so: in the review all 127
+  block patterns of one frame with full length and wrong bytes were refused. The same holds for a seal of 80 bytes. Only a checkpoint or O could tell it from damage of a confirmed frame.
+- A copy that was resynced and has no frame yet, and the copy of an origin that left, are not repaired.
+
+**Tests.** `receiver/cut_test.go` and `cut_seal_test.go`: a cut at every byte of the frame and of the seal, a power loss at every step
+of the repair and of the writes after it, torn writes by seed, each refusal. `TestCatchUpCutSeal`: both log lines. `TestR9d56c2TornTailAfterARelease`: with released frames; its case `power, torn` leaves zeros within the
+magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame again.
+
+## Before 6e, before a recovery that asks, or before a trim
+
+Conditions 2 to 6 were those of [6c5](Core-client-retirement.md#the-view-retires-6c5), with its slice 6c5b. Its review took them out: a copy is opened when
+an authority is installed, in practice when the daemon starts. A started A is a new launch and not the sequencer, so it releases and retires nothing. A cut end, a lost
+copy and a cut own stream therefore never meet a retirement. Until then all of them fail closed and delete nothing. They bind whichever comes
+first: 6e, a recovery or new authority that asks how far a copy goes, or a trim.
+
+**Before a trim: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
+in the memory role for ever and is reported at each step. A trim of A's copy must wait until the
+memory role and the view have released the slot. The other way, to take the checkpoint that covered
+the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy` of the design goes with it. Until then a trim and
+`all_origin_retirement` together are refused (6c5a).
+
+**2. A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
+confirmed, so no copy is repaired. From 6c5 on A's copy may be the only place on A with the
+bytes of a released slot. Decided: such an A retires, releases and serves nothing by
+its copies until its own tail is released on the existing way (`ReleaseOriginTornTail` with its authority); then the copies are
+opened again and repaired. No second way decides about the own tail. The producer refuses
+already; the memory role's release must ask the same question. `TestReleaseAsksForTheOwnTail` cuts both ends at one power loss.
+
+**3. "Unknown" is an answer (X1).** For others such an A is not a node without a copy. If a recovery or a new authority asks how far its copies go, A answers
+"unknown", never "none" and no number, and whoever asks waits. Example: A released slot 7, so its bytes are at O and in A's copy; the
+power cuts A's own stream, and O is lost. With "no copy" slot 7 would count as never written, and an acknowledged write would be
+gone although it is whole on A's disk. A released slot must never count as never written. One function
+says how far a copy goes: a number, or *unknown* (own stream cut, copy failed, refused, lost or not listed). `TestCopyExtentUnknown`: each cause.
+
+**4. A lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
+copy is refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
+once O has sent the very frame of that number, with the confirmed hash where one is known, and the bytes on the disk are its beginning. If O no
+longer has it, the copy stays refused. So it opens up to its last whole frame as *lost* and moves nothing until O's frame is there; the lower
+checkpoint that this node writes tells O where to begin. Until this is built an operator must first make sure that O has the frame.
+`TestLostCopyCutFrameWaitsForO`: other bytes, another hash, O without the frame: not a byte changes. `TestLostCopyRepairKilledAtEachStep`.
+
+**5. That repair does not end the loss (X2).** If this node confirmed frame 5 and the cut frame was 4, the copy still ends before 5 once 4 is
+there. It stays reported as lost, and counts for no more than it has, until 5 is back with the confirmed hash. A cut *seal* meets the
+same refusal (`TestR9d5U1bSealCutWhileALostCopyIsFilled`), and there is no cut frame that O could send. It may be set aside only once
+O has shown that it still has the frames behind the seal, up to the confirmed one with its hash; then the same holds until that frame is back. Default: it stays refused.
+The highest frame ever confirmed is looked up over all checkpoints in this node's own journals, and `Holds` refuses until it is back. Today the first
+lower checkpoint ends the loss for the rest of the launch; that changes for every lost copy, on every node. `TestLostCopyStaysLost`: 4 is back, 5 not yet.
+
+**6. A closure checkpoint rests on the copy too (W4).** What the current manifest covers of a stream counts as confirmed, as in 4. If the store
+cannot be read, no cut end of A's copies is set aside; no store at all is not that case. The producer owns the store, and `Open` takes a lock, makes directories and sweeps,
+so the receiver needs a read without all that (`closurestore.ReadCurrent`). `TestCutFrameOfAClosureCheckpoint`.
+
+**7. A store that stays shut (6c5c).** Only the lifetime that published can heal. If `CURRENT`, the current manifest or its baseline is bad when A starts again,
+nothing puts it right, and today nobody says so: 6a refuses A its authority, so no producer opens the store. With 6e one bad bit there would keep everything shut,
+though each manifest names the one before it, and the frames are in the journals. So 6e first reads the store at the start (`ReadCurrent` can) and
+reports what is bad; and it needs a way from an older whole checkpoint plus the frames after it, never from an older one alone:
+that would lose acknowledged writes. Until then: shut, and nothing deleted. What an operator does is in [Configuration](../spec/Configuration.md#when-the-checkpoint-store-stays-shut).
+
+**Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
+step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:
+the seeded model with releases and a producer; at the end the frames of every released slot must be on
+both disks after a power loss. `retirement_test.go`: three real daemons, with and without the key.

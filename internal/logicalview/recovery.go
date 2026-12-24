@@ -94,7 +94,7 @@ func (s *Store) WriteRecovery(ctx context.Context, w io.Writer) error {
 // verifies the complete replacement and opens only its exact prior visible cut.
 // No unselected candidate becomes visible and no backing disk is consulted.
 func Restore(ctx context.Context, config Config, r io.Reader, proof []byte) (*Store, error) {
-	s, err := New(ctx, config)
+	s, err := open(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -204,15 +204,7 @@ func (s *Store) recoveryState() RecoveryState {
 	for _, c := range s.claims {
 		state.Claims = append(state.Claims, c)
 	}
-	for id, status := range s.identities {
-		state.Identities = append(state.Identities, RecoveryIdentity{ID: id, State: status})
-	}
-	for object, id := range s.allocations {
-		state.Allocations = append(state.Allocations, RecoveryAllocation{Object: object, Claim: id})
-	}
-	for id := range s.used {
-		state.Used = append(state.Used, id)
-	}
+	s.ledger.export(&state)
 	for id, h := range s.handles {
 		state.Handles = append(state.Handles, RecoveryHandle{ID: id, Object: h.Object, Flags: h.Flags})
 	}
@@ -226,12 +218,12 @@ func recoveryVersion(v *version) RecoveryVersion {
 	return state
 }
 func (s *Store) recoveryLimit() int64 {
-	return 2 * (s.config.Limits.MaxSnapshotBytes*int64(s.config.Limits.Versions+2) + s.config.Limits.MaxClaimBytes*int64(2*s.config.Limits.Claims) + int64(s.config.Limits.Identities)*1024 + int64(s.config.Limits.Handles)*256 + int64(s.config.Limits.Dependencies)*512 + 2*s.config.Limits.MaxClaimBytes)
+	return 2*(s.config.Limits.MaxSnapshotBytes*int64(s.config.Limits.Versions+2)+s.config.Limits.MaxClaimBytes*int64(2*s.config.Limits.Claims)+int64(s.config.Limits.Identities)*1024+int64(s.config.Limits.Handles)*256+int64(s.config.Limits.Dependencies)*512+2*s.config.Limits.MaxClaimBytes) + int64(s.config.Limits.Ledger)*ledgerJSONBytes
 }
 
 func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	l := s.config.Limits
-	if state.Version != 1 || state.Authority != s.hash || len(state.Versions) < 1 || len(state.Versions) > l.Versions || state.Selected < 0 || state.Selected >= len(state.Versions) || state.Visible < 0 || state.Visible >= len(state.Versions) || len(state.Claims) > l.Claims || len(state.Identities) > l.Identities || len(state.Used) > l.Identities || len(state.Allocations) > l.Identities || len(state.Handles) > l.Handles || len(state.Sources) > l.Dependencies || len(state.Frontiers.Sources) > l.Dependencies {
+	if state.Version != 1 || state.Authority != s.hash || len(state.Versions) < 1 || len(state.Versions) > l.Versions || state.Selected < 0 || state.Selected >= len(state.Versions) || state.Visible < 0 || state.Visible >= len(state.Versions) || len(state.Claims) > l.Claims || len(state.Identities) > l.ledger() || len(state.Used) > l.ledger() || len(state.Allocations) > l.ledger() || len(state.Handles) > l.Handles || len(state.Sources) > l.Dependencies || len(state.Frontiers.Sources) > l.Dependencies {
 		return fsapi.Invalid
 	}
 	versions := make([]*version, 0, len(state.Versions))
@@ -316,9 +308,9 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 			return fsapi.Stale
 		}
 		saved := s.selected
-		s.selected = base
+		s.selected, s.floors = base, floorsOf(next)
 		expected, err := s.project(ctx, c.Stage.Operations)
-		s.selected = saved
+		s.selected, s.floors = saved, nil
 		if err != nil {
 			return err
 		}
@@ -332,41 +324,26 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	} else if selected != visible {
 		return fsapi.Stale
 	}
-	identities := map[fsapi.UUID]uint8{}
-	for _, id := range state.Identities {
-		if !id.ID.Valid() || id.State < 1 || id.State > 3 || identities[id.ID] != 0 {
-			return fsapi.Invalid
-		}
-		identities[id.ID] = id.State
+	known, err := restoreLedger(state, claims, l)
+	if err != nil {
+		return err
 	}
-	for id := range claims {
-		if identities[id] != 2 {
-			return fsapi.Stale
-		}
+	floored := versions
+	if pendingCandidate != nil {
+		floored = append(slices.Clone(versions), pendingCandidate.next)
 	}
-	used := map[fsapi.ObjectID]bool{}
-	for _, id := range state.Used {
-		if !id.Valid() || used[id] {
-			return fsapi.Invalid
-		}
-		used[id] = true
-	}
-	allocations := map[fsapi.ObjectID]fsapi.UUID{}
-	for _, a := range state.Allocations {
-		if !used[a.Object] || identities[a.Claim] == 0 || allocations[a.Object].Valid() {
-			return fsapi.Stale
-		}
-		allocations[a.Object] = a.Claim
+	if err := known.coversFloors(floored, l); err != nil {
+		return err
 	}
 	for _, v := range versions {
 		for _, image := range v.images {
 			for _, o := range image.Image.Objects {
-				if !used[o.Attr.Object] {
+				if _, used := known.claimOf(o.Attr.Object); !used {
 					return fsapi.Stale
 				}
 			}
 			for _, d := range image.Image.Retired {
-				if !used[d.Object] {
+				if _, used := known.claimOf(d.Object); !used {
 					return fsapi.Stale
 				}
 			}
@@ -399,9 +376,7 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	s.pending = pendingCandidate
 	s.chained = state.TransactionOrder
 	s.claims = claims
-	s.identities = identities
-	s.used = used
-	s.allocations = allocations
+	s.ledger = known
 	s.handles = handles
 	s.nextHandle = state.NextHandle
 	s.frontiers = cloneFrontiers(state.Frontiers)
@@ -487,11 +462,11 @@ func equalImages(a, b map[fsapi.UUID]storage.Snapshot, limits storage.Limits) er
 		if !ok {
 			return fsapi.Stale
 		}
-		lraw, err := storage.EncodeImage(left.Image, limits)
+		lraw, err := storage.EncodeFloored(left.Image, limits)
 		if err != nil {
 			return err
 		}
-		rraw, err := storage.EncodeImage(right.Image, limits)
+		rraw, err := storage.EncodeFloored(right.Image, limits)
 		if err != nil {
 			return err
 		}

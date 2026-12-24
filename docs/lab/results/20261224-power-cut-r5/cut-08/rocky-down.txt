@@ -1,0 +1,5 @@
+OK no lifecycle call runs
+OK vm list rocky: Stopped
+OK no vmm context rocky
+OK no process names rocky
+OK no hfs-zq3 launch

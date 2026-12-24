@@ -2,9 +2,11 @@ package powercut
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Limits of a round's writers. Until the points are armed the ready volumes
@@ -48,6 +51,12 @@ type writer struct {
 	// running is closed when the held jobs stand at their points.
 	running chan struct{}
 	ended   bool
+	// more and under stand in for the filler and the disk of an undo job in tests.
+	more  func() (bool, error)
+	under func(storage.Filesystem) storage.Filesystem
+	// disk stands in for the disk of every other volume job in tests: it sets Source
+	// and Data.
+	disk func(j Job, o *nfsdev.GateOptions)
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -156,16 +165,26 @@ func (w *writer) job(ctx context.Context, j Job) error {
 		return w.start(ctx, j)
 	case j.Restart:
 		return w.restart(ctx, j)
+	case j.Fill:
+		return w.fillUp(ctx, j)
 	}
 	return w.volume(ctx, j)
 }
 
 // hold prepares the stop at the job's point. The returned arm makes the next
-// hit of the point stop there for ever and report it.
-func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
+// hit of the point stop there for ever and report it, with how far y came.
+func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error, y *syncs, err error) {
+	reg, ctl := failpoint.NewForTesting()
+	if y, err = watchSyncs(ctl); err != nil {
+		return o, nil, nil, err
+	}
+	o.Failpoints = reg
+	if w.disk != nil {
+		w.disk(j, &o)
+	}
 	switch {
 	case j.Point == "":
-		return o, func() error { return nil }
+		return o, func() error { return nil }, y, nil
 	case strings.HasPrefix(j.Point, "segment."):
 		var on atomic.Bool
 		o.SegmentStage = func(stage string) error {
@@ -175,23 +194,22 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 			}
 			return nil
 		}
-		return o, func() error { on.Store(true); return nil }
+		return o, func() error { on.Store(true); return nil }, y, nil
 	}
-	reg, ctl := failpoint.NewForTesting()
-	o.Failpoints = reg
 	enable := func() error {
-		a, err := ctl.Enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
+		a, err := y.enable(failpoint.Name(j.Point), failpoint.Rule{Action: failpoint.Block, Nth: 1})
 		if err != nil {
 			return err
 		}
 		go func() {
 			<-a.Triggered()
+			w.saySynced(j, y)
 			w.say("P %s %s", j.Name, j.Point)
 		}()
 		return nil
 	}
 	if j.Case != CasePace {
-		return o, enable
+		return o, enable, y, nil
 	}
 	// The store also cuts and trims by its interval. A pace step waits for
 	// all of that, closes the segment and then asks for its own cut, so the
@@ -203,7 +221,7 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error) {
 		}
 		return nil
 	}
-	return o, func() error { on.Store(true); return nil }
+	return o, func() error { on.Store(true); return nil }, y, nil
 }
 
 // miss reports a job that failed before its point: N, or T if a start was
@@ -232,11 +250,15 @@ func passed(j Job, st fsservice.ReuseStatus) string {
 
 // volume runs the script on a new volume until the cut.
 func (w *writer) volume(ctx context.Context, j Job) error {
-	o, arm := w.hold(j)
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
 	c, err := openVolume(ctx, j, o)
 	if err != nil {
 		return err
 	}
+	y.opened(c)
 	failed := make(chan error, 1)
 	go func() {
 		<-w.armed
@@ -251,17 +273,11 @@ func (w *writer) volume(ctx context.Context, j Job) error {
 		}
 		began := time.Now()
 		if err := c.run(s.Next()); err != nil {
-			if j.Fill {
-				// The dataset is full and nothing stopped the undo.
-				w.miss(j, err)
-				return nil
-			}
 			return fmt.Errorf("command %d: %w", n, err)
 		}
+		y.done()
 		w.say("A %s %d", j.Name, n)
-		if n >= j.MinAcks && j.Fill {
-			<-w.armed // the room is for the time of the cut
-		}
+		w.saySynced(j, y)
 		if n >= j.MinAcks {
 			free := w.armed
 			if n > manyOps && j.Point == "" {
@@ -294,16 +310,29 @@ func tick(n int, took time.Duration) time.Duration {
 // volume.
 func (w *writer) start(ctx context.Context, j Job) error {
 	<-w.armed
-	o, arm := w.hold(j)
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
+	y.said, y.saidThrough = math.MaxInt, math.MaxUint64 // S numbers the commands of a writer; a start has none
 	if err := arm(); err != nil {
 		return err
 	}
+	kept := keptWorkspace(j.Dir)
 	c, err := openVolume(ctx, j, o)
 	if err != nil {
 		w.miss(j, err)
 		return nil
 	}
-	w.say("B %s %s", j.Name, passed(j, c.v.Service.Reuse()))
+	why := passed(j, c.v.Service.Reuse())
+	if b := examine(j, kept, why, false); b != nil {
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return err
+		}
+		w.say("K %s %s", j.Name, raw)
+	}
+	w.say("B %s %s", j.Name, why)
 	return nil
 }
 

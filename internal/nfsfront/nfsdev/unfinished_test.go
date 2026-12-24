@@ -73,13 +73,24 @@ func wantAdvice(t *testing.T, err error, path string, opened bool) {
 	if err == nil {
 		t.Fatal("the unfinished volume was accepted")
 	}
-	want, not := "remove the directory", "do not remove"
+	want, not := "if nothing is to be mounted here and no init runs now, remove the directory", "do not remove"
 	if opened {
 		want, not = not, want
 	}
 	if s := err.Error(); !strings.Contains(s, path) || !strings.Contains(s, want) || strings.Contains(s, not) {
 		t.Fatalf("the refusal should name %s and say %q: %v", path, want, err)
 	}
+}
+
+// TestAdviceForAnEmptyMountPoint (rc5, review 7d5 N6): the directory of a volume
+// whose file system is not mounted looks like an interrupted init. The advice to
+// remove it has to say so, or a new volume is made that a later mount hides.
+func TestAdviceForAnEmptyMountPoint(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "volume.json")
+	_, err := Open(t.Context(), dir)
+	wantAdvice(t, err, path, false)
+	wantAdvice(t, Init(t.Context(), dir, 0o755), path, false)
 }
 
 // TestInitOverAWholeVolume: the advice is only for an unfinished one.

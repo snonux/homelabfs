@@ -20,7 +20,8 @@ import (
 )
 
 // closure is A's role state for one installed authority. Every Machine and
-// memory-recipient call runs inside serial.Sequence: both write A's stream.
+// memory-recipient call runs inside serial.Sequence: both write A's stream. The one
+// exception is the release of a finished slot, which writes nothing.
 type closure struct {
 	hash           record.Hash
 	view           *logicalview.Store
@@ -30,16 +31,20 @@ type closure struct {
 	frames         *sequencer.FrameStore
 	source         *fencedSource // A's journal, fenced on release
 	budget         *admission.Budget
+	answers        *admission.Lease // the memory of published (client_ledger.go), or nil
 	verifier       *verify.Verifier
 	serial         *SerialStream
 	published      *PublishedLog
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
+	copies         *ownCopies   // the memory role releases published slots (client_release.go), or nil
+	trust          *retireTrust // lets the producer retire claims (client_retire.go), or nil
 	carrier        Carrier
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
 
 // memoryLimits bound A's memory-recipient retention per closure.
@@ -50,8 +55,10 @@ var memoryLimits = func() admission.Limits {
 
 // memoryLimits are the limits of A's memory role. On the client path they hold
 // the three acceptances (prepared, choice, result) of every claim that the view
-// takes. Nothing is retired yet, and a memory role that is full refuses after
-// the grant, which leaves the slot open for ever; the view refuses before it.
+// takes. A memory role that is full refuses after the grant, which leaves the slot
+// open for ever; the view refuses before it. A view that retires claims (client_retire.go)
+// does so only for slots that the role released before, so the role never holds more slots
+// than the view has claims.
 func (s *roleState) memoryLimits() admission.Limits {
 	l := memoryLimits
 	if s.cfg.planner != nil {
@@ -70,8 +77,8 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if s.cfg.Trust == nil {
 		return nil, fmt.Errorf("normalnode: no trust delegate for A's committed view")
 	}
-	if err := s.heldErr(); err != nil {
-		return nil, err // owner default: no second view beside a held one
+	if err := s.secondErr(); err != nil {
+		return nil, err // no second view beside a held one, or after one that published
 	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -110,7 +117,12 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 	if err != nil {
 		return record.Hash{}, err
 	}
-	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: s.cfg.Trust}); err != nil {
+	trust := s.cfg.Trust
+	if s.cfg.holds != nil {
+		c.trust = &retireTrust{inner: trust}
+		trust = c.trust
+	}
+	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust}); err != nil {
 		return record.Hash{}, err
 	}
 	var generation fsapi.UUID
@@ -140,8 +152,11 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
 	}
+	if err = c.reserveAnswers(a); err != nil {
+		return err
+	}
 	if c.published, err = NewPublishedLog(c.carrier); err == nil && c.clients {
-		c.published.sent = map[record.NormalRef]record.Published{}
+		c.published.frames = c.frames
 	}
 	return err
 }
@@ -154,12 +169,21 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if s.cfg.planner != nil {
 		planner = s.cfg.planner(c.planner)
 	}
+	view := publishingView{View: c.view, log: c.published}
+	if c.trust != nil {
+		view.later = func() bool { return s.makesRoom(c) }
+	}
 	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: publishingView{View: c.view, log: c.published}, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
 	if err != nil {
 		return err
 	}
-	c.recipient, err = memory.New(memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}})
+	m := memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}}
+	if s.cfg.holds != nil {
+		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
+		m.Coverage = c.copies
+	}
+	c.recipient, err = memory.New(m)
 	return err
 }
 
@@ -199,6 +223,7 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 	var e sequencer.Event
 	for range 64 {
 		c.withdrawEnded() // a session may end while this step runs
+		c.offerCut(ctx)
 		var err error
 		e, err = c.machine.Step(ctx)
 		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
@@ -300,7 +325,14 @@ func (c *closure) release() bool {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
-	return c.view == nil || c.view.Close() == nil
+	if c.view != nil && c.view.Close() != nil {
+		return false
+	}
+	if c.answers != nil {
+		_ = c.answers.Release() // with the view the closure goes, and its table
+		c.answers = nil
+	}
+	return true
 }
 
 // release revokes the origin (waiting for its handlers) and fences the
@@ -326,7 +358,8 @@ func (b *boundOrigin) release() {
 // A released closure whose view does not close (it still retains published
 // claims, which only retirement against a verified durable replacement may
 // release, RC/W) is held: fenced, unreachable, its reservation still
-// counted, and retried on every later reset. It is never dropped silently.
+// counted, and retried on every later reset. It is never dropped silently. One that
+// published anything leaves gone behind, whether it closed or not.
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -338,7 +371,11 @@ func (s *roleState) reset(keep record.Hash) {
 	}
 	kept := s.held[:0]
 	for _, c := range s.held {
-		if !c.release() {
+		closed := c.release() // it waits for a publication that runs
+		if _, ok := c.published.Newest(); ok {
+			s.gone = true
+		}
+		if !closed {
 			kept = append(kept, c)
 		}
 	}
@@ -355,6 +392,26 @@ func (s *roleState) heldErr() error {
 	defer s.mu.Unlock()
 	if len(s.held) > 0 {
 		return errHeld
+	}
+	return nil
+}
+
+// errGone refuses a view after one that published (task 9d5, 6c5a). A new one starts at
+// the empty baseline: no claim, no cut, slots from 1, over acknowledged data. Until the
+// view retires, the claims alone prevent that (errHeld). With all of them retired the old
+// view closes, and the check of the disk (CheckEarlierData) lets the same authority pass.
+// It holds until a view can be restored from a checkpoint (6e).
+var errGone = fmt.Errorf("normalnode: A's view of this lifetime has published and is gone; another would start empty over its data: %w", fsapi.Busy)
+
+// secondErr reports why A builds no view now. An exit does not ask it (heldErr).
+func (s *roleState) secondErr() error {
+	if err := s.heldErr(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gone {
+		return errGone
 	}
 	return nil
 }

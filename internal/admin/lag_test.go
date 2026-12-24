@@ -89,6 +89,21 @@ func TestReplicationLagRefusals(t *testing.T) {
 	}
 }
 
+// Without the key the reply has no word about a retirement. With it an empty list of
+// refused copies is there: an observer must be able to tell "none" from "not asked".
+func TestReplicationLagRetirement(t *testing.T) {
+	lag := ReplicationLag{Enabled: true}
+	raw, err := encodeResponse(t, Response{Version: 1, ReplicationLag: &lag})
+	if err != nil || strings.Contains(raw, "retirement") {
+		t.Fatalf("%s %v", raw, err)
+	}
+	lag.Retirement = &Retirement{State: "OK", Through: 7, Refused: []string{}}
+	raw, err = encodeResponse(t, Response{Version: 1, ReplicationLag: &lag})
+	if want := `"retirement":{"state":"OK","through":7,"refused":[]}`; err != nil || !strings.Contains(raw, want) {
+		t.Fatalf("%s %v, want %s", raw, err, want)
+	}
+}
+
 func encodeResponse(t *testing.T, r Response) (string, error) {
 	t.Helper()
 	var b strings.Builder

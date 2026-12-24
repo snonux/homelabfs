@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -57,9 +58,19 @@ func (c *closure) checkHolder(now time.Time, limit time.Duration) error {
 // was open for too long, and reports whether it did. It runs inside
 // serial.Sequence. Never granted, the request has no effect; Unavailable tells
 // its client to try again later.
+//
+// An operation that A's permanent ledger knows gets Stale instead, whether a slot is open
+// or not. It would hear that from the plan too (AskLedger), but only once it is its turn,
+// and "later" for what was done could make a client do it twice.
 func (c *closure) refuseBehind(ctx context.Context, q sequencer.Request) (sequencer.Event, bool, error) {
+	if c.machine.InUse(q.Wire.Operation) {
+		return sequencer.Event{}, false, nil
+	}
+	if errors.Is(c.view.AskLedger(q.Wire.Operation), fsapi.Stale) {
+		return c.deny(ctx, q, fsapi.Stale)
+	}
 	late := c.hold.late.Load()
-	if h, open := c.machine.Holder(); late == nil || !open || h != *late || c.machine.InUse(q.Wire.Operation) {
+	if h, open := c.machine.Holder(); late == nil || !open || h != *late {
 		return sequencer.Event{}, false, nil
 	}
 	return c.unavailable(ctx, q)
@@ -67,7 +78,11 @@ func (c *closure) refuseBehind(ctx context.Context, q sequencer.Request) (sequen
 
 // unavailable denies a request that was never granted, inside serial.Sequence.
 func (c *closure) unavailable(ctx context.Context, q sequencer.Request) (sequencer.Event, bool, error) {
-	e := sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: fsapi.Unavailable}
+	return c.deny(ctx, q, fsapi.Unavailable)
+}
+
+func (c *closure) deny(ctx context.Context, q sequencer.Request, code fsapi.Errno) (sequencer.Event, bool, error) {
+	e := sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: code}
 	return e, true, c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: e.Operation, State: replyDenied, Code: uint16(e.Code)})
 }
 
@@ -84,7 +99,9 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 	if err != nil {
 		return err
 	}
-	if done, err := c.published.again(ctx, to, r.Payload.(record.MemoryAcceptance).Grant); done || err != nil {
+	accepted := r.Payload.(record.MemoryAcceptance)
+	h, open := c.machine.Holder()
+	if done, err := c.published.again(ctx, to, accepted, open && h.Slot == accepted.Slot); done || err != nil {
 		return err
 	}
 	if err := next(ctx, a.Ref); err != nil {
@@ -134,6 +151,19 @@ func (r *Replication) SlotWait() error {
 		return nil
 	}
 	return fmt.Errorf("WAITING(slot-holder): node %v has not ended slot %d; every other write is refused until it does, or until a new authority", h.Launch.Node, h.Slot.Serial)
+}
+
+// AnswersFault reports on A the first published slot whose answer could not be put into
+// the answers table, or nil. Its origin still gets the answer, from the memory role.
+func (r *Replication) AnswersFault() error {
+	cl := r.clientClosure()
+	if cl == nil {
+		return nil
+	}
+	if err := cl.published.unfinished.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 // clientClosure is A's closure for the installed authority, or nil on another

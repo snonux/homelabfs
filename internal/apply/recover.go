@@ -131,6 +131,11 @@ func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, so
 	if err = redoSuffix(ctx, s, h, through, seen, &result, config, point); err != nil {
 		return Result{}, err
 	}
+	if h.base != 0 && storage.MarkSequence(rec.Floor) == 0 {
+		// The commit of the first trim was lost, and this journal is proven to go on
+		// from next_floor: the checks above, and the redo of all of it.
+		s.AnchorFloor(h.anchor)
+	}
 	if err = s.RecoverDone(ctx); err != nil {
 		return Result{}, err
 	}
@@ -163,6 +168,9 @@ func keptIdentities(h history, through int) (map[fsapi.UUID][32]byte, error) {
 	return seen, nil
 }
 
+// RedoRefused is an effect that the redo cannot repeat; docs/Trim-runbook.md quotes it.
+const RedoRefused = "redo source sequence %d: %w"
+
 // redoSuffix is R7: every selected effect after the mark is redone through
 // the normal apply path, in order, each with its own journal mark.
 func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, seen map[fsapi.UUID][32]byte, result *Result, config Config, point func(failpoint.Name)) error {
@@ -190,7 +198,7 @@ func redoSuffix(ctx context.Context, s *storage.Store, h history, through int, s
 				}
 			}
 			if err != nil {
-				return fmt.Errorf("redo source sequence %d: %w", entry.Reference.Position.Sequence, err)
+				return fmt.Errorf(RedoRefused, entry.Reference.Position.Sequence, err)
 			}
 		}
 		if duplicate || op == nil {
@@ -260,10 +268,27 @@ func boundSuffix(h history, through int, c Config) error {
 	}
 	frames := len(h.entries) - first
 	if frames > redoFrames || bytes > most {
-		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost", storage.ErrReuseRefused, frames, bytes, redoFrames, most)
+		return fmt.Errorf("%w: journal suffix of %d frames and %d bytes after the checkpoint exceeds the redo bound (%d frames, %d bytes): more than one index commit must have been lost%s", storage.ErrReuseRefused, frames, bytes, redoFrames, most, overBound(h.base != 0, int64(frames), bytes))
 	}
 	return nil
 }
+
+// overBound is what the operator of a trimmed volume reads after the refusal
+// (task rc5). A volume with its genesis is rebuilt instead, so it needs no
+// advice. The bytes are bounded by the interval, the frames by a constant.
+func overBound(trimmed bool, frames, bytes int64) string {
+	if !trimmed {
+		return ""
+	}
+	way := fmt.Sprintf("it starts with a Storage.IntervalBytes of %d or more, which no configuration key sets", (bytes+9)/10)
+	if frames > redoFrames {
+		way = "only a build with a larger bound of frames starts it"
+	}
+	return "; " + OverBoundAdvice + ": " + way
+}
+
+// OverBoundAdvice is the fixed part of overBound; the runbook quotes it.
+const OverBoundAdvice = "the journal was trimmed, so there is no rebuild from genesis. No file was changed and nothing is lost: keep the whole volume directory, do not remove the workspace or the pointer, and do not try other settings (docs/Trim-runbook.md)"
 
 // sameMark compares two journal marks field by field.
 func sameMark(a, b index.Mark) bool {

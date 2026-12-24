@@ -49,17 +49,129 @@ func (r *Receiver) CopyEvidence(s record.OriginStream) (CopyEvidence, error) {
 	return CopyEvidence{Source: c.src, Checkpoint: c.ck.through}, nil
 }
 
-// trimmable needs r.mu held.
-func (r *Receiver) trimmable(s record.OriginStream) (*copyState, error) {
+// ErrCopyUnusable refuses to read a copy that is failed, or that a resync is
+// about to replace.
+var ErrCopyUnusable = errors.New("receiver: this copy is not usable")
+
+// Copy returns the open source of the copy of s for a reader. Its verified
+// prefix is durable and only grows, unless the caller lets a trim run.
+func (r *Receiver) Copy(s record.OriginStream) (*segment.OriginSource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, err := r.usable(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyUnusable, err)
+	}
+	return c.src, nil
+}
+
+// ErrNotYet says that a copy does not hold a frame now and may do so later.
+var ErrNotYet = errors.New("receiver: this copy does not hold the frame yet")
+
+// Holds reports whether this node's own disk has exactly the given frames, all of one
+// foreign stream: its copy is in state OK, reaches them, and each file, read now, has
+// the frame's hash. The copy takes a frame only after it synced file and directory,
+// and an open syncs anew what an earlier lifetime left, so such a frame is durable
+// here. A frame that is below the base of the copy, or differs, is an error; one that
+// has not arrived, or a copy with a gap, is ErrNotYet.
+func (r *Receiver) Holds(ctx context.Context, frames ...record.NormalRef) error {
+	if len(frames) == 0 {
+		return errors.New("receiver: no frame to look for")
+	}
+	src, err := r.reaches(frames)
+	if err != nil {
+		return err
+	}
+	for _, ref := range frames { // no lock: a slow disk holds up no ingest
+		if _, err := src.Read(ctx, ref); err != nil {
+			return fmt.Errorf("receiver: frame %d of the copy of origin %s: %w", ref.Sequence, ref.Stream.Origin, err)
+		}
+	}
+	return nil
+}
+
+// reaches returns the copy of the one stream of frames if its synced prefix reaches
+// them all.
+func (r *Receiver) reaches(frames []record.NormalRef) (*segment.OriginSource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := frames[0].Stream
+	if c := r.streams[s]; c == nil || c.src == nil && c.err == nil {
+		return nil, fmt.Errorf("%w: no copy of origin %s", ErrNotYet, s.Origin)
+	}
+	c, err := r.usable(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: origin %s: %w", ErrCopyUnusable, s.Origin, err)
+	}
+	if c.state == StateCapped {
+		return nil, fmt.Errorf("%w: origin %s: the copy is full", ErrCopyUnusable, s.Origin)
+	}
+	for _, ref := range frames {
+		switch {
+		case ref.Stream != s:
+			return nil, errors.New("receiver: frames of more than one stream")
+		case c.state != StateOK || ref.Sequence > c.through:
+			return nil, fmt.Errorf("%w: frame %d, the copy ends at %d", ErrNotYet, ref.Sequence, c.through)
+		}
+	}
+	return c.src, nil
+}
+
+// RefusedCopy is a copy on this node's disk that nobody may rest on, and why.
+type RefusedCopy struct {
+	Stream record.OriginStream
+	Err    error
+}
+
+// Refused lists the copies that are failed, in conflict, lost, full or about to be
+// replaced. One that is only behind, with a gap or not, is none of them. It looks at no
+// file: a frame that went bad since it was read is not in it.
+func (r *Receiver) Refused() (out []RefusedCopy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.sorted() {
+		if c.src == nil && c.err == nil {
+			continue // no copy yet
+		}
+		_, err := r.usable(c.stream)
+		switch {
+		case c.err != nil:
+			err = c.err
+		case c.state == StateConflict:
+			err = errors.New("in conflict: the origin sent other bytes at a position that it has")
+		case c.state == StateLost:
+			err = errors.New("it lost frames that it had")
+		case c.state == StateCapped:
+			err = errors.New("it is full")
+		}
+		if err != nil {
+			out = append(out, RefusedCopy{c.stream, err})
+		}
+	}
+	return out
+}
+
+// usable needs r.mu held.
+func (r *Receiver) usable(s record.OriginStream) (*copyState, error) {
 	c := r.streams[s]
 	switch {
 	case c == nil || c.src == nil:
-		return nil, fmt.Errorf("%w: it is not open", ErrCopyKept)
+		return nil, errors.New("it is not open")
 	case c.err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrCopyKept, c.err)
+		return nil, c.err
 	case c.gated || c.state != StateOK && c.state != StateHole && c.state != StateCapped:
-		return nil, fmt.Errorf("%w: state %d, resync pending %v", ErrCopyKept, c.state, c.gated)
-	case c.ck == nil || c.ck.launch != r.cfg.Self || c.ck.through == 0:
+		return nil, fmt.Errorf("state %d, resync pending %v", c.state, c.gated)
+	}
+	return c, nil
+}
+
+// trimmable needs r.mu held.
+func (r *Receiver) trimmable(s record.OriginStream) (*copyState, error) {
+	c, err := r.usable(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyKept, err)
+	}
+	if c.ck == nil || c.ck.launch != r.cfg.Self || c.ck.through == 0 {
 		return nil, fmt.Errorf("%w: this lifetime has no checkpoint of it yet", ErrCopyKept)
 	}
 	return c, nil

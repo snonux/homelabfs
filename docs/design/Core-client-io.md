@@ -10,7 +10,7 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-23. **Slices 1, 2a and 6a are built**, off by default, and have run on loopback
+2026-12-23. **Slices 1, 2a, 6a and 6b are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
 "What is lost when" on the state with 6a, except in "Who does each step today".
 **After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
@@ -221,10 +221,12 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 - 2a: `replication/origin/resume.go` (what the holder sends again, and its clean end),
   `sequencer/holder.go` (who holds the slot, the denial of those behind it),
   `normalnode/slot_holder.go` (the bounded wait, repeated frames, CANCEL, the status),
-  `published.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
-- 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`,
-  `InstallAuthority` and `daemoncli/authority.go`; `earlier_report.go` (what the nodes tell
+  `answers.go` (the kept PUBLISHED), `client.go` `drain` (the clean stop).
+- 6a: `normalnode/earlier_data.go` (the scan, the refusal), called by `Start`, `InstallAuthority`,
+  `daemoncli/authority.go` and each install (`installChanging`); `earlier_report.go` (what the nodes tell
   A, and A's wait for it).
+- 6b: `normalnode/client_checkpoint.go` over `checkpoint.go`, `CatchUp.inventory`,
+  `Machine.Between`, `Receiver.Copy`; `daemoncli/clientio.go` gives it disk and log.
 
 ## Without takeover (task ad5)
 
@@ -236,7 +238,7 @@ certificate and no PUBLISHED, so O cannot reply; a call in flight ends with `IO`
 a new one with `Unavailable`. There is no local mode. A new authority is taken over an
 empty volume only (6a); over data it needs `ad5`.
 
-## Restart and retirement (slice 6; only 6a is built)
+## Restart and retirement (slice 6; 6a and 6b are built)
 
 ### Never an empty volume over earlier data (6a, built)
 
@@ -418,41 +420,142 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 | # | Content | Needs |
 |---|---|---|
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
-| 6b | The checkpoint producer in the daemon beside the client path, publishing only | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
-| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
+| 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
+| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
-| 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
+| 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b; [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) |
 
-6a serves nothing. The goal of slice 6, data after a restart of A or of all nodes, is
-reached only with 6e. The seeded
-simulation with stop, kill and restart at each step belongs to 6d and 6e.
+### The checkpoint producer beside the clients (6b)
+
+**What W3 asks before a wiring, item by item** ([W3](../spec/Checkpoints-W3-producer.md#not-done)).
+
+| Item asks | 6b needs | There already | Waits |
+|---|---|---|---|
+| 7: where a write waits while the gate is closed; no `BUSY` | nothing waits and nothing is refused | `Machine`, view and stream end change only under A's stream lock | the gated capture stays without clients; a barrier beside clients stays excluded |
+| 10: a stream that is full at an install gets no checkpoint | nothing: 6b trims nothing, and a request that waits for room does not hold a capture up | the leaser's use of the checkpoint before | 6e: a new install gets its K |
+| 12: a barrier record refused by a full stream | nothing: the client path excludes the barrier | the room for a whole set (hc5) | the barrier beside clients |
+| 14: one transaction frame stops the trim | nothing: no survey runs, and the client path writes no transaction | the fixed list `plainFrame` | whoever writes such frames |
+| 15: the cost of the survey | not the survey's, but the capture's own: about 0.4 ms under the stream lock with a full view of small files, 0.1 s in all (in memory, `TestClientCheckpointFullView`) | | a leaser; a slow disk |
+| 16: an origin in doubt does not come back | nothing more | done with the key (1d5, slice 2a) | 6c: once A published, its close and another install end with `BUSY` |
+
+**Decisions**, each the smallest that fails closed:
+
+- **An own key**, `all_origin_checkpoints`, below `all_origin_client_io`. It writes a new kind of
+  file on A's disk that nothing deletes. A node that runs clients today must not start that
+  by an update, and must be able to stop it alone.
+- **No gate.** A takes K, its stream's end and the view's state in one turn under its stream lock,
+  between two slots. A turn is memory only. A holder that keeps its slot leaves no such
+  moment; then the pass ends without a checkpoint. Everything on disk comes after the lock.
+- **An own handle on the journal root.** `vfs.OS` holds one lock over each open, rename and
+  directory sync, so a slow one of the producer would stop A's next append.
+- **A copy counts up to K only.** Another node's copy grows on while it is read. Its cut ends
+  before the first fragment, choice or result that K does not cover: a trim must never take
+  such a frame for one that the baseline holds.
+- **Every slot has its claim.** The ledger must name exactly one resolved claim for each serial from
+  1 to K: those of the view, and those that a retirement took out of it, carried over from the
+  checkpoint before. One that is missing or in doubt refuses the checkpoint.
+- **No archives.** They serve a trim. Without one they would only double the journals.
+- **No lease.** The producer gives none out here, so nothing can be trimmed because of it.
+- **A promise in the lineage refuses.** The manifest must name its frame, which this node does not
+  know. Only a transition makes one (`ad5`).
+- **At 16 new slots**, a quarter of the view, not at every slot: at most three checkpoints
+  for the 63 mutations. After a failure the pause doubles, up to 64 intervals.
+- **A waits for its own copy**, up to 10 s. A write is acknowledged from O's disk and A's memory,
+  and the frames reach A's disk a little later. Before that A publishes nothing over them.
+
+**Built** (`internal/normalnode/client_checkpoint.go`; key off: no producer, no store, no file).
+`Machine.Between` says when A is between two slots, and `closure.pump` offers that moment to a
+waiting capture before each step: behind a full queue the next slot opens in the same turn.
+
+**Limits.**
+
+- The store only grows: old checkpoints, and what a failed try left. It shares the disk
+  with the journals, so it can help to fill it.
+- An install of another authority, and `Close`, wait for a pass on a disk that hangs, as with
+  the gated producer. Clients do not. A pass of more than 30 s is reported while it runs (6c0).
+- A node of the authority whose stream A has no copy of, or a failed copy, stops the
+  publishing until it is there again. A's log names it.
+- On a disk with a store the check of 6a counts its files as data. A's own frames beside
+  them show the authority, so the same authority still installs.
+
+**6c0, built** (`client_checkpoint_loop.go`, below the same key; the conditions of 6b's review for a
+retirement, which came with 6c5d):
+
+- *Proven, not only published.* After each publication, and for what the first look finds, A
+  reads the manifest, its predecessor's, the whole baseline and `CURRENT` back and verifies them. If
+  that fails, A reports it, and any new slot makes a new checkpoint due: the view still has every
+  claim. After a damaged manifest it takes two. A manifest damaged before the store is
+  opened keeps it shut, as before. The machine's cache may answer such a read.
+- *The pause* doubles only after a failure that began to write. With 32 slots that no
+  proven checkpoint has, each new slot allows one more try within a second, and after a
+  failure of the store's disk there is one every 2 s without a new slot: a full view makes none.
+  The same cut keeps its checkpoint ID, so these tries do not pile up files.
+  *Open, before 6c5:* a damaged checkpoint at the last slot of a full view. No new slot can replace
+  it, and the tries only read it again.
+- *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
+  It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
+- *A hang* of more than 30 s is in A's log, each one, whatever failed before, and again every hour
+  that it lasts: at most 120 lines an hour. The producer's errors that differ only in a slot or a
+  digest count as one. The observation has `Since`, `Proven` and `ProvenCut`, and takes `Current`
+  from the store.
+
+**6c1, built** (`answers.go`; below the key of the client path; nothing is released): A's table of
+published slots replaces the two maps of `published.go`. An entry has no payload, about 375 bytes with the maps: the cut, the
+references of grant, result and A's RESULT_ACCEPT, and the three fields that the bytes of the
+acceptance need besides.
+
+- *The result of a published slot again*, or its DURABLE, gets the first PUBLISHED and RESULT_ACCEPT
+  again, byte for byte. Both come from the entry, without the frame store, the memory role or
+  a disk. If the entry does not give the exact bytes, nothing is sent and the session ends.
+- *It is compared, not kept.* Other bytes at its position are a conflict. A new fragment, choice or
+  result for a published slot is refused and not kept; one that A still holds is answered as
+  before. A new frame that the memory role refuses is dropped; only one whose obligation
+  went to another node stays.
+- *An entry that would not give the exact bytes* stays incomplete, and A's log names the slot. The
+  memory role then gives the first acceptance, and PUBLISHED comes from it and the cut.
+- *Only published slots are in it.* While `Publish` fails after an accepted result, the slot stays
+  selected and the origin's repeat ends it, as before.
+- *Without the client path* the table has the cuts alone, for readers, and nothing else changes.
+
+It is per authority, in RAM, never drops an entry, and is in the budget since 6c3. **Built, key
+`all_origin_retirement`:** 6c2, the memory role releases a published slot ([release](Core-client-release.md)); 6c3,
+the permanent ledger of IDs ([ledger](Core-client-ledger.md)); 6c4, claims written once ([design](Core-client-retirement.md)). No limit falls yet.
+
+**For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
+holds it makes every later checkpoint refuse. With the key a baseline of version 2 (6c4) names
+its claims in artifacts of their own, and Restore takes any number of them, as retired. In version 1,
+without the key, the baseline has them all and Restore refuses more than
+`Limits.Claims`. `Versions` in the
+baseline is K's alone.
+
+6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
+reached only with 6e. The seeded simulation with stop, kill and restart at each step belongs to 6d and 6e.
 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 are built.
 
 | # | Content | Proof |
 |---|---|---|
 | 2b | The other mutations, READDIR with kind and revision | every operation |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
 | 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
-| 6 | 6b to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
+| 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
 
 **Still open**, in this order:
 
 1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
-   order: 6b, 6c, `ad5` with 6e; 6d can go beside them.
-   **For 6b:** `internal/logicalview/checkpoint.go`, `Store.CheckpointState`, writes only the claims still in the view, so a checkpoint after `Store.Retire` (`store.go`) loses the retired ones; carry them over.
-   **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps `used` too (every object ever created, at most 128, `identity.go` `ReserveIdentity`), so an ID ledger for claims alone does not lift the limit for CREATE; and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
-   **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
+   order: 6c, `ad5` with 6e; 6d can go beside them.
+   **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
+   **For 6e:** first [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim): what a copy may be said to hold. A transition asks 6a too (`installChanging`), so over data it is refused; a node that it installed does not tell A that it looked (`selfChecked`), so A would grant nothing. Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
-3. *A write that waits for ever*: the holder's own call has no limit while its session
-   with A lives but A does not answer; it needs a limit or an operator's way out.
+3. *A write that waits for ever*: the holder's own call has no limit while its session with A
+   lives but A does not answer; it needs a limit or an operator's way out.
 4. *`IO` in doubt at an NFS client*: applications take it as failed, but it may be done.
 5. *A killed holder*: writes are refused until `ad5`; since 6a no new authority helps.
 6. *A holder that installs the same authority again* with its slot open: the same.
@@ -465,9 +568,9 @@ WRITE and reads by object ID), 2a (the holder, with 1d5) and 6a are built.
    `slotHolderWait` as well: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
-Limits until slice 6c: nothing is retired, so an authority takes at most 63
+Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63
 mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
-published stops with `Busy` in its exit, as today: its view still holds claims.
+published stops with `Busy` in its exit: its view still holds claims.
 
 ## Refusals: which go, which stay
 
@@ -475,7 +578,7 @@ published stops with `Busy` in its exit, as today: its view still holds claims.
 |---|---|
 | REQUEST without a planner | slice 1, only with the key |
 | Trust: ReadObservation, HandleAdmission, HandleRetirement | slice 1, only with the key, only without mounted domains |
-| Trust: Backing, Retirement, Recovery and the transaction phases | slice 6 or later; refused until then |
+| Trust: Backing, Retirement, Recovery and the transaction phases | 6c5d, only A's producer for its own turn; else refused |
 | Empty baseline as the only baseline | slice 6 |
 | `nfs-serve` with `all_origin`; `serve` and `mount` with it | slice 5, lab only; slice 7 |
 | The controlled runtime with `all_origin` | stays (its 9p callers are removed) |

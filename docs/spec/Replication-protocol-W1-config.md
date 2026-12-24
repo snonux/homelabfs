@@ -33,6 +33,8 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_snapshot_signer` | `barrier.Config.Signer`, the seal's public key; needs the holder key |
 | `all_origin_retention` | shared rolling journals, `Node.StartCatchUp` and `admin.Config.ReplicationLag`; needs promises and admin; [daemon wiring](Checkpoints-W3-daemon-wiring.md) |
 | `all_origin_client_io` | `ReplicationConfig.Client` (`Node.Client`), `clientTrust`, a root and a permission view that every node derives, no new authority over earlier data; needs retention, excludes the snapshot holder; [design](../design/Core-client-io.md) |
+| `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
+| `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 
 ## Defaults
 
@@ -152,7 +154,8 @@ is one node lifetime's side of the RC12 Installer's I3 and V1
   dropped, role state reset, closure statuses forgotten), then reports
   INSTALLING under the successor's hash. Before task 255 nothing routed it,
   and a caller handing InstallLocal the bare `authz.Authorizer` left
-  `Replication` on the predecessor.
+  `Replication` on the predecessor. With the client path, data on this
+  node's disk refuses I3 before anything is touched: the predecessor stays.
 - **V1** reports SERVING for the install its attempt's I3 made, only for
   a manifest that installation lists and this launch created. It is bound
   to `Replication`'s install generation, not only the hash:

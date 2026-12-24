@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -23,8 +24,11 @@ type clientWorld struct {
 	*simWorld
 	net     *memNet
 	clients [roles]*Client
+	hosts   [roles]*Node           // with the client path alone
 	disks   [roles]segment.Backend // each node's journal root
 	ac      fsapi.UUID             // the session A-C
+	past    pastClaims             // what A's view had, also since a pass retired it
+	lister  copyLister             // where producers find A's copies; nil: B's and C's own journals
 }
 
 func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWorld {
@@ -34,11 +38,21 @@ func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWor
 
 func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clientWorld {
 	t.Helper()
+	return newClientWorldLimited(t, seed, options, simLimits)
+}
+
+// newClientWorldLimited is newClientWorldWith with other limits of A's view. edit changes
+// each node's roles at the end.
+func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits, edit ...func(*RoleConfig)) *clientWorld {
+	t.Helper()
 	c := &clientWorld{}
-	var nodes [roles]*Node
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
 		c.disks[i] = rc.Journals.(SegmentJournals).Backend
+		rc.Limits = limits
+		if limits.MaxSnapshotBytes > simLimits.MaxSnapshotBytes {
+			rc.Budget = roomyBudget(t)
+		}
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
 		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})
@@ -47,10 +61,13 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 		}
 		*rc = *cfg.Roles
 		carrier.planner, carrier.observe = cfg.Carrier.Planner, cfg.Carrier.Observe
-		nodes[i] = n
+		c.hosts[i] = n
+		for _, e := range edit {
+			e(rc)
+		}
 	})
 	c.install()
-	for i, n := range nodes {
+	for i, n := range c.hosts {
 		n.journal = c.disks[i]
 		if err := n.refuseEarlierData(t.Context(), c.authority); err != nil { // as before an install
 			t.Fatal(err)

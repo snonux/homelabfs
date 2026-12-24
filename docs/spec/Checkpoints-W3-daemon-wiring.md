@@ -80,7 +80,9 @@ receivers have one copy open. A replica whose lifetime is not known yet is not
 guessed: nothing is sent to it, and every trim waits.
 
 A checkpoint is written only for frames that are synced. A failed sync in a copy
-ends that copy until the next install.
+ends that copy until the next install. If the write of its last frame was cut off, that
+install sets the beginning of the frame (or seal) aside, says "copy cut short", and the creator sends the
+frame again ([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)).
 
 **A copy that lost frames is reported at the start** (review F1). Every lifetime
 writes another own stream, so the receiver also reads its checkpoints in the

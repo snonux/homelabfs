@@ -74,6 +74,38 @@ SPLITS = {
                        "the S6b redo of a torn block, and the performance consequence."),
         ],
     },
+    "docs/design/Storage-core.md": {
+        "rev": "9ce8194884af8cfa302efc7a389eba072bc97d5e",
+        "split_on": "2026-12-23",
+        "dir": "docs/design/Storage-core",
+        "what": "the design of the single-node storage core: the on-disk index, checksums per "
+                "block, checkpoint and recovery, journal trim, the integrity checks, the "
+                "acceptance list, the plan S0-S8 and the decisions D1-D13.",
+        "when": "before touching internal/storage, internal/index, internal/apply or the "
+                "checkpoint and trim code of internal/fsservice; load only the part that holds "
+                "your section.",
+        "parts": [
+            ("01-current-design-and-options.md", "Current design, options and recommendation",
+             20, 233, "for the design this one replaced, options A to D with their comparison, "
+                      "what ZFS checksums cover, and why option C was chosen."),
+            ("02-formats-commands-checkpoint.md", "Formats, invariants, command order and checkpoint",
+             234, 629, "for the on-disk formats (4), the state and invariants (5.1), the order "
+                       "of writes and fsyncs of a command (5.2) and the checkpoint (5.3)."),
+            ("03-recovery-trim-crash-steps.md", "Recovery, trim and a crash at each step",
+             630, 926, "for recovery (5.4), trim (5.5), the outcome of a crash at each step "
+                       "(5.6) and what the simulator cannot check (5.7)."),
+            ("04-integrity-and-acceptance.md", "Integrity, trimmed receipts (D3), findings, acceptance",
+             927, 1219, "for what is verified when (6), why a trimmed receipt is not needed "
+                        "(6.1), how each finding is resolved (7) and the acceptance list (8)."),
+            ("05-plan-decisions-limits-revisions.md", "Plan, decisions, known limits and revisions",
+             1220, 1415, "for the steps (9), the decisions D1-D13 (10), the known limits (11) "
+                         "and what revisions 2 to 4 changed (12 to 14)."),
+        ],
+        "topics": {
+            "02-formats-commands-checkpoint.md":
+                "4. Formats (4.1 to 4.3); 5. Crash and recovery argument (5.1 to 5.3)",
+        },
+    },
     "docs/design/Storage-core-S6b-plan.md": {
         "rev": "c8566246d3e0597d36fcb49a6c6c0dc4f9da480e",
         "dir": "docs/design/Storage-core-S6b-plan",

@@ -47,6 +47,7 @@ type foreign struct {
 	t      *testing.T
 	stream record.OriginStream
 	frames [][]byte
+	limit  segment.OriginLimits // of the copy, where a test opens it by itself
 }
 
 func newForeign(t *testing.T, origin record.UUID) *foreign {
@@ -393,6 +394,9 @@ func TestLostCopyStopsAssertingCoverage(t *testing.T) {
 	l.open()
 	if st := l.rcv.Status(f.stream); st.State != StateLost || st.Through != 0 {
 		t.Fatalf("lost coverage not reported: %+v", st)
+	}
+	if bad := l.rcv.Refused(); len(bad) != 1 || bad[0].Stream != f.stream {
+		t.Fatalf("the lost copy is not among the refused ones: %v", bad)
 	}
 	// A hole while LOST is still recorded for the need.
 	if rep := l.ingest(f.frames[1]); rep.Action != Hole {

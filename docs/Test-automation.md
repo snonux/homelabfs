@@ -4,8 +4,9 @@
 > approved, scripted and checked, from unit tests to lab stages. When: before
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
-> packages, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, documentation checks.
+> packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
+> local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
+> documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
 
@@ -71,6 +72,26 @@ busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
 `HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
 30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
 is copied, which is most of the gain and drops nothing.
+
+## Long tests of the trim key
+
+The rc5 tests of `internal/daemoncli` fill volumes, and every write waits for the
+disk. By default four of them run a smaller sample; `HFS_RC5_LONG=1` runs them at
+the daemon's own sizes. Every case is in both, but only the long run of
+`TestRC5ReviewFilledByRemovesOverNFS` shows that a volume of the daemon's size gets
+free. **A change to trimming or to the pace of checkpoints, and the full suite before
+a lab window with `--trim`, need the long run.**
+
+| Test | Sample | `HFS_RC5_LONG=1` |
+|---|---|---|
+| `TestRC5ReviewKeyChangedKills` | 4 volumes, 16 kills each, redo bound 640 KiB | 45 kills each, 2.5 MiB |
+| `TestRC5ReviewRunbookCountOverNFS` | An eighth of nfs-serve's history, at most 12 changes | 16,384 operations, at most 100 changes |
+| `TestRC5ReviewFilledByRemovesOverNFS` | The same eighth. A volume that stays full says so | It gets free within 100 changes |
+| `TestTrimKilledAtEachStep` | A quarter of serve's history, all 37 kills | 4,096 frames |
+
+```sh
+HFS_RC5_LONG=1 go test -count=1 -timeout 55m -run '^(TestRC5Review.*|TestTrimKilledAtEachStep)$' ./internal/daemoncli
+```
 
 ## Which tests run when (Paul, 2026-12-23; replaces parts of task 445)
 
@@ -361,6 +382,33 @@ offline tests in `test_nfs6_client.py`.
 ## Storage crash harness runs
 
 See [Running it](design/Storage-crash-harness.md#running-it): tmpfs, always with `-timeout`.
+
+## Torn tail repair on real ZFS (task 9c5)
+
+`TestZFSTornTail` (`internal/daemoncli`) needs an empty dataset, runs as its
+owner, and touches nothing outside it. Build it with
+`GOOS=freebsd go test -c -o daemoncli.test ./internal/daemoncli`, then:
+
+```text
+zfs create -o quota=48M POOL/tail
+HFS_ZFS_TAIL=/POOL/tail HFS_ZFS_TAIL_STOP=done ./daemoncli.test -test.run '^TestZFSTornTail$' -test.v
+```
+
+Cut the power at `POWER OFF NOW (done)`. After the reboot the second line without
+`HFS_ZFS_TAIL_STOP` and with `HFS_ZFS_TAIL_ACKED=40` must pass: it only starts the
+volume and reads every file. Repeat on a new dataset with `HFS_ZFS_TAIL_FULL=1` in
+the first run: the dataset is then full when the repair cuts.
+
+`HFS_ZFS_TAIL_STOP=evidence` stops before the truncate and `=cut` after it, before
+its sync, each with its own `POWER OFF NOW (...)`. The second run is the same as
+above. If the start then refuses the half frame, it repairs once more, starts and
+reads every file; its log says which it was. After `=evidence` the half frame must
+be there. After `=done` it must not, so there the second run never repairs.
+
+`HFS_ZFS_TAIL_TRIMMED=1` in the first run does all of this on a volume that keeps its
+store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. The
+second run needs no extra variable: it sees the store, starts twice from it and fails if
+a start does not reuse it.
 
 ## Documentation checks
 

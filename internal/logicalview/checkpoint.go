@@ -13,11 +13,11 @@ import (
 
 // CheckpointState is the state a closure checkpoint at cut has to carry: the
 // recovery state with cut as its only version, and every vector that comes
-// from a map in ascending order. It requires a settled view whose selected and
-// visible version is cut: an open candidate or a pinned version belongs to no
-// single cut, so either refuses with fsapi.Busy. The images are shared and
-// must not be modified; versions are immutable, so the caller may encode them
-// after its gate opened again.
+// from a map in ascending order, as the ledger's are anyway. It requires a
+// settled view whose selected and visible version is cut: an open candidate or a
+// pinned version belongs to no single cut, so either refuses with fsapi.Busy. The
+// images are shared and must not be modified; versions are immutable, so the
+// caller may encode them after its gate opened again.
 func (s *Store) CheckpointState(ctx context.Context, cut record.SelectedRef) (RecoveryState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -41,9 +41,6 @@ func (s *Store) CheckpointState(ctx context.Context, cut record.SelectedRef) (Re
 	}
 	slices.SortFunc(state.Versions[0].Images, func(a, b storage.Snapshot) int { return compareID(a.Image.Volume, b.Image.Volume) })
 	slices.SortFunc(state.Claims, func(a, b Claim) int { return compareID(a.Stage.Claim, b.Stage.Claim) })
-	slices.SortFunc(state.Identities, func(a, b RecoveryIdentity) int { return compareID(a.ID, b.ID) })
-	slices.SortFunc(state.Allocations, func(a, b RecoveryAllocation) int { return compareObject(a.Object, b.Object) })
-	slices.SortFunc(state.Used, compareObject)
 	slices.SortFunc(state.Handles, func(a, b RecoveryHandle) int { return cmp.Compare(a.ID, b.ID) })
 	return state, nil
 }

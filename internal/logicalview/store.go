@@ -15,10 +15,20 @@ import (
 // New reserves ordinary and isolated recovery arenas before copying any image.
 // A failed verifier or incomplete source/baseline leaves the gate unopened.
 func New(ctx context.Context, config Config) (*Store, error) {
+	for _, baseline := range config.Baseline {
+		if baseline.Image.ReceiptFloor != 0 { // nobody would know the IDs below it
+			return nil, fmt.Errorf("%w: a new view on files with a receipt floor", fsapi.Unsupported)
+		}
+	}
+	return open(ctx, config)
+}
+
+// open is New, also for Restore, which replaces the baseline and the ledger.
+func open(ctx context.Context, config Config) (*Store, error) {
 	if err := configure(&config); err != nil {
 		return nil, err
 	}
-	used, identities, err := baselineBounds(config)
+	known, err := baselineBounds(config)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +54,7 @@ func New(ctx context.Context, config Config) (*Store, error) {
 	}
 	config.Sources = cloneSources(config.Sources)
 	config.Domains = slices.Clone(config.Domains)
-	s := &Store{config: config, hash: hash, arena: normal, recovery: recovery, claims: map[fsapi.UUID]Claim{}, used: used, handles: map[fsapi.OpenHandle]openHandle{}, identities: identities, allocations: map[fsapi.ObjectID]fsapi.UUID{}}
+	s := &Store{config: config, hash: hash, arena: normal, recovery: recovery, claims: map[fsapi.UUID]Claim{}, ledger: known, handles: map[fsapi.OpenHandle]openHandle{}}
 	v := &version{images: map[fsapi.UUID]storage.Snapshot{}}
 	for _, baseline := range config.Baseline {
 		image, err := storage.Project(ctx, baseline, nil, config.Limits.Storage, config.Limits.MaxSnapshotBytes)
@@ -101,6 +111,10 @@ func (s *Store) Begin(ctx context.Context) (*Observation, error) {
 	return &Observation{store: s, version: s.visible}, nil
 }
 
+// ErrFull is the NoSpace of a view that has all the claims or versions that it takes: the
+// only want of room that Retire ends. A full ledger comes first, for it never ends.
+var ErrFull = fmt.Errorf("logicalview: all claims or versions are taken: %w", fsapi.NoSpace)
+
 // Stage owns a complete replayable candidate at the current committed cut. It
 // reserves its immutable claim/allocation identities before returning success.
 // A single outstanding slot includes selected-but-unpublished outcomes.
@@ -135,13 +149,17 @@ func (s *Store) Stage(ctx context.Context, stage Stage) (record.Hash, error) {
 		return record.Hash{}, err
 	}
 	claim := Claim{Stage: stage, Digest: digest}
-	s.identities[stage.Claim] = 2
+	s.ledger.put(stage.Claim, 2)
 	s.claims[stage.Claim] = claim
 	s.pending = &pending{claim: claim, next: next}
+	var owner fsapi.UUID // of an object that nobody reserved before
+	if s.config.Limits.Ledger > 0 {
+		owner = stage.Claim
+	}
 	for _, op := range stage.Operations {
 		for _, c := range op.Objects {
 			if c.Before == 0 {
-				s.used[c.After.Attr.Object] = true
+				s.ledger.use(c.After.Attr.Object, owner)
 			}
 		}
 	}
@@ -181,6 +199,7 @@ func (s *Store) Select(ctx context.Context, e Evidence) error {
 	}
 	e = cloneEvidence(e)
 	if e.NoEffect {
+		s.declined++
 		p.next = &version{images: s.selected.images}
 	}
 	p.next.cut = cloneCut(&e.Selected)
@@ -334,6 +353,7 @@ func (s *Store) Retire(ctx context.Context, through record.SelectedRef, claims [
 	if err := s.verify(ctx, Retirement, Stage{}, Evidence{Selected: through, Proof: proof, Claims: slices.Clone(claims)}); err != nil {
 		return err
 	}
+	at := s.versions[slices.IndexFunc(s.versions, func(v *version) bool { return sameCut(v.cut, &through) })]
 	kept := s.versions[:0]
 	for _, v := range s.versions {
 		if v == s.selected || v == s.visible || v.pins > 0 || v.cut != nil && v.cut.Slot.Serial > through.Slot.Serial {
@@ -344,8 +364,9 @@ func (s *Store) Retire(ctx context.Context, through record.SelectedRef, claims [
 	// Allocation identities deliberately survive claim retirement.
 	for _, id := range claims {
 		delete(s.claims, id)
-		s.identities[id] = 3
+		s.ledger.put(id, 3)
 	}
+	s.raiseFloors(at)
 	return nil
 }
 
@@ -382,9 +403,7 @@ func (s *Store) Close() error {
 	s.versions = nil
 	s.visible = nil
 	s.selected = nil
-	s.used = nil
-	s.identities = nil
-	s.allocations = nil
+	s.ledger = ledger{}
 	s.handles = nil
 	s.config.Sources = nil
 	s.frontiers = Frontiers{}
@@ -420,7 +439,7 @@ func configure(c *Config) error {
 	if c.Verifier == nil || c.Budget == nil || !c.Generation.Valid() || len(c.Baseline) == 0 || len(c.Baseline) > 64 || len(c.Sources) > l.Dependencies || len(c.Domains) > l.Dependencies {
 		return fsapi.Invalid
 	}
-	if l.MaxSnapshotBytes < 1 || l.MaxSnapshotBytes > 1<<30 || l.MaxClaimBytes < 1 || l.MaxClaimBytes > 8<<20 || l.Versions < 2 || l.Versions > 64 || l.Claims < 1 || l.Claims > 4096 || l.Handles < 1 || l.Handles > 1<<20 || l.Readers < 1 || l.Readers > 1024 || l.Dependencies < 1 || l.Dependencies > 4096 || l.Identities < 1 || l.Identities > 1<<20 {
+	if l.MaxSnapshotBytes < 1 || l.MaxSnapshotBytes > 1<<30 || l.MaxClaimBytes < 1 || l.MaxClaimBytes > 8<<20 || l.Versions < 2 || l.Versions > 64 || l.Claims < 1 || l.Claims > 4096 || l.Handles < 1 || l.Handles > 1<<20 || l.Readers < 1 || l.Readers > 1024 || l.Dependencies < 1 || l.Dependencies > 4096 || l.Identities < 1 || l.Identities > 1<<20 || l.Ledger < 0 || l.Ledger > 1<<20 {
 		return fsapi.Invalid
 	}
 	if len(c.Authority.Volumes) < 1 || len(c.Authority.Volumes) > 64 || len(c.Authority.Admitted) > 4096 || len(c.Authority.FenceLineage) > 4096 {
@@ -444,36 +463,32 @@ func configure(c *Config) error {
 	}
 	return nil
 }
-func baselineBounds(c Config) (map[fsapi.ObjectID]bool, map[fsapi.UUID]uint8, error) {
-	used := map[fsapi.ObjectID]bool{}
-	identities := map[fsapi.UUID]uint8{}
+
+// baselineBounds checks the size of the baseline and enters its objects, tombstones
+// and receipts into a new ledger.
+func baselineBounds(c Config) (ledger, error) {
+	known := newLedger(c.Limits)
 	var total int64
 	for _, baseline := range c.Baseline {
 		n, err := snapshotBytes(baseline, c.Limits.Storage, c.Limits.MaxSnapshotBytes-total)
 		if err != nil {
-			return nil, nil, err
+			return known, err
 		}
 		total += n
 		for _, o := range baseline.Image.Objects {
-			used[o.Attr.Object] = true
-			if len(used) > c.Limits.Identities {
-				return nil, nil, fsapi.NoSpace
-			}
+			known.use(o.Attr.Object, fsapi.UUID{})
 		}
 		for _, d := range baseline.Image.Retired {
-			used[d.Object] = true
-			if len(used) > c.Limits.Identities {
-				return nil, nil, fsapi.NoSpace
-			}
+			known.use(d.Object, fsapi.UUID{})
 		}
 		for _, r := range baseline.Image.Receipts {
-			identities[r.ID] = 3
-			if len(identities) > c.Limits.Identities {
-				return nil, nil, fsapi.NoSpace
-			}
+			known.put(r.ID, 3)
+		}
+		if limit := c.Limits.ledger(); len(known.ids) > limit || len(known.objects) > limit {
+			return known, fsapi.NoSpace
 		}
 	}
-	return used, identities, nil
+	return known, nil
 }
 
 func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
@@ -481,6 +496,8 @@ func reserve(c Config) ([]*admission.Lease, []*admission.Lease, error) {
 	count := uint64(l.Versions + 4 + 2*l.Readers)
 	snapshot := uint64(l.MaxSnapshotBytes)
 	overhead := uint64(l.Identities)*1024 + uint64(l.Handles)*256 + uint64(l.Dependencies)*512 + uint64(l.MaxClaimBytes)*2
+	// Recovery holds the JSON, what it decodes to and the new ledger: 4 times this.
+	overhead += uint64(l.Ledger) * (ledgerBytes + ledgerCopyBytes)
 	claim := uint64(l.MaxClaimBytes)*uint64(2*l.Claims+8) + overhead
 	if snapshot > math.MaxUint64/count || snapshot*count > math.MaxUint64-claim {
 		return nil, nil, fsapi.NoSpace

@@ -278,7 +278,8 @@ const cutFirstFrame = "A power cut while a file was written can leave this, also
 	"Only if you know that nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
 	"Otherwise keep this disk"
 
-// takeJournal keeps the journal root for the check, which only the client path has.
+// takeJournal keeps the journal root for the check, which only the client path has: for
+// the node's own install, and for any other (Replication.installChanging).
 func (n *Node) takeJournal(o *ClientOptions) error {
 	if o == nil {
 		return nil
@@ -286,15 +287,12 @@ func (n *Node) takeJournal(o *ClientOptions) error {
 	if o.Journal == nil {
 		return fmt.Errorf("the client path without the journal root to look for earlier data in")
 	}
-	n.journal = o.Journal
+	n.journal, n.repl.earlier = o.Journal, n.lookForEarlierData
 	return nil
 }
 
-// refuseEarlierData runs the check before an install, if this node has the client
-// path, and keeps a pass for A (tellsChecked). A finding is kept for the authority:
-// the data does not go away while the daemon has its journal root open, and the
-// install is tried at every tick. Only a read error is looked at again
-// (earlierFinding.keep). The caller holds installMu, or is the node's start.
+// refuseEarlierData runs the check before this node installs its authority file, if it has
+// the client path, and keeps a pass for A (tellsChecked).
 func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) error {
 	if n.journal == nil {
 		return nil
@@ -303,19 +301,54 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 	if err != nil {
 		return err
 	}
-	if !n.earlier.due(hash) {
-		return n.earlier.err
+	if err := n.lookForEarlierData(ctx, a); err != nil {
+		return err
 	}
-	unread, err := checkEarlierData(ctx, n.journal, a)
-	switch {
-	case err == nil:
-		n.earlier = earlierFinding{}
-		n.repl.selfChecked(hash)
-		return nil
-	case !errors.Is(err, ErrEarlierData):
+	n.repl.keyMissing.Store(false)
+	n.repl.selfChecked(hash)
+	return nil
+}
+
+// lookForEarlierData is every look of a running node at its disk, whoever asks. A finding
+// is kept for the authority: the data does not go away while the daemon has its journal
+// root open, a disk of another authority is read whole, and an install is tried again and
+// again. Only a read error is looked at again (earlierFinding.keep). A pass is not kept:
+// the next authority that is installed may write.
+func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority) error {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	if err := n.earlierKept(hash); err != nil {
+		return err
+	}
+	unread, err := checkEarlierData(ctx, n.journal, a) // without the lock: it can take long
+	if err != nil && !errors.Is(err, ErrEarlierData) {
 		return err // the scan did not end
 	}
-	n.earlier.keep(hash, err, unread)
+	if err != nil && n.keyMissingFor(ctx, a) {
+		n.repl.keyMissing.Store(true)
+		err = fmt.Errorf("%w. And: %w", err, errRetirementKey)
+	}
+	n.earlierMu.Lock()
+	defer n.earlierMu.Unlock()
+	if err != nil {
+		n.earlier.keep(hash, err, unread)
+		return n.earlier.err
+	}
+	if n.earlier.hash == hash {
+		n.earlier = earlierFinding{}
+	}
+	return nil
+}
+
+// earlierKept returns the finding that still answers for hash, or nil.
+func (n *Node) earlierKept(hash record.Hash) error {
+	n.earlierMu.Lock()
+	defer n.earlierMu.Unlock()
+	if n.earlier.due(hash) {
+		return nil
+	}
 	return n.earlier.err
 }
 
@@ -327,7 +360,7 @@ const (
 	earlierPauseMax = 5 * time.Minute
 )
 
-// earlierFinding is the last refusal of refuseEarlierData, and when to look again.
+// earlierFinding is the last refusal of lookForEarlierData, and when to look again.
 type earlierFinding struct {
 	hash  record.Hash
 	err   error

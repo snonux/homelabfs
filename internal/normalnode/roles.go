@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -58,6 +59,8 @@ import (
 //     (fenced, unreachable, reservation counted, retried on every reset),
 //     and while one is held A builds no new closure: such an install fails
 //     closed with fsapi.Busy, and Replication.Close reports it (task y25).
+//     Once a view that published anything was released, no other is built in this
+//     lifetime, also if it closed (errGone).
 //   - A's closure starts at its committed baseline with no trusted selected
 //     cut; restoring an existing normal3 history (RC21, W1) is not wired.
 type RoleConfig struct {
@@ -73,6 +76,9 @@ type RoleConfig struct {
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
 	planner func(*fsservice.LogicalPlanner) sequencer.Planner
+	// holds lets A's memory role release published slots (client_release.go); only
+	// ClientOptions.Retirement sets it. Nil, the role holds everything.
+	holds holdsFunc
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
@@ -152,10 +158,14 @@ func baselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error
 type roleState struct {
 	cfg   RoleConfig
 	local record.Launch
+	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
+	// view and the status ask it how its last pass ended.
+	producer atomic.Pointer[checkpointer]
 
 	mu      sync.Mutex
 	closure *closure   // A's closure state of the last built authority
 	held    []*closure // released closures whose view still retains claims
+	gone    bool       // a released view had published: build refuses for good (errGone)
 	origin  *boundOrigin
 }
 

@@ -5,8 +5,10 @@
 # No argument may be a VM name: fence-host.sh counts every process with the
 # guest's name as a word as the guest.
 #
-#   facts                      read-only: what the test needs on f3, and how the
-#                              guest's disk is attached; exit 1 on any BAD
+#   facts [GIB]                read-only: what the test needs on f3, with GIB free
+#                              for the guest's disk (the window works that out from
+#                              its cases), and how the disk is attached; exit 1 on
+#                              any BAD
 #   disktype OLD NEW [apply]   give the guest's data disk (disk1) the type NEW,
 #                              nvme or virtio-blk, only if it has OLD and the
 #                              guest is stopped. Swap the two for the way back.
@@ -32,7 +34,7 @@ P=
 GUEST=hfs-test0
 LAB=$P/zroot/bhyve/homelabfs-lab
 CONF=$LAB/$GUEST/$GUEST.conf
-MINFREE=35 # GiB for the guest's disk: 12 rounds, j0 and the snapshots that keep it all
+MINFREE=35 # GiB for the guest's disk, if facts is called by hand without a number
 BAD=0
 
 refuse() {
@@ -68,12 +70,14 @@ value_of() {
 flushes() { case $1 in virtio-blk | ahci-hd) ;; *) return 1 ;; esac; }
 
 facts() {
+	want=${1:-$MINFREE}
+	match "$want" '[1-9][0-9]{0,2}' || refuse 'GiB'
 	missing=
 	for c in awk bhyve grep kdump ktrace mktemp procstat ps rm sleep timeout vm zfs; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
-	room "$MINFREE"
+	room "$want"
 	echo "disk1.img is on $ds, sync $(zfs get -H -o value sync "$ds"), recordsize $(zfs get -H -o value recordsize "$ds")"
 	# disk1_opts such as "nocache", "direct" or "sync" change what a flush does.
 	grep -E '^disk[01]_' "$CONF" | sed 's/^/config: /'
@@ -191,7 +195,7 @@ main() {
 	action=${1-}
 	[ $# = 0 ] || shift
 	case "$action $#" in
-	'facts 0' | 'space 1' | 'cut 2' | 'disktype 2' | 'syncs 3') ;;
+	'facts 0' | 'facts 1' | 'space 1' | 'cut 2' | 'disktype 2' | 'syncs 3') ;;
 	'cut 3' | 'disktype 3')
 		[ "$3" = apply ] || refuse "last argument: $3"
 		APPLY=1

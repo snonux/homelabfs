@@ -1,0 +1,11 @@
+NAME                                       USED  AVAIL  REFER  MOUNTPOINT
+hfsdata0/pc-power-cut-20261223-r2         10.2M  11.0G  1.70M  /pc-power-cut-20261223-r2
+hfsdata0/pc-power-cut-20261223-r2/bench     96K  11.0G    96K  /pc-power-cut-20261223-r2/bench
+hfsdata0/pc-power-cut-20261223-r2/bin     7.84M  11.0G  7.84M  /pc-power-cut-20261223-r2/bin
+hfsdata0/pc-power-cut-20261223-r2/frames    96K  11.0G    96K  /pc-power-cut-20261223-r2/frames
+hfsdata0/pc-power-cut-20261223-r2/full      96K  11.0G    96K  /pc-power-cut-20261223-r2/full
+hfsdata0/pc-power-cut-20261223-r2/fullws    96K  11.0G    96K  /pc-power-cut-20261223-r2/fullws
+hfsdata0/pc-power-cut-20261223-r2/undo      96K  11.0G    96K  /pc-power-cut-20261223-r2/undo
+hfsdata0/pc-power-cut-20261223-r2/undows    96K  11.0G    96K  /pc-power-cut-20261223-r2/undows
+hfsdata0/pc-power-cut-20261223-r2/vol       96K  11.0G    96K  /pc-power-cut-20261223-r2/vol
+OK hfsdata0/pc-power-cut-20261223-r2:        9 names, all below it, no clone elsewhere

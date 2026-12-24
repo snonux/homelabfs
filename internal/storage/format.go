@@ -117,20 +117,34 @@ func (s *Store) checkMarkers(ctx context.Context) error {
 		fs   Filesystem
 		role string
 	}{{s.data, "data"}, {s.journal, "journal"}} {
-		raw, e := readPrivate(ctx, r.fs, "format.json", s.config.OwnerUID, s.config.Limits.FileBytes)
-		if e != nil {
+		if e := checkMarker(ctx, r.fs, r.role, s.config); e != nil {
 			return e
-		}
-		var m marker
-		if e = strictJSON(raw, &m); e != nil {
-			return e
-		}
-		expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, r.role, s.config.Volume.String(), toID(s.config.Root)}
-		if m != expected {
-			return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
 		}
 	}
 	return nil
+}
+
+func checkMarker(ctx context.Context, root Filesystem, role string, c Config) error {
+	raw, e := readPrivate(ctx, root, "format.json", c.OwnerUID, c.Limits.FileBytes)
+	if e != nil {
+		return e
+	}
+	var m marker
+	if e = strictJSON(raw, &m); e != nil {
+		return e
+	}
+	expected := marker{"HOMELABFS-STORE", StoreMajor, StoreMinor, role, c.Volume.String(), toID(c.Root)}
+	if m != expected {
+		return fmt.Errorf("%w: mismatching format marker", fsapi.Invalid)
+	}
+	return nil
+}
+
+// checkDataMarker is checkMarker for the data root before there is a Store, whose
+// limits newStore would have filled in.
+func checkDataMarker(ctx context.Context, data Filesystem, c Config) error {
+	c.Limits.FileBytes = 64 << 10 // a marker has a few hundred bytes
+	return checkMarker(ctx, data, "data", c)
 }
 
 func newStore(data, journal Filesystem, c Config) (*Store, error) {
@@ -413,14 +427,7 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 			return fmt.Errorf("unexpected object")
 		}
 		fields := map[string]reflect.Type{}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			name := f.Tag.Get("json")
-			if name == "" {
-				name = f.Name
-			}
-			fields[name] = f.Type
-		}
+		jsonFields(typ, fields)
 		seen := map[string]bool{}
 		for d.More() {
 			key, e := d.Token()
@@ -454,6 +461,23 @@ func uniqueJSON(d *json.Decoder, typ reflect.Type) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// jsonFields enters the fields of typ by their JSON names, those of an embedded struct as
+// its own, as encoding/json does.
+func jsonFields(typ reflect.Type, fields map[string]reflect.Type) {
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.Anonymous {
+			jsonFields(f.Type, fields)
+			continue
+		}
+		name := f.Tag.Get("json")
+		if name == "" {
+			name = f.Name
+		}
+		fields[name] = f.Type
+	}
 }
 
 func jsonBytes(v any) ([]byte, error) { raw, err := json.Marshal(v); return append(raw, '\n'), err }

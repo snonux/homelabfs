@@ -132,6 +132,8 @@ func (c carrier) Control(_ context.Context, to record.Launch, m record.NormalCon
 	return nil
 }
 
+var errNoClaim = errors.New("grant for no claim")
+
 // bind submits O's claim, bound to the granted intent, to O's real origin.
 func (b *roleBus) bind(y int, frame []byte) error {
 	r, err := record.DecodeNormal(frame)
@@ -148,7 +150,7 @@ func (b *roleBus) bind(y int, frame []byte) error {
 	}
 	claim, ok := b.claims[g.Operation]
 	if !ok {
-		return fmt.Errorf("grant for no claim")
+		return errNoClaim
 	}
 	internal := *claim.Document.Internal
 	internal.Intent = g.Document.Internal.Intent

@@ -86,11 +86,21 @@ type CheckpointSource interface {
 // the loop's last pass; a pass with nothing to publish has none.
 // ChangesWaiting is RetentionObservation's: changes of the authority that wait
 // for the lease, for a capture on a hung disk as long as that hangs.
+//
+// Only the producer beside clients sets the rest: Current is then the store's own
+// answer, Proven is the checkpoint that this lifetime read back from the disk and
+// ProvenCut its slot (zero if none), and Since is when the pass under way began
+// (zero between passes). Kept is why the last pass that wanted to retire claims took none
+// (client_retire.go), nil once one did.
 type CheckpointObservation struct {
 	Passes, Published uint64
 	Current           record.Hash
 	Err               error
 	ChangesWaiting    int
+	Proven            record.Hash
+	ProvenCut         uint64
+	Since             time.Time
+	Kept              error
 }
 
 var (
@@ -107,18 +117,55 @@ type checkpointer struct {
 	done      chan struct{} // the loop returned
 	closeOnce sync.Once
 	drained   func() // tests only: the gate is closed and drained
+	// turn is one pass of the loop under the authority lease: gated, or
+	// besideClients (client_checkpoint.go).
+	turn func(context.Context) error
+	// besideClients only: how many new slots make a checkpoint due, and how long
+	// a capture waits for the copies on A's disk.
+	slots    uint64
+	copyWait time.Duration
+	// runBeside only (client_checkpoint_loop.go): when a pass is late, who hears
+	// of it, and whether the pass began to write. telling orders the reports.
+	limit   time.Duration
+	report  func(error)
+	telling sync.Mutex
+	wrote   bool
+	// diskFailed: the last pass failed on the store's disk. attempt is the last
+	// capture beside clients (checkpointID).
+	diskFailed bool
+	attempt    checkpointAttempt
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
 	of    [2]record.UUID // store's cluster and closure
+	// decoded are the claim artifacts that this producer has checked (version 2 only).
+	// They outlive the store: their names are the hashes of their bytes. The memory is
+	// counted with the answers table (answerBytes).
+	decoded baseline.Decoded
+	// known is what the last store knew, for the next one; list are the claim artifacts of
+	// the current checkpoint (client_checkpoint_heal.go).
+	known closurestore.Known
+	list  claimList
+	// back is what prove read in the pass under way, and contradiction the end of this
+	// producer: both only for the retirement (client_retire.go).
+	back          freshRead
+	contradiction error
+	kept          error  // why the pass under way took no claim, if a later one may (errKept)
+	keptAt        uint64 // the newest slot when passes began to keep the claims, and how
+	keptPasses    int    // many of them there were since (keptAgain)
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
+	pressed  uint64 // the slot that roomLow last asked for a pass at
+	looked   uint64 // the newest slot when the last pass began that left nothing to try
 	closed   bool
 	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }
 
 func (n *Node) startCheckpoints(c ReplicationConfig) error {
+	if c.Client != nil && c.Client.Checkpoints != nil {
+		return n.startClientCheckpoints(c)
+	}
 	if c.Checkpoints == nil {
 		return nil
 	}
@@ -149,6 +196,7 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 		o.Drain = defaultCheckpointDrain
 	}
 	p := &checkpointer{o: o, r: r, done: make(chan struct{})}
+	p.turn = p.gated
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	if o.Leaser != nil {
 		if err := o.Leaser.bind(p); err != nil {
@@ -168,12 +216,16 @@ func (p *checkpointer) run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		err := p.pass(ctx)
-		p.mu.Lock()
-		p.obs.Passes++
-		p.obs.Err = err
-		p.mu.Unlock()
+		p.passed(p.pass(ctx))
 	}
+}
+
+// passed records the end of one pass of the loop.
+func (p *checkpointer) passed(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.obs.Passes++
+	p.obs.Err = err
 }
 
 // Close cancels the captures in flight, the barrier's included, refuses new
@@ -209,9 +261,10 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer it is nil.
+// checkpoint. Without the producer, or beside clients, who have no gate, it is
+// nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
-	if n.checkpoints == nil {
+	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
 	}
 	return checkpointCapturer{n.checkpoints, generation}
@@ -281,34 +334,38 @@ func (p *checkpointer) leased(ctx context.Context, f func(context.Context) error
 	}
 }
 
-// pass is one turn of the loop. A node that is not A has nothing to do.
+// pass is one turn of the loop.
 func (p *checkpointer) pass(ctx context.Context) error {
-	err := p.leased(ctx, func(ctx context.Context) error {
-		a, hash, generation, ok := p.r.installedAt()
-		if !ok || a.Sequencer != p.r.local {
-			return errCheckpointIdle
-		}
-		cl, err := p.r.roles.closureFor(hash)
-		if err != nil {
-			return err
-		}
-		k, ok := cl.published.Newest()
-		if !ok {
-			return errCheckpointIdle
-		}
-		e, err := p.prepare(ctx, a, generation, holdCheckpoint)
-		if err != nil {
-			return err
-		}
-		if !e.useful(k) {
-			return errCheckpointIdle
-		}
-		return p.capture(ctx, e)
-	})
+	err := p.leased(ctx, p.turn)
 	if errors.Is(err, errCheckpointIdle) {
 		return nil
 	}
 	return err
+}
+
+// gated is the turn that closes the gate. A node that is not A has nothing to
+// do.
+func (p *checkpointer) gated(ctx context.Context) error {
+	a, hash, generation, ok := p.r.installedAt()
+	if !ok || a.Sequencer != p.r.local {
+		return errCheckpointIdle
+	}
+	cl, err := p.r.roles.closureFor(hash)
+	if err != nil {
+		return err
+	}
+	k, ok := cl.published.Newest()
+	if !ok {
+		return errCheckpointIdle
+	}
+	e, err := p.prepare(ctx, a, generation, holdCheckpoint)
+	if err != nil {
+		return err
+	}
+	if !e.useful(k) {
+		return errCheckpointIdle
+	}
+	return p.capture(ctx, e)
 }
 
 // capture closes the gate for the shortest time a capture allows: e opens it
@@ -352,8 +409,12 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 	if err := p.closeStore(); err != nil {
 		return nil, err
 	}
-	s, err := closurestore.Open(ctx, p.o.Backend, a.Cluster, a.Closure)
+	if p.of != of {
+		p.decoded, p.known, p.list = baseline.Decoded{}, closurestore.Known{}, claimList{}
+	}
+	s, err := p.openStore(ctx, a)
 	if err != nil {
+		p.wrote = true // it may have been making the store
 		return nil, err
 	}
 	p.store, p.of = s, of
@@ -367,7 +428,7 @@ func (p *checkpointer) closeStore() error {
 		return nil
 	}
 	s := p.store
-	p.store = nil
+	p.store, p.known = nil, s.Known()
 	return s.Close()
 }
 
@@ -384,6 +445,12 @@ type checkpointEvidence struct {
 	archive    []record.ArchiveRef
 	captured   func() // the state at K is in hand
 	state      logicalview.RecoveryState
+	// Version 2 only (client_checkpoint_claims.go): the claims that this checkpoint
+	// writes, and the ranges that it names.
+	fresh  []logicalview.Claim
+	ranges []baseline.Range
+	// leave is what the view may give up once this checkpoint is proven, or nil.
+	leave *retirement
 }
 
 // prepare opens the store, checks the inventory and archives what is sealed.
@@ -428,6 +495,9 @@ func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, gen
 	if e.others, err = p.o.Streams(ctx, a); err != nil {
 		return nil, err
 	}
+	if lost := e.uncovered(); lost != nil {
+		p.copiesRead(ctx, time.Time{}, lost) // the status names it, whatever complete says first
+	}
 	return e, e.complete()
 }
 
@@ -438,23 +508,33 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 // complete requires a stream of every admitted node, and every stream of the
 // current checkpoint again: one that went missing is not one that ended.
 func (e *checkpointEvidence) complete() error {
-	listed, nodes := map[record.OriginStream]bool{}, map[record.UUID]bool{}
+	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {
 		if s.Source == nil {
 			return fmt.Errorf("normalnode: no copy of the stream of origin %s", s.Stream.Origin)
 		}
-		listed[s.Stream], nodes[s.Stream.Origin] = true, true
+		nodes[s.Stream.Origin] = true
 	}
 	for _, node := range e.a.Admitted {
 		if !nodes[node] {
 			return fmt.Errorf("normalnode: the inventory has no stream of admitted node %s", node)
 		}
 	}
-	if e.current != nil {
-		for _, c := range e.current.Manifest.Sources {
-			if !listed[c.Stream] {
-				return fmt.Errorf("normalnode: the inventory lacks a stream of origin %s that the current checkpoint covers", c.Stream.Origin)
-			}
+	return e.uncovered()
+}
+
+// uncovered names a stream that the current checkpoint covers and the inventory lacks.
+func (e *checkpointEvidence) uncovered() error {
+	if e.current == nil {
+		return nil
+	}
+	listed := map[record.OriginStream]bool{}
+	for _, s := range e.streams() {
+		listed[s.Stream] = s.Source != nil
+	}
+	for _, c := range e.current.Manifest.Sources {
+		if !listed[c.Stream] {
+			return fmt.Errorf("normalnode: the inventory lacks a stream of origin %s that the current checkpoint covers", c.Stream.Origin)
 		}
 	}
 	return nil
@@ -516,43 +596,91 @@ func (e *checkpointEvidence) Streams(ctx context.Context, cut SnapshotCut) ([]ck
 
 // readCopy reads a copy's durable frames from its base to its end.
 func readCopy(ctx context.Context, s CheckpointStream, limit int) (ckpt.Stream, int, error) {
-	out := ckpt.Stream{Stream: s.Stream, Anchor: 1}
-	if as := s.Source.Anchors(); len(as) > 0 {
-		out.Anchor = as[len(as)-1].First
-	}
-	cursor, err := s.Source.Cursor(ctx, nil)
-	if err != nil {
-		return out, 0, err
-	}
-	for size := 0; ; {
-		if err := ctx.Err(); err != nil {
-			return out, 0, err
-		}
-		raw, _, err := cursor.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return out, size, nil
-		}
-		if err != nil {
-			return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
-		}
+	out := ckpt.Stream{Stream: s.Stream, Anchor: firstOf(s)}
+	size := 0
+	err := eachFrame(ctx, s, func(raw []byte, _ record.NormalRef) (bool, error) {
 		if size += len(raw); size > limit {
-			return out, 0, fmt.Errorf("normalnode: the copies exceed %d bytes", maxSnapshotOwnBytes)
+			return false, fmt.Errorf("the copies exceed %d bytes", maxSnapshotOwnBytes)
 		}
 		out.Frames = append(out.Frames, raw)
+		return true, nil
+	})
+	if err != nil {
+		return out, 0, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
 	}
+	return out, size, nil
+}
+
+// firstOf is the sequence at which the durable frames of s begin.
+func firstOf(s CheckpointStream) uint64 {
+	if as := s.Source.Anchors(); len(as) > 0 {
+		return as[len(as)-1].First
+	}
+	return 1
+}
+
+// eachFrame hands the durable frames of s to do, until it says false or they end.
+func eachFrame(ctx context.Context, s CheckpointStream, do func(raw []byte, ref record.NormalRef) (more bool, err error)) error {
+	cursor, err := s.Source.Cursor(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for more := true; more; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw, ref, err := cursor.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if more, err = do(raw, ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkpointAttempt is one capture: its cut, the checkpoint before and the ID.
+type checkpointAttempt struct {
+	cut    record.SelectedRef
+	before record.Hash
+	id     record.UUID
+}
+
+// checkpointID makes the ID of a checkpoint at cut. Beside clients a repeated try
+// for the same cut after the same checkpoint gets the same one: a broken disk is
+// tried every few seconds while the view is full, and with a new ID each try could
+// leave one more manifest.
+func (e *checkpointEvidence) checkpointID(cut record.SelectedRef) (id record.UUID, err error) {
+	now := checkpointAttempt{cut: cut}
+	if e.current != nil {
+		now.before = e.current.Digest
+	}
+	if last := e.p.attempt; e.p.slots > 0 && last.id != id && last.cut == now.cut && last.before == now.before {
+		return last.id, nil
+	}
+	if _, err := rand.Read(id[:]); err != nil {
+		return id, err
+	}
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	now.id = id
+	e.p.attempt = now
+	return id, nil
 }
 
 // Meta writes the baseline and names it, the archives and the chain's anchors.
 func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error) {
 	meta := ckpt.Meta{Archive: e.archive, Anchors: map[record.OriginStream]uint64{}}
-	if _, err := rand.Read(meta.Checkpoint[:]); err != nil {
+	var err error
+	if meta.Checkpoint, err = e.checkpointID(view.Cut); err != nil {
 		return meta, err
 	}
-	meta.Checkpoint[6], meta.Checkpoint[8] = meta.Checkpoint[6]&0x0f|0x40, meta.Checkpoint[8]&0x3f|0x80
 	if e.current != nil {
 		meta.Predecessor = &e.current.Manifest
 	}
-	var err error
 	if meta.Promise, err = e.p.o.Promise(ctx, e.a); err != nil {
 		return meta, err
 	}
@@ -565,11 +693,18 @@ func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Met
 	if err != nil {
 		return meta, err
 	}
+	if len(e.fresh) > 0 {
+		e.p.wrote = true
+		if b, err = e.putClaims(ctx, b); err != nil {
+			return meta, err
+		}
+	}
 	raw, sections, err := b.Encode()
 	if err != nil {
 		return meta, err
 	}
 	meta.Catalog, meta.Payload, meta.Ledgers = sections.Catalog, sections.Payload, sections.Ledgers
+	e.p.wrote = true
 	meta.Baseline, err = e.store.Put(ctx, raw)
 	return meta, err
 }
@@ -602,12 +737,15 @@ func (e *checkpointEvidence) Publish(ctx context.Context, digest record.Hash, ma
 	if err != nil {
 		return err
 	}
-	c, err := e.store.Publish(ctx, m, func() error { return e.p.r.SnapshotCurrent(e.generation) })
+	c, err := e.store.Publish(ctx, m, func() error { return e.p.r.SnapshotCurrent(e.generation) }, e.claimArtifacts()...)
 	if err != nil {
 		return err
 	}
 	if c.Digest != digest {
 		return errors.New("normalnode: the published checkpoint has another digest")
+	}
+	if len(e.ranges) > 0 {
+		e.p.list = claimList{of: digest, cut: m.Cut, ranges: e.ranges}
 	}
 	e.p.mu.Lock()
 	defer e.p.mu.Unlock()

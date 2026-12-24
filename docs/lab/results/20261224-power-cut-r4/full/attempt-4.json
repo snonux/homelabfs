@@ -1,0 +1,157 @@
+{
+ "name": "power-cut-20261224-r4-full-4",
+ "filler": 69259264,
+ "acked": 737,
+ "failed": "operation 6 on \"\": IO\noperation 19 on \"\": UNAVAILABLE",
+ "full": true,
+ "stop": "",
+ "refused": "",
+ "no_room": false,
+ "file": "00000000000000002970-open.hfj",
+ "size_at_failure": 638976,
+ "frame_at": 638976,
+ "undo_stages": [
+  "before-undo",
+  "undo-truncated",
+  "undo-synced"
+ ],
+ "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000002970-open.hfj: disc quota exceeded",
+ "undo_error": "",
+ "start_error": "",
+ "unmeasured": "",
+ "after": {
+  "file": "00000000000000002970-open.hfj",
+  "size": 638976,
+  "frame": 638976
+ },
+ "earlier": [
+  {
+   "file": "00000000000000001289-open.hfj",
+   "size_at_failure": 966656,
+   "frame_at": 966656,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000001289-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "",
+   "size_at_failure": null,
+   "frame_at": null,
+   "undo_stages": null,
+   "write_error": "",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000001782-open.hfj",
+   "size_at_failure": 147456,
+   "frame_at": 147456,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000001782-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000001980-open.hfj",
+   "size_at_failure": 229376,
+   "frame_at": 229376,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000001980-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000002178-open.hfj",
+   "size_at_failure": 311296,
+   "frame_at": 311296,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000002178-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000002376-open.hfj",
+   "size_at_failure": 326726,
+   "frame_at": 326726,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000002376-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000002574-open.hfj",
+   "size_at_failure": 475136,
+   "frame_at": 475136,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000002574-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  },
+  {
+   "file": "00000000000000002772-open.hfj",
+   "size_at_failure": 557056,
+   "frame_at": 557056,
+   "undo_stages": [
+    "before-undo",
+    "undo-truncated",
+    "undo-synced"
+   ],
+   "write_error": "write: write /pc-power-cut-20261224-r4/full/a4/v/source/segments/bac427aa-e1be-48db-bc6d-4b6f7ed125dd/f06a49ee-da3b-48d2-82ac-121f706c80ef/6027b980-14b6-4d6e-aa28-66b592310495/e00000000000000000001/owner/00000000000000002772-open.hfj: disc quota exceeded",
+   "undo_error": "",
+   "start_error": "",
+   "unmeasured": ""
+  }
+ ],
+ "result": {
+  "job": "power-cut-20261224-r4-full-4",
+  "outcome": "ok",
+  "error": "",
+  "logged": 737,
+  "at": 737,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": {
+   "file": "00000000000000002970-open.hfj",
+   "size": 638976,
+   "frame": 638976
+  },
+  "unmeasured": "",
+  "streams": null
+ }
+}

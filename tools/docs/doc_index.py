@@ -48,12 +48,9 @@ LIVE = [
     ]),
     ("Use: guest access and canaries", [
         ("docs/NFS-guest-path.md", "Plan for the local NFS guest mount, its gate G1-G10 and its tasks."),
-        ("docs/NFS1-result.md", "Result of NFS1, the first NFSv3 slice in the daemon (task 455)."),
-        ("docs/NFS2-result.md", "Result of NFS2, namespace and attribute operations (task 555)."),
+        ("docs/Trim-runbook.md", "Operator runbook: a volume full of its own history, and the off-by-default key trim (task rc5)."),
         ("docs/NFS11-result.md", "Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3."),
         ("docs/NFS12-result.md", "Result of NFS12, the bounded open-handle cache of the NFS front end (task h55)."),
-        ("docs/NFS3-result.md", "Result of NFS3: commit before reply, duplicate cache, crash tests, NFS1-F1 and G8 (task 655)."),
-        ("docs/NFS4-result.md", "Result of NFS4, handles, not-serving answers and revocation fencing (task 755)."),
         ("docs/NFS5-result.md", "Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855)."),
         ("docs/NFS6-result.md", "NFS6, the Linux mount profile, its guarantees and limits, and the script that measures it (task 955)."),
         ("docs/Kubernetes-and-migration.md", "Canary volume publication on k3s, pod placement and scope limits."),
@@ -83,7 +80,11 @@ LIVE = [
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices."),
         ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
-        ("docs/design/Torn-tail-repair.md", "Design for 9c5 (not built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, red tests."),
+        ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over."),
+        ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it."),
+        ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
+        ("docs/design/Core-client-receipts.md", "9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs."),
+        ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
         ("docs/adr/0001-fuse-library.md", "ADR: choice of go-fuse v2.9.0 as the FUSE binding."),
@@ -171,7 +172,9 @@ LIVE = [
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run)."),
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run)."),
         ("docs/lab/Fence-exercise-sheet.md", "Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run)."),
-        ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size (not run)."),
+        ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
+        ("docs/lab/Power-cut-verdict.md", "Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence."),
+        ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size; result of 2026-12-24 (passed) and what it does not show."),
         ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
         ("docs/lab/Guest-gate.md", "NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed)."),
@@ -179,16 +182,12 @@ LIVE = [
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
-        ("docs/FreeBSD-lab-preparation.md", "How the prepared FreeBSD lab on f3 was set up."),
         ("docs/Prepared-lab-preflight.md", "Prepared lab admission driver."),
         ("docs/Live-smoke-runner.md", "Stage 2 live smoke runner (hfs-smoke-driver)."),
         ("docs/Native-fault-runner.md", "Native fault primitives and evidence."),
         ("docs/Native-single-node.md", "Native single-node behavior driver."),
         ("docs/Portable-behavior.md", "Portable single-node behavior runner (hfs-behavior)."),
         ("docs/Private-etcd-and-native-scenarios.md", "Private offline etcd and native R/F scenario definitions."),
-        ("docs/PoC-runbook.md", "Reproducing the Rocky, bhyve and FUSE PoC setup (9p era)."),
-        ("docs/PoC-f3-rocky.md", "f3 and Rocky compatibility findings (9p era)."),
-        ("docs/PoC-fuse-and-benchmarks.md", "Go FUSE plus bhyve 9p initial results (9p era)."),
         ("tools/lab/native-txn-plan.md", "Native multi-mount transaction lab plan (not executed)."),
         ("tools/experiments/fuse-library/README.md", "Linux FUSE binding experiment behind ADR 0001."),
     ]),
@@ -206,6 +205,7 @@ LIVE = [
 
 # Docs split into an index plus parts (task v55): doc -> parts folder.
 SPLITS = {
+    "docs/design/Storage-core.md": "docs/design/Storage-core/",
     "docs/design/Storage-core-S6b-plan.md": "docs/design/Storage-core-S6b-plan/",
     "docs/spec/Durability.md": "docs/spec/Durability/",
     "docs/spec/Emergency-format.md": "docs/spec/Emergency-format/",
@@ -251,6 +251,14 @@ HISTORY = [
      "README status entries up to 2026-12-17, moved unchanged."),
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 (live) passed.
+    # The first four NFS slices are finished; what still holds is in NFS-guest-path.md
+    # and the specs. One line for all four keeps the index under INDEX_MAX_LINES.
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
+     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
+    # The PoC used the 9p guest path, removed on 2026-12-17.
+    # The lab was set up once and must not be again (AGENTS.md).
+    ("docs/", ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two; r8 passed with all three.

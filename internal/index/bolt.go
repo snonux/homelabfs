@@ -27,6 +27,11 @@ type BoltOptions struct {
 	// (ErrVersion, ErrCorrupt). A store refused at R1 then keeps its
 	// index.db byte for byte.
 	Existing bool
+	// ReadOnly is Existing on a descriptor that cannot write: no write access is
+	// needed, bbolt neither fills, grows nor commits, and Update fails. A file
+	// that is empty or shorter than its meta pages say is refused (ErrCorrupt)
+	// before bbolt opens it.
+	ReadOnly bool
 }
 
 type boltIndex struct {
@@ -46,14 +51,20 @@ func OpenBolt(path string, o BoltOptions) (Index, error) {
 	if o.Timeout == 0 {
 		o.Timeout = time.Second
 	}
+	o.Existing = o.Existing || o.ReadOnly
 	mmap := minMmap
 	if _, err := os.Stat(path); o.Existing && err != nil {
 		return nil, fmt.Errorf("open existing index: %w", err)
 	}
+	if o.ReadOnly {
+		if err := checkWhole(path); err != nil {
+			return nil, fmt.Errorf("open index read-only: %w", err)
+		}
+	}
 	if info, err := os.Stat(path); err == nil && 2*info.Size() > int64(mmap) {
 		mmap = int(2 * info.Size())
 	}
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: o.Timeout, NoSync: o.NoSync, NoGrowSync: o.NoSync, FreelistType: bolt.FreelistMapType, InitialMmapSize: mmap})
+	db, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: o.ReadOnly, Timeout: o.Timeout, NoSync: o.NoSync, NoGrowSync: o.NoSync, FreelistType: bolt.FreelistMapType, InitialMmapSize: mmap})
 	if err != nil {
 		return nil, fmt.Errorf("open index: %w", err)
 	}

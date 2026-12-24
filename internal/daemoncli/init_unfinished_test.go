@@ -61,7 +61,7 @@ func checkUnfinishedInit(t *testing.T, file, state string, opened bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "remove the directory"
+	want := removalAdvice
 	if file == "node.json" {
 		want = "another identity"
 	} else if opened {
@@ -76,6 +76,21 @@ func checkUnfinishedInit(t *testing.T, file, state string, opened bool) {
 	}
 	if after := treeOf(t, dir); after != before {
 		t.Fatalf("the refusals changed the directory:\n%s\nwas\n%s", after, before)
+	}
+}
+
+const removalAdvice = "if nothing is to be mounted here and no volume-init runs now, remove the directory"
+
+// TestAdviceForAnEmptyMountPoint (rc5, review 7d5 N6): a volume_dir whose file
+// system is not mounted looks like an interrupted volume-init. The advice to
+// remove it has to say so, or a new volume is made that a later mount hides.
+func TestAdviceForAnEmptyMountPoint(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	if err := os.Mkdir(c.VolumeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initVolume(t.Context(), c); err == nil || !strings.Contains(err.Error(), removalAdvice) {
+		t.Fatalf("the refusal should say %q: %v", removalAdvice, err)
 	}
 }
 

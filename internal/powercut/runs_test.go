@@ -1,6 +1,7 @@
 package powercut
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,17 @@ const (
 	rewrote = "storage: kept store not reused: redo source sequence 733: IO: payload block checksum mismatch: block 1"
 	damaged = "storage: kept store not reused: index pass: damaged"
 )
+
+// lostWrite is a block whose last write a cut took.
+func lostWrite() *BlockReport {
+	return &BlockReport{Sequence: 733, Block: 1, File: "f000003", Command: 150, Checkpoint: 140, Found: BlockSince, Parts: []int{151}}
+}
+
+// blockLine is the line with which the writer reports lostWrite.
+func blockLine() string {
+	raw, _ := json.Marshal(lostWrite())
+	return "K start " + string(raw) + "\n"
+}
 
 // said is a list of verdicts as text.
 func said(vs []Verdict) string {
@@ -77,7 +89,8 @@ func TestARefusedStartWithoutACut(t *testing.T) {
 	}{
 		{"refused, then another job fails", "N start index.db: checksum mismatch\n" + broken, true, Fail, "index.db: checksum mismatch"},
 		{"half a frame", "T start torn tail in s at 738 of 985\n" + broken, true, Pass, "738 of 985"},
-		{"the start went through", "B start " + rewrote + "\n" + broken, true, Pass, "command 80: input/output error"},
+		{"the start went through", blockLine() + "B start " + rewrote + "\n" + broken, true, Pass, "command 80: input/output error"},
+		{"nobody looked at the block", "B start " + rewrote + "\n" + broken, true, Inconclusive, "nobody looked"},
 		{"the start rebuilt for another reason", "B start " + damaged + "\n" + broken, true, Inconclusive, "round 13 start: " + damaged},
 		{"the start had not begun", broken, false, Pass, "command 80: input/output error"},
 		{"the start was under way", broken, true, Inconclusive, "round 13 start"},
@@ -163,8 +176,8 @@ func TestJudgeAllARoundWithoutPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cut-13", "acks.log"), []byte("1 A plain 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := JudgeAll([]string{dir}, Options{}); err == nil {
-		t.Error("a round without its plan was judged")
+	if vs, err := JudgeAll([]string{dir}, Options{}); err != nil || vs[len(vs)-1].Verdict != Inconclusive || !strings.Contains(said(vs), "cut-13 has no readable plan") {
+		t.Errorf("a round without its plan: %v\n%s", err, said(vs))
 	}
 }
 
@@ -174,7 +187,7 @@ func TestJudgeNamesStartsThatWereNotCut(t *testing.T) {
 	e := madeUp(12, Options{})
 	for _, i := range []int{1, 2} {
 		delete(e[i].Acks.Held, "start")
-		e[i].Acks.Missed = map[string]Miss{"start": {Why: rewrote}}
+		e[i].Acks.Missed = map[string]Miss{"start": {Why: rewrote, Block: lostWrite()}}
 	}
 	v := verdictOf(t, JudgeCuts(e, Options{}), CaseStart)
 	if v.Verdict != Pass || !strings.Contains(strings.Join(v.Why, "\n"), "2 of 11 starts") {
@@ -203,7 +216,7 @@ func TestOnlyOneReasonToRebuildIsHarmless(t *testing.T) {
 			job.Point = tc.point
 		}
 		delete(e[5].Acks.Held, "start")
-		e[5].Acks.Missed = map[string]Miss{"start": {Why: tc.why}}
+		e[5].Acks.Missed = map[string]Miss{"start": {Why: tc.why, Block: lostWrite()}}
 		vs := JudgeCuts(e, Options{})
 		if start, all := verdictOf(t, vs, CaseStart), verdictOf(t, vs, "all"); start.Verdict != tc.want || all.Verdict != tc.want ||
 			(tc.want != Pass) != strings.Contains(strings.Join(all.Why, "\n"), "FINDING round 6 start") {
@@ -214,7 +227,7 @@ func TestOnlyOneReasonToRebuildIsHarmless(t *testing.T) {
 		}
 		e = madeUp(12, Options{})
 		r := result(e, 5, "reuse")
-		r.Reused, r.Fallback = false, tc.why
+		r.Reused, r.Fallback, r.Block = false, tc.why, lostWrite()
 		vs = JudgeCuts(e, Options{})
 		if write, all := verdictOf(t, vs, CaseWrite), verdictOf(t, vs, "all"); write.Verdict != tc.want || all.Verdict != tc.want ||
 			(tc.want != Pass) != strings.Contains(strings.Join(all.Why, "\n"), "FINDING round 6 reuse") {

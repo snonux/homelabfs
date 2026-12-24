@@ -74,10 +74,19 @@ type model struct {
 	hit, release bool
 	late         []transport.Frame
 	ops          []*modelOp
+	producer     *modelProducer // nil in the rounds without one
 }
 
 func newModel(t *testing.T, seed uint64) *model {
-	m := &model{clientWorld: newClientWorldWith(t, 7000+seed, ClientOptions{ReadTimeout: time.Second, HolderWait: modelHolderWait}), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
+	return newModelWith(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: modelHolderWait})
+}
+
+func newModelWith(t *testing.T, seed uint64, options ClientOptions) *model {
+	return newModelLimited(t, seed, options, simLimits)
+}
+
+func newModelLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) *model {
+	m := &model{clientWorld: newClientWorldLimited(t, 7000+seed, options, limits), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
 	n := int(seed)
 	m.step, n = n%modelSteps, n/modelSteps
 	m.fate, n = n%modelFates, n/modelFates
@@ -306,12 +315,7 @@ func (m *model) finish() {
 // every slot.
 func (m *model) ledger() (slot map[string]uint64, states [2][]string) {
 	m.t.Helper()
-	cl, err := m.nodes[roleA].r.roles.closureFor(m.nodes[roleA].r.hash)
-	if err != nil {
-		m.t.Fatal(err)
-	}
-	claims := cl.view.Claims()
-	slices.SortFunc(claims, func(x, y logicalview.Claim) int { return cmp.Compare(x.Stage.Slot.Serial, y.Stage.Slot.Serial) })
+	claims := m.everyClaim()
 	slot = map[string]uint64{}
 	states = [2][]string{{""}, {""}}
 	for i, claim := range claims {
@@ -337,7 +341,7 @@ func (m *model) ledger() (slot map[string]uint64, states [2][]string) {
 	return slot, states
 }
 
-type modelTally struct{ runs, ok, doubt, applied, refused, reads, kept, empty atomic.Int64 }
+type modelTally struct{ runs, ok, doubt, applied, refused, reads, kept, empty, checkpoints, passesRefused atomic.Int64 }
 
 // judge wants for every answer: a success is in the ledger, in a slot after
 // everything known when the command was given; "not done" is not in it; a read
@@ -387,20 +391,31 @@ func (m *model) judge(tally *modelTally) {
 }
 
 // 6 steps, 4 fates, the envelope of the step lost or not, either writer as the
-// holder: 96 combinations, each with modelRounds different scripts.
+// holder: 96 combinations, each with modelRounds different scripts. In the rounds
+// after those the checkpoint producer runs too (client_checkpoint_model_test.go).
 const modelRounds = 2
 
 func TestHolderLossModel(t *testing.T) {
 	var tally modelTally
-	seeds := uint64(modelSteps * modelFates * 4 * modelRounds)
+	alone := uint64(modelSteps * modelFates * 4 * modelRounds)
+	beside := producerSeeds(alone)
 	t.Run("seeds", func(t *testing.T) {
-		for seed := range seeds {
+		for seed := range alone + uint64(len(beside)) {
+			if seed >= alone {
+				seed = beside[seed-alone]
+			}
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
 				m := newModel(t, seed)
+				if seed >= alone {
+					m.produce(seed)
+				}
 				m.run()
 				m.finish()
 				m.judge(&tally)
+				if m.producer != nil {
+					m.judgeCheckpoints(&tally)
+				}
 				m.newAuthority(&tally)
 				if t.Failed() {
 					t.Logf("holder %d, step %d, fate %d, passes %v, slot %d", m.holder, m.step, m.fate, m.passes, m.occurrence)
@@ -411,6 +426,10 @@ func TestHolderLossModel(t *testing.T) {
 	t.Logf("a new authority: refused on %d disks with data, none of the %d others", tally.kept.Load(), tally.empty.Load())
 	t.Logf("%d seeds: %d writes done, %d in doubt (%d of them applied), %d calls refused, %d reads", tally.runs.Load(),
 		tally.ok.Load(), tally.doubt.Load(), tally.applied.Load(), tally.refused.Load(), tally.reads.Load())
+	t.Logf("%d checkpoints, %d passes of a producer refused", tally.checkpoints.Load(), tally.passesRefused.Load())
+	if n := int64(len(beside)); tally.checkpoints.Load() < 3*n || tally.passesRefused.Load() < n {
+		t.Error("the producer was exercised too little")
+	}
 	if runs := tally.runs.Load(); tally.ok.Load() < runs || tally.reads.Load() < runs || tally.applied.Load() == 0 || tally.doubt.Load() == tally.applied.Load() {
 		t.Fatal("the simulation exercises too little")
 	}

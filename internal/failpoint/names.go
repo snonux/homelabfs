@@ -44,9 +44,26 @@ func StandardNames() []Name {
 // in StorageNames.
 const NFSDevReusePointer Name = "nfsdev.reuse-pointer"
 
+// The steps of the torn tail repair (task 9c5, docs/design/Torn-tail-repair.md):
+// an operator command, so they are not in StorageNames either. An error returned
+// at one ends the command there.
+const (
+	// RepairSynced follows the sync of the journal, before it is read again.
+	RepairSynced Name = "repair.synced"
+	// RepairEvidenceWritten is hit once after the evidence directories are made
+	// and then for each of the two files under its temporary and its final name.
+	RepairEvidenceWritten Name = "repair.evidence-written"
+	// RepairEvidenceSynced: the evidence is durable, the journal unchanged.
+	RepairEvidenceSynced Name = "repair.evidence-synced"
+	// RepairTruncated: a truncate has succeeded, nothing is synced yet.
+	RepairTruncated Name = "repair.truncated"
+	// RepairDone: the cut is durable and the journal was read once more.
+	RepairDone Name = "repair.done"
+)
+
 func known(name Name) bool {
 	switch name {
-	case NFSDevReusePointer:
+	case NFSDevReusePointer, RepairSynced, RepairEvidenceWritten, RepairEvidenceSynced, RepairTruncated, RepairDone:
 		return true
 	case OperationAdmission, JournalAppend, LocalSyncCompletion, PartnerReceipt,
 		PartnerACKTransmit, CommitVisibilityDecision, Apply, ClientReply,
@@ -86,7 +103,9 @@ const (
 	StorageApplyMerged Name = "storage.apply-merged"
 	// StorageCut follows cut K (committer, under the store mutex).
 	StorageCut Name = "storage.cut"
-	// StorageCommitPages follows C4's page writes, before the meta record.
+	// StorageCommitPages lies inside C4's index transaction, before its meta
+	// record is put. bbolt writes nothing until the transaction ends, so on
+	// the disk this is the same state as at StorageCommitFlushed.
 	StorageCommitPages Name = "storage.commit-pages"
 	// StorageCommitMeta follows the bbolt commit of C4.
 	StorageCommitMeta Name = "storage.commit-meta"

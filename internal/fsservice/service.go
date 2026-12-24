@@ -407,7 +407,7 @@ func (s *Service) reader(ctx context.Context) (*segment.Reader, error) {
 func (s *Service) discover(ctx context.Context) error {
 	r, err := s.reader(ctx)
 	if err != nil {
-		return err
+		return s.tornHelp(err)
 	}
 	defer func() { _ = r.Close() }()
 	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1"), Anchor: s.anchor}
@@ -750,6 +750,11 @@ func configure(c *Config) error {
 	}
 	if c.Storage.Trim && !c.Storage.Reuse {
 		return fmt.Errorf("%w: Storage.Trim requires Storage.Reuse (S6, K2)", fsapi.Invalid)
+	}
+	// A partner that catches up needs frames a trim drops, and an operation ID
+	// may come back once its frame is gone: nobody has argued either (task rc5).
+	if c.Storage.Trim && (c.Protocol != nil || c.Validation == nil) {
+		return fmt.Errorf("%w: Storage.Trim and replication exclude each other: only the local validation profile without a Protocol trims its journal", fsapi.Invalid)
 	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}

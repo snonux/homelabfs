@@ -58,6 +58,7 @@ type Simulator struct {
 	namespace  []namespaceChange
 	lastChange map[int]int
 	locks      map[int]*memLock
+	linked     bool // Link was called: files may have several names
 }
 
 type memNode struct {

@@ -221,18 +221,20 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			t.Fatalf("round %d: %+v", n, e.Acks)
 		}
 		for _, j := range e.Round.Jobs {
-			if m := e.Acks.Missed[j.Name]; neverStood(e, j) {
-				t.Errorf("round %d: %s never stood at %s: %s%s", n, j.Name, j.Point, m.Error, m.Why)
+			// A start rebuilds if a block was rewritten after the last
+			// checkpoint, and says so. That one reason is accepted; everything
+			// else has to stand at its point.
+			m := e.Acks.Missed[j.Name]
+			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0)) {
+				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
 		if n == last {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if torn, wrong := killResult(r); wrong != "" {
-				t.Errorf("round %d: %s: %+v", n, wrong, r)
-			} else if torn {
-				t.Logf("round %d: %s: a torn tail at %d of %d, every acknowledgement in front of it", n, r.Job, r.Tail.At, r.Tail.Size)
+			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
+				t.Errorf("round %d: %+v: %s", n, r, r.Block)
 			}
 		}
 		all = append(all, e)
@@ -247,7 +249,7 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 // and killResult checks.
 func neverStood(e RoundEvidence, j Job) bool {
 	m := e.Acks.Missed[j.Name]
-	return j.Point != "" && !e.held(j) && !m.Torn && (!j.Resume || m.Error != "" || !harmless(j, m.Why))
+	return j.Point != "" && !e.held(j) && !m.Torn && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0))
 }
 
 // TestNeverStood: a start refused for a torn tail is excused; refused for any
@@ -276,15 +278,14 @@ func TestNeverStood(t *testing.T) {
 // killResult judges one volume of a killed round as JudgeCuts does: whole, or
 // a torn tail that the start refused and the copy without it proves (counted,
 // with torn true), and every acknowledged operation there. wrong says what is
-// not so.
+// not so. A rebuild (Fallback) needs the round's sync point, so killChain
+// judges it, as main does.
 func killResult(r Result) (torn bool, wrong string) {
 	switch {
 	case r.Streams != nil && r.Outcome != OutcomeOK: // frames: a stream lost an acknowledged one
 		return false, fmt.Sprintf("outcome %q", r.Outcome)
 	case r.Streams == nil && !keeps(r, r.Logged):
 		return false, fmt.Sprintf("outcome %q, state after %d operations, %d acknowledged", r.Outcome, r.At, r.Logged)
-	case r.Fallback != "" && !harmless(Job{}, r.Fallback):
-		return false, "rebuilt: " + r.Fallback
 	}
 	return r.Outcome == OutcomeTorn, ""
 }
@@ -328,7 +329,9 @@ func TestKillInUndo(t *testing.T) {
 		root := t.TempDir()
 		r := PlanRound("rehearsal", root, n, 0, Options{Undo: true})
 		r.Jobs = slices.DeleteFunc(r.Jobs, func(j Job) bool { return j.Case != CaseUndo && j.Case != CaseControl })
-		vol := r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })].Dir
+		job := &r.Jobs[slices.IndexFunc(r.Jobs, func(j Job) bool { return j.Case == CaseUndo })]
+		job.Filler = 1<<20 + int64(n)*placeStep // a small tmpfs
+		vol := job.Dir
 		if err := os.MkdirAll(filepath.Dir(vol), 0o700); err != nil {
 			t.Fatal(err)
 		}

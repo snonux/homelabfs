@@ -1,0 +1,79 @@
+{
+ "count": {
+  "commit": 208,
+  "control.0": 190,
+  "left": 394,
+  "pace": 243,
+  "plain": 464,
+  "pointer": 450,
+  "reuse": 398,
+  "rotate": 454,
+  "tear1m.0": 69,
+  "tear1m.1": 75,
+  "tear1m.2": 72,
+  "tear1m.3": 74,
+  "tear4k.0": 81,
+  "tear4k.1": 83,
+  "tear4k.2": 78,
+  "tear4k.3": 82,
+  "tear66k.0": 84,
+  "tear66k.1": 86,
+  "tear66k.2": 75,
+  "tear66k.3": 83,
+  "trim": 453
+ },
+ "held_ms": {
+  "commit": 5110,
+  "pace": 3970,
+  "pointer": 2491,
+  "rotate": 4955,
+  "trim": 4955
+ },
+ "missed": {
+  "start": {
+   "error": "",
+   "why": "storage: kept store not reused: redo source sequence 1364: IO: payload block checksum mismatch: block 0",
+   "torn": false,
+   "block": {
+    "sequence": 1364,
+    "block": 0,
+    "file": "f000078",
+    "command": 355,
+    "checkpoint": 354,
+    "rewritten": 355,
+    "rewritten_at": 1364,
+    "redone": false,
+    "found": "at the checkpoint",
+    "parts": [
+     351
+    ],
+    "border": 0,
+    "sha256": "048319e0f9b3ce5e0c0b9d0547fca97fe024778bd3478bea987f02a5246222b8",
+    "error": ""
+   }
+  }
+ },
+ "waiting": null,
+ "writes": {},
+ "synced": {
+  "commit": 205,
+  "left": 393,
+  "pace": 239,
+  "reuse": 397,
+  "rotate": 453,
+  "trim": 453
+ },
+ "synced_through": {
+  "commit": 784,
+  "left": 1466,
+  "pace": 908,
+  "reuse": 1535,
+  "rotate": 1720,
+  "trim": 1774
+ },
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 0,
+ "errors": null
+}

@@ -25,6 +25,8 @@ import (
 	"git.buetow.org/homelabfs/internal/initleft"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/keptstore"
+	"git.buetow.org/homelabfs/internal/reuseptr"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
@@ -224,8 +226,9 @@ func OpenWithLimits(ctx context.Context, dir string, limits fsservice.Limits) (*
 	return open(ctx, dir, func(c *fsservice.Config) error { c.Limits = limits; return nil })
 }
 
-// open opens the volume after configure has adjusted its service config.
-func open(ctx context.Context, dir string, configure func(*fsservice.Config) error) (_ *Volume, retErr error) {
+// open opens the volume after configure has adjusted its service config. The probes
+// wrap the root of the journal; only the power-cut gate has one.
+func open(ctx context.Context, dir string, configure func(*fsservice.Config) error, wrappers ...probes) (_ *Volume, retErr error) {
 	m, err := readManifest(dir)
 	if err != nil {
 		return nil, err
@@ -268,6 +271,9 @@ func open(ctx context.Context, dir string, configure func(*fsservice.Config) err
 	c.Workspace = fsservice.Workspace{ID: workspace, Data: v.roots[2], Journal: v.roots[3], Progress: v.roots[4]}
 	if c.Storage.Reuse {
 		v.keepWorkspace(dir, &c, &base)
+	}
+	for _, p := range wrappers {
+		p.wrap(&c)
 	}
 	v.Service, err = fsservice.New(ctx, c)
 	if err != nil {
@@ -339,7 +345,7 @@ func unfinished(dir string, cause error) error {
 	if doubt := initleft.VolumeDoubt(dir, manifestName, filepath.Join(dir, "source"), unused); doubt != "" {
 		return fmt.Errorf("nfsdev: %s is unfinished or missing, and %s, so %s: %w", name, doubt, initleft.Keep, cause)
 	}
-	return fmt.Errorf("nfsdev: %s is unfinished or missing, and the directory holds only what an interrupted init leaves, no data: if no init runs now, remove the directory %s and run init again: %w", name, dir, cause)
+	return fmt.Errorf("nfsdev: %s is unfinished or missing, and the directory holds only what an interrupted init leaves, no data: if nothing is to be mounted here and no init runs now, remove the directory %s and run init again: %w", name, dir, cause)
 }
 
 // lockVolume takes the exclusive per-volume lock; v.Close releases it.
@@ -431,23 +437,12 @@ func (v *Volume) newWorkspace(ctx context.Context, dir string, workspace fsapi.U
 // reusePointer names the workspace a start with Reuse on serves from
 // (storage step S5, K10). It is written when a start can serve, before the
 // first trim; a workspace it no longer names is preserved, never deleted.
-const reusePointer = "REUSE"
+const reusePointer = keptstore.Pointer
 
 func readReusePointer(dir string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "workspaces", reusePointer))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
+	name, err := keptstore.Read(filepath.Join(dir, "workspaces"))
 	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(string(raw), "\n")
-	id, err := fsapi.ParseUUID(name)
-	if err != nil || id.String() != name {
-		return "", fmt.Errorf("nfsdev: %w: reuse pointer %q", fsapi.Invalid, raw)
-	}
-	if _, err = os.Stat(filepath.Join(dir, "workspaces", name, "data")); err != nil {
-		return "", fmt.Errorf("nfsdev: reuse pointer names a missing workspace: %w", err)
+		return "", fmt.Errorf("nfsdev: %w", err)
 	}
 	return name, nil
 }
@@ -462,29 +457,6 @@ var syncDir = func(dir string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// writeReusePointer replaces the pointer durably. First the workspace's own
-// directories are synced, so a durable pointer never names a workspace whose
-// roots or index a power cut took; then write, fsync, rename and the fsync of
-// workspaces/, which also holds the workspace's entry.
 func writeReusePointer(dir, name string) error {
-	ws := filepath.Join(dir, "workspaces")
-	for _, d := range []string{"data", "journal", "progress", "."} {
-		if err := syncDir(filepath.Join(ws, name, d)); err != nil {
-			return err
-		}
-	}
-	tmp := filepath.Join(ws, reusePointer+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(name + "\n")
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmp, filepath.Join(ws, reusePointer)); err != nil {
-		return err
-	}
-	return syncDir(ws)
+	return reuseptr.Write(filepath.Join(dir, "workspaces"), name, syncDir)
 }

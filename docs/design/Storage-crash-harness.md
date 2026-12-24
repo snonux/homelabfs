@@ -522,6 +522,10 @@ cases (see [Durability](../spec/Durability.md#interrupted-segment-rotation-task-
   path writes them (checked again at S6 by j65), and their packages test
   their own steps. When a service path starts writing one of them, add its
   points here.
+- The operator's torn tail repair (9c5) has its own child process and points
+  (`repair.synced`, `evidence-written`, `evidence-synced`, `truncated`, `done`):
+  `TestTornTailKilledRepair` kills at each, `TestTornTailRepairPowerCut` drops the
+  power there. They are not in `StorageNames` or the table.
 - j65: no test kills a real `initVolume` or `writeReusePointer`; their cases
   plant the state a kill leaves, as the progress cases do. The daemon has no
   crash points of its own.

@@ -32,11 +32,11 @@ type FlushEvidence struct {
 	Control int `json:"control"`
 	// SyncedLate and ControlLate: the guest may still have appended when the
 	// trace of that part had ended, so its count may be too low.
-	SyncedLate  bool `json:"synced_late,omitempty"`
-	ControlLate bool `json:"control_late,omitempty"`
+	SyncedLate  bool `json:"synced_late"`
+	ControlLate bool `json:"control_late"`
 	// Calls is what the trace of the part with fsync saw, by the name of the
 	// call. It is only there if Synced is 0, to explain that.
-	Calls map[string]int `json:"calls,omitempty"`
+	Calls map[string]int `json:"calls"`
 }
 
 // Appends writes n small frames to a new file, each with an fsync or, for the

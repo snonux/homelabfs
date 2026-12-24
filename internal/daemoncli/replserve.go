@@ -70,6 +70,9 @@ type serveOptions struct {
 	// trim anything. No configuration sets it: nobody surveys what the frames
 	// are still needed for, so outside tests the daemon keeps them all.
 	retention *normalnode.CatchUpRetention
+	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
+	// it.
+	checkpoints func(*normalnode.ClientCheckpoints)
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second}
@@ -85,6 +88,8 @@ type replicationServe struct {
 	registry *cluster.Registry
 	port     uint16
 	journal  *vfs.OS
+	store    *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
+	inUse    *os.File // holds the journal's directory against a start with trim
 	log      *slog.Logger
 	opts     serveOptions
 	roles    *normalnode.RoleConfig // the role state handed to Start
@@ -99,6 +104,7 @@ type replicationServe struct {
 	boot      *hostreg.Boot
 	ready     bool        // dial loop only
 	backoff   dialBackoff // dial loop only
+	ledger    ledgerLog   // dial loop only
 	faults    *faultLog   // what report logs
 }
 
@@ -145,13 +151,22 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
 	}
 	if err == nil {
-		s.journal, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+		s.inUse, s.journal, err = openServedJournal(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+	}
+	if err == nil { // again, now that a start with trim can see this node's journal
+		err = checkTrimData(ctx, c)
+	}
+	if err == nil && c.AllOriginCheckpoints {
+		s.store, err = openJournalRoot(ctx, filepath.Join(c.ControlDir, "normal-journal"))
 	}
 	if err == nil {
 		s.roles, err = serveRoles(s.journal)
 	}
 	if err == nil && c.AllOriginClientIO {
 		clientRoles(s.roles, s.registry.Cluster())
+	}
+	if err == nil && c.AllOriginRetirement {
+		err = retirementRoles(s.roles)
 	}
 	if err == nil && c.AllOriginRetention {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
@@ -184,6 +199,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	r := serveReplication(c, s.roles, s.grantSource())
 	if r.Client != nil {
 		r.Client.Journal = s.journal
+		s.clientCheckpoints(r.Client.Checkpoints)
 	}
 	if s.opts.assemble != nil {
 		s.opts.assemble(c, s.journal, &r)
@@ -241,8 +257,13 @@ func (s *replicationServe) closeJournal(err error) error {
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}
-	if s.journal != nil {
-		err = errors.Join(err, s.journal.Close())
+	for _, root := range []*vfs.OS{s.store, s.journal} {
+		if root != nil {
+			err = errors.Join(err, root.Close())
+		}
+	}
+	if s.inUse != nil {
+		err = errors.Join(err, s.inUse.Close())
 	}
 	return errors.Join(err, s.emergency.Close())
 }
@@ -257,16 +278,21 @@ func serveRoles(journal *vfs.OS) (*normalnode.RoleConfig, error) {
 			return nil, err
 		}
 	}
-	config := admission.DefaultConfig()
-	pool := &config.Pools[admission.Recovery]
-	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
-	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = 64<<20, 64<<20
-	budget, err := admission.New(config)
+	budget, err := serveBudget(64 << 20)
 	if err != nil {
 		return nil, err
 	}
 	return &normalnode.RoleConfig{Committed: normalnode.EmptyBaseline{Limits: serveStoreLimits, MaxBytes: 1 << 20}, Trust: baselineOnlyTrust{},
 		Journals: normalnode.SegmentJournals{Backend: journal}, Journal: ids[0], PermissionView: ids[1], Budget: budget, Limits: serveViewLimits}, nil
+}
+
+// serveBudget is the serve path's budget, with recovery bytes for one volume.
+func serveBudget(recovery uint64) (*admission.Budget, error) {
+	config := admission.DefaultConfig()
+	pool := &config.Pools[admission.Recovery]
+	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
+	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = recovery, recovery
+	return admission.New(config)
 }
 
 // baselineOnlyTrust is the serve path's trust delegate (owner default,

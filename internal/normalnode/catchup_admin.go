@@ -19,6 +19,7 @@ const (
 	adminLagEntries       = 20
 	adminRetentionStreams = 6
 	adminBlockedReasons   = 2
+	adminRefusedCopies    = 3 // earlier launches of a node have copies too
 	adminTextBytes        = 120
 )
 
@@ -27,14 +28,21 @@ const (
 const noLeaseHolder = "no lease holder: nobody surveys what the frames are still needed for"
 
 // AdminReplicationLag is the admin.Config.ReplicationLag hook. It fails while
-// no authority is installed.
+// no authority is installed, unless the key all_origin_retirement is missing for the
+// checkpoints on this disk: then the reply says only that.
 func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, error) {
 	r := c.current()
 	if r == nil {
+		if l := c.repl.adminLedger(); l != nil {
+			return admin.ReplicationLag{Stopped: "no authority is installed", Disconnected: []string{}, Entries: []admin.LagEntry{}, Ledger: l}, nil
+		}
 		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
 	}
 	lag := boundedLag(r.delivery.observe())
-	lag.Retention = c.adminRetention(r)
+	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
+	if r.receiver != nil {
+		lag.Retirement = c.repl.adminRetirement(c.repl.retired.refusedCopies(r.receiver, c.self.Node))
+	}
 	return lag, nil
 }
 

@@ -1,6 +1,7 @@
 package closurestore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -109,7 +110,9 @@ func (w *witness) Rename(ctx context.Context, from, to string) error {
 		if err := w.Simulator.Rename(ctx, from, to); err != nil {
 			return err
 		}
-		w.unlinked[to] = true
+		if !strings.Contains(to, "/"+damagedPrefix) { // a copy that nothing names
+			w.unlinked[to] = true
+		}
 		return nil
 	})
 }
@@ -451,6 +454,43 @@ func TestPublishCanceledAtEveryStep(t *testing.T) {
 		if err := f.checkpoint(t.Context()); err != nil {
 			t.Fatalf("step %d: %v", k, err)
 		}
+	}
+}
+
+// An artifact that the manifest does not name itself, such as one with claims, must be
+// durable too: made by this store, or read back and verified by it. Being there is not
+// enough, and a damaged one is never enough.
+func TestPublishWantsArtifactsBeside(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 5)
+	ctx := t.Context()
+	base, err := f.s.Put(ctx, []byte("baseline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := f.s.Put(ctx, []byte("claims"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := beside
+	unknown.Name, unknown.SHA256 = strings.Repeat("ab", 32), record.Hash(bytes.Repeat([]byte{0xab}, 32))
+	m := f.manifest(base, nil)
+	if _, err := f.s.Publish(ctx, m, nil, beside, unknown); !errors.Is(err, ErrRefused) {
+		t.Fatalf("without the second one: %v", err)
+	}
+	if f.s, err = f.reopen(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Get(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(ctx, m, nil, beside); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a file that this store never looked at: %v", err)
+	}
+	if _, err := f.s.Get(ctx, beside); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Publish(ctx, m, nil, beside); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -822,4 +862,77 @@ func TestDamageFailsClosed(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Named finds what the next Open would refuse, while this lifetime still knows its
+// checkpoint. The next publication cures it.
+func TestNamedReadsThePointer(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("nothing published: %v", err)
+	}
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Named(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.s.read(t.Context(), pointerName, pointerSize, pointerSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for at := range raw {
+		bad := bytes.Clone(raw)
+		bad[at] ^= 1
+		f.overwrite(pointerName, bad)
+		if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("byte %d: %v", at, err)
+		}
+	}
+	p, err := decodePointer(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.digest[0] ^= 1
+	f.overwrite(pointerName, p.encode())
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("another checkpoint: %v", err)
+	}
+	if err := f.w.Unlink(t.Context(), f.s.dir+"/"+pointerName); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Named(t.Context()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("no pointer: %v", err)
+	}
+}
+
+// ReadCurrent tells what is published beside an open store, and makes nothing: neither the
+// directory of a store that is not there nor a pointer.
+func TestReadCurrentWritesNothing(t *testing.T) {
+	empty := newWitness(t, vfs.Config{})
+	empty.step = func(op string) error { t.Errorf("a step on the disk: %s", op); return nil }
+	if m, raw, err := ReadCurrent(t.Context(), empty, testStream.Cluster, id(7)); err != nil || raw != nil || m.Closure != (record.UUID{}) {
+		t.Fatalf("an empty disk: %+v %v", m, err)
+	}
+	f := newFixture(t, vfs.Config{}, 3)
+	look := func() (record.ClosureCheckpoint, []byte, error) {
+		f.w.step = func(op string) error { t.Errorf("a step on the disk: %s", op); return nil }
+		defer func() { f.w.step = nil }()
+		return ReadCurrent(t.Context(), f.w, f.s.cluster, f.s.closure)
+	}
+	if _, raw, err := look(); err != nil || raw != nil {
+		t.Fatalf("nothing is published: %v", err)
+	}
+	if err := f.checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, _, _ := f.s.Current()
+	m, raw, err := look()
+	if err != nil || m.Baseline != c.Manifest.Baseline || Reference(raw) != m.Baseline {
+		t.Fatalf("%+v %v", m, err)
+	}
+	f.overwrite(artifactName(m.Baseline.SHA256), append([]byte{raw[0] ^ 1}, raw[1:]...))
+	if _, _, err := look(); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("a damaged baseline: %v", err)
+	}
 }

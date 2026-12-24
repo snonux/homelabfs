@@ -17,11 +17,13 @@
 // the suffix to ordinary Ingest. ResyncPhase derives the phase from files
 // alone. Nothing staged is visible before the root pointer names D.
 //
-// A copy that fails to open or verify (a torn final frame, a stray name)
-// blocks only that stream (StateFailed); stray names in v's copy tree are
-// reported by Strays. A torn frame in r's own stream, a checkpoint included,
-// makes the caller's OpenRollingOriginSource fail closed (R13) before Open
-// runs; repairing either belongs to R17/R18, never to this package.
+// A copy whose last write a kill cut off opens again: the beginning of that frame
+// or seal is set aside unchanged; its origin sends the frame again, and the next
+// frame writes the seal again (cut.go). A copy that fails to open or verify for any other reason (other
+// damage, a stray name) blocks only that stream (StateFailed); stray names in
+// v's copy tree are reported by Strays. A torn frame in r's own stream, a
+// checkpoint included, makes the caller's OpenRollingOriginSource fail closed
+// (R13) before Open runs; repairing any of these belongs to R17/R18.
 //
 // Pre-zq3: nothing here is wired into transport, the daemon or serving. It
 // grants no serving, selection, release or GC rights; discharge and source

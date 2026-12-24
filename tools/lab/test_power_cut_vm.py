@@ -1,0 +1,194 @@
+"""Offline tests of power-cut-vm.sh (task o55).
+
+The VM is a process named qemu-fake and a folder; vssh runs the real guest script with
+the fake zfs of test_power_cut.py and the real hfs-powercut, as there. Run with:
+
+    python3 -B -m unittest discover -s tools/lab -p 'test_power_cut_vm.py' -v
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import unittest
+
+import test_power_cut as pc
+from test_power_cut import RUN, write
+
+SCRIPT = pc.HERE / 'power-cut-vm.sh'
+RUN_SH = '#!/bin/sh\n[ ! -e "$T/no-boot" ] || exit 1\n"$T/vm/qemu-fake" &\necho $! > "$T/vm/vm.pid"\nwait\n'
+LATE_REAPER = """#!/usr/bin/env python3
+import os, subprocess, time
+vm = os.environ['T'] + '/vm/'
+p = subprocess.Popen([vm + 'qemu-fake'])
+open(vm + 'vm.pid', 'w').write(str(p.pid))
+while open('/proc/%d/stat' % p.pid).read().split()[2] != 'Z':
+    time.sleep(0.01)
+time.sleep(1)
+p.wait()
+"""
+# The writer ends with the VM, and the unsynced control loses its end.
+VSSH = r"""#!/bin/bash
+export T=%s
+p=$(cat "$T/vm/vm.pid")
+# Killed and not reaped yet is dead: no guest answers, and what ran in it has ended.
+alive() { grep -q '^State:.[^Z]' "/proc/$p/status" 2>/dev/null; }
+alive || exit 255
+export PATH="$T/guest:/usr/bin:/bin"
+c=${1//\/pc-power-cut/$T/groot/pc-power-cut}
+case $c in
+*'hfs-powercut write '*)
+	"$T/tool" write -round "${c##* }" <&0 & w=$!
+	(while alive; do sleep 0.02; done; kill -KILL $w; for f in "$T"/groot/pc-*/frames/r*-control/stream-0; do truncate -s 40960 "$f"; done) >/dev/null 2>&1 &
+	wait $w ;;
+*segment.test*TestZFSFull*)
+	echo "$c" >> "$T/segment"
+	echo '=== RUN   TestZFSFull'
+	case $c in
+	*_STOP=*) at=${c#*_STOP=}; echo "POWER OFF NOW (${at%% *}); then HFS_ZFS_FULL_ACKED=41"; while alive; do sleep 0.02; done; exit 255 ;;
+	*zfsfull-failed-*-front*)
+		[ "$(stat -c %%s "$T"/groot/pc-*/zfsfull-failed-1-front/segments/s/1.open.hfj)" = 5000 ] || exit 1
+		cat "$T/front"; ! grep -q want "$T/front"; exit ;;
+	*zfsfull-failed-*) d=${c#*HFS_ZFS_FULL=}; d=${d%%%% *}; mkdir -p "$d/segments/s"; truncate -s 9000 "$d/segments/s/1.open.hfj"; cat "$T/refused"; exit 1 ;;
+	esac ;;
+'/bin/sh -s -- '*)
+	sed -e "s#^P=\$#P=$T/groot#" -e 's#^PATH=/sbin.*#:#' > "$T/gstdin"
+	case $c in *'-- tool '*) ;; *) sed -i "s#^	TOOL=.*#	TOOL=$T/tool#" "$T/gstdin" ;; esac
+	eval "sh $T/gstdin ${1#*-- }" ;;
+'cat >'*'.json '*) sed "s#\"/pc-#\"$T/groot/pc-#" > "$T/in"; eval "cat $T/in | (${c/ && sync/})" ;;
+*) eval "$c" ;;
+esac
+"""
+# What TestZFSFull prints when half a frame refuses the start, and when it starts.
+TORN = '    undo_zfs_test.go:180: incomplete journal tail segments/s/1.open.hfj at 5000 of 9000\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
+OPENS = '    undo_zfs_test.go:187: the journal opens with %d records\n'
+LOST = OPENS % 3 + '    undo_zfs_test.go:189: 3 records, want the 41 acknowledged ones\n--- FAIL: TestZFSFull (0.01s)\nFAIL\n'
+
+
+def setUpModule():
+    pc.setUpModule()
+
+
+def tearDownModule():
+    pc.tearDownModule()
+
+
+class VM(unittest.TestCase):
+    def setUp(self):
+        self.t = t = pathlib.Path(tempfile.mkdtemp(prefix='pcvm-'))
+        self.addCleanup(shutil.rmtree, t)
+        self.addCleanup(self.off)
+        for name, text in (('zfs', pc.ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', pc.GUEST_SYSCTL),
+                           ('gpart', '#!/bin/sh\n'), ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n')):
+            write(t / 'guest' / name, text)
+        write(t / 'vm/run.sh', RUN_SH)
+        write(t / 'vm/vssh', VSSH % t)
+        write(t / 'vm/qemu-fake', '#!/bin/bash\nwhile :; do sleep 0.1; done\n')
+        write(t / 'tool', pc.TOOL)
+        write(t / 'attempt', json.dumps(pc.ATTEMPT))
+        write(t / 'result', json.dumps(pc.RESULT))
+        (t / 'groot').mkdir()
+        (t / 'real-tool').symlink_to(pc.BUILT / 'tool')
+        (t / 'bin').mkdir()
+        shutil.copy(pc.BUILT / 'tool', t / 'bin/hfs-powercut')
+        write(t / 'bin/hfs-powercut.freebsd', 'fake')
+        write(t / 'bin/segment.test', 'fake')
+        write(t / 'refused', TORN)
+        write(t / 'front', OPENS % 41)
+        self.env = dict(os.environ, T=str(t), HFS_POWERCUT_VM_WAIT='60')
+
+    def off(self):
+        try:
+            os.kill(int((self.t / 'vm/vm.pid').read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+    def drive(self, *args, want=0, evidence='e'):
+        p = subprocess.run([str(SCRIPT), '--vm', str(self.t / 'vm'), '--bin', str(self.t / 'bin'), '--run', RUN, '--evidence', str(self.t / evidence), *args],
+                           env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=110)
+        self.assertEqual(p.returncode, want, p.stdout)
+        return p.stdout
+
+    def judge(self, *dirs):
+        return subprocess.run([str(pc.BUILT / 'tool'), 'judge', *map(str, dirs)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    def test_cuts_and_full(self):
+        out = self.drive('--last', '2', 'cuts', 'full')
+        self.assertIn('NOT the lab', out)
+        verdict = (self.t / 'e/verdict.txt').read_text()
+        for want in ('2 of 2 rounds count', 'PASS full', 'a VM on a workstation, NOT the lab', 'INCONCLUSIVE flush', 'INCONCLUSIVE all'):
+            self.assertIn(want, verdict)
+        self.assertRegex((self.t / 'e/state').read_text(), r'window started\n\d+ window passed\n$')
+        cuts = [json.loads((self.t / ('e/cut-0%d/cut.json' % n)).read_text()) for n in (1, 2)]
+        self.assertEqual(cuts[0]['boot_after'], cuts[1]['boot_before'])
+        self.assertNotEqual(cuts[0]['boot_after'], cuts[0]['boot_before'])
+        self.assertTrue((self.t / 'e/cut-02/left.json').exists())
+        self.assertIn('  hfs-powercut.freebsd\n', (self.t / 'e/plan.sha256sums').read_text())
+        lab = pc.REPO / 'docs/lab/results/20261223-power-cut-r3'
+        self.assertIn('never counted together', self.judge(lab, self.t / 'e'))
+        # A run and its folder are used once.
+        self.assertIn('must be new', self.drive('cuts', want=2))
+
+    def test_zfsfull_records_both_boots_and_the_count(self):
+        self.drive('--last', '2', 'zfsfull')
+        lines = (self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()
+        self.assertEqual([l.split()[0] for l in lines], ['undone-1', 'failed-1', 'undone-2', 'failed-2'])
+        for line in lines:
+            m = re.fullmatch(r'(\w+)-\d acknowledged 41 boot_before (\S+ \S+) boot_after (\S+ \S+) exit (\d)(.*)', line)
+            self.assertTrue(m, line)
+            self.assertNotEqual(m[2], m[3])
+            self.assertEqual(m[4], '1' if m[1] == 'failed' else '0')
+            self.assertEqual(m[5], ' half a frame, every acknowledged record in front of it' if m[1] == 'failed' else '')
+        # Two second runs at each point, and at "failed" the count in a copy cut at the half frame.
+        self.assertEqual((self.t / 'segment').read_text().count('HFS_ZFS_FULL_ACKED=41 '), 6)
+        for k in (1, 2):
+            self.assertEqual((self.t / ('groot/pc-%s/zfsfull-failed-%d/segments/s/1.open.hfj' % (RUN, k))).stat().st_size, 9000)
+
+    def test_zfsfull_takes_nothing_else_for_the_known_gap(self):
+        whole = TORN.replace('5000 of 9000', '9000 of 9000')
+        cases = {'records were lost': (LOST, OPENS % 41), 'lost in front of the half frame': (TORN, LOST),
+                 'another error': ('    undo_zfs_test.go:180: J0 sync x: input/output error\n', OPENS % 41),
+                 'half a frame and another error': (TORN + '    undo_zfs_test.go:189: more\n', OPENS % 41),
+                 'no word': ('', OPENS % 41), 'no half frame': (whole, OPENS % 41), 'nothing counted': (TORN, '')}
+        for n, (name, (refused, front)) in enumerate(cases.items()):
+            with self.subTest(name):
+                write(self.t / 'refused', refused)
+                write(self.t / 'front', front)
+                shutil.rmtree(self.t / 'groot')
+                (self.t / 'groot').mkdir()
+                for f in ('zfs', 'snaps', 'origins'):
+                    if (self.t / f).is_file():
+                        (self.t / f).unlink()
+                self.assertIn('failed-1: FAIL', self.drive('--last', '1', 'zfsfull', want=1, evidence='e%d' % n))
+                self.assertIn('window failed', (self.t / ('e%d/state' % n)).read_text())
+                self.assertNotIn('in front', (self.t / ('e%d/zfsfull/rounds.txt' % n)).read_text())
+
+    def test_a_killed_vm_that_nobody_has_reaped_yet_does_not_run(self):
+        # run.sh leaves the dead VM in the process table for a second, as init may.
+        write(self.t / 'vm/run.sh', LATE_REAPER)
+        self.env['HFS_POWERCUT_VM_WAIT'] = '15'
+        self.drive('--last', '1', 'zfsfull')
+        self.assertEqual(len((self.t / 'e/zfsfull/rounds.txt').read_text().splitlines()), 2)
+
+    def test_refuses(self):
+        for args in ((), ('cut',), ('--last', '0', 'cuts'), ('--last',)):
+            self.assertIn('REFUSED', self.drive(*args, want=2))
+        (self.t / 'bin/segment.test').unlink()
+        self.assertIn('no segment.test', self.drive('zfsfull', want=2))
+        self.assertFalse((self.t / 'e').exists())
+
+    def test_only_qemu_is_ever_killed(self):
+        other = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(other.kill)
+        write(self.t / 'vm/run.sh', '#!/bin/sh\necho %d > "$T/vm/vm.pid"\n' % other.pid)
+        self.env['HFS_POWERCUT_VM_WAIT'] = '2'
+        self.assertIn('STOP', self.drive('cuts', want=1))
+        self.assertIsNone(other.poll())
+        self.assertIn('window failed', (self.t / 'e/state').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

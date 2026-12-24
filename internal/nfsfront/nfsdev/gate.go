@@ -7,6 +7,7 @@ import (
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // GateOptions are the storage switches and probes of one open of the o55
@@ -23,6 +24,39 @@ type GateOptions struct {
 	// SegmentStage is called at each stage of the journal writer and of its
 	// recovery ("before-rename", "after-create", ...); nil calls nothing.
 	SegmentStage func(stage string) error
+	// Source wraps the root that holds the journal, so that the gate sees the
+	// errors of its files, which no answer to a client names; nil changes nothing.
+	Source func(storage.Filesystem) storage.Filesystem
+	// Data wraps the root that holds the payload files (not the index, which has
+	// a path of its own), so that a test can stand in for the disk; nil changes
+	// nothing.
+	Data func(storage.Filesystem) storage.Filesystem
+}
+
+// probes are the wrappers of one open.
+type probes struct {
+	source, data func(storage.Filesystem) storage.Filesystem
+}
+
+// wrap puts the probes over the roots of c, also over those of a workspace that
+// replaces a refused one.
+func (p probes) wrap(c *fsservice.Config) {
+	if p.source != nil {
+		c.Source = p.source(c.Source)
+	}
+	if p.data == nil {
+		return
+	}
+	c.Workspace.Data = p.data(c.Workspace.Data)
+	if fresh := c.FreshWorkspace; fresh != nil {
+		c.FreshWorkspace = func(ctx context.Context) (fsservice.Workspace, error) {
+			w, err := fresh(ctx)
+			if err == nil {
+				w.Data = p.data(w.Data)
+			}
+			return w, err
+		}
+	}
 }
 
 // OpenGate opens a disposable volume for the power-cut gate (task o55). Only
@@ -48,5 +82,5 @@ func OpenGate(ctx context.Context, dir string, b nfsbudget.Budget, o GateOptions
 			c.Segment.Failpoint, c.Segment.Recovery.Failpoint = o.SegmentStage, o.SegmentStage
 		}
 		return err
-	})
+	}, probes{o.Source, o.Data})
 }

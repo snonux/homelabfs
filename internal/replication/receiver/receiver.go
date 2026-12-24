@@ -72,6 +72,9 @@ type Config struct {
 	// Earlier are the own streams of r's earlier launches, when each launch
 	// writes another one. Open only reads their checkpoints (earlier.go).
 	Earlier []*segment.OriginSource
+	// EarlierUnknown: not every such stream could be read, so what r confirmed is
+	// not known in full, and no copy's cut end is set aside (cut.go).
+	EarlierUnknown bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -153,6 +156,8 @@ type Receiver struct {
 	maxFrames int
 	maxBytes  int64
 	strays    []string
+	aside     []SetAside
+	kept      []KeptAside
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -286,7 +291,7 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 		c.state, c.err = StateFailed, err
 		return c, err
 	}
-	src, err := segment.OpenRollingOriginSource(ctx, r.copies, s, r.cfg.CopyLimits)
+	src, err := r.openCopy(ctx, c)
 	if err != nil {
 		c.state, c.err = StateFailed, err
 		return c, err

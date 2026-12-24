@@ -22,13 +22,16 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if s.chained {
 		return fsapi.Unsupported // the next slot belongs to the transaction chain
 	}
-	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions || len(s.identities) >= l.Identities && s.identities[g.Claim] == 0 {
+	if len(s.ledger.ids) >= l.ledger() && s.ledger.state(g.Claim) == 0 {
 		return fsapi.NoSpace
+	}
+	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions {
+		return ErrFull
 	}
 	if !g.Claim.Valid() || len(g.Intent) == 0 || int64(len(g.Intent)) > l.MaxClaimBytes || len(g.Operations) > 64 || len(g.Dependencies) > l.Dependencies {
 		return fsapi.Invalid
 	}
-	if s.identities[g.Claim] >= 2 {
+	if s.ledger.state(g.Claim) >= 2 {
 		return fsapi.Stale
 	}
 	if g.Slot.Authority != s.hash || g.Slot.Sequencer != s.config.Authority.Sequencer || !sameCut(g.Previous, s.selected.cut) || !s.validOrigin(g.Origin) || g.OriginLaunch.Node != g.Origin.Origin || !g.OriginLaunch.Incarnation.Valid() {
@@ -86,14 +89,14 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 				continue
 			}
 			id := c.After.Attr.Object
-			if s.used[id] {
-				if s.allocations[id] != g.Claim {
+			if claim, used := s.ledger.claimOf(id); used {
+				if claim != g.Claim {
 					return fsapi.Stale
 				}
 				continue
 			}
 			newAllocations[id] = true
-			if len(newAllocations) > l.Identities-len(s.used) {
+			if len(newAllocations) > l.ledger()-len(s.ledger.objects) {
 				return fsapi.NoSpace
 			}
 		}
@@ -120,7 +123,15 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 	// The metadata pass borrows immutable input fields and uses the same primitive
 	// validators as projection, including duplicates and multi-home fragments.
 	var size int64
+	images := make(map[fsapi.UUID]storage.Snapshot, len(s.selected.images))
 	for volume, before := range s.selected.images {
+		if len(groups[volume]) > 0 {
+			var err error
+			if before.Image, err = storage.RaiseReceiptFloor(before.Image, s.floors[volume]); err != nil {
+				return nil, err
+			}
+		}
+		images[volume] = before
 		n, err := storage.ProjectedBytes(ctx, before, groups[volume], s.config.Limits.Storage, s.config.Limits.MaxSnapshotBytes)
 		if err != nil {
 			return nil, err
@@ -130,7 +141,7 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 		}
 		size += n
 	}
-	for volume, before := range s.selected.images {
+	for volume, before := range images {
 		// Unchanged images are immutable and safely shared between retained versions.
 		image := before
 		if ops := groups[volume]; len(ops) > 0 {
