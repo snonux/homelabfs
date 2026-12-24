@@ -424,7 +424,8 @@ successor of the current checkpoint. The rules, the steps and what a failure lea
   one, never a mixture. Only with the key: without it nothing is written over.
 - **A failed healing is not uncertain (Z2):** both files are allowed under the name, so the pass fails and the store stays open.
   Only a *new* name is uncertain. For that case the producer keeps what the store knew and hands it to the next open of its lifetime,
-  which puts right what differs from it. After a restart that knowledge is gone: the store stays shut, as before.
+  which puts right what differs from it. After a restart that knowledge is gone: the store stays shut
+  ([what that means](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 7).
 - **Both manifests are healed (Z3),** the current one and the one before it, without which nobody can verify the current one.
   The store keeps the bytes of both in memory; the current checkpoint keeps its ID and predecessor.
 - Baseline and claim artifact are made from the view again. **Marks stay out of the bytes (Z4):** `WithRanges` leaves out the view's `Installed`
@@ -544,7 +545,7 @@ Each is the one that fails closed or does less.
 - The acceptance is built again from the table and checked by its hash; no answer needs the disk.
 - A damaged old claim artifact stops A; it is not written again. Damaged files of the newest checkpoint are,
   as long as the view has all they hold.
-- A read error is not damage: nothing is replaced for it.
+- A read error is not damage, until a manifest or artifact had it in three passes ([6c5c2](../spec/Checkpoints-W3-producer.md#healing)). `CURRENT` never.
 - 6c5: once a view of this lifetime published, no other is built, not even for the same authority. No node with the client path takes a new
   authority over data, on any way. A trim and a retirement exclude each other. The frames of K stay until the next K. All bytes are read in each pass.
 - A node that never wrote is not left out of a checkpoint.

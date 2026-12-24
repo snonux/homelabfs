@@ -1,6 +1,7 @@
 package closurestore
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,8 +10,8 @@ import (
 )
 
 // The review of 9d5 slice 6c5c. A whole pointer that names an unknown checkpoint stays and is
-// refused; one of another cluster or closure, whole as well, is written over like a damaged
-// one, by Point and at the open. The copy keeps it.
+// refused, and so is one of another cluster or closure (decided with 6c5c2; the review found
+// it written over), by Point and at the open. No copy is made, for nothing is replaced.
 func TestR9d56c5cPointerOfAnotherClosure(t *testing.T) {
 	for how, foreign := range map[string]pointer{
 		"cluster": {cluster: id(2), closure: id(9), digest: record.Hash{7}, length: 9},
@@ -18,11 +19,10 @@ func TestR9d56c5cPointerOfAnotherClosure(t *testing.T) {
 	} {
 		t.Run(how, func(t *testing.T) {
 			f, _, point := healingFixture(t, vfs.Config{}, "pointer")
-			right := f.files()[pointerName]
 			for _, heal := range []func() error{point, func() error { return f.heals(f.s.Known(), nil) }} {
 				f.overwrite(pointerName, foreign.encode())
-				if err := heal(); err != nil || f.files()[pointerName] != right {
-					t.Fatalf("not healed: %v", err)
+				if err := heal(); !errors.Is(err, ErrCorrupt) || f.files()[pointerName] != string(foreign.encode()) {
+					t.Fatalf("written over: %v", err)
 				}
 				kept := 0
 				for name, data := range f.files() {
@@ -30,7 +30,7 @@ func TestR9d56c5cPointerOfAnotherClosure(t *testing.T) {
 						kept++
 					}
 				}
-				if kept != 1 {
+				if kept != 0 {
 					t.Fatalf("%d copies", kept)
 				}
 			}

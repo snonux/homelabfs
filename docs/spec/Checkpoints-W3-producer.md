@@ -219,13 +219,18 @@ Of the producer beside clients with `all_origin_retirement` (9d5, 6c5c; [why](..
 (`OpenHealing`) is the only one that writes over a name that exists.
 
 - **What allows it:** the file is the store's own kind (mode 0600, one link, at most 1 GiB), it was read to its end, and its length or hash is not that of
-  the right bytes. Nothing changes for whole bytes, a read error, another mode, a second link or a missing file.
-- **The steps:** right bytes to `tmp-`, synced; copy of the damaged bytes, as far as that works; one line in the log with name, length, hash and copy (at most 4 different ones an hour, the rest are counted);
+  the right bytes. Nothing changes for whole bytes, another mode, a second link, a file that cannot be opened or is missing.
+- **Unreadable (6c5c2):** ZFS gives no byte of a block with a wrong checksum, but `EIO`, each time. A manifest or artifact, whose name is the hash of its content, is
+  written again if its reads failed in three passes in a row for that (`vfs.Unreadable`: `EIO`; also ZFS's own `ECKSUM`, `EBADE` on Linux and `EINTEGRITY` on
+  FreeBSD, which `zfs_read` turns into `EIO`). One whole read ends the count, and a restart does. Never `CURRENT`, and never for another error.
+- **The steps:** right bytes to `tmp-`, synced; copy of the damaged bytes (an unreadable file gets a second name instead), as far as that works; one line in the log with name, length, hash and copy (at most 4 different ones an hour, the rest are counted);
   rename over the name; directory synced. A failure or a kill leaves the damaged file or the right one. It is no `ErrUncertain`, and the next pass
   repeats it. Until the directory is synced, every call of the store tries that first and fails without it: a crash could bring the damage back.
+  A second name whose rename did not come is taken back by the next call or open, or the file would be refused for its two links.
+- **At most four** `damaged-` files stay in a store. Of later ones the log line tells alone ("kept of it is nothing"). Nobody deletes them; an operator may.
 - **Where from:** `Put` and `Publish` from the caller's bytes; `Mend` both manifests, `Point` the pointer, from what the store knows.
 - **The pointer** has no hash for a name. It is written after the files are proven, if it is damaged or that of the checkpoint before (a lost write).
-  A whole one that names a checkpoint which this lifetime does not know stays, and is refused.
+  A whole one that names a checkpoint which this lifetime does not know, or that is of another cluster or closure, stays and is refused, by a publication too.
 - **After `ErrUncertain`** the next open gets what the last store knew and puts manifest and pointer right; an artifact of a wrong length is left to the pass.
 
 ## Capture at A

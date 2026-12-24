@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
@@ -142,6 +143,15 @@ type oddDisk struct {
 	*gcDisk
 	part string
 	read func(p []byte, n int, err error) (int, error)
+	ends bool // a rename over the file ends it
+}
+
+func (d *oddDisk) Rename(ctx context.Context, from, to string) error {
+	err := d.gcDisk.Rename(ctx, from, to)
+	if err == nil && d.ends && d.part != "" && strings.HasSuffix(to, "/"+d.part) {
+		d.part = ""
+	}
+	return err
 }
 
 type oddFile struct {
@@ -184,35 +194,54 @@ func (w *claimWorld) fullOver(disk *oddDisk, what string) string {
 }
 
 // ZFS does not hand out bytes that fail its checksum: the read ends with EIO, each time. That
-// is what a bad block is on the lab's disks, and it is no proof of damage here. So a full
-// view stays full, though a new file under the name could be written and read.
-func TestR9d56c5cReadErrorIsNeverHealed(t *testing.T) {
+// is what a bad block is on the lab's disks. The third pass that gets it writes the file again
+// (decided with 6c5c2; before, a full view stayed full). Any other error is never healed.
+func TestR9d56c5cReadErrorIsHealedInTheThirdPass(t *testing.T) {
 	for i, what := range []string{"claims", "baseline"} {
 		t.Run(what, func(t *testing.T) {
 			w := newClaimWorld(t, 98420+uint64(i), 256)
-			eio := errors.New("input/output error")
-			disk := &oddDisk{gcDisk: w.disk, read: func([]byte, int, error) (int, error) { return 0, eio }}
+			fault := errors.New("input/output error") // by its text alone it is not one
+			disk := &oddDisk{gcDisk: w.disk, read: func([]byte, int, error) (int, error) { return 0, fault }}
 			name := w.fullOver(disk, what)
 			disk.part = name
 			before := diskFiles(t, w.disk)
+			whole := before[w.fileOf(what, nil)]
 			for range 5 {
-				if err := w.p.pass(t.Context()); !errors.Is(err, errNotProven) || !errors.Is(err, eio) {
+				if err := w.p.pass(t.Context()); !errors.Is(err, errNotProven) || !errors.Is(err, fault) {
+					t.Fatal(err)
+				}
+			}
+			fault = syscall.EIO
+			for range 2 {
+				if err := w.p.pass(t.Context()); !errors.Is(err, errNotProven) || !errors.Is(err, fault) {
 					t.Fatal(err)
 				}
 			}
 			if !maps.Equal(before, diskFiles(t, w.disk)) {
-				t.Fatal("something was written: this limit is gone, change the test")
+				t.Fatal("something was written before the third pass")
 			}
-			r, err := w.create(roleC, "one more")
-			if err != nil || w.code(r) != fsapi.NoSpace {
-				t.Fatalf("a write into the full view: %v", err)
+			disk.ends = true // the bad block goes with the old file
+			w.mustPass(w.p)
+			w.provenAt(w.p, w.disk, uint64(len(w.ledger)))
+			after, kept := diskFiles(t, w.disk), 0
+			for file, data := range after {
+				if strings.Contains(file, "/damaged-") && strings.Contains(file, name) {
+					kept++
+					delete(after, file)
+					if data != whole {
+						t.Fatal("the kept file is another one")
+					}
+				}
+			}
+			if kept != 1 || !maps.Equal(before, after) {
+				t.Fatalf("%d files kept, or others changed", kept)
 			}
 		})
 	}
 }
 
-// A path to the disk that gives other bytes at every read: each pass keeps another copy of the
-// same whole file, and nothing removes one or slows the passes down.
+// A path to the disk that gives other bytes at every read: each pass would keep another copy
+// of the same whole file. Four are kept (decided with 6c5c2).
 func TestR9d56c5cCopiesWithoutEnd(t *testing.T) {
 	w := newClaimWorld(t, 98430, 256)
 	rnd := rand.New(rand.NewPCG(1, 2))
@@ -243,8 +272,8 @@ func TestR9d56c5cCopiesWithoutEnd(t *testing.T) {
 			t.Logf("after %d passes: %d copies, %d bytes", pass+1, n, bytes)
 		}
 	}
-	if n, _ := copies(); n < 20 {
-		t.Fatalf("%d copies: they are bounded now, change the test", n)
+	if n, _ := copies(); n != 4 {
+		t.Fatalf("%d copies", n)
 	}
 	disk.part = ""
 	w.mustPass(w.p)

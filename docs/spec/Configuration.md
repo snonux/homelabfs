@@ -220,6 +220,22 @@ are further keys allowed only with `all_origin:true` and read only by
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
   A restarted A, which refuses its authority for the data on its disk, says both too.
+  While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+
+### When the checkpoint store stays shut
+
+`closure-v3/` of A's journal directory. If `CURRENT`, the current manifest or the baseline is damaged when A
+starts again, the store does not open any more. While A ran it had the right bytes in memory; they are gone.
+
+- **What it means today:** no loss. A restarted A serves no data anyway (until `6e`), nothing reads the store, and
+  every acknowledged write is still in the journals: on its origin's disk, and once published also in A's copy.
+  A log line comes only from a daemon that opens the store; `zpool status -v` names files with bad blocks.
+- **Do not** delete or edit `closure-v3/`, `CURRENT` or the journals, and do not put an older `CURRENT` in place: a
+  checkpoint from before would hide the writes after it. Do not take the volume for empty.
+- **Do** keep the disk as it is, replace a bad device by ZFS's own means, and let a scrub run. If the file is whole
+  again after that, so is the store. If not, there is no tool yet: the volume waits for `6e`.
+- `damaged-...` files beside it are kept evidence, four at most, and read by nobody. They may be moved away.
+- *A pointer of another closure* in the log means that somebody copied a directory. A never writes over it.
 
 The NFS front-end keys (task `855`, NFS5) are off by default, read only by
 `nfs-serve` and refused together with `all_origin`; `serve` and `mount`

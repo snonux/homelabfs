@@ -119,6 +119,9 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 		return err
 	}
 	p.decoded.Pass()
+	if p.store != nil {
+		p.store.NextPass()
+	}
 	release, err := p.reservePass(a, cl)
 	if err != nil {
 		return err

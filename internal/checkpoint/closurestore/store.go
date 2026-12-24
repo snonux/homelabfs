@@ -37,6 +37,9 @@ var (
 	ErrRefused = errors.New("closure store: publication refused")
 
 	errClosed = errors.New("closure store: closed")
+	// errForeign is a whole pointer that is not this closure's. It belongs to somebody, so
+	// nothing is ever written over it.
+	errForeign = errors.New("the pointer is of another closure")
 )
 
 // Root holds every closure's directory, beside origin-v3 and replica-v3.
@@ -126,6 +129,9 @@ func open(ctx context.Context, b Backend, cluster, closure record.UUID, heal *he
 // recover finds the checkpoint that the pointer names and verifies it. A new
 // directory gets its first pointer.
 func (s *Store) recover(ctx context.Context) error {
+	if err := s.unlinkHalves(ctx); err != nil {
+		return err
+	}
 	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.create(ctx)
@@ -170,7 +176,7 @@ func (s *Store) pointed(ctx context.Context) (pointer, error) {
 	}
 	p, err := decodePointer(raw)
 	if err == nil && (p.cluster != s.cluster || p.closure != s.closure) {
-		err = fmt.Errorf("%w: the pointer is of another closure", ErrCorrupt)
+		err = fmt.Errorf("%w: %w", ErrCorrupt, errForeign)
 	}
 	return p, err
 }
@@ -428,6 +434,9 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 	}
 	if err := s.publish(ctx, manifestName(d), raw); err != nil {
 		return Checkpoint{}, err
+	}
+	if _, err := s.pointed(ctx); errors.Is(err, errForeign) {
+		return Checkpoint{}, err // every other pointer, a damaged one too, is this store's
 	}
 	c := &Checkpoint{Digest: d, Manifest: m, Object: raw}
 	if s.heal != nil {

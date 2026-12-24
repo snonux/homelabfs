@@ -3,9 +3,10 @@ package closurestore
 // Healing (task 9d5, slice 6c5c; docs/spec/Checkpoints-W3-producer.md, "Healing"). A
 // store never writes over a name that exists, with this one exception, and only if it was
 // opened by OpenHealing: a file whose bytes were read and are not what its name says gets
-// the right ones. The name fixes them, so nothing else may ever stand there.
+// the right ones. The name fixes them, so nothing else may ever stand there. So does one
+// that the disk could not give in three passes (unreadable.go).
 //
-// It is no proof of damage if the file cannot be read, has another mode or a second link,
+// It is no proof of damage if a file has another mode or a second link, cannot be opened,
 // or is missing. Then nothing changes and the caller gets the error.
 
 import (
@@ -14,7 +15,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -41,6 +41,7 @@ type Known struct {
 	opened bool // a store was open, so also "nothing is published" is known
 	// next was about to become current when the pointer's rename failed.
 	current, previous, next *Checkpoint
+	reads                   *failedReads
 }
 
 type healer struct {
@@ -50,6 +51,8 @@ type healer struct {
 	// Until it is, a crash can bring the damaged file back, so nobody may rest on the
 	// right one.
 	unsettled bool
+	// half is the second name of a file that linkAside made and settle did not look at yet.
+	half string
 }
 
 // OpenHealing is Open for a producer that can make damaged files again: Put and Publish
@@ -58,6 +61,10 @@ type healer struct {
 // differs from it is put right here, where Open would refuse. told hears of each damaged
 // file before it is replaced. It must not block or call the store.
 func OpenHealing(ctx context.Context, b Backend, cluster, closure record.UUID, known Known, told func(error)) (*Store, error) {
+	if known.reads == nil {
+		known.reads = &failedReads{files: map[string]failedRead{}}
+	}
+	known.reads.pass++ // a pass opens a store at most once
 	return open(ctx, b, cluster, closure, &healer{Known: known, told: told})
 }
 
@@ -113,13 +120,13 @@ func (s *Store) Point(ctx context.Context) error {
 
 // rightPointer judges the pointer p, or the error err of reading it, by what is known. A
 // damaged one is replaced, and so is that of the checkpoint before, which a disk shows
-// that lost a write. One that names a checkpoint nobody here knows is somebody's: it stays,
-// and is refused.
+// that lost a write. One that names a checkpoint nobody here knows, or another closure, is
+// somebody's: it stays, and is refused.
 func (s *Store) rightPointer(ctx context.Context, p pointer, err error) (pointer, error) {
 	k := s.heal.Known
 	right := s.pointerTo(k.current)
 	switch {
-	case err != nil && !errors.Is(err, ErrCorrupt):
+	case err != nil && (!errors.Is(err, ErrCorrupt) || errors.Is(err, errForeign)):
 		return p, err
 	case err == nil && (p == right || k.next != nil && p == s.pointerTo(k.next)):
 		return p, nil
@@ -132,7 +139,7 @@ func (s *Store) rightPointer(ctx context.Context, p pointer, err error) (pointer
 // loadKnown is load, and a damaged manifest that is known is put right first.
 func (s *Store) loadKnown(ctx context.Context, d record.Hash) (Checkpoint, error) {
 	c, err := s.load(ctx, d)
-	if s.heal == nil || !errors.Is(err, ErrCorrupt) {
+	if s.heal == nil || !errors.Is(err, ErrCorrupt) && !errors.Is(err, ErrUnreadable) {
 		return c, err
 	}
 	for _, k := range []*Checkpoint{s.heal.current, s.heal.next} {
@@ -168,10 +175,11 @@ func (s *Store) ready(ctx context.Context) error {
 }
 
 func (s *Store) settle(ctx context.Context) error {
+	s.unlinkHalf(ctx)
 	if err := s.b.SyncDir(ctx, s.dir); err != nil {
 		return fmt.Errorf("closure store: a healed file is not durable yet: %w", err)
 	}
-	s.heal.unsettled = false
+	s.heal.unsettled = s.heal.half != ""
 	return nil
 }
 
@@ -179,11 +187,11 @@ func (s *Store) settle(ctx context.Context) error {
 // name. A failure leaves the damaged file or the right one, never none, and both may be
 // there: so the store stays usable, unlike after the rename of a new file.
 func (s *Store) mend(ctx context.Context, name string, data []byte) error {
-	sum, size, err := s.sum(ctx, name)
-	if err != nil {
-		return err
+	sum, size, unread := s.sum(ctx, name)
+	if unread != nil && !errors.Is(unread, ErrUnreadable) {
+		return unread
 	}
-	if size == int64(len(data)) && sum == sha256.Sum256(data) {
+	if unread == nil && size == int64(len(data)) && sum == sha256.Sum256(data) {
 		return nil
 	}
 	// First the right bytes: the copy of the damaged ones must not take their room.
@@ -191,13 +199,7 @@ func (s *Store) mend(ctx context.Context, name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	kept, err := s.setAside(ctx, name, sum)
-	if err != nil {
-		kept = "nothing: " + err.Error()
-	}
-	if s.heal.told != nil {
-		s.heal.told(fmt.Errorf("%w: %s had %d bytes with the hash %x; kept of it is %s", ErrHealing, name, size, sum, kept))
-	}
+	s.keep(ctx, name, sum, size, unread)
 	if err := ctx.Err(); err != nil {
 		_ = s.b.Unlink(context.WithoutCancel(ctx), temp)
 		return err
@@ -211,12 +213,35 @@ func (s *Store) mend(ctx context.Context, name string, data []byte) error {
 	return s.settle(ctx)
 }
 
+// keep keeps the damaged file name for inspection if it can, and tells of it. unread is the
+// error of its read if the disk does not give its bytes: only the file itself can be kept.
+func (s *Store) keep(ctx context.Context, name string, sum record.Hash, size int64, unread error) {
+	var kept, what string
+	var err error
+	if unread != nil {
+		what = unread.Error()
+		kept, err = s.linkAside(ctx, name)
+	} else {
+		what = fmt.Sprintf("%s had %d bytes with the hash %x", name, size, sum)
+		kept, err = s.setAside(ctx, name, sum)
+	}
+	if err != nil {
+		kept = "nothing: " + err.Error()
+	}
+	if s.heal.told != nil {
+		s.heal.told(fmt.Errorf("%w: %s; kept of it is %s", ErrHealing, what, kept))
+	}
+}
+
 // setAside copies the damaged file name, whose bytes have the hash sum, and returns the
 // name of the copy. Each damage is kept once, however often its healing is tried.
 func (s *Store) setAside(ctx context.Context, name string, sum record.Hash) (string, error) {
 	aside := damagedPrefix + name + "-" + hex.EncodeToString(sum[:8])
 	if _, err := s.b.Stat(ctx, s.dir+"/"+aside); !errors.Is(err, fs.ErrNotExist) {
 		return aside, err
+	}
+	if err := s.roomAside(ctx); err != nil {
+		return "", err
 	}
 	temp, err := s.spoolFrom(ctx, func(f vfs.File) error {
 		return s.pieces(ctx, name, func(p []byte, at int64) error { return writeAll(ctx, f, p, at) })
@@ -257,11 +282,12 @@ func (s *Store) pieces(ctx context.Context, name string, do func(p []byte, at in
 	for at := int64(0); at < size; at += int64(len(buf)) {
 		buf = buf[:min(size-at, int64(len(buf)))]
 		if n, err := f.ReadAt(ctx, buf, at); n != len(buf) {
-			return errors.Join(io.ErrUnexpectedEOF, err)
+			return s.readFailed(name, err)
 		}
 		if err := do(buf, at); err != nil {
 			return err
 		}
 	}
+	s.wasRead(name)
 	return nil
 }

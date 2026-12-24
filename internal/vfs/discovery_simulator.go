@@ -32,7 +32,7 @@ func (s *Simulator) Stat(ctx context.Context, name string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	return node.info(s.device), nil
+	return s.info(node), nil
 }
 
 // OpenDir binds a discovery handle to the directory's local identity.
@@ -84,7 +84,7 @@ func (f *memFile) Stat(ctx context.Context) (Info, error) {
 	if err := f.check(ctx); err != nil {
 		return Info{}, err
 	}
-	return f.sim.nodes[f.id].info(f.sim.device), nil
+	return f.sim.info(f.sim.nodes[f.id]), nil
 }
 
 func (d *memDir) Stat(ctx context.Context) (Info, error) {
@@ -93,7 +93,7 @@ func (d *memDir) Stat(ctx context.Context) (Info, error) {
 	if err := d.check(ctx); err != nil {
 		return Info{}, err
 	}
-	return d.sim.nodes[d.id].info(d.sim.device), nil
+	return d.sim.info(d.sim.nodes[d.id]), nil
 }
 
 func (d *memDir) ReadDir(ctx context.Context, n int) ([]Entry, error) {
@@ -122,7 +122,7 @@ func (d *memDir) ReadDir(ctx context.Context, n int) ([]Entry, error) {
 			return result, io.EOF
 		}
 		id := d.sim.nodes[d.id].entries[next]
-		result = append(result, Entry{Name: next, Info: d.sim.nodes[id].info(d.sim.device)})
+		result = append(result, Entry{Name: next, Info: d.sim.info(d.sim.nodes[id])})
 		d.last = next
 	}
 	return result, nil
@@ -148,10 +148,12 @@ func (d *memDir) check(ctx context.Context) error {
 	return nil
 }
 
-func (node *memNode) info(device uint64) Info {
-	size := int64(len(node.data))
+func (s *Simulator) info(node *memNode) Info {
+	size, links := int64(len(node.data)), uint64(1)
 	if node.dir {
 		size = 0
+	} else {
+		links = s.links(node.id)
 	}
-	return Info{Mode: node.mode, Size: size, Links: 1, Identity: Identity{Device: device, File: uint64(node.id) + 1}}
+	return Info{Mode: node.mode, Size: size, Links: links, Identity: Identity{Device: s.device, File: uint64(node.id) + 1}}
 }

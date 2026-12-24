@@ -53,14 +53,14 @@ func (p *checkpointer) openStore(ctx context.Context, a record.NormalAuthority) 
 // and proves it. Both manifests come from memory, the files from the view if no newer slot
 // is published. nil means that it is proven now.
 func (p *checkpointer) heal(ctx context.Context, a record.NormalAuthority, cl *closure, store *closurestore.Store, damage error) error {
-	if !p.ranged() || !errors.Is(damage, closurestore.ErrCorrupt) {
+	if !p.ranged() || !damaged(damage) {
 		return damage // a disk that does not answer is not a damaged file
 	}
 	if err := store.Mend(ctx); err != nil {
 		return fmt.Errorf("%w; not healed: %w", damage, err)
 	}
 	damage = p.prove(ctx, a, store)
-	if damage == nil || !errors.Is(damage, closurestore.ErrCorrupt) {
+	if damage == nil || !damaged(damage) {
 		return damage
 	}
 	current, _, err := store.Current()
@@ -74,6 +74,12 @@ func (p *checkpointer) heal(ctx context.Context, a record.NormalAuthority, cl *c
 		return fmt.Errorf("%w; not healed: %w", damage, err)
 	}
 	return p.prove(ctx, a, store)
+}
+
+// damaged reports whether err is of a file that may be written again: it has other bytes, or
+// the disk could not give them in several passes.
+func damaged(err error) bool {
+	return errors.Is(err, closurestore.ErrCorrupt) || errors.Is(err, closurestore.ErrUnreadable)
 }
 
 // again makes the newest claim artifact and the baseline of current from the view and
