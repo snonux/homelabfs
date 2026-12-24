@@ -261,3 +261,26 @@ func TestNoteOfALoss(t *testing.T) {
 		t.Errorf("a note of no journal: %v", err)
 	}
 }
+
+// A disk is short of a journal, whichever it is, by the word of its own node alone. What
+// another node confirmed, in the copy of its journal, says nothing about this disk.
+func TestShortByTheOwnWordOnly(t *testing.T) {
+	self, peer, third := streamBy(11, 30), streamBy(12, 31), streamBy(12, 32)
+	word := func(by record.OriginStream) []byte {
+		return encode(t, by, 1, record.NormalFrontier{Stream: third, Received: 3, Durable: 3})
+	}
+	d := newDisk(t)
+	d.copyOf("replica-v3", torn, asked-1)
+	d.copyOf("replica-v3", third, 2)
+	d.put(fileOf("origin-v3", self, frameName(1)), plainFrame(t, self, 1))
+	d.put(fileOf("replica-v3", peer, frameName(1)), word(streamBy(12, 31)))
+	d.put(fileOf("replica-v3", torn, frameName(1)), encode(t, torn, 1, record.NormalFrontier{Stream: third, Received: 3, Durable: 3}))
+	if r := d.want("the word of others", true, nil); len(r.Short) != 0 {
+		t.Errorf("%+v", r.Short)
+	}
+	d.put(fileOf("origin-v3", self, frameName(1)), word(self))
+	r := d.want("the own word", true, nil)
+	if want := (ShortCopy{StreamText(third), 2, 3}); len(r.Short) != 1 || r.Short[0] != want {
+		t.Errorf("%+v, want %+v", r.Short, want)
+	}
+}
