@@ -29,7 +29,7 @@ CHILD_CLEANUP_SECONDS = 1.5
 
 # The deployed guest mount in the form the kernel lists it (docs/spec/CSI.md,
 # "Mount options"). This file is staged alone in the guest, so it repeats the rule
-# of internal/nodemount/options.go; testdata/smoke-nfs-mounts.json tests both.
+# of internal/guestmount/options.go; testdata/smoke-nfs-mounts.json tests both.
 MOUNT_OPTIONS = ("rw", "nosuid", "nodev")
 CACHE_OPTIONS = ("acregmin=1", "acregmax=1", "acdirmin=1", "acdirmax=1", "lookupcache=pos")
 SUPER_OPTIONS = ("rw", "vers=3", "proto=tcp", "mountproto=tcp", "nolock", "hard",

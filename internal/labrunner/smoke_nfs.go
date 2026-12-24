@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"git.buetow.org/homelabfs/internal/nodemount"
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
 
 const (
@@ -105,10 +105,10 @@ func CheckSmokeMountTable(v SmokeVolume, m SmokeNFSMount) error {
 	if err != nil {
 		return err
 	}
-	if m.Type != smokeFilesystem || m.Source != nodemount.SourceOf(server) || m.Root != smokeExport {
+	if m.Type != smokeFilesystem || m.Source != guestmount.SourceOf(server) || m.Root != smokeExport {
 		return fmt.Errorf("guest mount is %s of %q, root %q, not the approved NFS export", m.Type, m.Source, m.Root)
 	}
-	if err := nodemount.CheckGuestOptions(uint16(v.NFSPort), m.Options, m.SuperOptions); err != nil {
+	if err := guestmount.CheckGuestOptions(uint16(v.NFSPort), m.Options, m.SuperOptions); err != nil {
 		return fmt.Errorf("guest NFS mount: %w", err)
 	}
 	return checkMountAddresses(v.NFSServer, m.SuperOptions)
