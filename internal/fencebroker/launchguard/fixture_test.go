@@ -270,10 +270,10 @@ func (brokerHost) Stop(context.Context, fencebroker.Call) error { return nil }
 func (brokerHost) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observation, error) {
 	return fencebroker.Observation{Launch: c.Launch, Exited: true, NoDomain: true, NoReplacement: true, Continuous: true, HostBoot: uid(0x82), Stopped: time.Unix(1_800_000_001, 0)}, nil
 }
-func (brokerHost) Roles(context.Context, codec.EnrolledTarget, codec.Request) ([]fencebroker.Role, error) {
-	return roles, nil
+func (brokerHost) Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (fencebroker.Found, error) {
+	return fencebroker.Found{Roles: roles, Evidence: "inventory"}, nil
 }
-func (brokerHost) Authorize(context.Context, codec.Request) error { return nil }
+func (brokerHost) Authorize(context.Context, codec.Request) (string, error) { return "authorization", nil }
 
 type brokerClock struct{ now time.Time }
 
