@@ -145,9 +145,9 @@ type Config struct {
 	// NFSReadyTimeoutMS bounds the time that nfs-supervise gives nfs-serve to
 	// become ready (task ta5); zero takes the default of 2 min.
 	NFSReadyTimeoutMS int64 `json:"nfs_ready_timeout_ms,omitempty"`
-	// NFSRestartAfterKill lets nfs-supervise judge whether it would start a daemon again that
-	// was killed from outside, and nfs-serve tell it what speaks against that (task mc5,
-	// supervise_verdict.go); off by default, needs NFSCSI. Nothing is restarted yet.
+	// NFSRestartAfterKill lets nfs-supervise start a daemon again by itself, once, that was
+	// killed from outside, and nfs-serve tell it what speaks against that (task mc5,
+	// supervise_restart.go); off by default, needs NFSCSI.
 	NFSRestartAfterKill bool `json:"nfs_restart_after_kill,omitempty"`
 	// Metrics serves the read-only metrics operation on the admin socket
 	// (p15, metrics.go), off by default; with AllOrigin it needs AllOriginAdmin.
@@ -358,6 +358,8 @@ func jsonFields(dest any) ([]string, error) {
 			"metrics", "trim"}, nil
 	case *csiFile:
 		return csiFileFields, nil
+	case *killedRecord:
+		return killedRecordFields, nil
 	case *nodeIdentity:
 		return []string{"format_version", "node_id"}, nil
 	case *volumeIdentity:

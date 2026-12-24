@@ -166,6 +166,21 @@ func (l *layered) commitIndexAfter(job *commitJob, hook func(string), before fun
 	return err
 }
 
+// OnStop sets f, which is told why the store stops serving for good, just before any caller can
+// notice: after a failed index read, a failed commit or a failed export. Nobody waits for a
+// commit, which runs beside the worker, so its failure would show only in the next call. f is
+// called at once if the store has stopped already, may be called more than once, and must return soon
+// and not call the store, whose mutex is held. A failed apply is not told: its caller has the
+// error.
+func (s *Store) OnStop(f func(error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cat.stopping = f
+	if s.cat.err != nil {
+		f(s.cat.err)
+	}
+}
+
 // finish is C6, under the store mutex: drop the committed layer, or keep it
 // and block the store on a failed commit.
 func (s *Store) finish(job *commitJob, err error) {

@@ -125,6 +125,7 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 		return nil
 	})
 	if err != nil {
+		s.cat.stops(err)
 		s.ready = false
 		return Image{}, err
 	}
