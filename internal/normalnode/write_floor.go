@@ -52,7 +52,7 @@ func slotBytes(l logicalview.Limits) uint64 {
 }
 
 // kept is what must stay free for the writes that were granted. Whatever can wait stops there:
-// the copies of other nodes' frames and the receiver's checkpoints, but for those that a trim
+// the copies of other nodes' frames and the receiver's checkpoints, but for what a trim
 // waits for (sparesCheckpoint).
 func (d *diskRoom) kept() uint64 { return floorSlots * d.slot }
 
@@ -91,7 +91,8 @@ func (d *diskRoom) spares(ctx context.Context, size int) bool {
 }
 
 // sparesCheckpoint is spares for a receiver checkpoint. One that a trim waits for may go below
-// what is kept, down to the room of one slot: trims are what frees the disk, and without it this
+// what is kept, and so may a release, this node's own or the copy of another's with the
+// checkpoints in front of it: down to the room of one slot: trims are what frees the disk, and without it this
 // node ends those of every other node too. The open slot keeps its room; what this can take is
 // that of a second one in doubt.
 func (d *diskRoom) sparesCheckpoint(ctx context.Context, awaited bool) bool {

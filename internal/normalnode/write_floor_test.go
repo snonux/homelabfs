@@ -135,17 +135,18 @@ func TestCatchUpWaitsForRoom(t *testing.T) {
 
 // C's disk has no more than what it keeps for granted writes while B trims a stream (review
 // F2). The checkpoint that this waits for is written all the same, down to its own limit, else one
-// such node ends the trims of all. A release that C does not have yet is a frame like others:
-// it waits for room, and the trim with it.
+// such node ends the trims of all. A release that C does not have yet, and B's checkpoints in front
+// of it, go down as far.
 func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 	for name, c := range map[string]struct {
 		has  bool
 		free func(*diskRoom) uint64
 		done bool
 	}{
-		"at what is kept":     {true, (*diskRoom).kept, true},
-		"at its own limit":    {true, func(d *diskRoom) uint64 { return d.slot }, false},
-		"without the release": {false, (*diskRoom).kept, false},
+		"at what is kept":                       {true, (*diskRoom).kept, true},
+		"at its own limit":                      {true, func(d *diskRoom) uint64 { return d.slot }, false},
+		"without the release":                   {false, (*diskRoom).kept, true},
+		"without the release, at its own limit": {false, func(d *diskRoom) uint64 { return d.slot }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -250,7 +250,11 @@ func (c *CatchUp) step(ctx context.Context) {
 		return
 	}
 	c.transport.roomAgain(func(s record.OriginStream) bool {
-		return r.receiver.Status(s).State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
+		st := r.receiver.Status(s)
+		if st.TrimWaits {
+			return c.roles.room.sparesCheckpoint(ctx, true)
+		}
+		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
 	})
 	c.transport.push(ctx, checkpoints)
 }
@@ -328,7 +332,12 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
 		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
 		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
-		Room:    func(size int) bool { return c.roles.room.spares(context.Background(), size) }})
+		Room: func(size int, trims bool) bool {
+			if trims && size <= segment.CheckpointRoomBytes {
+				return c.roles.room.sparesCheckpoint(context.Background(), true)
+			}
+			return c.roles.room.spares(context.Background(), size)
+		}})
 	if err != nil {
 		return err
 	}

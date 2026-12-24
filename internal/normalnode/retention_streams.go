@@ -48,8 +48,27 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 	}
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
-		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release}
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release, room: c.releaseRoom(r)}
 	return nil
+}
+
+// releaseRoom lets a trim write its release as far down as a receiver checkpoint that a trim
+// waits for (write_floor.go). Without room the release waits for a later pass, and nothing else
+// does. The caller holds the own stream's lock. The receiver writes nothing between the question
+// and the end of the write either, else both could take the same room, that of the open slot.
+func (c *CatchUp) releaseRoom(r *catchUpRound) func(gcTarget, func() error) error {
+	return func(target gcTarget, write func() error) error {
+		asked := func() error {
+			if !c.roles.room.sparesCheckpoint(context.Background(), true) {
+				return fmt.Errorf("%w: the release of a trim waits for room", ErrWriteFloor)
+			}
+			return write()
+		}
+		if r.receiver == nil || target.copies != nil { // TrimCopy holds the receiver already
+			return asked()
+		}
+		return r.receiver.Exclusive(asked)
+	}
 }
 
 // reserve turns the reserve of own on, once in its lifetime: a second time would

@@ -38,7 +38,7 @@ func (r *Receiver) Ingest(ctx context.Context, forwarder record.UUID, frame []by
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.streams[ref.Stream] == nil && !r.roomFor(frame) {
+	if r.streams[ref.Stream] == nil && !r.roomFor(ref, frame) {
 		return Reply{Stream: ref.Stream, Action: Blocked}, nil // a new copy has files of its own
 	}
 	c, err := r.load(ctx, ref.Stream)
@@ -78,7 +78,8 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		return Blocked, nil
 	case c.isAnother(ref):
 		return r.conflict(ctx, c, n, frame)
-	case !r.roomFor(frame):
+	case !r.roomFor(ref, frame):
+		c.trimWaits = trimWaits(ref)
 		return Blocked, nil
 	}
 	if c.held != nil { // the cut beginning of this very frame
@@ -111,7 +112,24 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	return Appended, nil
 }
 
-func (r *Receiver) roomFor(frame []byte) bool { return r.cfg.Room == nil || r.cfg.Room(len(frame)) }
+func (r *Receiver) roomFor(ref record.NormalRef, frame []byte) bool {
+	return r.cfg.Room == nil || r.cfg.Room(len(frame), trimWaits(ref))
+}
+
+// trimWaits reports whether a trim may wait for the copy of ref: a release, or a receiver
+// checkpoint. The creator's checkpoints stand between its last owed frame and its release, and
+// a copy takes no frame before those in front of it.
+func trimWaits(ref record.NormalRef) bool {
+	return ref.Kind == record.NormalSourceReleaseKind || ref.Kind == record.NormalFrontierKind
+}
+
+// Exclusive runs write while the receiver takes no frame and writes no checkpoint. write must
+// not call r. The caller holds the own stream's lock, as for Flush.
+func (r *Receiver) Exclusive(write func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return write()
+}
 
 // base is the first sequence a copy still holds or would take.
 func base(src *segment.OriginSource) uint64 {
@@ -135,7 +153,7 @@ func (r *Receiver) conflict(ctx context.Context, c *copyState, n uint64, frame [
 
 // advance moves the end of the verified copy to ref.
 func (c *copyState) advance(ref record.NormalRef) {
-	c.through, c.last = ref.Sequence, ref
+	c.through, c.last, c.trimWaits = ref.Sequence, ref, false
 	if ref.Kind == record.NormalSourceReleaseKind {
 		c.released = ref.Sequence
 	}
@@ -221,7 +239,7 @@ func (r *Receiver) Status(s record.OriginStream) Status {
 			return Status{}
 		}
 	}
-	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked}
+	return Status{State: c.state, Through: c.through, CheckpointThrough: c.checkpointThrough(), HoleAt: c.holeAt, Pending: c.pending || c.zeroDue, Blocked: c.blocked, TrimWaits: c.trimWaits}
 }
 
 // Quarantined returns the preserved conflicting byte sets for s. It skips the

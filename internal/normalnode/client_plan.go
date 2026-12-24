@@ -18,7 +18,8 @@ import (
 // (sequencer/reads.go). So the file's mode is checked for every WRITE.
 //
 // It plans nothing while A's disk is below the write floor. That is before the grant, so the
-// request is denied and leaves no slot open. A known operation hears first that it is known.
+// request is denied and leaves no slot open. With the permanent ledger a known operation hears first that it is known;
+// without it the floor comes first, which no origin sees: none sends a request twice.
 type clientWrites struct {
 	*fsservice.LogicalPlanner
 	room *diskRoom

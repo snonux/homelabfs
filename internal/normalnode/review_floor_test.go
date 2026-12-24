@@ -3,11 +3,15 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -109,31 +113,78 @@ func reviewOrder(t *testing.T, seed uint64, ledger bool) {
 	}
 }
 
-// Shows what no floor stops: the node that trims appends its own release, whatever its disk has.
-// C is without room too and takes no copy of it, so the trim waits. No pass writes a second one,
-// so it is one frame for a stream and not one for a pass.
-func TestReviewShowsAReleaseIsWrittenWithoutRoom(t *testing.T) {
-	w := newTrimWorld(t, 9980)
-	var free atomic.Uint64
-	free.Store(1 << 40)
-	for _, svc := range w.svc {
-		svc.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+// The node that trims asks for room before it appends its own release (D1). Without room no pass
+// writes one, for its own stream or for a copy, and that ends no writing: its stream takes the
+// next frame. Above its own limit the release is written once, and with room the trim ends. The first look of the
+// review had this test show the gap: one release with no room at all.
+func TestReviewAReleaseAsksForRoom(t *testing.T) {
+	for kind := range trimKinds {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			t.Parallel()
+			w := newTrimWorld(t, 9980+uint64(kind))
+			var free atomic.Uint64
+			free.Store(1 << 40)
+			for _, svc := range w.svc {
+				svc.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+			}
+			s, own := w.kind(kind), w.own(roleB)
+			limit := w.svc[roleB].roles.room.slot + segment.CheckpointRoomBytes + floorFrameDisk
+			before := own.Next()
+			for _, low := range []uint64{0, limit - 1} {
+				free.Store(low)
+				for range 20 {
+					if p := w.pass(s); !errors.Is(p.err, ErrWriteFloor) || p.stop != nil {
+						t.Fatalf("%+v", p)
+					}
+					w.tick()
+				}
+			}
+			if n := own.Next() - before; n != 0 {
+				t.Errorf("%d frames without any room", n)
+			}
+			w.write(roleB, 1) // a granted write goes on
+			free.Store(limit)
+			before = own.Next()
+			for range 20 {
+				if p := w.pass(s); !errors.Is(p.err, retention.ErrNotDischarged) {
+					t.Fatalf("%+v", p)
+				}
+			}
+			if n := own.Next() - before; n != 1 {
+				t.Errorf("%d frames for one release", n)
+			}
+			free.Store(1 << 40)
+			w.finish(s)
+		})
 	}
+}
+
+// Somebody else takes the last bytes between the question and the write: the release fails in
+// its spool file, and the stream goes on all the same.
+func TestAFailedReleaseEndsNoWriting(t *testing.T) {
+	w := newTrimWorld(t, 9990)
 	s := w.own(roleB)
+	var spool, failed atomic.Bool
+	full := func(op string) error {
+		if strings.Contains(op, segment.OriginSpool+"/") {
+			spool.Store(true)
+		} else if op == "write" && spool.Swap(false) {
+			failed.Store(true)
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	w.disks[roleB].step.Store(&full)
 	before := s.Next()
-	free.Store(0)
-	for range 50 {
-		if p := w.pass(s.Stream()); !errors.Is(p.err, retention.ErrNotDischarged) {
+	for range 5 {
+		if p := w.pass(s.Stream()); !errors.Is(p.err, syscall.ENOSPC) || p.stop != nil {
 			t.Fatalf("%+v", p)
 		}
-		w.tick()
 	}
-	if n := s.Next() - before; n != 1 {
-		t.Errorf("%d frames without any room", n)
+	if !failed.Load() || s.Next() != before || s.Err() != nil {
+		t.Fatalf("from %d to %d: %v", before, s.Next(), s.Err())
 	}
-	if w.trimmed(s.Stream()) {
-		t.Error("trimmed without the others")
-	}
-	free.Store(1 << 40)
+	w.disks[roleB].step.Store(nil)
+	w.write(roleB, 1)
 	w.finish(s.Stream())
 }
