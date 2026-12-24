@@ -495,8 +495,8 @@ the matching `allowlist.bin`. The policy also asks the preflight to
 demonstrate management access while the guests are partitioned. It does not do
 that yet; the path uses only f3's own SSH, but this stays open.
 
-**Launch guard, not available yet.** No vm-bhyve launch path calls the broker's
-`CheckLaunch`. The helper therefore reports `launch_guard=none` and the
+**Launch guard, off.** It [exists](../Fence-store.md#launch-guard), but no
+launch path uses it and some cannot yet. The helper therefore reports `launch_guard=none` and the
 `Executor` refuses such an enrolment. An enrolment that claims a guard is
 refused by the host on every call, unless the guard is the host's own. So by the restart-inhibition row above
 the policy stays unavailable. The exercise may run without the guard; its
@@ -512,7 +512,7 @@ and the daemon does not import it.
 
 ### Remaining slices of 8b5
 
-In this order. Nothing here can yield a fence proof before slice 5, because
+Nothing here can yield a fence proof before slice 5 is complete, because
 `sshexec.New` refuses without a launch guard. Installation check, incident
 procedure, external copy and reader (lb5) exist as code and documents only.
 
@@ -525,20 +525,28 @@ procedure, external copy and reader (lb5) exist as code and documents only.
 4. **Local helper call.** The broker runs beside its store on f3, where an `ssh`
    child's command line would name the guest and be counted as the guest.
 5. **Launch guard** on every launch path.
-   - Order: take the helper's `lock` and an exclusion that keeps the broker from
-     writing; then `filestore.Read`; then `PermitLaunch`; then launch; release
-     only when the new bhyve is visible to the helper. A read made before the
-     exclusion is worthless.
-   - Only nil from `fencebroker.PermitLaunch` is a permission. The broker decides
-     with the same function. Nil from `ReadGuard` or `CheckRecords`, or reading
-     only `guard/<vm>`, is none.
-   - Any error refuses, `ErrBusy` included.
-   - A VM outside the allowlist is refused, so a mistyped UUID never looks like a
-     VM that was never fenced. `PermitLaunch` does this.
+   - **5a, code, off:** [Launch guard](../Fence-store.md#launch-guard), with the
+     order exclusion, read, `PermitLaunch`, launch, release when visible, and the
+     list of launch paths.
+   - **5b, closing the open paths** of that list: reboot from inside, `vm start`
+     by hand, start of f3. First read-only on f3: what vm-bhyve 1.7.5 offers.
+   - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
-8. **Broker process,** off by default, then the lab evidence: the exercise and
-   management access under a guest partition.
+8. **Broker process,** off by default, one operation per run, then the lab
+   evidence: the exercise and management access under a guest partition.
+
+**Order of mb5** (plan of 2026-12-24). Each step is one branch with an
+independent fencing review before the next:
+
+| Step | Slice | Why here |
+|---|---|---|
+| 1 | 5a | stands alone; needs only the store of lb5. **Built, review pending** |
+| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally |
+| 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
+| 4 | 7 | needs only the reader; fixes what the broker process must hand out |
+| 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
+| 6 | 1, 2, 5b, 5c, evidence of 8 | need f3, in this order; 3 before any real fence |
 
 ### Profiles and reserved decisions
 
