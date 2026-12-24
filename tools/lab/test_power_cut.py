@@ -147,6 +147,11 @@ destroy)
 	[ ! -e "$T/slow-destroy" ] || { touch "$T/destroying"; sleep 3; }
 	# Part of it goes, the snapshots, before it fails.
 	[ ! -s "$T/no-destroy" ] || { : > "$T/snaps"; cat "$T/no-destroy" >&2; exit 1; }
+	# As ZFS: a dataset of the set with another one of it mounted inside, not below it
+	# by name, is busy (fullws/aN inside full/aN).
+	busy=$(awk -v s="$last" '$1 == s || index($1, s "/") == 1 {n[++k] = $1; m[k] = $2}
+		END {for (i = 1; i <= k; i++) for (j = 1; j <= k; j++) if (i != j && index(m[j], m[i] "/") == 1 && index(n[j], n[i] "/") != 1) {print m[i]; exit}}' "$T/zfs")
+	[ -z "$busy" ] || { echo "cannot unmount '$busy': pool or dataset is busy" >&2; exit 1; }
 	m=$(awk -v s="$last" '$1 == s {print $2}' "$T/zfs")
 	cat "$T/zfs" "$T/snaps" | below "$last" > "$T/gone"
 	for f in zfs snaps; do grep -vwFf "$T/gone" "$T/$f" > "$T/kept"; cp "$T/kept" "$T/$f"; done
@@ -410,12 +415,15 @@ class Scripts(Lab):
         self.assertEqual((new.exists(), new.with_suffix('').read_text()), (False, 'x'))
 
     def test_no_script_destroys(self):
-        """Except for the one line of `clean`: one dataset by its full name, no -R, no -f."""
+        """Except for the two lines of `clean` (its workspaces, then the run): one
+        dataset by its full name, no -R, no -f."""
         for script in (WINDOW, HOST, GUEST, HERE / 'power-cut-vm.sh'):
             code = '\n'.join(l for l in script.read_text().splitlines() if not l.lstrip().startswith('#'))
             the_one = '\t\terr=$(zfs destroy -r "$OLD" 2>&1) || undestroyed\n'
-            self.assertEqual(code.count(the_one), 1 if script == GUEST else 0)
-            code = code.replace(the_one, '')
+            workspaces = '\t\t\t\terr=$(zfs destroy -r "$OLD/$ws" 2>&1) || undestroyed\n'  # fullws, undows first
+            for line in (the_one, workspaces):
+                self.assertEqual(code.count(line), 1 if script == GUEST else 0)
+                code = code.replace(line, '')
             self.assertNotRegex(code, r'(zfs|vm) destroy|bhyvectl|zpool (create|destroy|export|labelclear)|rm -r[f ](?!"\$dir")')
             for line in code.splitlines():
                 if 'poweroff' in line:
@@ -478,6 +486,25 @@ class Clean(Lab):
         free = (self.t / 'e/guest-free.txt').read_text()
         self.assertEqual(re.findall(r'(?m)^(\S+) available (\d+)$', free), [('after-clean', '16000000000'), ('end', '16000000000')])
         self.assertIn('end used hfsdata0/pc-%s 3000000000' % RUN, free)
+
+    def test_clean_destroys_the_workspaces_first(self):
+        """fullws/a1 is mounted inside full/a1: a destroy of the whole run first is
+        busy (as measured, 6 of 6), fullws first goes through."""
+        self.old_run()
+        ds, root = 'hfsdata0/pc-' + OLD, self.t / 'groot' / ('pc-' + OLD)
+        with open(self.t / 'zfs', 'a') as f:
+            f.write('%s/full %s/full\n%s/full/a1 %s/full/a1\n' % (ds, root, ds, root))
+            f.write('%s/fullws %s/fullws\n%s/fullws/a1 %s/full/a1/v/workspaces\n' % (ds, root, ds, root))
+        p = subprocess.run(['sh', '-c', ZFS, 'zfs', 'destroy', '-r', ds], env=dict(os.environ, T=str(self.t)), capture_output=True, text=True)
+        self.assertRegex(p.stderr, "cannot unmount '%s/full(/a1)?': pool or dataset is busy" % re.escape(str(root)))  # the fake as ZFS
+        (self.t / 'zfs-calls').unlink()
+        write(self.t / 'guest-free', '1000')
+        write(self.t / 'free-then', '16000000000')
+        self.to_window()
+        out = self.ok(self.window('--clean', OLD, '--apply'))
+        self.assertIn('OK hfsdata0/pc-%s is gone' % OLD, out)
+        self.assertEqual(self.destroys(), ['zfs destroy -r %s/fullws' % ds, 'zfs destroy -r ' + ds])
+        self.assertFalse([n for n in self.datasets() if OLD in n])
 
     def test_clean_says_what_the_evidence_holds(self):
         """Review T7: state, verdict, unexplained rebuilds and unread rounds, and no refusal."""

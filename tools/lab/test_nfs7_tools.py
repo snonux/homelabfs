@@ -910,6 +910,95 @@ class RockyRealProc(unittest.TestCase):
         self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %d/%d %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
         self.assertIn('RESULT PINNED', p.stdout)
 
+    def test_a_mount_that_only_one_thread_of_a_live_process_holds(self):
+        """Batch review 8, N5 (was guestgate-pins.sh of 5d5): its main thread lives."""
+        helper = self.r.tmp / 'thread_holds.py'
+        helper.write_text(THREAD_HOLDS)
+        h = subprocess.Popen([sys.executable, '-I', str(helper), str(self.r.tmp)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(h.communicate)
+        self.addCleanup(h.kill)
+        line = h.stdout.readline().split()
+        if len(line) != 3:
+            h.kill()
+            self.skipTest('no mount namespace here: %s' % h.stderr.read()[-300:])
+        pid, tid, d = line
+        self.assertNotIn(d, Path('/proc/%s/mountinfo' % pid).read_text())
+        self.assertIn(d, Path('/proc/%s/task/%s/mountinfo' % (pid, tid)).read_text())
+        self.r.text = self.r.text.replace('/^nfs4?$/', '/^(nfs4?|tmpfs)$/', 1)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?m)^PIN mnt:\[\d+\] %s/%s %s 172\.31\.254\.1:/$' % (pid, tid, re.escape(d)))
+        self.assertIn('RESULT PINNED', p.stdout)
+
+
+# The second thread of a live process, in a mount namespace of its own, with a tmpfs
+# whose source is f3's export. Prints "PID TID DIR".
+THREAD_HOLDS = r'''
+import ctypes, os, sys, tempfile, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+d = tempfile.mkdtemp(dir=sys.argv[1])
+def hold():
+    os.unshare(os.CLONE_NEWNS)
+    bad = libc.mount(None, b'/', None, 16384 | 1 << 18, None) or libc.mount(b'172.31.254.1:/', d.encode(), b'tmpfs', 0, b'size=1m')
+    print(*(['no'] if bad else [os.getpid(), threading.get_native_id(), d]), flush=True)
+    time.sleep(60)
+threading.Thread(target=hold).start()
+'''
+
+
+class RockyThreads(unittest.TestCase):
+    """The threads of a live process, on a made-up /proc (batch review 8, N5)."""
+
+    def setUp(self):
+        self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
+        rocky_host(self.r)
+        for p in (self.r.root / 'proc').glob('[0-9]*'):  # the rig's own have no threads
+            (p / 'task').mkdir(exist_ok=True)
+
+    def thread(self, tid, ns, mountinfo):
+        t = self.r.root / 'proc/70' if tid == 70 else self.r.root / ('proc/70/task/%d' % tid)
+        (t / 'ns').mkdir(parents=True)
+        target = self.r.root / ('ns-%d' % ns)
+        target.touch()
+        (t / 'ns/mnt').symlink_to(target)
+        (t / 'status').write_text('State:\tS (sleeping)\n')
+        if mountinfo is None:
+            (t / 'mountinfo').mkdir()
+        else:
+            (t / 'mountinfo').write_text(mountinfo)
+        return t
+
+    def test_only_a_thread_with_another_namespace_is_read(self):
+        self.thread(70, 1, MOUNTINFO_ROOT)
+        self.thread(71, 1, None)  # as the process: its table is not needed
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.thread(72, 2, None)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 70/72', p.stdout)
+
+    def test_a_thread_with_another_namespace_pins(self):
+        self.thread(70, 1, MOUNTINFO_ROOT)
+        self.thread(71, 2, MOUNTINFO_ROOT + MOUNTINFO_PIN)
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r'(?m)^PIN \S+ 70/71 ')
+
+    def test_a_namespace_that_cannot_be_compared_is_read(self):
+        self.thread(70, 1, MOUNTINFO_ROOT)
+        t = self.thread(71, 1, MOUNTINFO_ROOT + MOUNTINFO_PIN)
+        (t / 'ns/mnt').unlink()
+        self.assertEqual(self.r.run('pin-check', '--run', RUN).returncode, 3)
+
+    def test_the_threads_of_a_live_process_cannot_be_read(self):
+        t = self.thread(70, 1, MOUNTINFO_ROOT)
+        self.assertEqual(self.r.run('pin-check', '--run', RUN).returncode, 0, 'no task: no other thread')
+        (t / 'task').write_text('')  # there, but no folder: fail closed
+        p = self.r.run('pin-check', '--run', RUN)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn('cannot read the mount table of 70:', p.stdout)
+
 
 # --- nfs7-serve.sh ----------------------------------------------------------------------
 
@@ -1143,6 +1232,17 @@ class Serve(unittest.TestCase):
             p = self.sv(*args)
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn('(made with --apply; checked then)', p.stdout)
+
+    def test_a_dry_start_before_the_first_volume(self):
+        """vc5's later list: guestgate's `run --gate all` without --apply failed before
+        the first volume, since only the first volume-init --apply writes bin.sha256.
+        The staged binary is there; what it is compared with is not yet."""
+        self.assertTrue(self.binary.exists())
+        self.assertFalse((self.rundir / 'bin.sha256').exists())
+        p = self.sv('start')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('bin.sha256 (the first volume-init --apply writes it)', p.stdout)
+        self.assertFalse(self.vol.exists())
 
     def test_fail_and_hold_need_the_declaration(self):
         self.init()

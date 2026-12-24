@@ -154,7 +154,7 @@ f3_tool() {
 }
 # r_pin_check: the real pin-check, as `pins` sends it, read-only: 0 no mount, 3 pinned.
 R_PROC=/proc
-r_pin_check() { { head -n -1 "$LAB/nfs7-rocky.sh"; cat "$LAB/guestgate-pins.sh"; } | sed "s|^PROC=.*|PROC=$R_PROC|" | bash -s -- pin-check --run "$RUN"; }
+r_pin_check() { sed "s|^PROC=.*|PROC=$R_PROC|" "$LAB/nfs7-rocky.sh" | bash -s -- pin-check --run "$RUN"; }
 
 # The tools and the evaluator are this checkout's: only plan makes a copy.
 evaluator() { python3 -B "$EVAL" "$@"; }

@@ -210,6 +210,14 @@ undestroyed() {
 clean() {
 	look "$1"
 	if [ -n "$there" ]; then
+		# The workspaces first: fullws/aN is mounted inside full/aN (undows/rN inside
+		# undo/rN), so a destroy of the whole run that reaches full/aN first finds it
+		# busy (measured: 6 of 6); with fullws gone first it goes through.
+		for ws in fullws undows; do
+			if zfs list -H -o name "$OLD/$ws" >/dev/null 2>&1; then
+				err=$(zfs destroy -r "$OLD/$ws" 2>&1) || undestroyed
+			fi
+		done
 		err=$(zfs destroy -r "$OLD" 2>&1) || undestroyed
 		left=$(named)
 		[ -z "$left" ] || refuse "still there: $left"

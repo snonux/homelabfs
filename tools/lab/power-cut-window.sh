@@ -362,7 +362,7 @@ traced() {
 	shift
 	t0=$(now) # before the trace begins: it does not end before t0 + TRACE
 	: >"$D/$name.txt" # it exists before grep looks, whose complaint would name a local path in the log
-	pc_host syncs "$GPID" "$GSTART" "$TRACE" >"$D/$name.txt" 2>&1 &
+	pc_host syncs "$GPID" "$GSTART" "$TRACE" >"$D/$name.txt" 2>&1 8>&- {LOCK_FD}>&- &
 	tracer=$!
 	until grep -q '^READY' "$D/$name.txt"; do
 		kill -0 "$tracer" 2>/dev/null && [ $(($(now) - t0)) -lt 30 ] || { tail -n 1 "$D/$name.txt"; return 1; }
@@ -501,7 +501,7 @@ case_cut() {
 	put "$D/round.json" "r$n.json" && in_guest "$STEP_MAX" round "$n" || return 1
 	journal "intent cut $n of pid $pid"
 	"$TOOL" record -round "$D/round.json" -out "$D" -- "${GUEST[@]}" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" \
-		>"$D/record.txt" 2>"$D/writer.err" 8>&- 9>&- &
+		>"$D/record.txt" 2>"$D/writer.err" 8>&- {LOCK_FD}>&- &
 	RECORDER=$!
 	if ! asked; then
 		end_recorder

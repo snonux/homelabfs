@@ -182,7 +182,8 @@ func chains(t *testing.T, starts []int, length int, chain func(t *testing.T, fir
 
 // TestKillKeepsEveryAcknowledgement: a killed writer loses nothing, because
 // the kernel keeps what it wrote. So every volume is whole, also the one that
-// is killed again in its next start, and the judge refuses such rounds as
+// is killed again in its next start, or has a torn tail with every
+// acknowledgement in front of it (as JudgeCuts), and the judge refuses such rounds as
 // blunt: a kill is no power cut. A start may rebuild instead of standing at its
 // point, which the moment of the kill decides, but one at least has to stand
 // there: if none does, further chains get their chance.
@@ -227,11 +228,9 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			t.Fatalf("round %d: %+v", n, e.Acks)
 		}
 		for _, j := range e.Round.Jobs {
-			// A start rebuilds if a block was rewritten after the last
-			// checkpoint, and says so. That one reason is accepted; everything
-			// else has to stand at its point.
-			m := e.Acks.Missed[j.Name]
-			if j.Point != "" && !e.held(j) && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0)) {
+			// What JudgeCuts accepts and no more: a rebuild for a rewritten
+			// block, or a start that met the torn tail of the volume before it.
+			if m := e.Acks.Missed[j.Name]; neverStood(e, j) {
 				t.Errorf("round %d: %s never stood at %s: %s%s: %s", n, j.Name, j.Point, m.Error, m.Why, m.Block)
 			}
 		}
@@ -239,13 +238,96 @@ func killChain(t *testing.T, first, last int) []RoundEvidence {
 			openLast(t, &e)
 		}
 		for _, r := range e.Results {
-			if r.Outcome != OutcomeOK || r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
-				t.Errorf("round %d: %+v: %s", n, r, r.Block)
+			// A torn tail is no loss when every acknowledgement is in front of
+			// it (killResult, as judge.go); a lost acknowledgement always is.
+			torn, wrong := killResult(r)
+			if wrong == "" && r.Fallback != "" && !harmless(Job{}, r.Fallback, r.Block, e.Acks.syncedTo(r.Job).against(r.Block)) {
+				wrong = "rebuilt: " + r.Fallback
+			}
+			if wrong != "" {
+				t.Errorf("round %d: %s: %+v: %s", n, wrong, r, r.Block)
+			} else if torn {
+				t.Logf("round %d: %s: a torn tail at %d of %d, every acknowledgement in front of it", n, r.Job, r.Tail.At, r.Tail.Size)
 			}
 		}
 		all = append(all, e)
 	}
 	return all
+}
+
+// neverStood: job j of a killed round did not stand at its point, and nothing
+// excuses that. A start rebuilds if a block was rewritten after the last
+// checkpoint, and says so: that one reason is accepted. So is a start refused
+// for the torn tail of the volume before it, which JudgeCuts counts (Miss.Torn)
+// and killResult checks.
+func neverStood(e RoundEvidence, j Job) bool {
+	m := e.Acks.Missed[j.Name]
+	return j.Point != "" && !e.held(j) && !m.Torn && (!j.Resume || m.Error != "" || !harmless(j, m.Why, m.Block, 0))
+}
+
+// TestNeverStood: a start refused for a torn tail is excused; refused for any
+// other reason, or another job that missed its point, it is not.
+func TestNeverStood(t *testing.T) {
+	refused := "nfsdev: replay into workspace w: incomplete journal tail s at 60337 of 60345"
+	for _, tc := range []struct {
+		name string
+		job  Job
+		miss Miss
+		want bool
+	}{
+		{"a start that met a torn tail", Job{Name: "start", Point: "p", Resume: true}, Miss{Error: refused, Torn: true}, false},
+		{"a start refused otherwise", Job{Name: "start", Point: "p", Resume: true}, Miss{Error: refused}, true},
+		{"a job that does not start, torn or not", Job{Name: "trim", Point: "p"}, Miss{Torn: true}, false},
+		{"a job that does not start, missed", Job{Name: "trim", Point: "p"}, Miss{Why: "x"}, true},
+		{"a start that rebuilt for no rewritten block", Job{Name: "start", Point: "p", Resume: true}, Miss{Why: "x"}, true},
+	} {
+		e := RoundEvidence{Acks: &Acks{Missed: map[string]Miss{tc.job.Name: tc.miss}}}
+		if got := neverStood(e, tc.job); got != tc.want {
+			t.Errorf("%s: neverStood %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// killResult judges one volume of a killed round as JudgeCuts does: whole, or
+// a torn tail that the start refused and the copy without it proves (counted,
+// with torn true), and every acknowledged operation there. wrong says what is
+// not so. A rebuild (Fallback) needs the round's sync point, so killChain
+// judges it, as main does.
+func killResult(r Result) (torn bool, wrong string) {
+	switch {
+	case r.Streams != nil && r.Outcome != OutcomeOK: // frames: a stream lost an acknowledged one
+		return false, fmt.Sprintf("outcome %q", r.Outcome)
+	case r.Streams == nil && !keeps(r, r.Logged):
+		return false, fmt.Sprintf("outcome %q, state after %d operations, %d acknowledged", r.Outcome, r.At, r.Logged)
+	}
+	return r.Outcome == OutcomeTorn, ""
+}
+
+// TestKillResult: a torn tail is no loss for a kill either, but a lost
+// acknowledgement still is, torn or not.
+func TestKillResult(t *testing.T) {
+	tail := &Tail{File: "s", At: 738, Size: 985}
+	for _, tc := range []struct {
+		name  string
+		r     Result
+		torn  bool
+		wrong bool
+	}{
+		{"whole", Result{Outcome: OutcomeOK, Logged: 300, At: 301}, false, false},
+		{"a torn tail, all acknowledged", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 300}, true, false},
+		{"a torn tail and a lost acknowledgement", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 280}, false, true},
+		{"torn without its tail", Result{Outcome: OutcomeTorn, Logged: 300, At: 300}, false, true},
+		{"lost", Result{Outcome: OutcomeLost, Logged: 300, At: 280}, false, true},
+		{"refused", Result{Outcome: OutcomeRefused, Logged: 300, At: -1}, false, true},
+		{"too new", Result{Outcome: OutcomeTorn, Tail: tail, Logged: 300, At: 300 + Window + 1}, false, true},
+		{"frames, whole", Result{Outcome: OutcomeOK, Streams: []Stream{{Whole: 5, Logged: 5}}}, false, false},
+		{"frames, a lost acknowledgement", Result{Outcome: OutcomeLost, Streams: []Stream{{Whole: 4, Logged: 5}}}, false, true},
+	} {
+		torn, wrong := killResult(tc.r)
+		if torn != tc.torn || (wrong != "") != tc.wrong {
+			t.Errorf("%s: torn %v, wrong %q", tc.name, torn, wrong)
+		}
+	}
 }
 
 // TestKillInUndo kills the writer at each point of the undo of a failed journal
