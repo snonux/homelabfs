@@ -186,7 +186,7 @@ func TestAGuestThatEndsByItself(t *testing.T) {
 	}
 	// Killed after the attempt was counted and before it was sent; then every look
 	// refuses and the guest ends: COMPLETED with no stop sent.
-	r := newRig(t)
+	var r *rig
 	for writes := 1; ; writes++ {
 		r = newRig(t)
 		r.store.CrashAfter(writes)
