@@ -101,9 +101,11 @@ func TestLocalRunnerNeverStartsAnotherHelper(t *testing.T) {
 		if err := c.do(); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := l.Run(t.Context(), "inspect"); err == nil || out != nil {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		if out, err := l.Run(ctx, "inspect"); err == nil || out != nil || ctx.Err() != nil {
 			t.Errorf("%s: %q %v", c.what, out, err)
 		}
+		cancel()
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("a helper ran")
@@ -136,6 +138,7 @@ func TestLocalRunnerFailuresAreNoAnswer(t *testing.T) {
 	if _, err := fakeHelper(t, "echo >"+ran).Run(ctx, "stop"); !errors.Is(err, context.Canceled) {
 		t.Errorf("ended before the call: %v", err)
 	}
+	time.Sleep(300 * time.Millisecond) // one that was started all the same shows by then
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("a call without time ran")
 	}
