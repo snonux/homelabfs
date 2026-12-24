@@ -367,26 +367,31 @@ func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
 	return res
 }
 
-// refuseAt is an Authorizer whose answer number at is no.
+// refuseAt is an Authorizer whose answers from number at to number to are no.
 type refuseAt struct {
 	allow
-	at, asked int
+	at, to, asked int
 }
 
 func (r *refuseAt) Authorize(ctx context.Context, q codec.Request) (string, error) {
-	if r.asked++; r.asked == r.at {
+	if r.asked++; r.asked >= r.at && r.asked <= r.to {
 		return "", errors.New("not now")
 	}
 	return r.allow.Authorize(ctx, q)
 }
 
-// The look before the proof refuses, and the guest is down for good. A new request
+// The look before the proof refuses until the 120 s are over, and the guest is down for good. A new request
 // about the same launch still gets its proof: the helper refuses the stop, but shows the
 // exit that its supervisor saw.
 func TestANewRequestForAGuestThatIsDown(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
-	b, request := brokerOver(t, h, SystemClock{}, &refuseAt{at: 4})
+	c := &fastClock{}
+	b, request := brokerOver(t, h, c, &refuseAt{at: 4, to: 5})
+	if res, err := b.Submit(t.Context(), request(8)); !errors.Is(err, fencebroker.ErrBinding) || res.Outcome != 0 {
+		t.Fatalf("an early refusal: %+v %v", res, err)
+	}
+	c.skew += fencebroker.TotalBudget
 	res, err := b.Submit(t.Context(), request(8))
 	if err != nil || res.Outcome != fencebroker.Unknown || res.Attestation != nil {
 		t.Fatalf("%+v %v", res, err)
