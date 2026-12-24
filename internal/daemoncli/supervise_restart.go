@@ -13,7 +13,8 @@ package daemoncli
 //     operator's SIGHUP whose daemon then serves removes it;
 //   - a no is written there too, and a new supervisor that finds it refuses until SIGHUP;
 //   - it takes over nothing that an operator prepared for later: the configuration and the
-//     program must be those that the killed daemon was started with;
+//     program must be those that the killed daemon was started with, and the new daemon
+//     refuses if it read anything else than what was checked (supervise_checked.go);
 //   - the new daemon has one deadline from the end of the killed one until it answers the
 //     guest. Then it is ended and the export answers NFS3ERR_IO.
 
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -117,11 +119,9 @@ func (s *supervisor) decide(ctx context.Context) {
 
 // notAfterAll takes the decision back because the start itself is not possible any more.
 func (s *supervisor) notAfterAll(err error) error {
-	k, readErr := s.recorded()
-	if s.deadline = (time.Time{}); readErr == nil {
-		k.Verdict, k.Reason = verdictRefused, err.Error()
-		s.no = &k
-	}
+	k := s.spent
+	k.Verdict, k.Reason = verdictRefused, err.Error()
+	s.deadline, s.no, s.noFailed = time.Time{}, &k, false
 	s.logger.Error(noRestartNow, "because", err)
 	return fmt.Errorf("%s; %s: %w", s.reason, noRestartNow, err)
 }
@@ -138,6 +138,7 @@ func (s *supervisor) spend(ctx context.Context, stage uint64, e *ended) error {
 	if err != nil {
 		return fmt.Errorf("the restart cannot be recorded: %w", err)
 	}
+	s.spent = k
 	return nil
 }
 
@@ -177,15 +178,23 @@ func (s *supervisor) recall() error {
 }
 
 // keepNo records the last refusal for the next supervisor. The export answers IO already, or
-// another process has the volume. If it cannot be written, only the next supervisor does not know.
+// another process has the volume. What cannot be written is tried again as long as this process
+// refuses: until then a new supervisor would not know. An earlier write that still hangs goes
+// first, so it cannot replace this one later.
 func (s *supervisor) keepNo(ctx context.Context) {
-	k := s.no
-	if s.no = nil; k == nil || s.rec == nil {
+	if s.no == nil || s.rec == nil {
 		return
 	}
-	dir := s.rec.file.Dir
-	if _, err := within(&s.records, "writing "+killedFile, func() (struct{}, error) { return struct{}{}, writeKilled(ctx, dir, *k) }, nil); err != nil {
-		s.logger.Error("the refusal was not recorded: a new supervisor would start the daemon", "error", err)
+	k, dir := *s.no, s.rec.file.Dir
+	_, err := within(&s.records, "writing "+killedFile, func() (struct{}, error) { return struct{}{}, writeKilled(ctx, dir, k) }, nil)
+	switch {
+	case err == nil && s.noFailed:
+		s.logger.Info("the refusal is recorded now")
+	case err != nil && !s.noFailed:
+		s.logger.Error("the refusal is not recorded: a new supervisor would start the daemon; trying again", "error", err)
+	}
+	if s.noFailed = err != nil; !s.noFailed {
+		s.no = nil
 	}
 }
 
@@ -213,20 +222,13 @@ func (s *supervisor) arm() {
 // key such as trim cannot be taken back once a daemon has run with it.
 func (s *supervisor) asStarted(now checked) error {
 	if !reflect.DeepEqual(now, s.begun) {
-		return errors.New("the configuration was changed since the daemon was started; only SIGHUP takes it over")
+		return errors.New("the configuration, or a certificate or key file that it names, was changed since the daemon was started; only SIGHUP takes it over")
 	}
 	cmd, err := superviseChild(s.config)
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(cmd.Path)
-	if err != nil {
-		return err
-	}
-	if was := s.program; was == nil || !os.SameFile(was, st) || !was.ModTime().Equal(st.ModTime()) || was.Size() != st.Size() {
-		return fmt.Errorf("%s was replaced since the daemon was started; only SIGHUP starts another version", cmd.Path)
-	}
-	return nil
+	return s.sameProgram(cmd.Path)
 }
 
 // startLimit is the time that the daemon has until its ready line.
@@ -239,19 +241,50 @@ func (s *supervisor) startLimit() time.Duration {
 
 // prove waits, after an automatic restart, until the daemon answers the guest from the
 // volume. Ready alone does not say that: it may answer JUKEBOX as long as it cannot read the
-// claim. If it answers IO instead, or the deadline passes, it is ended.
+// claim. If it answers IO instead, or the deadline passes, it is ended. If the node has ended the
+// stage meanwhile, no guest waits any more, and this is a healthy daemon without a stage.
 func (d *child) prove(ctx context.Context, a answer) {
 	if a.err != nil {
 		return // the deadline decides
 	}
+	refusing := false
 	switch csihostapi.Answer(a.csi.Answer) {
 	case csihostapi.AnswerServing:
-		d.deadline = time.Time{}
-		d.timer.Stop()
-		d.watch.stop()
-		d.serving(ctx)
+		d.proven(ctx)
+		return
 	case csihostapi.AnswerRefusing:
+		refusing = true
+	case csihostapi.AnswerWaiting:
+	default:
+		return
+	}
+	stages, err := d.s.stages(ctx)
+	switch gone, ending := stageLeft(stages, d.s.spent.Stage); {
+	case err == nil && gone:
+		d.s.logger.Info("the stage that the daemon was restarted for has ended", "stage", d.s.spent.Stage)
+		d.proven(ctx)
+	case err == nil && ending:
+		// Its end is under way, and the daemon is needed for it.
+	case refusing:
 		d.why = "the restarted daemon answers NFS3ERR_IO itself"
 		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 	}
+}
+
+func (d *child) proven(ctx context.Context) {
+	d.deadline = time.Time{}
+	d.timer.Stop()
+	d.watch.stop()
+	d.serving(ctx)
+}
+
+// stageLeft says whether the stage that the restart was made for has ended, or is ending. A
+// refused one is neither: its guest may still have the mount.
+func stageLeft(stages []csirecord.Stage, stage uint64) (gone, ending bool) {
+	for _, x := range stages {
+		if x.Generation == stage {
+			return false, x.State != csirecord.Staged && !x.Refused
+		}
+	}
+	return true, false
 }

@@ -44,9 +44,14 @@ type child struct {
 func (s *supervisor) serve(ctx context.Context) {
 	limit, deadline, arms := s.startLimit(), s.deadline, s.asked && s.judges
 	s.start, s.deadline, s.asked, s.no = false, time.Time{}, false, nil
-	cmd, first, err := s.launch()
+	itself := !deadline.IsZero()
+	cmd, first, err := s.launch(itself)
 	if err != nil {
-		s.reason = fmt.Sprintf("the daemon was not started: %v", err)
+		err = fmt.Errorf("the daemon was not started: %w", err)
+		if itself {
+			err = s.notAfterAll(err)
+		}
+		s.reason = err.Error()
 		return
 	}
 	s.started = true
@@ -54,6 +59,9 @@ func (s *supervisor) serve(ctx context.Context) {
 	defer d.timer.Stop()
 	defer d.watch.stop()
 	s.tell("starting", "", d.pid)
+	if itself {
+		d.sameProgram()
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	remind := time.NewTicker(superviseReminder)
@@ -79,6 +87,15 @@ func (s *supervisor) serve(ctx context.Context) {
 	}
 }
 
+// sameProgram looks again once the program runs. launch looked before: the same file at both
+// moments is the one that was started.
+func (d *child) sameProgram() {
+	if err := d.s.sameProgram(d.cmd.Path); err != nil {
+		d.why = err.Error()
+		d.end(d.why, syscall.SIGKILL)
+	}
+}
+
 func (d *child) kill(sigs ...os.Signal) {
 	_ = d.cmd.Process.Signal(sigs[0]) // an error means that it has ended
 	d.next = sigs[1:]
@@ -96,7 +113,11 @@ func (d *child) isReady(ctx context.Context, line []byte) {
 	if d.ending {
 		return
 	}
-	if err := d.s.checkReady(line); err != nil {
+	err := d.s.checkReady(line)
+	if err == nil && !d.deadline.IsZero() && d.s.begun.digest == "" {
+		err = errNotChecked // it should have refused by itself
+	}
+	if err != nil {
 		d.why = err.Error()
 		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 		return
@@ -200,7 +221,11 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		if !d.ending {
 			d.end("stop", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 		}
-	case !d.ready || d.ending || !d.deadline.IsZero() && sig != syscall.SIGUSR1:
+	case sig == syscall.SIGUSR1 && !d.deadline.IsZero() && !d.ending:
+		// The operator wants IO. Without the key the export would refuse by now.
+		d.why = "SIGUSR1 ended the automatic restart"
+		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
+	case !d.ready || d.ending || !d.deadline.IsZero():
 		s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
 	case sig == syscall.SIGHUP:
 		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) { return s.check(ctx) }, nil); err != nil {
@@ -257,10 +282,24 @@ func (d *child) asEnded() *ended {
 // launch starts the daemon in a process group of its own, so that a signal to the
 // supervisor's group does not stop it. The daemon also has the reading end of its
 // standard output: should the supervisor die first, the ready line does not kill it.
-func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
+//
+// itself is for a start that no operator asked for. It takes the program of the last daemon
+// only, and that refuses any other configuration than the one that was checked.
+func (s *supervisor) launch(itself bool) (*exec.Cmd, *firstLine, error) {
 	cmd, err := superviseChild(s.config)
 	if err != nil {
 		return nil, nil, err
+	}
+	if itself {
+		if s.begun.digest == "" {
+			return nil, nil, errNotChecked
+		}
+		cmd.Env = append(cmd.Environ(), checkedEnv+"="+s.begun.digest)
+		if err := s.sameProgram(cmd.Path); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		s.program, _ = os.Stat(cmd.Path) // before the start: a later one must differ if this is replaced
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -268,7 +307,6 @@ func (s *supervisor) launch() (*exec.Cmd, *firstLine, error) {
 	}
 	cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = w, s.stderr, []*os.File{r}
 	cmd.WaitDelay = superviseGrace
-	s.program, _ = os.Stat(cmd.Path) // before the start: a later one must differ if this is replaced
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = cmd.Start()
 	_ = w.Close()

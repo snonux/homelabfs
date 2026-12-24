@@ -272,6 +272,9 @@ func TestSuperviseRCStop(t *testing.T) {
 	if log := string(x.read(x.log)); !strings.HasPrefix(log, "kept\n") || log == "kept\n" {
 		t.Errorf("log %q", log)
 	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(x.path), "protected")); !os.IsNotExist(err) {
+		t.Error("protect was called for a supervisor that has ended: with an empty PID it says nothing:", err)
+	}
 
 	// The default bound fits, and so does the script's syntax for a strict sh.
 	limit := regexp.MustCompile(`homelabfs_supervise_stop_timeout:=(\d+)`).FindSubmatch(get(t, rcFile))

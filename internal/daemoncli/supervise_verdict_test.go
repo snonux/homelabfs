@@ -260,7 +260,7 @@ func TestVerdictKnowsTheLastWord(t *testing.T) {
 		return cmd, nil
 	}
 	for i := range 100 {
-		cmd, first, err := s.launch()
+		cmd, first, err := s.launch(false)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -149,6 +149,8 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.openTrim()
 	s.trimLeftovers(ctx)
 	s.logHistory(ctx)
+	// Not before: a store that is refused for reuse fails too, and another takes its place.
+	s.applied.Store.OnStop(s.storeStopped)
 	s.setState(Serving, "")
 	go s.run()
 	s.startPrefixCheck()
@@ -687,6 +689,15 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 func (s *Service) header(id fsapi.UUID) record.Header {
 	return record.Header{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Operation: id, Incarnation: s.config.Authority.OwnerIncarnation, Observed: s.config.Clock.Now()}
 }
+
+// storeStopped blocks the service with the store, from whatever goroutine, and before the store
+// refuses its first call: nothing can be served until a new service rebuilds the store.
+func (s *Service) storeStopped(err error) {
+	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
+	s.stopFor("store-stopped")
+	s.logf("the store stopped serving: %v", err)
+}
+
 func (s *Service) block(err error) error {
 	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
 	s.setState(Blocked, "operation-failed-preserve-state")

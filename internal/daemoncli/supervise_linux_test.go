@@ -182,7 +182,11 @@ func fakeDaemon(config, how string) int {
 	if err != nil {
 		return 2
 	}
-	raw, _ := json.Marshal(csiReady{nfsReady: nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, CSIListen: "127.0.0.2:1", CSIDir: id, TellsNoRestart: c.NFSRestartAfterKill})
+	digest, err := checkedDigest(c, f)
+	if err != nil {
+		return 2
+	}
+	raw, _ := json.Marshal(csiReady{nfsReady: nfsReady{Listen: listen, Client: c.NFSClient, VolumeID: c.VolumeID}, CSIListen: "127.0.0.2:1", CSIDir: id, TellsNoRestart: c.NFSRestartAfterKill, Checked: digest})
 	fmt.Println(string(raw))
 	if how == "told" { // says why not, and is killed at once
 		fmt.Println(`{"no_restart":"synthetic"}`)

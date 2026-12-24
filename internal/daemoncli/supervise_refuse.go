@@ -49,6 +49,9 @@ func (s *supervisor) refuse(ctx context.Context) (stopped bool) {
 				r.listen(ctx)
 			}
 			r.tendAPI(ctx)
+			if r.listening.Load() {
+				s.keepNo(ctx) // if it could not be written before
+			}
 			if time.Since(reminded) >= superviseReminder {
 				reminded = time.Now()
 				r.remind(ctx)

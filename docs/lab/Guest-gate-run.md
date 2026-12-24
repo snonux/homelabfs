@@ -329,6 +329,7 @@ The watchdog's limit of 120 s without an answer is 400 s for M1 and 240 s for th
 | M2 | Two writers, one without `fsync`, one with it after each record. `kill -9` of the daemon while both write | One log line "restarting the daemon by itself, once", one new PID. No writer gets an error. Read back with O_DIRECT: every byte of both |
 | M3 | While a loop makes files with `O_EXCL`, with `O_CREAT` alone, and directories: `kill -9` | No `O_EXCL` or `O_CREAT` fails, and every file is there once. A "File exists" of `mkdir` is counted, not a failure |
 | M4 | `umount` directly after the restart, 20 times, each with SIGHUP before the next kill | At most 15 s each, without `-f` or `-l` |
+| M4a | `kill -9`, then SIGUSR1 to the supervisor while its state is `starting` | IO, and `killed.json` says `refused`. After SIGHUP: serving |
 | M5 | A second `kill -9` without SIGHUP | IO, no third daemon, `killed.json` says `refused`. After SIGHUP: serving |
 | M6 | A second volume with its own supervisor is written during the gap of the first, once with a dirty page backlog | No error; its slowest `fsync` is recorded |
 | M7 | A pod whose liveness probe reads the mount, through a gap of the full 190 s (the new daemon held back by a stand-in that is ready and does not serve) | What kubelet did is recorded, and the pod ends by itself afterwards. Needs k3s, which Rocky does not run today: else INCONCLUSIVE |

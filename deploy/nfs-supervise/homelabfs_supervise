@@ -65,13 +65,15 @@ supervise_start()
 	    "$homelabfs_supervise_log" "$command" nfs-supervise --config "$homelabfs_supervise_config" --disposable-validation \
 	    ${homelabfs_supervise_textfile:+--textfile "$homelabfs_supervise_textfile"} || return 1
 	sleep 1
-	if [ -z "$(check_pidfile "$pidfile" "$command")" ]; then
+	pid=$(check_pidfile "$pidfile" "$command")
+	if [ -z "$pid" ]; then
 		warn "$name has ended; see $homelabfs_supervise_log"
 		return 1
 	fi
 	# When memory is short the kernel should not take the supervisor: then nobody would
 	# answer. Without -d and -i this protects neither the daemon that runs nor a later one.
-	/usr/bin/protect -p "$(check_pidfile "$pidfile" "$command")" ||
+	# With an empty PID protect(1) succeeds and does nothing, so the PID was tested above.
+	/usr/bin/protect -p "$pid" ||
 		warn "$name is not protected when memory is short"
 }
 

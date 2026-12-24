@@ -62,7 +62,7 @@ func (s *supervisor) conclude(against string) {
 	s.logger.Warn(noRestartNow, "because", against)
 	s.reason += "; " + noRestartNow + ": " + against
 	k := s.record(verdictRefused, against, 0, e)
-	s.no = &k
+	s.no, s.noFailed = &k, false
 }
 
 // against is what the end itself and the daemon's own words say.

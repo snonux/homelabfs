@@ -132,7 +132,9 @@ type supervisor struct {
 	program  os.FileInfo   // its program, or nil if that is not known
 	deadline time.Time     // until when the next daemon must serve; zero unless nobody asked for it
 	asked    bool          // the next daemon is one that an operator asked for with SIGHUP
+	spent    killedRecord  // the restart that this supervisor recorded last
 	no       *killedRecord // a refusal that is not in killedFile yet
+	noFailed bool          // the log says that it could not be written
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
@@ -561,7 +563,8 @@ func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
 // checked is a configuration that passed check.
 type checked struct {
 	Config
-	csi csiFile
+	csi    csiFile
+	digest string // checkedDigest; only with nfs_restart_after_kill
 }
 
 // check reads what would refuse a start of the daemon: the configuration, the keys, the
@@ -580,7 +583,7 @@ func (s *supervisor) check(ctx context.Context) (x checked, err error) {
 	if h.file, h.cluster, err = loadCSI(c); err != nil {
 		return x, err
 	}
-	x = checked{c, h.file}
+	x = checked{Config: c, csi: h.file}
 	if mainExport(c) != mainExport(s.c) || csiExport(h.file) != csiExport(s.rec.file) {
 		return x, errOtherExport
 	}
@@ -608,7 +611,11 @@ func (s *supervisor) check(ctx context.Context) (x checked, err error) {
 	if err := s.checkView(h.file, stages); err != nil {
 		return x, err
 	}
-	return x, s.checkKeys(ctx, c, h)
+	if err := s.checkKeys(ctx, c, h); err != nil || !c.NFSRestartAfterKill {
+		return x, err
+	}
+	x.digest, err = checkedDigest(c, h.file)
+	return x, err
 }
 
 // checkKeys is the part of check that uses the keys and certificates of both sides, the
@@ -799,5 +806,9 @@ func (s *supervisor) checkReady(line []byte) error {
 		return fmt.Errorf("the daemon serves the view with read_only %t, but %t is supervised: the nfs_csi file changed meanwhile", r.ReadOnly, s.rec.file.ReadOnly)
 	}
 	s.tells = r.TellsNoRestart
+	if s.judges && r.Checked != s.begun.digest {
+		s.begun = checked{} // like no other, so no automatic restart follows this daemon
+		s.logger.Warn("the daemon read another configuration, certificate or key than was checked before its start; no kill is followed by a restart until the next SIGHUP")
+	}
 	return nil
 }

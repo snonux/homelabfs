@@ -36,7 +36,7 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 | SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGTERM or SIGINT | Refused while any stage is recorded, in whatever state, or the records cannot be read. Else it ends the daemon, looks again, and exits 0. A stage that was recorded meanwhile brings the daemon back |
-| SIGUSR1 | Passed to a serving daemon (it fails the volume until its next start) |
+| SIGUSR1 | Passed to a serving daemon (it fails the volume until its next start). During [the restart after a kill](#one-restart-after-a-kill) it ends that: IO |
 | The supervisor is killed | The daemon goes on, also if it was just starting. The next supervisor waits until it ends, then refuses. A killed supervisor that was refusing leaves nobody answering until the next one starts, which starts the daemon |
 
 **Before every SIGHUP, look at the claim.** A stage that got `NFS3ERR_IO` because of its
@@ -105,14 +105,22 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
 
 - **All conditions** and their reasons are in [the design](../design/Restart-after-kill.md#wait-or-io). What
   is not known counts as a no. So the answer is always no unless the whole volume is on ZFS pools
-  with `failmode=wait`, on FreeBSD, and also after a change of the configuration or of the
-  program since the last start: only SIGHUP takes that over.
+  with `failmode=wait`, on FreeBSD, and also after a change of the configuration, of a certificate or key
+  that it names (a renewal too), or of the program since the last start: only SIGHUP takes that over. The
+  new daemon refuses by itself if it read anything else than what was checked.
+- **What programs in the guest can notice:** a call that ran before the kill, but whose answer was
+  lost, is sent again. So `mkdir`, `ln`, `rm`, `rmdir` and `mv` can report an error ("exists", "no such
+  file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
+  meanwhile. Files that are written and `O_EXCL` are safe. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
+- **To get IO instead,** also while the state is `starting`: SIGUSR1.
 - **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send
   SIGHUP. Until a daemon that was started by SIGHUP serves, no other kill is followed by a restart,
   however much time has passed. The log then says "one automatic restart after a kill is allowed again".
 - **`killed.json`** in the `nfs_csi` directory holds the last verdict. With `restarted`, a new supervisor
   starts the daemon as ever, but the restart is spent. With `refused`, or if the file cannot be read, a new
-  supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written.
+  supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written,
+  **so an old one stays:** if the key is switched on again later with a new supervisor, an old `refused`
+  stops its first start until SIGHUP. A refusal that cannot be written is tried again every second.
 - **No alarm yet** for a restart that worked (slice 3): only the log and `killed.json` show it.
 - The daemon also writes a second line on its standard output, `{"no_restart":"<reason>"}`, before it
   refuses for a reason that only its memory holds, and `nfs-status` shows its `answer`.
@@ -323,7 +331,8 @@ What they do, and any other service file must do:
   terminal is lost, and here that means "start the daemon". `nohup` does not help.
 - **Protect the supervisor when memory is short:** if the kernel took it, nobody would answer.
   systemd: `OOMScoreAdjust`; it starts the daemon with the normal value. `rc.d`: `protect(1)`,
-  without `-i`, so the daemon is not protected. If that fails, the script only warns.
+  without `-i`, so the daemon is not protected. If that fails, the script only warns. **A daemon never
+  has the protection,** also if you gave it to the whole unit on purpose.
 - **Log to a file, without a reader.** If the reader of a pipe dies, the supervisor goes on,
   but the daemon writes to the same place: its next line, at the latest in a planned restart,
   ends it with "broken pipe", and the guest gets `NFS3ERR_IO`. A new start then fails the
@@ -363,5 +372,5 @@ of FreeBSD, not tried.
 - **An IO because of the claim has no alarm of its own:** the state stays `serving`. If its
   mark cannot be written, a new supervisor does not know of it.
 - The alarm is a file: before any canary uses this, install the rules and turn `--textfile` on.
-- FreeBSD: compiled and vetted, not run. The `rc.d` script ran under Linux with stand-ins for
-  `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.
+- FreeBSD: compiled and vetted, not run, but for `protect -p` and `zpool get failmode`, tried on 15.1 in a
+  VM. The `rc.d` script ran under Linux with stand-ins for `rc.subr` and `daemon(8)`; the unit was only checked by `systemd-analyze verify`.

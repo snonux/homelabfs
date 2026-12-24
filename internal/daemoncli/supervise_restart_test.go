@@ -19,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
 const (
@@ -150,6 +151,7 @@ func TestRestartNot(t *testing.T) {
 			}
 		}, syscall.SIGKILL},
 		{"the evidence cannot be read", "cannot be read", func(r *csiRig) { put(r.t, filepath.Join(r.file.Dir, killedFile), []byte("{")) }, syscall.SIGKILL},
+		{"a certificate was replaced", "only SIGHUP takes it over", func(r *csiRig) { touch(r, r.file.APICert) }, syscall.SIGKILL},
 		{"trim was set meanwhile", "only SIGHUP takes it over", func(r *csiRig) { put(r.t, r.config, r.with(func(c *Config) { c.Trim = true })) }, syscall.SIGKILL},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -487,35 +489,198 @@ func TestRestartRecord(t *testing.T) {
 }
 
 // TestRestartProves: only an answer from the volume ends the wait of a restarted daemon. One
-// that answers IO by itself, because the claim went between the two looks, is ended at once.
+// that answers IO by itself, because the claim went between the two looks, is ended at once. If
+// the node has ended the stage, nobody waits, and the daemon stays.
 func TestRestartProves(t *testing.T) {
-	r := newCSIRig(t)
-	r.init()
+	r := fakeRig(t, true)
+	stages, err := readStages(t.Context(), r.file.Dir)
+	if err != nil || len(stages) != 1 {
+		t.Fatal(stages, err)
+	}
+	stage := stages[0].Generation
 	for _, c := range []struct {
 		a             answer
+		stage         uint64
 		waits, ending bool
 	}{
-		{answer{err: errors.New("no answer")}, true, false},
-		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerWaiting)}}, true, false},
-		{answer{csi: &admin.NFSCSI{}}, true, false}, // an older daemon
-		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerServing)}, err: errors.New("a disk")}, true, false},
-		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerRefusing)}}, true, true},
-		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerServing)}}, false, false},
+		{answer{err: errors.New("no answer")}, stage, true, false},
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerWaiting)}}, stage, true, false},
+		{answer{csi: &admin.NFSCSI{}}, stage, true, false}, // an older daemon
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerServing)}, err: errors.New("a disk")}, stage, true, false},
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerRefusing)}}, stage, true, true},
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerServing)}}, stage, false, false},
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerRefusing)}}, stage + 1, false, false},
+		{answer{csi: &admin.NFSCSI{Answer: string(csihostapi.AnswerWaiting)}}, stage + 1, false, false},
+		{answer{err: errors.New("no answer")}, stage + 1, true, false},
 	} {
 		s, _ := inProcess(t, r)
-		cmd := exec.Command("sleep", "60")
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		d := &child{s: s, cmd: cmd, pid: cmd.Process.Pid, ready: true, timer: time.NewTimer(time.Hour), deadline: time.Now().Add(time.Hour)}
+		s.spent.Stage = c.stage
+		d := sleeping(t, s)
 		d.answered(t.Context(), c.a)
 		if d.overdue(); d.deadline.IsZero() == c.waits || d.ending != c.ending || d.hung != "" {
-			t.Errorf("%+v: deadline %v, ending %t, hung %q", c.a, d.deadline, d.ending, d.hung)
+			t.Errorf("%+v, stage %d of %d: deadline %v, ending %t, hung %q", c.a, c.stage, stage, d.deadline, d.ending, d.hung)
 		}
 		d.watch.stop()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
 		s.rec.close()
+	}
+	for _, c := range []struct {
+		stage        csirecord.Stage
+		gone, ending bool
+	}{
+		{csirecord.Stage{Generation: 1, State: csirecord.Staged}, false, false},
+		{csirecord.Stage{Generation: 1, State: csirecord.Closing}, false, true},
+		{csirecord.Stage{Generation: 1, State: csirecord.Releasing}, false, true},
+		{csirecord.Stage{Generation: 1, State: csirecord.Closing, Refused: true}, false, false},
+		{csirecord.Stage{Generation: 2, State: csirecord.Staged}, true, false},
+	} {
+		if gone, ending := stageLeft([]csirecord.Stage{c.stage}, 1); gone != c.gone || ending != c.ending {
+			t.Errorf("%+v: gone %t, ending %t", c.stage, gone, ending)
+		}
+	}
+}
+
+// sleeping is a child of s that is ready and still has to prove itself.
+func sleeping(t *testing.T, s *supervisor) *child {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = cmd.Process.Kill(), cmd.Wait() })
+	return &child{s: s, cmd: cmd, pid: cmd.Process.Pid, ready: true, timer: time.NewTimer(time.Hour), deadline: time.Now().Add(time.Hour)}
+}
+
+// TestRestartReadsWhatWasChecked: what the daemon reads differs from what the supervisor
+// checked a moment before. After an automatic restart it opens no volume and the export refuses.
+func TestRestartReadsWhatWasChecked(t *testing.T) {
+	for what, change := range map[string]func(*csiRig){
+		"another certificate": func(r *csiRig) { touch(r, r.file.EtcdCA) },
+		"no nfs_csi any more": func(r *csiRig) {
+			put(r.t, r.config, r.with(func(c *Config) { c.NFSCSI, c.NFSRestartAfterKill = "", false }))
+		},
+		"the key itself is off": func(r *csiRig) { put(r.t, r.config, r.with(func(c *Config) { c.NFSRestartAfterKill = false })) },
+	} {
+		r := restartRig(t)
+		s, log, stderr := gap(t, r)
+		change(r)
+		if text := serveInGap(t, s, stderr); !strings.Contains(text, "is not the one that the supervisor checked") || strings.Contains(text, "ready") {
+			t.Errorf("%s: the daemon says %s, the supervisor %s", what, text, log)
+		}
+		s.decide(t.Context())
+		s.keepNo(t.Context())
+		if k := r.killedJSON(); s.start || k.Verdict != verdictRefused {
+			t.Errorf("%s: start %t, %+v", what, s.start, k)
+		}
+		s.rec.close()
+	}
+}
+
+// touch changes a certificate's file but not what it means.
+func touch(r *csiRig, name string) { put(r.t, name, append(get(r.t, name), '\n')) }
+
+// TestRestartKnowsWhatRuns: an operator's start goes on whatever changed in that moment. But the
+// supervisor then does not know this daemon's configuration, so no restart follows it.
+func TestRestartKnowsWhatRuns(t *testing.T) {
+	r := restartRig(t)
+	s, log := inProcess(t, r)
+	s.startedAs(t)
+	c, err := s.check(t.Context())
+	if err != nil || c.digest == "" {
+		t.Fatal(c.digest, err)
+	}
+	line := func(digest string) []byte {
+		raw, err := json.Marshal(csiReady{nfsReady: nfsReady{Listen: r.c.NFSListen, Client: r.c.NFSClient, VolumeID: r.c.VolumeID}, CSIListen: "x", CSIDir: s.rec.id, TellsNoRestart: true, Checked: digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if err := errors.Join(s.checkReady(line(c.digest)), s.asStarted(c)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkReady(line("another")); err != nil {
+		t.Error("an operator's start is refused:", err)
+	}
+	if err := s.asStarted(c); err == nil || !strings.Contains(log.String(), "read another configuration") {
+		t.Errorf("%v: %s", err, log)
+	}
+	d := sleeping(t, s)
+	d.ready = false
+	if d.isReady(t.Context(), line("another")); !d.ending || d.ready {
+		t.Error("an automatic restart goes on with a configuration that nobody checked")
+	}
+}
+
+// TestRestartLooksTwiceAtTheProgram: it was replaced between the look and the start. What runs
+// is not known then, so it is ended.
+func TestRestartLooksTwiceAtTheProgram(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "homelabfs")
+	put(t, name, []byte("one"))
+	r := newCSIRig(t)
+	r.init()
+	s, _ := inProcess(t, r)
+	s.program, _ = os.Stat(name)
+	d := sleeping(t, s)
+	d.cmd.Path = name
+	if d.sameProgram(); d.ending {
+		t.Fatal("the same program:", d.why)
+	}
+	put(t, name+".next", []byte("two"))
+	if err := os.Rename(name+".next", name); err != nil {
+		t.Fatal(err)
+	}
+	if d.sameProgram(); !d.ending || !strings.Contains(d.why, "was replaced") {
+		t.Errorf("ending %t, %q", d.ending, d.why)
+	}
+}
+
+// TestRestartEndedByOperator: SIGUSR1 also ends a restarted daemon that is ready but does not
+// serve yet, and the refusal lasts.
+func TestRestartEndedByOperator(t *testing.T) {
+	r := restartRig(t)
+	s := supervise(t, r, "fake", poolEnv+"=wait", probeEnv+"=1h", fakeEnv+"=plain")
+	pid := s.want("serving", "").PID
+	for !slices.Contains(listing(t, r.file.Dir), "printed") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(filepath.Join(r.file.Dir, "printed")); err != nil {
+		t.Fatal(err)
+	}
+	kill(t, pid)
+	s.want("starting", "the only automatic restart")
+	for !slices.Contains(listing(t, r.file.Dir), "printed") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.signal(syscall.SIGUSR1)
+	s.want("refusing", "SIGUSR1 ended the automatic restart")
+	r.wantNFS("ended", nfs3StatusIO)
+	s.refusedOnDisk("this supervisor was ending it")
+}
+
+// TestRestartKeepsTrying: a refusal that cannot be written is written later, and the log says
+// so once.
+func TestRestartKeepsTrying(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	s, log := inProcess(t, r)
+	s.judges, s.last, s.reason = true, fromOutside(""), "killed"
+	s.last.status = 2 << 8
+	s.decide(t.Context())
+	block := filepath.Join(r.file.Dir, killedFile+".tmp", "x")
+	if err := os.MkdirAll(block, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		s.keepNo(t.Context())
+	}
+	if n := strings.Count(log.String(), "the refusal is not recorded"); n != 1 || s.no == nil {
+		t.Errorf("told %d times, left to write %v: %s", n, s.no, log)
+	}
+	if err := errors.Join(os.Remove(block), os.Remove(filepath.Dir(block))); err != nil {
+		t.Fatal(err)
+	}
+	if s.keepNo(t.Context()); s.no != nil || r.killedJSON().Verdict != verdictRefused || !strings.Contains(log.String(), "is recorded now") {
+		t.Errorf("left to write %v: %s", s.no, log)
 	}
 }
 
