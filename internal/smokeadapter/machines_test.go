@@ -117,7 +117,7 @@ func (m *machines) programs(t *testing.T, start string) {
 	for name, body := range map[string]string{
 		"uname": `case "$M$1" in guest-s) echo Linux;; host-s) echo FreeBSD;; host-r) echo 15.0-TEST;; *) echo 5.14.0-test;; esac`,
 		// Digests are those of the text before its paths were moved.
-		"sha256": `case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
+		"sha256": `[ $# = 1 ] && { sha256sum | cut -d" " -f1; exit; }; case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
 		"daemon": `[ "$1 $2" = "-f -p" ] || exit 1; export f="$3"; shift 3; setsid sh -c '` + start + ` "$@" & echo $! >"$f"; echo $! >"$T/pid"; wait; unlink "$f"' x "$@" </dev/null >/dev/null 2>&1 &`,
 		// On the host it is only asked for the table, which Linux writes the same way.
 		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
