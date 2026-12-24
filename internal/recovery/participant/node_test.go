@@ -27,9 +27,12 @@ func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) 
 type ledger struct {
 	node  byte
 	calls int
+	more  int  // frames that could be pending beyond those of Preserve
 	empty bool // nothing pending, no frame at all
 	err   error
 }
+
+func (l *ledger) MaxPending() int { return 3 + l.more }
 
 func (l *ledger) Preserve(context.Context) ([]record.NormalRef, RAM, error) {
 	l.calls++
@@ -361,11 +364,21 @@ func TestPromiseRefused(t *testing.T) {
 	}
 }
 
-// overtaken is a promise store whose floor rises after its first answer.
-type overtaken struct{ calls int }
+// noPromise is a promise store whose floor closes nothing.
+type noPromise struct{}
+
+func (noPromise) Closed(record.NormalAuthority) error { return nil }
+
+func (noPromise) Floor(promise.Lineage) (promise.Floor, error) { return promise.Floor{}, nil }
+
+// overtaken is a promise store whose floor rises after the first right closed.
+type overtaken struct {
+	noPromise
+	calls int
+}
 
 func (o *overtaken) Promise(context.Context, record.NormalAuthority, record.TransitionPromise, promise.GrantReader) (promise.Result, error) {
-	if o.calls++; o.calls == 1 {
+	if o.calls++; o.calls <= 2 { // the promise, and the first right
 		return promise.Result{Outcome: promise.Accepted}, nil
 	}
 	return promise.Result{Outcome: promise.Superseded, Epoch: 5, Term: 5}, nil
@@ -396,7 +409,7 @@ func TestRefusalAfterAClosedRight(t *testing.T) {
 	r := requestTo(t, StepRights, self)
 	r.Closes = slices.DeleteFunc(r.Closes, func(c Close) bool { return c.Predecessor != hashOf(t, a) })
 	got := handle(t, daemon{node: n}, r).Results[0]
-	if promises.calls != 2 || got.Outcome != Superseded || got.Epoch != 5 || len(got.Rights) != 0 {
+	if promises.calls != 4 || got.Outcome != Superseded || got.Epoch != 5 || len(got.Rights) != 0 {
 		t.Fatalf("%d calls, %+v", promises.calls, got)
 	}
 }
@@ -651,11 +664,216 @@ func TestRefusedAboveTheFloorIsNoAnswer(t *testing.T) {
 	handle(t, d, at(8, StepPromise, 4, 2))
 	for _, step := range []uint16{StepPromise, StepRights} {
 		r := at(9, step, 3, 5)
-		if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrNoAnswer) {
+		var why *Refusal
+		if _, err := d.node.Handle(t.Context(), r); !errors.Is(err, ErrNever) || errors.Is(err, ErrNotYet) || !errors.As(err, &why) || why.Reason != ReasonRevision || why.Epoch != 2 || why.Term != 2 {
 			t.Fatalf("step %d: %v", step, err)
 		}
 		if _, ok := d.node.store.get(r.Key); ok {
 			t.Fatal("an answer was stored")
 		}
 	}
+}
+
+// The floor of another authority over the same volume rises while the node
+// runs: Admit lets nothing in, and NewNode finds the same after a restart.
+func TestAPromiseBindsEveryAuthorityOfItsVolume(t *testing.T) {
+	self := launch(nodeC, life1)
+	disk := newDisk(t, 1, vfs.Lose)
+	d := start(t, disk, self)
+	other := authority(0x20)
+	other.ManifestVersion = 2 // another authority, the same volume
+	h := hashOf(t, other)
+	p, err := record.DecodeTransitionPromise(promiseBytes(t, h, 9, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := d.promises.Promise(t.Context(), other, p, noGrants{}); err != nil || r.Outcome != promise.Accepted {
+		t.Fatalf("%v, %v", r.Outcome, err)
+	}
+	if d.open() != 1 {
+		t.Fatalf("%d rights open, want the one under the other volume", d.open())
+	}
+	if d = start(t, disk, launch(nodeC, life2)); d.open() != 1 {
+		t.Fatalf("after a restart %d rights open", d.open())
+	}
+}
+
+// floorSays is a promise store that gives one word on every authority.
+type floorSays struct {
+	overtaken
+	word error
+}
+
+func (f *floorSays) Closed(record.NormalAuthority) error { return f.word }
+
+// NewNode stops the rights of a closed predecessor for good, by the word of its
+// own promise store. An incomplete floor is no word: Admit waits for it.
+func TestNewNodeAsksThePromiseStore(t *testing.T) {
+	self, a := launch(nodeA, life1), authority(0x20)
+	for word, stopped := range map[error]bool{nil: false, promise.ErrIncomplete: false, promise.ErrClosed: true, promise.ErrQuarantined: true, promise.ErrRetired: true, promise.ErrFailed: true} {
+		s, err := OpenStore(t.Context(), newDisk(t, 1, vfs.Lose), cluster, self.Node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
+		for _, k := range rightsOf(a, hashOf(t, a), self) {
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: &overtaken{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Rights = append(c.Rights, p)
+		}
+		if _, err := NewNode(Config{Self: self, Store: s, Promises: &floorSays{word: word}, Closures: []Closure{c}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range c.Rights {
+			if _, err := r.Admit(); stopped != errors.Is(err, fence.ErrGated) {
+				t.Errorf("%v: %v", word, err)
+			}
+		}
+	}
+}
+
+// sized changes the promises of r to n exclusions each.
+func sized(t testing.TB, r Request, n ...int) Request {
+	t.Helper()
+	for i, c := range r.Closes {
+		p, err := record.DecodeTransitionPromise(c.Promise)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Exclusions = nil
+		for seq := range n[i] {
+			p.Exclusions = append(p.Exclusions, ref(nodeA, uint64(seq+1)))
+		}
+		if r.Closes[i].Promise, err = record.EncodeTransitionPromise(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+// The largest request that is taken gets its answer at C1 and at C2, and the
+// next larger one is refused before anything is stopped or promised.
+func TestSizeIsCheckedBeforeTheFirstEffect(t *testing.T) {
+	self := launch(nodeA, life1) // two rights and a last frame: the largest C2
+	least := sized(t, requestTo(t, StepRights, self), 4096, 1)
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	fixed := answerBytes + 2*(resultBytes+2*rightBytes+record.NormalRefSize) + len(least.Closes[0].Promise) + len(least.Closes[1].Promise)
+	most := 1 + (maxRecordBytes-fixed)/record.NormalRefSize
+	for _, step := range []uint16{StepPromise, StepRights} {
+		_, err := d.node.Handle(t.Context(), sized(t, requestTo(t, step, self), 4096, most+1))
+		var why *Refusal
+		if !errors.As(err, &why) || why.Reason != ReasonSize || !errors.Is(err, ErrNever) || d.open() != 4 || d.closed() != 0 {
+			t.Fatalf("step %d, too large: %v; %d open, %d closed", step, err, d.open(), d.closed())
+		}
+	}
+	for _, step := range []uint16{StepPromise, StepRights} {
+		handle(t, d, sized(t, requestTo(t, step, self), 4096, most))
+	}
+	resp, err := d.node.Handle(t.Context(), sized(t, requestTo(t, StepRights, self), 4096, most))
+	if err != nil || len(resp.Answer) > maxRecordBytes || len(resp.Answer) != fixed+(most-1)*record.NormalRefSize {
+		t.Fatalf("the size that was counted is not the size of the answer: %d, %v", len(resp.Answer), err)
+	}
+
+	// D4 by the limit of the ledger.
+	d = start(t, newDisk(t, 1, vfs.Lose), self)
+	limit := (maxRecordBytes - answerBytes - 2*resultBytes) / record.NormalRefSize / 2
+	for _, more := range []int{limit - 2, 1 << 62, -4} {
+		d.ledger.more = more
+		if _, err := d.node.Handle(t.Context(), requestTo(t, StepPreserve, self)); !errors.Is(err, ErrNever) || d.open() != 4 || d.ledger.calls != 0 {
+			t.Fatalf("D4 with up to %d frames: %v, %d open", d.ledger.MaxPending(), err, d.open())
+		}
+	}
+	d.ledger.more = limit - 3
+	handle(t, d, requestTo(t, StepPreserve, self))
+
+	// What is counted is the size to the byte, when all of it is there.
+	for _, step := range []uint16{StepRights, StepPreserve} {
+		d = start(t, newDisk(t, 1, vfs.Lose), self)
+		d.ledger.more = -1 // two of the three frames of Preserve are one
+		r := requestTo(t, step, self)
+		size, _, err := d.node.largest(r)
+		resp, handled := d.node.Handle(t.Context(), r)
+		if err := errors.Join(err, handled); err != nil || size != len(resp.Answer) {
+			t.Fatalf("step %d: counted %d, the answer has %d bytes: %v", step, size, len(resp.Answer), err)
+		}
+	}
+}
+
+// Two large promises at the same counters do not fit into one answer. The
+// refusal still says that it is a conflict.
+func TestConflictTooLarge(t *testing.T) {
+	self := launch(nodeC, life1)
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	held := attemptAt(t, 8, StepPromise, self, 2)
+	held.Closes = held.Closes[:1]
+	handle(t, d, sized(t, held, 4096))
+	r := requestTo(t, StepPromise, self)
+	r.Closes = r.Closes[:1]
+	var why *Refusal
+	if _, err := d.node.Handle(t.Context(), sized(t, r, 4096)); !errors.As(err, &why) || why.Reason != ReasonConflict || why.Predecessor != r.Closes[0].Predecessor {
+		t.Fatal(err)
+	}
+	r = requestTo(t, StepPromise, self) // small enough: an answer
+	r.Closes = r.Closes[:1]
+	if got := handle(t, d, r).Results[0]; got.Outcome != Conflict {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Each way to get no answer has its name, at C1 and at C2.
+func TestRefusalsHaveNames(t *testing.T) {
+	self := launch(nodeC, life1)
+	for _, step := range []uint16{StepPromise, StepRights} {
+		for name, c := range map[string]struct {
+			result promise.Result
+			err    error
+			want   error
+			reason Reason
+		}{
+			"etcd":       {promise.Result{Outcome: promise.WaitingCoordination}, nil, ErrNotYet, 0},
+			"incomplete": {promise.Result{}, promise.ErrIncomplete, ErrNotYet, 0},
+			"revision":   {promise.Result{Outcome: promise.LowRevision, Epoch: 1, Term: 1}, nil, ErrNever, ReasonRevision},
+			"exhausted":  {promise.Result{Outcome: promise.NeedsOperator}, nil, ErrNever, ReasonExhausted},
+			"retired":    {promise.Result{}, promise.ErrRetired, ErrNever, ReasonRetired},
+			"invalid":    {promise.Result{}, promise.ErrInvalid, ErrNever, ReasonInvalid},
+			"damage":     {promise.Result{}, promise.ErrQuarantined, promise.ErrQuarantined, 0},
+		} {
+			a, says := authority(0x20), &promiseSays{result: c.result, err: c.err}
+			s, err := OpenStore(t.Context(), newDisk(t, 1, vfs.Lose), cluster, self.Node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := rightsOf(a, hashOf(t, a), self)[0]
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: says})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := NewNode(Config{Self: self, Store: s, Promises: says, Closures: []Closure{{Authority: a, Rights: []*fence.Participant{p}, Ledger: &ledger{node: nodeC}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := requestTo(t, step, self)
+			r.Closes = slices.DeleteFunc(r.Closes, func(c Close) bool { return c.Predecessor != hashOf(t, a) })
+			_, err = n.Handle(t.Context(), r)
+			var why *Refusal
+			if !errors.Is(err, c.want) || errors.Is(err, ErrNever) != (c.reason != 0) || errors.Is(err, ErrNotYet) != (c.want == ErrNotYet) || errors.As(err, &why) && why.Reason != c.reason {
+				t.Errorf("step %d, %s: %v", step, name, err)
+			}
+			if _, ok := s.get(r.Key); ok {
+				t.Errorf("step %d, %s: stored", step, name)
+			}
+		}
+	}
+}
+
+type promiseSays struct {
+	overtaken
+	result promise.Result
+	err    error
+}
+
+func (p *promiseSays) Promise(context.Context, record.NormalAuthority, record.TransitionPromise, promise.GrantReader) (promise.Result, error) {
+	return p.result, p.err
 }

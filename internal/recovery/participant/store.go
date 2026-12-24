@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -74,7 +75,8 @@ type Store struct {
 }
 
 // OpenStore reads every answer. While another Store of the directory is open it
-// fails with vfs.ErrLocked. A name that it does not know refuses the whole
+// fails with vfs.ErrLocked. The directory of another version beside its own
+// refuses the store with ErrNewer. A name that it does not know refuses the whole
 // store; a file with the name of an answer that cannot be read as that answer
 // blocks its attempt (Blocked). Both stay as they are.
 //
@@ -89,17 +91,33 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 	if err := root.Mkdir(ctx, Directory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	if err := root.SyncDir(ctx, "."); err != nil {
-		return nil, err
-	}
 	s := &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
 	if s.lock, err = root.LockDir(ctx, Directory); err != nil {
 		return nil, err
 	}
-	if err := s.load(ctx); err != nil {
+	if err := errors.Join(s.newerElsewhere(ctx), s.load(ctx)); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
+}
+
+// directoryStem and a number name the directory of every version of the store.
+const directoryStem = "participant-v"
+
+// newerElsewhere refuses a control root in which another version has answered
+// in a directory of its own: the keys that it answered are not known here.
+func (s *Store) newerElsewhere(ctx context.Context) error {
+	entries, err := s.list(ctx, ".")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		version, ok := strings.CutPrefix(e.Name, directoryStem)
+		if _, err := strconv.ParseUint(version, 10, 64); ok && err == nil && e.Name != Directory {
+			return fmt.Errorf("%w: directory %s", ErrNewer, e.Name)
+		}
+	}
+	return nil
 }
 
 func (s *Store) load(ctx context.Context) error {

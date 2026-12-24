@@ -23,8 +23,6 @@ var (
 	ErrOtherLaunch = errors.New("participant: request for another launch")
 	// ErrUnknownPredecessor is UNKNOWN_PREDECESSOR: nothing was stopped.
 	ErrUnknownPredecessor = errors.New("participant: unknown predecessor authority")
-	// ErrNoAnswer: the promise store waits for etcd or for an operator.
-	ErrNoAnswer = errors.New("participant: no answer yet")
 	// ErrPromiseGone: the node answered CLOSED(P) or that it keeps P, and P is
 	// not on its disk. The answer is not given again, and the attempt gets no
 	// other one: a part of the control root was lost or put back.
@@ -32,9 +30,13 @@ var (
 )
 
 // Ledger is what the node holds in RAM and in its own stream under one
-// predecessor. Both calls come after the rights stopped and their admitted
-// work ended.
+// predecessor. Preserve and Last come after the rights stopped and their
+// admitted work ended.
 type Ledger interface {
+	// MaxPending is the most frames that Preserve can ever name, a limit of
+	// the ledger and not what is pending now. It is asked before the rights
+	// stop.
+	MaxPending() int
 	// Preserve syncs the pending grant and acceptance frames, names them and
 	// says what the RAM was; without frames that is RAMEmpty or RAMLost. A repeat
 	// names the same frames again: the answer to the first call may not have
@@ -45,8 +47,12 @@ type Ledger interface {
 	Last(context.Context) (*record.NormalRef, LastState, error)
 }
 
-// Promises tells whether exactly this promise is on disk (promise.Store).
+// Promises is the promise store that the rights use too (promise.Store).
 type Promises interface {
+	// Closed is nil only while the floor lets the authority act.
+	Closed(record.NormalAuthority) error
+	Floor(promise.Lineage) (promise.Floor, error)
+	// Holds tells whether exactly this promise is on disk.
 	Holds(context.Context, promise.Lineage, []byte) (bool, error)
 }
 
@@ -77,10 +83,14 @@ type Node struct {
 
 // NewNode checks that each closure has exactly the rights that its authority
 // gives this launch, and stops those of every predecessor that a stored answer
-// names: a gate that was closed stays closed after a restart. So it must be
-// called before the first right admits anything. An answer that cannot be read
-// names none, and stops none: its attempt gets no CLOSED(P) from this node any
-// more, and one that was given left the promise, which closes the predecessor.
+// names or that the promise floor closes: a gate that was closed stays closed
+// after a restart. So it must be called before the first right admits
+// anything. While a startup floor is not complete, Admit itself refuses.
+//
+// An answer to D3 or D4 that cannot be read names no predecessor, and without a
+// promise its gates are open again. What protects then is not in this package: a
+// restarted node serves nothing until a transition, and the controller closes
+// the rights of the later launch too before C4 is complete.
 func NewNode(cfg Config) (*Node, error) {
 	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
 		return nil, fmt.Errorf("%w: node configuration", ErrInvalid)
@@ -98,6 +108,9 @@ func NewNode(cfg Config) (*Node, error) {
 			return nil, fmt.Errorf("%w: rights are not those of the authority: %v", ErrInvalid, want)
 		}
 		n.closures[h] = c
+		if err := cfg.Promises.Closed(c.Authority); err != nil && !errors.Is(err, promise.ErrIncomplete) {
+			c.stop()
+		}
 	}
 	n.store.all(func(a Answer) {
 		for _, r := range a.Results {
@@ -235,6 +248,9 @@ func (n *Node) admissible(r Request) error {
 			}
 		}
 	}
+	if err := n.fits(r); err != nil {
+		return err
+	}
 	return n.store.writable()
 }
 
@@ -251,39 +267,39 @@ func (n *Node) apply(ctx context.Context, step uint16, res *Result) error {
 	if err != nil {
 		return err
 	}
-	if step == StepRights {
-		return closeRights(ctx, c, p, res)
+	if err := keepPromise(ctx, c, p, res); err != nil || step == StepPromise || res.Outcome != Done {
+		return err
 	}
-	return keepPromise(ctx, c, p, res)
+	return closeRights(ctx, c, p, res)
 }
 
 // keepPromise makes the promise durable for every volume of the predecessor.
+// Both C1 and C2 begin with it, so they refuse in the same words.
 func keepPromise(ctx context.Context, c Closure, p record.TransitionPromise, res *Result) error {
 	pr, err := c.Rights[0].Promise(ctx, p)
 	if err != nil {
-		return err
+		return refusedBy(res.Predecessor, err)
 	}
+	never := &Refusal{Predecessor: res.Predecessor, Epoch: pr.Epoch, Term: pr.Term}
 	switch pr.Outcome {
 	case promise.Accepted, promise.Duplicate:
+		return nil
 	case promise.Superseded:
-		return superseded(res, p, pr.Epoch, pr.Term)
+		res.Outcome, res.Epoch, res.Term = Superseded, pr.Epoch, pr.Term
+		return nil
 	case promise.Conflict:
 		res.Outcome, res.Existing = Conflict, pr.Existing
+		return nil
+	case promise.WaitingCoordination:
+		return fmt.Errorf("%w: %v", ErrNotYet, pr.Outcome)
+	case promise.LowRevision:
+		never.Reason = ReasonRevision
+	case promise.NeedsOperator:
+		never.Reason = ReasonExhausted
 	default:
-		return fmt.Errorf("%w: %v", ErrNoAnswer, pr.Outcome)
+		return fmt.Errorf("promise store: %v", pr.Outcome)
 	}
-	return nil
-}
-
-// superseded is the answer only if the floor explains it. A promise that is
-// refused above the floor, for its registry revision or for a grant in etcd
-// that does not match, is no answer: another attempt may do better.
-func superseded(res *Result, p record.TransitionPromise, epoch, term uint64) error {
-	if p.Epoch > epoch && p.Term > term {
-		return fmt.Errorf("%w: refused above the floor (%d,%d): registry revision or grant", ErrNoAnswer, epoch, term)
-	}
-	res.Outcome, res.Epoch, res.Term = Superseded, epoch, term
-	return nil
+	return never
 }
 
 func (n *Node) preserve(ctx context.Context, c Closure, res *Result) error {
@@ -309,28 +325,22 @@ func (n *Node) preserve(ctx context.Context, c Closure, res *Result) error {
 	return nil
 }
 
-// closeRights closes every right; one refusal is the answer for all of them.
+// closeRights closes every right under the promise that is kept. If the floor
+// rose meanwhile, its refusal is the answer for all of them.
 func closeRights(ctx context.Context, c Closure, p record.TransitionPromise, res *Result) error {
 	for _, r := range c.Rights {
 		reply, err := r.Close(ctx, p)
 		if err != nil {
 			return err
 		}
-		switch reply.Answer {
-		case fence.AnswerClosed:
-			res.Rights = append(res.Rights, Right{r.Domain().Kind, reply.Frontier})
-			continue
-		case fence.AnswerSuperseded:
-			if err := superseded(res, p, reply.Epoch, reply.Term); err != nil {
+		if reply.Answer != fence.AnswerClosed {
+			res.Rights = nil
+			if err := keepPromise(ctx, c, p, res); err != nil || res.Outcome != Done {
 				return err
 			}
-		case fence.AnswerConflict:
-			res.Outcome, res.Existing = Conflict, reply.Promise
-		default:
-			return fmt.Errorf("%w: %s answered %d", ErrNoAnswer, r.Domain().Key, reply.Answer)
+			return fmt.Errorf("%w: %s answered %d", ErrNotYet, r.Domain().Key, reply.Answer)
 		}
-		res.Rights = nil
-		return nil
+		res.Rights = append(res.Rights, Right{r.Domain().Kind, reply.Frontier})
 	}
 	last, state, err := c.Ledger.Last(ctx)
 	if err != nil {

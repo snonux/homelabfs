@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // TestOrderTable pins every row of the P2 table at its boundaries, so that a
@@ -25,7 +27,7 @@ func TestOrderTable(t *testing.T) {
 	}{
 		{"both higher", 8, 11, 21, 3, Accepted, 11, 21},
 		{"registry higher", 8, 11, 21, 4, Accepted, 11, 21},
-		{"registry lower", 8, 11, 21, 2, Superseded, 10, 20},
+		{"registry lower", 8, 11, 21, 2, LowRevision, 10, 20},
 		{"epoch only higher", 8, 11, 20, 3, Superseded, 10, 20},
 		{"term only higher", 8, 10, 21, 3, Superseded, 10, 20},
 		{"crossing", 8, 12, 19, 3, Superseded, 10, 20},
@@ -38,7 +40,7 @@ func TestOrderTable(t *testing.T) {
 			s := base(t)
 			p := promiseFor(t, pred, c.tr, c.e, c.term, c.rr)
 			r := mustPromise(t, s, pred, p, nil, c.want)
-			if c.want == Superseded && (r.Epoch != 10 || r.Term != 20) {
+			if (c.want == Superseded || c.want == LowRevision) && (r.Epoch != 10 || r.Term != 20) {
 				t.Fatalf("superseded reports (%d,%d)", r.Epoch, r.Term)
 			}
 			if c.want == Conflict && len(r.Existing) == 0 {
@@ -244,4 +246,32 @@ func TestCounterMatchSkipsPromiseTop(t *testing.T) {
 	g.set(vol2, id(0x61), 9, 9) // the new allocation's fresh configuration
 	pred := authority(5, vol1, vol2)
 	mustPromise(t, s, pred, promiseFor(t, pred, 9, 9, 9, 1), g, Accepted)
+}
+
+// The refusal does not depend on the order of the volumes: a floor that
+// explains it comes before a registry revision, and the counter floor whose
+// grant does not match before a volume that is below the promise.
+func TestRefusalWhateverTheOrder(t *testing.T) {
+	both := authority(1, vol1, vol2)
+	for _, high := range []record.UUID{vol1, vol2} {
+		s := openReady(t, newSim(t, 0, 1), noGrants(), vol1, vol2)
+		for _, v := range []record.UUID{vol1, vol2} {
+			one := authority(1, v)
+			if v == high {
+				mustPromise(t, s, one, promiseFor(t, one, 7, 9, 9, 1), nil, Accepted)
+			} else {
+				mustPromise(t, s, one, promiseFor(t, one, 8, 2, 2, 4), nil, Accepted)
+			}
+		}
+		if r := mustPromise(t, s, both, promiseFor(t, both, 9, 5, 5, 3), nil, Superseded); r.Epoch != 9 || r.Term != 9 {
+			t.Fatalf("superseded by (%d,%d)", r.Epoch, r.Term)
+		}
+
+		g := noGrants()
+		g.set(high, id(0x50), 5, 5) // the other volume has no grant, and floor 0
+		s = openReady(t, newSim(t, 0, 1), g, vol1, vol2)
+		if r := mustPromise(t, s, both, promiseFor(t, both, 9, 5, 5, 3), g, Superseded); r.Epoch != 5 || r.Term != 5 {
+			t.Fatalf("no grant: superseded by (%d,%d)", r.Epoch, r.Term)
+		}
+	}
 }

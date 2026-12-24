@@ -18,7 +18,7 @@ const (
 var (
 	// ErrCorrupt: bytes that no encoder here writes.
 	ErrCorrupt = errors.New("participant: corrupt record")
-	// ErrNewer: an undamaged record of a newer build. It is not damage: that
+	// ErrNewer: an undamaged record, or the directory, of a newer build. It is not damage: that
 	// build reads it, and nobody may remove it.
 	ErrNewer = errors.New("participant: record of a newer format")
 )

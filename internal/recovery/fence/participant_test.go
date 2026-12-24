@@ -35,7 +35,10 @@ type store struct {
 	err    error
 	during func()
 	calls  int
+	closed error // the floor's word on the predecessor
 }
+
+func (s *store) Closed(record.NormalAuthority) error { return s.closed }
 
 func (s *store) Promise(context.Context, record.NormalAuthority, record.TransitionPromise, promise.GrantReader) (promise.Result, error) {
 	s.calls++
@@ -194,5 +197,27 @@ func TestParticipantRealStoreSyncsBeforeReply(t *testing.T) {
 	}
 	if e, tm := f.Effective(); e != 2 || tm != 2 || string(f.PromiseBytes) != string(body(t, pr)) {
 		t.Fatalf("floor after crash (%d,%d)", e, tm)
+	}
+}
+
+// Work is admitted only while the floor lets the predecessor act, whoever
+// raised it; a floor that cannot judge yet refuses only until it can.
+func TestAdmitAsksTheFloor(t *testing.T) {
+	s := &store{}
+	p := newParticipant(t, OriginChoice, s, false)
+	for _, floor := range []error{promise.ErrClosed, promise.ErrIncomplete, promise.ErrQuarantined, promise.ErrFailed} {
+		s.closed = floor
+		if _, err := p.Admit(); !errors.Is(err, ErrGated) || !errors.Is(err, floor) {
+			t.Fatalf("%v: %v", floor, err)
+		}
+	}
+	s.closed = nil
+	done, err := p.Admit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if err := p.Drain(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
