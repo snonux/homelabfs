@@ -75,8 +75,8 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if s.cfg.Trust == nil {
 		return nil, fmt.Errorf("normalnode: no trust delegate for A's committed view")
 	}
-	if err := s.heldErr(); err != nil {
-		return nil, err // owner default: no second view beside a held one
+	if err := s.secondErr(); err != nil {
+		return nil, err // no second view beside a held one, or after one that published
 	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -347,7 +347,8 @@ func (b *boundOrigin) release() {
 // A released closure whose view does not close (it still retains published
 // claims, which only retirement against a verified durable replacement may
 // release, RC/W) is held: fenced, unreachable, its reservation still
-// counted, and retried on every later reset. It is never dropped silently.
+// counted, and retried on every later reset. It is never dropped silently. One that
+// published anything leaves gone behind, whether it closed or not.
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -359,7 +360,11 @@ func (s *roleState) reset(keep record.Hash) {
 	}
 	kept := s.held[:0]
 	for _, c := range s.held {
-		if !c.release() {
+		closed := c.release() // it waits for a publication that runs
+		if _, ok := c.published.Newest(); ok {
+			s.gone = true
+		}
+		if !closed {
 			kept = append(kept, c)
 		}
 	}
@@ -376,6 +381,26 @@ func (s *roleState) heldErr() error {
 	defer s.mu.Unlock()
 	if len(s.held) > 0 {
 		return errHeld
+	}
+	return nil
+}
+
+// errGone refuses a view after one that published (task 9d5, 6c5a). A new one starts at
+// the empty baseline: no claim, no cut, slots from 1, over acknowledged data. Until the
+// view retires, the claims alone prevent that (errHeld). With all of them retired the old
+// view closes, and the check of the disk (CheckEarlierData) lets the same authority pass.
+// It holds until a view can be restored from a checkpoint (6e).
+var errGone = fmt.Errorf("normalnode: A's view of this lifetime has published and is gone; another would start empty over its data: %w", fsapi.Busy)
+
+// secondErr reports why A builds no view now. An exit does not ask it (heldErr).
+func (s *roleState) secondErr() error {
+	if err := s.heldErr(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gone {
+		return errGone
 	}
 	return nil
 }

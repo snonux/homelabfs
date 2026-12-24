@@ -126,6 +126,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if !ok {
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
+	if o.Retention != nil && repl.roles.cfg.holds != nil {
+		return nil, errTrimAndRetirement
+	}
 	if t := o.Retention; t != nil && (t.Leases == nil || t.Interval < 0 || t.ReleaseTimeout < 0) {
 		return nil, fmt.Errorf("normalnode: invalid retention configuration")
 	} else if t != nil && t.ReleaseTimeout == 0 {

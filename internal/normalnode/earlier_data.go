@@ -278,7 +278,8 @@ const cutFirstFrame = "A power cut while a file was written can leave this, also
 	"Only if you know that nobody ever wrote to this volume, start it again with new, empty directories on every node. " +
 	"Otherwise keep this disk"
 
-// takeJournal keeps the journal root for the check, which only the client path has.
+// takeJournal keeps the journal root for the check, which only the client path has: for
+// the node's own install, and for any other (Replication.installChanging).
 func (n *Node) takeJournal(o *ClientOptions) error {
 	if o == nil {
 		return nil
@@ -287,6 +288,7 @@ func (n *Node) takeJournal(o *ClientOptions) error {
 		return fmt.Errorf("the client path without the journal root to look for earlier data in")
 	}
 	n.journal = o.Journal
+	n.repl.earlier = func(ctx context.Context, a record.NormalAuthority) error { return CheckEarlierData(ctx, o.Journal, a) }
 	return nil
 }
 

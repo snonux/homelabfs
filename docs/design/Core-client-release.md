@@ -4,7 +4,7 @@
 > off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
 > or `segment.OpenCutCopy`, and before 6c5. **Sections:** when a slot may go and what it still answers (this part), A copy
-> whose last frame was cut off, Next (conditions for 6c5). This summary is not normative; the text below decides.
+> whose last frame was cut off, Before 6e (conditions for later). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
@@ -125,35 +125,49 @@ An honest origin cannot send another one: its own stream has one frame per numbe
 of the repair and of the writes after it, torn writes by seed, each refusal. `TestCatchUpCutSeal`: both log lines. `TestR9d56c2TornTailAfterARelease`: with released frames; its case `power, torn` leaves zeros within the
 magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame again.
 
-## Next
+## Before 6e, before a recovery that asks, or before a trim
 
-**For 6c5: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
-in the memory role for ever and is reported at each step. Nothing trims today, and holding is the safe side.
-Once limits fall, such slots fill the role. Decided for 6c5: a trim of A's copy waits until the
+These were conditions 2 to 6 of [6c5](Core-client-retirement.md#the-view-retires-6c5), with its slice 6c5b. Its review took them out: a copy is opened when
+an authority is installed, in practice when the daemon starts. A started A is a new launch and not the sequencer, so it releases and retires nothing. A cut end, a lost
+copy and a cut own stream therefore never meet a retirement. Until then all of them fail closed and delete nothing. They bind whichever comes
+first: 6e, a recovery or new authority that asks how far a copy goes, or a trim.
+
+**Before a trim: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
+in the memory role for ever and is reported at each step. A trim of A's copy must wait until the
 memory role and the view have released the slot. The other way, to take the checkpoint that covered
-the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy` of the design goes with it.
+the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy` of the design goes with it. Until then a trim and
+`all_origin_retirement` together are refused (6c5a).
 
-**Condition for 6c5: A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
-confirmed, so no copy is repaired. Until 6c5 this only delays A. From 6c5 on A's copy may be the only place on A with the
+**2. A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
+confirmed, so no copy is repaired. From 6c5 on A's copy may be the only place on A with the
 bytes of a released slot. Decided: such an A retires, releases and serves nothing by
 its copies until its own tail is released on the existing way (`ReleaseOriginTornTail` with its authority); then the copies are
-opened again and repaired. No second way decides about the own tail. A test cuts both ends at one power loss.
+opened again and repaired. No second way decides about the own tail. The producer refuses
+already; the memory role's release must ask the same question. `TestReleaseAsksForTheOwnTail` cuts both ends at one power loss.
 
-*For others such an A is not a node without a copy (X1).* If a recovery or a new authority asks how far its copies go, A answers
+**3. "Unknown" is an answer (X1).** For others such an A is not a node without a copy. If a recovery or a new authority asks how far its copies go, A answers
 "unknown", never "none" and no number, and whoever asks waits. Example: A released slot 7, so its bytes are at O and in A's copy; the
 power cuts A's own stream, and O is lost. With "no copy" slot 7 would count as never written, and an acknowledged write would be
-gone although it is whole on A's disk. A released slot must never count as never written. The test asks A in that state.
+gone although it is whole on A's disk. A released slot must never count as never written. One function
+says how far a copy goes: a number, or *unknown* (own stream cut, copy failed, refused, lost or not listed). `TestCopyExtentUnknown`: each cause.
 
-**Condition for 6c5: a lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
+**4. A lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
 copy is refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
 once O has sent the very frame of that number, with the confirmed hash where one is known, and the bytes on the disk are its beginning. If O no
-longer has it, the copy stays refused. Neither is a few lines, because an open has no session with O. Until then
-an operator must first make sure that O has the frame. 6c5 also asks `holdsConfirmed` for the frames of A's last closure checkpoint (W4).
+longer has it, the copy stays refused. So it opens up to its last whole frame as *lost* and moves nothing until O's frame is there; the lower
+checkpoint that this node writes tells O where to begin. Until this is built an operator must first make sure that O has the frame.
+`TestLostCopyCutFrameWaitsForO`: other bytes, another hash, O without the frame: not a byte changes. `TestLostCopyRepairKilledAtEachStep`.
 
-*That repair does not end the loss (X2).* If this node confirmed frame 5 and the cut frame was 4, the copy still ends before 5 once 4 is
+**5. That repair does not end the loss (X2).** If this node confirmed frame 5 and the cut frame was 4, the copy still ends before 5 once 4 is
 there. It stays reported as lost, and counts for no more than it has, until 5 is back with the confirmed hash. A cut *seal* meets the
 same refusal (`TestR9d5U1bSealCutWhileALostCopyIsFilled`), and there is no cut frame that O could send. It may be set aside only once
-O has shown that it still has the frames behind the seal, up to the confirmed one with its hash; then the same holds until that frame is back.
+O has shown that it still has the frames behind the seal, up to the confirmed one with its hash; then the same holds until that frame is back. Default: it stays refused.
+The highest frame ever confirmed is looked up over all checkpoints in this node's own journals, and `Holds` refuses until it is back. Today the first
+lower checkpoint ends the loss for the rest of the launch; that changes for every lost copy, on every node. `TestLostCopyStaysLost`: 4 is back, 5 not yet.
+
+**6. A closure checkpoint rests on the copy too (W4).** What the current manifest covers of a stream counts as confirmed, as in 4. If the store
+cannot be read, no cut end of A's copies is set aside; no store at all is not that case. The producer owns the store, and `Open` takes a lock, makes directories and sweeps,
+so the receiver needs a read without all that (`closurestore.ReadCurrent`). `TestCutFrameOfAClosureCheckpoint`.
 
 **Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:

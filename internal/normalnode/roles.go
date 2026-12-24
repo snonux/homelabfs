@@ -58,6 +58,8 @@ import (
 //     (fenced, unreachable, reservation counted, retried on every reset),
 //     and while one is held A builds no new closure: such an install fails
 //     closed with fsapi.Busy, and Replication.Close reports it (task y25).
+//     Once a view that published anything was released, no other is built in this
+//     lifetime, also if it closed (errGone).
 //   - A's closure starts at its committed baseline with no trusted selected
 //     cut; restoring an existing normal3 history (RC21, W1) is not wired.
 type RoleConfig struct {
@@ -159,6 +161,7 @@ type roleState struct {
 	mu      sync.Mutex
 	closure *closure   // A's closure state of the last built authority
 	held    []*closure // released closures whose view still retains claims
+	gone    bool       // a released view had published: build refuses for good (errGone)
 	origin  *boundOrigin
 }
 
