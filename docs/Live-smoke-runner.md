@@ -106,7 +106,7 @@ plan fields, so they are in the approved hash. An address is a plain IP address,
 a name and not loopback; the guest's must be its target's `address`. A machine has one
 endpoint in the whole plan, and no two machines share an address or an alias.
 `known_hosts` is one file with exactly one plain line for each alias, each with
-another key: no hashed name, pattern, `[name]:port`, certificate authority or
+another key, in plain ASCII: no hashed name, pattern, `[name]:port`, certificate authority or
 revocation.
 
 Use explicit ordered selections `L01` through `L09`, each with a seed. Budgets
@@ -169,15 +169,24 @@ sends nothing. What the later slices use:
 - The probe goes over stdin and leaves no file. A loader in the guest compares its
   SHA-256 and runs exactly those bytes.
 - Only an exit status that the command itself uses proves its end; for the probe its
-  report must also name no process that is left. Everything else is `uncertain`: a lost
+  report must also name no process that is left, or the loader must say in its fixed
+  words that the probe did not run. Everything else is `uncertain`: a lost
   connection, a refused host key or login (ssh gives them the same status), either
   deadline, too much output.
-- A command with effects is recorded in the state directory before it is sent
-  (`smoke-sent.VOLUME.STEP.COMMAND.json`), its end after it (`smoke-ended.…`). It is
-  never sent twice, and while one has no recorded end, no other with effects goes to
-  that volume, L10 included. `hfs-lab` reconciliation does not change these records:
+- A command with effects goes only to a machine that has just said that it runs the
+  expected system. So a wrong key, login or address is noticed by a harmless read.
+- It is recorded in the state directory before it is sent
+  (`smoke-sent.VOLUME.STEP.COMMAND.json`), its end after it (`smoke-ended.…`). While one
+  has no recorded end, no other with effects goes to that volume, L10 included. From
+  the look at the records until the end is written the adapter holds a lock
+  (`smoke-lock.VOLUME`), so two adapters cannot both send.
+- It is never sent twice. Only a command that is known to have ended, said that
+  something was in use and changed nothing (`busy`, for the unmount in L10), or that ssh
+  never sent, may be followed by a new attempt with its own number
+  (`….COMMAND.2.json`), at most 20 in a step. `hfs-lab` reconciliation does not change these records:
   the operator, having seen that the remote command ended, writes the missing
-  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1}`.
+  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1}`; this command
+  is then not tried again in its step.
 
 `TestRealSSHD` tries this against a real `sshd` on loopback, with its own keys, as an
 ordinary user and on a free port. Without OpenSSH, or as root, it is skipped with
@@ -376,7 +385,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 |---|---|---|
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
 | A2 Host facts, `preflight`, L01 | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` names neither the volume nor the root's inode number (only a daemon with `nfs_csi` gives it, at `Stage`). The running binary's version is only in `metrics` (`homelabfs_build_info`, needs the `metrics` key), without the binary's hash. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
-| A3 `create` and clean L10 | Create one run-owned volume, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
+| A3 `create` and clean L10 | Each command with effects proves its end by its output, not by the status alone. Create one run-owned volume, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
 | A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
 | A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |

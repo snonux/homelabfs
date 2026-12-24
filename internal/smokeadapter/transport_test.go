@@ -95,6 +95,8 @@ func newFake(t *testing.T, operation, body string) fake {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tr.Close() })
+	// As after CheckSystem, which has its own tests.
+	tr.checked[Guest], tr.checked[Host] = true, true
 	f.Transport = tr
 	return f
 }
@@ -230,7 +232,7 @@ func TestCommandIsRecordedBeforeItIsSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := f.run(within(t, time.Minute), Guest, testCommand, nil)
-	if err != nil || string(r.Stdout) != "smoke-sent.vol.L02-0.change.json\n" {
+	if err != nil || string(r.Stdout) != "smoke-lock.vol\nsmoke-sent.vol.L02-0.change.json\n" {
 		t.Fatalf("when ssh ran there was %q, %v", r.Stdout, err)
 	}
 	f.ledger.dir = filepath.Join(f.ledger.dir, "gone")
@@ -406,4 +408,106 @@ func TestOpenUsesThePlanAndTheAgentOnly(t *testing.T) {
 	req.Volume = "all"
 	_, err = Open(req)
 	wantRefused(t, err, "not about one volume")
+}
+
+// begin is ledger.begin for a caller that dies before it records an end.
+func begin(l ledger, r sentRecord) error {
+	s, err := l.begin(r)
+	if err == nil {
+		s.release()
+	}
+	return err
+}
+
+// While one adapter's command runs, another adapter sends nothing to the volume and
+// knows that it did not. After the recorded end it may.
+func TestSecondAdapterWaitsForTheRecordedEnd(t *testing.T) {
+	f := newFake(t, "L09", "")
+	hold := filepath.Join(t.TempDir(), "hold")
+	script := "#!/bin/sh\necho CALL >> '" + f.log + "'\nwhile [ ! -e '" + hold + "' ]; do sleep 0.05; done\n"
+	if err := os.WriteFile(f.ssh, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	second := *f.Transport
+	second.ledger.step = "L10-0"
+	done := make(chan error, 1)
+	ctx := within(t, time.Minute)
+	go func() { _, err := f.run(ctx, Guest, testCommand, nil); done <- err }()
+	for len(f.calls(t)) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err := second.run(ctx, Guest, testCommand, nil)
+	wantRefused(t, err, "another adapter is sending")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.run(ctx, Guest, testCommand, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.calls(t)); n != 2 {
+		t.Fatalf("ssh ran %d times", n)
+	}
+}
+
+// A busy answer is a known end that changed nothing: a new attempt has its own
+// records. Any other end stops the command for good.
+func TestBusyMayBeTriedAgainWithItsOwnNumber(t *testing.T) {
+	unmount := command{name: "unmount", line: "x", ends: []int{0, 32}, effects: true,
+		busy: func(r Result) bool { return r.Exit == 32 && string(r.Stdout) == "busy\n" }}
+	for name, tc := range map[string]struct {
+		third, want string
+		uncertain   bool
+	}{
+		"done":          {"exit 0", "sent already", false},
+		"other failure": {"echo no; exit 32", "sent already", false},
+		"lost":          {"echo busy; exit 255", "earlier command is unknown", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, "L10", "echo busy; exit 32")
+			for n := 1; n <= 2; n++ {
+				if r, err := f.run(within(t, time.Minute), Guest, unmount, nil); err != nil || r.Exit != 32 {
+					t.Fatalf("attempt %d: %+v, %v", n, r, err)
+				}
+			}
+			if err := os.WriteFile(f.ssh, []byte("#!/bin/sh\necho CALL >> '"+f.log+"'\n"+tc.third+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.run(within(t, time.Minute), Guest, unmount, nil)
+			_, err := f.run(within(t, time.Minute), Guest, unmount, nil)
+			if tc.uncertain {
+				wantUncertain(t, err, tc.want)
+			} else {
+				wantRefused(t, err, tc.want)
+			}
+			if n := len(f.calls(t)); n != 3 {
+				t.Fatalf("ssh ran %d times", n)
+			}
+			for _, file := range []string{"unmount", "unmount.2", "unmount.3"} {
+				if _, err := os.Stat(filepath.Join(f.ledger.dir, "smoke-sent.vol.L10-0."+file+".json")); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
+func TestBusyIsTriedOnlySoOften(t *testing.T) {
+	l := ledger{dir: t.TempDir(), volume: "vol", step: "L10-0"}
+	for n := 1; ; n++ {
+		s, err := l.begin(sentRecord{Command: "unmount"})
+		if n > maxAttempts {
+			wantRefused(t, err, "tried 20 times")
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.end(endedRecord{Sent: true, Exit: 32, Busy: true}); err != nil {
+			t.Fatal(err)
+		}
+		s.release()
+	}
 }

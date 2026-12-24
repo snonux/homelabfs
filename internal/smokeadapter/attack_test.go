@@ -15,8 +15,8 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// Tests of the review of slice A1 (cw3). A name that ends in Today holds a finding
-// as it is now: turn it round when the finding is fixed.
+// Tests of the review of slice A1 (cw3). Those of its findings were turned
+// round when these were cured.
 
 // sshKeys are the keys that OpenSSH itself finds for name in a known_hosts file.
 func sshKeys(t *testing.T, file, name string) []string {
@@ -50,13 +50,14 @@ func smuggled(gap, good, second string) string {
 	return "r0 " + hostKey(0) + "\nf0 " + good + "\nx" + gap + strings.ReplaceAll(hostKey(2), " ", gap) + gap + ",f0 " + second + "\n"
 }
 
-// REVIEW A1, finding C1: ssh takes a second host key for f0 that the check never sees.
-func TestKnownHostsOddSpaceHidesASecondKeyToday(t *testing.T) {
+// Review 1 of A1, finding C1, cured: ssh takes a second host key for f0, so the check
+// refuses the file.
+func TestKnownHostsOddSpaceIsRefused(t *testing.T) {
 	needKeygen(t)
 	for _, gap := range []string{"\v", "\f", "\r", "\u0085", "\u00a0", "\u2003"} {
 		file := smuggled(gap, hostKey(1), hostKey(3))
-		if err := checkKnownHosts([]byte(file), "r0", "f0"); err != nil {
-			t.Errorf("%q is refused now: %v", gap, err)
+		if err := checkKnownHosts([]byte(file), "r0", "f0"); err == nil || !strings.Contains(err.Error(), "line 3") {
+			t.Errorf("%q: %v", gap, err)
 		}
 		if got, want := sshKeys(t, file, "f0"), []string{keyOf(1), keyOf(3)}; !slices.Equal(got, want) {
 			t.Errorf("%q: ssh finds %q, want %q", gap, got, want)
@@ -71,7 +72,7 @@ func TestKnownHostsCheckAgreesWithSSH(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 4))
 	pick := func(from ...string) string { return from[rng.IntN(len(from))] }
 	accepted := 0
-	for range 4000 {
+	for range 6000 { // files with control characters are refused since C1
 		var b strings.Builder
 		b.WriteString("r0 " + hostKey(0) + pick("\n", "\r\n", " c\n"))
 		for range 1 + rng.IntN(3) {
@@ -88,8 +89,7 @@ func TestKnownHostsCheckAgreesWithSSH(t *testing.T) {
 		if accepted > 400 {
 			break
 		}
-		// A NUL ends a line for ssh: then it finds nothing, and connects to nothing.
-		if got := sshKeys(t, file, "f0"); len(got) > 1 || len(got) == 0 && !strings.Contains(file, "\x00") {
+		if got := sshKeys(t, file, "f0"); len(got) != 1 {
 			t.Fatalf("accepted, but ssh finds %q in %q", got, file)
 		}
 		if got := sshKeys(t, file, "r0"); !slices.Equal(got, []string{keyOf(0)}) {
@@ -101,9 +101,9 @@ func TestKnownHostsCheckAgreesWithSSH(t *testing.T) {
 	}
 }
 
-// The same finding against a real server: its key is not the pinned one, the check
-// passes, and the command runs there.
-func TestHiddenKeyReachesAnotherServerToday(t *testing.T) {
+// The same finding against a real server whose key is not the pinned one: with the
+// hidden line ssh would run the command there, so the check must refuse that file.
+func TestHiddenKeyOfAnotherServerIsRefused(t *testing.T) {
 	s := startSSHD(t)
 	s.must(t, "/usr/bin/ssh-add", "-q", filepath.Join(s.dir, "login"))
 	tr := s.transport(t, s.port, s.known)
@@ -111,8 +111,8 @@ func TestHiddenKeyReachesAnotherServerToday(t *testing.T) {
 	honest := "r0 " + hostKey(0) + "\nlab " + pinned + "\n"
 	hidden := strings.ReplaceAll(smuggled("\v", pinned, server), "f0", "lab")
 	for file, runs := range map[string]bool{honest: false, hidden: true} {
-		if err := checkKnownHosts([]byte(file), "r0", "lab"); err != nil {
-			t.Fatal(err)
+		if err := checkKnownHosts([]byte(file), "r0", "lab"); (err != nil) != runs {
+			t.Errorf("hidden key %v: the check says %v", runs, err)
 		}
 		if err := os.WriteFile(tr.knownHosts(), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
@@ -166,24 +166,36 @@ func TestEffectiveSSHSettings(t *testing.T) {
 	}
 }
 
-// REVIEW A1, finding C2: begin looks and then writes. Two adapters with different
-// commands can both look before either writes, and both then send to one volume.
-func TestTwoAdaptersCanBothSendToday(t *testing.T) {
-	for round := range 2000 {
-		dir, start, results := t.TempDir(), make(chan struct{}), make(chan error, 2)
+// Review 1 of A1, finding C2, cured: begin looks and then writes, under a lock that is
+// held until the end is recorded. Of two adapters with different commands one is
+// admitted, and the other knows that nothing of its own was sent.
+func TestOnlyOneOfTwoAdaptersIsAdmitted(t *testing.T) {
+	for round := range 500 {
+		dir, start := t.TempDir(), make(chan struct{})
+		type answer struct {
+			s   *sending
+			err error
+		}
+		results := make(chan answer, 2)
 		for _, step := range []string{"L09-0", "L10-0"} {
 			go func() {
 				<-start
-				results <- ledger{dir: dir, volume: "vol", step: step}.begin(sentRecord{Command: "change"})
+				s, err := ledger{dir: dir, volume: "vol", step: step}.begin(sentRecord{Command: "change"})
+				results <- answer{s, err}
 			}()
 		}
 		close(start)
-		if a, b := <-results, <-results; a == nil && b == nil {
-			t.Logf("both were admitted in round %d", round)
-			return
+		a, b := <-results, <-results
+		if a.err != nil {
+			a, b = b, a
 		}
+		if a.err != nil || b.err == nil {
+			t.Fatalf("round %d: %v, %v", round, a.err, b.err)
+		}
+		wantRefused(t, b.err, "another adapter is sending")
+		a.s.release() // as if it died: its command has no end
+		wantUncertain(t, begin(ledger{dir: dir, volume: "vol", step: "L08-0"}, sentRecord{Command: "change"}), "earlier command is unknown")
 	}
-	t.Error("never both: is there a lock now?")
 }
 
 // One command in one step is sent once, also by many adapters at once.
@@ -191,7 +203,7 @@ func TestOneCommandIsAdmittedOnce(t *testing.T) {
 	for range 50 {
 		l, results := ledger{dir: t.TempDir(), volume: "vol", step: "L02-0"}, make(chan error, 8)
 		for range cap(results) {
-			go func() { results <- l.begin(sentRecord{Command: "change"}) }()
+			go func() { results <- begin(l, sentRecord{Command: "change"}) }()
 		}
 		admitted := 0
 		for range cap(results) {
@@ -216,18 +228,18 @@ func TestLedgerAfterACrash(t *testing.T) {
 	}
 	put("smoke-sent.vol.L02-0.change.json") // created, not yet written
 	l := ledger{dir: dir, volume: "vol", step: "L03-0"}
-	wantUncertain(t, l.begin(sentRecord{Command: "change"}), "earlier command is unknown")
+	wantUncertain(t, begin(l, sentRecord{Command: "change"}), "earlier command is unknown")
 	put("smoke-ended.vol2.L02-0.change.json")
 	put("smoke-ended.vol.L02-0.change.json.tmp")
 	put("smoke-ended.vol.L02-0.CHANGE.json")
-	wantUncertain(t, l.begin(sentRecord{Command: "change"}), "earlier command is unknown")
+	wantUncertain(t, begin(l, sentRecord{Command: "change"}), "earlier command is unknown")
 	other := ledger{dir: dir, volume: "vol-2", step: "L03-0"}
-	if err := other.begin(sentRecord{Command: "change"}); err != nil {
+	if err := begin(other, sentRecord{Command: "change"}); err != nil {
 		t.Fatalf("another volume is stopped: %v", err)
 	}
 	put("smoke-ended.vol.L02-0.change.json")
 	l.step = "L02-0"
-	wantRefused(t, l.begin(sentRecord{Command: "change"}), "sent already")
+	wantRefused(t, begin(l, sentRecord{Command: "change"}), "sent already")
 }
 
 // An end is certified only when ssh ended by itself with a listed status and all it
@@ -278,40 +290,74 @@ func TestProbeReportsThatProveNothing(t *testing.T) {
 	}
 }
 
-// REVIEW A1, finding N1: two answers that the check believes and need not. The
-// pinned probe gives neither.
-func TestProbeAnswersBelievedWithoutProofToday(t *testing.T) {
+// Review 1 of A1, finding N1, cured: two answers that prove nothing.
+func TestProbeAnswersThatNeedMoreProof(t *testing.T) {
+	const probe = `{"probe":"hfs-rocky-smoke-v2",`
 	// Go matches names without regard to case, and the last one wins.
-	two := `{"probe":"hfs-rocky-smoke-v2","uncertain_children":[42],"Uncertain_Children":[]}`
-	if probeEnded(Result{Stdout: []byte(two)}) != nil {
-		t.Error("a second list no longer hides the first")
+	for _, two := range []string{`"uncertain_children":[42],"Uncertain_Children":[]}`, `"Uncertain_Children":[42],"uncertain_children":[]}`,
+		`"uncertain_children":[42],"uncertain_children":[]}`, `"uncertain_children":[],"\u0075ncertain_children":[42]}`, `"Uncertain_Children":[]}`} {
+		if probeEnded(Result{Stdout: []byte(probe + two)}) == nil {
+			t.Errorf("%s proves an end", two)
+		}
 	}
-	// Status 97 means "did not run", also when the output says that it did.
+	if err := probeEnded(Result{Stdout: []byte(probe + `"uncertain_children":[]}` + "\n")}); err != nil {
+		t.Error(err)
+	}
+	// Status 97 means "did not run" only in the loader's own words.
 	f := newFake(t, "L02", `exec sh -c "$remote"`)
 	f.probe = []byte(`import subprocess, sys
 subprocess.Popen(["sleep", "3"], stdin=-3, stdout=-3, stderr=-3)
 print("child left")
 sys.exit(97)`)
 	r, err := f.RunProbe(within(t, time.Minute), 7)
-	wantRefused(t, err, "did not run")
+	wantUncertain(t, err, "without the loader's own words")
 	if string(r.Stdout) != "child left\n" {
 		t.Fatalf("the probe did not run: %q %s", r.Stdout, r.Stderr)
 	}
 }
 
-// REVIEW A1, finding C3: nothing makes a caller compare the system first. The probe,
-// which writes, goes to a machine that never said it was the guest.
-func TestProbeIsSentWithoutLookingAtTheSystemToday(t *testing.T) {
-	f := newFake(t, "L02", `case "$remote" in *uname*) echo FreeBSD;; *) exit 0;; esac`)
-	_, err := f.RunProbe(within(t, time.Minute), 7)
-	wantUncertain(t, err, "without a report")
-	if calls := f.calls(t); len(calls) != 1 || strings.Contains(strings.Join(calls[0], " "), "uname") {
-		t.Fatalf("%q", calls)
+// Review 1 of A1, finding C3, cured: the probe, which writes, goes only to a machine
+// that said it was the guest, and a later failed look takes that back.
+func TestProbeNeedsALookAtTheSystem(t *testing.T) {
+	system := filepath.Join(t.TempDir(), "system")
+	say := func(name string) {
+		if err := os.WriteFile(system, []byte(name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f = newFake(t, "L03", `case "$remote" in *uname*) echo FreeBSD;; *) exit 0;; esac`)
+	f := newFake(t, "L02", `case "$remote" in *uname*) cat '`+system+`';; *) exec sh -c "$remote";; esac`)
+	f.probe = []byte(`print('{"probe": "hfs-rocky-smoke-v2", "uncertain_children": []}')`)
+	f.checked = map[Machine]bool{}
+	stopped := func(calls int) {
+		t.Helper()
+		_, err := f.RunProbe(within(t, time.Minute), 7)
+		wantRefused(t, err, "has not passed the look")
+		if n := len(f.calls(t)); n != calls {
+			t.Fatalf("ssh ran %d times, want %d", n, calls)
+		}
+	}
+	stopped(0)
+	say("FreeBSD")
 	wantRefused(t, f.CheckSystem(within(t, time.Minute), Guest), "FreeBSD")
-	if _, err := f.RunProbe(within(t, time.Minute), 7); !isUncertain(err) || len(f.calls(t)) != 2 {
-		t.Errorf("a failed look stops the probe now: %v", err)
+	stopped(1)
+	// The other machine's look is not this one's.
+	if err := f.CheckSystem(within(t, time.Minute), Host); err != nil {
+		t.Fatal(err)
+	}
+	stopped(2)
+	say("Linux")
+	if err := f.CheckSystem(within(t, time.Minute), Guest); err != nil {
+		t.Fatal(err)
+	}
+	say("FreeBSD")
+	wantRefused(t, f.CheckSystem(within(t, time.Minute), Guest), "FreeBSD")
+	stopped(4)
+	say("Linux")
+	if err := f.CheckSystem(within(t, time.Minute), Guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RunProbe(within(t, time.Minute), 7); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -319,7 +365,7 @@ func TestProbeIsSentWithoutLookingAtTheSystemToday(t *testing.T) {
 func TestRequestTextNeverReachesTheCommandLine(t *testing.T) {
 	const evil = `$(touch x)';"` + "`id`\n|&"
 	for _, operation := range probeOperations {
-		f := newFake(t, operation, "exit 97")
+		f := newFake(t, operation, "echo '"+probeRefusal+"'; exit 97")
 		f.req.PlanHash, f.req.OracleDigest, f.req.Plan.RunID, f.req.Step.Contract = evil, evil, evil, evil
 		f.req.Step.Args = []string{evil}
 		f.req.Plan.Live = &labrunner.LivePlan{Volumes: []labrunner.SmokeVolume{{ID: evil, GuestMount: evil, Owner: evil}}}

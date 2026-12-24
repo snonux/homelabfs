@@ -9,15 +9,20 @@ import (
 // checkKnownHosts accepts a known_hosts file in which each alias has exactly one
 // plain line and no two aliases have the same key. Certificates, revocations,
 // hashed names and patterns are refused anywhere in it: with them, what one line
-// admits cannot be read from the line.
+// admits cannot be read from the line. So is every byte but printable ASCII, space,
+// tab and the line end: ssh ends a field only at a space or a tab, and other white
+// space would let one line look like another to a reader.
 func checkKnownHosts(raw []byte, aliases ...string) error {
 	keys := map[string]string{} // alias to key
 	for n, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSuffix(line, "\r")
+		if strings.ContainsFunc(line, func(r rune) bool { return r != '\t' && (r < ' ' || r > '~') }) {
+			return fmt.Errorf("known_hosts line %d has a character that is not plain ASCII text", n+1)
+		}
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		fields := strings.Fields(line)
+		fields := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' })
 		if len(fields) < 3 || strings.ContainsAny(fields[0], "@|*?![") || line[0] == ' ' || line[0] == '\t' {
 			return fmt.Errorf("known_hosts line %d is not plain names, key type and key", n+1)
 		}

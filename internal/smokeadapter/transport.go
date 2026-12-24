@@ -57,6 +57,9 @@ type command struct {
 	effects bool
 	// proof, if set, looks for more than the status before the end is recorded.
 	proof func(Result) error
+	// busy, if set, reads from a proven end that the command found something in use
+	// and changed nothing, so that a new attempt, with its own number, may follow.
+	busy func(Result) bool
 }
 
 // Transport sends commands to the machines of one step's volume. It is used by one
@@ -69,6 +72,7 @@ type Transport struct {
 	ledger   ledger
 	req      labrunner.SmokeRequest
 	probe    []byte
+	checked  map[Machine]bool // CheckSystem passed
 }
 
 // Open prepares the transport for a request that ReadSmokeRequest accepted. It
@@ -115,7 +119,7 @@ func open(ssh, agent string, known, probe []byte, machines map[Machine]labrunner
 	if err != nil {
 		return nil, refused("%w", err)
 	}
-	t := &Transport{ssh: ssh, agent: agent, dir: dir, machines: machines, req: req, probe: probe,
+	t := &Transport{ssh: ssh, agent: agent, dir: dir, machines: machines, req: req, probe: probe, checked: map[Machine]bool{},
 		ledger: ledger{dir: req.Plan.StateDir, volume: req.Volume, step: req.Step.ID, planHash: req.PlanHash}}
 	if !plainPath.MatchString(dir) {
 		err = fmt.Errorf("temporary directory %q cannot be named in an ssh option", dir)
@@ -170,17 +174,23 @@ func remoteSeconds(ctx context.Context) (int, error) {
 // run sends c once. A nil error means that c ended with one of its own statuses. An
 // uncertain error means that it may have run, may still run, or may never have
 // arrived: ssh gives one status for all of that, also for a refused host key. So a
-// caller sends a read (CheckSystem) before a command with effects.
+// command with effects is sent only to a machine that passed CheckSystem.
 func (t *Transport) run(ctx context.Context, m Machine, c command, stdin []byte) (Result, error) {
 	seconds, err := remoteSeconds(ctx)
 	if err != nil {
 		return Result{}, err
 	}
+	var record *sending
 	if c.effects {
+		if !t.checked[m] {
+			return Result{}, refused("%s: the %s has not passed the look at its system", c.name, m)
+		}
 		sum := sha256.Sum256(stdin)
-		if err := t.ledger.begin(sentRecord{Command: c.name, Machine: string(m), StdinSHA256: hex.EncodeToString(sum[:])}); err != nil {
+		record, err = t.ledger.begin(sentRecord{Command: c.name, Machine: string(m), StdinSHA256: hex.EncodeToString(sum[:])})
+		if err != nil {
 			return Result{}, err
 		}
+		defer record.release()
 	}
 	line := fmt.Sprintf("timeout -k %d %d %s", killSeconds, seconds, c.line)
 	r, started, err := t.exec(ctx, t.argv(t.machines[m], line), stdin)
@@ -196,8 +206,8 @@ func (t *Transport) run(ctx context.Context, m Machine, c command, stdin []byte)
 			return r, uncertain("%s on the %s: %w", c.name, m, perr)
 		}
 	}
-	if c.effects {
-		if lerr := t.ledger.end(c.name, endedRecord{Sent: started, Exit: r.Exit}); lerr != nil {
+	if record != nil {
+		if lerr := record.end(endedRecord{Sent: started, Exit: r.Exit, Busy: started && c.busy != nil && c.busy(r)}); lerr != nil {
 			return r, uncertain("%s on the %s: its end is not on record: %w", c.name, m, lerr)
 		}
 	}

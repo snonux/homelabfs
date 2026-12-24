@@ -13,8 +13,12 @@
 //   - The end of a remote command is known only if ssh reports an exit status that
 //     this command uses to certify its end. Everything else (a lost connection, a
 //     deadline, too much output, any other status) is uncertain.
-//   - Nothing here sends a command again. A command with effects is recorded in the
-//     controller's state directory before it is sent, and one whose end is not
+//   - A command with effects goes only to a machine whose system was looked at.
+//   - Nothing here sends a command again whose end is unknown or that did its work. A
+//     command that ended without changing anything, because something was in use, may
+//     be tried again as a new attempt with its own number.
+//   - A command with effects is recorded in the controller's state directory before it
+//     is sent, under a lock for its volume, and one whose end is not
 //     recorded stops every later one with effects on that volume, also in a later
 //     process, until an operator has looked and recorded the end (reads go on).
 package smokeadapter

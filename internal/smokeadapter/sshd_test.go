@@ -139,6 +139,7 @@ print(json.dumps({"probe": "hfs-rocky-smoke-v2", "uncertain_children": [], "root
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tr.Close() })
+	tr.checked[Guest] = true // what a wrong login or key does also without the look
 	return tr
 }
 
@@ -170,6 +171,10 @@ func TestRealSSHD(t *testing.T) {
 		if s.ran("wrongkey") {
 			t.Error("the command ran")
 		}
+		tr := s.transport(t, s.port, s.read(t, "other.pub"))
+		wantUncertain(t, tr.CheckSystem(within(t, time.Minute), Guest), "Host key verification failed")
+		_, err = tr.run(within(t, time.Minute), Guest, s.touch("wrongkey", ""), nil)
+		wantRefused(t, err, "has not passed the look")
 	})
 	t.Run("system", func(t *testing.T) {
 		tr := s.transport(t, s.port, s.known)
