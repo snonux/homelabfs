@@ -38,14 +38,15 @@ extended by hand, over the real roles:
 |---|---|---|
 | MKDIR | OK | closed |
 | UNLINK naming the right object | OK | closed |
-| UNLINK naming another object | `IO`; O: "grant claim differs from the submitted request" | **stays open**: other writes are refused |
+| UNLINK naming another object | `IO`; O: "grant claim differs from the submitted request" | **still open** 0.3 s after the answer; the test did not renew the session |
 
-So a simple extension of the table would let a race between two clients block the volume.
+So a simple extension of the table would let a race between two clients block
+all writes, at least until O's session ends and comes back (slice 2a then declines the grant; by reading).
 
 **The claims:** `Planner: k.plan` is right. "G-09 for class 2 documents, both ways" was too
 wide: two operations. "Refuses every application write" is true of the adapter and of a daemon
-without the key only. "What is left may be only class 1" is wrong: six more mutations and
-SETATTR are left, and class 1 is not needed. "No task names them" was outdated: `9d5` slices 2b and 6e do.
+without the key only. "What is left may be only class 1" is wrong: eight more mutations
+are left (table above), and class 1 is not needed. "No task names them" was outdated: `9d5` slices 2b and 6e do.
 
 ## 2. What can start without the rest
 
