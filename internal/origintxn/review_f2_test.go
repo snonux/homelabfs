@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
 
@@ -396,34 +397,65 @@ func before(in RecoverInput, all []record.NormalAuthority) RecoverInput {
 
 // F2. C is dead since before the second authority was installed, so its disk cannot have a word about
 // it. A ends with one open grant in its ledger. Every other disk is there, and no byte is lost.
-func TestReviewF2ShowsANodeGoneBeforeTheAuthorityStopsRecovery(t *testing.T) {
+// With the proof of C's end it decides; without it, or with a trace of C, it waits.
+func TestReviewF2ANodeGoneBeforeTheAuthorityDoesNotStopRecovery(t *testing.T) {
 	t.Parallel()
 	w := newSyncWorld(scenarios[0].begin(t))
 	w.end()
 	w.gone[w.lc.Node] = true
-	w.successor(w.evidence(w.input(w.next(w.la, w.lb)), all)) // a planned change: A and B sealed their copies
+	next, fence := w.next(w.la, w.lb), record.Hash{0xff, 1}
+	next.FenceLineage = append(slices.Clone(next.FenceLineage), fence)
+	w.successor(w.evidence(w.input(next), all)) // a planned change: A and B sealed their copies
 	w.open()
 	w.crash(w.la)
 	in := w.evidence(w.input(w.next(w.la, w.lb)), all)
-	if _, err := Recover(in); !errors.Is(err, ErrWaiting) {
-		t.Fatalf("cured; turn this test round: %v", err)
-	} else {
-		t.Log(err)
+	hash, err := record.NormalAuthorityHash(next)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The same input without the ledger, though the sealed disk shows that there are grants: no word of it.
+	c := slices.IndexFunc(in.Equivalents, func(e Equivalent) bool { return e.Authority == hash && e.Missing == w.lc.Node })
+	at := slices.IndexFunc(in.Witnesses, func(x Witness) bool { return x.Authority == hash && x.Disk.Node == w.lb.Node })
+	stream := w.journals(w.lc.Node, w.v[0])
+	for name, x := range map[string]struct {
+		fence record.Hash
+		names *selection.Statement
+		want  error
+	}{
+		"proven":                      {fence: fence},
+		"an empty copy alone":         {want: ErrWaiting},
+		"a fence after the authority": {fence: record.Hash{0xff, 2}, want: ErrWaiting},
+		"a disk names a frame of C":   {fence, &selection.Statement{Stream: stream, Frame: &record.NormalRef{Stream: stream, Sequence: 1}}, ErrWaiting},
+		"a disk names C's end":        {fence, &selection.Statement{Stream: stream, Through: 1}, ErrWaiting},
+	} {
+		one := in
+		one.Equivalents, one.Witnesses = slices.Clone(in.Equivalents), slices.Clone(in.Witnesses)
+		one.Equivalents[c].Fence = x.fence
+		if x.names != nil {
+			one.Witnesses[at].Disk.Statements = append(slices.Clone(one.Witnesses[at].Disk.Statements), *x.names)
+		}
+		r, err := Recover(one)
+		if !errors.Is(err, x.want) {
+			t.Errorf("%s: %v, want %v", name, err, x.want)
+		} else if err == nil && (w.kept(r) != nil || len(r.Unledgered()) != 0) {
+			t.Errorf("%s: %v, no ledger for %d authorities", name, w.kept(r), len(r.Unledgered()))
+		}
+	}
+	in.Equivalents[c].Fence = fence
+	// The same input without the ledger, though the sealed disk shows that there are grants.
 	in.Witnesses = slices.Clone(in.Witnesses)
 	for i := range in.Witnesses {
 		in.Witnesses[i].Ledger = nil
 	}
-	if r, err := Recover(in); err != nil || w.kept(r) != nil {
-		t.Fatalf("a forgotten ledger is noticed; turn this test round: %v", err)
+	if _, err := Recover(in); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("a forgotten ledger: %v, want waiting", err)
 	}
 }
 
 // F3. B ends while a slot is open. All disks are there, so the slot has no effect, and the successor
 // serves. Later W's disk dies; everything of W is in copies that were kept. The open slot of the first
-// authority, long decided, is asked again, and now it waits.
-func TestReviewF2ShowsADecidedSlotIsOpenAgain(t *testing.T) {
+// authority, long decided, is asked again. The successor's chosen grants rest on the history without
+// it, so it does not wait; without such a grant it does.
+func TestReviewF2ADecidedSlotIsNotAskedAgain(t *testing.T) {
 	t.Parallel()
 	w := newSyncWorld(scenarios[0].begin(t))
 	for w.seq.serial < 9 {
@@ -443,16 +475,56 @@ func TestReviewF2ShowsADecidedSlotIsOpenAgain(t *testing.T) {
 	if _, err := Recover(w.evidence(again, func(ref record.NormalRef) bool { return ref.Stream.Epoch != 7 })); err != nil {
 		t.Fatalf("without W's disk, and the slot not in the ledger: %v", err)
 	}
-	if _, err := Recover(w.evidence(again, all)); !errors.Is(err, ErrWaiting) {
-		t.Fatalf("cured; turn this test round: %v", err)
-	} else {
-		t.Log(err)
+	r, err := Recover(w.evidence(again, all))
+	if err != nil || w.kept(r) != nil {
+		t.Fatalf("without W's disk: %v", err)
+	}
+	if want, err := Recover(w.evidence(again, func(ref record.NormalRef) bool { return ref.Stream.Epoch != 7 })); err != nil || want.baseline != r.baseline {
+		t.Fatalf("another history than without the open grant: %v", err)
+	}
+	// The first authority alone, as the recovery had it that decided, but without W's disk.
+	alone := before(w.evidence(again, all), again.Predecessors)
+	alone.Journals = slices.Clone(alone.Journals)
+	for i, j := range alone.Journals {
+		alone.Journals[i].Frames = slices.DeleteFunc(slices.Clone(j.Frames), func(raw []byte) bool { return w.decoded(raw).ref.Stream.Epoch != 7 })
+	}
+	alone.Equivalents = slices.DeleteFunc(slices.Clone(alone.Equivalents), func(e Equivalent) bool { return e.Authority != alone.Witnesses[0].Authority })
+	if _, err := Recover(alone); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("no later grant: %v", err)
+	}
+}
+
+// The proof is the choice of a grant of the later authority. A successor that was installed and
+// has only issued one does not settle the slot.
+func TestReviewF2AnOpenLaterGrantDecidesNothing(t *testing.T) {
+	t.Parallel()
+	for _, chosen := range []bool{false, true} {
+		w := newSyncWorld(scenarios[0].begin(t))
+		for w.seq.serial < 9 {
+			if !w.go1() {
+				t.Fatal("too short")
+			}
+		}
+		w.open()
+		w.crash(w.lb)
+		w.successor(w.evidence(w.input(w.next(w.la, w.lb)), all))
+		for first := w.open(); chosen && !w.chosen(first); {
+			if !w.go1() {
+				t.Fatal("not chosen")
+			}
+		}
+		in := w.input(w.next(w.la, w.lb)) // a planned change: every copy of the second authority is there
+		in.Journals = slices.DeleteFunc(slices.Clone(in.Journals), func(j Journal) bool { return j.Node == w.lw.Node })
+		in = w.evidence(in, all)
+		if _, err := Recover(in); chosen && err != nil || !chosen && !errors.Is(err, ErrWaiting) {
+			t.Errorf("chosen %v: %v", chosen, err)
+		}
 	}
 }
 
 // A's node is gone with its disk; B has the copy of A's own journal. W lost its end. Nobody has the
-// ledger, and Recover does not say so.
-func TestReviewF2ShowsALostLedgerIsNotReported(t *testing.T) {
+// ledger. Recover does not wait for it, and says so by name each time.
+func TestReviewF2ALostLedgerIsReported(t *testing.T) {
 	t.Parallel()
 	w, rid, _ := answered(t, 0)
 	w.crash(w.la)
@@ -463,6 +535,9 @@ func TestReviewF2ShowsALostLedgerIsNotReported(t *testing.T) {
 	for lost := 0; lost < len(whole); lost++ {
 		journalOf(t, base, w.lw.Node).Frames = whole[:len(whole)-lost]
 		r, err := Recover(w.evidence(base, all))
+		if hash, _ := record.NormalAuthorityHash(w.a); err == nil && !slices.Equal(r.Unledgered(), []record.Hash{hash}) {
+			t.Fatalf("%d frames lost: no word of the ledger", lost)
+		}
 		switch {
 		case err != nil:
 			refused++
@@ -475,8 +550,8 @@ func TestReviewF2ShowsALostLedgerIsNotReported(t *testing.T) {
 		}
 	}
 	t.Logf("%d keep the commit, %d refused, %d without it and without an error, from %d lost frames on", kept, refused, silent, first)
-	if silent == 0 {
-		t.Fatal("cured; turn this test round")
+	if kept == 0 || silent == 0 {
+		t.Fatal("the lengths do not reach both")
 	}
 }
 

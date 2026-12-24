@@ -103,7 +103,7 @@ func TestAnsweredTransactionIsNeverLostSilently(t *testing.T) {
 	t.Parallel()
 	cases := 0
 	for scenario := range 2 {
-		for lost := 1; lost < 5; lost++ {
+		for _, lost := range []int{1, 2, 3, 4, 18, 24, 30} { // from 18 on the decision is gone as well
 			w, rid, ok := answeredThenCut(t, scenario, lost)
 			if !ok {
 				continue
@@ -121,62 +121,64 @@ func TestAnsweredTransactionIsNeverLostSilently(t *testing.T) {
 			}
 		}
 	}
-	if cases < 8 {
+	if cases < 14 {
 		t.Fatalf("only %d cases", cases)
 	}
 }
 
-// A had synced only the beginning of its ledger. Recover may miss the transaction only where
-// nothing on any disk is left of what the origin lost.
+// A had synced only the beginning of its ledger, which the protocol allows at any time. Three
+// lost frames are the result only: whatever the ledger's length, the commit is in the history as
+// an open one, or recovery refuses. With the decision lost too, the commit may be missing only
+// where nothing on any disk names what the origin lost.
 func TestPartOfTheLedgerStillShowsTheLoss(t *testing.T) {
 	t.Parallel()
-	w, rid, ok := answeredThenCut(t, 0, 3)
-	if !ok {
-		t.Fatal("no such case")
-	}
-	whole := w.chain()
-	var highest uint64
-	for ref := range whole {
-		highest = max(highest, ref.Sequence)
-	}
-	in := w.input(w.next(w.la, w.lb))
-	var end uint64
-	for _, x := range in.Witnesses {
-		for _, e := range x.Disk.Ends {
-			if x.Disk.Node == w.lw.Node {
-				end = max(end, e.Through)
+	for _, lost := range []int{3, 24} {
+		w, rid, ok := answeredThenCut(t, 0, lost)
+		if !ok {
+			t.Fatal("no such case")
+		}
+		whole := w.chain()
+		var highest uint64
+		for ref := range whole {
+			highest = max(highest, ref.Sequence)
+		}
+		in := w.input(w.next(w.la, w.lb))
+		end := map[record.OriginStream]uint64{}
+		for _, raw := range w.logs[w.lw].durable {
+			ref := w.decoded(raw).ref
+			end[ref.Stream] = max(end[ref.Stream], ref.Sequence)
+		}
+		gone, open, refused := 0, 0, 0
+		for synced := uint64(0); synced <= highest; synced++ {
+			part := map[record.NormalRef][]byte{}
+			for ref, raw := range whole {
+				if ref.Sequence <= synced {
+					part[ref] = raw
+				}
 			}
-		}
-	}
-	silent, refused := 0, 0
-	for synced := uint64(0); synced <= highest; synced++ {
-		part := map[record.NormalRef][]byte{}
-		for ref, raw := range whole {
-			if ref.Sequence <= synced {
-				part[ref] = raw
+			in.Witnesses = w.witness(w.a, part)
+			r, err := Recover(in)
+			switch {
+			case err != nil:
+				refused++
+				continue
+			case hasCommit(r, rid):
+				open++
+				continue
 			}
-		}
-		in.Witnesses = w.witness(w.a, part)
-		r, err := Recover(in)
-		if err != nil {
-			refused++
-			continue
-		}
-		if keeps(r, rid) {
-			continue
-		}
-		silent++
-		for _, x := range in.Witnesses {
-			for _, st := range x.Disk.Statements {
-				if st.Stream.Origin == w.lw.Node && st.Through > end {
-					t.Fatalf("%d frames of the ledger: frame %d is named and the loss is not seen", synced, st.Through)
+			gone++
+			for _, x := range in.Witnesses {
+				for _, st := range x.Disk.Statements {
+					if st.Stream.Origin == w.lw.Node && st.Through > end[st.Stream] {
+						t.Fatalf("%d frames of the ledger: frame %d is named and the loss is not seen", synced, st.Through)
+					}
 				}
 			}
 		}
-	}
-	t.Logf("%d lengths of the ledger: %d refused, %d without any trace", highest+1, refused, silent)
-	if refused == 0 || silent == 0 {
-		t.Fatal("the ledger's lengths do not reach both")
+		t.Logf("%d frames lost, %d lengths of the ledger: %d refused, %d with the commit, %d without it and without any trace", lost, highest+1, refused, open, gone)
+		if refused == 0 || lost == 3 && gone != 0 || lost == 24 && (gone == 0 || open != 0) {
+			t.Fatal("not what these losses can do")
+		}
 	}
 }
 

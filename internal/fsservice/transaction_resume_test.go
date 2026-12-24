@@ -316,6 +316,11 @@ func TestTransactionTakeoverWithoutTheOwnersDisk(t *testing.T) {
 		}
 		lost(&in)
 		in.Retain = func(_ context.Context, e []origintxn.Equivalent) error { kept = e; return nil }
+		if n == end { // once: A's ledger went with its disk, and the result says so
+			if h, err := RecoverTransactions(t.Context(), in); err != nil || !slices.Equal(h.Unledgered(), []record.Hash{f.view.AuthorityHash()}) {
+				t.Fatalf("a lost ledger is not reported: %v", err)
+			}
+		}
 		if err := f.serve(next, in); err != nil {
 			t.Fatalf("message %d: %v", n, err)
 		}

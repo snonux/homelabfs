@@ -11,7 +11,9 @@ import (
 // origin's disk loses its end and A's memory is gone. Recover holds the short journal
 // against the other disks. It counts how often a told commit is silently not in the
 // recovered history, and in how many of these another disk still names a lost frame. Before
-// the cure (F2) that was 6 of 6.
+// the cure (F2) that was 6 of 6. These six did not lose the commit: with so few frames only the
+// result is gone, and the successor finishes the open commit (review of F2). See
+// TestPartOfTheLedgerStillShowsTheLoss for losses that reach the decision.
 func TestReviewRecoverRefusesToLoseATransactionThatWasAnswered(t *testing.T) {
 	rid := func(w *world) record.RequestID { return record.RequestID{Session: w.session, Number: 2} }
 	silent, named, refused := 0, 0, 0

@@ -48,13 +48,80 @@ func (e *evidence) witnesses(in RecoverInput) error {
 	return nil
 }
 
+// open returns the only grant behind the last chosen slot, if it is the next one and there
+// is exactly one.
+func (c *lineage) open() (ref record.NormalRef, one bool) {
+	last := uint64(0)
+	for ref := range c.chosen {
+		last = max(last, c.grants[ref].header.Slot.Serial)
+	}
+	behind := map[record.NormalRef]uint64{}
+	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
+		if serial := g.header.Slot.Serial; serial > last {
+			behind[g.ref], ref = serial, g.ref
+		}
+	}
+	return ref, len(behind) == 1 && behind[ref] == last+1
+}
+
+// decidedLater reports whether a later authority was started from the history with hash
+// baseline: a grant that was chosen under it rests on that. A grant that nobody chose is not
+// enough, and neither is an authority that chose nothing: it is passed over.
+func (c *lineage) decidedLater(baseline record.Hash) bool {
+	for _, next := range c.later {
+		if len(next.chosen) == 0 {
+			baseline = next.digest(baseline)
+			continue
+		}
+		for ref := range next.chosen {
+			if next.grants[ref].header.Baseline != baseline {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// fencedBefore reports whether node was positively fenced before c was installed, see
+// Equivalent.Fence. A trace of the node under c refutes that.
+func (c *lineage) fencedBefore(in RecoverInput, node record.UUID) bool {
+	own := func(s record.OriginStream) bool { return s.Origin == node }
+	if node == c.authority.Sequencer.Node || node == c.authority.OwnerPartner.Node ||
+		slices.ContainsFunc(c.ends, func(e selection.End) bool { return own(e.Stream) }) {
+		return false
+	}
+	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
+		if g.header.OriginLaunch.Node == node {
+			return false
+		}
+	}
+	for _, d := range c.disks {
+		if slices.ContainsFunc(d.Statements, func(s selection.Statement) bool { return own(s.Stream) && (s.Through > 0 || s.Frame != nil) }) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
+		return e.Missing == node && e.Authority == c.hash && len(e.Frames) == 0 && e.Fence != (record.Hash{}) && slices.Contains(c.authority.FenceLineage, e.Fence)
+	})
+}
+
+// copied reports whether the memory holder of node sealed a copy for c.
+func (c *lineage) copied(in RecoverInput, node record.UUID) bool {
+	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash })
+}
+
+// unledgered reports whether the ledger is missing and not all copies are there instead.
+func (c *lineage) unledgered(in RecoverInput) bool {
+	disk := slices.ContainsFunc(c.disks, func(d selection.Disk) bool { return d.Node == c.authority.Sequencer.Node })
+	return !disk && slices.ContainsFunc(c.authority.Admitted, func(n record.UUID) bool { return !c.copied(in, n) })
+}
+
 // survey puts the disks into the input of Select, and returns the nodes whose disk is gone:
 // a copy replaces their journal. Any other node without a sealed disk makes Select wait,
 // unless the holders of all origins sealed their copies.
 func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID]bool, error) {
-	copied := func(node record.UUID) bool {
-		return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash })
-	}
+	copied := func(node record.UUID) bool { return c.copied(in, node) }
 	all := !slices.ContainsFunc(c.authority.Admitted, func(n record.UUID) bool { return !copied(n) })
 	out.Admitted, out.Disks = c.authority.Admitted, slices.Clone(c.disks)
 	gone := map[record.UUID]bool{}
@@ -71,6 +138,10 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 		case all:
 			out.Disks = append(out.Disks, c.complete(selection.Disk{Node: node}))
 		case copied(node) && !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }):
+			if c.fencedBefore(in, node) { // its disk has no word about c
+				out.Disks = append(out.Disks, selection.Disk{Node: node})
+				continue
+			}
 			gone[node] = true
 		}
 	}
@@ -98,7 +169,7 @@ func (c *lineage) complete(d selection.Disk) selection.Disk {
 }
 
 // whole refuses a journal, with the copy of it if there is one, that is without a frame of
-// its sealed disk.
+// its sealed disk, and a ledger that is without a grant of its sequencer's disk.
 func (c *lineage) whole(d selection.Disk) error {
 	for _, e := range d.Ends {
 		have := map[uint64]record.NormalRef{}
@@ -111,6 +182,10 @@ func (c *lineage) whole(d selection.Disk) error {
 				if have[n] != ref {
 					return fmt.Errorf("%w: frame %d of origin %x is on its sealed disk and not in its journal", ErrWaiting, n, d.Node[:4])
 				}
+			}
+			if d.Node == c.authority.Sequencer.Node && (ref.Kind == record.NormalGrantKind || phaseKind(ref.Kind)) &&
+				!slices.ContainsFunc(c.ledger, func(g grant) bool { return g.ref == ref }) {
+				return fmt.Errorf("%w: grant %d is on the sealed disk of the sequencer and not in the ledger", ErrWaiting, n)
 			}
 		}
 	}

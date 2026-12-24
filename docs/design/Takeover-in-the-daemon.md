@@ -115,7 +115,7 @@ Open after the review of T4 (`REVIEW-ad5-t4.md`; its own numbers, not those abov
 | T4 review | What is missing | Due |
 |---|---|---|
 | F1 | `survey.Seal` takes a journal that the reader did not hand in for one that is empty. The reader must name every own journal, also an empty one; `Seal` then waits if a grant names an own journal that is not listed. An end that the reader leaves out as torn must come as a mark | before the first code that reads a disk for `Seal` (T8) |
-| F2 | Built on `ad5-origintxn`: each grant in `origintxn.Recover` goes through `Select`, next to the sealed disks and A's ledger. Nobody makes these from a real disk yet | before anything outside of tests calls `RecoverTransactions` |
+| F2 | Built on `ad5-origintxn`: each grant in `origintxn.Recover` goes through `Select`, next to the sealed disks and A's ledger ([rules](../spec/Transactions/03-sn20-schemas-sn23-phases.md), "The other disks"). Nobody makes these, or the fence of a node that was gone before, from a real disk yet; `Unledgered` has no reader | before anything outside of tests calls `RecoverTransactions` |
 | F3 | After a trim, a frame below the first one left that another disk names makes every restart wait. The last released frame must be handed in and compared there | before the first trim under an authority that may be recovered with this code |
 
 ## Crashes and lost messages
