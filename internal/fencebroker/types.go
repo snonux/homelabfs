@@ -43,6 +43,9 @@ var (
 	ErrHistory = errors.New("fencebroker: history does not support the answer")
 	// ErrUnproven: a recovery launch would lose the missing proof about the launch before.
 	ErrUnproven = errors.New("fencebroker: the launch before is not proven to have ended")
+	// ErrNewer: a whole audit record of a kind that only a newer build knows. It may forbid
+	// a launch, so it refuses as much as damage does, but it is neither damage nor an incident.
+	ErrNewer = errors.New("fencebroker: record written by a newer build")
 	// ErrCorrupt: a durable broker record does not decode.
 	ErrCorrupt = errors.New("fencebroker: corrupt broker record")
 )

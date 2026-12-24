@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -145,37 +146,67 @@ func TestTheSmallestStepBackCostsOneRequest(t *testing.T) {
 	}
 }
 
-// Finding J2: a build meets an audit record of a newer one. Refusing is right, but it is
-// the word for a damaged store, and a broker of that build writes an incident of the guest into the
-// audit, which stays. Event 11 stands for the next new one, as 10 does for the build on
-// main. When this fails the gap is closed: turn it round.
-func TestKnownGapANewerRecordIsCalledDamage(t *testing.T) {
-	t.Parallel()
-	r := unproven(t, true)
+// newer adds a record of the next build to the audit, about another guest.
+func (r *rig) newer(change func([]byte) []byte) {
+	r.t.Helper()
 	n := uint64(len(r.audit())) + 1
 	w := &writer{}
 	w.u64(n)
 	w.u8(uint8(EventProofGivenUp) + 1)
 	w.hash(record.Hash{1})
-	w.uuid(uid(0x11)) // about another guest
+	w.uuid(uid(0x11))
 	w.u8(0)
 	w.time(wireTime(t0))
 	w.blob([]byte("something new"))
-	if err := r.store.Put(auditPath(n), frame(magicAudit, w.b)); err != nil {
-		t.Fatal(err)
+	w.u8(7) // a field that this build does not know
+	if err := r.store.Put(auditPath(n), change(frame(magicAudit, w.b))); err != nil {
+		r.t.Fatal(err)
 	}
-	if err := r.b.CheckLaunch(uid(0x10), freshLaunch()); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("%v: the gap is closed", err)
-	}
-	if _, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 2))); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("%v: the gap is closed", err)
-	}
-	raw, err := r.store.Get(auditPath(n + 1))
-	if err != nil {
-		t.Fatalf("%v: nothing was written: the gap is closed", err)
-	}
-	if a, err := decodeAudit(raw); err != nil || a.Event != EventIncident || a.VM != uid(0x10) {
-		t.Errorf("%+v %v: the gap is closed", a, err)
+}
+
+// Finding J2b, closed: an audit record of a newer build refuses everything, but by its own
+// name, and the older broker writes nothing beside it. A damaged one stays damage.
+func TestANewerRecordIsNoDamage(t *testing.T) {
+	t.Parallel()
+	for _, damaged := range []bool{false, true} {
+		r := unproven(t, true)
+		r.newer(func(b []byte) []byte {
+			if damaged {
+				b[len(b)-1] ^= 1
+			}
+			return b
+		})
+		names, err := r.store.List("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, other := ErrNewer, ErrCorrupt
+		if damaged {
+			want, other = other, want
+		}
+		submit := func(raw []byte) error { _, err := r.b.Submit(t.Context(), raw); return err }
+		wrongRun := request(t, 0, 3)
+		wrongRun.Run = uid(0x7a)
+		for name, err := range map[string]error{
+			"launch":        r.b.CheckLaunch(uid(0x10), freshLaunch()),
+			"grant":         r.authorize(freshLaunch()),
+			"give up":       r.giveUp(oldLaunch(0)),
+			"guard":         r.b.Current(uid(0x10), codec.GuardBinding{}),
+			"new request":   submit(encode(t, request(t, 0, 2))),
+			"old request":   submit(encode(t, request(t, 0, 1))),
+			"wrong request": submit(encode(t, wrongRun)),
+			"store check":   CheckRecords(r.store, uid(0x10)),
+		} {
+			if name == "wrong request" && damaged {
+				continue // refused for its run, and recorded
+			}
+			if !errors.Is(err, want) || errors.Is(err, other) || errors.Is(err, ErrIncident) {
+				t.Errorf("damaged %v, %s: %v", damaged, name, err)
+			}
+		}
+		if after, err := r.store.List(""); err != nil || !damaged && len(after) != len(names) {
+			t.Errorf("%d records before, %d after: %v", len(names), len(after), err)
+		}
 	}
 }
 

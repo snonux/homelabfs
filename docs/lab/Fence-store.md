@@ -150,7 +150,8 @@ create it again.
 Any `ErrIncident` or `ErrCorrupt` of the broker, or a `records:` line with
 `FAIL`, is an incident. One damaged record, such as a gap in the audit numbers,
 can refuse the launches of all three guests, also of one never fenced. That is
-intended.
+intended. **No incident:** *record written by a newer build*. Nothing is damaged; put the
+[newest build](#replace-the-programs) in.
 
 1. Start no guest and send no stop. Leave the guests as they are: one that runs
    keeps running, one that is stopped stays stopped.
@@ -439,6 +440,12 @@ As root on f3:
 5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
    match. The allowlist does not name the helper and stays.
 
+**The way back closes** as soon as a broker of the new build wrote a record that the old one does not know, for
+example *proof given up*, or an UNKNOWN of a launch that was never revoked. If you do not know whether one
+did, run `store-check` directly after the way back: if the old program then says that the store is corrupt or that a
+record is of a newer build, nothing is lost. Move the `.old` files to the evidence folder and put the **new** programs in again, from step 1 on. Only `store-check` of
+the newest build decides whether a store is damaged.
+
 **Way back,** only if at least one `mv` of step 3 ran; before that the old programs still
 stand. Step 1 holds here too. Compare `sha256 -q` of both `.old` files with the digests of
 step 2: a copy that was cut short must not be installed. Then, as root on f3:
@@ -456,7 +463,7 @@ sync)
 ```
 
 It may be run again after a break. `store-check` then shows the two old digests and every
-line `ok`. Enrolments made with the new helper no longer match. Older ones do, unless f3
+line `ok`, unless the way back was closed already (above). Enrolments made with the new helper no longer match. Older ones do, unless f3
 or the guest has started again since: then a new `preflight` of all three guests.
 
 After either way move the `.old` files to the run's evidence folder before the next

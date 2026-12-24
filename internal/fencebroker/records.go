@@ -269,6 +269,9 @@ func decodeAudit(b []byte) (AuditRecord, error) {
 	}
 	r := &reader{b: p}
 	a := AuditRecord{Sequence: r.u64(), Event: AuditEvent(r.u8()), Request: r.hash(), VM: r.uuid(), Attempts: r.u8(), Time: r.time()}
+	if !r.bad && a.Event > EventProofGivenUp { // what follows may have another layout
+		return AuditRecord{}, fmt.Errorf("%w: audit record %d is of kind %d", ErrNewer, a.Sequence, a.Event)
+	}
 	a.Detail = string(r.blob(maxReason))
 	if !r.done() || !a.valid() {
 		return AuditRecord{}, fmt.Errorf("%w: audit record", ErrCorrupt)

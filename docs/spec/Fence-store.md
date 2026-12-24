@@ -58,6 +58,10 @@ These are manual incidents, with no stop, no result and no launch:
   has fewer recovery grants than the audit;
 - the stored ordinal is below that of an operation (checked for requests).
 
+An audit record whose frame and checksum are right but whose kind this build does not know gives
+`ErrNewer`, "written by a newer build" (J2). It refuses the same, for it may forbid a launch, but it is neither
+damage nor an incident, and nothing is written beside it. Builds from before this rule call it corrupt.
+
 While an operation is open no launch of its VM starts, and a recovery grant
 counts only with its own audit record. That is the newest grant record of the VM,
 and its detail reads `grant N launch UUID incarnation UUID` with the values of
