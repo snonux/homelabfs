@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -170,6 +171,16 @@ func (p Plan) validateSmokeVolumes() error {
 	return p.checkSmokeEndpoints()
 }
 
+// SmokeHostRoot holds the host directories of all smoke runs. It must survive a boot:
+// FreeBSD empties /var/run at each one.
+const SmokeHostRoot = "/var/db/homelabfs-smoke"
+
+// SmokeHostDir is the run-owned directory of a volume on its owner.
+func SmokeHostDir(runID, volume string) string { return SmokeHostRoot + "/" + runID + "/" + volume }
+
+// packagesDigest is the form in which this repository's plans name a package list.
+var packagesDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // validateSmokeVolume binds one volume to its replicas, guest, host and mount.
 func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	replicas := map[string]bool{}
@@ -182,7 +193,7 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	if !replicas[v.Owner] {
 		return errors.New("local primary must belong to replica set")
 	}
-	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != "/var/run/homelabfs/smoke/"+v.ID || v.Export != smokeExport {
+	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != SmokeHostDir(p.RunID, v.ID) || v.Export != smokeExport {
 		return errors.New("live mount, host directory and export must use the dedicated smoke namespace")
 	}
 	if err := checkSmokeServer(v); err != nil {
@@ -190,6 +201,9 @@ func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
 	}
 	if t.Name != v.Guest || t.Host != v.Owner || t.InitialState != "Running" || t.Address == "" || t.Kernel == "" || t.Packages == "" {
 		return errors.New("live inventory must identify each already running Rocky guest and colocated FreeBSD owner")
+	}
+	if !packagesDigest.MatchString(t.Packages) {
+		return fmt.Errorf("%s: packages must be sha256: and 64 lower-case hexadecimal digits: %q", t.Name, t.Packages)
 	}
 	if r.Name != v.ID || r.Kind != "smoke-volume" || r.Target != v.Guest || r.Location != v.GuestMount || r.MaxBytes != v.MaxBytes {
 		return errors.New("live resources must exactly match approved smoke volumes")

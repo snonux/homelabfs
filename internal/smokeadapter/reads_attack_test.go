@@ -1,31 +1,20 @@
 package smokeadapter
 
-// Attacks of the review of slice A2 (REVIEW-cw3-a2.md). A name that ends in Today holds
-// a finding as it is now and is to be turned round with its fix.
+// Attacks of the review of slice A2. Its findings are cured; the tests that held them
+// (C1 to C3, N1 to N6) now hold the cure.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
-
-// ask runs the lab like lab.run, but no other test can start a program while the fake
-// ssh is open for writing ("text file busy").
-func (l *lab) ask(t *testing.T) (labrunner.SmokeReceipt, error) {
-	t.Helper()
-	syscall.ForkLock.RLock()
-	l.write(t)
-	syscall.ForkLock.RUnlock()
-	return l.adapter.handle(within(t, time.Minute), l.req)
-}
 
 // twoVolumes adds a second volume on machines of its own. The fake ssh takes every
 // machine but r0 for a host, so the second guest r1 is seen as FreeBSD and refused.
@@ -40,17 +29,15 @@ func twoVolumes(t *testing.T) *lab {
 	p.Live.Volumes = append(p.Live.Volumes, v)
 	p.Targets = append(p.Targets, p.Targets[0])
 	l.pin(t, "keys", "r0 "+hostKey(0)+"\nf0 "+hostKey(1)+"\nr1 "+hostKey(2)+"\nf1 "+hostKey(3)+"\n")
-	l.pin(t, "deployment", fmt.Sprintf(`{"schema":"hfs-smoke-authorization-v1","run_id":"run","candidate_sha256":%q,"machines":[
-		{"guest":"r0","guest_address":"192.0.2.10","owner":"f0","owner_address":"192.0.2.20"},
-		{"guest":"r1","guest_address":"192.0.2.11","owner":"f1","owner_address":"192.0.2.21"}]}`, digest("the binary")))
+	l.authorize(t)
 	return l
 }
 
-// C1: the second volume's machines were never asked for versions or headroom, but the
-// receipt calls both proven, because the first volume's were seen.
-func TestUnseenVolumeCountsAsProvenToday(t *testing.T) {
+// C1: the second volume's machines were never asked for versions or headroom, so what was
+// seen of the first volume proves neither.
+func TestUnseenVolumeIsNotProven(t *testing.T) {
 	l := twoVolumes(t)
-	r, err := l.ask(t)
+	r, err := l.run(t)
 	if err != nil || r.Success {
 		t.Fatalf("%+v, %v", r, err)
 	}
@@ -61,29 +48,29 @@ func TestUnseenVolumeCountsAsProvenToday(t *testing.T) {
 		if strings.Contains(string(r.Evidence[check]), `"f1"`) {
 			t.Fatalf("%s was seen on f1: %s", check, r.Evidence[check])
 		}
-		if !slices.Contains(r.Checks, check) {
-			t.Errorf("fixed: %s is no longer proven by one volume of two; turn this test round", check)
+		if _, why, _ := strings.Cut(r.Message, check+" ("); slices.Contains(r.Checks, check) || !strings.Contains(why, "f1: not looked at") {
+			t.Errorf("%s is proven by one volume of two: %q, %q", check, r.Checks, r.Message)
 		}
 	}
 }
 
-// C2: only preflight reads the authorization. L01 contacts both machines and starts the
-// daemon's binary without one.
-func TestL01NeedsNoAuthorizationToday(t *testing.T) {
+// C2: L01 reads the authorization itself and contacts nobody without one.
+func TestL01NeedsTheAuthorization(t *testing.T) {
 	l := newLab(t, "L01")
 	l.pin(t, "deployment", "no")
 	l.adapter.stage1 = func(labrunner.Plan) error { return errors.New("not passed") }
-	if _, err := l.ask(t); err != nil {
-		t.Fatal(err)
+	r, err := l.run(t)
+	if err != nil || r.Success || !r.Terminal || len(r.Checks) != 0 || !strings.Contains(r.Message, "deployment-authorized (") || !strings.Contains(r.Message, "stage1-candidate-pass (") {
+		t.Errorf("%+v, %v", r, err)
 	}
-	if !slices.ContainsFunc(l.calls(t), func(c string) bool { return strings.HasPrefix(c, "host "+daemonBinary) }) {
-		t.Error("fixed: L01 did not reach the owner; turn this test round")
+	if calls := l.calls(t); len(calls) != 0 {
+		t.Errorf("L01 contacted a machine: %q", calls)
 	}
 }
 
-// N1: the record names a machine by name and address only. With another port, user or
-// host key it is still "the same machine".
-func TestAuthorizationIgnoresTheRestOfTheEndpointToday(t *testing.T) {
+// N1: the record names the whole endpoint: with another port, user or host key it is
+// about another machine.
+func TestAuthorizationNamesTheWholeEndpoint(t *testing.T) {
 	for name, change := range map[string]func(*lab){
 		"port":     func(l *lab) { l.req.Plan.Live.Volumes[0].HostSSH.Port = 2022 },
 		"user":     func(l *lab) { l.req.Plan.Live.Volumes[0].HostSSH.User = "root" },
@@ -91,23 +78,23 @@ func TestAuthorizationIgnoresTheRestOfTheEndpointToday(t *testing.T) {
 	} {
 		l := newLab(t, "preflight")
 		change(l)
-		if r, err := l.ask(t); err != nil || !slices.Contains(r.Checks, "deployment-authorized") {
-			t.Errorf("fixed: another %s is refused (%q, %v); turn this test round", name, r.Message, err)
+		if r, err := l.run(t); err != nil || slices.Contains(r.Checks, "deployment-authorized") || len(l.calls(t)) != 0 {
+			t.Errorf("another %s is accepted (%q, %v)", name, r.Message, err)
 		}
 	}
 }
 
-// N2: names inside "machines" are not held to be exact: the last spelling wins, so a
-// reader sees another machine than the adapter.
-func TestAuthorizationNamesAMachineTwiceToday(t *testing.T) {
+// N2: a name that is there twice inside "machines" is refused: a reader could see
+// another machine than the adapter.
+func TestAuthorizationNamesAMachineTwice(t *testing.T) {
 	l := newLab(t, "preflight")
 	raw, err := l.req.Plan.ReadArtifact("deployment", 1<<16)
 	if err != nil {
 		t.Fatal(err)
 	}
 	l.pin(t, "deployment", strings.Replace(string(raw), `{"guest":"r0"`, `{"guest":"r9","Guest":"r0"`, 1))
-	if r, err := l.ask(t); err != nil || !slices.Contains(r.Checks, "deployment-authorized") {
-		t.Errorf("fixed: refused (%q, %v); turn this test round", r.Message, err)
+	if r, err := l.run(t); err != nil || slices.Contains(r.Checks, "deployment-authorized") || !strings.Contains(r.Message, "there twice") || len(l.calls(t)) != 0 {
+		t.Errorf("accepted (%q, %v)", r.Message, err)
 	}
 }
 
@@ -129,7 +116,7 @@ func TestAuthorizationOddRecords(t *testing.T) {
 	} {
 		l := newLab(t, "preflight")
 		l.pin(t, "deployment", record)
-		r, err := l.ask(t)
+		r, err := l.run(t)
 		if err != nil || slices.Contains(r.Checks, "deployment-authorized") || len(l.calls(t)) != 0 {
 			t.Errorf("%s: %q, %q, %v", name, r.Checks, l.calls(t), err)
 		}
@@ -138,7 +125,7 @@ func TestAuthorizationOddRecords(t *testing.T) {
 
 // Whatever single answer is odd, its check is not proven and there is a receipt.
 func TestOddOutputProvesNothing(t *testing.T) {
-	const memory, disk = "host sysctl -n hw.pagesize vm.stats.vm.v_free_count", "host df -Pk /var/run"
+	const memory, disk = "host sysctl -n hw.pagesize vm.stats.vm.v_free_count", "host df -Pk /var/db/homelabfs-smoke"
 	const mounts, packages = "guest cat /proc/self/mountinfo", "guest " + packageQuery
 	const head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
 	for name, tc := range map[string]struct {
@@ -183,7 +170,7 @@ func TestOddOutputProvesNothing(t *testing.T) {
 			t.Fatalf("%s: no such command", name)
 		}
 		l.answers[tc.command] = answer{out: tc.out}
-		r, err := l.ask(t)
+		r, err := l.run(t)
 		if err != nil || !r.Terminal || r.Success || slices.Contains(r.Checks, tc.check) {
 			t.Errorf("%s: checks %q, message %q, %v", name, r.Checks, r.Message, err)
 		}
@@ -191,43 +178,71 @@ func TestOddOutputProvesNothing(t *testing.T) {
 }
 
 // N3: the table has the one good mount, but a later mount on its parent directory hides
-// it: the guest path leads elsewhere. Only the probe would notice.
-func TestHiddenMountPassesTheTableCheckToday(t *testing.T) {
+// it: the guest path leads elsewhere, and the table check says so without the probe.
+func TestHiddenMountFailsTheTableCheck(t *testing.T) {
 	l := newLab(t, "L01")
 	l.answers["guest cat /proc/self/mountinfo"] = answer{out: otherLine + nfsLine(t) + "41 22 0:60 / " + filepath.Dir(labMount) + " rw - tmpfs tmpfs rw\n"}
-	if r, err := l.ask(t); err != nil || !slices.Contains(r.Checks, "nfs-mount-options") {
-		t.Errorf("fixed: a hidden mount is refused (%q, %v); turn this test round", r.Message, err)
+	if r, err := l.run(t); err != nil || slices.Contains(r.Checks, "nfs-mount-options") || !strings.Contains(r.Message, "hides the one at") {
+		t.Errorf("a hidden mount is accepted (%q, %v)", r.Message, err)
 	}
 }
 
-// N4: a field that the daemon did not name counts as a good one.
-func TestSilentDaemonIsReadyToday(t *testing.T) {
-	l := newLab(t, "L01")
-	l.answers["host "+daemonBinary+" nfs-status --config "+labConfig] = answer{out: `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true}` + "\n"}
-	l.answers["host "+daemonBinary+" status --config "+labConfig] = answer{out: `{"node_id":"n","volumes":[{"volume_id":"v","generation":"g","state":"BLOCKED","State":"SERVING"}]}` + "\n"}
-	if r, err := l.ask(t); err != nil || !slices.Contains(r.Checks, "owner-ready") {
-		t.Errorf("fixed: %q, %v; turn this test round", r.Message, err)
+// N4: an answer that leaves out a field, or names one twice, does not make a daemon ready.
+func TestSilentDaemonIsNotReady(t *testing.T) {
+	nfs, status, inspect := "host "+daemonBinary+" nfs-status --config "+labConfig, "host "+daemonBinary+" status --config "+labConfig, "host "+daemonBinary+" inspect --config "+labConfig
+	for name, tc := range map[string]struct{ command, out, want string }{
+		"nfs-status without domain_closed": {nfs, `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true}`, "does not say domain_closed"},
+		"status without hooks":             {status, strings.Replace(labStatus, `,"test_hooks_enabled":false`, "", 1), "does not say test_hooks_enabled"},
+		"status without faults":            {status, strings.Replace(labStatus, `"enabled_faults":[],`, "", 1), "does not say enabled_faults"},
+		"faults null":                      {status, strings.Replace(labStatus, `"enabled_faults":[]`, `"enabled_faults":null`, 1), "does not say enabled_faults"},
+		"volume without a wait reason":     {status, strings.Replace(labStatus, `"wait_reason":"",`, "", 1), "does not say wait_reason"},
+		"another spelling":                 {status, strings.Replace(labStatus, `"state"`, `"State"`, 1), "does not say state"},
+		"state named twice":                {status, strings.Replace(labStatus, `"state":"SERVING"`, `"state":"BLOCKED","State":"SERVING"`, 1), "there twice"},
+		"position without a generation":    {status, strings.Replace(labStatus, `"volume":"v","generation":"g"`, `"volume":"v"`, 1), "does not say generation"},
+		"inspect without a node":           {inspect, `{"volume_id":"v","generation":"g"}`, "does not say node_id"},
+	} {
+		l := newLab(t, "L01")
+		if l.answers[tc.command].out == tc.out+"\n" {
+			t.Fatalf("%s: nothing was changed", name)
+		}
+		l.answers[tc.command] = answer{out: tc.out + "\n"}
+		if r, err := l.run(t); err != nil || slices.Contains(r.Checks, "owner-ready") || !strings.Contains(r.Message, tc.want) {
+			t.Errorf("%s: %q, %v", name, r.Message, err)
+		}
 	}
 }
 
-// N5: a line of any length from a machine goes into the receipt, which must fit the
-// driver's evidence limit: beyond it a known failure becomes an uncertain one.
-func TestReceiptGrowsWithTheOutputToday(t *testing.T) {
-	l := newLab(t, "L01")
-	l.answers["guest cat /proc/self/mountinfo"] = answer{out: strings.Repeat("\x01", 200<<10) + "\n"}
-	r, err := l.ask(t)
-	if err != nil || r.Success {
-		t.Fatalf("%+v, %v", r, err)
-	}
-	if len(r.Message) < 512<<10 {
-		t.Errorf("fixed: the message has only %d bytes; turn this test round", len(r.Message))
+// N5: however much a machine prints, the receipt stays small enough for the driver's
+// evidence limit: beyond it a known failure becomes an uncertain one.
+func TestReceiptStaysSmall(t *testing.T) {
+	const mounts = "guest cat /proc/self/mountinfo"
+	long := strings.Repeat("\x01", 200<<10)
+	for name, tc := range map[string]struct{ command, out string }{
+		"no mount table":  {mounts, long + "\n"},
+		"a long option":   {mounts, otherLine + strings.Replace(nfsLine(t), "rw,", "rw,"+long+",", 1)},
+		"many mounts":     {mounts, otherLine + strings.Repeat(nfsLine(t), 400)},
+		"long wait":       {"host " + daemonBinary + " status --config " + labConfig, strings.Replace(labStatus, `"wait_reason":""`, `"wait_reason":"`+strings.Repeat("<", 200<<10)+`"`, 1) + "\n"},
+		"a long name":     {"host " + daemonBinary + " status --config " + labConfig, `{"` + strings.Repeat("a", 200<<10) + `":1}` + "\n"},
+		"a long kernel":   {"guest uname -r", long + "\n"},
+		"a long uname -s": {"guest uname -s", long + "\n"},
+	} {
+		l := newLab(t, "L01")
+		l.answers[tc.command] = answer{out: tc.out}
+		r, err := l.run(t)
+		raw, merr := json.Marshal(r)
+		if err != nil || merr != nil || r.Success || !r.Terminal || len(raw) > 64<<10 {
+			t.Errorf("%s: %d bytes, %v, %v", name, len(raw), err, merr)
+		}
 	}
 }
 
 // An uncertain end behind a known failure in one joined error must not be lost.
-func TestUncertainBehindARefusalToday(t *testing.T) {
-	if isUncertain(errors.Join(refused("known"), uncertain("unknown"))) {
-		t.Error("fixed: turn this test round")
+func TestUncertainBehindARefusal(t *testing.T) {
+	if !isUncertain(errors.Join(refused("known"), uncertain("unknown"))) || !isUncertain(fmt.Errorf("both: %w", errors.Join(refused("known"), refused("x: %w", uncertain("unknown"))))) {
+		t.Error("the second of two errors is lost")
+	}
+	if isUncertain(errors.Join(refused("known"), errors.New("other"))) || isUncertain(nil) {
+		t.Error("a known end is taken for an uncertain one")
 	}
 	if !isUncertain(errors.Join(uncertain("unknown"), refused("known"))) {
 		t.Error("the first of two errors is lost")
@@ -241,7 +256,7 @@ func TestEveryStatusOfARead(t *testing.T) {
 	const command = "guest uname -r"
 	for _, exit := range []int{0, 1, 2, 3, 64, 97, 125, 126, 127, 129, 137, 141, 143, 254} {
 		l.answers[command] = answer{out: "5.14.0-test\n", exit: exit}
-		r, err := l.ask(t)
+		r, err := l.run(t)
 		known := slices.Contains([]int{0, 1, 2, 127}, exit)
 		if known != (err == nil) || !known && !isUncertain(err) || slices.Contains(r.Checks, "versions") != (exit == 0) {
 			t.Errorf("status %d: %q, %v", exit, r.Checks, err)
@@ -261,7 +276,7 @@ func TestReadsCarryNoPlanText(t *testing.T) {
 				p.Artifacts[i].Version = "MARK"
 			}
 		}
-		if _, err := l.ask(t); err != nil {
+		if _, err := l.run(t); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(l.log)
@@ -273,16 +288,30 @@ func TestReadsCarryNoPlanText(t *testing.T) {
 
 // C3: what the daemon itself prints, shortened from a run of the built binary. The
 // generation in "volumes" is new at every start; the volume's own, which inspect names,
-// is the one in "source_position". So a daemon that is in order is refused.
-func TestRealDaemonIsNeverReadyToday(t *testing.T) {
+// is the one in "source_position".
+func TestRealDaemonIsReady(t *testing.T) {
 	const node, volume = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	const history, serving = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
 	l := newLab(t, "L01")
 	l.answers["host "+daemonBinary+" status --config "+labConfig] = answer{out: fmt.Sprintf(`{"node_id":%q,"volumes":[{"volume_id":%q,"generation":%q,"state":"SERVING","wait_reason":"","normal_publication":false,"source_position":{"volume":%q,"generation":%q,"configuration":"c","epoch":1,"sequence":2},"backing_slots":0,"sync_position":null,"async_position":null}],"enabled_faults":[],"test_hooks_enabled":false}`,
 		node, volume, serving, volume, history) + "\n"}
 	l.answers["host "+daemonBinary+" inspect --config "+labConfig] = answer{out: fmt.Sprintf(`{"format_version":1,"profile":"p","node_id":%q,"volume_id":%q,"generation":%q}`, node, volume, history) + "\n"}
-	r, err := l.ask(t)
-	if err != nil || slices.Contains(r.Checks, "owner-ready") || !strings.Contains(r.Message, "name different volumes") {
-		t.Errorf("fixed: %q, %q, %v; turn this test round", r.Checks, r.Message, err)
+	r, err := l.run(t)
+	if err != nil || !slices.Contains(r.Checks, "owner-ready") {
+		t.Errorf("%q, %q, %v", r.Checks, r.Message, err)
+	}
+}
+
+// Names are compared in every object at any depth, as encoding/json compares them.
+func TestExactObject(t *testing.T) {
+	deep := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
+	for text, good := range map[string]bool{
+		`{}`: true, `{"a":1,"b":{"a":1},"c":[{"a":1},{"a":2}],"d":"a"}`: true, `{"a":` + deep + `}`: true, `{"a":["a","a"]}`: true, ` {"a":null} ` + "\n": true,
+		`{"a":1,"A":2}`: false, `{"b":{"a":1,"a":2}}`: false, `{"c":[0,[{"a":1,"A":{}}]]}`: false, `{"kelvin":1,"\u212aelvin":2}`: false, `{"a":{"b":1},"a":2}`: false,
+		`{"a":"\u0061","\u0061":1}`: false, ``: false, `null`: false, `[]`: false, `1`: false, `{"a":1`: false, `{"a":1}}`: false, `{"a":1}{}`: false, `{"a" 1}`: false,
+	} {
+		if _, err := exactObject([]byte(text)); (err == nil) != good {
+			t.Errorf("%.60s: %v", text, err)
+		}
 	}
 }

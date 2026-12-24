@@ -5,6 +5,8 @@ package nodemount
 
 import (
 	"fmt"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,6 +14,7 @@ import (
 // mountEntry is one line of a mountinfo file.
 type mountEntry struct {
 	ID        int
+	Parent    int    // ID of the mount that this one is on
 	Device    string // major:minor
 	Root      string
 	Target    string
@@ -34,7 +37,11 @@ func parseMountinfo(raw string) ([]mountEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("malformed mountinfo line %q", line)
 		}
-		out = append(out, mountEntry{ID: id, Device: l[2], Root: unescape(l[3]), Target: unescape(l[4]),
+		parent, err := strconv.Atoi(l[1])
+		if err != nil {
+			return nil, fmt.Errorf("malformed mountinfo line %q", line)
+		}
+		out = append(out, mountEntry{ID: id, Parent: parent, Device: l[2], Root: unescape(l[3]), Target: unescape(l[4]),
 			Options: strings.Split(l[5], ","), FSType: r[0], Source: unescape(r[1]), SBOptions: strings.Split(r[2], ",")})
 	}
 	return out, nil
@@ -65,6 +72,9 @@ type GuestMount struct {
 	Source       string
 	Options      []string // per mount
 	SuperOptions []string // per superblock
+	// Hidden is true if the path leads elsewhere, because another mount is over this one
+	// or over a directory above it.
+	Hidden bool
 }
 
 // MountsAt returns every mount that a mountinfo table lists at target, in the
@@ -77,8 +87,47 @@ func MountsAt(table, target string) ([]GuestMount, error) {
 	var out []GuestMount
 	for _, e := range entries {
 		if e.Target == target {
-			out = append(out, GuestMount{ID: e.ID, Device: e.Device, Root: e.Root, Type: e.FSType, Source: e.Source, Options: e.Options, SuperOptions: e.SBOptions})
+			out = append(out, GuestMount{ID: e.ID, Device: e.Device, Root: e.Root, Type: e.FSType, Source: e.Source, Options: e.Options, SuperOptions: e.SBOptions, Hidden: hidden(entries, e)})
 		}
 	}
 	return out, nil
+}
+
+// hidden reports whether a walk along e's path ends in another mount than e. Upwards from
+// e, the last mount over the nearest directory above must each time be the one that the
+// mount below it is on.
+func hidden(entries []mountEntry, e mountEntry) bool {
+	if top, ok := topAt(entries, e.Target); !ok || top.ID != e.ID {
+		return true
+	}
+	for range entries { // more steps than mounts would be a loop
+		if e.Target == "/" {
+			return false
+		}
+		if i := slices.IndexFunc(entries, func(o mountEntry) bool { return o.ID == e.Parent && o.Target == e.Target }); i >= 0 {
+			e = entries[i] // e is stacked on it; the way to it is the same
+			continue
+		}
+		above, ok := mountEntry{}, false
+		for dir := path.Dir(e.Target); !ok; dir = path.Dir(dir) {
+			if above, ok = topAt(entries, dir); !ok && (dir == "/" || dir == ".") {
+				return true
+			}
+		}
+		if above.ID != e.Parent {
+			return true
+		}
+		e = above
+	}
+	return true
+}
+
+// topAt is the last mount of the table at target.
+func topAt(entries []mountEntry, target string) (mountEntry, bool) {
+	for _, e := range slices.Backward(entries) {
+		if e.Target == target {
+			return e, true
+		}
+	}
+	return mountEntry{}, false
 }

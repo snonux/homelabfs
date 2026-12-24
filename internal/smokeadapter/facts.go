@@ -22,8 +22,10 @@ import (
 const (
 	// daemonBinary is where the deployed daemon is installed (deploy/nfs-supervise).
 	daemonBinary = "/usr/local/bin/homelabfs"
-	// hostRunDir holds the host directories of all smoke volumes.
-	hostRunDir = "/var/run"
+	// maxText is how much of a machine's output goes into one reason of a message, and
+	// maxSeen how much structured evidence one check may have. The driver takes a receipt
+	// beyond its evidence limit for an uncertain end.
+	maxText, maxSeen = 1000, 16 << 10
 )
 
 // readEnds are the statuses after which a read has ended: 1 and 2 are failures of the
@@ -84,7 +86,7 @@ func (t *Transport) guestVersions(ctx context.Context, want labrunner.Target) (g
 	lines = lines[:len(lines)-1]
 	slices.Sort(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "")))
-	v.PackagesSHA256, v.Packages = hex.EncodeToString(sum[:]), len(lines)
+	v.PackagesSHA256, v.Packages = "sha256:"+hex.EncodeToString(sum[:]), len(lines)
 	if v.Kernel != want.Kernel || v.PackagesSHA256 != want.Packages {
 		return v, refused("the guest runs kernel %q with packages %s, the plan names %q and %q", v.Kernel, v.PackagesSHA256, want.Kernel, want.Packages)
 	}
@@ -125,11 +127,11 @@ func (t *Transport) hostVersions(ctx context.Context, want labrunner.Artifact) (
 	return v, nil
 }
 
-// headroom is what the owner has free. Only free pages count: inactive pages and the
-// ARC can be reclaimed, but not at once.
+// headroom is what the owner has free. Only free pages count. The ARC gives memory
+// back too, but nothing says how much for certain, so a healthy ZFS host may fail.
 type headroom struct {
 	FreeMemoryBytes int64  `json:"free_memory_bytes"`
-	Filesystem      string `json:"filesystem"` // of hostRunDir
+	Filesystem      string `json:"filesystem"` // of labrunner.SmokeHostRoot
 	FreeDiskBytes   int64  `json:"free_disk_bytes"`
 }
 
@@ -144,7 +146,7 @@ func (t *Transport) headroom(ctx context.Context, want labrunner.Budget) (headro
 		return h, refused("memory of the owner: %w", err)
 	}
 	h.FreeMemoryBytes = n[0] * n[1]
-	out, err = t.read(ctx, Host, "disk", "df -Pk "+hostRunDir)
+	out, err = t.read(ctx, Host, "disk", "df -Pk "+labrunner.SmokeHostRoot)
 	if err != nil {
 		return h, err
 	}
@@ -157,6 +159,9 @@ func (t *Transport) headroom(ctx context.Context, want labrunner.Budget) (headro
 		return h, refused("disk of the owner: %w", err)
 	}
 	h.Filesystem, h.FreeDiskBytes = fields[0], n[0]<<10
+	if h.Filesystem == "tmpfs" || strings.HasPrefix(h.Filesystem, "/dev/md") {
+		return h, refused("%s of the owner is on a memory disk: %s", labrunner.SmokeHostRoot, h.Filesystem)
+	}
 	if h.FreeMemoryBytes < want.HostHeadroomBytes || h.FreeDiskBytes < want.DiskBytes {
 		return h, refused("the owner has %d bytes of memory and %d of disk free, the plan needs %d and %d", h.FreeMemoryBytes, h.FreeDiskBytes, want.HostHeadroomBytes, want.DiskBytes)
 	}
@@ -194,6 +199,11 @@ func (t *Transport) guestMounts(ctx context.Context, v labrunner.SmokeVolume) ([
 	if err != nil {
 		return nil, refused("%w", err)
 	}
+	for _, m := range found {
+		if len(fmt.Sprint(m)) > maxSeen/4 {
+			return nil, refused("the guest's mount at %s has a line that is too long", v.GuestMount)
+		}
+	}
 	return found, nil
 }
 
@@ -209,6 +219,52 @@ type daemonFacts struct {
 	} `json:"inspect"`
 }
 
+// said are the names without which an answer is refused: decoded, a missing one looks
+// like false or empty. The daemon itself leaves out writes_refused if nothing is refused.
+var said = map[string][]string{
+	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed"},
+	"status":     {"node_id", "volumes", "enabled_faults", "test_hooks_enabled"},
+	"volume":     {"volume_id", "state", "wait_reason", "source_position"},
+	"position":   {"volume", "generation"},
+	"inspect":    {"node_id", "volume_id", "generation"},
+}
+
+// says checks that raw is one object with every name of said[what], spelled so.
+func says(what string, raw []byte) (map[string]json.RawMessage, error) {
+	object, err := exactObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	for _, name := range said[what] {
+		if value, ok := object[name]; !ok || string(value) == "null" {
+			return nil, fmt.Errorf("%s: the answer does not say %s", what, name)
+		}
+	}
+	return object, nil
+}
+
+// saysAll is says for an answer of the daemon and, in status, for its volumes.
+func saysAll(command string, raw []byte) error {
+	object, err := says(command, raw)
+	if err != nil || command != "status" {
+		return err
+	}
+	var volumes []json.RawMessage
+	if err := json.Unmarshal(object["volumes"], &volumes); err != nil {
+		return err
+	}
+	for _, v := range volumes {
+		volume, err := says("volume", v)
+		if err == nil {
+			_, err = says("position", volume["source_position"])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // plainID is what a shell takes literally in a path.
 var plainID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
@@ -216,7 +272,8 @@ var plainID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 // and the login user must be the daemon's own: the commands check that.
 func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemonFacts, error) {
 	var d daemonFacts
-	if !plainID.MatchString(v.ID) || v.HostDir != hostRunDir+"/homelabfs/smoke/"+v.ID {
+	run := t.req.Plan.RunID
+	if !plainID.MatchString(run) || !plainID.MatchString(v.ID) || v.HostDir != labrunner.SmokeHostDir(run, v.ID) {
 		return d, refused("not a smoke volume's host directory: %q", v.HostDir)
 	}
 	for _, q := range []struct {
@@ -227,8 +284,8 @@ func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemon
 		if err != nil {
 			return d, err
 		}
-		if _, err := exactObject([]byte(out)); err != nil {
-			return d, refused("%s: %w", q.command, err)
+		if err := saysAll(q.command, []byte(out)); err != nil {
+			return d, refused("%w", err)
 		}
 		if err := json.NewDecoder(bytes.NewReader([]byte(out))).Decode(q.to); err != nil {
 			return d, refused("%s: %w", q.command, err)
@@ -258,7 +315,11 @@ func (d daemonFacts) ready(v labrunner.SmokeVolume) error {
 	if d.Status.TestHooksEnabled || len(d.Status.EnabledFaults) != 0 {
 		return refused("the daemon has test hooks or faults enabled")
 	}
-	if d.Volume.VolumeID == "" || d.Volume.VolumeID != s.VolumeID || d.Volume.Generation != s.Generation || d.Volume.NodeID != d.Status.NodeID {
+	// The generation of status itself is new at every start; the volume's own is in its
+	// source position.
+	at := s.SourcePosition
+	if at == nil || d.Volume.VolumeID == "" || d.Volume.VolumeID != s.VolumeID || d.Volume.VolumeID != at.Volume ||
+		d.Volume.Generation == "" || d.Volume.Generation != at.Generation || d.Volume.NodeID == "" || d.Volume.NodeID != d.Status.NodeID {
 		return refused("the running daemon and its volume directory name different volumes")
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
@@ -31,10 +32,44 @@ type authorization struct {
 }
 
 type authorizedMachine struct {
-	Guest        string `json:"guest"`
-	GuestAddress string `json:"guest_address"`
-	Owner        string `json:"owner"`
-	OwnerAddress string `json:"owner_address"`
+	Guest string `json:"guest"`
+	authorizedGuest
+	Owner string `json:"owner"`
+	authorizedOwner
+}
+
+// The host keys are fingerprints as ssh-keygen -l shows them.
+type authorizedGuest struct {
+	Address string `json:"guest_address"`
+	Port    int    `json:"guest_port"`
+	User    string `json:"guest_user"`
+	HostKey string `json:"guest_host_key"`
+}
+
+type authorizedOwner struct {
+	Address string `json:"owner_address"`
+	Port    int    `json:"owner_port"`
+	User    string `json:"owner_user"`
+	HostKey string `json:"owner_host_key"`
+}
+
+// authorizedMachines are the machines of a plan as its record must name them.
+func authorizedMachines(p labrunner.Plan) ([]authorizedMachine, error) {
+	known, err := p.ReadArtifact(p.Live.KnownHosts, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := hostKeys(known, aliases(p)...)
+	if err != nil {
+		return nil, err
+	}
+	var all []authorizedMachine
+	for _, v := range p.Live.Volumes {
+		g, o := v.GuestSSH, v.HostSSH
+		all = append(all, authorizedMachine{v.Guest, authorizedGuest{g.Address, g.Port, g.User, fingerprint(keys[g.HostKeyAlias])},
+			v.Owner, authorizedOwner{o.Address, o.Port, o.User, fingerprint(keys[o.HostKeyAlias])}})
+	}
+	return all, nil
 }
 
 // authorized reads the record and holds it to the plan: the same run, candidate and
@@ -53,9 +88,9 @@ func authorized(p labrunner.Plan) (authorization, error) {
 	if err := d.Decode(&a); err != nil {
 		return a, refused("deployment evidence: %w", err)
 	}
-	var want []authorizedMachine
-	for _, v := range p.Live.Volumes {
-		want = append(want, authorizedMachine{v.Guest, v.GuestSSH.Address, v.Owner, v.HostSSH.Address})
+	want, err := authorizedMachines(p)
+	if err != nil {
+		return a, refused("%w", err)
 	}
 	if a.Schema != authorizationSchema || a.RunID != p.RunID || a.CandidateSHA256 != candidate(p).SHA256 || !slices.Equal(a.Machines, want) {
 		return a, refused("deployment evidence is about another run, candidate or set of machines")
@@ -71,19 +106,30 @@ func candidate(p labrunner.Plan) labrunner.Artifact {
 	return p.Artifacts[i]
 }
 
-// preflight checks the inputs and then reads both machines of every volume. If the
-// candidate or its authorization is not in order, no machine is contacted.
-func (a adapter) preflight(ctx context.Context, req labrunner.SmokeRequest, f findings) error {
-	c := candidate(req.Plan)
-	record, err := authorized(req.Plan)
-	if err := errors.Join(
-		f.note("stage1-candidate-pass", "candidate", map[string]string{"version": c.Version, "sha256": c.SHA256}, a.stage1(req.Plan)),
-		f.note("deployment-authorized", "record", record, err)); err != nil {
-		return err
+// authorize checks the inputs without which no machine is contacted, whatever the
+// operation: the candidate, its authorization and the plan's time. Only cleanup may
+// follow after the plan has expired, as in the runner (Plan.CheckApproval). Nothing here
+// is remote, so nothing is uncertain.
+func (a adapter) authorize(req labrunner.SmokeRequest, f findings) bool {
+	const stage1, record = "stage1-candidate-pass", "deployment-authorized"
+	p, c := req.Plan, candidate(req.Plan)
+	seen, err := authorized(p)
+	_ = f.note(stage1, "candidate", map[string]string{"version": c.Version, "sha256": c.SHA256}, a.stage1(p))
+	_ = f.note(record, "record", seen, err)
+	if now := time.Now(); now.Before(p.Created) || now.After(p.Expires) && req.Step.Phase != "cleanup" {
+		f.lacks(record, "the plan is not valid now")
 	}
+	return len(f.missing[stage1])+len(f.missing[record]) == 0
+}
+
+// preflight reads both machines of every volume.
+func (a adapter) preflight(ctx context.Context, req labrunner.SmokeRequest, f findings, _ *labrunner.SmokeReceipt) error {
 	f.lacks("health-before", noHostHealth)
-	if len(f.missing["stage1-candidate-pass"])+len(f.missing["deployment-authorized"]) != 0 {
-		return nil
+	for _, v := range req.Plan.Live.Volumes {
+		f.needs("pinned-ssh", v.Guest, v.Owner)
+		f.needs("versions", v.Guest, v.Owner)
+		f.needs("headroom", v.Owner)
+		f.needs("health-before", v.Guest)
 	}
 	for i, v := range req.Plan.Live.Volumes {
 		if err := a.preflightVolume(ctx, req, v, req.Plan.Targets[i], f); err != nil {

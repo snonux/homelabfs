@@ -1,10 +1,10 @@
 package smokeadapter
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -141,8 +141,17 @@ func uncertain(format string, args ...any) error {
 	return &labrunner.Error{Category: "infrastructure", Uncertain: true, Err: fmt.Errorf(format, args...)}
 }
 
-// isUncertain reports whether err leaves open what a remote command did.
+// isUncertain reports whether err, or any error joined or wrapped in it, leaves open what
+// a remote command did.
 func isUncertain(err error) bool {
-	var e *labrunner.Error
-	return errors.As(err, &e) && e.Uncertain
+	if e, ok := err.(*labrunner.Error); ok && e.Uncertain { // errors.As would stop at the first of several
+		return true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isUncertain)
+	case interface{ Unwrap() error }:
+		return isUncertain(e.Unwrap())
+	}
+	return false
 }

@@ -32,8 +32,12 @@ type lab struct {
 }
 
 const (
-	labConfig = "/var/run/homelabfs/smoke/hfs-smoke-run-f0/config.json"
+	labConfig = "/var/db/homelabfs-smoke/run/hfs-smoke-run-f0/config.json"
 	labMount  = "/mnt/hfs-smoke/hfs-smoke-run-f0"
+	// Shortened from what the built daemon prints. "at-start" is new at every start.
+	labStatus = `{"node_id":"n","volumes":[{"volume_id":"v","generation":"at-start","state":"SERVING","wait_reason":"","normal_publication":false,` +
+		`"source_position":{"volume":"v","generation":"g","configuration":"c","epoch":1,"sequence":2},"backing_slots":0,"sync_position":null,"async_position":null}],` +
+		`"enabled_faults":[],"test_hooks_enabled":false}`
 	otherLine = "22 1 8:1 / / rw - xfs /dev/a rw\n"
 )
 
@@ -70,8 +74,9 @@ func labWithAgent(t *testing.T, operation string) *lab {
 	l := &lab{log: filepath.Join(dir, "calls"), req: testRequest(t, operation)}
 	l.adapter = adapter{ssh: filepath.Join(dir, "ssh"), stage1: func(labrunner.Plan) error { return nil }}
 	p := &l.req.Plan
+	p.Created, p.Expires = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	p.RunID, p.Budget = "run", labrunner.Budget{HostHeadroomBytes: 4 << 30, DiskBytes: 1 << 30}
-	p.Targets = []labrunner.Target{{Name: "r0", Host: "f0", Kernel: "5.14.0-test", Packages: digest("a-0:1-1.x\nb-0:1-1.x\n")}}
+	p.Targets = []labrunner.Target{{Name: "r0", Host: "f0", Kernel: "5.14.0-test", Packages: "sha256:" + digest("a-0:1-1.x\nb-0:1-1.x\n")}}
 	p.Live = &labrunner.LivePlan{KnownHosts: "keys", Probe: "probe", Candidate: "candidate", DeploymentEvidence: "deployment", Volumes: []labrunner.SmokeVolume{{
 		ID: "hfs-smoke-run-f0", Guest: "r0", Owner: "f0", Epoch: 1, GuestMount: labMount, HostDir: filepath.Dir(labConfig), Export: "/",
 		NFSServer: "172.31.254.1", NFSPort: 32049, GuestSSH: m[Guest], HostSSH: m[Host]}}}
@@ -82,12 +87,11 @@ func labWithAgent(t *testing.T, operation string) *lab {
 	l.pin(t, "keys", "r0 "+hostKey(0)+"\nf0 "+hostKey(1)+"\n")
 	l.pin(t, "probe", "pass")
 	l.pin(t, "candidate", "the binary")
-	l.pin(t, "deployment", fmt.Sprintf(`{"schema":"hfs-smoke-authorization-v1","run_id":"run","candidate_sha256":%q,"machines":[{"guest":"r0","guest_address":"192.0.2.10","owner":"f0","owner_address":"192.0.2.20"}]}`, digest("the binary")))
+	l.authorize(t)
 	table := otherLine
 	if operation == "L01" {
 		table += nfsLine(t)
 	}
-	const id = `"node_id":"n","volume_id":"v","generation":"g"`
 	l.answers = map[string]answer{
 		"guest uname -s": {out: "Linux\n"}, "host uname -s": {out: "FreeBSD\n"},
 		"guest uname -r": {out: "5.14.0-test\n"}, "host uname -r": {out: "15.0-TEST\n"},
@@ -95,13 +99,27 @@ func labWithAgent(t *testing.T, operation string) *lab {
 		"guest cat /proc/self/mountinfo":                             {out: table},
 		"host sha256 -q /usr/local/bin/homelabfs":                    {out: digest("the binary") + "\n"},
 		"host /usr/local/bin/homelabfs -version":                     {out: "v1\n"},
-		"host df -Pk /var/run":                                       {out: "Filesystem 1024-blocks Used Available Capacity Mounted on\nzroot/var 9999999 1 1048576 1% /var\n"},
-		"host " + daemonBinary + " inspect --config " + labConfig:    {out: `{"format_version":1,` + id + `}` + "\n"},
-		"host " + daemonBinary + " status --config " + labConfig:     {out: `{"node_id":"n","volumes":[{"volume_id":"v","generation":"g","state":"SERVING"}],"enabled_faults":[],"test_hooks_enabled":false}` + "\n"},
+		"host df -Pk /var/db/homelabfs-smoke":                        {out: "Filesystem 1024-blocks Used Available Capacity Mounted on\nzroot/var 9999999 1 1048576 1% /var\n"},
+		"host " + daemonBinary + " inspect --config " + labConfig:    {out: `{"format_version":1,"profile":"p","node_id":"n","volume_id":"v","generation":"g"}` + "\n"},
+		"host " + daemonBinary + " status --config " + labConfig:     {out: labStatus + "\n"},
 		"host " + daemonBinary + " nfs-status --config " + labConfig: {out: `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"domain_closed":false}` + "\n"},
 		"host sysctl -n hw.pagesize vm.stats.vm.v_free_count":        {out: "4096\n1048576\n"},
 	}
 	return l
+}
+
+// authorize writes the record for the plan as it is now.
+func (l *lab) authorize(t *testing.T) {
+	t.Helper()
+	machines, err := authorizedMachines(l.req.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(authorization{authorizationSchema, l.req.Plan.RunID, candidate(l.req.Plan).SHA256, machines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.pin(t, "deployment", string(raw))
 }
 
 // pin writes an artifact, or replaces it together with its digest.
@@ -138,7 +156,7 @@ func (l *lab) write(t *testing.T) {
 		fmt.Fprintf(&b, "if [ \"$asked\" = '%s' ]; then cat '%s'; exit %d; fi\n", strings.ReplaceAll(command, "'", `'\''`), out, a.exit)
 	}
 	b.WriteString("echo \"no answer to $asked\" >&2; exit 127\n")
-	if err := os.WriteFile(l.adapter.ssh, []byte(b.String()), 0o700); err != nil {
+	if err := writeProgram(l.adapter.ssh, b.String()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -182,15 +200,18 @@ func TestPreflightProvesAllButTheHealth(t *testing.T) {
 	}
 }
 
-// Without a passed candidate or the authorization for exactly this deployment, no
-// machine is contacted.
-func TestPreflightContactsNobodyWithoutAuthorization(t *testing.T) {
-	good := newLab(t, "preflight")
-	raw, err := good.req.Plan.ReadArtifact("deployment", 1<<16)
+// Without a passed candidate, the authorization for exactly this deployment and a plan
+// that is valid now, no operation contacts a machine.
+func TestNobodyIsContactedWithoutAuthorization(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	raw, err := labWithAgent(t, "preflight").req.Plan.ReadArtifact("deployment", 1<<16)
 	if err != nil {
 		t.Fatal(err)
 	}
 	swap := func(from, to string) func(*lab) {
+		if !strings.Contains(string(raw), from) {
+			t.Fatalf("%s is not in %s", from, raw)
+		}
 		return func(l *lab) { l.pin(t, "deployment", strings.Replace(string(raw), from, to, 1)) }
 	}
 	for name, change := range map[string]func(*lab){
@@ -201,27 +222,54 @@ func TestPreflightContactsNobodyWithoutAuthorization(t *testing.T) {
 		"another candidate": func(l *lab) { l.pin(t, "candidate", "another binary") },
 		"another address":   swap("192.0.2.20", "192.0.2.21"),
 		"another guest":     swap(`"r0"`, `"r1"`),
+		"another port":      func(l *lab) { l.req.Plan.Live.Volumes[0].HostSSH.Port = 2022 },
+		"another user":      func(l *lab) { l.req.Plan.Live.Volumes[0].GuestSSH.User = "root" },
+		"another host key":  func(l *lab) { l.pin(t, "keys", "r0 "+hostKey(0)+"\nf0 "+hostKey(9)+"\n") },
+		"no port":           swap(`"owner_port":2222,`, ``),
 		"one machine more":  swap(`"machines":[`, `"machines":[{"guest":"r9"},`),
 		"unknown field":     swap(`{"schema"`, `{"note":"","schema"`),
 		"named twice":       swap(`{"schema"`, `{"Run_ID":"run","schema"`),
+		"machine twice":     swap(`{"guest":"r0"`, `{"guest":"r9","Guest":"r0"`),
+		"port twice":        swap(`"owner_port":2222`, `"owner_port":2022,"owner_port":2222`),
+		"expired":           func(l *lab) { l.req.Plan.Expires = time.Now().Add(-time.Second) },
+		"not begun":         func(l *lab) { l.req.Plan.Created = time.Now().Add(time.Minute) },
 		"changed file": func(l *lab) {
 			if err := os.WriteFile(filepath.Join(filepath.Dir(l.adapter.ssh), "deployment"), []byte("{}"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		},
 	} {
-		l := newLab(t, "preflight")
-		change(l)
-		r, err := l.run(t)
-		if err != nil || r.Success || !r.Terminal || len(l.calls(t)) != 0 || strings.Contains(strings.Join(r.Checks, " "), "pinned-ssh") {
-			t.Errorf("%s: %+v, %v, %q", name, r, err, l.calls(t))
+		for _, operation := range []string{"preflight", "L01"} {
+			l := labWithAgent(t, operation)
+			change(l)
+			r, err := l.run(t)
+			if err != nil || r.Success || !r.Terminal || len(l.calls(t)) != 0 || strings.Contains(strings.Join(r.Checks, " "), "pinned-ssh") ||
+				!strings.Contains(r.Message, "stage1-candidate-pass (") && !strings.Contains(r.Message, "deployment-authorized (") {
+				t.Errorf("%s, %s: %+v, %v, %q", operation, name, r, err, l.calls(t))
+			}
 		}
+	}
+}
+
+// Cleanup is not stranded by an expired plan, but needs the authorization too.
+func TestCleanupMayFollowExpiry(t *testing.T) {
+	l := newLab(t, "L01")
+	l.req.Plan.Expires = time.Now().Add(-time.Second)
+	for phase, want := range map[string]bool{"test": false, "cleanup": true} {
+		l.req.Step.Phase = phase
+		if got := l.adapter.authorize(l.req, findings{observed: map[string]map[string]any{}, missing: map[string][]string{}}); got != want {
+			t.Errorf("%s: %v", phase, got)
+		}
+	}
+	l.pin(t, "deployment", "no")
+	if l.adapter.authorize(l.req, findings{observed: map[string]map[string]any{}, missing: map[string][]string{}}) {
+		t.Error("cleanup without an authorization")
 	}
 }
 
 func TestPreflightRefusals(t *testing.T) {
 	const binary, version = "host sha256 -q /usr/local/bin/homelabfs", "host /usr/local/bin/homelabfs -version"
-	const memory, disk = "host sysctl -n hw.pagesize vm.stats.vm.v_free_count", "host df -Pk /var/run"
+	const memory, disk = "host sysctl -n hw.pagesize vm.stats.vm.v_free_count", "host df -Pk /var/db/homelabfs-smoke"
 	const mounts = "guest cat /proc/self/mountinfo"
 	for name, tc := range map[string]struct {
 		command     string
@@ -244,6 +292,9 @@ func TestPreflightRefusals(t *testing.T) {
 		"huge memory":       {memory, answer{out: "4096\n9223372036854775807\n"}, "headroom", "plausible"},
 		"little disk":       {disk, answer{out: "h\nz 1 1 1048575 1% /\n"}, "headroom", "the plan needs"},
 		"negative disk":     {disk, answer{out: "h\nz 1 1 -5 1% /\n"}, "headroom", "plausible"},
+		"memory disk":       {disk, answer{out: "h\n/dev/md0 1 1 1048576 1% /\n"}, "headroom", "memory disk"},
+		"tmpfs":             {disk, answer{out: "h\ntmpfs 1 1 1048576 1% /\n"}, "headroom", "memory disk"},
+		"no directory":      {disk, answer{exit: 1}, "headroom", "status 1"},
 		"two disks":         {disk, answer{out: "h\nz 1 1 1048576 1% /\nz 1 1 1048576 1% /\n"}, "headroom", "disk"},
 		"mounted already":   {mounts, answer{out: otherLine + "40 22 0:52 / " + labMount + " rw - nfs x rw\n"}, "health-before", "1 mounts"},
 		"empty mount table": {mounts, answer{}, "health-before", "empty or cut"},
@@ -305,7 +356,12 @@ func TestInventoryRefusals(t *testing.T) {
 		"recovering":        {status, "SERVING", "RECOVERING", "owner-ready", "RECOVERING"},
 		"writes refused":    {status, `"state"`, `"writes_refused":"dataset-full","state"`, "owner-ready", "dataset-full"},
 		"faults":            {status, `"enabled_faults":[]`, `"enabled_faults":["x"]`, "owner-ready", "faults"},
-		"two volumes":       {status, `"volumes":[`, `"volumes":[{},`, "owner-ready", "2 volumes"},
+		"two volumes":       {status, `"volumes":[`, `"volumes":[{"volume_id":"u","state":"SERVING","wait_reason":"","source_position":{"volume":"u","generation":"g"}},`, "owner-ready", "2 volumes"},
+		"another history":   {inspect, `"generation":"g"`, `"generation":"h"`, "owner-ready", "different volumes"},
+		"history of status": {inspect, `"generation":"g"`, `"generation":"at-start"`, "owner-ready", "different volumes"},
+		"another source":    {status, `"volume":"v"`, `"volume":"w"`, "owner-ready", "different volumes"},
+		"no position":       {status, `"source_position":{"volume":"v","generation":"g","configuration":"c","epoch":1,"sequence":2}`, `"source_position":null`, "owner-ready", "does not say source_position"},
+		"name in a volume":  {status, `"state"`, `"State":"BLOCKED","state"`, "owner-ready", "there twice"},
 		"another volume":    {inspect, `"volume_id":"v"`, `"volume_id":"w"`, "owner-ready", "different volumes"},
 		"another node":      {inspect, `"node_id":"n"`, `"node_id":"m"`, "owner-ready", "different volumes"},
 		"no mount":          {mounts, labMount, "/elsewhere", "nfs-mount-options", "0 mounts"},
@@ -418,7 +474,7 @@ func TestOtherOperationsAreNotBuilt(t *testing.T) {
 // The remote shell hands rpm the format as it is written here.
 func TestPackageQueryPassesAShell(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "rpm"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+	if err := writeProgram(filepath.Join(bin, "rpm"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"); err != nil {
 		t.Fatal(err)
 	}
 	f := newFake(t, "L01", "PATH='"+bin+"':$PATH exec sh -c \"$remote\"")
@@ -430,7 +486,9 @@ func TestPackageQueryPassesAShell(t *testing.T) {
 
 func TestDaemonPathComesOnlyFromASmokeVolume(t *testing.T) {
 	f := newFake(t, "L01", "exit 0")
-	for _, v := range []labrunner.SmokeVolume{{ID: "a;b", HostDir: "/var/run/homelabfs/smoke/a;b"}, {ID: "a", HostDir: "/etc"}, {}} {
+	for _, v := range []labrunner.SmokeVolume{{ID: "a;b", HostDir: labrunner.SmokeHostDir("run", "a;b")}, {ID: "a", HostDir: "/etc"},
+		{ID: "a", HostDir: "/var/run/homelabfs/smoke/a"}, {ID: "a", HostDir: labrunner.SmokeHostDir("old", "a")}, {}} {
+		f.req.Plan.RunID = "run"
 		_, err := f.daemon(within(t, time.Minute), v)
 		wantRefused(t, err, "not a smoke volume")
 	}

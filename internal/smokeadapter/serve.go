@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,29 +39,38 @@ func Serve(in io.Reader, out io.Writer) error {
 }
 
 func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrunner.SmokeReceipt, error) {
-	f := findings{observed: map[string]map[string]any{}, missing: map[string][]string{}}
+	f := findings{needed: map[string][]string{}, observed: map[string]map[string]any{}, missing: map[string][]string{}}
 	receipt := labrunner.RefusedSmokeReceipt(req, "")
-	var err error
+	var perform func(context.Context, labrunner.SmokeRequest, findings, *labrunner.SmokeReceipt) error
 	switch req.Operation {
 	case "preflight":
-		err = a.preflight(ctx, req, f)
+		perform = a.preflight
 	case "L01":
-		err = a.inventory(ctx, req, f, &receipt)
+		perform = a.inventory
 	default:
 		receipt.Message = req.Operation + " is not built (cw3, docs/Live-smoke-runner.md); nothing was sent"
 		return receipt, nil
 	}
-	if err != nil {
-		return labrunner.SmokeReceipt{}, err
+	// Every operation that contacts a machine is behind this, not only preflight.
+	if a.authorize(req, f) {
+		if err := perform(ctx, req, f, &receipt); err != nil {
+			return labrunner.SmokeReceipt{}, err
+		}
 	}
 	return receipt, f.fill(req, &receipt)
 }
 
 // findings collects what was seen for each check of an operation, by machine or
-// volume, and why a check is not proven.
+// volume, and why a check is not proven. needed names the subjects without which a
+// check stays open.
 type findings struct {
+	needed   map[string][]string
 	observed map[string]map[string]any
 	missing  map[string][]string
+}
+
+func (f findings) needs(check string, subjects ...string) {
+	f.needed[check] = append(f.needed[check], subjects...)
 }
 
 // note records what was seen of subject for check. err says why that does not prove
@@ -78,21 +89,42 @@ func (f findings) note(check, subject string, seen any, err error) error {
 	return nil
 }
 
-func (f findings) lacks(check, why string) { f.missing[check] = append(f.missing[check], why) }
+// lacks takes only the beginning of a long reason: it can hold a machine's output.
+func (f findings) lacks(check, why string) {
+	if len(why) > maxText {
+		why = strings.ToValidUTF8(why[:maxText], "") + " (cut)"
+	}
+	f.missing[check] = append(f.missing[check], why)
+}
 
-// fill writes the findings into the receipt. It succeeds only if every check of the
-// operation was seen and nothing speaks against it.
+// fill writes the findings into the receipt. It succeeds only if every subject of every
+// check of the operation was seen and nothing speaks against any finding.
 func (f findings) fill(req labrunner.SmokeRequest, r *labrunner.SmokeReceipt) error {
 	r.Evidence = map[string]json.RawMessage{}
 	var open []string
-	for _, check := range labrunner.SmokeChecks(req) {
+	checks := labrunner.SmokeChecks(req)
+	for _, check := range slices.Sorted(maps.Keys(f.missing)) {
+		if !slices.Contains(checks, check) { // what an operation needs beside its own checks
+			open = append(open, check+" ("+strings.Join(f.missing[check], "; ")+")")
+		}
+	}
+	for _, check := range checks {
 		seen := f.observed[check]
+		for _, subject := range f.needed[check] {
+			if _, ok := seen[subject]; !ok {
+				f.lacks(check, subject+": not looked at")
+			}
+		}
 		if len(seen) != 0 {
 			raw, err := json.Marshal(seen)
 			if err != nil {
 				return err
 			}
-			r.Evidence[check] = raw
+			if len(raw) <= maxSeen {
+				r.Evidence[check] = raw
+			} else {
+				f.lacks(check, fmt.Sprintf("%d bytes of evidence are too much", len(raw)))
+			}
 		}
 		switch why := f.missing[check]; {
 		case len(why) != 0:

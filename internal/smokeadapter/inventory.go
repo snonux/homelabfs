@@ -21,6 +21,10 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 			v, target = req.Plan.Live.Volumes[i], req.Plan.Targets[i]
 		}
 	}
+	f.needs("live-mount-chain", v.Guest, v.Owner)
+	f.needs("versions", v.Guest, v.Owner)
+	f.needs("owner-ready", v.Owner)
+	f.needs("nfs-mount-options", v.Guest)
 	t, err := a.connect(ctx, req, v, "live-mount-chain", f)
 	if t == nil {
 		return err
@@ -51,6 +55,8 @@ func (a adapter) inventoryMount(ctx context.Context, t *Transport, v labrunner.S
 	mounts, err := t.guestMounts(ctx, v)
 	if err == nil && len(mounts) != 1 {
 		err = refused("%d mounts at %s, want exactly one", len(mounts), v.GuestMount)
+	} else if err == nil && mounts[0].Hidden {
+		err = refused("another mount hides the one at %s", v.GuestMount)
 	}
 	if err != nil {
 		return f.note("nfs-mount-options", v.Guest, mounts, err)

@@ -47,7 +47,7 @@ type Result struct {
 
 // command is one thing the adapter can ask for. line goes to the login shell of the
 // remote user, so it is a constant of this package with nothing filled in but numbers,
-// hexadecimal digests and a volume ID that was checked for it. ends are the exit statuses that prove that the
+// hexadecimal digests and run and volume IDs that were checked for it. ends are the exit statuses that prove that the
 // command and all it started have ended. ssh itself uses 255, timeout 124 and 137,
 // and shells 126 to 165, so none of these can be among them.
 type command struct {
@@ -96,21 +96,25 @@ func openVolume(ssh string, req labrunner.SmokeRequest, volume string) (*Transpo
 	if err != nil {
 		return nil, refused("%w", err)
 	}
-	// Every machine of the plan, so that no two share a key either.
-	var aliases []string
-	for _, v := range req.Plan.Live.Volumes {
-		for _, e := range []labrunner.SmokeSSH{v.GuestSSH, v.HostSSH} {
-			if !slices.Contains(aliases, e.HostKeyAlias) {
-				aliases = append(aliases, e.HostKeyAlias)
-			}
-		}
-	}
-	if err := checkKnownHosts(known, aliases...); err != nil {
+	if err := checkKnownHosts(known, aliases(req.Plan)...); err != nil {
 		return nil, refused("%w", err)
 	}
 	machines := map[Machine]labrunner.SmokeSSH{Guest: v.GuestSSH, Host: v.HostSSH}
 	req.Volume = volume
 	return open(ssh, os.Getenv("SSH_AUTH_SOCK"), known, probe, machines, req)
+}
+
+// aliases names every machine of the plan, so that no two can share a key either.
+func aliases(p labrunner.Plan) []string {
+	var all []string
+	for _, v := range p.Live.Volumes {
+		for _, e := range []labrunner.SmokeSSH{v.GuestSSH, v.HostSSH} {
+			if !slices.Contains(all, e.HostKeyAlias) {
+				all = append(all, e.HostKeyAlias)
+			}
+		}
+	}
+	return all
 }
 
 // plainPath is a path that ssh takes literally in an option: no space, no token.
