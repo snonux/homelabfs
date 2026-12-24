@@ -9,9 +9,10 @@
 > cannot answer, and the open conditions; 8 the fakes; 9 the fill: every value, and which
 > ones are still to be read on f3.
 
-**Prepared, not run.** Two reviews passed with conditions, which are worked in. On 2026-12-24 all of it was compared with `main`
-`fd984a34`, and two things in the tools changed: how hfs-test1 is admitted, and rounds 2 and
-3 of `duplicate`. **A review of these changes comes before any run.** The constant `guestVMReleased` stays false, whatever the window says:
+**Prepared, not run.** Three reviews passed with conditions, which are worked in. The last
+([its report](https://github.com/snonux/homelabfs/blob/qc5-review-window-2/REVIEW-qc5-window-2.md))
+asked for two more limits in the tools: 14.25e9 bytes before Rocky's stop (3.5), and 2 GiB of
+free pages for hfs-test1 (section 6). **A short look at these changes comes before any run.** The constant `guestVMReleased` stays false, whatever the window says:
 changing it is a change of its own, with its own review (condition 12).
 
 The conditions are those of
@@ -120,6 +121,7 @@ mkdir -p /tmp/qc5
 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.linux ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.freebsd ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-vmproc.freebsd ./internal/vmproc
+awk -F'`' '$2 ~ /^hfs-/ && length($4) == 64 {print $4 "  /tmp/qc5/" $2}' docs/lab/Guest-vm-window.md | sha256sum -c
 tools/lab/guest-vm-window.sh owed
 tools/lab/guest-vm-window.sh plan --run "$RUN" --bin /tmp/qc5
 tools/lab/guest-vm-window.sh facts --run "$RUN"
@@ -129,6 +131,7 @@ tools/lab/guest-vm-window.sh facts --run "$RUN"
 |---|---|
 | `git status` | Nothing |
 | `git log` | The reviewed commit. After a merge of `main` the merged commit is reviewed first, because `main` can change `nfs7-window.sh`, which this window uses |
+| `sha256sum -c` | Three lines that end with `: OK`: the binaries are those of section 9. `plan` does not compare them |
 | `owed` | `none of the N runs in ... owes a finish`. A user without an earlier run gets `NO RECORD` or `NO RUN`: then make sure by hand that Rocky runs |
 | `plan` | `plan .../plan.sha256sums sha256 HASH`. Compare the lines of that file with those of the review |
 | `facts` | 14 `PASS` lines, no `FAIL` or `BAD`, then `RESULT PASS facts` |
@@ -154,9 +157,13 @@ is slow: above 60 the window cancels itself.
 
 ### 3.4 By hand
 
-Condition 8, and the part of condition 9 that no tool here does. Write the answers to
-`by-hand.txt` in the evidence folder, with the date and signed "the operator": **no name,
-address, MAC or UUID, because the evidence is public.**
+Condition 8, and the part of condition 9 that no tool here does. The form with every point is
+[`guest-vm-by-hand.txt`](guest-vm-by-hand.txt). Copy it into the evidence folder, which `plan`
+made, and fill it in: **no name, address, MAC or UUID, because the evidence is public.**
+
+```bash
+cp docs/lab/guest-vm-by-hand.txt "docs/lab/results/$(echo "$RUN" | awk -F- '{print $3 "-guest-vm-" $4}')/by-hand.txt"
+```
 
 **The operator's list**
 ([why](../spec/CSI-records.md#when-the-named-vm-is-proved-wrongly)), for `rocky` and
@@ -190,8 +197,8 @@ and touches neither f0's NFS nor f2's replication sink:
 for h in f0 f1 f2 f3; do ssh "$h" sysctl -n kern.hostuuid; done | sort | uniq -c
 ```
 
-Expected: four lines that all begin with `1`. **All must differ.** A host that is off gets
-its own note. Write "all four differ", or which do not.
+Expected: four lines that all begin with `1`. **All must differ** before `guest_vm` is set on
+these hosts; the window itself does not depend on it. A host that is off gets its own note. Write "all four differ", or which do not.
 
 ### 3.5 Compare by eye
 
@@ -201,18 +208,18 @@ nothing is lost.
 1. **Nobody else.** No fence exercise, power-cut window or NFS7 window runs, **no guest
    gate is prepared**, no driver of another user or workstation lives, and the owner of
    `iom1` to `iom3` knows. The lock is one for all lab drivers (fence, power-cut, guest-vm,
-   NFS7, guest gate), but only of this user on this workstation. `ssh f3 'doas -n jls'` must show no jail `hfsnfs7`: a prepared guest gate and an
-   open NFS7 window have one.
+   NFS7, guest gate), but only of this user on this workstation. `ssh f3 'doas -n jls'` must
+   show no jail `hfsnfs7`: a prepared guest gate and an open NFS7 window have one.
 2. **Processes on f3:** `ssh f3 'ps -ax -ww -o pid,args'`. With the word `rocky` only
    `bhyve: rocky (bhyve)` and vm-bhyve's `_run rocky`; nothing with `hfs-test0` to
    `hfs-test2`. Open no session that names a VM until `RESULT`: it would keep Rocky down.
-3. **Memory:** `AFTER-STOP` in `facts/f3-facts.txt` is at least **14.25e9** bytes. The tools
-   refuse only below 13 GiB (13958643712), and that is too near: what is left when Rocky
-   starts was up to 0.28e9 lower than this number after a window with much writing
+3. **Memory:** the driver checks this one, in `facts` and again directly before Rocky's stop:
+   `AFTER-STOP` is at least **14.25e9** bytes. Rocky's start itself needs 13 GiB (13958643712),
+   and that is too near: what is left when Rocky starts was up to 0.28e9 lower than this number after a window with much writing
    ([r4](results/20261224-power-cut-r4/driver.log)), and 0.7e9 lower in
    [r5](results/20261224-power-cut-r5/driver.log), where Rocky then stayed down for
    11 minutes more. This window writes little, like fence r2, where it was 0.18e9 higher.
-   Below 14.25e9: do not start; wait, for ZFS and the kernel give memory back slowly.
+   Below 14.25e9 it is a `FAIL`, Rocky runs on: wait, for ZFS and the kernel give memory back slowly.
 4. **`facts/f3-facts.txt`:** read each `NOTE`, the date and the five `vm list` times; they
    lie well below 1.5 s. `NOTE no earlier guest stop` is allowed.
 5. **`facts/rocky.txt`:** Rocky is compared with this later. The kernel is the expected
@@ -314,11 +321,9 @@ the driver deletes f3's ARP entry of that address, and the right name must be pr
 
 30, because memory can hold up the start: 11 minutes in power-cut r5 (section 6). With every
 limit used up it is about two hours: 45 minutes in which cases may begin, up to 15 for the
-last one, and an hour for a `finish` that repeats everything. It then ends in a loud STOP.
-
-**Rocky's return can take long, but it is bounded.** Stopping the canary takes up to 7
-minutes if f3 answers badly, waiting for hfs-test1 up to 7, and each call of the shared
-code is repeated for up to 10. After a `RESULT STOP` with Rocky down: section 6.
+last one, and an hour for a `finish` that repeats everything. It then ends in a loud STOP:
+stopping the canary takes up to 7 minutes if f3 answers badly, waiting for hfs-test1 up to
+7, and each call of the shared code is repeated for up to 10. After a `RESULT STOP` with Rocky down: section 6.
 
 ## 5. After it
 
@@ -388,6 +393,8 @@ tools/lab/guest-vm-window.sh owed
 | `a guest is not proven down` | Rocky stays down. Tell Paul, keep everything; the same command once the guest is down |
 | `Rocky is down and was not started` | The lines above say why: memory, swap, another VM, replication, a session that names a VM. Clear that, then the same command |
 | `admission: available N < 13 GiB` | The rule is not lowered. The kernel keeps freed ZFS buffers. With **every VM `Stopped`**, once: `ssh f3 'doas -n sysctl debug.uma_reclaim=1'`. It releases only what is unused and keeps no setting ([why](Power-cut.md#6-if-something-stops)); after power-cut r4 it freed 2.0 GB. Then the same command |
+| `admission: swap in use` | Swap does not empty itself. [6.3](#63-empty-f3s-swap-while-rocky-is-down), then the same command |
+| `REFUSED free pages N bytes, want 2 GiB for hfs-test1 itself` | Nothing: the window ends and Rocky comes back. ZFS held the memory. Another window when f3 has written less before it |
 | `Rocky is down, but this run did not stop it, or started it again since` | Somebody else stopped it. No tool starts it: a person decides |
 | `cannot be written (a full disk?)` | Free space on the workstation, `owed`, then the same command |
 | `NOTE the canary was not seen to end on f3`, `NOTE ... does not run as the canary` | It does not hold up Rocky. It ends by itself after 4 h. `uninstall --apply` later |
@@ -420,12 +427,10 @@ silence and repeated for up to 10 minutes. Then `RESULT STOP`, and `FINISH` when
 
 ### 6.1 The workstation dies or sleeps
 
-| What happened to the workstation or the driver | Rocky | Who tells |
-|---|---|---|
-| Ctrl-C, SIGTERM, lost terminal | Comes back: `finish` runs | The log |
-| f3 or the network away for minutes | Calls are repeated; then a loud STOP with Rocky down | The log |
-| **SIGKILL, crash, power cut** after Rocky's stop | **Stays down. A lab guest may still run** | **Nobody.** No process is left that could |
-| **Sleep** after Rocky's stop | **Down until it wakes.** The driver then goes on, may be past its limits, and stops loudly | Nobody while it sleeps |
+Ctrl-C, SIGTERM and a lost terminal lead to `finish`. After **SIGKILL, a crash or a power
+cut** following Rocky's stop, **Rocky stays down, a lab guest may still run, and nobody is
+told**: no process is left that could. While the workstation **sleeps** it is the same; the
+driver then goes on, may be past its limits, and stops loudly.
 
 So a person stays until `RESULT`. As soon as the workstation is back, in the same checkout
 and as the same user: `owed`, then the command that it prints. It stops this run's guests
@@ -437,6 +442,7 @@ asleep: a driver that wakes goes on. In a checkout with the same keys, one by on
 
 ```bash
 ssh f3 'doas -n vm list'
+ssh f3 'doas -n arp -d 172.31.253.11'
 ssh -o UserKnownHostsFile=docs/lab/f3-known_hosts -J paul@f3 root@172.31.253.12 'shutdown -p now'
 ssh -o UserKnownHostsFile=docs/lab/f3-known_hosts -J paul@f3 root@172.31.253.11 'shutdown -p now'
 ssh f3 'doas -n vm list; ls /dev/vmm; swapinfo -k; ps -ax -ww -o pid,args'
@@ -446,9 +452,12 @@ tools/lab/vms.sh --approved-action start-rocky
 ```
 
 1. Wait 5 minutes after the workstation went off: a cut call may still start a guest.
-2. The two `shutdown` lines only for a guest that `vm list` shows with a PID.
+2. `arp -d` always: after `duplicate` f3 may still send hfs-test0's packets to hfs-test1. That
+   it finds no entry is fine. The two `shutdown` lines only for a guest that `vm list` shows
+   with a PID. One that gives no answer gets the second graceful way,
+   `ssh f3 'doas -n vm stop hfs-test1'` or `ssh f3 'doas -n vm stop hfs-test0'`, and time.
 3. Go on only if all three guests and Rocky are `Stopped`, `/dev/vmm` is empty or not there,
-   no process names a VM, swap is 0, no transfer runs, and the number is at least 13958643712.
+   no process names a VM, swap is 0 (else [6.3](#63-empty-f3s-swap-while-rocky-is-down)), no transfer runs, and the number is at least 13958643712.
    `vms.sh` itself looks only at the guests' state. **If one does not hold, Rocky stays down.**
 4. When the old workstation is back: `owed` there still names the run. `FINISH` then finds
    Rocky running, compares it and ends the debt.
@@ -479,6 +488,22 @@ refused while Rocky does not run or a guest is not proven down. It ends with
 `RESULT PASS close-by-hand`, and `owed` then says `CLOSED BY HAND`. The run has not passed:
 `uninstall --reviewed --apply` after the review.
 
+### 6.3 Empty f3's swap while Rocky is down
+
+Look directly before it, and only go on if both hold: `ssh f3 'doas -n vm list'` shows
+**every VM `Stopped`** and no driver lives (`owed`); and the memory number of 6.1 is larger
+than the used KiB of `ssh f3 'swapinfo -k'` times 1024, for all of it must fit into memory.
+
+```bash
+ssh f3 'doas -n /bin/sh -s' <<<'swapoff -a; swapon -a; swapinfo -k'
+```
+
+Send it exactly so. f3's login shell is tcsh, which once split such a line, and f3
+[lost its swap](Run-sheet-passes.md#f3-strings-and-csh-cu4-r29-2). Here only `sh` reads
+the three commands, and `swapon` runs also if `swapoff` fails. **It must end with the same device as before and 0 used.** No device: the same line
+once more, and if it is still missing, tell Paul; Rocky stays down. Still used: memory is
+short; wait, look again.
+
 ## 7. What the window cannot answer
 
 **Decided off the lab**, so the window need not show it:
@@ -504,7 +529,7 @@ One window is enough for all that f3 can show, 2 to 6 and 9. **Only 3 can need a
 |---|---|---|---|---|
 | 3 | Yes, `duplicate`. **Another one if it ends with the `NOTE`**, or the reviewer of 12 accepts the tests (`TestReviewWhatProvesAWrongVM` shows that a doubled address can prove the wrong VM) | hfs-test1 takes hfs-test0's address too; three looks at both names | `the wrong proof was seen`, and `PASS case duplicate` | The address does not go, or afterwards the right name is not proved: FAIL, `finish`. The `NOTE` does not stop it |
 | 8 | Before it, Rocky running; no VM is touched | The operator's list, 3.4. That the volume is disposable is met | `by-hand.txt` says that all six points hold | One that does not: no `window --apply`. `guest_vm` would then name a wrong VM |
-| 9 | `install`, and the UUIDs on any day | `TestRealTable` as root and as uid 8750; four UUIDs, 3.4 | `PASS TestRealTable as root and as the daemon's user`; four lines that begin with `1` | A `FAIL` or skip ends `install`, Rocky untouched. Two equal UUIDs: no window, and no `guest_vm` on those hosts |
+| 9 | `install`, and the UUIDs on any day | `TestRealTable` as root and as uid 8750; four UUIDs, 3.4 | `PASS TestRealTable as root and as the daemon's user`; four lines that begin with `1` | A `FAIL` or skip ends `install`, Rocky untouched. Two equal UUIDs do not stop the window: no `guest_vm` on those hosts |
 | 11 | No, on any day, without f3 | Paul reads the limit of 128, 5.3 | His line in `by-hand.txt` | Nothing in the window |
 | 12 | Never | Review of the change that sets the constant, after the evidence of all others is on `main` | That review passes | `guestVMReleased` stays false until then |
 
@@ -547,13 +572,11 @@ is from the evidence in the repository. Every command only reads. Write what you
 |---|---|
 | Run | `guest-vm-YYYYMMDD-r1`, the day of the window |
 | Commit | The one that passed the review and the full suite. `git diff --stat REVIEWED HEAD -- tools/lab internal cmd go.mod go.sum` prints nothing |
-| `hfs-lab.linux` | `eac97001202073b41acedde62ed9152334e8cc5f03e31af274c8b9dca5149da4` |
-| `hfs-lab.freebsd` | `d7c83fe9cbfb82927f2894aa8e496f69091cd67a1913a7f8f342c09652f2cf86` |
+| `hfs-lab.linux` | `66ebf0af6cd66a2da8bb34f735d4124be61c8b4fac45a1ead7209e151e8a1da8` |
+| `hfs-lab.freebsd` | `8e7177389a541237218bef43e1b686bc3e9481e455a381d13368917ac6950f60` |
 | `hfs-vmproc.freebsd` | `61c56c5ac2ff4aed416c552310845e93360942d7ba1cd7be58b1d4726bd41885` |
 | Go for these three | `go1.27.5`, with the commands of 3.2. Another version, or another commit that touches their code, gives others |
-| VMs | 0 is hfs-test0, 1 is hfs-test1, 2 is rocky. hfs-test2 stays `Stopped` |
-| Addresses | f3 10.20.0.133, Rocky 10.20.0.123, guests 172.31.253.11 and .12 |
-| Ports, uid | 32050, 32051, 32379, 32380; 8750 |
+| Addresses, ports, uid | f3 10.20.0.133, Rocky 10.20.0.123, guests 172.31.253.11 and .12; 32050, 32051, 32379, 32380, free as `facts` checks; 8750 |
 | Limits | Canary 14400 s, doubled address 90 s, one watched end 240 s, last new case 2700 s, `facts` 3600 s |
 
 **To be read on the day**
@@ -561,19 +584,16 @@ is from the evidence in the repository. Every command only reads. Write what you
 | Value | Command | Last seen | Wanted; else STOP |
 |---|---|---|---|
 | READ: who else works | `tools/lab/guest-vm-window.sh owed`; `ssh f3 'doas -n jls'` | - | `none of the N runs`; no jail `hfsnfs7` |
-| READ: VM states | `ssh f3 'doas -n vm list'` | Rocky up, all others `Stopped` | The same |
-| READ: `AFTER-STOP` | `facts`, in `facts/f3-facts.txt` | 14.18e9 before power-cut r5; about 14.7e9 after it, reckoned from its last reading | At least 14.25e9 (3.5) |
-| READ: swap | `ssh f3 'swapinfo -k'` | 0 used | 0 used |
+| READ: VM states and swap | `ssh f3 'doas -n vm list; swapinfo -k'` | Rocky up, all others `Stopped`; 0 used | The same |
+| READ: `AFTER-STOP` | `facts`, in `facts/f3-facts.txt` | 14.18e9 before power-cut r5; about 14.7e9 after it, reckoned from its last reading | At least 14.25e9 (3.5); the driver checks it |
 | READ: room for the canary | `ssh f3 'df -h /var/tmp'` | Never recorded | 4 GiB |
 | READ: room of the guests | `ssh f3 'zfs list -r -o name,used,avail,quota zroot/bhyve/homelabfs-lab'` | hfs-test0 16.4 GiB; hfs-test1 never recorded | 1 GiB each |
 | READ: hfs-test1's last stop | `ssh f3 'doas -n tail -n 5 /zroot/bhyve/homelabfs-lab/hfs-test1/vm-bhyve.log'` | Never looked at | Its last run ended by itself; no error in the last start |
 | READ: a guest's extra settings | `ssh f3 'doas -n grep -e on_restart -e bhyve_options /zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf /zroot/bhyve/homelabfs-lab/hfs-test1/hfs-test1.conf'` | None | Nothing printed. Lines of the launch guard: the scripts start no guest then |
 | READ: the launch guard's store | `ssh f3 'ls -d /var/db/homelabfs-fence'` | Absent | `No such file or directory` |
 | READ: f3's release | `ssh f3 'uname -r'` | 15.1-RELEASE-p2 | The same. After an upgrade: first the [runbook](../spec/CSI-records.md#runbook) |
-| READ: ports and uid | `ssh f3 'sockstat -4l'`; `ssh f3 'ps -ax -o uid,pid,args'` | - | No listener on the four ports, no process of 8750. `facts` asks too |
 | READ: Rocky's kernel | `"${ROCKY[@]}" 'uname -r; grubby --default-kernel; who'` | 5.14.0-741.35.1.el9_9 | Both the same; nobody logged in |
 | READ: `INTERFACE` for 3.4 | `"${ROCKY[@]}" 'ip -o -4 addr show'` | `enp0s5` | The one with 10.20.0.123 |
 | READ: forwarding on Rocky | `"${ROCKY[@]}" 'sysctl net.ipv4.ip_forward'` | Never recorded | Write it down. 1 is usual with k3s and no fault: Rocky is itself the client |
 | READ: replication | `ssh f3 'doas -n zrepl status --mode dump'` | Done, no error | The same, just after a cycle |
-| READ: four UUIDs | 3.4 | Never compared | All differ |
-| READ: `plan.sha256sums` | `plan` prints its SHA-256 | - | The three binaries as above |
+| READ: four UUIDs | 3.4 | Never compared | All differ. No STOP for the window (section 7) |

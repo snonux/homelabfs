@@ -275,19 +275,20 @@ watch() {
 
 # --- hfs-test1 -------------------------------------------------------------------------
 
-# memory_left: free pages and the ARC above its floor, as vms.sh counts them for
-# hfs-test0: after much writing the ARC holds 10 GB of f3 and few pages are free
-# (20261224-power-cut-r5). Not the inactive pages: whose they are is not known.
+# memory_left: "FREE ALL" in bytes. FREE is the free pages; ALL adds the ARC above
+# its floor, as vms.sh counts for hfs-test0: after much writing the ARC holds 10 GB
+# of f3 and few pages are free (20261224-power-cut-r5). Not the inactive pages: whose they are is not known.
 memory_left() {
 	page=$(sysctl -n hw.pagesize) free=$(sysctl -n vm.stats.vm.v_free_count) || return 1
 	arc=$(sysctl -n kstat.zfs.misc.arcstats.size) floor=$(sysctl -n kstat.zfs.misc.arcstats.c_min) || return 1
 	for value in "$page" "$free" "$arc" "$floor"; do match "$value" '[0-9]{1,15}' || return 1; done
 	above=$((arc - floor))
 	[ "$above" -gt 0 ] || above=0
-	echo $((free * page + above))
+	echo "$((free * page)) $((free * page + above))"
 }
 # admit_second: vms.sh's rules for one more 2 GiB guest: hfs-test0 and nothing
-# else runs, no other vmm context, swap 0, 6 GiB available.
+# else runs, no other vmm context, swap 0, 6 GiB available. Its own 2 GiB must be
+# free pages: ZFS may give memory back too late, and swap in use keeps Rocky down.
 admit_second() {
 	for other in rocky freebsd hfs-test2; do stopped "$other" || refuse "$other is not stopped"; done
 	match "$(state_of hfs-test0)" '\([0-9]+\)' || refuse 'hfs-test0 does not run'
@@ -298,8 +299,10 @@ admit_second() {
 	[ "$(swapinfo -k | awk 'NR > 1 {used += $3} END {print used + 0}')" = 0 ] || refuse 'swap is in use'
 	[ "$(sysrc -f "$LAB/hfs-test1/hfs-test1.conf" -n memory)" = 2G ] || refuse 'hfs-test1: memory is not 2G'
 	left=$(memory_left) || refuse 'memory was not read'
+	free=${left% *} left=${left#* }
 	[ "$left" -ge 6442450944 ] || refuse "available memory $left bytes, want 6 GiB"
-	ok "admitted: $left bytes available"
+	[ "$free" -ge 2147483648 ] || refuse "free pages $free bytes, want 2 GiB for hfs-test1 itself"
+	ok "admitted: $left bytes available, $free of them free pages"
 }
 # Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
 # or on. Every script that starts one has these lines, and paths_test.go in
