@@ -23,18 +23,19 @@ const (
 	maxUnseen = 256
 	// partSlots is how many older certificates A reads back at once.
 	partSlots = 128
-	// maxReadBack bounds what A reads back at once for an order that B made again.
-	maxReadBack = 4096
 	// HolderWait is how long a write waits for room or for a proof, and a successor's first
 	// run for B's word, before AnswerOverdue answers.
 	HolderWait = 5 * time.Second
 )
 
-// CertificateReader reads a certificate back that A itself wrote. Any error counts as a
-// certificate that is lost.
+// CertificateReader reads a certificate back that A itself wrote. ErrCertificateGone is
+// for good; any other error may pass, and A reads again.
 type CertificateReader interface {
 	Certificate(ref record.NormalRef) ([]byte, error)
 }
+
+// ErrCertificateGone is a certificate that A's streams do not hold any more.
+var ErrCertificateGone = fmt.Errorf("%s: the certificate is gone", errPrefix)
 
 // RunInputs is what the Machine needs for runs and cannot have itself.
 type RunInputs struct {
@@ -56,10 +57,12 @@ var (
 	// errPartner is why a run gets no turn before B's word.
 	errPartner = fmt.Errorf("%s: WAITING(order-word): B has not said that it knows the rule for M: %w", errPrefix, fsapi.Unavailable)
 	errSilent  = fmt.Errorf("%s: B owes an answer for too many slots: %w", errPrefix, fsapi.Busy)
-	// Each of these is for the life of the authority.
-	errGivenUp = fmt.Errorf("%s: runs are off: B did not answer before A's stream ran out of room: %w", errPrefix, fsapi.Unavailable)
+	// Each of these is for the life of the authority. The first one ends only the runs, the
+	// others also A's own writes, whose M is B.
 	errTaken   = fmt.Errorf("%s: runs are off: the successor's first run was taken back without B's word: %w", errPrefix, fsapi.Unavailable)
-	errLost    = fmt.Errorf("%s: runs are off: WAITING(order-lost): B made its order again and A cannot give it what it lacks: %w", errPrefix, fsapi.Unavailable)
+	errGivenUp = fmt.Errorf("%s: runs are off: B did not answer before A's stream ran out of room: %w", errPrefix, fsapi.Unavailable)
+	errUnread  = fmt.Errorf("%s: runs are off: A's streams do not hold the certificates that B lacks: %w", errPrefix, fsapi.Unavailable)
+	errLost    = fmt.Errorf("%s: runs are off: WAITING(order-lost): B lost what it retained: %w", errPrefix, fsapi.Unavailable)
 )
 
 // row is the certificates of the slots that B lacks, as far as A knows.
@@ -150,13 +153,53 @@ func (m *Machine) protected(toB bool, c certificate) {
 	m.stopTrim(before)
 }
 
-// turnOff ends the runs for this authority and lets the trim go on. The run that has the
-// closure goes to its end.
-func (m *Machine) turnOff(reason error) {
+// giveUp ends the runs and A's own writes for this authority, and lets the trim go on.
+func (m *Machine) giveUp(reason error) {
 	before := m.runs.row.first
 	m.runs.off = reason
 	m.runs.row.forget()
 	m.stopTrim(before)
+}
+
+// lose takes B's word back for good. A run that was granted nothing and needs B is taken
+// back; what B has open stays (stuck).
+func (m *Machine) lose() error {
+	if errors.Is(m.runs.off, errLost) {
+		return nil
+	}
+	m.giveUp(errLost)
+	if t := m.runs.held; t != nil && t.granted == 0 && t.needsB() && !t.decided() {
+		return t.refuse()
+	}
+	return nil
+}
+
+// needsB reports a run whose M is B.
+func (t *turn) needsB() bool {
+	return t.usedB || t.request.Origin == t.m.config.Authority.Sequencer
+}
+
+// decided reports a successor's first run with a decided COMMIT, which nobody takes back.
+func (t *turn) decided() bool { return t.request.First && t.request.Decided }
+
+// stuck reports that the closure's holder needs a B that is lost: a run that cannot go on,
+// or an ordinary slot, which ends only if B's ordinary role still has it. Until then
+// everything behind it is refused by name.
+func (m *Machine) stuck() bool {
+	r := m.runs
+	if r == nil || !errors.Is(r.off, errLost) {
+		return false
+	}
+	return r.held != nil && r.held.ready && r.held.needsB() || m.slot != nil && m.openAtB()
+}
+
+// Stuck says by name why the closure's holder may never end, or nil. What it did is then
+// unknown to whoever asked for it (INDETERMINATE).
+func (m *Machine) Stuck() error {
+	if m.stuck() {
+		return errLost
+	}
+	return nil
 }
 
 // mayRun is nil if a run may begin.
@@ -164,6 +207,8 @@ func (r *runs) mayRun() error {
 	switch {
 	case r.off != nil:
 		return r.off
+	case r.taken:
+		return errTaken
 	case !r.order.Valid():
 		return errPartner
 	case r.row.length() >= maxUnseen:
@@ -181,9 +226,9 @@ func (m *Machine) RunsBlocked() error {
 }
 
 // refusesB reports that B would refuse the next slot if it were its M, after the grant is
-// installed: that slot would stay open for ever.
+// installed: that slot would stay open for ever. That runs were taken back does not matter.
 func (r *runs) refusesB() bool {
-	return r != nil && (errors.Is(r.off, errLost) || r.row.length() > 0 && r.mayRun() != nil)
+	return r != nil && (errors.Is(r.off, errLost) || r.row.length() > 0 && (r.off != nil || !r.order.Valid() || r.row.length() >= maxUnseen))
 }
 
 // openAtB reports an open slot whose M is B.
@@ -195,104 +240,83 @@ func (m *Machine) openAtB() bool {
 }
 
 // PartnerSays records an OrderKnown of B: its word, that it checks A's grants by one order
-// in both of its memory roles, and its answer to certificates. Before the word no run gets
-// its turn. The word holds for the life of B's launch and of the order that it names.
+// in both of its memory roles, its answer to certificates, or that it is lost. Before the
+// word no run gets its turn. The word holds for the life of B's launch; an order with
+// another identity is one made again, which is lost too, whatever it says.
 func (m *Machine) PartnerSays(k origintxn.OrderKnown) error {
 	r := m.runs
 	switch {
 	case r == nil || k.Launch != m.config.Authority.OwnerPartner || k.Authority != m.hash:
 		return reject(fsapi.Permission, "not the word of the installed partner")
-	case !k.Order.Valid() || serial(k.Last) > serial(m.Last()):
+	case !k.Order.Valid():
+		return reject(fsapi.Invalid, "a word without an order")
+	case k.Lost || r.order.Valid() && k.Order != r.order:
+		return m.lose()
+	case m.selectedAtB(k.Last): // Protect will tell the same
+	case serial(k.Last) > serial(m.Last()):
 		return reject(fsapi.Invalid, "B knows a slot that A did not give out")
-	case r.off != nil || k.Order == r.order && k.Last == nil: // nil: none, or a slot is open now
-		return nil
-	case k.Order == r.order:
-		before := maps.Clone(r.row.first)
-		r.row.taken(*k.Last)
-		m.stopTrim(before)
-		return nil
+	case !r.order.Valid() && !m.openAtB() && !sameCut(k.Last, r.row.known):
+		return m.lose() // it does not know a slot of which it was the M
 	}
-	open := m.openAtB()
-	again := r.order.Valid()
 	r.order = k.Order
-	switch {
-	case open && again:
-		m.turnOff(errLost) // B has no copy of it
-	case open || k.Last == nil && r.row.known == nil || k.Last != nil && r.row.known != nil && *k.Last == *r.row.known:
-	default:
-		if err := m.restart(k.Last); err != nil {
-			m.turnOff(fmt.Errorf("%w: %w", errLost, err))
-		}
+	if k.Last == nil { // none, or a slot is open now
+		return nil
 	}
-	return nil
-}
-
-// restart builds the row again from what a new order of B knows, out of A's streams.
-func (m *Machine) restart(known *record.SelectedRef) error {
-	r := &m.runs.row
-	limit := m.runs.readBack
-	n := int(min(serial(r.end)-min(serial(known), serial(r.end)), uint64(limit)+1))
-	if n > limit {
-		return fmt.Errorf("more than %d slots", limit)
-	}
-	if n == 0 && (known == nil) != (r.end == nil) || n == 0 && known != nil && *known != *r.end {
-		return errors.New("another last slot at B")
-	}
-	keep := n // in RAM
-	if n >= maxUnseen {
-		keep = partSlots + n%partSlots
-	}
-	next := row{known: known, end: r.end}
-	left := n
-	if err := m.back(r.end, known, n, func(c certificate) {
-		if left > n-keep {
-			next.tail = append(next.tail, c)
-		} else if left%partSlots == 0 {
-			next.parts = append(next.parts, c.cut)
-		}
-		next.keep(c.cut)
-		left--
-	}); err != nil {
-		return err
-	}
-	slices.Reverse(next.tail)
-	slices.Reverse(next.parts)
-	before := r.first
-	*r = next
+	r.noRoom = false
+	before := maps.Clone(r.row.first)
+	r.row.taken(*k.Last)
 	m.stopTrim(before)
 	return nil
 }
 
-// back reads n certificates from the one of last down to the one after known.
-func (m *Machine) back(last, known *record.SelectedRef, n int, see func(certificate)) error {
-	at := last
-	for range n {
+// selectedAtB reports that last is A's own slot, selected and not yet protected: B may
+// have closed it already.
+func (m *Machine) selectedAtB(last *record.SelectedRef) bool {
+	s := m.slot
+	if last == nil || s == nil || s.selRaw == nil || !m.openAtB() || last.Slot != s.stage.Slot {
+		return false
+	}
+	ref, err := record.NormalReference(s.selRaw)
+	return err == nil && ref == last.Certificate
+}
+
+func sameCut(a, b *record.SelectedRef) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+// back reads the certificates of one part, from the one of last down to the one after
+// known. errUnread is a proof that they are not there.
+func (m *Machine) back(last record.SelectedRef, known *record.SelectedRef) ([]certificate, error) {
+	at := &last
+	part := make([]certificate, 0, partSlots)
+	for range partSlots {
 		if at == nil {
-			return errors.New("the certificates end too early")
+			return nil, fmt.Errorf("%w: they end too early", errUnread)
 		}
 		raw, err := m.runs.inputs.Certificates.Certificate(at.Certificate)
+		if errors.Is(err, ErrCertificateGone) {
+			return nil, fmt.Errorf("%w: slot %d: %w", errUnread, at.Slot.Serial, err)
+		}
 		if err != nil {
-			return fmt.Errorf("read the certificate of slot %d: %w", at.Slot.Serial, err)
+			return nil, fmt.Errorf("%s: read the certificate of slot %d: %w", errPrefix, at.Slot.Serial, err)
 		}
 		rec, err := record.DecodeNormal(raw)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("%w: slot %d: %w", errUnread, at.Slot.Serial, err)
 		}
 		ref, err := record.NormalReference(raw)
-		if err != nil {
-			return err
-		}
 		s, ok := rec.Payload.(record.SlotSelection)
-		if !ok || ref != at.Certificate || s.Slot != at.Slot {
-			return fmt.Errorf("another frame in place of the certificate of slot %d", at.Slot.Serial)
+		if err != nil || !ok || ref != at.Certificate || s.Slot != at.Slot {
+			return nil, fmt.Errorf("%w: another frame in place of the one of slot %d", errUnread, at.Slot.Serial)
 		}
-		see(certificate{*at, raw})
+		part = append(part, certificate{*at, raw})
 		at = s.Predecessor
 	}
-	if (at == nil) != (known == nil) || at != nil && *at != *known {
-		return errors.New("the certificates do not lead to the last slot that B knows")
+	if !sameCut(at, known) {
+		return nil, fmt.Errorf("%w: they do not lead to the last slot that B knows", errUnread)
 	}
-	return nil
+	slices.Reverse(part)
+	return part, nil
 }
 
 // Unseen returns the certificates in RAM that B lacks, oldest first. They are all that it
@@ -313,19 +337,20 @@ func raws(tail []certificate) [][]byte {
 }
 
 // Due reports that A should send B the next part ahead of a grant: half of what stops the
-// runs waits, or a write waits for room that the trim may not make. Never beside an open
-// slot of B.
+// runs waits, or a write waits for room that the trim may not make, or a run found none
+// since B's last answer. Never beside an open slot of B.
 func (m *Machine) Due() bool {
 	r := m.runs
 	if r == nil || r.off != nil || !r.order.Valid() || r.row.length() == 0 || m.openAtB() {
 		return false
 	}
-	return r.row.length() >= maxUnseen/2 || m.slot != nil && m.slot.full
+	return r.row.length() >= maxUnseen/2 || r.noRoom || m.slot != nil && m.slot.full
 }
 
 // NextPart returns the oldest certificates that B lacks, at most maxUnseen, for
-// origintxn.Partner.Learn. It reads them back if they are no longer in RAM; if it cannot,
-// runs are off. Until B's answer it returns the same ones.
+// origintxn.Partner.Learn. It reads them back if they are no longer in RAM. An error of the
+// reader changes nothing, and the next call reads again; only if A's streams do not hold
+// them runs and A's own writes are off. Until B's answer it returns the same ones.
 func (m *Machine) NextPart() ([][]byte, error) {
 	if m.runs == nil {
 		return nil, nil
@@ -334,12 +359,13 @@ func (m *Machine) NextPart() ([][]byte, error) {
 	if len(r.parts) == 0 {
 		return raws(r.tail[:min(len(r.tail), maxUnseen)]), nil
 	}
-	part := make([]certificate, 0, partSlots)
-	if err := m.back(&r.parts[0], r.known, partSlots, func(c certificate) { part = append(part, c) }); err != nil {
-		m.turnOff(fmt.Errorf("%w: %w", errLost, err))
-		return nil, m.runs.off
+	part, err := m.back(r.parts[0], r.known)
+	if errors.Is(err, errUnread) {
+		m.giveUp(err)
 	}
-	slices.Reverse(part)
+	if err != nil {
+		return nil, err
+	}
 	return raws(part), nil
 }
 
@@ -356,11 +382,11 @@ func (m *Machine) waitsForRoom(s *outstanding) {
 	s.full = true
 	m.waits(s.request.Wire.Operation)
 	if m.runs != nil && m.runs.off == nil && m.runs.row.length() >= maxUnseen {
-		m.turnOff(errGivenUp)
+		m.giveUp(errGivenUp)
 	}
 }
 
-// denyBehind answers one queued request behind a first run that nobody may go before.
+// denyBehind answers one queued request or barrier behind a holder that may never end.
 func (m *Machine) denyBehind(ctx context.Context) (Event, bool, error) {
 	for lease, r := range m.queued {
 		if err := lease.Release(); err != nil {
@@ -373,13 +399,38 @@ func (m *Machine) denyBehind(ctx context.Context) (Event, bool, error) {
 		}
 		return e, true, nil
 	}
-	return Event{}, false, nil
+	for lease, r := range m.barriers {
+		if err := lease.Release(); err != nil {
+			return Event{}, true, fmt.Errorf("%s: release denied lease: %w", errPrefix, err)
+		}
+		delete(m.barriers, lease)
+		e := Event{Kind: Denied, Operation: r.Operation, Code: fsapi.Unavailable}
+		if err := m.config.Network.(BarrierNetwork).BarrierDone(ctx, r.Launch, BarrierDone{Operation: r.Operation, Code: e.Code}); err != nil {
+			return e, true, fmt.Errorf("%s: refuse a barrier: %w", errPrefix, err)
+		}
+		return e, true, nil
+	}
+	return Event{}, false, m.denyRuns()
 }
 
 // blocked reports a first run that must finish a decided COMMIT and has no word of B: no
 // write, no transaction and no barrier may go before it, and none waits for it.
 func (r *runs) blocked() bool {
-	return r != nil && r.held != nil && !r.held.ready && r.held.request.First && r.held.request.Decided && r.mayRun() != nil
+	return r != nil && r.held != nil && !r.held.ready && r.held.decided() && r.mayRun() != nil
+}
+
+// unstage drops the candidate of the write at the head, if the view has it: it got no
+// grant, so it may be refused.
+func (m *Machine) unstage() error {
+	s := m.slot
+	if !s.staged {
+		return nil
+	}
+	if err := m.config.View.Unstage(s.stage.Claim, s.digest); err != nil {
+		return fmt.Errorf("%s: drop a candidate without a grant: %w", errPrefix, err)
+	}
+	s.staged = false
+	return nil
 }
 
 // AnswerOverdue answers what waits longer than HolderWait at the head of the closure, and
@@ -395,11 +446,11 @@ func (m *Machine) AnswerOverdue(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	first := r.held != nil && !r.held.ready && r.held.request.First
-	write := m.slot != nil && m.slot.phase == planned && m.slot.waited && !m.slot.staged
+	write := m.slot != nil && m.slot.phase == planned && m.slot.waited
 	if !first && !write || !r.refusing && (r.since.IsZero() || r.inputs.Now().Sub(r.since) < HolderWait) {
 		return false, nil
 	}
-	taken := first && !r.held.request.Decided && errors.Is(r.mayRun(), errPartner)
+	taken := first && !r.held.request.Decided && r.mayRun() != nil
 	if first && !taken && len(m.queued) == 0 && len(r.queued) == 0 {
 		return false, nil // it goes on waiting, and nobody is behind it
 	}
@@ -407,11 +458,14 @@ func (m *Machine) AnswerOverdue(ctx context.Context) (bool, error) {
 	var errs []error
 	switch {
 	case taken:
-		m.turnOff(errTaken)
+		r.taken = true               // A's own writes need only B's word
 		return true, r.held.refuse() // the writes behind it go on
 	case write:
 		if m.slot.full && r.off == nil && r.row.length() > 0 {
-			m.turnOff(errGivenUp)
+			m.giveUp(errGivenUp)
+		}
+		if err := m.unstage(); err != nil {
+			return true, err
 		}
 		_, err := m.deny(ctx, fsapi.Busy)
 		errs = append(errs, err)

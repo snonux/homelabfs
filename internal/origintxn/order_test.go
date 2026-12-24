@@ -68,6 +68,8 @@ func (t *lineTurn) State() TurnState {
 	return TurnQueued
 }
 
+func (t *lineTurn) Err() error { return t.line.failed }
+
 func (t *lineTurn) Next() (record.OrderedSlot, *record.SelectedRef) {
 	last, serial := t.last, uint64(1)
 	if last == nil {

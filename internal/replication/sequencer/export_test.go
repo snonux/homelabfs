@@ -39,7 +39,7 @@ func (m *Machine) AllowRunsWith(t *testing.T, in RunInputs) error {
 	return m.allowRuns(t.Context(), in)
 }
 
-// testOrder is the identity of B's order where a test does not build B with NewPartner.
+// testOrder is the identity of B's order where a test does not build B with Partners.New.
 var testOrder = record.UUID{0xb0, 6: 0x40, 8: 0x80}
 
 // PartnerKnowsOrder gives the word for such a B, which knows what A thinks that it knows.
@@ -62,9 +62,6 @@ func (m *Machine) InRAM() (int, int) { return len(m.runs.row.tail), len(m.runs.r
 // ReadFrom replaces the reader of A's streams.
 func (m *Machine) ReadFrom(r CertificateReader) { m.runs.inputs.Certificates = r }
 
-// ReadBackAtMost makes maxReadBack smaller.
-func (m *Machine) ReadBackAtMost(n int) { m.runs.readBack = n }
-
 const (
 	MaxUnseen = maxUnseen
 	PartSlots = partSlots
@@ -76,4 +73,5 @@ var (
 	ErrGivenUp = errGivenUp
 	ErrTaken   = errTaken
 	ErrLost    = errLost
+	ErrUnread  = errUnread
 )

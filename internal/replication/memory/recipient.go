@@ -34,6 +34,7 @@ var (
 	ErrCapacity    = errors.New("memory: Memory-pool credits exhausted")
 	ErrCoverage    = errors.New("memory: durable coverage not verified")
 	ErrTransfer    = errors.New("memory: transfer not protected")
+	ErrLost        = errors.New("memory: this launch lost what it retained under the authority")
 	ErrTransferred = errors.New("memory: obligation was transferred to another holder")
 )
 

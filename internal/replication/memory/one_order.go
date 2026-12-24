@@ -22,6 +22,7 @@ type OneOrder struct {
 	mu   sync.Mutex
 	last *record.SelectedRef // the last slot that this node saw protected, or was proved
 	open *reserved
+	lost bool
 }
 
 type reserved struct {
@@ -56,6 +57,14 @@ func PhasesAlone(self record.Launch, authority record.NormalAuthority) *OneOrder
 	return &OneOrder{self: self, sequencer: authority.Sequencer, authority: hash}
 }
 
+// Lose makes the order refuse every new slot of either role: this M does not know what an
+// earlier one of the same launch retained.
+func (o *OneOrder) Lose() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.lost = true
+}
+
 // Binds reports whether o was made for this launch, authority and baseline.
 func (o *OneOrder) Binds(self record.Launch, authority, baseline record.Hash) bool {
 	return o.descent && o.self == self && o.authority == authority && o.baseline == baseline
@@ -88,6 +97,9 @@ type Reservation struct {
 func (o *OneOrder) Admit(r Reservation) (undo func(), err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.lost {
+		return nil, ErrLost
+	}
 	if r.Slot.Authority != o.authority || r.Slot.Sequencer != o.sequencer {
 		return nil, ErrAuthority
 	}
@@ -165,6 +177,9 @@ func (o *OneOrder) Learn(certificates [][]byte) error {
 	defer o.mu.Unlock()
 	if o.head != nil || !o.descent {
 		return ErrRole
+	}
+	if o.lost {
+		return ErrLost
 	}
 	at, err := o.follow(certificates)
 	if err != nil {

@@ -166,6 +166,20 @@ func (s *Store) Stage(ctx context.Context, stage Stage) (record.Hash, error) {
 	return digest, nil
 }
 
+// Unstage drops the candidate of claim, for which no grant exists: nothing of it can ever be
+// selected. The identities that it used stay used, so the same operation cannot come again.
+func (s *Store) Unstage(claim fsapi.UUID, digest record.Hash) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.pending; s.closed || p == nil || p.next.cut != nil || p.claim.Stage.Claim != claim || p.claim.Digest != digest {
+		return fsapi.Stale
+	}
+	delete(s.claims, claim)
+	s.ledger.put(claim, 3)
+	s.pending = nil
+	return nil
+}
+
 // Select installs the externally verified selected cut in owned RAM. It still
 // exposes no effects. Missing/failed evidence retains the unresolved candidate.
 func (s *Store) Select(ctx context.Context, e Evidence) error {

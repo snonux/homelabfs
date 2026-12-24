@@ -17,19 +17,21 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
-// pair is the mixed closure with a real B (origintxn.NewPartner), whose words the test
+// pair is the mixed closure with a real B (origintxn.Partners), whose words the test
 // carries to A, and with doubles for what A's Machine is handed: the reader of its
 // streams, the stop of their trim, and the clock.
 type pair struct {
 	*mixed
-	b     *origintxn.Partner
-	made  byte
-	count int // of writes
-	now   time.Time
-	stop  map[record.UUID]uint64
-	reads int
-	lost  bool // A's older certificates cannot be read
-	full  *fullable
+	b        *origintxn.Partner
+	partners origintxn.Partners
+	told     []origintxn.OrderKnown // what a B said on its own
+	made     byte
+	count    int // of writes
+	now      time.Time
+	stop     map[record.UUID]uint64
+	reads    int
+	lost     bool // A's older certificates cannot be read
+	full     *fullable
 }
 
 // fullable is A's stream that can have no room for a grant.
@@ -88,10 +90,11 @@ func (p *pair) makeB() {
 	p.t.Helper()
 	p.made++
 	var err error
-	if p.b, err = origintxn.NewPartner(origintxn.NewStreams(launchB, p.journal), p.config(launchB), bytes.NewReader(bytes.Repeat([]byte{p.made}, 16))); err != nil {
+	if p.b, err = p.partners.New(origintxn.NewStreams(launchB, p.journal), p.config(launchB), bytes.NewReader(bytes.Repeat([]byte{p.made}, 16)),
+		func(k origintxn.OrderKnown) { p.told = append(p.told, k) }); err != nil {
 		p.t.Fatal(err)
 	}
-	p.real[launchB], p.mem[launchB] = p.b.Writes, p.b.Phases
+	p.real[launchB], p.mem[launchB] = p.b.Writes(), p.b.Phases()
 }
 
 func (p *pair) says(k origintxn.OrderKnown) {
@@ -343,73 +346,203 @@ func TestWhoseWordItIs(t *testing.T) {
 	p.run(nil)
 }
 
-// B's order made again under the same launch: A gives it all that it lacks, back to the
-// first slot, or no slot goes to it any more.
+// B's order made again under the same launch is lost, whatever B or A still know: B says so
+// at once and proves nothing. Runs and A's own writes stay off, others go on.
 func TestBMakesItsOrderAgain(t *testing.T) {
-	for _, n := range []int{0, 1, sequencer.MaxUnseen - 2, sequencer.MaxUnseen - 1, 2*sequencer.MaxUnseen + 7} {
-		for _, lost := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d slots, lost %v", n, lost), func(t *testing.T) {
+	for _, n := range []int{0, 1, sequencer.MaxUnseen + 7} {
+		for _, honest := range []bool{true, false} { // or it hides that it is lost
+			t.Run(fmt.Sprintf("%d slots, honest %v", n, honest), func(t *testing.T) {
 				t.Parallel()
 				p := newPair(t)
 				p.word()
 				p.writes(n)
-				p.catchUp()
-				if got := p.own(); got != fsapi.OK { // B knows all, and A keeps nothing
-					t.Fatal(got)
-				}
-				old := p.b.Known()
 				p.makeB()
-				p.lost = lost
-				p.word()
-				if lost {
-					p.run(sequencer.ErrLost)
-					if got := p.own(); got != fsapi.Unavailable {
-						t.Fatalf("a slot for a B that would refuse it: %v", got)
-					}
-					p.word()
-					p.run(sequencer.ErrLost) // the certificates do not come back
-					p.writes(3)
-					if len(p.stop) != 0 {
-						t.Fatalf("the trim still stops at %v", p.stop)
-					}
-					return
+				if len(p.told) != 1 || !p.told[0].Lost {
+					t.Fatalf("B told A %+v", p.told)
 				}
-				p.requireStop(0)
-				if tail, parts := p.machine.InRAM(); tail >= sequencer.MaxUnseen || tail+parts*sequencer.PartSlots != n+1 {
-					t.Fatalf("%d certificates and %d parts", tail, parts)
+				k := p.told[0]
+				k.Lost = honest
+				p.says(k)
+				p.run(sequencer.ErrLost)
+				if got := p.own(); got != fsapi.Unavailable {
+					t.Fatalf("a slot for a B that is lost: %v", got)
 				}
-				p.catchUp()
-				if got := p.own(); got != fsapi.OK {
-					t.Fatal(got)
+				if part, err := p.machine.NextPart(); len(part) != 0 || err != nil || len(p.stop) != 0 || p.machine.Due() {
+					t.Fatalf("%d certificates, %v; the trim stops at %v", len(part), err, p.stop)
 				}
-				p.run(nil)
-				if old.Order == p.b.Known().Order {
-					t.Fatal("the same order")
+				p.writes(3)
+				if frames, err := p.b.Phases().Seal(); !errors.Is(err, origintxn.ErrLost) || frames != nil {
+					t.Fatalf("%d frames, %v", len(frames), err)
 				}
 			})
 		}
 	}
 }
 
-// A new order that lacks more than A reads back at once ends the runs.
-func TestAReadsBackOnlySoMuch(t *testing.T) {
-	const most = sequencer.MaxUnseen + 50
-	for _, n := range []int{most, most + 1} {
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			t.Parallel()
+// B is lost while a run of A's has the closure. Without a grant it is taken back, and
+// others go on. After one its slot ends by name: the engine fails with it, all that is or
+// comes behind gets an answer at once, and nothing more is granted.
+func TestBIsLostInARun(t *testing.T) {
+	for after := range 12 {
+		t.Run(fmt.Sprintf("%d messages", after), func(t *testing.T) {
 			p := newPair(t)
-			p.machine.ReadBackAtMost(most)
 			p.word()
-			p.writes(n)
-			p.catchUp()
-			p.reads = 0
-			p.makeB()
-			p.word()
-			if err := p.machine.RunsBlocked(); errors.Is(err, sequencer.ErrLost) != (n > most) || n > most && p.reads != 0 {
-				t.Fatalf("%v after %d reads", err, p.reads)
+			p.setup(launchA)
+			left := after
+			p.intercept = func(origintxn.Message) bool { left--; return left < 0 }
+			if _, err := p.advance(); err != nil {
+				t.Fatal(err)
+			}
+			slots := len(p.chain())
+			p.write(launchO1)
+			p.submitBarrier(launchO2, 3)
+			queued, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchO1, Volume: volume, Operations: []record.UUID{uid(91)}, Slots: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.b.Phases().Lose()
+			p.says(p.told[0])
+			if slots == 0 {
+				t.Fatal("no grant went out")
+			}
+			if err := p.machine.Stuck(); !errors.Is(err, sequencer.ErrLost) {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if e, err := p.advance(); err != nil || e.Kind != sequencer.Denied && e.Kind != sequencer.Waiting {
+					t.Fatalf("%+v, %v", e, err)
+				}
+			}
+			if err := p.seq.Err(); !errors.Is(err, sequencer.ErrLost) {
+				t.Fatalf("the engine: %v", err)
+			}
+			if got := p.replies(); len(got) != 1 || got[0] != unavailable || len(p.net.dones) != 1 || p.net.dones[0].done.Code != fsapi.Unavailable || queued.State() != origintxn.TurnRefused {
+				t.Fatalf("replies %v, barriers %+v, state %v", got, p.net.dones, queued.State())
+			}
+			p.write(launchO1)
+			p.step(sequencer.Denied)
+			p.step(sequencer.Waiting)
+			if err := p.machine.SubmitBarrier(sequencer.BarrierRequest{Operation: uid(120), Origin: p.stream(launchO1.Node), Launch: launchO1, Scope: sequencer.FileSync}); !errors.Is(err, sequencer.ErrLost) {
+				t.Fatalf("a barrier: %v", err)
+			}
+			if _, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchO1, Volume: volume, Operations: []record.UUID{uid(92)}, Slots: 1}); !errors.Is(err, sequencer.ErrLost) {
+				t.Fatalf("a run: %v", err)
+			}
+			if len(p.chain()) != slots {
+				t.Fatal("a grant after the loss")
 			}
 		})
 	}
+}
+
+// A first run: taken back without a grant, but not one with a decided COMMIT, whether it
+// has its turn or not.
+func TestBIsLostBeforeTheFirstRun(t *testing.T) {
+	for _, decided := range []bool{false, true} {
+		for _, turned := range []bool{false, true} {
+			p := newPair(t)
+			turn := p.first(decided)
+			if turned {
+				p.word()
+				p.step(sequencer.RunStarted)
+			} else {
+				p.step(sequencer.Waiting)
+			}
+			p.write(launchO1)
+			p.b.Phases().Lose()
+			p.says(p.told[0])
+			if !decided {
+				if turn.State() != origintxn.TurnRefused {
+					t.Fatalf("turned %v: state %v", turned, turn.State())
+				}
+				p.settleStrict()
+				if len(p.chain()) != 1 {
+					t.Fatal("the write behind it did not go on")
+				}
+				continue
+			}
+			p.step(sequencer.Denied)
+			p.step(sequencer.Waiting)
+			if got := p.replies(); len(got) != 1 || got[0] != unavailable || turn.State() == origintxn.TurnRefused {
+				t.Fatalf("turned %v: replies %v, state %v", turned, got, turn.State())
+			}
+		}
+	}
+}
+
+// An ordinary slot is open at a B whose phase role is lost. What is behind it is refused
+// by name; the slot itself still ends if B's ordinary role has it.
+func TestBIsLostBesideAnOrdinarySlot(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.write(launchA)
+	p.step(sequencer.Granted)
+	p.write(launchO1)
+	p.b.Phases().Lose()
+	p.says(p.told[0])
+	p.step(sequencer.Denied)
+	p.step(sequencer.Waiting)
+	if !errors.Is(p.machine.Stuck(), sequencer.ErrLost) {
+		t.Fatal("not stuck")
+	}
+	p.origin(launchA).complete(true)
+	if err := p.machine.Stuck(); err != nil {
+		t.Fatal(err)
+	}
+	p.writes(2)
+	if got := p.own(); got != fsapi.Unavailable {
+		t.Fatal(got)
+	}
+}
+
+// The reader says that a certificate is gone: only that is for good.
+func TestACertificateIsGone(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.writes(sequencer.MaxUnseen)
+	p.machine.ReadFrom(gone{})
+	if _, err := p.machine.NextPart(); !errors.Is(err, sequencer.ErrUnread) {
+		t.Fatal(err)
+	}
+	p.run(sequencer.ErrUnread)
+	if got := p.own(); got != fsapi.Unavailable || len(p.stop) != 0 {
+		t.Fatalf("%v; the trim stops at %v", got, p.stop)
+	}
+	p.writes(1)
+}
+
+type gone struct{}
+
+func (gone) Certificate(record.NormalRef) ([]byte, error) {
+	return nil, fmt.Errorf("below the trim: %w", sequencer.ErrCertificateGone)
+}
+
+// A write whose candidate is staged finds no room at its install. It gets its answer after
+// 5 s like any other, B is asked meanwhile, and nothing of it is left in the view.
+func TestAStagedWriteWithoutRoomIsAnswered(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.writes(3)
+	p.ledgers[volume].next = func() error { return segment.ErrNoRoom }
+	p.write(launchO1)
+	p.write(launchO2)
+	for range 2 {
+		if _, err := p.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+			t.Fatal(err)
+		}
+	}
+	if !p.machine.Due() {
+		t.Fatal("B is not asked")
+	}
+	p.overdue(false)
+	p.now = p.now.Add(sequencer.HolderWait)
+	p.overdue(true)
+	if got := p.replies(); len(got) != 2 || got[0] != busy || got[1] != unavailable {
+		t.Fatalf("replies %v", got)
+	}
+	p.run(sequencer.ErrGivenUp)
+	p.ledgers[volume].next = nil
+	p.writes(2)
 }
 
 // A slot is open whose copy the old B had: nothing can close it, and A says so.
@@ -442,12 +575,10 @@ func TestTheFirstWordOfAnOrderMadeAgain(t *testing.T) {
 		t.Fatal(got)
 	}
 	p.makeB()
-	p.word()
-	if n, _ := p.machine.InRAM(); n != 1 {
-		t.Fatalf("A thinks that B lacks %d slots", n)
-	}
-	p.catchUp()
-	p.run(nil)
+	k := p.b.Known()
+	k.Lost = false // it does not even say so: A was told nothing of the old one
+	p.says(k)
+	p.run(sequencer.ErrLost)
 }
 
 // What A reads back must be what it wrote: neither the certificate of another slot nor
@@ -477,10 +608,10 @@ func TestAReadsBackOnlyItsOwnCertificates(t *testing.T) {
 			p.writes(sequencer.MaxUnseen)
 			chain := p.chain()
 			p.machine.ReadFrom(forged{p, chain[5].selected.Certificate, forge(p, chain)})
-			if part, err := p.machine.NextPart(); !errors.Is(err, sequencer.ErrLost) || part != nil {
+			if part, err := p.machine.NextPart(); !errors.Is(err, sequencer.ErrUnread) || part != nil {
 				t.Fatalf("%d certificates, %v", len(part), err)
 			}
-			p.run(sequencer.ErrLost)
+			p.run(sequencer.ErrUnread)
 			p.writes(1)
 		})
 	}
@@ -540,10 +671,13 @@ func TestAFirstRunWithoutTheWordIsTakenBack(t *testing.T) {
 	}
 	p.word()
 	p.run(sequencer.ErrTaken)
-	if len(p.stop) != 0 {
-		t.Fatalf("the trim stops at %v for nobody", p.stop)
-	}
+	p.requireStop(0) // only runs are off: B still gets what it lacks
 	p.writes(2)
+	p.catchUp()
+	if got := p.own(); got != fsapi.OK || len(p.stop) != 0 {
+		t.Fatalf("A's own write: %v; the trim stops at %v", got, p.stop)
+	}
+	p.run(sequencer.ErrTaken)
 }
 
 // With a decided COMMIT that has no protected result nothing goes before the first run,

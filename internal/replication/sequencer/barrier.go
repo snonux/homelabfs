@@ -102,6 +102,9 @@ func (m *Machine) SubmitBarrier(r BarrierRequest) error {
 	if m.runs.blocked() {
 		return errPartner
 	}
+	if m.stuck() {
+		return errLost
+	}
 	if m.inUse(r.Operation) {
 		return reject(fsapi.Exists, "operation already submitted")
 	}

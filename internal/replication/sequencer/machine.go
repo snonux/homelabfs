@@ -213,6 +213,11 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if m.poisoned {
 		return Event{}, ErrPoisoned
 	}
+	if m.stuck() {
+		if e, denied, err := m.denyBehind(ctx); denied || err != nil {
+			return e, err
+		}
+	}
 	if s := m.slot; s != nil {
 		if s.phase <= planned {
 			return m.issue(ctx)
@@ -350,7 +355,10 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		}
 		s.waited, s.full = false, false
 	}
-	if !s.staged && s.stage.Recipient == m.config.Authority.OwnerPartner && m.runs.refusesB() {
+	if s.stage.Recipient == m.config.Authority.OwnerPartner && m.runs.refusesB() {
+		if err := m.unstage(); err != nil {
+			return Event{}, err
+		}
 		return m.deny(ctx, fsapi.Unavailable)
 	}
 	if !s.staged && noRoom(m.config.Ledger, s.grantRaw) {
@@ -387,7 +395,9 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.digest, s.staged = digest, true
 	}
 	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
-		s.waited = errors.Is(err, segment.ErrNoRoom)
+		if s.waited = errors.Is(err, segment.ErrNoRoom); s.waited {
+			m.waitsForRoom(s)
+		}
 		return Event{}, err
 	}
 	s.phase, m.gave = granted, true

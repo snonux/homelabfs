@@ -67,6 +67,8 @@ type Placer func(volume record.UUID, encode Encode) error
 // Turn is one run's hold of the closure.
 type Turn interface {
 	State() TurnState
+	// Err says why the State is TurnFailed.
+	Err() error
 	// Next is the slot of the next grant, and its predecessor.
 	Next() (record.OrderedSlot, *record.SelectedRef)
 	Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error
@@ -122,12 +124,12 @@ func checkOrder(cfg Config) error {
 func (s *Sequencer) Advance() {
 	s.dropRefused()
 	if s.err == nil && s.active != nil && s.active.turn.State() == TurnFailed {
-		s.fail(errFailed)
+		s.fail(fmt.Errorf("%w: %w", errFailed, s.active.turn.Err()))
 	}
 	s.pump()
 }
 
-var errFailed = errors.New("origintxn: the closure's order is poisoned")
+var errFailed = errors.New("origintxn: the closure's order goes no further")
 
 // fail latches the first internal failure, for the Order too.
 func (s *Sequencer) fail(err error) {
@@ -316,7 +318,7 @@ func (s *Sequencer) activate() bool {
 			continue
 		}
 		if state == TurnFailed {
-			s.fail(errFailed)
+			s.fail(fmt.Errorf("%w: %w", errFailed, r.turn.Err()))
 			return false
 		}
 		if state == TurnHeld {

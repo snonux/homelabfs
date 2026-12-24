@@ -55,6 +55,7 @@ type headView struct{ *logicalview.Store }
 func (headView) Stage(_ context.Context, s logicalview.Stage) (record.Hash, error) {
 	return sha256.Sum256([]byte{byte(s.Slot.Serial)}), nil
 }
+func (headView) Unstage(fsapi.UUID, record.Hash) error               { return nil }
 func (headView) Select(context.Context, logicalview.Evidence) error  { return nil }
 func (headView) Publish(context.Context, logicalview.Evidence) error { return nil }
 

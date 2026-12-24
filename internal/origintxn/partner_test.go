@@ -65,40 +65,73 @@ func TestAFirstRunThatIsTakenBackGivesUpWhatItAdopted(t *testing.T) {
 	}
 }
 
-// Only NewPartner ties B's word to roles that share one order.
+// Only Partners.New ties B's word to roles that share one order, and only once for an authority.
 func TestOnlyAPartnerGivesTheWord(t *testing.T) {
 	r := newRig(t, BugNone)
 	c := admission.Resources{Bytes: 1 << 20, Operations: 64, OwnerRAM: 1 << 20, Dependencies: 1 << 20}
 	cfg := memory.Config{Self: r.lb, Authority: r.a, Baseline: r.seq.cfg.Baseline, Limits: admission.Limits{Global: c, PerPeer: c, PerVolume: c}, Stream: noStream{}}
 	random := func(b byte) *bytes.Reader { return bytes.NewReader(bytes.Repeat([]byte{b}, 16)) }
 	streams := func(l record.Launch) *Streams { return NewStreams(l, r.journals) }
-	p, err := NewPartner(streams(r.lb), cfg, random(1))
+	var told []OrderKnown
+	tell := func(k OrderKnown) { told = append(told, k) }
+	var partners Partners
+	onA, shared := cfg, cfg
+	onA.Self = r.la
+	var err error
+	if shared.OneOrder, err = memory.NewOneOrder(r.lb, r.a, cfg.Baseline, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, make := range map[string]func() (*Partner, error){
+		"A":                   func() (*Partner, error) { return partners.New(streams(r.la), onA, random(1), tell) },
+		"another's streams":   func() (*Partner, error) { return partners.New(streams(r.la), cfg, random(1), tell) },
+		"an order of its own": func() (*Partner, error) { return partners.New(streams(r.lb), shared, random(1), tell) },
+		"no random bytes":     func() (*Partner, error) { return partners.New(streams(r.lb), cfg, bytes.NewReader(nil), tell) },
+		"no identity":         func() (*Partner, error) { return partners.New(streams(r.lb), cfg, random(0), tell) },
+		"nobody to tell":      func() (*Partner, error) { return partners.New(streams(r.lb), cfg, random(1), nil) },
+	} {
+		if _, err := make(); err == nil {
+			t.Errorf("%s: a partner", name)
+		}
+	}
+	p, err := partners.New(streams(r.lb), cfg, random(1), tell) // a failure before it is no partner
 	if err != nil {
 		t.Fatal(err)
 	}
 	k := p.Known()
-	if k.Launch != r.lb || k.Authority != r.seq.hash || k.Last != nil || !k.Order.Valid() {
-		t.Fatalf("the word %+v", k)
-	}
-	other, err := NewPartner(streams(r.lb), cfg, random(2))
-	if err != nil || other.Known().Order == k.Order {
-		t.Fatalf("an order made again says the same: %v", err)
+	if k.Launch != r.lb || k.Authority != r.seq.hash || k.Last != nil || !k.Order.Valid() || k.Lost || len(told) != 0 {
+		t.Fatalf("the word %+v, told %+v", k, told)
 	}
 	// Nobody can give one role another order afterwards: the word would be a lie.
-	if err := p.Phases.Share(other.order, cfg.Baseline); !errors.Is(err, ErrRole) {
+	if err := p.Phases().Share(shared.OneOrder, cfg.Baseline); !errors.Is(err, ErrRole) {
 		t.Fatalf("shared twice: %v", err)
 	}
-	onA, shared := cfg, cfg
-	onA.Self, shared.OneOrder = r.la, other.order
-	for name, make := range map[string]func() (*Partner, error){
-		"A":                   func() (*Partner, error) { return NewPartner(streams(r.la), onA, random(1)) },
-		"another's streams":   func() (*Partner, error) { return NewPartner(streams(r.la), cfg, random(1)) },
-		"an order of its own": func() (*Partner, error) { return NewPartner(streams(r.lb), shared, random(1)) },
-		"no random bytes":     func() (*Partner, error) { return NewPartner(streams(r.lb), cfg, bytes.NewReader(nil)) },
-		"no identity":         func() (*Partner, error) { return NewPartner(streams(r.lb), cfg, random(0)) },
-	} {
-		if _, err := make(); err == nil {
-			t.Errorf("%s: a partner", name)
+	again, err := partners.New(streams(r.lb), cfg, random(2), tell)
+	if err != nil || !again.Known().Lost || len(told) != 1 || !told[0].Lost || told[0].Order == k.Order {
+		t.Fatalf("made again: %+v, told %+v, %v", again.Known(), told, err)
+	}
+	if frames, err := again.Phases().Seal(); !errors.Is(err, ErrLost) || frames != nil || len(told) != 1 {
+		t.Fatalf("made again: %d frames, %v, told %d times", len(frames), err, len(told))
+	}
+	if _, err := again.order.Admit(memory.Reservation{Slot: record.OrderedSlot{Authority: r.seq.hash, Sequencer: r.la, Serial: 1}}); !errors.Is(err, memory.ErrLost) {
+		t.Fatalf("an ordinary slot at a partner made again: %v", err)
+	}
+	if err := again.Learn(nil); !errors.Is(err, memory.ErrLost) {
+		t.Fatalf("certificates for a partner made again: %v", err)
+	}
+	if p.Known().Lost {
+		t.Fatal("the first one is lost too")
+	}
+	for _, end := range []func(*Memory){(*Memory).Lose, func(m *Memory) { _, _ = m.Seal() }} {
+		told = nil
+		var others Partners
+		q, err := others.New(streams(r.lb), cfg, random(3), tell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end(q.Phases())
+		end(q.Phases())
+		if len(told) != 1 || !told[0].Lost || told[0].Order != q.Known().Order {
+			t.Fatalf("told %+v", told)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # Cross-volume transactions, part 6: the joining of the one order (r15 slice 4d)
 
-Status: text of 2026-12-24, corrected after its review the same day. It fills in 4d of
+Status: text of 2026-12-24, corrected after its review and that of 4d-1 the same day. It fills in 4d of
 [part 5](05-one-order.md), whose words it uses. *Owner* marks what the owner decided; the rest is decided under the
 owner's delegation, and the owner may override.
 
@@ -23,7 +23,10 @@ owner's delegation, and the owner may override.
      and `Last`, the last slot whose certificate B took. The first one is the word, each
      later one the answer to 48. B sends it after each READY, so a lost one comes again with
      the next session. An empty `Last` says "none, or a slot is open now": with the `Order`
-     that A knows, or beside an open slot of B at A, it changes nothing.
+     that A knows, or beside an open slot of B at A, it changes nothing. A `Last` that names
+     A's own slot, selected and not yet protected, is right: B took the result, and A did not
+     hear it. It has a third field, *lost*: the word is taken back (item 5). B sends that at
+     once, not only after a READY. A word never overtakes an acceptance on its connection.
    - *48 `OrderCertificates`, A to B:* authority hash and 1 to 256 certificates, oldest first
      and without a gap. One is about 1 KiB. The encoder also ends a message at 1 MiB.
    - *With a grant:* A sends 48 on the same connection directly before the fragment or the
@@ -46,7 +49,8 @@ owner's delegation, and the owner may override.
    - A new transaction or session is answered `UNAVAILABLE`, by name (`WAITING(order-word)`).
    - *A successor's first run* holds the setup records of the old chain. Without the word it
      is taken back after `slotHolderWait` (5 s). Runs are then off for this authority for good,
-     also if the word comes later: a run without the old sessions and floors before it is what
+     also if the word comes later, but only runs: with the word B gets what it lacks, and A's
+     own writes go on: a run without the old sessions and floors before it is what
      part 5 forbids. The adopted transactions without a COMMIT decision give up the view's
      reservation; the next `Recover` aborts them, which has no effect. Nothing of the old
      chain is lost: it stays, unanswered here, and the next `Recover` must read past an
@@ -74,24 +78,33 @@ owner's delegation, and the owner may override.
      ones the name of the last. It reads such a part back from its own streams, from its last
      to its first, as each names the one before it, and sends the parts oldest first. No part
      is read twice for another one. A trim stops before the oldest certificate that B lacks.
-     An error of the reader counts as a lost certificate, with the end of item 5.
+     An error of the reader changes nothing, and the next call reads again. Only a proof that
+     A's streams do not hold a certificate (gone below the trim, or another frame in its
+     place) turns runs and A's own writes off at once.
+   - *A run without room* in another volume's stream is refused `BUSY`, and B is asked until its
+     next answer, for the trim there may wait for it.
    - *The end, owner:* when A's stream is about to run out of room, A gives the row up, lets the
      trim go on and turns runs off for this authority. That is when a write finds no room and
-     B owes 256 slots; or fewer, and the write has waited 5 s. Then a write that cannot go on
-     is refused by name: `BUSY` for the one that waited, `UNAVAILABLE` for those behind it. None
-     is left without an answer. The price is that of "no word": A's own writes are refused.
+     B owes 256 slots; or fewer, and the write has waited 5 s. Then a write that cannot go on,
+     staged or not, is refused by name (it has no grant, and the view drops its candidate): `BUSY` for the one that waited, `UNAVAILABLE` for those behind it. None
+     is left without an answer. The price is that of "no word": A's own writes are refused,
+     for the life of the authority, even if B owes one slot only and was away for just 5 s.
    - With runs disabled a write without room waits, as today.
-5. **B's order made again under the same launch** (C3). The process keeps the order and both
-   roles by authority hash, as A keeps `errSpent`: a second install of the same authority gets
-   the same objects. If they were made again all the same, `OrderKnown` has another `Order`. An
-   older `Last` alone says nothing: that is a late answer, and A ignores it. Then:
-   - *Owner:* A sends the certificates that B lacks, read back as in item 4, in parts of 256.
-     B is the M of nothing before it has them all.
-     For a new `Order` that may be from serial 1 on; A reads at most 4096 back for it.
-   - If A cannot read them back, or a slot is open whose copy B lost, B refuses that slot by
-     name (`ErrOrder`, `WAITING(order-lost)`) and A counts the word as taken back: no further
-     run, and no grant whose M is B. What was open stays open until a new authority (item 3).
-   - Certificates heal the order only. Copies that B lost are lost, and B says so as for `Lose`.
+5. **B is lost.** The process keeps the order and both roles by authority hash, as A keeps
+   `errSpent`: a second install of the same authority gets the same objects.
+   - *Owner:* a B whose order was made again counts as lost, and nothing heals it. One object
+     of the process builds the partners and knows for which authorities there was one. A
+     second one refuses each slot, and `Seal` says `ErrLost`, not "nothing accepted".
+   - A B whose phase role lost its copies or was sealed is lost too. In each case B tells A at
+     once, and A counts another `Order` as lost also if B does not say so.
+   - Then runs and A's own writes are off until a new authority, and the writes of others go on.
+   - *A run whose M is B* is taken back if it was granted nothing. After a grant its slot stays
+     in the chain, and the run ends by name: the engine fails with `WAITING(order-lost)`, and
+     whoever asked for it gets `INDETERMINATE`, for the next `Recover` decides it. All that is
+     or comes behind is refused `UNAVAILABLE` at once, until a new authority (item 3).
+   - *An ordinary slot of A's* open at B: the same for what is behind it, but the slot ends as
+     usual if B's ordinary role still has it, and the writes of others go on then.
+   - *A first run with a decided COMMIT* is not taken back: it is the exception of item 3.
 6. **Who answers a write that cannot be proved** (C1 of 4b): `checkHolder`, as part 5 says.
 7. **The joining.** The Machine is the only giver of serials.
    - `ClaimTransactionOrder` no longer shuts out ordinary candidates. The view has one
@@ -112,7 +125,7 @@ owner's delegation, and the owner may override.
      C5. What it cannot have itself, its caller hands in, and tests hand in doubles: the reader
      of A's streams, the trim's stop, and the clock. `Machine.AnswerOverdue` does what is due
      after 5 s; nobody calls it before 4d-4.
-   - *4d-2, the wire:* bit 3, kinds 47 and 48, their vectors, the Authorizer, the carrier, what
+   - *4d-2, the wire:* bit 3, the *lost* of item 2 sent at once, kinds 47 and 48, their vectors, the Authorizer, the carrier, what
      C5 needs (item 2), and N5 (phase grants to O and M over a connection). Needs 4d-1.
    - *4d-3, the joining:* the first four points of item 7, with the simulation of mixed
      histories, crashes of A, B and O in a run included. Needs 4d-1, not the wire.

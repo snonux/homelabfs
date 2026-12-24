@@ -51,12 +51,13 @@ type runs struct {
 	given   bool                // a phase grant went out
 	row     row                 // what B lacks of it
 	order   record.UUID         // of B's word (PartnerSays); zero: none yet
-	off     error               // no run begins under this authority any more
+	off     error               // no run and no write of A's begins under this authority any more
 
 	inputs   RunInputs
 	waiting  record.UUID // the operation at the head that waits, and since when
 	since    time.Time
-	readBack int  // maxReadBack
+	taken    bool // the successor's first run was taken back: no run begins, writes do
+	noRoom   bool // a run found none, and B did not answer since
 	refusing bool // one was overdue, and nothing was granted since
 }
 
@@ -78,6 +79,7 @@ type turn struct {
 	slot     record.OrderedSlot  // of its last grant
 	open     bool                // that grant has no certificate yet
 	toB      bool                // and its M is B
+	usedB    bool                // some grant's was
 	granted  int
 	written  map[record.UUID]int // bytes in A's stream of each volume
 }
@@ -120,7 +122,7 @@ func (m *Machine) allowRuns(ctx context.Context, in RunInputs) error {
 		}
 		all[v.Volume] = l
 	}
-	m.runs = &runs{ledgers: all, base: in.Base, inputs: in, readBack: maxReadBack, queued: map[*admission.Lease]*turn{}}
+	m.runs = &runs{ledgers: all, base: in.Base, inputs: in, queued: map[*admission.Lease]*turn{}}
 	return nil
 }
 
@@ -234,6 +236,8 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, ErrPoisoned
 	case m.runs.off != nil:
 		return nil, m.runs.off
+	case m.runs.taken:
+		return nil, errTaken
 	case m.runs.blocked():
 		return nil, errPartner
 	case len(r.Operations) == 0 || r.Slots < 0 || r.Bytes < 0 || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
@@ -296,6 +300,7 @@ func (m *Machine) stepRun(ctx context.Context, lease *admission.Lease) (Event, b
 		return event, true, nil
 	}
 	if err := t.reserve(); err != nil {
+		r.noRoom = r.noRoom || errors.Is(err, segment.ErrNoRoom)
 		if t.request.First && errors.Is(err, ErrNeverFits) {
 			return event, true, err
 		}
@@ -367,12 +372,23 @@ func (t *turn) State() origintxn.TurnState {
 	switch {
 	case t.refused: // also at a poisoned Machine: it had no effect
 		return origintxn.TurnRefused
-	case t.m.poisoned:
+	case t.m.poisoned, t.stuck():
 		return origintxn.TurnFailed
 	case t.ready:
 		return origintxn.TurnHeld
 	}
 	return origintxn.TurnQueued
+}
+
+// stuck reports a turn that cannot go on, as its M is a B that is lost.
+func (t *turn) stuck() bool { return t.m.runs.held == t && t.ready && t.needsB() && t.m.stuck() }
+
+// Err implements origintxn.Turn.
+func (t *turn) Err() error {
+	if t.stuck() {
+		return errLost
+	}
+	return ErrPoisoned
 }
 
 // Next implements origintxn.Turn.
@@ -391,6 +407,9 @@ func (t *turn) holds() error {
 	}
 	if t.m.runs.held != t || !t.ready {
 		return reject(fsapi.Stale, "run without its turn")
+	}
+	if t.stuck() {
+		return errLost
 	}
 	return nil
 }
@@ -439,7 +458,7 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 
 // Unseen implements origintxn.Turn.
 func (t *turn) Unseen() [][]byte {
-	t.toB = t.open
+	t.toB, t.usedB = t.open, t.usedB || t.open
 	return t.m.Unseen()
 }
 
@@ -464,8 +483,13 @@ func (t *turn) End(last *record.SelectedRef, sources []record.SourceCoverage) er
 }
 
 // Fail implements origintxn.Turn. The run keeps the closure: what its last phase
-// left behind is unknown.
-func (t *turn) Fail(error) { t.m.poisoned = true }
+// left behind is unknown. If only B is missing the Machine stays, to refuse by name what
+// comes behind.
+func (t *turn) Fail(error) {
+	if !t.stuck() {
+		t.m.poisoned = true
+	}
+}
 
 // PlaceFrame is the origintxn.Placer of A's streams: A writes what it creates as M
 // or as O of a phase slot through the same ledgers as its grants.

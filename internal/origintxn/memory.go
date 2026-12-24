@@ -20,6 +20,7 @@ type Memory struct {
 	sealed    bool
 	order     *memory.OneOrder
 	shared    bool
+	ended     func() // Lose or Seal; nil: nobody asks (Partner)
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -54,7 +55,16 @@ func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
 
 // Lose drops every retained frame. The loss is known: M refuses every later
 // phase, so no new completion rests on the lost copies.
-func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true }
+func (m *Memory) Lose() {
+	m.held, m.lost = map[record.NormalRef]*holding{}, true
+	m.end()
+}
+
+func (m *Memory) end() {
+	if m.ended != nil {
+		m.ended()
+	}
+}
 
 // Seal ends this holder: it accepts nothing more, so A can select nothing
 // more, and it returns every choice it accepted, each with its fragment and
@@ -64,6 +74,7 @@ func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true
 // one with empty RAM.
 func (m *Memory) Seal() ([][]byte, error) {
 	m.sealed = true
+	m.end()
 	if self := m.streams.self; m.lost || self != m.authority.Sequencer && self != m.authority.OwnerPartner {
 		return nil, ErrLost
 	}

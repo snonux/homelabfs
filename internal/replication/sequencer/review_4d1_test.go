@@ -95,8 +95,8 @@ func TestReview4d1TheWordOfARoleThatRefusesEverything(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			p := newPair(t)
 			if how == "lost" {
-				p.b.Phases.Lose()
-			} else if _, err := p.b.Phases.Seal(); err != nil {
+				p.b.Phases().Lose()
+			} else if _, err := p.b.Phases().Seal(); err != nil {
 				t.Fatal(err)
 			}
 			p.word()
@@ -125,15 +125,14 @@ func TestReview4d1ABMadeAgainProvesThatItAcceptedNothing(t *testing.T) {
 	old := p.b
 	p.makeB()
 	p.word()
-	p.catchUp()
-	if err := p.machine.RunsBlocked(); err != nil {
+	if err := p.machine.RunsBlocked(); !errors.Is(err, sequencer.ErrLost) { // the owner's decision on C5: no healing
 		t.Fatal(err)
 	}
-	before, err := old.Phases.Seal()
+	before, err := old.Phases().Seal()
 	if err != nil || len(before) == 0 {
 		t.Fatal(len(before), err)
 	}
-	if after, err := p.b.Phases.Seal(); err == nil {
+	if after, err := p.b.Phases().Seal(); err == nil {
 		t.Errorf("the first B proves %d frames, the one made again %d, without an error", len(before), len(after))
 	}
 }
@@ -151,6 +150,7 @@ func TestReview4d1OnePassingReadError(t *testing.T) {
 	p.word()
 	t.Logf("after the error has passed: %v", p.machine.RunsBlocked())
 	p.writes(3)
+	p.catchUp() // more than 256 slots are owed until B has them
 	if got := p.own(); got != fsapi.OK {
 		t.Errorf("A's own write, for the life of the authority: %v", got)
 	}
