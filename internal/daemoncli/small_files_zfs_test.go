@@ -59,7 +59,7 @@ const zfsSettle = 12 * time.Second
 
 // TestZFSFullDatasets runs all cases in one call, each on a dataset of its own that it makes
 // itself below the one that HFS_ZFS_FULL names. It needs the right to create, mount and
-// snapshot datasets there, so usually root, and 1 GiB free in the pool:
+// snapshot datasets there, so usually root, and 2 GiB free in the pool:
 //
 //	zfs create POOL/el5
 //	HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
@@ -68,7 +68,9 @@ const zfsSettle = 12 * time.Second
 //
 // The reserve knows nothing of copies: with copies=2 all takes twice as much, so the start on
 // the full dataset may have no room. There the bounds are doubled, a start that fails is
-// only told, and the dataset gets a larger quota to show that all data is there.
+// only told, and the dataset gets a larger quota to show that all data is there. Records of
+// 1 MiB are not covered either: the end of each file takes a whole one. There a line over its
+// bound is only told as well.
 func TestZFSFullDatasets(t *testing.T) {
 	parent := os.Getenv("HFS_ZFS_FULL")
 	if parent == "" {
@@ -84,16 +86,24 @@ func TestZFSFullDatasets(t *testing.T) {
 		{name: "4k-long-names", size: 4096, nameLen: 250},
 		{name: "empty-long-names", nameLen: 250},
 		{name: "large", size: large + 5000},
-		{name: "4k-copies-2", size: 4096, copies: 2},
-		{name: "large-copies-2", size: large + 5000, copies: 2},
+		{name: "larger", size: 5 * large, quota: 160},
+		{name: "large-records-8k", size: large + 5000, record: "8K"},
+		{name: "large-records-16k", size: large + 5000, record: "16K"},
+		{name: "large-records-1m", size: large + 5000, record: "1M", uncovered: true},
+		{name: "4k-copies-2", size: 4096, copies: 2, uncovered: true},
+		{name: "large-copies-2", size: large + 5000, copies: 2, uncovered: true},
 		{name: "4k-snapshot", size: 4096, snapshot: true},
 		{name: "large-snapshot", size: large + 5000, snapshot: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dataset := run + "/" + tc.name
-			quota := 96 * max(tc.copies, 1)
-			zfs(t, "create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1)), dataset)
+			quota := max(tc.quota, 96) * max(tc.copies, 1)
+			args := []string{"create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1))}
+			if tc.record != "" {
+				args = append(args, "-o", "recordsize="+tc.record)
+			}
+			zfs(t, append(args, dataset)...)
 			tc.takeSnapshot = func() { zfs(t, "snapshot", dataset+"@full") }
 			tc.moreRoom = func() { zfs(t, "set", fmt.Sprintf("quota=%dM", 3*quota), dataset) }
 			dir := strings.TrimSpace(zfs(t, "get", "-H", "-o", "value", "mountpoint", dataset))
@@ -122,9 +132,14 @@ func nfsDefault(v volumeIdentity) (fsservice.Config, error) {
 // smallCase is what fillSmallFiles fills a dataset with, and what it does then.
 type smallCase struct {
 	name    string
-	size    int // of each file
-	nameLen int // of each name, 0: short
-	copies  int // the property of the dataset, 0: 1
+	size    int    // of each file
+	nameLen int    // of each name, 0: short
+	copies  int    // the property of the dataset, 0: 1
+	quota   int    // of the dataset in MiB, without copies, 0: 96
+	record  string // the recordsize of the dataset, "": 128K
+	// uncovered: the reserve is known not to hold for such a dataset, so what does not is told
+	// and no failure.
+	uncovered bool
 	// snapshot: when the volume is full a snapshot is taken and every file removed, which
 	// gives nothing back.
 	snapshot bool
@@ -200,8 +215,8 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 // failed tells what had no room, and shows that all data is there once there is some.
 func (v *smallVolume) failed(what string, err error) {
 	v.t.Helper()
-	if v.copies > 1 {
-		v.t.Logf("%s had no room, which is known for copies=%d: %v", what, v.copies, err)
+	if v.uncovered {
+		v.t.Logf("%s had no room, which is known for such a dataset: %v", what, err)
 	} else {
 		v.t.Errorf("%s: %v", what, err)
 	}
@@ -528,6 +543,8 @@ func (v *smallVolume) report(full, end usage, started, low uint64) {
 	}
 	v.t.Log(b.String())
 	switch sums := over - lines; {
+	case over > 0 && v.uncovered:
+		v.t.Logf("%d lines are over their bound, which is known for such a dataset", over)
 	case sums > 0:
 		v.t.Errorf("%d sums are over their bound: the reserve does not hold here", sums)
 	case lines > 0:

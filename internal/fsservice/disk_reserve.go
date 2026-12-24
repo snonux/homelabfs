@@ -45,7 +45,7 @@ const (
 	startSlack = 256 << 10
 	// indexPerFrame bounds what the index takes for each frame of the journal at rest, and so
 	// also what writing all of its pages anew takes, once. The most that was measured is 1168
-	// bytes (files of 4 KiB with names of 250 bytes), 956 on ZFS (short names), and 1849 for
+	// bytes (files of 4 KiB with names of 250 bytes), 1185 on ZFS, and 1849 for
 	// symlinks with a text of 4 KiB, which the index holds.
 	indexPerFrame = 2 << 10
 	// objectDisk bounds the directory and the identity of an object. Both stay after its end.

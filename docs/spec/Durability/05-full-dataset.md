@@ -49,31 +49,39 @@ volume has a small one. The parts, with the bounds they use:
 
 **A payload** counts by its size, holes included: whole blocks of 4 KiB, or whole records of
 128 KiB once it is larger than one, and 4 KiB for what the file system keeps for the file. A
-file of more than one record has 16 KiB and 1/64 of its size besides, for its indirect
-blocks. This holds for ZFS with records of 16 to 128 KiB and sectors of up to 4 KiB.
+file of more than one record has 16 KiB and 1/32 of its size besides, for its indirect
+blocks. By calculation this holds for ZFS with records of 8 to 128 KiB and sectors of up to 4 KiB.
 
 **`copies=2` or `3` is not covered.** Everything then takes two or three times as much, and
 the reserve does not know it. The start on the full dataset may fail there; the data stays
-in the journal and opens with a larger quota. Records over 128 KiB and RAID-Z with small
-blocks can also take more than the bounds. Compression only takes less.
+in the journal and opens with a larger quota. Nor are records over 128 KiB (the end of each
+file takes a whole one: a file of 4 MiB and 5,000 bytes takes 5 MiB with records of 1 MiB), records
+under 8 KiB, and RAID-Z with small blocks. Compression only takes less.
 
 Measured, in bytes:
 
-| | Object, of 16,384 | Frame, of 2,048 | Payload |
-|---|---:|---:|---|
-| ZFS, files of 4 KiB (1) | 772 | 956 | 4,608 for each, counted as 8,192 |
-| ZFS, empty files (1) | 588 | 533 | 512 for each, counted as 4,096 |
-| tmpfs, files of 4 KiB, names of 250 bytes | 4,103 | 1,168 | |
-| tmpfs, symlinks with 4 KiB of text | | 1,849 | in the index |
+| | Object, of 16,384 | Frame, of 2,048 | Start at its most, of its bound |
+|---|---:|---:|---:|
+| ZFS, empty files (1) | | | 10 %, long names 15 % |
+| ZFS, files of 4 KiB (1) | | | 28 %, long names 31 %, with a snapshot 24 % |
+| ZFS, files of 4 MiB (1) | | | 92 %, also with a snapshot |
+| ZFS, the most of all cases (1) | 1,856 | 1,185 | |
+| tmpfs, files of 4 KiB, names of 250 bytes | 4,103 | 1,168 | 40 % |
+| tmpfs, symlinks with 4 KiB of text | | 1,849 | |
 
-(1) Reported by the maintainer with `f9c5d472`: FreeBSD 15.1, quota of 96 MiB, records of
-128 KiB, no compression. The bounds were 1 KiB for a frame and nothing for the file itself
-then, and the payload was over its own by the 512 bytes. So small an object means sectors of
-512 bytes. With sectors of 4 KiB it takes more, by estimate up to 15 KiB; not measured.
+(1) Reported by the maintainer for all nine cases with `31518231`, which pass: FreeBSD 15.1, quota
+of 96 MiB, records of 128 KiB, no compression, sectors of 512 bytes. With sectors of 4 KiB an object
+takes more, by estimate up to 15 KiB; not measured. `copies=2` took 28 % of twice the bound.
+
+**Large files fill 98 % of the payload's bound, and that is not a thin margin.** Their data is
+counted exactly, in whole records: 29,360,128 of the 29,396,480 bytes measured. What is
+estimated is the rest, 36,352 bytes where the bound had 590,292, so 16 times as much. Both grow
+with the file, so a larger one is no worse. Another record size is: with 16 KiB the pointers can take
+1/64 of the data, all that the bound had then, and with 8 KiB 1/32. So the part is 1/32 now.
 
 **What it costs.** Without `trim` the dataset must hold the payload three times: in the
 journal, in the workspace and in the reserve, besides older workspaces, which nobody deletes.
-For 64 MiB of data on a dataset of 4 GiB the reserve is about 84 MB with 16 files of 4 MiB
+For 64 MiB of data on a dataset of 4 GiB the reserve is about 85 MB with 16 files of 4 MiB
 (2 % of the dataset; 77 MB before the wider bounds), and about 281 MB with 3,584 files of
 16 KiB, where the history ends (7 %; 204 MB before). There it only means that so much must
 stay free. On a small dataset it is most of it: of 96 MiB with empty files 1,559 fit on tmpfs,
@@ -160,16 +168,15 @@ workspaces are removed (task fl5).
 
 `TestZFSFullDatasets` (`internal/daemoncli`) is run by hand on ZFS, all cases in one call
 ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)): empty, small and
-large files, long names, `copies=2` and a snapshot. It fills a volume, opens it again, reads all
+large files, long names, records of 8 KiB, 16 KiB and 1 MiB, `copies=2` and a snapshot. It fills a volume, opens it again, reads all
 back, and prints what was used beside each bound and beside their sum. The normal tests run
 the same on a small tmpfs.
 
 ## Not done
 
-- **On ZFS** the volume opened again on the full dataset with every acknowledged byte in three
-  runs that the maintainer reported: over NFS with `790eac20` (`NFS3ERR_NOSPC` after 30,015,488
-  bytes), and the two of the table. Not measured there yet: the present bounds, large files, long
-  names, `copies=2`, a snapshot, and sectors of 4 KiB. Near a quota's end `statfs` was at most
+- **On ZFS** the maintainer's runs all opened again on the full dataset with every acknowledged
+  byte: over NFS with `790eac20` (`NFS3ERR_NOSPC` after 30,015,488 bytes), and the cases above. Not
+  measured there yet: sectors of 4 KiB, and records other than 128 KiB. Near a quota's end `statfs` was at most
   about 0.12 MiB late with synced appends; far from it up to 39 MiB, which matters only if others
   fill the pool at once.
 - `df` on the client shows the logical budget, not the reserve: it can show free space while

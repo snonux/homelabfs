@@ -187,7 +187,7 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 	}{
 		{smallCase{name: "empty"}, "16m"}, {smallCase{name: "4k", size: 4096}, "16m"}, {smallCase{name: "large", size: 3<<20 + 5000}, "40m"},
 		{smallCase{name: "long names", nameLen: 250}, "16m"}, {smallCase{name: "removed", size: 4096, snapshot: true}, "16m"},
-		{smallCase{name: "no room", size: 4096, copies: 2}, "16m"},
+		{smallCase{name: "no room", size: 4096, copies: 2, uncovered: true}, "16m"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

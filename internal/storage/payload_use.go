@@ -7,7 +7,7 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 type PayloadUse struct{ Now, Peak int64 }
 
 // The bounds are for blocks of 4 KiB, and for ZFS with copies=1, sectors of up to 4 KiB, no
-// compression and records of 16 to 128 KiB.
+// compression and records of 8 to 128 KiB.
 const (
 	payloadBlock  = 4 << 10
 	payloadRecord = 128 << 10
@@ -16,9 +16,10 @@ const (
 	payloadFile = 4 << 10
 	// payloadIndirect is for the indirect blocks of a file of more than one record: two
 	// levels, two copies of each, a sector at least. payloadPointers is the part of the data
-	// that their block pointers take: 128 bytes, twice, for each record of 16 KiB.
+	// that their block pointers take: 128 bytes, twice, for each record of 8 KiB. With records
+	// of 128 KiB it is a sixteenth of that, so there this part is mostly air.
 	payloadIndirect = 16 << 10
-	payloadPointers = 64
+	payloadPointers = 32
 	// payloadMost keeps the sums of absurd sizes from overflowing. No budget admits them.
 	payloadMost = 1 << 40
 )

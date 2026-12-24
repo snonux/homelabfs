@@ -11,6 +11,10 @@ func TestPayloadDiskHoldsOnZFS(t *testing.T) {
 		// Worked out: whole records, and two copies of one or two levels of indirect blocks.
 		{record + 1, 2*record + 512 + 2*4096},
 		{4<<20 + 1, 33*record + 512 + 2*2*4096},
+		// Measured there: 7 files, the last one cut off, 36,352 bytes besides the records.
+		{4<<20 + 5000, 33*record + 5194},
+		// Records of 8 KiB, pointers not compressed, one more level.
+		{64 << 20, 64<<20 + 512 + 2*8192*128 + 2*4096},
 	} {
 		if got := PayloadDisk(tc.size); got < tc.used {
 			t.Errorf("a file of %d bytes takes %d, the bound is %d", tc.size, tc.used, got)
