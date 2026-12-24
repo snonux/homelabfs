@@ -335,6 +335,9 @@ case_duplicate() {
 	local n round seen=0 f
 	both_up && duplicate_on || return 1
 	for round in 1 2 3; do
+		# With the entry gone both guests answer anew, and either may win: three
+		# looks at one kept entry would say the same three times.
+		[ "$round" = 1 ] || gv forget apply >/dev/null
 		for n in 0 1; do
 			f=$D/round$round-vm$n.txt
 			gv client "$n" 0 any >"$f" || say "NOTE round $round, VM $n: $(grep -E '^(BAD|REFUSED)' "$f")"
