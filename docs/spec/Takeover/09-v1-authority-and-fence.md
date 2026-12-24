@@ -452,6 +452,22 @@ reset or power off a VM. A reply counts only if ssh exits 0 in time and the
 reply carries this call's token, the pinned helper digest and the closing
 line. Everything else is no answer, which is never evidence about the VM.
 
+**Local call (mb5, 2026-12-24; code and fakes only, no command uses it).** The broker
+process on f3 calls the same helper there without ssh: `NewLocal`, for root only. The
+command line is again the one argument, so the helper checks it, takes its `lock` and
+refuses as over SSH; client, reply format and pinned digest are the same. Decided:
+
+- The digest of the installed file is compared **before** the call as well: another
+  file is never run. The host key check of ssh becomes a comparison of f3's own
+  `/etc/ssh/ssh_host_ed25519_key.pub` with the enrolled key.
+- At the deadline the caller goes on without an answer, but the helper is **not
+  killed**. Killing `lockf` would free the lock while its `arm` or `stop` goes on. A
+  lost ssh session does not end the helper either. A signal to the broker's terminal
+  does not reach it.
+- The broker's own command line must not name a guest: the helper counts it, and no
+  exit is proven then.
+- Preflight and exercise stay on SSH, from another host: only that shows the pinned key.
+
 **Launch identity.** Name, VM UUID, config digest, host boot (`kern.boot_id`,
 never a clock), bhyve pid and process start, the run's launch UUID and the
 enrolled launch guard. The helper checks all of them against the live host,
@@ -524,6 +540,7 @@ procedure, external copy and reader (lb5) exist as code and documents only.
    unavailable for this policy.
 4. **Local helper call.** The broker runs beside its store on f3, where an `ssh`
    child's command line would name the guest and be counted as the guest.
+   [Code](#ssh-executor-and-enrolment-s15), used by no command.
 5. **Launch guard** on every launch path.
    - **5a, code, off:** [Launch guard](../Fence-store.md#launch-guard), with the
      order exclusion, read, `PermitLaunch`, launch, release when visible, and the
@@ -533,6 +550,8 @@ procedure, external copy and reader (lb5) exist as code and documents only.
      permit file of the guard, and two lines in each guest's configuration, which a
      person [sets on f3](../../lab/Fence-store.md#close-the-guests-configurations).
    - **5c, on:** the switch of the scripts and the helper's `GUARD`, in one commit.
+     Prepared on the branch `mb5-5c-on`; merged only in the
+     [window](../../lab/Fence-store.md#one-window-for-all-of-it).
 6. **Collateral** inventory, then the controller **Authorizer**.
 7. **Takeover side:** how it gets the result of `filestore.Read` from f3.
 8. **Broker process,** off by default, one operation per run, then the lab
@@ -544,7 +563,7 @@ independent fencing review before the next:
 | Step | Slice | Why here |
 |---|---|---|
 | 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
-| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally |
+| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, review pending** |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |

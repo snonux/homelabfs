@@ -219,8 +219,24 @@ func (h *host) remove(name string) {
 	}
 }
 
+// overLocal is set in the child of TestTheHostTestsHoldLocally: every call then
+// goes through the local runner instead of a stand-in for ssh.
+var overLocal = os.Getenv("HFS_FENCE_LOCAL") != ""
+
+// here is the broker's own way to the simulated host's helper.
+func (h *host) here() localHelper {
+	return localHelper{path: h.script, digest: h.client.helper, env: []string{"FAKE=" + h.dir}}
+}
+
 // Run is the forced command: the client's line is the one argument.
 func (h *host) Run(ctx context.Context, command string) ([]byte, error) {
+	if overLocal {
+		out, err := h.here().Run(ctx, command)
+		if err == nil && h.tamper != nil {
+			out = []byte(h.tamper(command, string(out)))
+		}
+		return out, err
+	}
 	cmd := exec.CommandContext(ctx, "/bin/sh", h.script, command)
 	cmd.Env = []string{"FAKE=" + h.dir}
 	var diag strings.Builder
