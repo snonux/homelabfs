@@ -82,7 +82,7 @@ func (s *Sequencer) Execute(r Request) {
 	}
 	t := newTxn(r, id)
 	s.txns[id.Request] = t
-	s.enqueue(t)
+	_ = s.enqueue(t) // refused answers it
 }
 
 func newTxn(r Request, id record.TxnID) *txn {
@@ -138,15 +138,19 @@ func (s *Sequencer) AckDomain(id record.RequestID, domain record.UUID, evidence 
 // origin and stores it once protected. NO_EFFECT leaves the phase unissued,
 // so the next step issues the same content in a later slot.
 func (t *txn) phase(s *Sequencer, volume record.UUID, build func(record.TxnSlot) any, store func(*protected)) (stepState, error) {
-	if t.tries++; t.tries > maxReissue+16*len(s.cfg.Authority.Volumes) {
+	if t.tries++; t.tries > s.phaseLimit() {
 		return stepWait, fmt.Errorf("origintxn: transaction phases declined too often")
 	}
-	return stepIssued, s.issue(t.req.Origin, volume, t.req.Operation, func(h record.TxnSlot) (any, error) { return build(h), nil }, func(p protected, committed bool) error {
+	err := s.issue(t.req.Origin, volume, t.req.Operation, func(h record.TxnSlot) (any, error) { return build(h), nil }, func(p protected, committed bool) error {
 		if committed {
 			store(&p)
 		}
 		return nil
 	})
+	if s.waits(err) {
+		t.tries--
+	}
+	return stepIssued, err
 }
 
 // step issues the next phase the protected records allow (the "Requires
@@ -165,13 +169,17 @@ func (t *txn) step(s *Sequencer) (stepState, error) {
 		return t.rejected(s)
 	case t.bind == nil:
 		return t.phase(s, anchor, func(h record.TxnSlot) any {
-			return record.TxnBind{Header: h, ID: t.id, Claim: t.claim.ref, Affinity: s.affinity[anchor], Coordinator: s.members()[0], Participants: t.participants,
-				Intent: t.plan.Intent, Authorizations: t.plan.Authorizations, Credentials: t.req.Credentials}
+			return t.bindGrant(s, h)
 		}, func(p *protected) { t.bound(s, p) })
 	case t.decision == nil:
 		return t.prepare(s)
 	}
 	return t.finish(s)
+}
+
+func (t *txn) bindGrant(s *Sequencer, h record.TxnSlot) record.TxnBind {
+	return record.TxnBind{Header: h, ID: t.id, Claim: t.claim.ref, Affinity: s.affinity[t.id.Request.Session.Anchor], Coordinator: s.members()[0], Participants: t.participants,
+		Intent: t.plan.Intent, Authorizations: t.plan.Authorizations, Credentials: t.req.Credentials}
 }
 
 // resolve runs the single path resolution after the protected claim. A
@@ -203,6 +211,10 @@ func (t *txn) resolve(s *Sequencer) {
 		}
 	}
 	slices.SortFunc(t.participants, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if s.cfg.Order != nil && !t.fits(s) {
+		t.reject = uint16(fsapi.ResourceLimit)
+		return
+	}
 	if s.cfg.Bug == BugPrepare {
 		t.skip = &t.participants[len(t.participants)-1]
 	}

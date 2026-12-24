@@ -169,6 +169,7 @@ const (
 	Denied                                // Denied: the request was refused before any grant.
 	BarrierIssued                         // BarrierIssued: a barrier captured the cut and was sent to O.
 	BarrierCompleted                      // BarrierCompleted: a barrier was answered without a frame.
+	RunStarted                            // RunStarted: a run has the closure; the phase engine goes on (run.go).
 )
 
 // Event reports one Step. Code is set for Denied and a refused barrier; Slot
