@@ -421,7 +421,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 |---|---|---|
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
-| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
+| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
 
@@ -472,7 +472,7 @@ waiting capture before each step: behind a full queue the next slot opens in the
 - The store only grows: old checkpoints, and what a failed try left. It shares the disk
   with the journals, so it can help to fill it.
 - An install of another authority, and `Close`, wait for a pass on a disk that hangs, as with
-  the gated producer. Clients do not. `ChangesWaiting` shows it.
+  the gated producer. Clients do not. Nothing in the daemon shows it yet (6c0).
 - A node of the authority whose stream A has no copy of, or a failed copy, stops the
   publishing until it is there again. A's log names it.
 - On a disk with a store the check of 6a counts its files as data. A's own frames beside
@@ -527,7 +527,8 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a and 6b are built.
 9. Slices 2b, 3, 4, 5 and 7.
 
 Limits until slice 6c: nothing is retired, so an authority takes at most 63
-mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
+mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. The next limit is at
+about 460 mutations ([retirement](Core-client-retirement.md#three-findings)). A that has
 published stops with `Busy` in its exit, as today: its view still holds claims.
 
 ## Refusals: which go, which stay
