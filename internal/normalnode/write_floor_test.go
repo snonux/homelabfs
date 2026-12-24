@@ -214,3 +214,68 @@ func TestTrimFramesLeaveRoomForWhatFollows(t *testing.T) {
 		t.Error("a large frame goes below what is kept")
 	}
 }
+
+// What another node confirmed before, for a copy that lags (review T2): the newest one within the
+// copy, however far that node is ahead, and never one beyond it. Few are kept, and none by a
+// node that trims nothing.
+func TestProgressTableKeepsOneWithinTheCopy(t *testing.T) {
+	n := newCatchUpNet(t, 58)
+	s, b, session := n.stream(roleC, "c"), n.w.nodes[roleB].launch, id(9)
+	table := newProgressTable()
+	take := func(through uint64) {
+		t.Helper()
+		ref, err := record.NormalReference(n.frame(s, roleC, through))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := table.take(b, session, n.checkpointOf(roleB, 10+through, s, ref).Frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	within := func(end uint64) uint64 {
+		t.Helper()
+		frame := table.within(b, s, end)
+		if frame == nil {
+			return 0
+		}
+		return durableOf(t, frame)
+	}
+	take(1)
+	take(2)
+	if within(1) != 0 || within(2) != 2 {
+		t.Error("an older one is kept without trims")
+	}
+	table.keepOlder()
+	// The copy is always two frames behind, and is looked at only now and then.
+	for through := uint64(3); through <= 40; through++ {
+		take(through)
+		end := through - 2
+		if through%7 == 0 {
+			table.reached(func(record.OriginStream) uint64 { return end })
+		}
+		if got := within(end); got > end || through > 14 && got+14 < end {
+			t.Errorf("%d with a copy to %d", got, end)
+		}
+		if kept := len(table.older[b][s]); kept > olderKept {
+			t.Fatalf("%d are kept", kept)
+		}
+	}
+	// The copy stands still at 38, and the other node goes on.
+	stands := within(38)
+	for through := uint64(41); through <= 60; through++ {
+		take(through)
+		table.reached(func(record.OriginStream) uint64 { return 38 })
+	}
+	if got := within(38); stands == 0 || got != stands || within(60) != 60 {
+		t.Errorf("%d, then %d", stands, got)
+	}
+	table.reached(func(record.OriginStream) uint64 { return 60 })
+	if len(table.older[b]) != 0 {
+		t.Error("older ones are kept for a copy that has all")
+	}
+	take(61)
+	table.keep(func(record.Launch) bool { return false })
+	if within(60) != 0 {
+		t.Error("a forgotten launch is still known")
+	}
+}

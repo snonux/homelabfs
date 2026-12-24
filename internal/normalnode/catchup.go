@@ -256,6 +256,9 @@ func (c *CatchUp) step(ctx context.Context) {
 		}
 		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
 	})
+	if r.trims != nil {
+		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
+	}
 	c.transport.push(ctx, checkpoints)
 }
 

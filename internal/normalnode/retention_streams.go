@@ -46,9 +46,10 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 	if err := c.reserve(ctx, a, r.own); err != nil {
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
+	c.transport.table.keepOlder()
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
-		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, releases: r.release, room: c.releaseRoom(r)}
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, releases: r.release, room: c.releaseRoom(r)}
 	return nil
 }
 
@@ -252,6 +253,14 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 	})
 }
 
+// lastOf is the last frame that src holds.
+func lastOf(src *segment.OriginSource) uint64 {
+	if in := src.Instances(); len(in) > 0 {
+		return in[len(in)-1].Last
+	}
+	return 0
+}
+
 // releasable reports whether any instance lies wholly below the frames that
 // this node's own checkpoint and the closure checkpoint allow to go.
 func (t *gcTrim) releasable(ev receiver.CopyEvidence) bool {
@@ -268,7 +277,10 @@ func (t *gcTrim) releasable(ev receiver.CopyEvidence) bool {
 }
 
 // copyInput adds the copy's frames and base and the checkpoints that the other
-// replicas reported for its stream. A replica without one blocks the trim.
+// replicas reported for its stream. A replica without one blocks the trim. If a
+// replica has confirmed more than the copy holds, its newest checkpoint names a
+// frame that this node cannot compare. Then the newest one within the copy counts:
+// a node that is low on disk gets no more frames, and must trim all the same.
 func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.OriginSource) (delivery.Input, error) {
 	if as := src.Anchors(); len(as) > 0 {
 		top := as[len(as)-1]
@@ -276,6 +288,9 @@ func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.
 	}
 	for _, l := range in.Replicas {
 		frame := t.g.checkpoints(l, t.stream())
+		if older := t.g.within(l, t.stream(), lastOf(src)); older != nil {
+			frame = older
+		}
 		if frame == nil {
 			continue
 		}

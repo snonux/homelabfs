@@ -68,9 +68,9 @@ func TestReviewCopiesStayUpWithTrimsOff(t *testing.T) {
 // B is low and lacks ordinary frames of A and C. It can take no release of theirs, but it trims
 // its own streams: those releases go to nodes with room, and nothing waits for the frames that it lacks.
 //
-// Shows a gap with its copy of C's stream: A has confirmed more of it than B has, and what B cannot
-// compare with a frame of its own counts as unknown. So it cannot trim the copy, though A's checkpoint
-// before that says enough. With that one kept it can.
+// So does its copy of C's stream: A has confirmed more of it than B has, and what B cannot compare
+// with a frame of its own counts as unknown. A's checkpoint before that says enough, and B keeps it
+// (T2, closed).
 func TestReviewALowNodeFreesItself(t *testing.T) {
 	for kind := range trimKinds {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
@@ -80,11 +80,6 @@ func TestReviewALowNodeFreesItself(t *testing.T) {
 			free.Store(room.kept())
 			w.write(roleA, 3)
 			w.write(roleC, 3)
-			trims := w.svc[roleB].current().trims
-			newest, older := trims.checkpoints, map[record.Launch][]byte{}
-			for _, m := range []int{roleA, roleC} {
-				older[w.w.nodes[m].launch] = newest(w.w.nodes[m].launch, w.own(roleC).Stream())
-			}
 			for range 20 {
 				w.tick()
 			}
@@ -102,13 +97,6 @@ func TestReviewALowNodeFreesItself(t *testing.T) {
 				}
 			}
 			passes()
-			if kind == kindCopy {
-				if w.trimmed(s) {
-					t.Error("closed: drop this step")
-				}
-				trims.checkpoints = func(l record.Launch, _ record.OriginStream) []byte { return older[l] }
-				passes()
-			}
 			if !w.trimmed(s) {
 				t.Errorf("err %v, blocked %v, undischarged %+v; A on B's stream %+v, C %+v, B's end %d", p.err, p.blocked, p.trim.Undischarged,
 					w.svc[roleA].current().receiver.Status(w.own(roleB).Stream()), w.svc[roleC].current().receiver.Status(w.own(roleB).Stream()), w.own(roleB).Next())
