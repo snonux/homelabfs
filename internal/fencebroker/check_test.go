@@ -131,7 +131,7 @@ func TestTerminalStateContradictsItsAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if unknown {
-			ref := hashOf(0x44)
+			ref := record.Hash(sha256.Sum256([]byte("made up")))
 			st.Step, st.Reason, st.Ordinal, st.HostBoot, st.BrokerBoot, st.Attestation = StepCompleted, "", 1, hostBoot, boot, ref
 			if err := errors.Join(r.store.Put(ordinalPath, encodeOrdinal(1)), r.store.Put(attestPath(ref), []byte("made up"))); err != nil {
 				t.Fatal(err)

@@ -170,6 +170,7 @@ intended. **No incident:** *record written by a newer build*. Nothing is damaged
 | copy unreadable, `no such file` at its root, not its own dataset | copy not mounted or its pool is missing | import or mount it, check again |
 | `the store is older` | the store was put back, for example by a boot environment | nothing: store is damaged |
 | `the copy is older`, `differ at revision` | the copy was put back or replaced | nothing: copy is damaged |
+| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
 | audit gap, missing request, state, tombstone or attestation, ordinal behind, corrupt record | a record was lost or changed | nothing: store is damaged |
 
 **Finish an interrupted write.** Only with the first line, for exactly one VM,
@@ -423,7 +424,8 @@ and the kernel's word on the clock.
 | 5 | store and copy differ: only the incident is shown |
 
 *Accepted under ANOTHER allowlist* means that somebody replaced the allowlist, which needs a new store: only the old one, in both
-places, lets a recorded exit be completed. *The proof is stored* means that only the plan of the named run is needed.
+places, lets a recorded exit be completed. *ANOTHER policy* means that this program is not the build that accepted the operation: end it with that build.
+*The proof is stored* means that only the plan of the named run is needed.
 
 It can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
 

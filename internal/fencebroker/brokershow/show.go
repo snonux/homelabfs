@@ -192,20 +192,28 @@ func (r *report) clock(now, newest time.Time) Status {
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// other says what an operation was accepted under that this store or this build does not have, and what helps.
+func (r *report) other(what string) {
+	if what == fencebroker.OtherAllowlist || what == fencebroker.OtherBoth {
+		r.line("", "it was accepted under ANOTHER allowlist than that of this store: put the old allowlist back")
+	}
+	if what == fencebroker.OtherPolicy || what == fencebroker.OtherBoth {
+		r.line("", "it was accepted under ANOTHER policy than that of this build: end it with the build that accepted it")
+	}
+}
+
 func (r *report) operation(name string, o fencebroker.OpenOperation, refused bool) {
 	r.line("open", "%s operation %x of run %v, %v", name, o.Request[:8], o.Run, o.Step)
 	r.line("", "launch %v, stops counted: %d", o.Target.Launch.Launch, o.Attempts)
 	if !o.Started.IsZero() {
 		r.line("", "started %s, %v left", stamp(o.Started), o.Left.Truncate(time.Second))
 	}
-	if o.Other != "" {
-		r.line("", "it was accepted under ANOTHER %s than that of this %s", o.Other, map[string]string{"allowlist": "store", "policy": "build"}[o.Other])
-	}
+	r.other(o.Other)
 	switch {
 	case refused:
 		r.line("", "no run can end it while the records of the guest fail")
 	case o.Exit && o.Other != "":
-		r.line("", "the end of the guest is recorded. No run can end it, whatever the plan, before the old %s is back", o.Other)
+		r.line("", "the end of the guest is recorded. No run of this build over this store can end it, whatever the plan")
 	case o.Proof:
 		r.line("", "the proof is stored, only the last step is missing. A run completes it with the plan of")
 		r.line("", "run %v, recovery %v, and needs nothing else for it", o.Run, o.Recovery)

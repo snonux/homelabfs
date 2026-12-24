@@ -318,9 +318,8 @@ func readOrdinal(s Reader, ops []stored) (n uint64, err error) {
 }
 
 // readSigned returns the requests that have a stored attestation. A kill can
-// leave one whose completion never reached the audit. Other bytes stored
-// there (an attestation set of the takeover side) say nothing here: whoever
-// uses an attestation checks its digest and signature.
+// leave one whose completion never reached the audit. Bytes that are not those of their name are
+// damaged. Other whole bytes stored there (an attestation set of the takeover side) say nothing here.
 func readSigned(s Reader) (map[record.Hash]bool, error) {
 	names, err := s.List("attest/")
 	if err != nil {
@@ -332,6 +331,9 @@ func readSigned(s Reader) (map[record.Hash]bool, error) {
 		if err != nil {
 			return nil, err
 		}
+		if n != attestPath(sha256.Sum256(raw)) {
+			return nil, damagedProof(n)
+		}
 		for _, form := range []uint8{codec.Form1, codec.Form2} {
 			if a, err := codec.DecodeAttestation(raw, form); err == nil {
 				out[sha256.Sum256(a.Body.Request)] = true
@@ -340,6 +342,18 @@ func readSigned(s Reader) (map[record.Hash]bool, error) {
 	}
 	return out, nil
 }
+
+// ErrDamagedProof: the bytes of a stored proof do not match its name. It is an ErrCorrupt that
+// is never recorded: the name says which bytes were there, so the same file can be put back, and an incident beside it
+// would cost the answers about other guests for good.
+const ErrDamagedProof = constError("damaged proof")
+
+type damagedProof string // the name of the file
+
+func (d damagedProof) Error() string {
+	return fmt.Sprintf("%v: the bytes of the proof %s are damaged", ErrCorrupt, string(d))
+}
+func (d damagedProof) Unwrap() []error { return []error{ErrCorrupt, ErrDamagedProof} }
 
 // readAttestation returns the exact bytes a completed operation refers to.
 func readAttestation(s Reader, d, ref record.Hash) ([]byte, error) {

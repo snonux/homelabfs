@@ -58,8 +58,9 @@ func TestWordsOfAnOperation(t *testing.T) {
 		"exit":           {op(func(o *fencebroker.OpenOperation) { o.Exit = true }), false, "needs an Authorizer", refuses},
 		"exit, over":     {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Over = true, true }), false, "needs an Authorizer", refuses},
 		"proof":          {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Proof = true, true }), false, "only the last step is missing", starts},
-		"other list":     {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Proof, o.Other = true, true, "allowlist" }), false, "before the old allowlist is back", refuses},
-		"other policy":   {op(func(o *fencebroker.OpenOperation) { o.Over, o.Other = true, "policy" }), false, "ANOTHER policy than that of this build", refuses},
+		"other list":     {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Proof, o.Other = true, true, "allowlist" }), false, "put the old allowlist back", refuses},
+		"other policy":   {op(func(o *fencebroker.OpenOperation) { o.Over, o.Other = true, "policy" }), false, "end it with the build that accepted it", refuses},
+		"other both":     {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Other = true, fencebroker.OtherBoth }), false, "allowlist back\n            it was accepted under ANOTHER policy", refuses},
 		"records failed": {op(func(o *fencebroker.OpenOperation) { o.Exit, o.Proof = true, true }), true, "no run can end it", refuses},
 	} {
 		var out bytes.Buffer

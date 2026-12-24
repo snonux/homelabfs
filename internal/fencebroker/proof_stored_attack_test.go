@@ -5,7 +5,9 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -130,13 +132,13 @@ func (r *rig) agree(what string, want bool) {
 	}
 }
 
-// Finding O1: sign asks only whether a file with the name of the proof is there. If its bytes are damaged it completes the operation
-// with them: the proof, which it could sign again at that moment, is lost for good, and no record is called
-// damaged. broker-show says no to that proof, so broker-end refuses. When this fails the gap is closed: turn it round.
-func TestKnownGapADamagedProofIsCompleted(t *testing.T) {
+// Finding O1, closed: a stored proof whose bytes are damaged is not completed. Nothing ends, nothing is written, the
+// file is named, and the records say so. With the same bytes back everything goes on.
+func TestADamagedProofIsNotCompleted(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.exec.exitAfter = 0
+	mustComplete(t, r, encode(t, request(t, 1, 7))) // another guest
 	file := signedExit(t, r, 0, 1)
 	good, err := r.store.Get(file)
 	if err != nil {
@@ -146,15 +148,69 @@ func TestKnownGapADamagedProofIsCompleted(t *testing.T) {
 	if open := r.opened(); len(open) != 1 || !open[0].Exit || open[0].Proof {
 		t.Errorf("it counts as stored: %+v", open)
 	}
+	before := maps.Clone(r.store.files)
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrCorrupt) || !errors.Is(err, ErrDamagedProof) || !strings.Contains(err.Error(), file) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for range 2 {
+		r.clock.Advance(TotalBudget)
+		refused("EndExpired", r.b.EndExpired(t.Context()))
+		_, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 1)))
+		refused("the same request", err)
+		_, err = r.b.Submit(t.Context(), encode(t, request(t, 1, 8)))
+		refused("a request about another guest", err)
+		refused("a launch", r.b.CheckLaunch(uid(0x11), oldLaunch(1)))
+		refused("the records", CheckRecords(r.store, uid(0x10)))
+		r.restart()
+	}
+	if !maps.EqualFunc(r.store.files, before, bytes.Equal) {
+		t.Error("something was written")
+	}
+	r.setFile(file, good)
+	r.exec.inventoryErr = errGone
 	if err := r.b.EndExpired(t.Context()); err != nil || len(r.opened()) != 0 {
-		t.Errorf("%v: the gap is closed", err)
+		t.Errorf("with the bytes back: %v", err)
 	}
-	r.restart()
-	if _, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 1))); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("the proof: %v", err)
+}
+
+// rotting damages a file for whoever reads it after the records were checked.
+type rotting struct {
+	*MemStore
+	file string
+	gets *int
+}
+
+func (s rotting) Get(name string) ([]byte, error) {
+	raw, err := s.MemStore.Get(name)
+	if name == s.file {
+		if *s.gets++; *s.gets > 1 {
+			raw = append(bytes.Clone(raw), 0)
+		}
 	}
-	if err := CheckRecords(r.store, uid(0x10)); err != nil {
-		t.Errorf("the records say so: %v", err)
+	return raw, err
+}
+
+// sign itself compares the bytes with those that it has just signed: the check of the records may be over.
+func TestSignComparesTheStoredProof(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.exec.exitAfter = 0
+	file := signedExit(t, r, 0, 1)
+	before, gets := maps.Clone(r.store.files), 0
+	cfg := r.config()
+	cfg.Store = rotting{r.store, file, &gets}
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.EndExpired(t.Context()); !errors.Is(err, ErrDamagedProof) || !strings.Contains(err.Error(), file) || gets != 2 {
+		t.Errorf("%d reads: %v", gets, err)
+	}
+	if !maps.EqualFunc(r.store.files, before, bytes.Equal) {
+		t.Error("something was written")
 	}
 }
 
@@ -230,16 +286,22 @@ func TestAnotherAllowlistEndsWhatTheOldOneCouldFinish(t *testing.T) {
 }
 
 // An operation that an earlier build accepted under another policy is named, and never as the allowlist.
+// If both differ, both are.
 func TestAnotherPolicyIsNamed(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	req := request(t, 0, 1)
-	req.PolicySHA256[0] ^= 1
-	raw := encode(t, req)
-	if err := r.store.Put(requestPath(sha256.Sum256(raw)), raw); err != nil {
-		t.Fatal(err)
-	}
-	if open := r.opened(); len(open) != 1 || open[0].Other != "policy" {
-		t.Errorf("%+v", open)
+	for _, want := range []string{"policy", "allowlist and policy"} {
+		r := newRig(t)
+		req := request(t, 0, 1)
+		req.PolicySHA256[0] ^= 1
+		if want != "policy" {
+			req.AllowlistSHA256[0] ^= 1
+		}
+		raw := encode(t, req)
+		if err := r.store.Put(requestPath(sha256.Sum256(raw)), raw); err != nil {
+			t.Fatal(err)
+		}
+		if open := r.opened(); len(open) != 1 || open[0].Other != want {
+			t.Errorf("want %q: %+v", want, open)
+		}
 	}
 }

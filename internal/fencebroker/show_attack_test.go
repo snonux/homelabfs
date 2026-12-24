@@ -109,7 +109,7 @@ func TestAnotherAllowlistIsNamed(t *testing.T) {
 	s := withProof(t)
 	s.otherAllowlist(func(a *codec.Allowlist) { a.HostKeySHA256 = jr.Hash{0xee} })
 	out, err := s.unchanged("other allowlist")
-	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "ANOTHER allowlist") || !strings.Contains(out, "before the old allowlist is back") ||
+	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "ANOTHER allowlist") || !strings.Contains(out, "put the old allowlist back") ||
 		!strings.Contains(out, "a run       would refuse to start") || strings.Contains(out, "with the plan of") {
 		t.Errorf("%v\n%s", err, out)
 	}

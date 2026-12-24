@@ -26,13 +26,34 @@ type OpenOperation struct {
 	// its plan to be completed, and no look (Broker.sign).
 	Proof bool
 	// Other names what the request was accepted under and this store or build does not have: a
-	// recorded exit cannot be completed then (Broker.bind). It is empty if nothing differs.
+	// recorded exit cannot be completed then (Broker.bind). It is empty if nothing differs, else
+	// OtherAllowlist, OtherPolicy or OtherBoth.
 	Other string
 	// Over says that EndExpired would end it at now, unless Exit.
 	Over bool
 	// Left is what is left of its time at now. That of a recorded exit does not
 	// matter: it counts from the start of the next broker.
 	Left time.Duration
+}
+
+// What OpenOperation.Other says. The allowlist is part of the store, the policy of the build.
+const (
+	OtherAllowlist = "allowlist"
+	OtherPolicy    = "policy"
+	OtherBoth      = "allowlist and policy"
+)
+
+func otherThan(req codec.Request, allowlist record.Hash) string {
+	list, policy := req.AllowlistSHA256 != allowlist, req.PolicySHA256 != codec.PolicyDigest()
+	switch {
+	case list && policy:
+		return OtherBoth
+	case list:
+		return OtherAllowlist
+	case policy:
+		return OtherPolicy
+	}
+	return ""
 }
 
 // OpenOperations returns the open operations in s at now, and the newest time that any record
@@ -74,12 +95,7 @@ func OpenOperations(s Reader, now time.Time) (open []OpenOperation, newest time.
 		}
 		o := OpenOperation{Request: op.digest, Target: op.req.Target, Run: op.req.Run, Recovery: op.req.Recovery,
 			Step: st.Step, Attempts: st.Attempts, Exit: st.Step == StepObserved, Left: TotalBudget}
-		switch {
-		case op.req.AllowlistSHA256 != sha256.Sum256(raw):
-			o.Other = "allowlist"
-		case op.req.PolicySHA256 != codec.PolicyDigest():
-			o.Other = "policy"
-		}
+		o.Other = otherThan(op.req, sha256.Sum256(raw))
 		if o.Exit {
 			if o.Proof, err = proofStored(s, op, allow.AttestationKey); err != nil {
 				return nil, newest, err

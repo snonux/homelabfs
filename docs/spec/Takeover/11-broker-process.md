@@ -18,7 +18,7 @@ and the [120 s of a recorded exit](../Fence-store.md#looks-and-ends) do not run 
 2. **Store,** read without a lock by `filestore.Read` and `CheckRecords`, never through a `Broker`, which would write an incident. Damage or a newer build's record: it refuses
    and names it. Damage counts only if it is still there [with the broker stopped](../Fence-store.md#reading-beside-the-broker). Required are the plans of the **recorded exits** only: every other operation ends
    without its plan. Damage is looked for at every enrolled guest and at every other one with an open operation. It also refuses if an open operation was accepted under
-   another allowlist or policy: `EndExpired` never completes such an exit, and only the old allowlist helps, which the operator puts back. `New` wants one plan at least, so the plans file must hold one, of any approved run.
+   another allowlist or policy: `EndExpired` never completes such an exit. The operator puts the old allowlist back; the policy is part of the build, so only the build that accepted the operation can end it. `New` wants one plan at least, so the plans file must hold one, of any approved run.
 3. **Inventory and Authorizer,** only if a recorded exit **without a stored proof** is open or a request is to be submitted: both must answer, and the inventory must be of that run.
    It waits, says for what, and ends when the operator ends it. A readable document can still refuse the request; the 120 s are for that.
    To end an exit whose documents never come back, the operator says so with a flag of its own; it then ends UNKNOWN after its 120 s.
@@ -53,7 +53,7 @@ Recovery grants, `GiveUpProof` and `RecordedStop` are commands of their own, lat
   **So the Authorizer and the flag of step 3 must be built before `Submit`.**
 - **An exit whose proof is stored it completes** (decided 2026-12-24 under the owner's delegation; the owner may override). A look had said yes before the proof was stored, only the last step is
   missing, and `EndExpired` does it without another look. It needs the exit's plan; without it the command refuses in step 2. *Stored* means exactly the bytes that the broker would sign
-  (`OpenOperations`); any other proof does not count.
+  (`OpenOperations`); any other proof does not count. If the bytes under its name are damaged, nothing ends and nothing is written ([damaged proof](../Fence-store.md#record-checks)).
 - Its `Executor` answers an error to `Stop` and `Observe`, and the command never makes the one of the local helper. It has no `Submit`, no grant and no request file.
 - Tests, with fakes and real files: no call reaches the executor at any step of any operation; a clock not
   synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit, also one that

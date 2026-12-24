@@ -1,6 +1,7 @@
 package fencebroker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -327,14 +328,14 @@ func (b *Broker) observed(st opState, o Observation) (opState, error) {
 // for the exit may be recorded nowhere else any more, and then ends it UNKNOWN. Ed25519 is
 // deterministic, so re-signing after a restart yields the same bytes. Bytes that are
 // stored already followed a look that said yes, and nothing can take them back: the
-// operation only completes then.
+// operation only completes then. Damaged ones end nothing.
 func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt PlanTarget, st opState) (opState, error) {
 	signed, err := b.attest(raw, req, st)
 	if err != nil {
 		return st, err
 	}
 	ref, evidence := sha256.Sum256(signed), ""
-	switch _, err := b.cfg.Store.Get(attestPath(ref)); {
+	switch there, err := b.cfg.Store.Get(attestPath(ref)); {
 	case errors.Is(err, ErrNotFound):
 		var refusal error
 		if evidence, refusal, err = b.lookAgain(ctx, req, pt, st); err != nil {
@@ -351,6 +352,8 @@ func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt Pla
 		}
 	case err != nil:
 		return st, err
+	case !bytes.Equal(there, signed):
+		return st, damagedProof(attestPath(ref))
 	}
 	st.Step, st.Attestation = StepCompleted, ref
 	if err := b.putState(st); err != nil {
