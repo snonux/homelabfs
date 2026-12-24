@@ -33,7 +33,7 @@ func largestRetirement(t *testing.T, long error) *admin.Retirement {
 	for n := range byte(100) {
 		copies = append(copies, receiver.RefusedCopy{Stream: record.OriginStream{Origin: id(n + 1)}, Err: long})
 	}
-	r.retired.through(math.MaxUint64)
+	r.retired.through(math.MaxUint64, nil)
 	r.retired.refused(long)
 	r.retired.read = time.Now()
 	out := r.adminRetirement(copies)

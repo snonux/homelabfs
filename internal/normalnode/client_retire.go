@@ -22,11 +22,16 @@ package normalnode
 //
 // The last step looks at memory only, under A's stream lock. What does not hold yet is
 // asked again in the next pass. A difference is not: then the producer ends for good.
+//
+// After the turn A's FrameStore forgets the frames of the slots below K (6c5e), but only
+// those that this very pass read from A's disk. The frames of K stay until a later K.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -75,6 +80,10 @@ type retirement struct {
 	claims []leavingClaim
 	frames map[record.NormalRef]bool // behind all of them; true once read in this pass
 	early  error                     // a claim that cannot go yet, or never
+	// old are the frames that A's FrameStore has of slots below cut, true once read in this
+	// pass. Also of slots that were retired before, and also frames that no claim names.
+	// The turn does not depend on them: one that is not read just stays.
+	old map[record.NormalRef]bool
 }
 
 type leavingClaim struct {
@@ -168,16 +177,20 @@ func (p *checkpointer) retire(ctx context.Context, generation uint64, r *retirem
 		p.obs.Proven, p.obs.ProvenCut = record.Hash{}, 0 // nothing may rest on that checkpoint
 	}
 	p.mu.Unlock()
+	if damage != nil {
+		p.r.retired.refused(damage) // also if the turn went through: it is about a later slot then
+	}
 	switch {
 	case p.contradiction != nil:
 		p.r.retired.stop()
 		return err
 	case err == nil:
-		p.r.retired.through(r.claims[len(r.claims)-1].slot())
+		p.r.retired.through(r.claims[len(r.claims)-1].slot(), r.frames)
+		r.forgetFrames()
 	case damage != nil:
-		p.r.retired.refused(damage)
 		return fmt.Errorf("%w: %w", err, damage)
 	case errors.Is(err, errKept):
+		p.kept = true
 		return nil
 	}
 	return err
@@ -274,6 +287,62 @@ func (p *checkpointer) giveUp(ctx context.Context, r *retirement) error {
 	})
 }
 
+// framesBelow names what the FrameStore has of the slots before k. A closure and its frames
+// have one authority.
+func (c *closure) framesBelow(k record.OrderedSlot) map[record.NormalRef]bool {
+	old := map[record.NormalRef]bool{}
+	for _, ref := range c.frames.Refs() {
+		raw, _ := c.frames.Frame(ref)
+		slot, err := originSlot(raw) // of A's frames as well
+		if err == nil && slot.Serial < k.Serial {
+			old[ref] = false
+		}
+	}
+	return old
+}
+
+// forgetFrames comes after the turn, which took every claim up to the cut. Who asks for one
+// of these frames now gets what Core-client-release.md lists ("The frames go").
+func (r *retirement) forgetFrames() {
+	for ref, read := range r.old {
+		if read {
+			r.cl.frames.Forget(ref)
+		}
+	}
+}
+
+// makesRoom reports whether a full view of c may expect room from the producer. A full view
+// makes a pass due (runBeside), so nobody needs to ask whether one is running. No room is to
+// be expected, and waiting may not help:
+//
+//   - without a producer, or once it is closed;
+//   - after a pass that failed, not even while the next try runs. A pass that hangs counts
+//     as failed once it is late;
+//   - after a pass that began with this very newest slot and left nothing to try: the view
+//     is full all the same.
+//
+// The Machine asks this under A's stream lock.
+func (s *roleState) makesRoom(c *closure) bool {
+	p := s.producer.Load()
+	if p == nil || p.failure() != nil {
+		return false
+	}
+	newest, _ := c.published.Newest()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.looked < newest.Slot.Serial
+}
+
+// failure is why nobody may expect anything from the producer now, or nil.
+func (p *checkpointer) failure() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return errCheckpointClosed
+	}
+	return p.obs.Err
+}
+
 // recipientNode is the node of A, whose own slots another node's memory protects.
 func (c *closure) recipientNode() record.UUID { return c.serial.Stream().Origin }
 
@@ -333,17 +402,43 @@ func (t *retireTurn) names(c logicalview.Check) bool {
 
 // retiredState is what the status of A says about claims that its view gave up (Z5).
 type retiredState struct {
-	mu      sync.Mutex
-	last    uint64    // the highest slot
+	mu   sync.Mutex
+	last uint64 // the highest slot
+	// ends is how far the frames behind the retired claims go in each stream.
+	ends    map[record.OriginStream]uint64
 	read    time.Time // when the last pass began that read all copies whole, at least up to last
 	damage  error     // of the last pass that could not
 	stopped bool      // errContradiction
 }
 
-func (s *retiredState) through(slot uint64) {
+// through notes that every claim up to slot is gone, with frames behind them.
+func (s *retiredState) through(slot uint64, frames map[record.NormalRef]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.last = max(s.last, slot)
+	if s.ends == nil {
+		s.ends = map[record.OriginStream]uint64{}
+	}
+	for ref := range frames {
+		s.ends[ref.Stream] = max(s.ends[ref.Stream], ref.Sequence)
+	}
+}
+
+// refusedCopies are the copies that rcv refuses, and those that end before a frame of a
+// retired claim or are not there at all. rcv may be of a later round than the retirement: it
+// knows only what it found on the disk, and refuses nothing where it found nothing.
+func (s *retiredState) refusedCopies(rcv *receiver.Receiver, own record.UUID) []receiver.RefusedCopy {
+	out := rcv.Refused()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	streams := slices.SortedFunc(maps.Keys(s.ends), func(a, b record.OriginStream) int { return bytes.Compare(a.Origin[:], b.Origin[:]) })
+	for _, stream := range streams {
+		known := slices.ContainsFunc(out, func(c receiver.RefusedCopy) bool { return c.Stream == stream })
+		if has := rcv.Status(stream).Through; !known && stream.Origin != own && has < s.ends[stream] {
+			out = append(out, receiver.RefusedCopy{Stream: stream, Err: fmt.Errorf("the copy ends at %d, and the view gave claims up that rest on frame %d", has, s.ends[stream])})
+		}
+	}
+	return out
 }
 
 func (s *retiredState) stop() {
@@ -371,7 +466,7 @@ func (p *checkpointer) copiesRead(ctx context.Context, began time.Time, err erro
 }
 
 // adminRetirement is the line of the status about what A's view gave up, or nil on another
-// node and without the key. copies are those that A's receiver refuses right now.
+// node and without the key. copies are those that A may not rest on right now (refusedCopies).
 func (r *Replication) adminRetirement(copies []receiver.RefusedCopy) *admin.Retirement {
 	if r.releasing() == nil || r.roles.cfg.Limits.Ledger == 0 {
 		return nil
@@ -380,6 +475,11 @@ func (r *Replication) adminRetirement(copies []receiver.RefusedCopy) *admin.Reti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := &admin.Retirement{State: "OK", Through: s.last, Refused: []string{}}
+	if p := r.roles.producer.Load(); p != nil {
+		if err := p.failure(); err != nil {
+			out.LastPass = cutText(err.Error())
+		}
+	}
 	if !s.read.IsZero() {
 		out.CopiesRead = s.read.UTC().Format(time.RFC3339)
 	}

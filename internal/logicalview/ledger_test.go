@@ -134,6 +134,30 @@ func TestLedgerFull(t *testing.T) {
 	requireError(t, f.view.AskLedger(uid(50)), fsapi.NoSpace)
 }
 
+// Only the want of a claim or a version is ErrFull: a retirement gives those back. A full
+// ledger never gets room again, so it comes first.
+func TestOnlyAFullViewIsErrFull(t *testing.T) {
+	for _, k := range []struct {
+		name                     string
+		claims, versions, ledger int
+		full                     bool
+	}{{"claims", 2, 8, 16, true}, {"versions", 8, 3, 16, true}, {"ledger", 8, 8, 2, false}, {"both", 2, 8, 2, false}} {
+		c, root, file := viewConfig(t)
+		c.Limits.Claims, c.Limits.Versions, c.Limits.Ledger = k.claims, k.versions, k.ledger
+		view, err := logicalview.New(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &viewFixture{config: c, view: view, root: root, file: file}
+		f.publish(t, 50, "one")
+		f.publish(t, 51, "two")
+		_, err = f.view.Stage(t.Context(), f.stage(t, 52, []byte("three")))
+		if !errors.Is(err, fsapi.NoSpace) || errors.Is(err, logicalview.ErrFull) != k.full {
+			t.Errorf("%s: %v", k.name, err)
+		}
+	}
+}
+
 // restoring returns the error of a restore of the state after change, and the view.
 func (f *viewFixture) restoring(t *testing.T, change func(*logicalview.RecoveryState)) (*logicalview.Store, error) {
 	t.Helper()

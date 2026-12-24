@@ -106,13 +106,28 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 		r: r, slots: o.Slots, copyWait: clientCopyWait, limit: o.Late, done: make(chan struct{})}
 	p.turn = p.besideClients
 	p.ctx, p.cancel = context.WithCancel(context.Background())
+	r.roles.producer.Store(p)
 	return p, nil
 }
 
-// besideClients is one turn. A node that is not A has nothing to do. A turn publishes what
+// besideClients is one turn. A good one after which nothing is left to try has done all that
+// it can for the view as it was when it began (roleState.makesRoom).
+func (p *checkpointer) besideClients(ctx context.Context) error {
+	newest, _ := p.unproven()
+	p.kept = false
+	err := p.beside(ctx)
+	if !p.kept && (err == nil || errors.Is(err, errCheckpointIdle)) {
+		p.mu.Lock()
+		p.looked = newest
+		p.mu.Unlock()
+	}
+	return err
+}
+
+// beside is that turn. A node that is not A has nothing to do. A turn publishes what
 // is due, or reads the current checkpoint and the streams once more if only claims are left
 // over from an earlier turn; then the view retires.
-func (p *checkpointer) besideClients(ctx context.Context) error {
+func (p *checkpointer) beside(ctx context.Context) error {
 	p.back = freshRead{}
 	a, hash, generation, ok := p.r.installedAt()
 	if !ok || a.Sequencer != p.r.local {

@@ -95,7 +95,7 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 	}
 	n, code := w.r9Writes(file, 64)
 	t.Logf("%d more slots, then %v", n, code)
-	if code != fsapi.NoSpace {
+	if code != fsapi.Unavailable { // no pass has seen the full view yet; NoSpace before 6c5e
 		t.Fatal(code)
 	}
 	for range 3 {

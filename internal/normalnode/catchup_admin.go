@@ -41,7 +41,7 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	lag := boundedLag(r.delivery.observe())
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
 	if r.receiver != nil {
-		lag.Retirement = c.repl.adminRetirement(r.receiver.Refused())
+		lag.Retirement = c.repl.adminRetirement(c.repl.retired.refusedCopies(r.receiver, c.self.Node))
 	}
 	return lag, nil
 }

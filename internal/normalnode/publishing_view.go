@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // publishingView is A's committed view as its Machine sees it (task 6z4,
-// R20 findings R20-1 and R20-2). Only Publish differs:
+// R20 findings R20-1 and R20-2). Publish differs:
 //
 //   - R20-2: the cut is recorded in A's published history before the view
 //     makes it visible. The read server answers from the visible cut, so a
@@ -27,9 +28,21 @@ import (
 // A publication that fails removes the record it added; a record that
 // already existed (a resend) is kept. One that succeeds completes the entry, so
 // that A can answer for the slot without its frames.
+//
+// And with the key all_origin_retirement a full view that will soon have room says so:
+// later is that question (roleState.makesRoom), or nil. Nothing is granted either way.
 type publishingView struct {
 	sequencer.View
-	log *PublishedLog
+	log   *PublishedLog
+	later func() bool
+}
+
+func (v publishingView) Stage(ctx context.Context, g logicalview.Stage) (record.Hash, error) {
+	digest, err := v.View.Stage(ctx, g)
+	if errors.Is(err, logicalview.ErrFull) && v.later != nil && v.later() {
+		return record.Hash{}, sequencer.ErrLater
+	}
+	return digest, err
 }
 
 // publishPoll and publishDrain bound the wait for open read observations.
