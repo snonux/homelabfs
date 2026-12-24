@@ -281,23 +281,24 @@ func TestCanaryRoundHistoryCost(t *testing.T) {
 }
 
 // TestCanaryRoundAfterIdleRelease waits between rounds until the front end
-// has released its idle handles (300 s), as the 5-minute pace does. It takes
-// 17 minutes and runs only with HFS_CANARY_IDLE=1; the quick test above gets
-// the same reopening by a changed mode.
+// has released its idle handles (300 s), as the 5-minute pace does. The first
+// eight rounds come without a wait, so that the later ones remove a file as
+// every round of a day does. It takes 17 minutes and runs only with
+// HFS_CANARY_IDLE=1; the quick test above gets a reopened ledger by a changed
+// mode, which is not the same: the plan carries both numbers.
 func TestCanaryRoundAfterIdleRelease(t *testing.T) {
 	if os.Getenv("HFS_CANARY_IDLE") != "1" {
 		t.Skip("17 minutes; set HFS_CANARY_IDLE=1")
 	}
 	r := newCanaryRig(t)
-	for n := 1; n <= 4; n++ {
-		if n > 1 {
-			idle := r.cost(func() { time.Sleep(335 * time.Second) })
-			t.Logf("335 s without a call: %d operations", idle)
-		}
+	worst, mean := r.measureRounds(1, canaryKeep, false, false)
+	t.Logf("rounds 1 to %d without a wait: at most %d, mean %.2f operations", canaryKeep, worst, mean)
+	for n := canaryKeep + 1; n <= canaryKeep+3; n++ {
+		idle := r.cost(func() { time.Sleep(335 * time.Second) })
 		c := r.cost(func() { r.round(n, n%2 == 0, false) })
-		t.Logf("round %d (file_sync %v): %d operations", n, n%2 == 0, c)
-		if c > canaryRoundBudget {
-			t.Errorf("round %d: %d operations, budget %d", n, c, canaryRoundBudget)
+		t.Logf("round %d (file_sync %v) after 335 s without a call (%d operations): %d operations", n, n%2 == 0, idle, c)
+		if c+idle > canaryRoundBudget {
+			t.Errorf("round %d: %d operations, budget %d", n, c+idle, canaryRoundBudget)
 		}
 	}
 }
