@@ -365,6 +365,12 @@ func TestStoreIsBounded(t *testing.T) {
 	if _, ok := s.get(rightsAnswer(t).Key); !ok {
 		t.Fatal("a full store forgot an answer")
 	}
+	// A file that cannot be read takes a place too.
+	disk := newDisk(t, 1, vfs.Lose)
+	plant(t, disk, answerDir()+"/"+answerName, []byte("damage"))
+	if _, err := openStore(t, disk).put(t.Context(), gateAnswer(t, 8)); !errors.Is(err, ErrFull) {
+		t.Fatalf("over the bound with a damaged file: %v", err)
+	}
 }
 
 // A caller that gave up does not cut a write short, and the store takes no

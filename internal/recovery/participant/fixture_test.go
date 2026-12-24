@@ -52,9 +52,13 @@ func ref(node byte, seq uint64) record.NormalRef {
 }
 
 func promiseBytes(t testing.TB, pred record.Hash, attempt byte, counter uint64) []byte {
+	return promiseAt(t, pred, attempt, counter, counter)
+}
+
+func promiseAt(t testing.TB, pred record.Hash, attempt byte, epoch, term uint64) []byte {
 	t.Helper()
 	b, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(attempt), PredecessorAuthority: pred, RegistryRevision: 1,
-		Epoch: counter, Term: counter, Exclusions: []record.NormalRef{ref(nodeA, 1)}})
+		Epoch: epoch, Term: term, Exclusions: []record.NormalRef{ref(nodeA, 1)}})
 	if err != nil {
 		t.Fatal(err)
 	}

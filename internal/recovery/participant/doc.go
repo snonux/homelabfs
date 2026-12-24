@@ -8,9 +8,13 @@
 //   - Store keeps each answer under its idempotency key (attempt, step, node).
 //     An answer is durable before it may be given, so a repeat gets the same
 //     bytes, also after a restart, and never another answer.
+//     One Store at a time has the directory. What cannot be read blocks its
+//     attempt only.
 //   - Node answers the steps for one launch, over one fence.Participant for each
 //     right that the launch holds. It stops the rights of every predecessor
 //     that is named before the first effect, and never starts one again.
+//     Its Response names the launch that gives the answer. A stored
+//     CLOSED(P) counts only while P is on disk.
 //   - The codecs also give the P7 records and FENCE_COMPLETED of package fence
 //     their bytes. No log for them is here.
 //

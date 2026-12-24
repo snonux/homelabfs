@@ -200,6 +200,8 @@ func TestDecoderHoldsTheRules(t *testing.T) {
 		"conflict: garbage":       {body(34, 3, 0, 0, []byte("x"), 0), false},
 		"conflict: the same":      {body(34, 3, 0, 0, asked.Promise, 0), false},
 		"conflict: other numbers": {body(34, 3, 0, 0, promiseBytes(t, asked.Predecessor, 8, 7), 0), false},
+		"conflict: other term":    {body(34, 3, 0, 0, promiseAt(t, asked.Predecessor, 8, 2, 7), 0), false},
+		"conflict: other epoch":   {body(34, 3, 0, 0, promiseAt(t, asked.Predecessor, 8, 7, 2), 0), false},
 		"superseded":              {body(33, 2, 3, 3, nil, 0), true},
 		"superseded by its equal": {body(33, 2, 2, 2, nil, 0), true}, // a counter floor and no grant that matches
 		"superseded by one":       {body(33, 2, 2, 1, nil, 0), true},

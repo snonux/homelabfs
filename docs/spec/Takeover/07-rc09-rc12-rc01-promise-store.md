@@ -36,7 +36,7 @@ under the owner's delegation; the owner may override.**
   (1); `M2` and `M3` need a frame ref (1) and the receipt acknowledgement (6);
   `I5` needs a barrier acknowledgement (6) and, for each old launch, an
   attestation (3 or 4) or its recorded answers (6). `C3`
-  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and, for each old launch, `S3`
+  (6 or 4), `D4` (1 or 6, the statement that nothing was pending or that RAM is lost) and, for each old launch, `S3`
   (3, 4 or 6) are single groups of alternatives
   ([T2](08-rc01-close-and-notes.md#t2-close-per-launch); the code still
   wants a 3 or 4 at `S3` and `I5`); `D5` needs class 2. Each item's locator must also
@@ -495,25 +495,61 @@ may hand on what is stored; those bytes still speak for the earlier launch only.
 makes no answer in the earlier launch's name. So a `CLOSED(P)` that was not stored
 leaves that launch to [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch).
 
+**Who gives it.** The message around the stored bytes names the launch that gives them. If
+that is not the launch that was asked, then at `D3` and `D4` it is **no** answer: gate and
+RAM were those of a launch that is over, and before `C1` nothing binds the later one. At
+`C1` and `C2` it counts, as the promise binds the node; it closes the rights of the earlier launch
+only. A stored `C1` or `C2` that says done counts **only while exactly that promise is on
+disk**, for every volume of the predecessor. If it is not, the node gives neither that answer nor another
+one for the attempt.
+
 **The steps** (`Node`). A request is refused before any effect if it is for another launch
 without a stored answer, names an unknown predecessor, or brings another promise than the
-attempt's other step had. Then the rights under **all** named predecessors stop, for good and
+attempt's other step had. So is one for an attempt that is blocked or lost a promise. Then the rights under **all** named predecessors stop, for good and
 also after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending
-frames and names them; a repeat after an error names them again. A launch that is not the
+frames and names them, or says explicitly that nothing was pending; a repeat after an error names them again. A launch that is not the
 authority's A or B, on the node that was, says that the RAM is lost. `C1` syncs the promise.
-`C2` closes each right of the launch and names the node's last frame. A promise that is
-refused (superseded, conflict) is an answer too, and is stored. Waiting for etcd
+`C2` closes each right of the launch and names the node's last frame, or says explicitly
+that there is none. That statement is no evidence of class 1, which the row of `C2` wants beside
+the acknowledgement, so today `C2` does not complete with it. A promise that is
+refused (superseded, conflict) is an answer too, and is stored. One that is refused although
+it is above the floor (its registry revision is lower, or etcd's grant does not match) is not
+superseded by that floor: that is an error. Waiting for etcd
 or for a person, and any error, is no answer; the same request may be sent again.
 
 **Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root,
 written like a promise file (temporary file, sync, rename, sync of the directory), never
-rewritten or removed, at most 4,096. When it is opened, each directory is synced before
-its names are trusted: otherwise an answer whose writer ended before that sync could be
-given, lost by a power cut and made again with other bytes. A leftover
-`<valid name>.tmp` was never given and is ignored. Any other unknown entry, and a file that is torn, damaged or
-of another cluster, node, attempt or step, refuses the **whole store**; it stays as it is and
-a person decides. Without room on the disk no answer is given, and the same request may be
+rewritten or removed, at most 4,096. One store at a time holds the lock of `participant-v1`; a second
+one is refused. When it is opened, the control root, each directory and each file are synced before
+a name or a byte is trusted; a sync that fails refuses the store. Otherwise an answer whose writer ended before its sync, or a copy that was put back
+without one, could be given, lost by a power cut and made again with other bytes. A leftover
+`<valid name>.tmp` was never given and is ignored. Without room on the disk no answer is given, and the same request may be
 tried again. After an error from the rename on, only opening the store again may tell.
+
+**Damage.** A file with the name of an answer that is torn, damaged, unreadable, of a newer format, or of
+another cluster, node, attempt or step blocks **its attempt** on this node, all steps, for as long as it is so. Every
+other attempt goes on. The node cannot know which predecessors that answer named, so it does not close
+their gates again after a restart. That is safe: it gives no `CLOSED(P)` for the attempt any more, and one that it gave left P, which closes
+the predecessor. An unknown name, or another cluster's directory, refuses the **whole store**. All files stay as they are.
+An undamaged record of a newer version or step has an error of its own, `newer format`: every version keeps magic,
+version and the CRC32C at the end, so damage does not look like it.
+
+**What a person may do.** The node reports the blocked attempts with file and cause.
+
+- *Damage:* start a new attempt that supersedes the blocked one. It has another UUID, so the file does not concern
+  it. Leave the file; it may be copied out for inspection.
+- *Newer format:* start the newer build again. Nothing is broken.
+- *Unknown name:* find out who made it. Only what is certainly no answer may be moved out.
+- **Never** remove, edit, move or replace an answer, and never put back or remove `participant-v1` alone, without the
+  `promise-v1` of the same moment beside it: the node would answer a key a second time.
+
+**An older copy that is put back.** It is durable before it is used. But it, or an empty directory, lacks
+answers that were given, and the store cannot notice. The node, always as a new launch, may then make
+another answer to such a key. This stays harmless only while two rules hold: a launch answers only
+requests to itself, which the asker checks, and the controller keeps the first answer in its own log and
+never replaces it. If only the promises are older, a stored `CLOSED(P)` without P is not given (above).
+If both are older, the [startup floor](#where-a-participant-persists-its-promise-p1) from etcd's grant and the node's own
+stream is what still closes the old authority.
 
 **Bytes.** Each record has the frame of a promise file: magic, version 1.0, reserved,
 total and body length, body, CRC32C. Integers are big-endian, `bytes` and lists have a
@@ -523,11 +559,14 @@ Only the bytes that the encoder writes are accepted.
 | Magic | Body |
 | --- | --- |
 | `HFSNTPA\0` answer | `Cluster`, `Attempt`, step `u16`, node, `Launch`, request SHA-256, list of results (1 to 32, rising by predecessor) |
-| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, lost RAM `u8`, list of refs, list of (right `u8`, frontier `u64`), list of at most one ref: the last frame |
+| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, RAM `u8` (1 flushed, 2 nothing was pending, 3 lost), list of refs, list of (right `u8`, frontier `u64`), last-frame state `u8` (1 there is one, 2 none), list of at most one ref: the last frame |
 | `HFSNFRQ\0` P7 record | kind `u8` (1 detected, 2 requested, 3 withdrawn), ordinal, closure, authority hash, `Launch`, cause `bytes` (UTF-8, at most 1,024), ordinal referred to, time `i64` |
 | `HFSNFCL\0` `FENCE_COMPLETED` | domain (kind `u8`, `Launch`, view, predecessor hash), promise `bytes`, method `u8` (1 cooperative, 2 fenced), attestation hash, frontier, ordinal |
 
-A field that does not belong to the step or the outcome is zero or empty. A promise is there
+A field that does not belong to the step or the outcome is zero or empty. `D4` always has a RAM
+state and a done `C2` always a last-frame state: zero there is refused, and so is a list that does not fit the state.
+Flushed has at least one ref, nothing pending has none. The refs of `D4` rise strictly by stream and sequence. A conflict carries another
+canonical promise at the same epoch and term; a superseded one a floor that is not below the promise in both. A promise is there
 exactly at `C1` and `C2`. Refs are frames of the node's own stream. Rights are those of
 `C2`; a view is not among them, as it closes at `C3`. `PARTNER` gives these steps another
 scope and is refused.
