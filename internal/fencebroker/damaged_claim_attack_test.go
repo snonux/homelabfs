@@ -8,10 +8,9 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Finding Q2: two COMPLETED operations of two guests name the same damaged proof. No broker writes that, so one state is wrong, and
-// nobody knows which. Only the guest of the first operation in the list is refused. When this fails the gap is
-// closed: turn it round.
-func TestKnownGapTwoOperationsClaimOneDamagedProof(t *testing.T) {
+// Finding Q2, closed: two COMPLETED operations of two guests name the same damaged proof. No broker writes that, so one state is wrong, and
+// nobody knows which: it may be about any guest whose state is behind. All three are refused, as if none named it.
+func TestTwoGuestsClaimOneDamagedProof(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.exec.exitAfter = 0
@@ -31,16 +30,9 @@ func TestKnownGapTwoOperationsClaimOneDamagedProof(t *testing.T) {
 	}
 	r.setFile(statePath(d), raw)
 	r.setFile(attestPath(ref), []byte("x"))
-	refused := 0
-	for _, vm := range []record.UUID{uid(0x10), uid(0x11)} {
-		if err := CheckRecords(r.store, vm); errors.Is(err, ErrDamagedProof) {
-			refused++
+	for _, vm := range []record.UUID{uid(0x10), uid(0x11), uid(0x12)} {
+		if err := CheckRecords(r.store, vm); !errors.Is(err, ErrDamagedProof) {
+			t.Errorf("guest %v: %v", vm, err)
 		}
-	}
-	if refused != 1 {
-		t.Errorf("%d guests refused: the gap is closed", refused)
-	}
-	if err := CheckRecords(r.store, uid(0x12)); err != nil {
-		t.Errorf("the third guest: %v", err)
 	}
 }

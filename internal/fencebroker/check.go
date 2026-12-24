@@ -61,14 +61,17 @@ func checkVM(s Reader, vm record.UUID) (v vmRecords, err error) {
 }
 
 // checkDamaged refuses vm for a damaged proof that may be about it. If a COMPLETED operation names the file, it is about the
-// guest of that one, whose state cannot be behind it: no other guest depends on these bytes. If none
-// does, it may be the proof of any guest whose state is behind, and all are refused.
+// guest of that one, whose state cannot be behind it: no other guest depends on these bytes. If none does, or those of two
+// guests do, so that one state is wrong, it may be the proof of any guest whose state is behind, and all are refused.
 func (v vmRecords) checkDamaged(vm record.UUID, damaged []string) error {
 	for _, name := range damaged {
-		i := slices.IndexFunc(v.ops, func(op stored) bool {
-			return op.state.Step == StepCompleted && attestPath(op.state.Attestation) == name
-		})
-		if i < 0 || v.ops[i].req.Target.VM == vm {
+		guests := map[record.UUID]bool{}
+		for _, op := range v.ops {
+			if op.state.Step == StepCompleted && attestPath(op.state.Attestation) == name {
+				guests[op.req.Target.VM] = true
+			}
+		}
+		if len(guests) != 1 || guests[vm] {
 			return damagedProof(name)
 		}
 	}

@@ -58,7 +58,7 @@ These are manual incidents, with no stop, no result and no launch:
   has fewer recovery grants than the audit;
 - the stored ordinal is below that of an operation (checked for requests).
 
-**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt. If a COMPLETED operation names the file, it refuses for that guest only (P5);
+**A damaged proof** (O1): bytes in `attest` whose SHA-256 is not their name. It is corrupt. If COMPLETED operations of exactly one guest name the file, it refuses for that guest only (P5, Q2);
 else it may be about any guest and refuses for all three. Nothing is recorded: the name says which bytes were there, so the same file can be put back. `sign` compares too, before it completes.
 
 An audit record whose frame and checksum are right but whose kind this build does not know gives
