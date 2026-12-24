@@ -229,5 +229,8 @@ func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, bo
 // Entries returns the replayed and appended entries in order.
 func (l *Log) Entries() []Entry { return l.entries }
 
+// Stream is what the refs of the entries name.
+func (l *Log) Stream() record.OriginStream { return l.stream }
+
 // Close releases the file handle.
 func (l *Log) Close() error { return l.f.Close() }

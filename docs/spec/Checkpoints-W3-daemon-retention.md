@@ -167,6 +167,18 @@ replace them. The loop pins them there itself, as RECOVERY
   book tries a failed save again first, and counts only synced records that are the
   same byte for byte. Without a book to ask, every record stays.
 
+  **A lost book is noticed** (qb5 review, Q1). Before `book.Durable` lets a record go
+  it writes the record's hash, synced, into `snapshot-let-go-<volume>.log`. That file
+  lies in the storage root beside `origin-v3/`, not in `control_dir` with the book.
+  If that write fails, the record stays. A later start finds there what the book must
+  hold. A book that is gone, lost its last entry or is an older one then gives
+  `book.ErrMissing`: no barrier service opens until B gave the record back. As B, such
+  a node answers no fetch, because A sees only a number of items. The way out is the
+  right book file, or that node as A beside a partner that has the records. A file of
+  hashes that cannot be read refuses the start. **Not noticed:** both files lost or
+  set back together (a rollback of a pool with both), and a lost decision, which is in
+  no stream.
+
 A quiet foreign stream, or one whose origin left S, would hold the journal from
 its last checkpoint on, until appends stop. So the receiver writes such a
 checkpoint again near the tail
