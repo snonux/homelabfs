@@ -194,7 +194,8 @@ ls /dev/vmm
 If `lockf` says that the lock is taken, somebody works: stop. If there is no lock
 file, nothing is installed yet: then run `bhyvectl` alone. The entry must be gone;
 if not, leave it, and the guest stays unavailable until f3 is restarted. `fstat` on
-`/dev/vmm` was not tried on f3 or on FreeBSD.
+`/dev/vmm` was tried on FreeBSD 15.1 in a VM, not on f3: it names a bhyve that holds the
+context, and shows only its header for a context that bhyve left behind.
 
 ## Close the guests' configurations
 
