@@ -2,6 +2,7 @@ package origintxn
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"maps"
 	"reflect"
@@ -33,10 +34,17 @@ type world struct {
 	closed  bool
 	// lineage is what the control root knows: every authority installed so far.
 	lineage []record.NormalAuthority
+	// ledgers is A's own chain of each authority, as its disk has it.
+	ledgers map[uint64]map[record.NormalRef][]byte
+	// frames and grants remember what was decoded, by the whole bytes.
+	frames map[string]decoded
+	grants map[string]grant
 	// then is the clients' script. It waits for an open session.
 	then func()
 	// configure changes the configuration of the next successor.
 	configure func(*Config)
+	// surveys remembers Survey, by all bytes of the journal.
+	surveys map[string]map[record.RequestID]Evidence
 }
 
 func newWorld(r *rig) *world {
@@ -226,6 +234,10 @@ func (w *world) input(next record.NormalAuthority) RecoverInput {
 			in.Journals = append(in.Journals, Journal{Node: l.Node, Frames: w.logs[l].durable})
 		}
 	}
+	w.remember()
+	for _, a := range w.lineage {
+		in.Witnesses = append(in.Witnesses, w.witness(a, w.ledgers[a.RegistryRevision])...)
+	}
 	return in
 }
 
@@ -328,21 +340,73 @@ func (w *world) check() {
 	}
 }
 
+// surveyed is Survey, once for the same journal: proved asks for every request.
+func (w *world) surveyed(durable [][]byte) map[record.RequestID]Evidence {
+	w.t.Helper()
+	var all []byte
+	for _, raw := range durable {
+		all = append(binary.BigEndian.AppendUint64(all, uint64(len(raw))), raw...)
+	}
+	if found, ok := w.surveys[string(all)]; ok {
+		return found
+	}
+	found, err := Survey(durable)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.surveys == nil {
+		w.surveys = map[string]map[record.RequestID]Evidence{}
+	}
+	w.surveys[string(all)] = found
+	return found
+}
+
 // proved is what the journals alone say about a request, read independently of
 // Recover: a chosen COMMIT decision anywhere, and any chosen claim or bind.
 func (w *world) proved(rid record.RequestID) (claimed, bound, committed bool) {
 	w.t.Helper()
 	for _, l := range w.nodes() {
-		found, err := Survey(w.logs[l].durable)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		e := found[rid]
+		e := w.surveyed(w.logs[l].durable)[rid]
 		claimed = claimed || e.Chosen[record.TxnClaimKind]
 		bound = bound || e.Chosen[record.TxnBindKind]
 	}
 	_, committed = w.decision(rid, record.TxnCommit)
 	return claimed, bound, committed
+}
+
+// decoded is decode, once for the same bytes. The checks look at every frame after every
+// message.
+func (w *world) decoded(raw []byte) decoded {
+	w.t.Helper()
+	if d, ok := w.frames[string(raw)]; ok {
+		return d
+	}
+	d, err := decode(raw)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.frames == nil {
+		w.frames = map[string]decoded{}
+	}
+	w.frames[string(raw)] = d
+	return d
+}
+
+// granted is decodeGrant in the same way.
+func (w *world) granted(raw []byte) grant {
+	w.t.Helper()
+	if g, ok := w.grants[string(raw)]; ok {
+		return g
+	}
+	g, err := decodeGrant(raw)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.grants == nil {
+		w.grants = map[string]grant{}
+	}
+	w.grants[string(raw)] = g
+	return g
 }
 
 // decision finds a durable decision with this outcome and returns its code.
@@ -351,16 +415,10 @@ func (w *world) decision(rid record.RequestID, outcome uint8) (uint16, bool) {
 		chosen := map[record.NormalRef]bool{}
 		grants := map[record.NormalRef]record.TxnDecision{}
 		for _, raw := range w.logs[l].durable {
-			d, err := decode(raw)
-			if err != nil {
-				w.t.Fatal(err)
-			}
+			d := w.decoded(raw)
 			switch p := d.rec.Payload.(type) {
 			case record.OriginFragment:
-				g, err := decodeGrant(p.GrantBytes)
-				if err != nil {
-					w.t.Fatal(err)
-				}
+				g := w.granted(p.GrantBytes)
 				if v, ok := g.rec.Payload.(record.TxnDecision); ok && v.ID.Request == rid {
 					grants[g.ref] = v
 				}

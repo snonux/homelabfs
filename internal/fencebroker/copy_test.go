@@ -43,6 +43,7 @@ type twin struct {
 	b           *fencebroker.Broker
 	store, copy fencebroker.Store
 	reopen      func()
+	fresh       byte // the launch that is granted: another one after each error
 }
 
 func newTwin(t *testing.T, onDisk bool) *twin {
@@ -143,13 +144,20 @@ func (w *twin) refusesAll(want error) {
 // The broker is killed at every durable write to the store and to the copy,
 // before and after it lands. Between the two writes of a tombstone the next
 // broker refuses everything for that VM until the copy is finished by hand;
-// from every other point the repeated call completes. The fake host itself
+// from every other point the repeated call completes, a grant for a launch with new identities. The fake host itself
 // fails a stop that arrives before both tombstones are durable.
 func TestKillAtEveryWriteOfStoreAndCopy(t *testing.T) {
 	calls := []func(*twin) error{
 		func(w *twin) error { return completed(w.b.Submit(w.Context(), w.Request())) },
-		func(w *twin) error { return w.Authorize(w.Fresh(0)) },
-		func(w *twin) error { return completed(w.b.Submit(w.Context(), w.RequestOn(0, w.Fresh(0), 0x5b))) },
+		func(w *twin) error {
+			err := w.Authorize(w.Fresh(w.fresh))
+			if errors.Is(err, fencebroker.ErrConflict) { // killed in it before
+				w.fresh++
+				err = w.Authorize(w.Fresh(w.fresh))
+			}
+			return err
+		},
+		func(w *twin) error { return completed(w.b.Submit(w.Context(), w.RequestOn(0, w.Fresh(w.fresh), 0x5b))) },
 	}
 	for name, onDisk := range map[string]bool{"memory": false, "files": true} {
 		t.Run(name, func(t *testing.T) {

@@ -86,9 +86,9 @@ func (b *Broker) mayAsk(q codec.StopQuestion) error {
 
 // met records an incident that was met outside a stop request, so that it is known after
 // somebody has put the records right. The same one again adds nothing, also after others, as long
-// as only refusals and incidents of the VM were recorded since.
+// as only refusals and incidents of the VM were recorded since. A damaged proof is not recorded.
 func (b *Broker) met(vm record.UUID, err error) error {
-	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) {
+	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) || errors.Is(err, ErrDamagedProof) {
 		return err
 	}
 	audits, auditErr := readAudits(b.cfg.Store)
