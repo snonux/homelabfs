@@ -36,6 +36,10 @@ func (s *catchUpCluster) asking(ask func(m int, disk *vfs.OS) normalnode.SpaceSo
 // F1. The file system counts what was written only some seconds later, as one does that
 // writes in groups. Then the node's own writes pass the floor before anybody sees it, and it is H1
 // again: a slot stays open, also with room.
+//
+// This shows a disk that answers late, unlike ZFS: near its limit that was at most 0.12 MiB late
+// (FreeBSD 15.1; Checkpoints-W3-daemon-wiring.md, "The write floor"), and 4.1 MiB are kept. So the
+// node does not add up its own writes, and this stays as it is.
 func TestReviewShowsAnOldAnswerPassesTheFloor(t *testing.T) {
 	const late = 5 * time.Second
 	s := newCheckpointCluster(t)

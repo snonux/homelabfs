@@ -311,8 +311,8 @@ not cure that: it takes [journal-repair-tail](Checkpoints-W3-daemon-retention.md
 replication stopped on every node.
 
 *Does the write floor prevent it? Mostly, not surely.* It keeps HomelabFS itself from filling the disk, copies of other
-nodes' frames included. But another dataset, a lower quota or an answer that is a moment old can still take the last
-bytes in the middle of an append. So there are two lines:
+nodes' frames included. But another dataset, a lower quota or, not on ZFS as measured, [an answer that is
+late](#the-write-floor) can still take the last bytes in the middle of an append. So there are two lines:
 
 1. The write floor. It makes the full disk rare.
 2. *Proposal, not built.* While less than the *limit* is free, or the free space is unknown, a node appends its own frames through a
@@ -403,8 +403,24 @@ It is less than half of the smallest [limit](#the-archive-and-its-limit), so A s
 - *Another user of the pool*, a snapshot or a lower quota that takes the last 8 MiB between the look and the last frame of that
   write. Then it is as before: the slot stays open for good. Only a reservation for this dataset, on all three nodes, rules it out.
 - Two daemons on one file system: neither knows what the other has granted.
-- An answer that is old. Whether ZFS counts what was written a moment ago is not checked; the second half of the floor is there for that too.
-- A disk that fails or hangs. A question that hangs holds the origin, or A's stream, as a hanging append does.
+- *This node's own writes, if the disk answers late.* The floor believes each answer. On a file system that counts new blocks only
+  seconds later, some 75 writes of 16 KiB pass it, and the slot stays open with nobody else on the disk
+  (`TestReviewShowsAnOldAnswerPassesTheFloor`, an answer 5 s old). ZFS does not do that near its limit, see below.
+- A disk that fails or hangs. A question that hangs holds the origin, or A's stream, as a hanging append does. At B or C the
+  other nodes go on; at A reads stop everywhere too. No slot stays open. **A stop of that daemon waits for the disk as well**, and
+  **its status socket may not answer**, so the reason may not be seen there.
+
+**How late ZFS answers**, measured on FreeBSD 15.1 with synced appends of 4, 32 and 130 KiB, one and two writers, and `df` after each:
+
+| Really left | Limit | The answer is late by at most |
+|---|---|---|
+| 4 to 8 MiB | a quota on the dataset | 0.12 MiB |
+| 4 to 8 MiB | a small pool that fills up | 0.02 MiB |
+| far from the end | either | 39 MiB |
+
+So ZFS counts exactly when the limit is near, and the 4.1 MiB that are kept are far more than it is late. Hence the node does not
+add up its own writes (decided 2026-12-24). This holds for what was measured: another file system, another release or a pool
+that others write to at the same time was not.
 
 A node that stays below the floor falls behind. Nothing trims yet, so the others keep every frame for it, and only more disk helps.
 
