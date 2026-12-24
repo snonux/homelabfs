@@ -34,6 +34,9 @@ func (s *Store) readLog(ctx context.Context, dir string, attempts bool) ([]Recor
 	if err != nil {
 		return nil, record.Hash{}, err
 	}
+	if err := s.settle(ctx, dir, n); err != nil {
+		return nil, record.Hash{}, err
+	}
 	if attempts && n == 0 {
 		return nil, record.Hash{}, fmt.Errorf("%w: empty attempts log", ErrCorrupt)
 	}
@@ -58,6 +61,31 @@ func (s *Store) readLog(ctx context.Context, dir string, attempts bool) ([]Recor
 		last = sha256.Sum256(prev)
 	}
 	return out, last, nil
+}
+
+// settle makes a log of n records durable before anything relies on it. A
+// record is written under its final name, so a process that ended before its
+// two syncs left one that a power cut can still take or tear. That can only be
+// the last record: append never goes on after a failed sync, and a later
+// process comes through here first. A failed sync refuses the log.
+func (s *Store) settle(ctx context.Context, dir string, n uint64) error {
+	if s.durable[dir] {
+		return nil
+	}
+	if n > 0 {
+		f, err := s.backend.Open(ctx, dir+"/"+recordName(n), os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(f.Sync(ctx), f.Close()); err != nil {
+			return fmt.Errorf("transition: log is not durable: %w", err)
+		}
+	}
+	if err := s.backend.SyncDir(ctx, dir); err != nil {
+		return fmt.Errorf("transition: log is not durable: %w", err)
+	}
+	s.durable[dir] = true
+	return nil
 }
 
 func (s *Store) checkLink(r Record, ordinal uint64, prev []byte, attempts bool) error {
