@@ -182,7 +182,8 @@ also after a failed `vm start`, or if the permit file cannot be removed, the
 guard keeps both locks and says so every minute or so. Until then no stop, grant
 or other launch is possible. It catches every signal that it can, `Ctrl-\`
 (SIGQUIT) included: SIGKILL ends it, and on FreeBSD a signal from 33 on, which
-only a `kill` by hand sends. The
+only a `kill` by hand sends. The guest gets no descriptor above 2 that the guard got from
+its parent, for example a shell's lock; if they cannot be marked, nothing starts. The
 [runbook](../lab/Fence-store.md#a-launch-that-does-not-end) has the way out.
 
 **The switch.** `launch_guard=off` stands with the same lines in each script that

@@ -14,8 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/sys/unix"
-
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
@@ -144,20 +142,6 @@ func (l localHelper) verify() (err error) {
 	}
 	if sum := sha256.Sum256(b.Bytes()); hex.EncodeToString(sum[:]) != l.digest {
 		return errors.New("local helper: not the pinned helper")
-	}
-	return nil
-}
-
-// closeRangeCloexec is CLOSE_RANGE_CLOEXEC, the same number in Linux and FreeBSD
-// (sys/unistd.h of releng/15.1); x/sys names it only for Linux.
-const closeRangeCloexec = 1 << 2
-
-// keepDescriptors marks every descriptor above 2 close-on-exec, so that no child
-// inherits one that this process got from its own parent. Go opens its own that
-// way already. They stay open here.
-func keepDescriptors() error {
-	if _, _, errno := unix.Syscall(unix.SYS_CLOSE_RANGE, 3, uintptr(^uint32(0)), closeRangeCloexec); errno != 0 {
-		return fmt.Errorf("close_range: %w", errno)
 	}
 	return nil
 }

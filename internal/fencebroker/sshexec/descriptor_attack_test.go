@@ -85,7 +85,7 @@ func lockIsFree(t *testing.T, file string) bool {
 // caller keeps its own. To run on FreeBSD:
 //
 //	GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o sshexec.test ./internal/fencebroker/sshexec
-//	./sshexec.test -test.v -test.run 'TestNoDescriptorReachesTheLocalHelper|TestKnownGapTheGuardGivesTheGuestItsDescriptors'
+//	./sshexec.test -test.v -test.run 'TestNoDescriptorReachesTheLocalHelper|TestTheGuardGivesTheGuestNoDescriptor'
 func TestNoDescriptorReachesTheLocalHelper(t *testing.T) { //nolint:paralleltest // other tests' children would inherit them too
 	_, fds, closeAll := inherited(t)
 	defer closeAll()
@@ -117,10 +117,9 @@ func TestNoDescriptorReachesTheLocalHelper(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-// Finding F1: "hfs-fence launch" itself passes them on. vm-bhyve's loop and bhyve
-// keep them, and a lock on them, as long as the guest runs. When this fails the gap
-// is closed: turn it round.
-func TestKnownGapTheGuardGivesTheGuestItsDescriptors(t *testing.T) { //nolint:paralleltest // as above
+// Finding F1: "hfs-fence launch" passes none on either. vm-bhyve's loop and bhyve
+// would keep them, and a lock on them, as long as the guest runs.
+func TestTheGuardGivesTheGuestNoDescriptor(t *testing.T) { //nolint:paralleltest // as above
 	dir := t.TempDir()
 	vm, end, gone := filepath.Join(dir, "vm"), filepath.Join(dir, "end"), filepath.Join(dir, "gone")
 	// As vm-bhyve does: the command returns, the guest's loop goes on without a terminal.
@@ -132,8 +131,8 @@ func TestKnownGapTheGuardGivesTheGuestItsDescriptors(t *testing.T) { //nolint:pa
 	if err := errors.Join(err, os.WriteFile(end, nil, 0o600)); !ran || err != nil {
 		t.Fatalf("%v %v", ran, err)
 	}
-	if free {
-		t.Error("the guest has no lock of the guard's parent: the gap is closed")
+	if !free {
+		t.Error("the guest holds the lock of the guard's parent")
 	}
 	for range 200 {
 		if _, err := os.Stat(gone); err == nil {

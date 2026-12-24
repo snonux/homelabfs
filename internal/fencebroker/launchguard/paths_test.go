@@ -304,6 +304,7 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 	must(t, os.Mkdir(store, 0o700))
 	installPrograms := runbookScript(t, "```sh\n(set -eu\nr="+InstalledStore+"\n", ")\n```\n")
 	replacePrograms := runbookScript(t, "   ```sh\n   (set -eu\n   b="+InstalledStore+"/bin\n", ")\n   ```\n")
+	wayBack := runbookScript(t, "```sh\n(set -eu\no="+InstalledStore+"/bin\n", ")\n```\n")
 	for name, text := range map[string]string{
 		// The owner needs root and FreeBSD's group; the rest is install(1).
 		"install":           "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '-o root -g wheel' ] || exit 64\nshift 4\nexec /usr/bin/install \"$@\"\n",
@@ -346,9 +347,35 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 	if out, err := replace(); err == nil || !strings.Contains(out, "began already: stop") {
 		t.Errorf("replace again: %v %q", err, out)
 	}
+	checkPrograms(t, store, "another\n")
+	// The way back, from a finished replacement, once more, and from one that was cut
+	// between its two mv.
+	back := func() (string, error) { return call("o=" + store + "/bin\n" + wayBack) }
+	for _, cut := range []bool{false, false, true} {
+		if cut {
+			must(t, os.Remove(filepath.Join(store, "bin/hfs-fence-host")))
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence-host"), "another\n")
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence.new"), "half")
+		}
+		if out, err := back(); err != nil || out != "" {
+			t.Fatalf("way back: %v %q", err, out)
+		}
+		checkPrograms(t, store, "the helper\n")
+	}
+	must(t, os.Rename(filepath.Join(store, "bin/hfs-fence.old"), filepath.Join(dir, "moved")))
+	if out, err := back(); err == nil || !strings.Contains(out, "is missing: stop") {
+		t.Errorf("way back without the old program: %v %q", err, out)
+	}
+}
+
+// checkPrograms wants helper as the installed one, the first one kept beside it, and
+// nothing half done.
+func checkPrograms(t *testing.T, store, helper string) {
+	t.Helper()
 	names, err := filepath.Glob(filepath.Join(store, "bin/*"))
 	must(t, err)
-	for name, want := range map[string]string{"hfs-fence-host": "another\n", "hfs-fence-host.old": "the helper\n"} {
+	program := "#!/bin/sh\necho \"$1 of the program\"\n"
+	for name, want := range map[string]string{"hfs-fence-host": helper, "hfs-fence-host.old": "the helper\n", "hfs-fence": program, "hfs-fence.old": program} {
 		b, err := os.ReadFile(filepath.Join(store, "bin", name))
 		i, statErr := os.Stat(filepath.Join(store, "bin", name))
 		if err != nil || statErr != nil || string(b) != want || i.Mode().Perm() != 0o500 || len(names) != 4 {
