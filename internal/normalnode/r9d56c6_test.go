@@ -346,7 +346,7 @@ func TestR9d56c6AtTheBounds(t *testing.T) {
 		file, _ := w.full()
 		for round := range 3 { // the same at any height of the floor
 			if round > 0 {
-				w.fillAgain(file)
+				_, _ = w.fillAgain(file)
 			}
 			if n := len(w.live()); n != 63 {
 				t.Fatalf("%d claims", n)
