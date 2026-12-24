@@ -46,6 +46,9 @@ func (k Key) String() string {
 	return fmt.Sprintf("%s/%s/%s", k.Kind, k.Launch.Node, k.View)
 }
 
+// Valid reports whether k names a domain: a view exactly for the View kind.
+func (k Key) Valid() bool { return Domain{Key: k}.valid() }
+
 // Domain is one inventory entry. Mounted marks a view domain whose frontend
 // holds a mounted cache: until G-08 defines its barrier it cannot close
 // cooperatively.

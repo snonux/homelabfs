@@ -527,8 +527,8 @@ the owner may override**:
   empty.
 - **Records.** The P7 records and `FENCE_COMPLETED` are typed Go values
   behind the `RecordLog` and `CompletionLog` interfaces, durable before they
-  take effect. Their control-root and controller-record encodings are not
-  defined here; that belongs to the daemon wiring (post-zq3).
+  take effect. Their bytes are in [part 7](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5)
+  (T5); the logs that hold them belong to the daemon wiring.
 - **Superseded first (P7 (2)).** A grant above the floor supersedes the
   closure even when the G-06 check cannot pass (A unreachable): the gate goes
   to `SUPERSEDED` and never reopens under the unchanged authority, and the
