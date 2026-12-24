@@ -110,4 +110,14 @@ func TestTransactionEffectAtTheObjectsHome(t *testing.T) {
 	if err := v.transactionEffect(logicalview.Stage{}, txn); !errors.Is(err, fsapi.Stale) {
 		t.Fatalf("without the operation: %v", err)
 	}
+	for name, volume := range map[string]record.UUID{"a home without a change": testID(5), "a home outside the transaction": testID(6)} {
+		v.authority.Volumes = append(v.authority.Volumes, record.NormalVolume{Volume: volume})
+		more := op
+		more.Position.Volume = volume
+		for _, operations := range [][]storage.Operation{{op, more}, {more}} {
+			if err := v.transactionEffect(logicalview.Stage{Operations: operations}, txn); !errors.Is(err, fsapi.Stale) {
+				t.Errorf("%s, %d operations: %v", name, len(operations), err)
+			}
+		}
+	}
 }

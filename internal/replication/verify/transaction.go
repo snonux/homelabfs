@@ -125,7 +125,8 @@ func (v *Verifier) transactionDomains(ctx context.Context, c logicalview.Check, 
 }
 
 // transactionEffect requires one operation for each home the redo changes, and
-// a rename's also at its object's home, exactly as backing apply will do it.
+// a rename's also at its object's home, exactly as backing apply will do it. An
+// operation for any other home is refused: it would stand for a missing one.
 // What the redo leaves alone in an object (its other references, for example)
 // is not in the evidence; the view takes that from its visible image.
 func (v *Verifier) transactionEffect(stage logicalview.Stage, txn record.CommittedTxn) error {
@@ -133,17 +134,16 @@ func (v *Verifier) transactionEffect(stage logicalview.Stage, txn record.Committ
 	if _, link := txn.Intent.Arguments.(record.Link); link {
 		kind = storage.Link
 	}
-	want := 0
+	missing := map[fsapi.UUID]bool{} // the homes whose operation is still to come, by name
 	for home, redo := range txn.Redo {
 		if len(redo.Objects)+len(redo.Entries) > 0 || kind == storage.Rename && txn.Source.Home == home {
-			want++
+			missing[home] = true
 		}
 	}
-	seen := map[fsapi.UUID]bool{}
 	for _, op := range stage.Operations {
 		home := op.Position.Volume
-		redo, participant := txn.Redo[home]
-		if !participant || seen[home] || op.ID != stage.Claim || op.Kind != kind || op.Object != txn.Source || !v.installedHistory(op.Position) {
+		redo := txn.Redo[home]
+		if !missing[home] || op.ID != stage.Claim || op.Kind != kind || op.Object != txn.Source || !v.installedHistory(op.Position) {
 			return reject(fsapi.Stale, "transaction operation differs from the protected intent")
 		}
 		if len(op.Data)+len(op.Pins) != 0 || op.Offset != 0 || op.Size != 0 || op.ExpectedRevision != 0 || op.ExpectedLedgerRevision != 0 {
@@ -152,9 +152,9 @@ func (v *Verifier) transactionEffect(stage logicalview.Stage, txn record.Committ
 		if !sameRedo(op, redo) {
 			return reject(fsapi.Stale, "transaction operation differs from the protected redo")
 		}
-		seen[home] = true
+		delete(missing, home)
 	}
-	if len(seen) != want {
+	if len(missing) > 0 {
 		return reject(fsapi.Stale, "transaction misses the operation of a home")
 	}
 	return nil

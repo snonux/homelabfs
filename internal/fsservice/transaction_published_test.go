@@ -296,6 +296,8 @@ func TestRealVerifierRefusesChangedPublications(t *testing.T) {
 		{"operation data", fsapi.Stale, operation(func(o *storage.Operation) { o.Data = []byte("x") })},
 		{"operation size", fsapi.Stale, operation(func(o *storage.Operation) { o.Size = 1 })},
 		{"operation offset", fsapi.Stale, operation(func(o *storage.Operation) { o.Offset = 1 })},
+		{"operation revision", fsapi.Stale, operation(func(o *storage.Operation) { o.ExpectedRevision = 1 })},
+		{"operation ledger revision", fsapi.Stale, operation(func(o *storage.Operation) { o.ExpectedLedgerRevision = 1 })},
 		{"operation pin", fsapi.Stale, operation(func(o *storage.Operation) { o.Pins = []storage.PinChange{{}} })},
 		{"a missing entry", fsapi.Stale, operation(func(o *storage.Operation) { o.Entries = o.Entries[1:] })},
 		{"an entry's name", fsapi.Stale, operation(func(o *storage.Operation) { o.Entries[0].After.Name = "z" })},

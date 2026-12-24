@@ -374,7 +374,10 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
      and the bound affinity copy are protected before the claim. No older frame
      is needed. What only older history shows (an earlier claim, a floor, the
      other affinity copies) stays with A and `VerifyTxnGraph`.
-   - The view's operations are the protected redo, one for each changed home.
+   - The view's operations are the protected redo: one for each changed home and
+     for a rename's object home, by name, and none for any other home. The redo
+     itself is not compared with the bound intent; only a wrong A can build two
+     that differ.
    - The protected barrier held exactly the view's cache domains, and the
      caller's `Domain` check accepts the evidence of each. Without that check
      only an empty inventory publishes (G-08). Under the
