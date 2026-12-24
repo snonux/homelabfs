@@ -126,16 +126,16 @@ func r9Transcript(t *testing.T, seed uint64) (out []string) {
 	for range 90 {
 		claim := uid(2000 + rng.Uint64N(40))
 		object := fsapi.ObjectID{Home: volume, Allocation: uid(3000 + rng.Uint64N(20))}
-		switch step := rng.IntN(20); {
-		case step == 0:
+		switch rng.IntN(20) {
+		case 0:
 			if rng.IntN(2) == 0 {
 				object = fsapi.ObjectID{}
 			}
 			note("reserve", f.view.ReserveIdentity(t.Context(), claim, object))
-		case step == 1:
+		case 1:
 			state, _ := f.r9State()
 			note("restore", f.r9Restore(state))
-		case step == 2:
+		case 2:
 			state, _ := f.r9State()
 			what := rng.IntN(5)
 			switch {
@@ -151,7 +151,7 @@ func r9Transcript(t *testing.T, seed uint64) (out []string) {
 				state.Used = append(state.Used, state.Used[0])
 			}
 			note(fmt.Sprint("broken restore ", what), f.r9Restore(state))
-		case step == 3:
+		case 3:
 			state, _ := f.r9State()
 			if len(state.Claims) == 0 {
 				continue
