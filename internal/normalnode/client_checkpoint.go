@@ -247,7 +247,7 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 	due, left = k.Slot.Serial >= serial+enough, p.leaving(cl, current.Manifest.Cut) != nil
 	if !p.proven(current.Digest) || left && !due {
 		err := p.prove(ctx, a, store)
-		if errors.Is(err, errRetirementKey) {
+		if errors.Is(err, errRetirementKey) || errors.Is(err, errNamelessKey) {
 			return false, false, err
 		}
 		if err != nil {

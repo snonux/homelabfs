@@ -201,9 +201,8 @@ are further keys allowed only with `all_origin:true` and read only by
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
-  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
-  For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
-  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does. `replication-lag` does not show it.
+  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
@@ -224,8 +223,9 @@ are further keys allowed only with `all_origin:true` and read only by
   **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
-  A restarted A, which refuses its authority for the data on its disk, says both too.
-  While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+- `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
+  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
 
 ### What a full disk does
 

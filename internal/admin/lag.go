@@ -114,7 +114,9 @@ type Retirement struct {
 // all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
 // and STOPPED(ledger-full) once every write is refused for good. Without the key it is
 // there only as MISSING(all_origin_retirement): the store needs it, and A publishes no
-// checkpoint. A restarted A says that too, although no authority is installed. Percent is
+// checkpoint. MISSING(all_origin_nameless_end) and REFUSED(all_origin_nameless_end) say the
+// same of a store that was made with that key, or without it, and this node has the other
+// setting. A restarted A says that too, although no authority is installed. Percent is
 // that of the fuller part. WithoutEffect are entries of slots that were granted and declined.
 type Ledger struct {
 	State         string `json:"state"`

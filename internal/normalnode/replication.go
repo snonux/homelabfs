@@ -148,8 +148,10 @@ type Replication struct {
 	// (archive_room.go).
 	roomRefused atomic.Pointer[roomRefusal]
 	retired     retiredState // what A's view gave up, for the status (client_retire.go)
-	keyMissing  atomic.Bool  // A's checkpoints need all_origin_retirement (checkpointer.understands, keyMissingFor)
-	closed      bool
+	// wrongKey is the key that A's checkpoints do not fit, or nil (checkpointer.understands,
+	// Node.wrongKeyFor).
+	wrongKey atomic.Pointer[keyRefusal]
+	closed   bool
 
 	lease authorityLease // excludes a retention pass; taken before mu
 }
