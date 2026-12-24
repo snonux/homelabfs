@@ -469,6 +469,10 @@ label like that of `hfsdata0`, `store-check` stays at `FAIL`.
   stay, and the next try says "a replacement began already: stop". The text names only the `.old` files to be
   moved away. Add the `.new` ones.
 
+- **`e5cd8736`,** pushed after that, changes only `TestLaunchesRaceAFence`: at least the same 8 rounds, and up to
+  80 until a start and a refusal were seen. The checks in each round and at the end are untouched, so it
+  is not weaker. Read, not run; the verdict holds for it too.
+
 ## Checks of the third addition
 
 | Check | Result |
