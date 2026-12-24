@@ -35,6 +35,10 @@ const (
 // ErrPoisoned reports that A's ledger refused an install; no grant follows.
 var ErrPoisoned = errors.New(errPrefix + ": ledger poisoned")
 
+// ErrLater is what a View gives for a candidate that it has no room for now and expects to
+// have soon. Like NoSpace it says that the view kept nothing of it.
+var ErrLater = fmt.Errorf("%s: no room in the view yet: %w", errPrefix, fsapi.Unavailable)
+
 type phase uint8
 
 const (
@@ -313,10 +317,10 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
-		if errors.Is(err, fsapi.NoSpace) {
+		if errors.Is(err, fsapi.NoSpace) || errors.Is(err, ErrLater) {
 			// The view has no room for the candidate and kept nothing of it, and
-			// no grant exists. Room does not come back by waiting, so a request
-			// that kept the head of the closure would stop every later one.
+			// no grant exists. A request that kept the head of the closure would
+			// stop every later one, for ever or for a wait without a limit.
 			return m.deny(ctx, err)
 		}
 		if err != nil {

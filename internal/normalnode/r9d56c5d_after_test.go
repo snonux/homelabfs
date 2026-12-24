@@ -351,8 +351,8 @@ func TestR9d56c5dKeyAwayAndBack(t *testing.T) {
 	w.crashed(6)
 }
 
-// S1 of the review: the status is too good in two cases. This test holds what it says
-// today; whoever corrects the status turns the wanted state around.
+// S1 of the review: the status was too good in two cases. The test was written to hold what
+// it said then; since the correction (6c5e) it wants the warning.
 func TestR9d56c5dStatusTooGood(t *testing.T) {
 	t.Run("damage beside a turn that goes through", func(t *testing.T) {
 		w := newRetireWorld(t, 52600, 3)
@@ -369,8 +369,8 @@ func TestR9d56c5dStatusTooGood(t *testing.T) {
 			t.Fatalf("the turn: %v; the release: %v", err, found)
 		}
 		w.keeps("the turn", 5, 6)
-		if state, through, refused := w.status(); state != "OK" || through != 4 || len(refused) != 0 {
-			t.Fatalf("corrected? %s through %d, refused %q", state, through, refused)
+		if state, through, refused := w.status(); state != "WARNING(one-disk)" || through != 4 || len(refused) != 1 {
+			t.Fatalf("%s through %d, refused %q", state, through, refused)
 		}
 	})
 	t.Run("a new round finds no copy", func(t *testing.T) {
@@ -383,8 +383,8 @@ func TestR9d56c5dStatusTooGood(t *testing.T) {
 		if err := w.p.pass(t.Context()); err == nil {
 			t.Fatal("a pass without a copy")
 		}
-		if state, through, refused := w.status(); state != "OK" || through != 4 || len(refused) != 0 {
-			t.Fatalf("corrected? %s through %d, refused %q", state, through, refused)
+		if state, through, refused := w.status(); state != "WARNING(one-disk)" || through != 4 || len(refused) != 3 {
+			t.Fatalf("%s through %d, refused %q", state, through, refused)
 		}
 	})
 }

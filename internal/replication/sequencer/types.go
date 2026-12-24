@@ -43,6 +43,8 @@ package sequencer
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/admission"
@@ -205,7 +207,15 @@ func (s *FrameStore) Retain(ref record.NormalRef, raw []byte) error {
 	return nil
 }
 
-// Forget drops a frame that was never installed or sent.
+// Refs names every frame that is retained now, in no order.
+func (s *FrameStore) Refs() []record.NormalRef {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.frames))
+}
+
+// Forget drops a frame that was never installed or sent, or that nothing asks for any more
+// (normalnode's retirement).
 func (s *FrameStore) Forget(ref record.NormalRef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

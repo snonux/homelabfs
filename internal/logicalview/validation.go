@@ -22,8 +22,11 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if s.chained {
 		return fsapi.Unsupported // the next slot belongs to the transaction chain
 	}
-	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions || len(s.ledger.ids) >= l.ledger() && s.ledger.state(g.Claim) == 0 {
+	if len(s.ledger.ids) >= l.ledger() && s.ledger.state(g.Claim) == 0 {
 		return fsapi.NoSpace
+	}
+	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions {
+		return ErrFull
 	}
 	if !g.Claim.Valid() || len(g.Intent) == 0 || int64(len(g.Intent)) > l.MaxClaimBytes || len(g.Operations) > 64 || len(g.Dependencies) > l.Dependencies {
 		return fsapi.Invalid

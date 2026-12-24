@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -157,6 +158,9 @@ func baselineHash(s storage.Snapshot, limits storage.Limits) (record.Hash, error
 type roleState struct {
 	cfg   RoleConfig
 	local record.Launch
+	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
+	// view and the status ask it how its last pass ended.
+	producer atomic.Pointer[checkpointer]
 
 	mu      sync.Mutex
 	closure *closure   // A's closure state of the last built authority

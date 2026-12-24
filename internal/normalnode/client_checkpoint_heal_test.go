@@ -10,7 +10,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
@@ -132,7 +131,7 @@ func TestFullViewIsHealed(t *testing.T) {
 	w := newClaimWorld(t, 9610, 256)
 	file := w.file(roleC, "file")
 	w.ledger = w.claims()
-	if _, code := w.r9Writes(file, 100); code != fsapi.NoSpace {
+	if _, code := w.r9Writes(file, 100); !refusedAsFull(code) {
 		t.Fatal(code)
 	}
 	last := uint64(len(w.ledger))

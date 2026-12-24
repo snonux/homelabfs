@@ -27,12 +27,15 @@ type streamReader struct {
 	left    int
 	// wanted, if not nil, are frames to look for: true once one was read, with this hash.
 	wanted map[record.NormalRef]bool
+	// old, if not nil, are others of the same kind (retirement.old).
+	old map[record.NormalRef]bool
 }
 
 func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
 	r := &streamReader{k: cut.Cut.Slot, covered: map[record.OriginStream]uint64{}, left: maxSnapshotOwnBytes}
 	if e.leave != nil {
-		r.wanted = e.leave.frames
+		e.leave.old = e.leave.cl.framesBelow(cut.Cut.Slot)
+		r.wanted, r.old = e.leave.frames, e.leave.old
 	}
 	if e.current != nil { // the manifest's predecessor, of the same authority (gather)
 		r.before = e.current.Manifest.Cut.Slot.Serial
@@ -81,8 +84,10 @@ func (e *checkpointEvidence) readAgain(ctx context.Context, cl *closure) error {
 
 // took notes a frame that was read.
 func (r *streamReader) took(ref record.NormalRef) {
-	if _, ok := r.wanted[ref]; ok {
-		r.wanted[ref] = true
+	for _, m := range []map[record.NormalRef]bool{r.wanted, r.old} {
+		if _, ok := m[ref]; ok {
+			m[ref] = true
+		}
 	}
 }
 

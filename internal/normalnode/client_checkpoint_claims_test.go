@@ -858,7 +858,7 @@ func TestCheckpointMemory(t *testing.T) {
 	file := w.file(roleC, "file")
 	n := 1
 	for ; ; n++ {
-		if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, 12<<10)}).Code; code == fsapi.NoSpace {
+		if code := w.done([]int{roleB, roleC}[n%2], fsapi.Command{Operation: fsapi.Write, Object: file, Data: bytes.Repeat([]byte{byte(n)}, 12<<10)}).Code; refusedAsFull(code) {
 			break
 		} else if code != fsapi.OK {
 			t.Fatalf("write %d: %v", n, code)

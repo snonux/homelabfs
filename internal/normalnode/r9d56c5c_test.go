@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -182,7 +181,7 @@ func (w *claimWorld) fullOver(disk *oddDisk, what string) string {
 	w.p = w.producerAt(roleA, disk, 1)
 	file := w.file(roleC, "file")
 	w.ledger = w.claims()
-	if _, code := w.r9Writes(file, 100); code != fsapi.NoSpace {
+	if _, code := w.r9Writes(file, 100); !refusedAsFull(code) {
 		w.t.Fatal(code)
 	}
 	w.mustPass(w.p)
