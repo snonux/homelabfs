@@ -394,7 +394,7 @@ tools/lab/guest-vm-window.sh owed
 | `Rocky is down and was not started` | The lines above say why: memory, swap, another VM, replication, a session that names a VM. Clear that, then the same command |
 | `admission: available N < 13 GiB` | The rule is not lowered. The kernel keeps freed ZFS buffers. With **every VM `Stopped`**, once: `ssh f3 'doas -n sysctl debug.uma_reclaim=1'`. It releases only what is unused and keeps no setting ([why](Power-cut.md#6-if-something-stops)); after power-cut r4 it freed 2.0 GB. Then the same command |
 | `admission: swap in use` | Swap does not empty itself. [6.3](#63-empty-f3s-swap-while-rocky-is-down), then the same command |
-| `REFUSED free pages N bytes, want 2 GiB for hfs-test1 itself` | Nothing: the window ends and Rocky comes back. ZFS held the memory. Another window when f3 has written less before it |
+| `REFUSED free pages N bytes, want 2 GiB for hfs-test1 itself` | The window ends and Rocky comes back, if f3 has 13 GiB for it; if not, the driver says so and `finish --apply` brings it back once there is memory. ZFS held the memory. Another window when f3 has written less before it |
 | `Rocky is down, but this run did not stop it, or started it again since` | Somebody else stopped it. No tool starts it: a person decides |
 | `cannot be written (a full disk?)` | Free space on the workstation, `owed`, then the same command |
 | `NOTE the canary was not seen to end on f3`, `NOTE ... does not run as the canary` | It does not hold up Rocky. It ends by itself after 4 h. `uninstall --apply` later |
@@ -575,7 +575,7 @@ is from the evidence in the repository. Every command only reads. Write what you
 | `hfs-lab.linux` | `66ebf0af6cd66a2da8bb34f735d4124be61c8b4fac45a1ead7209e151e8a1da8` |
 | `hfs-lab.freebsd` | `8e7177389a541237218bef43e1b686bc3e9481e455a381d13368917ac6950f60` |
 | `hfs-vmproc.freebsd` | `61c56c5ac2ff4aed416c552310845e93360942d7ba1cd7be58b1d4726bd41885` |
-| Go for these three | `go1.27.5`, with the commands of 3.2. Another version, or another commit that touches their code, gives others |
+| Go for these three | `go1.27.5`, with the commands of 3.2, at `0ab10f3e`. Another version or commit gives others: **`main` has moved since, so fill both `hfs-lab` in again on the frozen commit** |
 | Addresses, ports, uid | f3 10.20.0.133, Rocky 10.20.0.123, guests 172.31.253.11 and .12; 32050, 32051, 32379, 32380, free as `facts` checks; 8750 |
 | Limits | Canary 14400 s, doubled address 90 s, one watched end 240 s, last new case 2700 s, `facts` 3600 s |
 
