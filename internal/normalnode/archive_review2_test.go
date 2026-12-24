@@ -309,9 +309,8 @@ func TestReviewTheLookHelpsAtOnce(t *testing.T) {
 	}
 }
 
-// Today: TOO_SMALL says that only a larger file system helps. On ZFS the total is what this
-// dataset holds plus what is free, so a pool that others filled looks the same, and room that
-// they give back helps.
+// On ZFS the total is what this dataset holds plus what is free, so a pool that others filled
+// looks like a small file system, and room that they give back helps. The texts say both.
 func TestReviewAFilledPoolIsCalledTooSmall(t *testing.T) {
 	const own = 10 << 20
 	state := func(free uint64) string {

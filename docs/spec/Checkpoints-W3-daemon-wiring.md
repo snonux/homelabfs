@@ -251,7 +251,8 @@ node can write**. The numbers and their reasons stand in one place, `archiveLimi
 
 `replication-lag` has `limit`, `free` and `total` under `archive`, and a `state`: `OK`, `FULL` (less than the limit is
 free, or this node's last checkpoint was refused), `UNKNOWN` (the disk does not answer), or `TOO_SMALL`: the whole file
-system has no more than the limit, so not even an empty one gets a checkpoint, and only a larger one helps.
+system has no more than the limit, so not even an empty one gets a checkpoint. A larger one helps or, on ZFS, room that
+others in the pool give back: the total there is what the dataset holds plus what is free.
 
 A capture that would leave less than the limit, counting all it still has to archive, is refused **before it writes
 a byte or closes the gate** (the snapshot barrier holds its own gate already). So is one that cannot learn the free
@@ -266,7 +267,7 @@ is still made whole below it. Without checkpoints a view that retires claims fil
 *On ZFS* free is what this dataset may still get, quotas and reservations counted. The total is not the disk's: it
 is what the dataset holds plus what is free, and shrinks when others fill the pool. So the limit shrinks with it, in the end
 to the four checkpoints, and only those really protect. That is enough for the checkpoints, not for journals that go on
-growing: a pool that others can fill needs a reservation for this dataset.
+growing: a pool that others can fill **must** have a reservation for this dataset, on all three nodes.
 
 **What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
 

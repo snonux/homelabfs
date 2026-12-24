@@ -73,7 +73,7 @@ func archiveRoom(ctx context.Context, ask SpaceSource, largest, need uint64) err
 	}
 	limit := archiveLimit(s, largest)
 	if s.Total <= limit {
-		return fmt.Errorf("%w: the file system has %d bytes in all and %d must stay free, so it is too small for any checkpoint", ErrArchiveFull, s.Total, limit)
+		return fmt.Errorf("%w: the file system has %d bytes in all and %d must stay free, so there is no room for any checkpoint: it takes a larger one or, on ZFS, room that others in the pool give back", ErrArchiveFull, s.Total, limit)
 	}
 	if s.Free < limit || s.Free-limit < need {
 		return fmt.Errorf("%w: %d bytes of %d are free, %d are to be archived and %d must stay free", ErrArchiveFull, s.Free, s.Total, need, limit)

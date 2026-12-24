@@ -229,14 +229,14 @@ are further keys allowed only with `all_origin:true` and read only by
 
 ### What a full disk does
 
-The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota. Never delete journals or `closure-v3/`.
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota *before* it is full: afterwards more room does not bring the writes back. A pool that others can fill needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
 
 | Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | No byte left |
 |---|---|---|
-| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if even an empty disk is below it | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
-| `all_origin_client_io` | nothing stops | on that node new calls get `UNAVAILABLE` until a restart, and a write in flight `IO`: in doubt. If it is A, on every node, and a restarted A serves no data |
-| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | the same |
-| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. It goes on by itself once a checkpoint has room | as for client I/O |
+| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if the whole file system has no more than the limit: a larger one helps, or, on ZFS, room that others in the pool give back | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
+| `all_origin_client_io` | nothing stops | a write in flight gets `IO`: in doubt. If it had its grant, **every node's writes get `UNAVAILABLE` for good**, also with room again and after a restart (`WAITING(slot-holder)` in A's log); reads go on. If the full disk is A's, reads stop on every node too, and a restarted A serves no data |
+| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | as for client I/O |
+| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. Before that a client can hear `UNAVAILABLE`, until the next pass has failed. It goes on by itself once a checkpoint has room, which takes more disk | as for client I/O |
 
 ### When the checkpoint store stays shut
 
