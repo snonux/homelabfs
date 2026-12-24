@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -111,8 +112,7 @@ func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Ins
 }
 
 // ToArchive is how many bytes Archive would write for src: every sealed instance that neither
-// the current checkpoint names nor this lifetime archived. An artifact that an attempt before a
-// restart left behind is counted again, although Archive finds it.
+// the current checkpoint names nor this lifetime archived or found (FindArchived).
 func (s *Store) ToArchive(stream record.OriginStream, src Instances) (uint64, error) {
 	head := uint64(len(archiveHead(stream)) + segment.OriginSealBytes)
 	var need uint64
@@ -129,6 +129,42 @@ func (s *Store) ToArchive(stream record.OriginStream, src Instances) (uint64, er
 	return need, nil
 }
 
+// FindArchived looks for the artifacts that an attempt before a restart left behind: Archive
+// would write nothing for them, so ToArchive no longer counts what is found. It writes nothing.
+// It has to read each instance to know the name of its artifact, but does so once in a
+// lifetime: nobody else makes files in this directory. A damaged artifact counts as absent.
+func (s *Store) FindArchived(ctx context.Context, stream record.OriginStream, src Instances) error {
+	for _, in := range append(src.LowerInstances(), src.Instances()...) {
+		key := archiveKey{stream, uint64(in.Index)}
+		if !in.Sealed || s.absent[key] {
+			continue
+		}
+		if _, ok, err := s.known(key); err != nil {
+			return err
+		} else if ok {
+			continue
+		}
+		data, ref, err := archiveOf(ctx, stream, src, in)
+		if err != nil {
+			return err
+		}
+		ref.Artifact = Reference(data)
+		switch _, err := s.Get(ctx, ref.Artifact); {
+		case err == nil:
+			s.keepArchived(key, ref)
+		case errors.Is(err, ErrCorrupt): // Get's answer for a missing one too
+			s.absent[key] = true
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+// LimitRoom makes Archive ask room before each artifact that it has to write, with its size. An
+// error ends the archive before that one.
+func (s *Store) LimitRoom(room func(ctx context.Context, need uint64) error) { s.room = room }
+
 // archiveKey names one instance of one stream.
 type archiveKey struct {
 	stream record.OriginStream
@@ -142,25 +178,39 @@ func (s *Store) known(k archiveKey) (record.ArchiveRef, bool, error) {
 	return a, ok, s.err
 }
 
-func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
+// archiveOf reads one sealed instance and makes the bytes of its artifact. The reference lacks
+// the artifact itself.
+func archiveOf(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) ([]byte, record.ArchiveRef, error) {
 	sealed, err := src.SealedInstance(ctx, in.Index)
 	if err != nil {
-		return record.ArchiveRef{}, err
+		return nil, record.ArchiveRef{}, err
 	}
 	data := slices.Concat(archiveHead(stream), sealed.Seal, sealed.Frames)
 	got, _, err := DecodeArchive(stream, data)
+	return data, record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last}, err
+}
+
+func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
+	data, ref, err := archiveOf(ctx, stream, src, in)
 	if err != nil {
 		return record.ArchiveRef{}, err
 	}
-	artifact, err := s.Put(ctx, data)
-	if err != nil {
+	if s.room != nil {
+		if err := s.room(ctx, uint64(len(data))); err != nil {
+			return record.ArchiveRef{}, err
+		}
+	}
+	if ref.Artifact, err = s.Put(ctx, data); err != nil {
 		return record.ArchiveRef{}, err
 	}
-	ref := record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last, Artifact: artifact}
+	s.keepArchived(archiveKey{stream, ref.FirstIndex}, ref)
+	return ref, nil
+}
+
+func (s *Store) keepArchived(k archiveKey, ref record.ArchiveRef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.archived[archiveKey{stream, ref.FirstIndex}] = ref
-	return ref, nil
+	s.archived[k] = ref
 }
 
 // Archived reports whether the published chain names archives for all of

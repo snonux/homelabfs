@@ -304,17 +304,30 @@ stays as it is, and the runner then asks for preservation, which is A5:
 7. `log`: the whole `daemon.log` goes to `smoke-daemon.VOLUME.log` in the plan's evidence
    directory; its digest, size and end go into the receipt. One over 240 KiB, or one that
    does not arrive whole, is not removed, and neither is the volume.
-8. `remove` first looks at everything, and one doubt ends it before anything goes: the run's,
-   the volume's and the control directories are no links and the login user's; `run.json` and
-   `config.json` have the recorded digests; no process has this configuration in its command
-   line, and the volume's lock is free (so a daemon started by hand is seen); the host's mount
-   table names neither the run's nor the control directory; host directory, `volume/` and
-   control directory hold exactly the names that create and its daemon make; below them are
-   only directories and files of the login user, each file with one name. A foreign plain
-   file deeper in `volume/` cannot be told from the daemon's own. Then exactly `HOST_DIR` and
-   the control directory go. The daemon has no operation that deletes a volume. The run's
-   directory goes with its last volume.
+8. `remove` first looks at everything, and one doubt ends it before anything changes: the
+   run's, the volume's and the control directories are no links and the login user's; mark,
+   configuration and log have the recorded digests; no process has this configuration in its
+   command line; the script takes the volume's lock and keeps it, so no daemon can start;
+   the host's mount table names neither the run's nor the control directory, and each is on
+   one device; host directory, `volume/` and control directory hold exactly the names that
+   create and its daemon make; below them are only directories and files of the login user,
+   each file with one name, and nothing has a flag that forbids to remove it (`schg`, `sappnd`,
+   `sunlnk`, `uchg`, `uappnd`, `uunlnk`; not the archive flag, which ZFS sets on every file).
+   A foreign plain file deeper in `volume/` cannot be told from the daemon's own. Then the
+   quick part of the look once more, and the removal in this order: `run.json` becomes
+   `run.json.removing`; the control directory; all else in the host directory; that file; the
+   empty directory. The daemon has no operation that deletes a volume. The run's directory
+   goes with its last volume.
 9. The empty mount point goes too. The three fixed roots stay.
+
+**A removal that was cut off**, or that left a name it could not remove, is uncertain or
+failed, and the adapter never sends `remove` again. A person can: the written script (below)
+with the same seven arguments ends it from any state that it can leave. With
+`run.json.removing` and the recorded digest in it, or with nothing but empty directories left,
+the look takes what is missing for removed, and asks all else as before. The arguments: run,
+volume, `mark_sha256` and `config_sha256` from `smoke-made.VOLUME.json`, the control
+directory's name (the script refuses any but the one that belongs to this run and volume), `volume_id` from there, and the SHA-256 of `smoke-daemon.VOLUME.log`. While
+an orphaned `find` of the first call still runs, the lock is taken; call again when it ended.
 
 The last words of each script begin with plan hash, step, volume and a random number, so an
 answer to another sending is not taken for this one. For measurements by hand,

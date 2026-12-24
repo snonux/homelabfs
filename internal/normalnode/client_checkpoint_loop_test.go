@@ -168,7 +168,7 @@ func TestClientCheckpointProvenAtTheOpen(t *testing.T) {
 // passes, in intervals.
 func pausesOf(t *testing.T, ends []func(p *checkpointer) error) (pauses []time.Duration) {
 	synctest.Test(t, func(t *testing.T) {
-		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}}, nil, noPromise)
+		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}, Space: roomy}, nil, noPromise)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +417,7 @@ func TestClientCheckpointRetriesLeaveOneManifest(t *testing.T) {
 // A pass that goes on hanging is told again every hour.
 func TestClientCheckpointHangIsRepeated(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}}, nil, noPromise)
+		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}, Space: roomy}, nil, noPromise)
 		if err != nil {
 			t.Fatal(err)
 		}

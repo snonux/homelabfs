@@ -186,6 +186,24 @@ func (b *memoryBackend) get(ctx context.Context, key string) (value, error) {
 	return v, nil
 }
 
+func (b *memoryBackend) read(ctx context.Context, local bool, keys ...string) ([]value, error) {
+	m := b.memory
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Without a quorum a member still answers from what it has.
+	if err := b.ready(ctx); err != nil && (!local || ctx.Err() != nil || b.closed || b.partition) {
+		return nil, err
+	}
+	out := make([]value, len(keys))
+	for i, key := range keys {
+		if v, ok := m.values[key]; ok {
+			out[i] = copyValue(v)
+			out[i].observed = m.revision
+		}
+	}
+	return out, nil
+}
+
 func (b *memoryBackend) commit(ctx context.Context, checks []condition, updates []update) (int64, error) {
 	if b.beforeCommit != nil {
 		b.beforeCommit()

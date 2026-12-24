@@ -2,6 +2,7 @@ package codec
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"testing"
 )
 
@@ -49,6 +50,20 @@ func FuzzDecodeAllowlist(f *testing.F) {
 		again, err := EncodeAllowlist(a)
 		if err != nil || !bytes.Equal(again, data) {
 			t.Fatalf("accepted allowlist does not re-encode identically: %v", err)
+		}
+	})
+}
+
+func FuzzOpenRecordedStop(f *testing.F) {
+	f.Add(mustRecorded(f, fixtureStop(f)))
+	pub := brokerKey.Public().(ed25519.PublicKey)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		s, err := OpenRecordedStop(data, pub)
+		if err != nil {
+			return
+		}
+		if again, err := SignRecordedStop(s, brokerKey); err != nil || !bytes.Equal(again, data) {
+			t.Fatalf("accepted recorded stop does not re-encode identically: %v", err)
 		}
 	})
 }

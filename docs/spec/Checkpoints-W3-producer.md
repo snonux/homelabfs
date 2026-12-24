@@ -248,7 +248,7 @@ capture:
    too, but waits for nothing: one accepted while the pointer is already being
    renamed does not undo that publication.
 2. Archives the sealed instances of every listed stream, admission open, if the
-   [free space](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit) allows it.
+   [free space](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit) allows it, asked again before each artifact.
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
    no second gate) under its own hold, drains, and takes K, the end of A's own
    stream and the view's state at K. Then it opens the gate.

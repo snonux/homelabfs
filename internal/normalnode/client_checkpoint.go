@@ -32,6 +32,8 @@ import (
 // ClientCheckpoints configures the producer. It needs the promise floor and a
 // running catch-up (StartCatchUp), which holds A's copies.
 //
+// Space asks for the free space of the file system that holds the journals and Backend: below
+// the archive's limit no checkpoint is written (archive_room.go).
 // Backend holds closurestore's directory. It must not share a lock with the
 // journals' backend: vfs.OS holds one over each rename and directory sync, and a
 // slow one here would stop A's next append. Interval spaces the looks (zero: one
@@ -41,6 +43,7 @@ import (
 // must not block.
 type ClientCheckpoints struct {
 	Backend  closurestore.Backend
+	Space    SpaceSource
 	Interval time.Duration
 	Slots    uint64
 	Late     time.Duration
@@ -94,7 +97,7 @@ func (n *Node) startClientCheckpoints(c ReplicationConfig) error {
 // promised are CheckpointOptions.Streams and Promise.
 func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(context.Context, record.NormalAuthority) ([]CheckpointStream, error),
 	promised func(context.Context, record.NormalAuthority) (*record.NormalRef, error)) (*checkpointer, error) {
-	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Interval < 0 || o.Late < 0 {
+	if r.roles == nil || r.snapshot != nil || o.Backend == nil || o.Space == nil || o.Interval < 0 || o.Late < 0 {
 		return nil, errors.New("invalid configuration of the checkpoint producer beside clients")
 	}
 	if o.Interval == 0 {
@@ -106,7 +109,7 @@ func newClientCheckpointer(r *Replication, o ClientCheckpoints, streams func(con
 	if o.Late == 0 {
 		o.Late = clientPassLimit
 	}
-	p := &checkpointer{o: CheckpointOptions{Backend: o.Backend, Streams: streams, Promise: promised, Interval: o.Interval, Drain: clientCutWait},
+	p := &checkpointer{o: CheckpointOptions{Backend: o.Backend, Space: o.Space, Streams: streams, Promise: promised, Interval: o.Interval, Drain: clientCutWait},
 		r: r, slots: o.Slots, copyWait: clientCopyWait, limit: o.Late, done: make(chan struct{})}
 	p.turn = p.besideClients
 	p.ctx, p.cancel = context.WithCancel(context.Background())
@@ -195,8 +198,12 @@ func (p *checkpointer) beside(ctx context.Context) error {
 	return p.retire(ctx, generation, e.leave)
 }
 
-// publishBeside publishes a checkpoint of the newest slot and proves it.
+// publishBeside publishes a checkpoint of the newest slot and proves it. Below the archive's
+// limit it writes none: then a view that retires claims fills up, and A refuses writes.
 func (p *checkpointer) publishBeside(ctx context.Context, a record.NormalAuthority, cl *closure, e *checkpointEvidence) error {
+	if err := p.askRoom(ctx, 0); err != nil {
+		return err
+	}
 	cut, err := p.awaitCut(ctx, a, cl)
 	if err != nil {
 		return err

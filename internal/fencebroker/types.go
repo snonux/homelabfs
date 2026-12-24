@@ -138,16 +138,26 @@ type Executor interface {
 	Observe(context.Context, Call) (Observation, error)
 }
 
-// Collateral returns every role hosted on an enrolled VM in the launch that the
-// request wants stopped. Any error refuses the request. The real one is
-// collateral.Source.
-type Collateral interface {
-	Roles(context.Context, codec.EnrolledTarget, codec.Request) ([]Role, error)
+// Found is what one look at the inventory showed.
+type Found struct {
+	Roles []Role
+	// Evidence names the documents it relied on by their digests, and who stands for
+	// them. It goes into the audit record of the stop.
+	Evidence string
 }
 
-// Authorizer checks the request's controller authorization artifact.
+// Collateral returns every role hosted on an enrolled VM in the launch that the
+// request wants stopped. The allowlist says which guests there are. Any error refuses
+// the request. The broker asks before it accepts a request, before its tombstone, before
+// each stop and before it signs the proof, when the guest is down already. The real one is collateral.Source.
+type Collateral interface {
+	Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (Found, error)
+}
+
+// Authorizer checks the request's controller authorization artifact, as often as
+// Collateral is asked, and names what it relied on, as Found.Evidence does.
 type Authorizer interface {
-	Authorize(context.Context, codec.Request) error
+	Authorize(context.Context, codec.Request) (evidence string, err error)
 }
 
 // Clock is the injected broker clock. Sleep returns early only with the
