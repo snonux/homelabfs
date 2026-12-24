@@ -45,6 +45,8 @@ type fullModel struct {
 	left   []record.UUID // these are not in S
 	loan   bool          // receiver.Config.CheckpointLoan
 	timed  bool          // the test moves the clock, not each look at it
+
+	records SnapshotRecords // what a trim asks about snapshot records
 }
 
 func (m *fullModel) authority() record.NormalAuthority {
@@ -222,7 +224,7 @@ func (m *fullModel) trim(n *fullNode) {
 	ctx := context.Background()
 	stream := n.stream
 	frames, _ := ownFramesFrom(m.t, n.src)
-	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, elsewhere{})
+	pins, err := ownEvidencePins(ctx, n.id, stream, frames, n.src, elsewhere{records: m.records})
 	if err != nil {
 		m.t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -151,6 +152,46 @@ func TestTrimsRenewTheLoan(t *testing.T) {
 		if why := m.unconfirmed(); why != "" || quiet.trims == before {
 			t.Fatalf("cycle %d: %d trims of the quiet stream, %s", cycle, quiet.trims-before, why)
 		}
+	}
+}
+
+// A snapshot record in the quiet node's stream holds every instance from its own
+// on until the record book has it (task qb5). The loan is counted from what is
+// retained, so until then no trim gives it back, though everyone is there.
+func TestSnapshotRecordKeepsTheLoan(t *testing.T) {
+	limits := segment.OriginLimits{Instance: segment.Limits{Segments: 16, Bytes: 1 << 20}, Instances: 64} // a loan of 32
+	for name, book := range map[string]SnapshotRecords{"no book": nil, "book without it": &heldRecords{}, "book": &heldRecords{n: -1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := (&fullModel{t: t, limits: limits, loan: true, records: book}).start()
+			quiet, busy := m.nodes[0], m.nodes[1]
+			m.write(quiet)
+			m.writeSnapshotRecord(quiet)
+			blocked := 0
+			for i := 1; i <= 200 && blocked == 0; i++ {
+				m.write(busy)
+				if m.round(); m.loanUsedUp() {
+					blocked = i
+				}
+			}
+			if kept := name != "book"; kept != (blocked > 0) || kept != (quiet.trims == 0) {
+				t.Fatalf("the loan was used up at frame %d (0: never), after %d trims", blocked, quiet.trims)
+			}
+			t.Logf("used up at frame %d (0: never), %d trims", blocked, quiet.trims)
+		})
+	}
+}
+
+func (m *fullModel) writeSnapshotRecord(n *fullNode) {
+	m.t.Helper()
+	r := ownSnapshotRecord()
+	r.Stream, r.Sequence, r.Operation, r.Creator = n.stream, nextSeq(n.src), r.Payload.(record.BackupRelease).Set, n.self
+	b, err := record.EncodeNormal(r)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if _, err := n.src.Append(context.Background(), b); err != nil {
+		m.t.Fatal(err)
 	}
 }
 

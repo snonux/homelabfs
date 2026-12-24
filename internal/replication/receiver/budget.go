@@ -18,9 +18,11 @@ import (
 // budgets, at most 5/32 of a stream are then checkpoints. One that a trim waits
 // for is written also above that (writeCheckpoint).
 //
-// A trim gives the loan back, but takes sealed instances only. With fewer than
-// 56 instances what the last two borrowed can be all of it. Then checkpoints
-// stop until this node writes, as without a loan. The default is 1024.
+// Only a trim gives the loan back, and what pins an instance keeps its part: the
+// first snapshot record, say, that the record book does not hold (ownEvidencePins).
+// A trim takes sealed instances only. With fewer than 56 instances what the last
+// two borrowed can be all of it. Then checkpoints stop until this node writes, as
+// without a loan. The default is 1024.
 const loanShare = 32
 
 // checkpointUse counts checkpoint frames and their bytes.

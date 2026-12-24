@@ -80,6 +80,17 @@ For one authority in one lifetime of A, with the daemon's limits:
 | The volume: files, names and contents | 64 KiB, of which receipts take at most about 9 KB. About 43 empty files | `NoSpace`, before a grant; also if only the newest receipts are in the way |
 | Operation IDs; objects ever made | 32,768 each | `NoSpace` for every mutation, for ever |
 | A's own stream in one capture | 256 MiB: about 7,000 writes of 16 KiB; tiny ones reach the ledger's end first (calculated) | the pass fails; the view fills up; then `NoSpace`, and `last_pass` says why |
+| The copies of the other nodes in one capture, together | 256 MiB, receiver checkpoints included, see below | the same |
+
+**Receiver checkpoints count in both** (658 bytes each, measured). Since `sc5` a node that writes little may write about 150,000 in a lifetime
+(99 MB) and not only one per seven other frames ([loan](../spec/Checkpoints-W3-daemon-wiring.md#limits)). A checkpoint needs a new frame of
+another node, so tiny writes stay the measure (calculated from 6.7 KB a mutation in A's stream and 4.4 KB in the copies, measured over 40 mutations):
+
+- *A's stream:* a full ledger fits with up to two checkpoints a mutation. With the most there can be, three, it ends at about 31,000.
+- *The copies:* a full ledger fits with up to five a mutation, both nodes together. With the most there can be, 13, it ends at about 20,000.
+
+One checkpoint a second per stream is the most, so many come only from writes seconds apart. Nothing is lost at the bound. A pass
+also reads each of these files again: about 90 µs each here, so 27 s for two loans that are used up.
 
 A's journal is no bound here: with the key it rolls over (1,024 instances of 4,096 frames, at five frames a mutation). The test world's own kind
 does not, and is full after about 820 mutations.

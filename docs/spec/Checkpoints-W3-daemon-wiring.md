@@ -179,8 +179,9 @@ Code
 10. **hc5**: done, many journals and the 65th restart. **sc5**: done, the
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
-    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`;
-    without it limit 4 stays.
+    The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
+    but **not before Q1 is settled** ([producer](Checkpoints-W3-producer.md), "Not done"
+    13). Until then limit 4 stays, and with it limit 1 for a node with snapshot records.
 12. A way out for a torn earlier journal, which stops every trim for good.
 
 Proof
@@ -227,6 +228,21 @@ Proof
    begins with another journal. The price of a used-up loan: about 150,000 more
    files, which every start reads, and which a peer gets before the next frame of
    this node: about 10 minutes at 256 frames a second (calculated).
+
+   *Who gives the loan back:* only a trim of this node's own stream, since the loan is
+   counted from the retained instances. What holds an instance holds what it borrowed:
+   - today no daemon trims, and beside `all_origin_retirement` a trim is refused
+     (`errTrimAndRetirement`), so there the loan lasts one lifetime;
+   - a snapshot record holds its instance and all after it until the record book has
+     it durably (qb5), so without `Records` nothing comes back from there on
+     (`TestSnapshotRecordKeepsTheLoan`);
+   - with fewer than 56 instances the last two, which no trim takes, can hold all of
+     it. Not cured: the bound of 5/32 is worth more than small limits, and no
+     key sets these.
+
+   *What it costs a checkpoint pass of A* (9d5) is in
+   [the bounds](../design/Core-client-receipts.md#the-bounds). The room rules of hc5 hold
+   as before: a borrowed checkpoint is new work to the reserve and leaves the held room.
 2. **4096 streams of an epoch**, those of all nodes together: with more there is no
    closure checkpoint and no trim. The directory of an earlier journal never goes.
    `homelabfs_journals_left` counts down to it
