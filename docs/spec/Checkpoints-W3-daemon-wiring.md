@@ -74,10 +74,12 @@ reported; their number has no bound (hc5). Those that open are delivered;
 - **A push is paced** (hc5 review, H3): 128 PROGRESS per step (1 s) and peer, an
   eighth of the peer's inbox, since nothing acknowledges one and a full inbox ends
   the session. The next step goes on behind the last one sent, also in a new
-  session. So 4096 checkpoints take 32 s, and with two peers that push, a worker
+  session. Before these goes the one of the journal that the peer writes now, if it is
+  due (hb5 review, F5). So 4096 checkpoints take 33 s, and with two peers that push, a worker
   that is held for more than about 4 s can still lose the session.
 - **The own stream is held in turns** (H1): a flush pass writes at most 16
-  checkpoints before other appends get their turn. With 4000 copies the longest
+  checkpoints before other appends get their turn. Before each it asks whether the
+  authority is still open, and ends if not (hb5 review, F2). With 4000 copies the longest
   turn took 35 ms on a simulated disk; on a real one add 16 syncs, and for a
   departed origin the reading of its copy.
 
@@ -189,7 +191,7 @@ Code
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
     The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
-    but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
+    but **not before the cures of Q1 and of F1 of its review are reviewed** (a lost book, same section). Until
     then limit 4 stays, and with it limit 1 for a node with snapshot records.
 12. Done: [a torn earlier journal](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal),
     which stops every trim, has an operator's command.
@@ -277,7 +279,8 @@ Proof
 11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session
     stays, and the log says so. Their frames stay owed, also those of a present
     journal. The way out is that of limit 2. One checkpoint can still be written
-    just after a promise, which is asked before the write.
+    just after a promise, which is asked before each write. So a recovery must not take
+    the end of this node's stream, read just after its promise, as final.
 
 ## Operation
 

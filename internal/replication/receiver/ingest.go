@@ -162,9 +162,11 @@ func (r *Receiver) Need(ctx context.Context, s record.OriginStream) (Reply, erro
 }
 
 // Checkpoint is one durable checkpoint frame of r's own stream: Stream is the
-// foreign stream it covers, Ref names the frame, Frame is its exact bytes.
+// foreign stream it covers, Last the last frame there that it confirms (zero: none), Ref
+// names the checkpoint's own frame, Frame is its exact bytes.
 type Checkpoint struct {
 	Stream record.OriginStream
+	Last   record.NormalRef
 	Ref    record.NormalRef
 	Frame  []byte
 }
@@ -184,7 +186,7 @@ func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Checkpoint{Stream: s, Ref: ref, Frame: bytes.Clone(c.ck.data)})
+		out = append(out, Checkpoint{Stream: s, Last: c.ck.last, Ref: ref, Frame: bytes.Clone(c.ck.data)})
 	}
 	slices.SortFunc(out, func(a, b Checkpoint) int { return compareStreams(a.Stream, b.Stream) })
 	return out, nil

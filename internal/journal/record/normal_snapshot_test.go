@@ -161,6 +161,7 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"decide": SnapshotAsk{Nonce: nonce, Op: SnapshotDecide, Body: make([]byte, 983040)},
 		"item":   SnapshotAnswer{Nonce: nonce, State: SnapshotOK, Count: 2, Item: SnapshotItemDecision, Body: []byte("p")},
 		"end":    SnapshotAnswer{Nonce: nonce, State: SnapshotEnd, Count: 2},
+		"lost":   SnapshotAnswer{Nonce: nonce, State: SnapshotLost, Count: 2},
 
 		"decide a release":   SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease, Body: []byte("r")},
 		"store its decision": SnapshotAsk{Nonce: nonce, Op: SnapshotStore, Item: SnapshotItemReleaseDecision, Body: []byte("r")},
@@ -196,7 +197,8 @@ func TestSnapshotControlKinds(t *testing.T) {
 		"release without one":  SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease},
 		"release with an item": SnapshotAsk{Nonce: nonce, Op: SnapshotDecideRelease, Item: SnapshotItemReleaseDecision, Body: []byte("x")},
 		"busy with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotBusy, Item: SnapshotItemRecord, Body: []byte("x")},
-		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 4},
+		"lost with an item":    SnapshotAnswer{Nonce: nonce, State: SnapshotLost, Item: SnapshotItemRecord, Body: []byte("x")},
+		"unknown state":        SnapshotAnswer{Nonce: nonce, State: 5},
 		"no nonce":             SnapshotAnswer{State: SnapshotOK},
 	} {
 		if _, err := EncodeControl(NormalControl{f.ao, p}); err == nil {

@@ -164,7 +164,7 @@ func (n *catchUpNet) checkpointOf(m int, seq uint64, s record.OriginStream, last
 	if err != nil {
 		n.w.t.Fatal(err)
 	}
-	return receiver.Checkpoint{Stream: s, Ref: ref, Frame: raw}
+	return receiver.Checkpoint{Stream: s, Last: last, Ref: ref, Frame: raw}
 }
 
 func (n *catchUpNet) dialB(m int) delivery.Peer {

@@ -82,6 +82,9 @@ type Config struct {
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool
+	// Permitted is asked before each frame that r appends to Own; nil means always.
+	// It must not call r.
+	Permitted func() bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
