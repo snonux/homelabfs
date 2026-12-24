@@ -252,14 +252,14 @@ For T10 and T12. The broker can show that a launch ended, but some of the safety
 What the answer means is in [Recorded stop](../spec/Fence-store.md#recorded-stop); the check is `codec.VerifyRecordedStop`, the question `codec.StopQuestion`.
 
 1. **A nonce is used once.** 32 bytes from the system's random source, new for every question, also after a restart, a timeout or a refusal. Never derived from the attempt, a counter or a clock.
-2. **The question comes first on disk.** Attempt, launch, digest of the first proof and nonce are synced before the question is sent. An answer without such an open record is dropped.
+2. **The question comes first on disk.** Run, attempt, digest of its promise, launch, views, floor and nonce are synced before the question is sent. An answer without such an open record is dropped.
 3. **One answer to a question.** That it is answered is synced together with the answer, before anything relies on it. The same answer again proves nothing new.
-4. **The highest guard is kept** for each guest: revision and tombstone digest of every proof and answer that was accepted, synced before anything relies on it, never lowered, and kept across attempts. It is the `Floor` of the next check. Without it a broker whose store *and* copy were both put back goes unseen.
+4. **The highest guard is kept** for each guest, with the history: revision, tombstone digest, and length and digest of the history in every answer that was accepted; of an attestation the guard alone. Synced before anything relies on it, never lowered, kept across attempts, and sent as the `Floor` of the next question. Without it a broker whose store *and* copy were both put back goes unseen.
 5. **A lost floor is said.** A node that cannot read its floor, or has a new disk, waits and says why; it does not begin again at zero. Zero is right only for a guest of which no node ever accepted a proof. How it may take the floor from the others is open, and T10's to settle.
-6. **The pins are its own:** allowlist and its digest, launch and first proof come from the node's own configuration and log, never from the answer or from whoever brought it. A refusal, silence or an old answer is a wait, not a proof.
+6. **What it asks is its own:** allowlist, guest launch and the views it means to close come from its own configuration, inventory and log, never from the answer or from whoever brought it. It takes over no attestation of an earlier attempt. For a daemon launch it needs the join record too. A refusal, silence or an old answer is a wait, not a proof.
 7. **Asked again at the end** (T12). Between `I4` and `V1` a new question with a new nonce, checked against the floor: the answer from `C3` only says how it was then. This is the re-check of `I5` for a guest that had a recovery launch; the strict proof does not verify any more ([point 1](#where-the-specs-do-not-fit-together)).
 
-A test for each belongs to the slice: the same nonce twice, a kill before and after each sync, an answer kept from another attempt, a lower revision, the same revision with another digest, a lost floor.
+A test for each belongs to the slice: the same nonce twice, a kill before and after each sync, an answer kept from another attempt, a lower revision, the same revision with another digest, a longer history without the floor, a view too many or too few, a lost floor.
 
 ## Where the specs do not fit together
 

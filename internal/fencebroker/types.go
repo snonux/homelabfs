@@ -38,7 +38,7 @@ var (
 	ErrIncident = errors.New("fencebroker: guard incident")
 	// ErrInhibited: the launch is revoked or not the authorized recovery launch.
 	ErrInhibited = errors.New("fencebroker: launch inhibited")
-	// ErrHistory: the records do not hold what the asking node accepted before, or L's end
+	// ErrHistory: the records do not hold what the asking node accepted before, or an end
 	// was seen only after a later launch had been granted. It is no incident by itself.
 	ErrHistory = errors.New("fencebroker: history does not support the answer")
 	// ErrCorrupt: a durable broker record does not decode.

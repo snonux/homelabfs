@@ -375,6 +375,10 @@ send the same request once more. **Keep a plan configured until its operations a
 UNKNOWN**: an exit that is recorded but not proven waits for it. If it was removed, put
 the same plan back and send the same request.
 
+Grant no recovery launch while the stop of the launch before ended UNKNOWN, and install no new
+allowlist while a takeover attempt is open: either ends the
+[recorded stop](../spec/Fence-store.md#recorded-stop) of that launch, and no command here brings it back.
+
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
 the open operation could not be finished with it. Look for open operations first. If
