@@ -120,3 +120,40 @@ func TestReviewDroppedStreamStaysOwed(t *testing.T) {
 		t.Fatalf("a dropped stream: state %d, %d obligations", s, owed)
 	}
 }
+
+// A promise is asked once in a step. One that closes the authority during the first
+// write of a flush does not end it: every turn that is left still writes. Limit 11 of
+// Checkpoints-W3-daemon-wiring says that one checkpoint can. A change that asks in each
+// turn should turn this test around.
+func TestReviewFlushGoesOnAfterAPromise(t *testing.T) {
+	const streams = 40
+	w := newCatchUpWorld(t, 8801)
+	n := &catchUpNet{socketNet: w.socketNet}
+	svc, own := w.svc[roleB], func() uint64 { return w.svc[roleB].current().own.Next() }
+	floor := &promiseFloor{}
+	if err := svc.repl.auth.SetPromiseFloor(floor); err != nil {
+		t.Fatal(err)
+	}
+	svc.step(t.Context()) // begins the round
+	for i := range streams {
+		s := n.stream(roleC, "c")
+		s.Journal = record.UUID{0: 1, 15: byte(i + 1)}
+		if _, err := svc.ingest(t.Context(), w.w.nodes[roleC].launch.Node, n.frame(s, roleC, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, turns := own(), 0
+	step := func(string) error { floor.accepted.Store(true); turns++; return nil }
+	w.disks[roleB].step.Store(&step)
+	svc.step(t.Context())
+	w.disks[roleB].step.Store(nil)
+	after := own()
+	t.Logf("%d frames after the promise", after-before)
+	if after-before < streams {
+		t.Fatalf("%d frames in %d disk steps: the flush ends now, so change this test", after-before, turns)
+	}
+	svc.step(t.Context())
+	if own() != after {
+		t.Fatal("the next step writes too")
+	}
+}

@@ -201,6 +201,25 @@ func TestReviewDamagedNoteIsNotRepaired(t *testing.T) {
 	}
 }
 
+// Whether something was let go is not known while the note cannot be looked for. Then
+// no start may go on as if nothing was.
+func TestReviewNoteNotLookedForRefusesTheStart(t *testing.T) {
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	first := write(t, r, requested())
+	if a.book.Durable(t.Context(), []record.NormalRef{first}) != 1 {
+		t.Fatal("not durable")
+	}
+	a.crash()
+	a.book.letGo, a.book.letGoLog = map[record.Hash]bool{}, nil
+	if err := a.book.scanLetGo(t.Context(), &stepDisk{Simulator: a.sim, at: 1}); err == nil {
+		t.Fatal("a start that cannot see the note goes on")
+	}
+	if err := a.book.scanLetGo(t.Context(), a.sim); err != nil || len(a.book.letGo) != 1 {
+		t.Fatalf("%d, %v", len(a.book.letGo), err)
+	}
+}
+
 // Every fetch looks through all records once a single one was let go.
 func BenchmarkReviewFetchAfterLetGo(b *testing.B) {
 	for _, n := range []int{100, 1000, 10000} {
