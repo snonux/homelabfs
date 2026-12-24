@@ -1,6 +1,7 @@
 package loss
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,45 @@ func TestDirPreserverMovesOnceAndVerifies(t *testing.T) {
 	escape := DirPreserver{Root: d.Root, Rel: func(Preserve) string { return "../outside" }}
 	if _, err := escape.Preserve(ctx, tr, Preserve{}); err == nil {
 		t.Fatal("path outside the pool accepted")
+	}
+}
+
+// The call that moved the tree ended before its syncs: the next one makes the
+// move durable before it answers with the manifest, or refuses.
+func TestDirPreserverAfterProcessEnd(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "streams", "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "streams/a/frames"), []byte("K1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr := record.UUID{0: 7, 15: 7}
+	ended := errors.New("the process ended")
+	var synced []string
+	fail := true
+	d := DirPreserver{Root: func(record.Launch) string { return root }, Rel: func(Preserve) string { return "streams/a" },
+		sync: func(dir string) error {
+			if fail {
+				return ended
+			}
+			synced = append(synced, dir)
+			return nil
+		}}
+	for range 2 { // the move itself, and a repeat that finds the tree moved
+		if _, err := d.Preserve(ctx, tr, Preserve{}); !errors.Is(err, ended) {
+			t.Fatalf("answered without a sync: %v", err)
+		}
+	}
+	fail = false
+	if _, err := d.Preserve(ctx, tr, Preserve{}); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, PreservedDir)
+	for _, dir := range []string{filepath.Join(root, "streams"), filepath.Join(moved, tr.String(), "streams"), filepath.Join(moved, tr.String()), moved, root} {
+		if !slices.Contains(synced, dir) {
+			t.Errorf("%s was not synced", dir)
+		}
 	}
 }
 

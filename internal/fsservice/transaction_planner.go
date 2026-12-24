@@ -114,6 +114,9 @@ func (p *transactionPlanner) Adopt(id record.TxnID, plan origintxn.Plan, commit 
 	return nil
 }
 
+// Abandon ends the reservation of an adopted ABORT that gets no slot.
+func (p *transactionPlanner) Abandon(id record.TxnID) { p.Release(id, false) }
+
 // Install checks that the engine installs exactly the redo Plan projected.
 func (p *transactionPlanner) Install(id record.TxnID, volume fsapi.UUID, redo record.Redo) {
 	a := p.active
