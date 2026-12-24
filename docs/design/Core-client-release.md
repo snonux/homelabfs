@@ -213,7 +213,8 @@ not open, or its closure checkpoint cannot be read, because then nobody knows wh
 
 **Without any new key** three things change. A copy with a cut last frame or seal opens, where the catch-up said "journal stream corruption"
 until somebody acted. The open of each copy looks at the disk for `torn-evidence` and lists it. And a node may have that directory.
-A node's *own* stream with a cut end, a seal too, is refused as before: others may have been told of it.
+A node's *own* stream with a cut end, a seal too, is refused as before: others may have been told of it. An operator can ask them
+([a torn earlier journal](../spec/Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
 
 **Limits.** A frame that was confirmed by a reply only, with no checkpoint yet, and whose file was shortened by a
 fault of the disk later, looks the same as a cut one. It is set aside, and O still has it: O lets frames go only on
@@ -265,7 +266,7 @@ the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy
 **2. A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
 confirmed, so no copy is repaired. From 6c5 on A's copy may be the only place on A with the
 bytes of a released slot. Decided: such an A retires, releases and serves nothing by
-its copies until its own tail is released on the existing way (`ReleaseOriginTornTail` with its authority); then the copies are
+its copies until its own tail is released, by `ReleaseOriginTornTail` with its authority or by the operator's `journal-repair-tail`; then the copies are
 opened again and repaired. No second way decides about the own tail. The producer refuses
 already; the memory role's release must ask the same question. `TestReleaseAsksForTheOwnTail` cuts both ends at one power loss.
 *Built:* `CatchUp.holds` refuses every copy while one of A's earlier streams does not open, and A's log says so as `memory role`. The next install of an authority or start

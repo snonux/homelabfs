@@ -191,7 +191,8 @@ Code
     The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
     but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
     then limit 4 stays, and with it limit 1 for a node with snapshot records.
-12. A way out for a torn earlier journal, which stops every trim for good.
+12. Done: [a torn earlier journal](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal),
+    which stops every trim, has an operator's command.
 
 Proof
 
@@ -268,7 +269,7 @@ Proof
    has read every retained byte. Writes wait meanwhile.
 6. A peer that takes nothing can hold up a delivery pass or a PROGRESS for 10 s.
 7. Streams of earlier epochs or configurations are not delivered. A torn earlier
-   journal waits for the restart driver.
+   journal waits for the operator (item 12).
 8. One volume per authority; more are refused.
 9. LOST is in the log only, not in `replication-lag`.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an

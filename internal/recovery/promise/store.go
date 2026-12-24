@@ -383,18 +383,18 @@ func (s *Store) loadEntry(ctx context.Context, l Lineage, name string, kind entr
 		return err
 	}
 	if kind == counterEntry {
-		c, err := decodeCounterFile(b)
-		if err != nil || c.Lineage != l || c.Epoch != e || c.Term != t {
-			return codecError("counter file does not match its name")
+		c, err := matchCounter(b, l, e, t)
+		if err != nil {
+			return err
 		}
 		if f.Counter == nil || c.Epoch > f.Counter.Epoch {
 			f.Counter = &c
 		}
 		return nil
 	}
-	gl, p, body, err := decodePromiseFile(b)
-	if err != nil || gl != l || p.Epoch != e || p.Term != t {
-		return codecError("promise file does not match its name")
+	p, body, err := matchPromise(b, l, e, t)
+	if err != nil {
+		return err
 	}
 	if f.Promise == nil || p.Epoch > f.Promise.Epoch {
 		f.Promise, f.PromiseBytes = &p, body
