@@ -65,11 +65,11 @@ New, and to be looked at in the review:
 ## 3. Steps
 
 **1. Before the day.** The cuts have run in a FreeBSD VM with the commit that is built, or with one
-from which it differs only in what the review found to need no repeat (section 8 names it):
+from which it differs only in what the review found to need no repeat (section 8):
 `power-cut-vm.sh --trimmed --daemon --last 5 cuts`
 ([how](Power-cut.md#53-in-a-vm-outside-the-lab-power-cut-vmsh)); round 5 is the first that stops
-a start at `recover.l0-committed`. No FAIL and no FINDING there, and all 5 rounds count. For
-this fill that is run r92 (section 8). The fill has passed its review. Look at f2's free space by hand
+a start at `recover.l0-committed`. No FAIL and no FINDING there, and all 5 rounds count. **Run
+r92 is of `21c7c9f7` and does not cover a later `main`** (section 8). The fill has passed its review. Look at f2's free space by hand
 ([Power-cut.md, section 2](Power-cut.md#2-rules-and-defaults)). The full suite has passed on
 exactly the commit that is built (AGENTS.md).
 
@@ -260,6 +260,11 @@ In a container, on 2026-12-24, without the lab:
   acknowledged in front of them. The rehearsal excuses that
   ([why](Power-cut.md#8-rehearsal-without-the-lab)); `judge` does not, and on ZFS
   it would be a FAIL. The three runs had 5, 5 and 3 of 6 cuts in a start of the daemon.
+- **A fourth run, with the changes of the second look, was INCONCLUSIVE**: 12 of 12 rounds, no FAIL,
+  5 cuts in a start, every other case PASS, but `trimmed-start` had no sample at
+  `storage.payload-written`. Round 4 met ext4's zeros, and rounds 9 and 12 had no file data to redo.
+  In the last three runs 5 of 9 such starts had none. If f3 is alike, about one window in six
+  misses the point in all three rounds and then needs the second window of section 4.
 - **`TestReviewShareOfStarts`**: a `daemon.starts` job has a start open for 78 % of the time in the
   container (the review measured 76 %). Not measured on the guest.
 - `TestRealDaemonCutsATornTail`: the real `volume-repair-tail` on a daemon volume with half a frame.
@@ -279,5 +284,8 @@ FAIL, no finding, 0 of 35 starts refused, INCONCLUSIVE only for the number of sa
 stopped its start at `recover.l0-committed`; one of the two cuts of `daemon.starts` met a start. Its
 evidence is `docs/lab/results/20261224-power-cut-r92-vm`. After that commit, in the tool only the judge
 and the writer's end when nobody reads it any more have changed. The second does run in the guest,
-but not in a round that is cut; so the review asked for no repeat. If anything else in the tool or
-the daemon's volume code changes before the build, repeat them.
+but not in a round that is cut; so the review asked for no repeat for these.
+**The merge of `main` after it is more than that:** `fsservice.New` now registers `Store.OnStop` at
+the end of every start, and a store that fails blocks its service at once. By reading, this changes
+nothing that is written nor its order, but the binaries are others than those of r92. So the
+cuts are repeated with the commit that is built, unless a review says that they need not be.
