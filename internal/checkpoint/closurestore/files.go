@@ -160,8 +160,9 @@ func (s *Store) read(ctx context.Context, name string, lo, hi int64) (_ []byte, 
 	}
 	data := make([]byte, size)
 	if n, err := f.ReadAt(ctx, data, 0); n != len(data) {
-		return nil, errors.Join(io.ErrUnexpectedEOF, err)
+		return nil, s.readFailed(name, err)
 	}
+	s.wasRead(name)
 	return data, nil
 }
 
@@ -221,5 +222,11 @@ func makeDirectory(ctx context.Context, b Backend, components ...string) (string
 	return parent, nil
 }
 
-func artifactName(sum record.Hash) string { return "artifact-" + hex.EncodeToString(sum[:]) }
-func manifestName(d record.Hash) string   { return "manifest-" + hex.EncodeToString(d[:]) }
+// The names of the files whose content they fix (contentNamed).
+const (
+	artifactPrefix = "artifact-"
+	manifestPrefix = "manifest-"
+)
+
+func artifactName(sum record.Hash) string { return artifactPrefix + hex.EncodeToString(sum[:]) }
+func manifestName(d record.Hash) string   { return manifestPrefix + hex.EncodeToString(d[:]) }

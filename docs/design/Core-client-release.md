@@ -127,7 +127,7 @@ magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame agai
 
 ## Before 6e, before a recovery that asks, or before a trim
 
-These were conditions 2 to 6 of [6c5](Core-client-retirement.md#the-view-retires-6c5), with its slice 6c5b. Its review took them out: a copy is opened when
+Conditions 2 to 6 were those of [6c5](Core-client-retirement.md#the-view-retires-6c5), with its slice 6c5b. Its review took them out: a copy is opened when
 an authority is installed, in practice when the daemon starts. A started A is a new launch and not the sequencer, so it releases and retires nothing. A cut end, a lost
 copy and a cut own stream therefore never meet a retirement. Until then all of them fail closed and delete nothing. They bind whichever comes
 first: 6e, a recovery or new authority that asks how far a copy goes, or a trim.
@@ -168,6 +168,12 @@ lower checkpoint ends the loss for the rest of the launch; that changes for ever
 **6. A closure checkpoint rests on the copy too (W4).** What the current manifest covers of a stream counts as confirmed, as in 4. If the store
 cannot be read, no cut end of A's copies is set aside; no store at all is not that case. The producer owns the store, and `Open` takes a lock, makes directories and sweeps,
 so the receiver needs a read without all that (`closurestore.ReadCurrent`). `TestCutFrameOfAClosureCheckpoint`.
+
+**7. A store that stays shut (6c5c).** Only the lifetime that published can heal. If `CURRENT`, the current manifest or its baseline is bad when A starts again,
+nothing puts it right, and today nobody says so: 6a refuses A its authority, so no producer opens the store. With 6e one bad bit there would keep everything shut,
+though each manifest names the one before it, and the frames are in the journals. So 6e first reads the store at the start (`ReadCurrent` can) and
+reports what is bad; and it needs a way from an older whole checkpoint plus the frames after it, never from an older one alone:
+that would lose acknowledged writes. Until then: shut, and nothing deleted. What an operator does is in [Configuration](../spec/Configuration.md#when-the-checkpoint-store-stays-shut).
 
 **Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:
