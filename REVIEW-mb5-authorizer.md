@@ -966,6 +966,8 @@ Test: `TestKnownGapADamagedProofIsCompleted`.
 ## Checks
 
 - My five tests pass with `-race`.
-- `python3 tools/quickset.py` on `d6901ff6`, which holds `2968d6f9` and `main` at `b968371b`: not finished when this was pushed.
+- `python3 tools/quickset.py` on `d6901ff6`, which holds `2968d6f9` and `main` at `b968371b`: PASS, 264 s.
+  It notes two renamed tests, and the merge has to say why: `TestKnownGapAKilledRepeatEndsAnHonestProof` is now `TestARepeatedGrantIsRefused`, and
+  `TestKnownGapAGrantThatEndsItsOwnProof` is now `TestAGrantAfterAnotherLaunchIsRefused`. Both gaps are closed (M1, M2).
 - Not tried: a form-2 request. By the code both sides build the body with the same function, and an error there could only say *missing* of a proof that is stored.
 - Not run: the full suite, the built command, anything on FreeBSD or f3.
