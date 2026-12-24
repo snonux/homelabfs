@@ -40,8 +40,8 @@ func (w *claimWorld) image() (storage.Image, int) {
 func (w *retireWorld) fill(file fsapi.ObjectID, size int64) int64 {
 	w.t.Helper()
 	for _, step := range []int{12 << 10, 2 << 10, 256} {
-		for code := fsapi.OK; ; {
-			if code = w.done(roleC, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: size, Data: bytes.Repeat([]byte{byte(size>>8) | 1}, step)}).Code; code == fsapi.NoSpace {
+		for {
+			if code := w.done(roleC, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: size, Data: bytes.Repeat([]byte{byte(size>>8) | 1}, step)}).Code; code == fsapi.NoSpace {
 				break
 			} else if code != fsapi.OK {
 				w.t.Fatalf("a write at %d: %v", size, code)
