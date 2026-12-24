@@ -256,22 +256,23 @@ refused. The COMPLETE is synced before anybody authorizes a recovery launch of t
 guest.
 
 A **later** check does not compare the tombstone. It asks the broker for a **recorded
-stop** ([Fence store](../Fence-store.md), section "Recorded stop", of `mb5`) of the same
-launch, with the recorded attestation as first proof, and verifies the signed answer
-against the highest guard that this node ever accepted for the guest (its floor). The
-answer says that the launch ended and that its revocation still stands. Recovery launches
-and further revocations of the guest do not matter to it. A controller cannot read the
+stop** ([Fence store](../Fence-store.md#recorded-stop)) of the same launch. The question has
+no proof in it; the answer names the first one. It carries the node's floor: the guard, and
+of an answer also the audit history, of the last thing that this node accepted for the guest. The
+answer says that the launch ended and that its revocation still stands. Recovery launches and
+further revocations **after that end was seen** do not matter to it. A controller cannot read the
 broker's store, so no other form of this check exists. It binds the SHA-256 of the
 attempt's stored promise **and** run, attempt and a fresh nonce; one that names
 another of any of these is no answer. The broker gives it only while its store and copy
 are readable and equal and their records agree
-([record checks](../Fence-store.md#record-checks)).
+([record checks](../Fence-store.md#record-checks)), and the views to close are those of the
+stop and of the [present inventory](../Fence-store.md#recorded-stop).
 
-Anything else is no continuity: a guard below the floor or beside it at the same
-revision, a missing guard, or an incident of that guest in the broker's audit. A signed
-answer of the first kind is
+Anything else is no continuity: records that do not hold the floor, a missing guard, or an
+incident of that guest in the broker's audit **after** the launch's end. The broker then signs
+nothing. A refusal or silence is no proof either way: the step waits, and a refusal for the floor or
+an incident needs a person. An answer that is signed and still below the floor is
 [evidence that no longer verifies](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions).
-A refusal or silence is no proof either way: the step waits.
 
 *Before:* `I5` wanted a "current attestation re-check", and
 [part 9](09-v1-authority-and-fence.md#broker-state-machine-sn19) said that after
@@ -280,8 +281,8 @@ report of A's recovery launch, so no attempt with such a report could reach `V1`
 
 *Code:* `Broker.Current` takes only the attested revision and bytes
 (`TestRejoinInhibition`), for the first check and for each later one. Until the
-later check exists, such an attempt stops there. `mb5` has the broker's half, on a
-branch and without the promise in the answer; nothing asks for it yet.
+later check exists, such an attempt stops there. `Broker.RecordedStop` is the broker's
+half, with the promise in question and answer; nothing asks for it yet.
 
 <a id="t2-proof-per-attempt"></a>
 **A proof belongs to one attempt.** An attempt that supersedes another keeps what
@@ -295,9 +296,8 @@ promise:
   [`guard-recorded-stop`](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot):
   the recorded stop of the rule above, asked anew for the new promise. The tombstone
   revokes exactly this launch, and **an** operation on it is COMPLETED. The tombstone may
-  name an earlier request for it that ended UNKNOWN. The new attempt gets the first
-  attestation, whose digest it has to name, from the broker's store. That names the stop
-  and closes nothing by itself;
+  name an earlier request for it that ended UNKNOWN, but no later launch was granted before
+  the end was seen. The new attempt neither gets nor needs the first attestation;
 - a launch whose every operation ended UNKNOWN, a crash that the broker did not watch,
   and a launch that answered the old attempt and then died give no such record. For the
   last one this is dear: with A lost, a restart of B's or C's daemon during the takeover
@@ -315,7 +315,8 @@ NO_EFFECT because time passed. The status names the reason and the node.
 | the close of a launch that died after its answer | a person who authorizes the broker's stop of that guest. It is then out of the pair until it lives as a recovery launch; without another partner only `COLD` is left |
 | a stop that ended UNKNOWN | a person who authorizes another one. No force stop; a guest that hangs is ended by a reboot of f3, then `COLD` |
 | an own stream with a mark of loss, or a statement that cannot be read | a person who brings back the bytes or the disk; else the separate [accept-loss command](04-rc14-rc15-rc04-accept-loss.md#accept-loss-command) |
-| a broker with an incident, a missing guard, or a tombstone that held a grant when it was attested | a person who clears it up. No recorded stop comes from it later either: `COLD` |
+| a later launch that was granted before the end was seen | a person, by `COLD`: no recorded stop comes any more |
+| a broker with an incident after the end, a missing guard, or records without the floor | nobody by a proof: `COLD` by `host-boot-succession` wants a continuous guard too. The owner gives the volume up ([who ends it](../Fence-store.md#recorded-stop)) |
 
 `COLD` too needs one of the
 [routes](04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot) for each old
