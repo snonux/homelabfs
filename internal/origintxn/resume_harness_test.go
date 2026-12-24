@@ -35,6 +35,9 @@ type world struct {
 	lineage []record.NormalAuthority
 	// ledgers is A's own chain of each authority, as its disk has it.
 	ledgers map[uint64]map[record.NormalRef][]byte
+	// frames and grants remember what was decoded, by the whole bytes.
+	frames map[string]decoded
+	grants map[string]grant
 	// then is the clients' script. It waits for an open session.
 	then func()
 	// configure changes the configuration of the next successor.
@@ -351,22 +354,51 @@ func (w *world) proved(rid record.RequestID) (claimed, bound, committed bool) {
 	return claimed, bound, committed
 }
 
+// decoded is decode, once for the same bytes. The checks look at every frame after every
+// message.
+func (w *world) decoded(raw []byte) decoded {
+	w.t.Helper()
+	if d, ok := w.frames[string(raw)]; ok {
+		return d
+	}
+	d, err := decode(raw)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.frames == nil {
+		w.frames = map[string]decoded{}
+	}
+	w.frames[string(raw)] = d
+	return d
+}
+
+// granted is decodeGrant in the same way.
+func (w *world) granted(raw []byte) grant {
+	w.t.Helper()
+	if g, ok := w.grants[string(raw)]; ok {
+		return g
+	}
+	g, err := decodeGrant(raw)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if w.grants == nil {
+		w.grants = map[string]grant{}
+	}
+	w.grants[string(raw)] = g
+	return g
+}
+
 // decision finds a durable decision with this outcome and returns its code.
 func (w *world) decision(rid record.RequestID, outcome uint8) (uint16, bool) {
 	for _, l := range w.nodes() {
 		chosen := map[record.NormalRef]bool{}
 		grants := map[record.NormalRef]record.TxnDecision{}
 		for _, raw := range w.logs[l].durable {
-			d, err := decode(raw)
-			if err != nil {
-				w.t.Fatal(err)
-			}
+			d := w.decoded(raw)
 			switch p := d.rec.Payload.(type) {
 			case record.OriginFragment:
-				g, err := decodeGrant(p.GrantBytes)
-				if err != nil {
-					w.t.Fatal(err)
-				}
+				g := w.granted(p.GrantBytes)
 				if v, ok := g.rec.Payload.(record.TxnDecision); ok && v.ID.Request == rid {
 					grants[g.ref] = v
 				}

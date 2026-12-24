@@ -25,10 +25,7 @@ func (w *world) witness(a record.NormalAuthority, ledger map[record.NormalRef][]
 		}
 		x := Witness{Authority: hash, Disk: selection.Disk{Node: l.Node}}
 		add := func(raw []byte) decoded {
-			d, err := decode(raw)
-			if err != nil {
-				w.t.Fatal(err)
-			}
+			d := w.decoded(raw)
 			if d.ref.Stream.Epoch != a.Volumes[0].Epoch {
 				return d
 			}
@@ -50,7 +47,7 @@ func (w *world) witness(a record.NormalAuthority, ledger map[record.NormalRef][]
 				if p, ok := d.rec.Payload.(record.SlotSelection); ok {
 					x.Disk.Statements = append(x.Disk.Statements, selection.Statement{Stream: p.Choice.Stream, Through: p.Choice.Sequence, Frame: &p.Choice})
 					x.Disk.Selected = max(x.Disk.Selected, p.Slot.Serial)
-				} else if _, err := decodeGrant(raw); err == nil {
+				} else if grantKind(d.ref.Kind) {
 					x.Ledger = append(x.Ledger, raw)
 				}
 			}
@@ -244,7 +241,7 @@ func TestUnchosenGrantOfTheLedger(t *testing.T) {
 			w.poll()
 			for ref := range w.chain() {
 				g, err := decodeGrant(w.seq.frames[ref])
-				if err == nil && g.header.Slot.Serial > 8 && !w.chosen(t, ref) {
+				if err == nil && g.header.Slot.Serial > 8 && !w.chosen(ref) {
 					return w, ref
 				}
 			}
@@ -289,15 +286,10 @@ func TestUnchosenGrantOfTheLedger(t *testing.T) {
 }
 
 // chosen reports whether any durable journal has a choice for grant.
-func (w *world) chosen(t *testing.T, grant record.NormalRef) bool {
-	t.Helper()
+func (w *world) chosen(grant record.NormalRef) bool {
 	for _, l := range w.nodes() {
 		for _, raw := range w.logs[l].durable {
-			d, err := decode(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p, ok := d.rec.Payload.(record.OriginChoice); ok && p.Grant == grant {
+			if p, ok := w.decoded(raw).rec.Payload.(record.OriginChoice); ok && p.Grant == grant {
 				return true
 			}
 		}
