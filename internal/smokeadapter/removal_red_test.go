@@ -7,11 +7,9 @@ import (
 	"testing"
 )
 
-// R1: when a removal has begun, the script takes the control directory's name from its caller
-// and compares it with nothing. The one of a neighbour whose create stopped after node-init
-// goes, and the volume's own stays without a mark.
-//
-// THIS TEST IS RED until R1 is cured.
+// R1: when a removal has begun, nothing in a control directory may say whose it is, so the
+// script compares the name that it gets with the one that run and volume give. Else the one of
+// a neighbour whose create stopped after node-init goes, and the volume's own stays unmarked.
 func TestRemovalOfANeighboursControl(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	r := removable(t)
@@ -28,8 +26,6 @@ func TestRemovalOfANeighboursControl(t *testing.T) {
 
 // R2: after the mark's new name the volume's place becomes a link to a kept copy: at no turn
 // does anything of the copy go.
-//
-// THIS TEST IS RED until R2 is cured.
 func TestRemovalLinkAfterTheMark(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
 	r := removable(t)

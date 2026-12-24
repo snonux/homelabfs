@@ -326,7 +326,7 @@ with the same seven arguments ends it from any state that it can leave. With
 `run.json.removing` and the recorded digest in it, or with nothing but empty directories left,
 the look takes what is missing for removed, and asks all else as before. The arguments: run,
 volume, `mark_sha256` and `config_sha256` from `smoke-made.VOLUME.json`, the control
-directory's name, `volume_id` from there, and the SHA-256 of `smoke-daemon.VOLUME.log`. While
+directory's name (the script refuses any but the one that belongs to this run and volume), `volume_id` from there, and the SHA-256 of `smoke-daemon.VOLUME.log`. While
 an orphaned `find` of the first call still runs, the lock is taken; call again when it ended.
 
 The last words of each script begin with plan hash, step, volume and a random number, so an

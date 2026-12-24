@@ -30,26 +30,29 @@ const (
 	// rename of the mark, $m; that file goes last, so while anything is left, the volume says
 	// whose it is and that its removal has begun. Then the look takes what is not there for
 	// removed. It asks everything else as before. All names go by find in the shell's own
-	// directory, so a link that comes into the volume's place meanwhile leads nowhere.
+	// directory, which it leaves only in a subshell, for the control directory, so a link that
+	// comes into the volume's place meanwhile leads nowhere.
 	removeBody = lookBody + `; look "$@"; [ "$(pwd -P)" = "$(cd "$h" && pwd -P)" ] || no volume directory in its place; [ "$b" ] || mv run.json $m || no mark of the removal; ` +
-		`if [ -e "$c/$5" ]; then cd "$c" || no control root; find "$5" -xdev -delete; [ -e "$5" ] && no complete removal of the control directory; cd "$h" || no volume directory; fi; ` +
+		`( cd "$c" && [ -e "$5" ] && find "$5" -xdev -delete ); [ -e "$c/$5" ] && no complete removal of the control directory; ` +
 		`[ "$(sha256 -q $m)" = "$3" ] || no mark of the removal; find . -xdev -mindepth 1 -not -path ./$m -delete; ` +
 		`[ "$(find . -mindepth 1 -maxdepth 1 -not -name $m 2>&1)" ] && no complete removal; find $m -delete; ` +
 		`cd "$r" || no run directory; rmdir "$2" || no complete removal of the host directory; rmdir "$r" 2>/dev/null; :`
 
 	// lookBody sets $r, $h, $c for the run's and the volume's directory and the control root,
 	// and $b if a removal has begun: 1 if the mark says so, 2 if only the empty directories are
-	// left or not even they, which it then ends. In this order: no process has the volume's
+	// left or not even they, which it then ends. In this order: $5 is the name that
+	// labrunner.SmokeControlDir gives this run and volume, because after a removal has begun
+	// nothing in that directory may be left to tell whose it is; no process has the volume's
 	// configuration, and the volume's lock is taken, which the shell keeps until it ends; look;
 	// the slow part, which reads every name: each place is on one device, so that a mount is
 	// seen also if the host's table has an old path of it, and in them are only directories
 	// and the user's own files with one name each and no flag that forbids to remove them. ZFS
 	// sets the archive flag on every file, so it is not among the flags.
-	lookBody = `LC_ALL=C; export LC_ALL; r=` + labrunner.SmokeHostRoot + `/$1; h=$r/$2; c=` + labrunner.SmokeControlRoot + `; m=run.json.removing; b=; ` +
+	lookBody = `LC_ALL=C; export LC_ALL; [ "$(printf %s "$1/$2" | sha256 -q | cut -c 1-12)" = "$5" ] || no control directory of this run and volume: "$5"; r=` + labrunner.SmokeHostRoot + `/$1; h=$r/$2; c=` + labrunner.SmokeControlRoot + `; m=run.json.removing; b=; ` +
 		`if [ -e "$h/$m" ]; then b=1; elif [ -e "$c/$5" ] || [ "$(find "$h" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then :; else b=2; fi; ` +
 		`procs() { p=$(ps -axww -o command=) && [ "$p" ] || no process table; case "$p" in *"$h/config.json"*) no end of all processes with this configuration;; esac; }; ` +
 		lookFunction + `; procs; ` +
-		`if [ -e "$h/volume/volume.json" ]; then exec 9<"$h/volume/volume.json"; lockf -s -t 0 9 || no free volume, its lock is taken; fi; ` +
+		`if [ -e "$h/volume/volume.json" ]; then exec 9<"$h/volume/volume.json"; lockf -s -t 0 9 || no free volume, its lock is taken by a daemon or by an earlier removal that still runs; fi; ` +
 		`look "$@"; if [ "$b" = 2 ]; then [ -e "$h" ] && { rmdir "$h" || no complete removal of the host directory; }; rmdir "$r" 2>/dev/null; echo "$0 remove done"; exit 0; fi; ` +
 		`cd "$h" || no volume directory; q=; [ -e "$c/$5" ] && q=1; ` +
 		`[ $({ stat -f %d "$r"; find . -xdev -exec stat -f %d "{}" +; } | sort -u | wc -l) -eq 1 ] || no place without mounts: "$h"; ` +
