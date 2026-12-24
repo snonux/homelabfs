@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/retention"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -45,11 +46,16 @@ func TestDiskRoom(t *testing.T) {
 	if space.Free = 3 * slot; d.sparesAgain(t.Context()) || !d.spares(t.Context(), 5) {
 		t.Error("the creators send again without the room of a slot")
 	}
+	for free, want := range map[uint64]bool{slot + segment.CheckpointRoomBytes + floorFrameDisk: true, slot + segment.CheckpointRoomBytes + floorFrameDisk - 1: false} {
+		if space.Free = free; d.sparesCheckpoint(t.Context(), true) != want || d.sparesCheckpoint(t.Context(), false) {
+			t.Errorf("a checkpoint that a trim waits for with %d free: not %v", free, want)
+		}
+	}
 	space.Free, broken = 1<<40, errInjected
-	if err := d.begin(t.Context(), 1); !errors.Is(err, fsapi.Unavailable) || errors.Is(err, fsapi.NoSpace) || d.spares(t.Context(), 1) {
+	if err := d.begin(t.Context(), 1); !errors.Is(err, fsapi.Unavailable) || errors.Is(err, fsapi.NoSpace) || d.spares(t.Context(), 1) || d.sparesCheckpoint(t.Context(), true) {
 		t.Errorf("an unknown space: %v", err)
 	}
-	if none := newDiskRoom(nil, simLimits); none.begin(t.Context(), 9) != nil || !none.spares(t.Context(), 1<<30) || !none.sparesAgain(t.Context()) || none.floor() != 0 {
+	if none := newDiskRoom(nil, simLimits); none.begin(t.Context(), 9) != nil || !none.spares(t.Context(), 1<<30) || !none.sparesAgain(t.Context()) || !none.sparesCheckpoint(t.Context(), false) || none.floor() != 0 {
 		t.Error("a node without the client path has a floor")
 	}
 }
@@ -125,4 +131,49 @@ func TestCatchUpWaitsForRoom(t *testing.T) {
 	}
 	free.Store(1 << 40)
 	c.until("the rest", func() bool { return c.through(roleC, roleB) >= 8 })
+}
+
+// C's disk has no more than what it keeps for granted writes while B trims a stream (review
+// F2). The checkpoint that this waits for is written all the same, down to its own limit, else one
+// such node ends the trims of all. A release that C does not have yet is a frame like others:
+// it waits for room, and the trim with it.
+func TestTrimPassesANodeWithoutRoom(t *testing.T) {
+	for name, c := range map[string]struct {
+		has  bool
+		free func(*diskRoom) uint64
+		done bool
+	}{
+		"at what is kept":     {true, (*diskRoom).kept, true},
+		"at its own limit":    {true, func(d *diskRoom) uint64 { return d.slot }, false},
+		"without the release": {false, (*diskRoom).kept, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newTrimWorld(t, 340)
+			var free atomic.Uint64
+			free.Store(1 << 40)
+			node := w.svc[roleC]
+			node.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+			s := w.own(roleB)
+			if !c.has {
+				free.Store(c.free(node.roles.room))
+			}
+			if p := w.pass(s.Stream()); !errors.Is(p.err, retention.ErrNotDischarged) {
+				t.Fatalf("%+v", p)
+			}
+			if c.has {
+				w.await("the release at C", func() bool { return node.current().receiver.Status(s.Stream()).Through == s.Next()-1 })
+				free.Store(c.free(node.roles.room))
+			}
+			for range 50 {
+				w.tick()
+				w.pass(s.Stream())
+			}
+			if w.trimmed(s.Stream()) != c.done {
+				t.Errorf("trimmed: %v, C: %+v", !c.done, node.current().receiver.Status(s.Stream()))
+			}
+			free.Store(1 << 40)
+			w.finish(s.Stream())
+		})
+	}
 }

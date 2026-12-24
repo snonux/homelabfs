@@ -392,6 +392,9 @@ If the disk does not say how much is free, a new write gets `UNAVAILABLE` and a 
 - *A slot:* eight frames, three of the origin and five of A. In the end every node has all eight, its own or as copies: 2.0 MiB.
 - *Kept:* two slots, the open one and one that a lost session left in doubt: 4.1 MiB. Copies and receiver checkpoints stop there,
   so they never take the room of a granted write.
+- *A receiver checkpoint that a trim waits for* (it confirms a release this node has, or moves the pin of an old one) goes on
+  down to **one slot**, 2.0 MiB. Otherwise one node at the mark would end the trims of all, its own too, and only those free room.
+  The open slot keeps its room; the second one, in doubt, may lose some of it.
 - *The floor:* twice that, **8.1 MiB**, so that the copies of what was granted before do not stop as soon as new writes do. Each further
   request of this node that is still in doubt adds a slot.
 
@@ -423,6 +426,8 @@ add up its own writes (decided 2026-12-24). This holds for what was measured: an
 that others write to at the same time was not.
 
 A node that stays below the floor falls behind. Nothing trims yet, so the others keep every frame for it, and only more disk helps.
+**Open, before the first trim:** below what is kept a node also takes no copy of a *release*, so a trim whose release it does not have
+yet waits until it has room (`TestTrimPassesANodeWithoutRoom`).
 
 ## Before any lease holder
 

@@ -86,6 +86,10 @@ type Config struct {
 	// Permitted is asked before each frame that r appends to Own; nil means always.
 	// It must not call r.
 	Permitted func() bool
+	// OwnRoom is asked before each checkpoint; nil means always. awaited: a trim waits for it
+	// (keep.go). One without room stays pending as CHECKPOINT_BLOCKED, and the pass goes on to
+	// the others. It must not call r.
+	OwnRoom func(awaited bool) bool
 	// Room is asked before a new frame of size bytes goes into a copy; nil means always.
 	// Without room the frame is not taken (Blocked), and nothing is written or lost: its
 	// creator still owes it. It must not call r.
