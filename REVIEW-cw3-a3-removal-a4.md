@@ -5,7 +5,8 @@
 > before a plan sets `live.guest_writes`. **Sections:** verdicts, slice 1, slice 2, tests, not checked.
 
 Tests: branch `cw3-review-a4-tests`, on top of `c695f5cd`. "Tried" means run here on Linux, with
-the fake machines of the package; "read" means seen in the code only.
+the fake machines of the package; "read" means seen in the code only; "measured" means on
+FreeBSD 15.1 with ZFS by the author's side, and reported to this review, not run by it.
 
 ## Verdicts
 
@@ -19,8 +20,8 @@ name, and the probes are off.
 
 ## Slice 1: the removal, `3c638196`
 
-F1 to F4 of `REVIEW-cw3-a3.md` are cured. The red test of `b2b36b5a` is green against it. Its
-FreeBSD part, the flags, is for the author's measurement.
+F1 to F4 of `REVIEW-cw3-a3.md` are cured. The red test of `b2b36b5a` is green against it, and
+`TestLookSeesFlags` passes on FreeBSD (measured).
 
 **R1. A removal that has begun takes the control directory's name on trust (medium, condition,
 tried).** Before it begins, the exact contents bind `$5` to the volume. With `run.json.removing`
@@ -40,12 +41,18 @@ after the rename. The comment says that such a link leads nowhere. It takes root
 moment, and the copy is one of the run's own volume. Cure: go to the control root in a subshell, `( cd "$c" && find
 ... )`, and never leave the held directory. Tried in the same sketch.
 
+**R3. "Its lock is taken" can mean the first try (low, measured by the author's side, and tried).** A `find`
+that outlived its killed shell keeps the lock, which is right, but the message lets a person look
+for a daemon. Say so in it, for example `free volume, a daemon or an earlier removal has its lock`.
+
 The attacks asked for:
 
 - **A kill between any two steps, also of the second try.** 18 changes: the rename, each name, and
   the empty directories. I killed the shell before each of them in the first try and before each
   in the second, all pairs once. The third call always ended with `done`; what was left always had
-  a mark, or was only empty. Neighbours never changed. Every fourth pair stays as a test.
+  a mark, or was only empty. Neighbours never changed. A sample of the pairs is in the
+  quick set; `HFS_ALL_KILLS=1` runs all, in two minutes. Measured: 52 kills of the shell, alone or with its
+  `find`, with 335 and 20000 files; the same call always ended with `done`.
 - **A second run meanwhile.** A whole second run at each of the changes: as long as `volume.json`
   is there it is locked out (11 times), after that it finishes the work (10 times). The first then
   says `failed` although all is gone. That is the safe direction, and a third call says `done`.
@@ -53,6 +60,11 @@ The attacks asked for:
   while its `find` goes on: the `find` keeps the lock.
 - **Another directory.** Another run or volume, `.`, `..`, another mark, configuration, UUID or
   log digest: refused, nothing changed, before and after the beginning. Only R1 got through.
+
+Measured on FreeBSD besides: `schg`, `sappnd` and `sunlnk` on a file, `schg` on the volume's directory
+and a flag on the control root are refused with nothing gone; for the flags on a file it says `done` once they are cleared.
+A nullfs mount whose parent was renamed is refused, and its files stay. A changed log is refused.
+`uchg`, `uappnd` and `uunlnk` cannot be set on that ZFS.
 
 ## Slice 2: the probes that write, `c695f5cd`
 
@@ -92,6 +104,11 @@ that a file without a name can still be read is not tested.
 can stay from L03 (read). The record is of a step that passed, as the document says; A5 must
 not take these names for foreign ones. One sentence in the document is enough.
 
+**P4. The package's tests are at the limit of the quick set (low, measured here).** `c695f5cd` alone, on 4
+cores: the package takes 264 s of the 280 s that one step may take, and the whole set 417 s, more than the 5
+minutes of the rule. With 20 s more of tests it failed here by the time limit. The next slice
+needs a second package or cheaper fake machines first.
+
 The questions asked:
 
 - **What, where, how much.** One new directory, `hfs-smoke-RUN-STEP`, in the export's root, made
@@ -123,7 +140,7 @@ The questions asked:
 
 ## Not checked
 
-- FreeBSD: flags, `lockf` with a descriptor, `stat -f`, and `find -delete` there; the author measures them.
+- FreeBSD by this review; R1 and R2 there.
 - A real NFS mount, and so P1 on it. To see it there: the READ count of the mount in
   `/proc/self/mountstats` before and after L02.
 - The merges from `main`, the full suite, the race detector and the lab.
