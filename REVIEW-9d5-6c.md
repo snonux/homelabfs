@@ -12,6 +12,8 @@
 - **U1b (`57a56cc2`): PASS, may be merged (it is on for every receiver).** X1 is one sentence to correct before 6c5; see "U1b".
 - **6c4 (`fc93d4be`): PASS, may be merged (off by default).** X1 to X4 are closed. Y1 and Y2 before the key is used (6c5); see "6c4".
 - **6c5 design (`859d05fa`): BUILD AFTER CHANGES.** Z1 before 6c5d, Z2 to Z4 in 6c5c, Z5 with 6c5d. 6c5b is not needed for 6c5; see "6c5 design".
+- **6c4b (`18dfba63`): PASS, may be merged (off by default).** Y1 to Y4 are closed. No finding; one rule for 6c5c. See "6c4b".
+- **6c5a (`3f228b1d`): PASS, may be merged (off by default).** Z1 to Z6 are in the design. V1 and V2 are small, V3 is text for 6c5d. See "6c5a".
 
 # Design 6c
 
@@ -791,3 +793,71 @@ With a copy that is refused, failed or in conflict the line names the origin at 
 **Shorter order:** 6c4b, 6c5a (conditions 1 and 7), 6c5c, 6c5d, 6c5e.
 
 All five tests are green with `-race`. Not done: the full suite, the lab, Z2's failed rename itself (the healing is not built; the test opens the store again as `open` does after it), 6c4b, 6c6 and 6c7.
+
+# 6c4b
+
+`18dfba63` against `6274bf4f`. Tests: branch `9d5-review-6c5a-tests` (`2f269c96`), `internal/normalnode/r9d56c4b_test.go`.
+
+**Verdict: PASS, may be merged (off by default).** Y1 to Y4 are closed.
+
+1. **The pass proves what it proved before, with one shorter look.** *Kept between passes:* for each claim artifact its range, cluster and closure, the cut before its first claim, its last cut
+   and its IDs, by the hash of the bytes. No claim, no frame. *Thrown away:* with the producer, and when the store of another closure is opened. Not after `ErrUncertain`, a failed
+   pass, another authority or a changed file, and that is right: the facts belong to bytes with that hash, wherever they lie. Range (with its authority), cluster and closure are
+   compared before they are used, an artifact that did not decode leaves nothing, and every pass that uses an artifact reads and hashes it. What was *read* is forgotten at the start of each pass,
+   and `prove` runs only inside a pass, so no proof rests on a read of an earlier one.
+   *Shorter:* an old artifact that goes bad after its read, before the end of the same pass, was found by the second read; now the next pass that builds finds it. The spec says so. It matters
+   little: what such a pass retires is as a rule in the new artifact, which is read after it was written.
+   **For 6c5c:** a healed artifact must be announced with `Decoded.Written`, or the proof of the same pass does not read it. `putClaims` does; any other way to `Put` must too.
+2. **25.4 MB holds for what a pass holds; garbage comes on top and can be several times that.**
+   - *The history adds nothing.* With the store in a real directory: 6.3, 9.1 and 12.3 MB at slots 96, 192 and 288. But the measurement collects only at 5 % above what is live,
+     and the world's own disks are live: up to 3.6, 7.1 and 10.6 MB of that is slack. What is left is 2 to 3 MB and does not grow.
+     So the author's 17.0 and 19.6 MB are too high rather than too low.
+   - *Largest claims:* a client can only create and write. The largest claim is 71 KB, for 16 KiB at any offset; the longest name gives 17 KB. Results are small, reads are no claims.
+   - *Many streams:* the frames kept go by slot, at most those the view has claims for, not by stream. A stream adds one position.
+   - *Garbage*, at a full ledger with 63 of the largest writes and Go's default collector: the pass allocates 490 to 700 MB in all, and the heap rose by 75 MB beside 58 MB of live test world, and by 112 beside 103.
+     The rule behind it: the heap grows to about twice what is live. So in a daemon a pass costs its up to 20 MB twice, plus as much garbage as the rest of the daemon has live. No budget of A counts garbage, not only this one.
+     For a guest of 2 GiB that is no danger; a memory limit for the daemon (`GOMEMLIMIT`) would bound it, and nobody sets one. A sentence in the spec would do.
+3. **The same files.** 127 manifests of 12 random histories (refused commands, retirements, new producers, with and without the key) have the digest of a manifest made from whole streams, as
+   6c4 made it. A run on main itself cannot be compared, since the test world draws random IDs. Claim artifacts: the same header and the same encoding, only the buffer is made in its full size; by reading. The baseline's code did not change.
+4. **Yes.** An archive of version 1 is judged by the same check as before. One of version 2 needs all its claim artifacts, and a whole one has them: the rules are those of the proof. It costs one decoding of all claims for each lease,
+   about 5 s near a full ledger, and that memory is not reserved. Nobody gets there: 6c5a refuses a trim beside a retirement. Whoever lifts that should reserve it.
+
+*Y3:* right, and only a read. The status of a restarted A answers now where it gave an error; the reply says "no authority is installed".
+*Without the keys:* with `all_origin_checkpoints` alone the streams are read the new way too, with the same manifests (4 of the 12 histories). Without that key none of it runs.
+
+# 6c5a
+
+`3f228b1d` against `18dfba63`, with the design. Tests: the same branch, `internal/daemoncli/r9d56c5a_test.go`.
+
+**Verdict: PASS, may be merged (off by default).** Conditions 1 and 7 hold.
+
+**His choice under Z6 is right.** Until 6e a new authority over data has only the empty view to offer, so to refuse it on every node is the only honest answer. It breaks nothing that a daemon does today:
+
+| Case | Result |
+|---|---|
+| First install | passes. Until the first write the journal root has no file at all, on A, B and C; the promise store lies elsewhere |
+| The same authority again, before the first write and after six, on A, B and C | passes, all three READY again, writes go on (`TestR9d56c5aTheSameAuthorityAgain`, three real daemons) |
+| B or C restarted | as since 6a: the first look decides, and the second gives the same answer |
+| Another authority in one lifetime | the daemon never does that; only a transition, which no daemon wires. A refused it already (`Busy`), B and C are new in it |
+| Client path off | `earlier` is nil, no look |
+
+**Condition 1.** The memory is set for every released view that published, closed or not, also after a failed install, and only `build` asks it, so the exit stays clean. Without a retirement nothing changes: a published view has claims and was held before.
+**Condition 7.** Both ways to a trim are refused. The key `all_origin_retention` with `all_origin_retirement` still starts, since the daemon supplies no trim.
+
+**V1 (small). The second look is not remembered.** `refuseEarlierData` keeps its finding, because a disk of another authority is read *whole*. The look in `installChanging` keeps nothing, so each repeat of a refused transition reads the whole
+journal root again, inside the change of the authority lease, and keeps the producer out meanwhile. At a start the disk is looked at twice in a row, and if only the second look meets a read error, `installAtStart` returns it and the daemon does not start,
+where the first look leaves it unready and tries again. *Cure:* one function for both, with the finding kept.
+
+**V2 (small). A refused transition takes the running authority away.** The look comes first, but its refusal is carried out only after sessions, roles and authority are gone. So a transition that never had a chance ends A's view for this lifetime (`errHeld` or `errGone`),
+and all writing until a restart, after which 6e is missing. B and C take the old authority from their file again at the next tick. It fails closed, and any failed install does the same. But this refusal is known before anything was touched: return it there and leave what runs.
+Before a daemon wires a transition.
+
+**V3 (text). The design, Z1 to Z6: all there.** Nothing was lost on the way: conditions 2 to 6 stand in `Core-client-release.md` with their cures, defaults and all six tests, and U3 with the wait of a trim. Three gaps:
+- *Nobody is led there.* Whoever builds 6e starts at `Core-client-io.md`, and neither its row for 6e nor "For 6e" names the section. One link in each. The same note still says that the transition does not ask 6a; it does now.
+- *A pass without a new checkpoint* (Z1: claims left over, no new slot) has no capture, and E2 and E3 name the capture as the reader. Say that such a pass reads the streams as well, or that the release's own read is enough.
+- *All or none, and O = A.* The wrapper refuses claims of A's own calls. From slice 3 on one of them at or below K would stop every retirement. No case today; one sentence at "Slice 3" in "Still open".
+
+*Without the keys nothing changes:* the look needs the client path, the refusals need `Retirement`, and `errGone` meets only what `errHeld` refused before.
+
+The branch contains 6c4b and main as it is. My tests are green with `-race`; those of memory only mean something without it, and take most of the 2 minutes. Of the author's I ran `TestPassMemory`, two of the streams and `TestTransitionOverEarlierData`.
+Not done: the full suite, the lab, a pass over 430 MB on a real disk, a transition through a daemon (V1 and V2 are from reading).
