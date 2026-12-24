@@ -204,7 +204,11 @@ allow the key by itself**: the undo on a full dataset stays open in the
 
 In a container, on 2026-12-24, without the lab:
 
-- **TestLoopCutTrimmed** (`HFS_POWERCUT_LOOP=1`, root on Linux): REHEARSAL-RESULT
+- **`TestLoopCutTrimmed`** (`HFS_POWERCUT_LOOP=1`, root on Linux, ext4 on a loop device that loses
+  what was not synced): the 12 rounds of this sheet, with the real `homelabfs` on two aliases of
+  `lo`. `PASS all`, 12 of 12 rounds, in 4 min: `trimmed-start` 10 samples, `first-trim` 12, each with
+  a second segment to unlink, `daemon` 12 of 12 volumes right. One start missed
+  `storage.payload-written`, for its redo wrote no file data; another round had it.
 - `TestRealDaemonCutsATornTail`: the real `volume-repair-tail` on a daemon volume with half a frame.
 - `test_power_cut.py`: the driver with fakes of f3 and the guest: the new window as a whole, a
   bound that does not hold, a daemon that does not run, binaries that were not planned.
