@@ -1,8 +1,10 @@
 # A's memory role gives finished slots up (task 9d5, slice 6c2)
 
-Built, off by default. Part of [Client I/O through the distributed core](Core-client-io.md).
-Read it before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`
-or `receiver.Receiver.Holds`.
+> **What:** how A's memory role forgets finished slots (built, off by default), and how a copy whose last write was cut
+> off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
+> **When:** before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
+> or `segment.OpenCutCopy`, and before 6c5. **Sections:** when a slot may go and what it still answers (this part), A copy
+> whose last frame was cut off, Next (conditions for 6c5). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
@@ -67,7 +69,8 @@ on the disk, and it took no frame any more. `segment.OpenCutCopy` opens it again
 - *A kill within the repair* leaves the frame in one of the two places. The next open syncs both and comes to the same end.
   The same frame may be cut at the same byte again.
 - *Each later start names what lies there* as `cut writes kept`, with the directory and the number of files: a kill
-  between the move and its log line hides nothing.
+  between the move and its log line hides nothing. If the directory cannot be listed, that line says so with the
+  error, and the whole copy opens all the same (X3): the list is for the log only.
 
 **A seal that was cut off** (U1b). A seal of 80 bytes ends each instance (4096 frames or 64 MiB in the daemon). It is written
 after every frame of the instance is synced and before the next frame, so no frame is missing and its bytes follow from
@@ -132,15 +135,25 @@ the trim for the copy, would be a second kind of proof. `TestReleaseKeepsTheCopy
 
 **Condition for 6c5: A's own stream is cut off by the same power loss (W1).** Then A does not know what its earlier journals
 confirmed, so no copy is repaired. Until 6c5 this only delays A. From 6c5 on A's copy may be the only place on A with the
-bytes of a released slot. Decided: such an A counts as a node without a copy. It retires, releases and serves nothing by
+bytes of a released slot. Decided: such an A retires, releases and serves nothing by
 its copies until its own tail is released on the existing way (`ReleaseOriginTornTail` with its authority); then the copies are
 opened again and repaired. No second way decides about the own tail. A test cuts both ends at one power loss.
+
+*For others such an A is not a node without a copy (X1).* If a recovery or a new authority asks how far its copies go, A answers
+"unknown", never "none" and no number, and whoever asks waits. Example: A released slot 7, so its bytes are at O and in A's copy; the
+power cuts A's own stream, and O is lost. With "no copy" slot 7 would count as never written, and an acknowledged write would be
+gone although it is whole on A's disk. A released slot must never count as never written. The test asks A in that state.
 
 **Condition for 6c5: a lost copy is cut off while it is filled again (W3).** An earlier launch confirmed that number, so the
 copy is refused for good (`TestR9d5U1CutWhileALostCopyIsFilled`), although O has the frame. Decided: the cut frame may be set aside only
 once O has sent the very frame of that number, with the confirmed hash where one is known, and the bytes on the disk are its beginning. If O no
 longer has it, the copy stays refused. Neither is a few lines, because an open has no session with O. Until then
 an operator must first make sure that O has the frame. 6c5 also asks `holdsConfirmed` for the frames of A's last closure checkpoint (W4).
+
+*That repair does not end the loss (X2).* If this node confirmed frame 5 and the cut frame was 4, the copy still ends before 5 once 4 is
+there. It stays reported as lost, and counts for no more than it has, until 5 is back with the confirmed hash. A cut *seal* meets the
+same refusal (`TestR9d5U1bSealCutWhileALostCopyIsFilled`), and there is no cut frame that O could send. It may be set aside only once
+O has shown that it still has the frames behind the seal, up to the confirmed one with its hash; then the same holds until that frame is back.
 
 **Tests.** `client_release_test.go`: each condition, each question of the table, A killed at every
 step of the disk below its copy, C's session lost at every message. `client_release_model_test.go`:

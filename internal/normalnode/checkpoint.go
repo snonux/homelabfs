@@ -424,6 +424,10 @@ type checkpointEvidence struct {
 	archive    []record.ArchiveRef
 	captured   func() // the state at K is in hand
 	state      logicalview.RecoveryState
+	// Version 2 only (client_checkpoint_claims.go): the claims that this checkpoint
+	// writes, and the ranges that it names.
+	fresh  []logicalview.Claim
+	ranges []baseline.Range
 }
 
 // prepare opens the store, checks the inventory and archives what is sealed.
@@ -642,6 +646,12 @@ func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Met
 	if err != nil {
 		return meta, err
 	}
+	if len(e.fresh) > 0 {
+		e.p.wrote = true
+		if b, err = e.putClaims(ctx, b); err != nil {
+			return meta, err
+		}
+	}
 	raw, sections, err := b.Encode()
 	if err != nil {
 		return meta, err
@@ -680,7 +690,7 @@ func (e *checkpointEvidence) Publish(ctx context.Context, digest record.Hash, ma
 	if err != nil {
 		return err
 	}
-	c, err := e.store.Publish(ctx, m, func() error { return e.p.r.SnapshotCurrent(e.generation) })
+	c, err := e.store.Publish(ctx, m, func() error { return e.p.r.SnapshotCurrent(e.generation) }, e.claimArtifacts()...)
 	if err != nil {
 		return err
 	}

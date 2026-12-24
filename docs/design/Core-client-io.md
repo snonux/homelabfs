@@ -421,7 +421,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 |---|---|---|
 | 6a | *Never an empty volume over earlier data.* **Built**, see above | nothing |
 | 6b | The checkpoint producer in the daemon beside the client path, publishing only. **Built**, see below | items 7, 10, 12, 14, 15, 16 of [W3](../spec/Checkpoints-W3-producer.md) "Not done"; inventory and promise |
-| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls | 6b |
+| 6c | Retirement 1 and 2, the ID ledger and the carried claims. The 63 falls. Designed in [Core-client-retirement.md](Core-client-retirement.md), eight parts | 6b |
 | 6d | C comes back: `7r3` in the daemon, under the same A and B | the predecessor's launch, revocation and seal at A |
 | 6e | A's view from the recovered cut instead of `EmptyBaseline`; trust phase Recovery. Restart of A, B or all three | `ad5`; 6b |
 
@@ -519,13 +519,13 @@ acceptance need besides.
 
 It is per authority, in RAM, never drops an entry, and is in the budget since 6c3. **Built, key
 `all_origin_retirement`:** 6c2, the memory role releases a published slot ([release](Core-client-release.md)); 6c3,
-the permanent ledger of IDs, which refused requests do not fill ([ledger](Core-client-ledger.md)). No limit falls yet.
+the permanent ledger of IDs ([ledger](Core-client-ledger.md)); 6c4, claims written once ([design](Core-client-retirement.md)). No limit falls yet.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
-holds it makes every later checkpoint refuse. `logicalview.Restore` takes a baseline with
-carried claims (their IDs have state 3) only with the key (6c3), and refuses one with more claims than
-`Limits.Claims`; 6c4 must teach it that. The view gives up its claims, but the
-baseline does not, so each checkpoint grows with the volume's history. `Versions` in the
+holds it makes every later checkpoint refuse. With the key a baseline of version 2 (6c4) names
+its claims in artifacts of their own, and Restore takes any number of them, as retired. In version 1,
+without the key, the baseline has them all and Restore refuses more than
+`Limits.Claims`. `Versions` in the
 baseline is K's alone.
 
 6a and 6b serve nothing. The goal of slice 6, data after a restart of A or of all nodes, is
@@ -534,7 +534,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c3 are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 are built.
 
 | # | Content | Proof |
 |---|---|---|

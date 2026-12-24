@@ -1,0 +1,232 @@
+package baseline
+
+// Claims written once (task 9d5, slice 6c4; docs/spec/Checkpoints-W3-producer.md, "Claim
+// artifacts"). Version 1 has every claim since slot 1 in each baseline. In version 2 they
+// lie in artifacts of their own, each with the claims of one range of slots, and the
+// baseline names them. So a checkpoint writes only the new claims.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+)
+
+// Range names one claim artifact: it has the claims of the slots First to Last of one
+// authority. Slots count anew under each authority, so a range without it would not do.
+type Range struct {
+	Authority   record.Hash
+	First, Last uint64
+	Artifact    record.ArtifactRef
+}
+
+func (r Range) String() string {
+	return fmt.Sprintf("claims of slots %d to %d in artifact %s", r.First, r.Last, r.Artifact.Name)
+}
+
+// ReadArtifact returns the verified bytes of an artifact, as closurestore.Store.Get does.
+type ReadArtifact func(context.Context, record.ArtifactRef) ([]byte, error)
+
+var claimsMagic = [8]byte{'H', 'F', 'S', 'N', 'C', 'L', 'M', 'S'}
+
+const claimsHeader = 8 + 4 + 4 + 2*16 + 32 + 8 + 8
+
+// checkRanges wants the ranges of each authority to join without a gap from slot 1 to its
+// last slot, and those of k's authority to come last and to end at k. An authority that
+// comes back after another one is refused: its slots cannot start again. Whether an
+// earlier authority had more slots than its ranges say, only its successor knows.
+func checkRanges(ranges []Range, k record.OrderedSlot) error {
+	var at Range
+	ended := map[record.Hash]bool{}
+	for _, r := range ranges {
+		if r.Authority != at.Authority {
+			if ended[r.Authority] || r.Authority == (record.Hash{}) {
+				return fmt.Errorf("%w: %v: its authority came before", ErrInvalid, r)
+			}
+			ended[at.Authority] = true
+			at = Range{Authority: r.Authority}
+		}
+		if r.First != at.Last+1 || r.Last < r.First {
+			return fmt.Errorf("%w: %v, where slot %d must follow", ErrInvalid, r, at.Last+1)
+		}
+		at = r
+	}
+	if at.Authority != k.Authority || at.Last != k.Serial {
+		return fmt.Errorf("%w: the claims end at slot %d, and the cut is slot %d", ErrInvalid, at.Last, k.Serial)
+	}
+	return nil
+}
+
+// EncodeClaims writes claims, which must be those of consecutive slots of one authority in
+// their order, and returns their range, still without the artifact. The same claims always
+// give the same bytes.
+func EncodeClaims(cluster, closure record.UUID, claims []logicalview.Claim) ([]byte, Range, error) {
+	if len(claims) == 0 {
+		return nil, Range{}, fmt.Errorf("%w: a range without claims", ErrInvalid)
+	}
+	first, last := claims[0].Stage.Slot, claims[len(claims)-1].Stage.Slot
+	r := Range{Authority: first.Authority, First: first.Serial, Last: last.Serial}
+	out := claimsHead(cluster, closure, r)
+	for i, c := range claims {
+		if err := inPlace(c, r, i); err != nil {
+			return nil, r, err
+		}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return nil, r, err
+		}
+		out = append(binary.BigEndian.AppendUint32(out, uint32(len(raw))), raw...)
+	}
+	return out, r, wholeRange(r, len(claims))
+}
+
+func claimsHead(cluster, closure record.UUID, r Range) []byte {
+	h := append(make([]byte, 0, claimsHeader), claimsMagic[:]...)
+	h = binary.BigEndian.AppendUint32(h, 1)
+	h = binary.BigEndian.AppendUint32(h, 0)
+	h = append(append(append(h, cluster[:]...), closure[:]...), r.Authority[:]...)
+	return binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(h, r.First), r.Last)
+}
+
+// inPlace wants c to be the whole claim of slot number i of r.
+func inPlace(c logicalview.Claim, r Range, i int) error {
+	if s := c.Stage.Slot; s.Authority != r.Authority || s.Serial != r.First+uint64(i) {
+		return fmt.Errorf("%w: slot %d where slot %d must follow", ErrInvalid, s.Serial, r.First+uint64(i))
+	}
+	if err := c.CheckResolved(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return nil
+}
+
+func wholeRange(r Range, n int) error {
+	if r.First == 0 || r.Last < r.First || r.Last-r.First != uint64(n)-1 {
+		return fmt.Errorf("%w: %d claims for slots %d to %d", ErrInvalid, n, r.First, r.Last)
+	}
+	return nil
+}
+
+// decodeClaims reads the artifact of r. Its hash is checked here too, so that a careless
+// reader cannot pass other bytes.
+func (b Baseline) decodeClaims(r Range, data []byte) ([]logicalview.Claim, error) {
+	if uint64(len(data)) != r.Artifact.Length || sha256.Sum256(data) != r.Artifact.SHA256 {
+		return nil, fmt.Errorf("%w: it has other bytes than its name says", ErrInvalid)
+	}
+	if !bytes.HasPrefix(data, claimsHead(b.Cluster, b.Closure, r)) {
+		return nil, fmt.Errorf("%w: unknown version, or claims of another range", ErrInvalid)
+	}
+	var claims []logicalview.Claim
+	for rest := data[claimsHeader:]; len(rest) > 0; {
+		if len(rest) < 4 || uint64(len(rest)-4) < uint64(binary.BigEndian.Uint32(rest)) {
+			return nil, fmt.Errorf("%w: a claim is cut off", ErrInvalid)
+		}
+		raw := rest[4 : 4+binary.BigEndian.Uint32(rest)]
+		rest = rest[4+len(raw):]
+		var c logicalview.Claim
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		if again, err := json.Marshal(c); err != nil || !bytes.Equal(again, raw) {
+			return nil, fmt.Errorf("%w: a claim is not canonical", ErrInvalid)
+		}
+		if err := inPlace(c, r, len(claims)); err != nil {
+			return nil, err
+		}
+		claims = append(claims, c)
+	}
+	return claims, wholeRange(r, len(claims))
+}
+
+// Ranged reports whether b is of version 2, with its claims in artifacts of their own.
+func (b Baseline) Ranged() bool { return len(b.Ranges) > 0 }
+
+// WithRanges returns b as version 2, with its claims in ranges. Every claim up to the cut
+// is published, so its ID counts as retired whether the view still holds the claim or not:
+// the bytes do not depend on what the view has given up.
+func (b Baseline) WithRanges(ranges []Range) (Baseline, error) {
+	b.Ranges, b.State.Claims = ranges, nil
+	ids := make([]logicalview.RecoveryIdentity, len(b.State.Identities))
+	for i, id := range b.State.Identities {
+		if ids[i] = id; id.State == claimLive {
+			ids[i].State = claimRetired
+		}
+	}
+	b.State.Identities = ids
+	return b, b.check()
+}
+
+// The states of an ID in a view's ledger (logicalview) that matter here.
+const (
+	claimReserved = 1 // without a claim: its request was refused after the reservation
+	claimLive     = 2
+	claimRetired  = 3
+)
+
+// ClaimsFrom returns b with the reader of its claim artifacts, which Restore needs.
+func (b Baseline) ClaimsFrom(read ReadArtifact) Baseline {
+	b.read = read
+	return b
+}
+
+// EachClaim reads the claim artifacts one after the other and hands every claim to visit,
+// in the order of the slots. It refuses a missing artifact, other bytes, a claim that does
+// not follow the one before, one whose ID is not in the ledger, and a last one that is not
+// the cut's.
+func (b Baseline) EachClaim(ctx context.Context, visit func(logicalview.Claim) error) error {
+	if !b.Ranged() || b.read == nil {
+		return errors.New("baseline: no claim artifacts, or nobody to read them")
+	}
+	if err := checkRanges(b.Ranges, b.Cut.Slot); err != nil {
+		return err
+	}
+	retired := make(map[fsapi.UUID]bool, len(b.State.Identities))
+	for _, id := range b.State.Identities {
+		retired[id.ID] = id.State == claimRetired
+	}
+	var last record.SelectedRef
+	for _, r := range b.Ranges {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data, err := b.read(ctx, r.Artifact)
+		if err != nil {
+			return fmt.Errorf("baseline: %v: %w", r, err)
+		}
+		claims, err := b.decodeClaims(r, data)
+		if err != nil {
+			return fmt.Errorf("baseline: %v: %w", r, err)
+		}
+		for _, c := range claims {
+			if err := follows(c, last, retired); err != nil {
+				return fmt.Errorf("baseline: %v: %w", r, err)
+			}
+			if err := visit(c); err != nil {
+				return fmt.Errorf("baseline: %v: %w", r, err)
+			}
+			last = c.Evidence.Selected
+		}
+	}
+	if last != b.Cut {
+		return fmt.Errorf("%w: the last claim is of another cut", ErrInvalid)
+	}
+	return nil
+}
+
+// follows wants c to build on the cut before it and its ID to be a retired one. The first
+// slot of an authority names no predecessor that could be checked here.
+func follows(c logicalview.Claim, before record.SelectedRef, retired map[fsapi.UUID]bool) error {
+	if p := c.Stage.Previous; c.Stage.Slot.Serial > 1 && (p == nil || *p != before) {
+		return fmt.Errorf("%w: slot %d does not follow the slot before it", ErrInvalid, c.Stage.Slot.Serial)
+	}
+	if !retired[c.Stage.Claim] {
+		return fmt.Errorf("%w: the ledger does not have the operation of slot %d", ErrInvalid, c.Stage.Slot.Serial)
+	}
+	return nil
+}

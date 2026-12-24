@@ -81,6 +81,7 @@ LIVE = [
         ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
         ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it."),
+        ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -186,9 +187,6 @@ LIVE = [
         ("docs/Native-single-node.md", "Native single-node behavior driver."),
         ("docs/Portable-behavior.md", "Portable single-node behavior runner (hfs-behavior)."),
         ("docs/Private-etcd-and-native-scenarios.md", "Private offline etcd and native R/F scenario definitions."),
-        ("docs/PoC-runbook.md", "Reproducing the Rocky, bhyve and FUSE PoC setup (9p era)."),
-        ("docs/PoC-f3-rocky.md", "f3 and Rocky compatibility findings (9p era)."),
-        ("docs/PoC-fuse-and-benchmarks.md", "Go FUSE plus bhyve 9p initial results (9p era)."),
         ("tools/lab/native-txn-plan.md", "Native multi-mount transaction lab plan (not executed)."),
         ("tools/experiments/fuse-library/README.md", "Linux FUSE binding experiment behind ADR 0001."),
     ]),
@@ -256,6 +254,9 @@ HISTORY = [
     # and the specs. One line for all four keeps the index under INDEX_MAX_LINES.
     ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
      "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
+    # The PoC used the 9p guest path, removed on 2026-12-17.
+    ("docs/", ["docs/PoC-*.md"],
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
     # The NFS7 window plan links the first two; r8 passed with all three.

@@ -42,7 +42,9 @@ type ReplicationLag struct {
 
 // Ledger is how full A's ledger of operation IDs and objects is, with
 // all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
-// and STOPPED(ledger-full) once every write is refused for good. Percent is that of the
+// and STOPPED(ledger-full) once every write is refused for good. Without the key it is
+// there only as MISSING(all_origin_retirement): the store needs it, and A publishes no
+// checkpoint. Percent is that of the
 // fuller part. WithoutEffect are entries of slots that were granted and declined.
 type Ledger struct {
 	State         string `json:"state"`

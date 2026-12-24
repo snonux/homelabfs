@@ -306,7 +306,12 @@ func (s *Store) Get(ctx context.Context, ref record.ArtifactRef) ([]byte, error)
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.get(ctx, ref)
+	data, err := s.get(ctx, ref)
+	if err == nil {
+		// Open synced the directory, and only this store adds names to it since.
+		s.durable[ref] = true
+	}
+	return data, err
 }
 
 func (s *Store) get(ctx context.Context, ref record.ArtifactRef) ([]byte, error) {
@@ -331,7 +336,11 @@ func (s *Store) get(ctx context.Context, ref record.ArtifactRef) ([]byte, error)
 // by this store. permit, if set, is asked right before the pointer moves; its
 // error leaves the old checkpoint current. Publishing the current one again
 // does nothing.
-func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() error) (Checkpoint, error) {
+//
+// beside are artifacts that m needs and does not name itself, such as the claim artifacts
+// that its baseline names. They too must have been made durable by this store, or have been
+// read and verified by it (Get).
+func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() error, beside ...record.ArtifactRef) (Checkpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -344,7 +353,7 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 	if s.current != nil && s.current.Digest == d {
 		return *s.current, nil
 	}
-	if err := s.admissible(m); err != nil {
+	if err := s.admissible(m, beside); err != nil {
 		return Checkpoint{}, err
 	}
 	raw, err := record.EncodeClosureCheckpoint(m)
@@ -371,14 +380,14 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 	return *s.current, nil
 }
 
-func (s *Store) admissible(m record.ClosureCheckpoint) error {
+func (s *Store) admissible(m record.ClosureCheckpoint, beside []record.ArtifactRef) error {
 	if m.Cluster != s.cluster || m.Closure != s.closure {
 		return fmt.Errorf("%w: a checkpoint of another closure", ErrRefused)
 	}
 	if (m.Predecessor == nil) != (s.current == nil) || s.current != nil && *m.Predecessor != s.current.Digest {
 		return fmt.Errorf("%w: it does not succeed the current checkpoint", ErrRefused)
 	}
-	for _, ref := range artifacts(m) {
+	for _, ref := range append(artifacts(m), beside...) {
 		if !s.durable[ref] {
 			return fmt.Errorf("%w: artifact %s is not known to be durable", ErrRefused, ref.Name)
 		}

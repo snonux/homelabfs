@@ -8,7 +8,7 @@
 > `internal/checkpoint/closurestore`, `internal/checkpoint/baseline`,
 > `internal/normalnode/checkpoint.go`, `checkpoint_lease.go` or a format below.
 > Sections: the store, publication, archive artifact, `VerifyArchive`, baseline
-> artifact, capture at A, decisions, the survey, evidence for a snapshot barrier
+> artifact, claim artifacts, capture at A, decisions, the survey, evidence for a snapshot barrier
 > (why a daemon refuses one today), default path, tests, not done.
 
 2026-12-22. Only tests with synthetic data have run it: no lab run, and no
@@ -57,7 +57,8 @@ The rule: **a published pointer never names bytes that are not durable.**
    renamed to its name when that is absent, directory synced.
 2. `Publish` refuses a manifest of another closure, one whose `Predecessor` is
    not exactly the current D (absent for the first), and one naming an artifact
-   this store does not know to be durable.
+   this store does not know to be durable. The producer hands it the claim artifacts too,
+   which only the baseline names. Durable is what this store wrote, or read back and verified (`Get`).
 3. The pointer: written to `tmp-<random>`, file synced; the caller's `permit` is
    asked a last time; renamed over `CURRENT`; directory synced.
 
@@ -165,6 +166,33 @@ Not reused, and why: the v1 local baseline (`checkpoint-v1`) binds one stream
 and `apply.Baseline`, not a closure's K; the plain recovery JSON embeds images
 in base64 and would give no separate catalog and payload digest.
 
+### Version 2 and its claim artifacts
+
+Since 2026-12-24 (9d5, 6c4; [design](../design/Core-client-retirement.md#checkpoint-and-restore)). Only the producer beside clients
+writes it, and only with `all_origin_retirement`. Header, catalog and payload are as above, with version 2.
+The **ledgers** are binary, all numbers big-endian; every list ascends strictly and has its count (4) before it:
+
+| Bytes | Field |
+| ---: | --- |
+| 4 + n | the canonical JSON of the state without claims, IDs, objects and allocations |
+| 4 + 17 each | operation ID, state: 1 refused after its reservation, 3 retired. An ID with a claim is always 3 here |
+| 4 + 48 each | object (home, allocation), the operation it was allocated for or zeros |
+| 8 | receipt floor of the image: zero; any other is refused by name until 6c6 |
+| 4 + 120 each | range: authority hash, first and last slot, then length, SHA-256 and chunk root of its claim artifact |
+
+The ranges of one authority join without a gap from slot 1. Those of K's authority are the last ones and end at K. An
+artifact's name is its hash, and its chunk size the constant, as everywhere in the store.
+
+A **claim artifact** has the claims of one range and is written once: magic `HFSNCLMS`, version 1, reserved 0,
+cluster, closure, authority hash, first and last slot, then for each slot in order the length (4) and the
+canonical JSON of its claim. A reader (`Baseline.EachClaim`) takes one artifact at a time and refuses: other bytes
+than the hash says, another range, a claim without its own evidence, a slot that does not name the cut of the one
+before it, an ID that the ledger does not have as retired, and a last claim that is not K's.
+
+- `Baseline.Restore` reads the artifacts through `ClaimsFrom`, checks each claim and keeps none. It needs a view with a permanent
+  ledger. Software before 6c4 refuses version 2 as unknown. Version 1 is read and, without the key, written as before.
+- **Not to be offered to another node** until a resync copies the claim artifacts as well (`hb5`).
+
 ## Capture at A
 
 `ReplicationConfig.Checkpoints` (`normalnode/checkpoint.go`) starts the producer.
@@ -254,7 +282,7 @@ Safest defaults, taken without a question (AGENTS.md):
 - **One volume per baseline.** A's role state has exactly one volume per
   authority; a closure of more is refused (`Unsupported`), not half written.
 - **An unknown baseline version is refused**, never skipped or converted. A new
-  field means version 2.
+  field means a new version.
 - **No checkpoint is deleted**: superseded manifests and artifacts of failed attempts
   stay. The store grows with every checkpoint. Temporary files are removed.
 
@@ -375,7 +403,8 @@ its mutex over the file. They return the same bytes and errors.
 - `internal/journal/segment/origin_source_instance_test.go`;
   `origin_source_hang_test.go`: an append goes on while a read hangs.
 - `internal/checkpoint/baseline/baseline_test.go`: round trip, every single
-  changed byte, every manifest field, consistent but wrong sections.
+  changed byte, every manifest field, consistent but wrong sections. `claims_test.go`: version 2 and the
+  claim artifacts. `internal/normalnode/client_checkpoint_claims_test.go`: their producer and Restore.
 - `internal/logicalview/checkpoint_test.go`: a view restored from the artifact
   alone, same bytes for the same state, refusals.
 

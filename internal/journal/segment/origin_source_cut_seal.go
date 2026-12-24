@@ -52,6 +52,13 @@ func openCutSeal(ctx context.Context, backend Backend, stream record.OriginStrea
 // would end, that seal was due, and data is its beginning. A frame behind the instance
 // means that the seal was whole once: then it is damage. So is a confirmed frame that is
 // missing, or another one in its place.
+//
+// That no frame lies behind the instance is known from s's limits alone (X4). It is exact
+// with the limits that the copy was written with: a frame behind did not fit, so the read
+// ends there. With larger ones the first frame behind can pass for the instance's last. Then
+// a seal that a fault of the disk shortened to its first bytes, before they name the last
+// frame, passes for a cut one, and the copy goes on with another seal. No frame suffers. The
+// daemon always uses the hard maximum; a key for these limits must think of this first.
 func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, data []byte, confirmed *record.NormalRef) error {
 	index := layout.seals[len(layout.seals)-1]
 	layout.seals = layout.seals[:len(layout.seals)-1]

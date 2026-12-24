@@ -261,7 +261,7 @@ func TestCatchUpCopyCutShort(t *testing.T) {
 }
 
 // The same for the seal of an instance: B's log names the seal, C's stream goes on, and
-// each later start names what lies set aside.
+// each later start names what lies set aside, or that it cannot be listed (X3).
 func TestCatchUpCutSeal(t *testing.T) {
 	limits := segment.OriginLimits{Instance: segment.Limits{Segments: 8, Bytes: 1 << 20}, Instances: 32}
 	c := newCatchUpWorldWith(t, 91, CatchUpOptions{Interval: time.Millisecond}, limits, func(*catchUpWorld) {})
@@ -299,6 +299,11 @@ func TestCatchUpCutSeal(t *testing.T) {
 	c.until("C's stream after the reinstall", copied(9))
 	restart()
 	if !c.reported(roleB, "cut writes kept: ") || !c.reported(roleB, "1 ends of cut writes") {
+		t.Fatalf("B says %q", c.reports[roleB])
+	}
+	c.disks[roleB].noEvidence.Store(true)
+	restart()
+	if !c.reported(roleB, "is unknown; the copy itself is open") || !copied(9)() {
 		t.Fatalf("B says %q", c.reports[roleB])
 	}
 }
