@@ -472,8 +472,8 @@ delegation; the owner may override**:
   completes the floor unchanged. **Owner flag (review round 1):** when the
   floor is already non-empty, P1a implies etcd lost an allocation (an
   S02-like etcd restore), and quarantining would be the more conservative
-  rule; it is not adopted here. Any other error, or no reader, is
-  `WAITING(coordination)`. A grant naming another cluster, volume or
+  rule; it is not adopted here. etcd out of reach, or no reader, is
+  `WAITING(coordination)`; any other error is [an error](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5). A grant naming another cluster, volume or
   generation quarantines. In the counter-floor row of P2, a missing grant
   for any volume refuses with `SUPERSEDED`.
 - **Not in RC07.** No kind-16 codec (P1 rejects a stream site). The

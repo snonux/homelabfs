@@ -338,7 +338,7 @@ func closeRights(ctx context.Context, c Closure, p record.TransitionPromise, res
 			if err := keepPromise(ctx, c, p, res); err != nil || res.Outcome != Done {
 				return err
 			}
-			return fmt.Errorf("%w: %s answered %d", ErrNotYet, r.Domain().Key, reply.Answer)
+			return fmt.Errorf("participant: %s answered %d under a kept promise", r.Domain().Key, reply.Answer)
 		}
 		res.Rights = append(res.Rights, Right{r.Domain().Kind, reply.Frontier})
 	}

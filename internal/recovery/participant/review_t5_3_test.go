@@ -62,19 +62,30 @@ func (b badGrant) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error
 	return coord.Allocation{}, b.err
 }
 
-// Finding 6. ErrNotYet means that etcd is away. The same comes when etcd answers, but refuses or has a damaged record, and that does not pass by itself.
-func TestReviewT53ShowsADeniedGrantLooksLikeAWait(t *testing.T) {
+// Finding 6. ErrNotYet means that etcd is away. What etcd refuses, and a damaged record, has another name, as it does not pass by itself;
+// also when the start of the node met it, and the floor is incomplete for that reason.
+func TestReviewT53ADeniedGrantIsNoWait(t *testing.T) {
 	first, a := launch(nodeC, life1), authority(0x20)
-	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{epoch: map[byte]uint64{0x20: 5}}, a)
-	for _, g := range []error{coord.ErrDenied, coord.ErrUnavailable} {
-		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d.rights[0].Domain(), Predecessor: a, Store: d.promises, Grants: badGrant{g}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pr, _ := record.DecodeTransitionPromise(onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1).Closes[0].Promise)
-		res := Result{Predecessor: hashOf(t, a), Outcome: Done}
-		if err := keepPromise(t.Context(), Closure{Authority: a, Rights: []*fence.Participant{p}}, pr, &res); !errors.Is(err, ErrNotYet) {
-			t.Fatalf("%v: cured? turn this test round: %v", g, err)
+	pr, err := record.DecodeTransitionPromise(onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1).Closes[0].Promise)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for g, want := range map[error]error{coord.ErrDenied: promise.ErrGrantDenied, errors.New("damaged"): promise.ErrGrantUnreadable, coord.ErrUnavailable: ErrNotYet} {
+		for _, incomplete := range []bool{false, true} {
+			grants := &etcd{epoch: map[byte]uint64{0x20: 5}, down: incomplete}
+			d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, grants, a)
+			if incomplete {
+				_, _ = d.promises.Startup(t.Context(), promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}, nil, badGrant{g})
+			}
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d.rights[0].Domain(), Predecessor: a, Store: d.promises, Grants: badGrant{g}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := Result{Predecessor: hashOf(t, a), Outcome: Done}
+			err = keepPromise(t.Context(), Closure{Authority: a, Rights: []*fence.Participant{p}}, pr, &res)
+			if !errors.Is(err, want) || errors.Is(err, ErrNotYet) != (want == ErrNotYet) || errors.Is(err, ErrNever) {
+				t.Fatalf("%v, incomplete %v: %v", g, incomplete, err)
+			}
 		}
 	}
 }

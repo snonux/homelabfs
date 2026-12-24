@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -137,7 +138,7 @@ func TestOrderCounterFloor(t *testing.T) {
 	t.Run("no coordination", func(t *testing.T) {
 		s, _ := setup(t)
 		mustPromise(t, s, pred, promiseFor(t, pred, 9, 9, 9, 1), nil, WaitingCoordination)
-		mustPromise(t, s, pred, promiseFor(t, pred, 9, 9, 9, 1), &grants{err: errors.New("down")}, WaitingCoordination)
+		mustPromise(t, s, pred, promiseFor(t, pred, 9, 9, 9, 1), &grants{err: coord.ErrUnavailable}, WaitingCoordination)
 	})
 	for name, mut := range map[string]func(g *grants){
 		"grant epoch moved":   func(g *grants) { g.set(vol2, id(0x51), 10, 9) },

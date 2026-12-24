@@ -478,7 +478,8 @@ floor** (P1c) from that grant, treats every older authority as closed and
 continues only as a recovery-only participant. It never invents promise
 bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
 is S02 and needs a new generation). If etcd is unreachable, the startup floor
-cannot be completed and the result is `WAITING(coordination)`. No
+cannot be completed and the result is `WAITING(coordination)`. A read that etcd denies, a refused
+certificate and a damaged grant complete it neither, but have a name of their own. No
 old-authority grant, acceptance, choice or receipt is accepted while the
 floor is incomplete. So restoring an older local disk never establishes a
 lower promise, as the v1 rule requires.
@@ -522,11 +523,12 @@ explicitly that there is none. That statement is no evidence of class 1, which t
 **No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
 stopped stays stopped. The message for it comes with T6.
 
-- *Not yet* (`ErrNotYet`): etcd is away, or the startup floor is not complete. The same request may be sent again.
+- *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
 - *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise
   or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
   not fit into one answer: the attempt goes to `QUARANTINED`, as after a conflict.
-- Any other error (damage, a failed write) says neither. A person looks.
+- Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read, or refuses the certificate), `ErrGrantUnreadable` (the grant is
+  damaged). The last two also when the startup floor is incomplete for that reason.
 
 **Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root, written like a promise file (temporary file, sync,
 rename, sync of the directory), never rewritten or removed, at most 4,096. One store at a time holds the lock of `participant-v1`; a second
