@@ -469,7 +469,7 @@ override.*
    reads like a shorter one, and an answered COMMIT would become an ABORT. A
    holder that cannot be asked is not gone, so recovery waits. Only a launch that
    is positively ended, or a holder that reports its RAM lost, is listed in
-   `Gone`; its origins' journals are then taken at the caller's word. A copy
+   `Gone`; its origins' journals are then held against the disks (point 9). A copy
    names the launch that sealed it. A launch that is not A or B of the authority,
    such as a holder that restarted with empty RAM, has nothing to seal
    (`ErrLost`), and its copy does not count. A copy without the choice of a known
@@ -488,6 +488,15 @@ override.*
 8. **Waiting and quarantine.** Missing evidence decides nothing
    (`UNAVAILABLE`). Conflicting evidence is `STALE` and quarantines. A chain with
    kind 46, kind 47 or an ordinary kind 3 grant is refused (`UNSUPPORTED`).
+9. **The other disks** (`Witnesses`, 2026-12-24). An origin's own disk never decides
+   alone that a grant has no choice, or that there was no later grant: every grant goes
+   through `selection.Select`
+   ([A seal can end too early](../Takeover/01-recovery-unit-and-restart.md#t2-short-seal)).
+   Unless each origin has the copy of point 6, recovery needs the sealed disk of every
+   admitted node and the grants in A's durable ledger; without one of them it waits. If
+   a node's disk is gone and a copy replaces its journal, a grant without a choice
+   waits. An answered transaction can still be missing without an error if nothing on
+   any disk that is left names what its origin lost, A's unsynced ledger included.
    Floors and tombstones hold from the successor's first moment, and it issues
    each of them again.
 9. **Reads.** The successor's view starts at the first baseline with every

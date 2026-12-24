@@ -61,11 +61,12 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 	for _, node := range c.authority.Admitted {
 		i := slices.IndexFunc(out.Disks, func(d selection.Disk) bool { return d.Node == node })
 		switch {
-		case i >= 0 && copied(node):
-			out.Disks[i] = c.complete(out.Disks[i])
 		case i >= 0:
 			if err := c.whole(out.Disks[i]); err != nil {
 				return nil, err
+			}
+			if copied(node) {
+				out.Disks[i] = c.complete(out.Disks[i])
 			}
 		case all:
 			out.Disks = append(out.Disks, c.complete(selection.Disk{Node: node}))
@@ -96,7 +97,8 @@ func (c *lineage) complete(d selection.Disk) selection.Disk {
 	return d
 }
 
-// whole refuses a journal without a frame that its sealed disk has.
+// whole refuses a journal, with the copy of it if there is one, that is without a frame of
+// its sealed disk.
 func (c *lineage) whole(d selection.Disk) error {
 	for _, e := range d.Ends {
 		have := map[uint64]record.NormalRef{}
