@@ -226,7 +226,13 @@ func TestSignalsDoNotEndTheGuard(t *testing.T) {
 			if err := syscall.Kill(os.Getpid(), s); err != nil {
 				t.Fatal(err)
 			}
-			err := exec.Command("/bin/sh", "-c", `kill -"$0" $$; exit 0`, unix.SignalName(s)[3:]).Run()
+			// No shell in between: bash ignores SIGQUIT whatever it inherits. Start returns
+			// only after the child runs its own program.
+			child := exec.Command("sleep", "20")
+			if err := errors.Join(child.Start(), child.Process.Signal(s)); err != nil {
+				t.Fatal(err)
+			}
+			err := child.Wait()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != s {
 				t.Errorf("a child with %v: %v", s, err)
