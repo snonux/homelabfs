@@ -521,6 +521,8 @@ func TestOtherOperationsAreNotBuilt(t *testing.T) {
 		want := "is not built"
 		if slices.Contains(probeOperations, operation) { // built, and off unless the plan says so
 			want = "is off: the plan does not set live.guest_writes"
+		} else if operation == "L10" {
+			want = "is off: the plan does not set live.failed_run"
 		}
 		if err != nil || !r.Terminal || r.Success || len(r.Checks) != 0 || !strings.Contains(r.Message, want) || len(l.calls(t)) != 0 {
 			t.Errorf("%s: %+v, %v", operation, r, err)

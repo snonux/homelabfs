@@ -30,6 +30,7 @@ func TestSealOfALaunchThatIsNoHolderProvesNothing(t *testing.T) {
 
 // The same copy handed to Recover all the same, for every length of A's journal.
 func TestRecoverRefusesACopyThatIsNotTheHolders(t *testing.T) {
+	t.Parallel()
 	w := ended(t, scenarios[1])
 	in := w.input(w.next(w.la, w.lb))
 	at := slices.IndexFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == w.la.Node })
@@ -136,6 +137,7 @@ func TestRecoverCountsEvidenceForItsOwnAuthorityOnly(t *testing.T) {
 // The copies that a recovery hands on carry its whole history: with them alone
 // a later recovery reads the same one, at every point where A can die.
 func TestTheKeptCopiesCarryTheWholeHistory(t *testing.T) {
+	t.Parallel()
 	probe := scenarios[1].begin(t)
 	more := 0
 	for _, at := range probe.states(probe.choices) {

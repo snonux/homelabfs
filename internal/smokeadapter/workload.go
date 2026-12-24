@@ -74,6 +74,9 @@ func operationPath(req labrunner.SmokeRequest) string {
 // nfsNames are what an NFS client makes of a removed file that is still open.
 const nfsNames = ".nfs*"
 
+// cutDirectory is the only directory in an only_if_cut.
+const cutDirectory = "directory"
+
 // operationOf follows tools/lab/smoke-probe.py; TestProbeWritesWhatTheRecordSays compares.
 func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) operation {
 	o := operation{PlanHash: req.PlanHash, Step: req.Step.ID, Operation: req.Operation, Volume: req.Volume, Directory: "hfs-smoke-" + req.Plan.RunID + "-" + req.Operation,
@@ -89,7 +92,7 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 		o.Files = append(o.Files, f)
 	case "L03":
 		o.Files = append(o.Files, file("b", "fi"))
-		o.OnlyIfCut = append(o.OnlyIfCut, "directory", "a", "link", nfsNames)
+		o.OnlyIfCut = append(o.OnlyIfCut, cutDirectory, "a", "link", nfsNames)
 	case "L04":
 		f := file("private", "private")
 		f.Owner, f.Mode = own, "0600"
