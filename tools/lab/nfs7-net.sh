@@ -60,7 +60,15 @@ MAC=58:9c:fc:0a:55:02
 
 APPLY=0 RUN='' EXPECT_SLOT='' CONF_SHA='' PIN_CLEAR=0 KEEP_SWITCH=0
 
+# usage: a window's line as it always was. A canary (task rk5: a run named
+# canary-YYYYMMDD-rN) only reads here: the switch and Rocky's second card are
+# the window's and stay; its own line only for a name that begins like one.
 usage() {
+	case $RUN in canary*)
+		echo "Usage: nfs7-net.sh status --run canary-YYYYMMDD-rN" >&2
+		exit 2
+		;;
+	esac
 	echo "Usage: nfs7-net.sh {dry-run|switch-apply|nic-apply|rollback|undo-check|status} --run nfs7-YYYYMMDD-rN [--apply] [--expect-slot SLOT:FUNCTION] [--conf-sha SHA] [--pin-clear] [--keep-switch]" >&2
 	exit 2
 }
@@ -107,7 +115,8 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
+	case $RUN:$ACTION:$APPLY in canary-*:status:0 | nfs7-*) ;; *) refuse "a canary only reads here (status): the switch and Rocky's second card are the window's" ;; esac
 	case $EXPECT_SLOT in '' | [0-9]:[0-7] | [12][0-9]:[0-7] | 3[01]:[0-7]) ;; *) usage ;; esac
 	case $CONF_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#CONF_SHA} = 64 ] || usage ;; esac
 	KEEP=$KEEP_BASE/$RUN

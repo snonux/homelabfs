@@ -238,9 +238,15 @@ parse() {
 		shift
 	done
 	[ -z "$FROM" ] || [[ $FROM =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ && $FROM != "$RUN" ]] || usage
-	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
 	# Absolute: the lock and owed name this folder from anywhere.
-	E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
+	if [[ $ACTION == close-line && $RUN =~ ^canary-([0-9]{8})-(r[0-9]{1,3})$ ]]; then
+		# A canary's cut journal line is closed here too (fence-owed.sh, task
+		# rk5); no other action of the window takes a canary.
+		E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-canary-${BASH_REMATCH[2]}}")
+	else
+		[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
+		E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
+	fi
 	[ "$APPLY" = 0 ] || AF=(--apply)
 	mkdir -p "$E"
 }
@@ -2255,8 +2261,8 @@ close_line_ok() {
 	journal_debt "$E" | grep -qx "line $LINE" ||
 		die "line $LINE of $E/journal is no line that cannot be read (owed names those): nothing was done"
 }
-# close_line: a person's end of a journal line that cannot be read, a window's or
-# a gate's (review round 3, H1). It changes no host and decides nothing: the
+# close_line: a person's end of a journal line that cannot be read, a window's,
+# a gate's or a canary's (review round 3, H1; task rk5). It changes no host and decides nothing: the
 # person read that line and those around it, looked at Rocky and f3, and decided
 # what it was (a start of Rocky by hand, if it was a stop: vms.sh's own rules).
 # The line stays as it is; "closed-by-hand line N" says that it was read by hand.

@@ -45,6 +45,12 @@
 # name is refused and left alone. Journal:
 # /var/tmp/hfs-nfs7-keep/RUN/jail.journal ("intent", then "result").
 # Exit status: 0 done, 1 failed (STOP), 2 refused or usage, 3 pinned.
+#
+# A canary (task rk5, docs/design/Canary-plan.md) is a run named
+# canary-YYYYMMDD-rN. Every path is made from the run name as for a window, so
+# its root is /var/tmp/hfs-nfs7-canary-YYYYMMDD-rN: there the canary's dataset
+# is mounted before `apply`, which keeps a directory that exists. Nothing else
+# differs, and for a run named nfs7-* nothing differs at all.
 set -eu
 
 ROOT=
@@ -61,8 +67,11 @@ GONE_S=10
 
 APPLY=0 RUN='' BIN_SHA='' PIN_CLEAR=0
 
+# usage: a window's line as it always was; the canary's form only for a name
+# that begins like one.
 usage() {
-	echo "Usage: nfs7-jail.sh {dry-run|apply|verify|self-test|rollback|status} --run nfs7-YYYYMMDD-rN [--apply] [--bin-sha SHA256] [--pin-clear]" >&2
+	case $RUN in canary*) form=canary-YYYYMMDD-rN ;; *) form=nfs7-YYYYMMDD-rN ;; esac
+	echo "Usage: nfs7-jail.sh {dry-run|apply|verify|self-test|rollback|status} --run $form [--apply] [--bin-sha SHA256] [--pin-clear]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -101,7 +110,7 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
 	case $BIN_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#BIN_SHA} = 64 ] || usage ;; esac
 	KEEP=$KEEP_BASE/$RUN
 	JOURNAL=$KEEP/jail.journal

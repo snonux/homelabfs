@@ -23,7 +23,8 @@
 # its inputs, only read-only checks run):
 #   volume-init --bin-sha S   W4: /var/tmp/hfs-nfs7-RUN/N (0700), node-init,
 #                             config (0600, 172.31.254.1:32049 for client
-#                             172.31.254.2, 64 MiB), volume-init
+#                             172.31.254.2, 64 MiB; for a canary also
+#                             "metrics":true), volume-init
 #   start [--refuse-all]      a new lifetime under daemon(8); waits for the
 #                             ready line and checks it declares
 #                             fail_for_good (and refuse_all for --refuse-all,
@@ -71,6 +72,13 @@
 # Journal /var/tmp/hfs-nfs7-RUN/serve.journal ("intent", then "result");
 # signals are also WATCHDOG lines in /var/tmp/hfs-nfs7-RUN/watchdog.log.
 # Exit status: 0 done, 1 failed (STOP), 2 refused or usage, 3 pinned.
+#
+# A canary (task rk5, docs/design/Canary-plan.md) is a run named
+# canary-YYYYMMDD-rN. Its paths are made from the run name as a window's
+# (/var/tmp/hfs-nfs7-canary-YYYYMMDD-rN), and the configuration that
+# volume-init writes for it has one more key, "metrics":true: the canary's
+# watcher reads `homelabfs metrics` and `health`. For a run named nfs7-* the
+# configuration and everything else are as before.
 set -eu
 
 ROOT=
@@ -113,8 +121,11 @@ held_s() {
 
 APPLY=0 RUN='' NAME='' BIN_SHA='' PIN='' MODE=run AFTER='' VERDICT='' PINOP=''
 
+# usage: a window's line as it always was; the canary's form only for a name
+# that begins like one.
 usage() {
-	echo "Usage: nfs7-serve.sh ACTION --run nfs7-YYYYMMDD-rN --name NAME [--apply] [--bin-sha S] [--refuse-all] [--pin clear|held] [--then-refuse-all|--restart|--g8] [--passed|--failed] [--set|--clear]" >&2
+	case $RUN in canary*) form=canary-YYYYMMDD-rN ;; *) form=nfs7-YYYYMMDD-rN ;; esac
+	echo "Usage: nfs7-serve.sh ACTION --run $form --name NAME [--apply] [--bin-sha S] [--refuse-all] [--pin clear|held] [--then-refuse-all|--restart|--g8] [--passed|--failed] [--set|--clear]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -162,7 +173,9 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^nfs7-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
+	# What a canary's configuration has more than a window's, and how a dry run names it.
+	case $RUN in canary-*) MORE_KEYS=',"metrics":true' MORE_SAID=', metrics on' ;; *) MORE_KEYS='' MORE_SAID='' ;; esac
 	case $ACTION in pin) ;; *) printf '%s\n' "$NAME" | grep -Eq '^[a-z0-9][a-z0-9-]{0,31}$' || usage ;; esac
 	case $PIN in '' | clear | held) ;; *) usage ;; esac
 	RUNDIR=$BASE/hfs-nfs7-$RUN
@@ -593,13 +606,13 @@ volume_init() {
 	fi
 	journal "intent volume-init"
 	cmd mkdir -m 0700 "$VOL"
-	[ "$APPLY" = 1 ] || { say "+ node-init, config (0600, $LISTEN for $CLIENT, $LOGICAL bytes), volume-init --disposable-validation"; return 0; }
+	[ "$APPLY" = 1 ] || { say "+ node-init, config (0600, $LISTEN for $CLIENT, $LOGICAL bytes$MORE_SAID), volume-init --disposable-validation"; return 0; }
 	printf '%s\n' "$BIN_SHA" >"$RUNDIR/bin.sha256"
 	node=$(jexec "$JAIL" "$JBIN" node-init --control "/$NAME/control" | sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p')
 	[ -n "$node" ] || fail "node-init gave no node_id"
 	volume=$(uuidgen | tr 'A-F' 'a-f')
-	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"/%s/control","volume_dir":"/%s/volume","mountpoint":"/%s/fuse-unused",\n "nfs_listen":"%s","nfs_client":"%s","nfs_logical_bytes":%s}\n' \
-		"$node" "$volume" "$NAME" "$NAME" "$NAME" "$LISTEN" "$CLIENT" "$LOGICAL" >"$CONFIG")
+	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"/%s/control","volume_dir":"/%s/volume","mountpoint":"/%s/fuse-unused",\n "nfs_listen":"%s","nfs_client":"%s","nfs_logical_bytes":%s%s}\n' \
+		"$node" "$volume" "$NAME" "$NAME" "$NAME" "$LISTEN" "$CLIENT" "$LOGICAL" "$MORE_KEYS" >"$CONFIG")
 	jexec "$JAIL" "$JBIN" volume-init --config "$JCONFIG" --disposable-validation >"$VOL/init.log" 2>&1 || { journal "result volume-init rc=1"; fail "volume-init (see $VOL/init.log)"; }
 	journal "result volume-init rc=0"
 	say "PASS volume-init $VOL"
