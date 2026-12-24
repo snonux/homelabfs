@@ -39,6 +39,27 @@ type ReplicationLag struct {
 	Retention  *Retention  `json:"retention,omitempty"`
 	Ledger     *Ledger     `json:"ledger,omitempty"`
 	Retirement *Retirement `json:"retirement,omitempty"`
+	Etcd       *EtcdWatch  `json:"etcd,omitempty"`
+}
+
+// EtcdWatch is what a node with all_origin_etcd_watch last saw of etcd. It admits, stops and
+// proves nothing (docs/spec/Replication-protocol-W1-config.md, "Etcd watch"). State is
+// UNKNOWN before the first round, ANSWERS, NO_ANSWER, NO_QUORUM (a member answers, but not
+// with a quorum) or UNREADABLE (this node may not read the keys, or not understand them).
+// Since is when a round first found it, Checked the end of the last round. Authority is
+// UNKNOWN, NOT_INSTALLED (this node runs under none), NONE (etcd names none), SAME, OTHER or
+// ALLOCATION (etcd names no other, but has an allocation that is not the one this node runs
+// under), as of AuthorityRead, the last read with a quorum. Named is the hash of the OTHER
+// authority or the configuration of the ALLOCATION, Epoch that of etcd's allocation.
+type EtcdWatch struct {
+	State          string `json:"state"`
+	Since          string `json:"since"`
+	Checked        string `json:"checked,omitempty"`
+	Authority      string `json:"authority"`
+	AuthoritySince string `json:"authority_since"`
+	AuthorityRead  string `json:"authority_read,omitempty"`
+	Named          string `json:"named,omitempty"`
+	Epoch          uint64 `json:"epoch,omitempty"`
 }
 
 // Retirement is what A's view gave up of the finished slots, with all_origin_retirement.

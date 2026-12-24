@@ -221,6 +221,22 @@ func (r *Replication) InstalledAuthority() (record.UUID, record.Hash, bool) {
 	return r.authority.Closure, r.hash, true
 }
 
+// InstalledVolume returns volume as the installed authority has it and that
+// authority's hash, or false without an authority that has it.
+func (r *Replication) InstalledVolume(volume record.UUID) (v record.NormalVolume, hash record.Hash, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.authority == nil {
+		return v, hash, false
+	}
+	for _, v := range r.authority.Volumes {
+		if v.Volume == volume {
+			return v, r.hash, true
+		}
+	}
+	return v, hash, false
+}
+
 // forgetStatusLocked forgets the gate's status of the installed closure and
 // of closure unless hash is the authority already installed (8z4 review
 // round 1, B1). A status describes a restart under one authority; after A's
