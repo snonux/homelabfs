@@ -313,7 +313,11 @@ demands:
   container of the running root dataset (`pool/ROOT`), with `sync=standard`,
   `canmount=on` and `readonly=off`; and two different pools;
 - a readable store and copy with the same valid allowlist; for each enrolled VM
-  records that agree and an equal copy; no tombstone of another VM.
+  records that agree and an equal copy; no tombstone of another VM;
+- the installed helper, if there is one, is the one of the running `hfs-fence`.
+
+It also prints the SHA-256 of both installed programs. Nothing else compares them after
+the installation, so [compare them](../lab/Fence-store.md#replace-the-programs) by hand.
 
 It never opens the attestation key. The broker compares the key with the
 allowlist when it starts. The check cannot see whether the store's dataset, and

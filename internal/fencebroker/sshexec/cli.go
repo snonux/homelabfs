@@ -2,6 +2,8 @@ package sshexec
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -155,10 +157,43 @@ func (c cli) storeCheck(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	differs, err := c.programs(store)
+	if err != nil {
+		return err
+	}
+	if differs {
+		failed++
+	}
 	if failed > 0 {
 		return fmt.Errorf("%w: %d failed; nothing was changed", filestore.ErrInstall, failed)
 	}
 	return nil
+}
+
+// programs prints the digests of the two installed programs, which neither GUARD
+// nor an enrolment shows for hfs-fence, and reports whether the helper is another
+// than this program's. The programs come later than the store, so a missing one is
+// said but is no failure.
+func (c cli) programs(store string) (differs bool, err error) {
+	for _, name := range []string{"hfs-fence-host", "hfs-fence"} {
+		what := "program bin/" + name
+		b, err := os.ReadFile(filepath.Join(store, "bin", name)) //nolint:gosec // the operator's store
+		sum := sha256.Sum256(b)
+		digest := hex.EncodeToString(sum[:])
+		line := "ok    " + what + ": SHA-256 " + digest
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			line = "none  " + what + ": not installed"
+		case err != nil:
+			differs, line = true, fmt.Sprintf("FAIL  %s: %v", what, err)
+		case name == "hfs-fence-host" && digest != HelperSHA256():
+			differs, line = true, fmt.Sprintf("FAIL  %s: SHA-256 %s, this program's helper is %s", what, digest, HelperSHA256())
+		}
+		if _, err := fmt.Fprintln(c.out, line); err != nil {
+			return differs, err
+		}
+	}
+	return differs, nil
 }
 
 func (c cli) exercise(ctx context.Context, args []string) error {
