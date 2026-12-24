@@ -268,16 +268,42 @@ class Probe:
         resource.setrlimit(resource.RLIMIT_FSIZE, (min(v["max_bytes"], 1 << 20),) * 2)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
+    def read_back(self, name, limit):
+        """Sync a file and read it from the server, not from the pages that this guest wrote.
+
+        An NFS client keeps those over close and open, so a read alone would find
+        good what the server did not keep. The kernel drops only what is clean, so
+        the sync comes first. The adapter compares with the owner's journal besides.
+        """
+        with open(name, "rb", buffering=0) as source:
+            os.fsync(source.fileno())
+            os.posix_fadvise(source.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            data = b""
+            while len(data) < limit:
+                more = source.read(limit - len(data))
+                if not more:
+                    break
+                data += more
+        return data
+
+    def sync_directory(self):
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def bytes_io(self):
         data = hashlib.sha256(self.request["plan_hash"].encode()).digest() * 128
-        self.reserve(10, len(data) * 2)
+        self.reserve(12, len(data) * 2)
         uid, gid = self.live["uid"], self.live["gid"]
         with open("payload", "xb", buffering=0) as out:
             out.write(data)
             os.fsync(out.fileno())
+        actual = self.read_back("payload", len(data) + 1)
         with open("payload", "rb", buffering=0) as source:
-            actual = source.read(len(data) + 1)
             os.fchown(source.fileno(), uid, gid)
+            os.fsync(source.fileno())
         owner = os.stat("payload")
         self.check("write-fsync-reopen-checksum", actual == data)
         # The first step that writes shows that numbers pass unchanged: no squash, no mapping.
@@ -285,25 +311,27 @@ class Probe:
         self.history.append({"sha256": hashlib.sha256(actual).hexdigest(), "length": len(actual), "uid": owner.st_uid, "gid": owner.st_gid})
 
     def semantics(self):
-        self.reserve(28, 128)
+        self.reserve(40, 128)
         os.mkdir("directory")
         os.rmdir("directory")
         self.check("mkdir-rmdir", not os.path.exists("directory"))
-        with open("a", "xb") as out:
-            out.write(b"first")
-        with open("b", "xb") as out:
-            out.write(b"second")
+        for name, data in (("a", b"first"), ("b", b"second")):
+            with open(name, "xb", buffering=0) as out:
+                out.write(data)
+                os.fsync(out.fileno())
         os.replace("a", "b")
+        self.sync_directory()
         with open("b", "rb+") as out:
             self.check("rename-replace", out.read() == b"first")
             out.truncate(2)
             out.seek(0)
-            self.check("truncate", out.read() == b"fi")
+            self.check("truncate", out.read() == b"fi" and self.read_back("b", 3) == b"fi")
         os.link("b", "link")
         self.check("hardlink", os.stat("b").st_ino == os.stat("link").st_ino and os.stat("b").st_nlink == 2)
         with open("link", "rb") as source:
             os.unlink("link")
             self.check("unlink-open", source.read() == b"fi")
+        self.sync_directory()
 
     def child(self, action):
         child = Child(self)
@@ -315,16 +343,20 @@ class Probe:
             raise
 
     def permissions(self):
-        self.reserve(20, 32)
+        self.reserve(28, 32)
         if os.geteuid() != 0:
             raise RuntimeError("permission probe requires root to select both numeric test identities")
         uid, gid, denied = self.live["uid"], self.live["gid"], self.live["denied_uid"]
         if min(uid, gid, denied) <= 0 or uid == denied:
             raise RuntimeError("unsafe numeric identities")
-        with open("private", "xb") as out:
+        with open("private", "xb", buffering=0) as out:
             out.write(b"private")
-        os.chown("private", uid, gid)
-        os.chmod("private", 0o600)
+            os.fchown(out.fileno(), uid, gid)
+            os.fchmod(out.fileno(), 0o600)
+            os.fsync(out.fileno())
+        self.sync_directory()
+        if self.read_back("private", 8) != b"private":
+            raise RuntimeError("the server kept another content")
         st = os.stat("private")
         self.check("uid-gid-mode", (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (uid, gid, 0o600))
         os.chmod(".", 0o755)
@@ -347,7 +379,7 @@ class Probe:
         self.check("denied-access", self.child(lambda: access(denied, False)))
 
     def locking(self):
-        self.reserve(30, 16384)
+        self.reserve(32, 16384)
         with open("locked", "xb+") as out:
             for name, acquire, release in (
                 ("flock-contention", lambda f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB), lambda f: fcntl.flock(f, fcntl.LOCK_UN)),
@@ -381,13 +413,12 @@ class Probe:
                 mapping[:4] = b"mmap"
                 mapping.flush()
             os.fsync(out.fileno())
-        with open("locked", "rb") as source:
-            self.check("mmap-flush-sync", source.read(4) == b"mmap")
+        self.check("mmap-flush-sync", self.read_back("locked", 4097) == b"mmap" + bytes(4092))
 
     def databases(self):
         # Fixed four tiny transactions and 8-page main databases. Reserve a
         # conservative 1 MiB of logical I/O for journal/WAL/checkpoint traffic.
-        self.reserve(96, 1 << 20)
+        self.reserve(100, 1 << 20)
         for mode, check in (("DELETE", "sqlite-delete-full"), ("WAL", "sqlite-wal-full")):
             path = "database-" + mode
             connection = sqlite3.connect(path, timeout=0.2)
@@ -405,6 +436,7 @@ class Probe:
                 self.check(check, True)
             finally:
                 connection.close()
+            self.read_back(path, 1)  # so that SQLite does not check the pages that it wrote
             connection = sqlite3.connect(path, timeout=0.2)
             try:
                 if (connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
@@ -415,15 +447,14 @@ class Probe:
         self.check("sqlite-reopen-integrity", True)
 
     def mix(self):
-        self.reserve(64, 16 * 1024)
+        self.reserve(80, 16 * 1024)
         for i in range(8):
             data = hashlib.sha256((self.request["plan_hash"] + str(i)).encode()).digest() * 16
             with open("mixed-" + str(i), "xb", buffering=0) as out:
                 out.write(data)
                 os.fsync(out.fileno())
-            with open("mixed-" + str(i), "rb", buffering=0) as source:
-                if source.read(513) != data:
-                    raise RuntimeError("mixed I/O checksum mismatch")
+            if self.read_back("mixed-" + str(i), 513) != data:
+                raise RuntimeError("mixed I/O checksum mismatch")
         self.check("bounded-mix", True)
 
     def run(self):

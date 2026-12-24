@@ -72,10 +72,13 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+	NamelessEnd    bool // logicalview.Config.NamelessEnd of A's view (key all_origin_nameless_end)
 
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
 	planner func(*fsservice.LogicalPlanner) sequencer.Planner
+	// room is the write floor of the client path, or nil.
+	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc

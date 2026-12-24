@@ -205,14 +205,17 @@ func PlanGuard(p Pins, broker Reader, plan em.Plan) (uint64, [32]byte, error) {
 }
 
 // noResolver and noGuards satisfy codec.NewVerifier; this package calls
-// only Check and does coverage and guard continuity itself.
+// only Check. It does the coverage itself and asks fencebroker.FirstCheck, the rule of
+// Broker.Current, about the guard.
 type noResolver struct{}
 
 func (noResolver) Resolve(record.Hash) ([]byte, error) { return nil, errors.New("unused") }
 
 type noGuards struct{}
 
-func (noGuards) Current(record.UUID, codec.GuardBinding) error { return errors.New("unused") }
+func (noGuards) Current(record.UUID, codec.NodeLaunch, codec.GuardBinding) error {
+	return errors.New("unused")
+}
 
 // binding is what every request of this evidence must carry, resolved
 // from the Plan itself.
@@ -352,12 +355,8 @@ func (v *verifier) one(cv *codec.Verifier, allow codec.Allowlist, raw []byte, la
 	case s.Body.HostBoot != record.UUID(v.pins.HostBoot):
 		return VMGuard{}, refuse("attested on another host boot")
 	}
-	g, err := fencebroker.ReadGuard(v.broker, vm, codecLaunch(launch))
-	if err != nil {
-		return VMGuard{}, refuse("guard: %v", err)
+	if err := fencebroker.FirstCheck(v.broker, vm, codecLaunch(launch), s.Body.Guard); err != nil {
+		return VMGuard{}, refuse("guard: %w", err)
 	}
-	if g != s.Body.Guard {
-		return VMGuard{}, refuse("tombstone of VM %v is at revision %d, attested %d", vm, g.Revision, s.Body.Guard.Revision)
-	}
-	return VMGuard{VM: vm, Guard: g}, nil
+	return VMGuard{VM: vm, Guard: s.Body.Guard}, nil
 }

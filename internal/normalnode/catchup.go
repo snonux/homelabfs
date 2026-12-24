@@ -204,7 +204,9 @@ func (c *CatchUp) run(ctx context.Context) {
 // askRoom asks the disk of the journals for its space, for the admin socket.
 func (c *CatchUp) askRoom(ctx context.Context) {
 	if c.o.Space != nil {
-		c.room.Store(adminArchiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), time.Now()))
+		room := adminArchiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), time.Now())
+		room.Floor = c.roles.room.floor()
+		c.room.Store(room)
 	}
 }
 
@@ -247,7 +249,9 @@ func (c *CatchUp) step(ctx context.Context) {
 	if cerr != nil {
 		return
 	}
-	c.transport.roomAgain(func(s record.OriginStream) bool { return r.receiver.Status(s).State != receiver.StateCapped })
+	c.transport.roomAgain(func(s record.OriginStream) bool {
+		return r.receiver.Status(s).State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
+	})
 	c.transport.push(ctx, checkpoints)
 }
 
@@ -321,7 +325,10 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Covered:        covered,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
-		Permitted: func() bool { return c.repl.auth.Closed(a) == nil }})
+		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
+		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
+		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
+		Room:    func(size int) bool { return c.roles.room.spares(context.Background(), size) }})
 	if err != nil {
 		return err
 	}

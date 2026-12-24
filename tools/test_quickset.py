@@ -44,6 +44,25 @@ class TestsOf(unittest.TestCase):
         self.check([17], set(), False)
 
 
+class OneLine(unittest.TestCase):
+    """gofmt leaves a short function on one line; seven such tests were not run on 2026-12-24."""
+
+    TEXT = "package a\n\nfunc TestA(t *testing.T) { both(t, false) }\nfunc TestB(t *testing.T) { both(t, true) }\n\nfunc both(t *testing.T, on bool) {\n\tone()\n}\n"
+
+    def test_each_is_a_function_of_its_own(self):
+        self.assertEqual(quickset.tests_of(self.TEXT, {3}), ({"TestA"}, False))
+        self.assertEqual(quickset.tests_of(self.TEXT, {4}), ({"TestB"}, False))
+        self.assertEqual(quickset.tests_of(self.TEXT, {3, 4, 7}), ({"TestA", "TestB"}, True))
+
+    def test_the_body_they_share_is_a_helper(self):
+        self.assertEqual(quickset.tests_of(self.TEXT, {7}), (set(), True))
+
+
+class Gone(unittest.TestCase):
+    def test_only_a_name_that_no_file_has(self):
+        self.assertEqual(quickset.names_at_head({"TestCrashSeeds", "TestThatNeverWas"}), {"TestCrashSeeds"})
+
+
 class Told(unittest.TestCase):
     """As go test -v prints parallel cases: the failed one's log is far above the end."""
 

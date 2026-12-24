@@ -102,7 +102,8 @@ type option func(*worldConfig)
 type worldConfig struct {
 	transition, recovery em.UUID
 	key                  ed25519.PrivateKey
-	request              func(*codec.Request) // changes what the broker is asked to sign
+	request              func(*codec.Request)        // changes what the broker is asked to sign
+	before               func(*world, codec.Request) // runs before each request is sent
 }
 
 func planOf(t *testing.T, transition em.UUID) (em.Plan, []byte) {
@@ -208,6 +209,9 @@ func newWorld(t *testing.T, opts ...option) *world {
 			Nonce: hash(0xe0 + byte(i)), Authorization: record.Artifact{Kind: 6, ID: rid(0x77), Length: 512, SHA256: hash(0x66)}}
 		if cfg.request != nil {
 			cfg.request(&r)
+		}
+		if cfg.before != nil {
+			cfg.before(w, r)
 		}
 		req, err := codec.EncodeRequest(r)
 		if err != nil {

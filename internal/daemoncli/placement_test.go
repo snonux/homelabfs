@@ -24,6 +24,9 @@ func TestPlacementKeyNeedsAllOrigin(t *testing.T) {
 // and the start opens no further file or listener. The default path without any
 // key is TestW1KeysAbsentChangeNothing.
 func TestPlacementKeyTurnsTheCountersOn(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	var files [2][]string
 	var fds [2]int
 	for i, on := range []bool{false, true} {

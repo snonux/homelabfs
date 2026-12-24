@@ -114,7 +114,9 @@ type Retirement struct {
 // all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
 // and STOPPED(ledger-full) once every write is refused for good. Without the key it is
 // there only as MISSING(all_origin_retirement): the store needs it, and A publishes no
-// checkpoint. A restarted A says that too, although no authority is installed. Percent is
+// checkpoint. MISSING(all_origin_nameless_end) and REFUSED(all_origin_nameless_end) say the
+// same of a store that was made with that key, or without it, and this node has the other
+// setting. A restarted A says that too, although no authority is installed. Percent is
 // that of the fuller part. WithoutEffect are entries of slots that were granted and declined.
 type Ledger struct {
 	State         string `json:"state"`
@@ -143,14 +145,16 @@ type Retention struct {
 // frames, as it was at Asked. State is OK while at least Limit is free and this node's last
 // checkpoint was not refused for want of room, else FULL, or UNKNOWN with Error. Refused is why
 // that checkpoint was refused: it can need more than there is above Limit. TOO_SMALL: the whole
-// file system has no more than Limit, so even an empty one gets no checkpoint. All but OK stop
-// new checkpoints and with them new trims. No daemon writes an archive yet, but with
+// file system has no more than Limit, so even an empty one gets no checkpoint. On ZFS that is also
+// so while others fill the pool. All but OK stop new checkpoints and with them new trims. No daemon writes an archive yet, but with
 // all_origin_checkpoints A writes checkpoints.
 type ArchiveRoom struct {
-	State   string `json:"state"`
-	Free    uint64 `json:"free"`
-	Total   uint64 `json:"total"`
-	Limit   uint64 `json:"limit"`
+	State string `json:"state"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	Limit uint64 `json:"limit"`
+	// Floor is what must be free for a new write with all_origin_client_io.
+	Floor   uint64 `json:"floor,omitempty"`
 	Asked   string `json:"asked"`
 	Error   string `json:"error,omitempty"`
 	Refused string `json:"refused,omitempty"`

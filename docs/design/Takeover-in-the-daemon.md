@@ -4,7 +4,7 @@
 > why it loses no acknowledged write, what is refused at first, slices, decisions. Design only; nothing here is built.
 > **When:** before work on a transition, a fence request, a restart of A or of all nodes, or slice 6e of `9d5`.
 > **Sections:** The short version; What exists; One takeover; Crashes and lost messages; Why it is safe; Restarts;
-> Scope of the first version; Slices; Where the specs do not fit together; Open decisions; What was run. This
+> Scope of the first version; Slices (with the broker process, step 8 of mb5); Where the specs do not fit together; Open decisions; What was run. This
 > summary is not normative; the text below, and above it the safety specs, decide.
 
 2026-12-24, read on main `fd984a34`; corrected after its safety review (PASS with conditions, `REVIEW-ad5-design.md`; F1 to F12 below are its findings). Roles: **A** sequencer, **B** owner partner, **C** the third node, **O** the node
@@ -103,6 +103,16 @@ fragments (`GrantBytes`) included: reserved if undecided or still to be applied,
 grant follows. How far a copy goes is asked with `CatchUp.CopyExtent`: "unknown" makes the step wait, and a number alone never says that a slot was
 not written. A's checkpoints are on A's disk only, so without one that B and C hold the replay starts at slot 1. That works while nothing is trimmed, and only up to 4,096
 slots, the most that one `NormalRecovery` lists as results.
+
+**The setting of `all_origin_nameless_end`** (C1 of [`tg5`](Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5), `REVIEW-tg5-orphans-build.md`). With this key a file ends with its last name, so the same
+claims give other files with and without it. Only a checkpoint (version 4) and a view's own state say which it was; frames, claims, the authority and the promise do not. So before
+the first checkpoint, 16 slots or more, no disk says it. Seen: claims made with the key and done again without it gave other files and no error, or `STALE`; made without it and done again
+with it, an acknowledged write was refused. `M4` does not notice: B and C with the same wrong key get the same digest. The rule:
+
+- **A takeover is told the setting by something that the old A's side wrote,** never by the key of the node that replays, nor by a default. B and C know it before `C1`.
+- **Unknown is a refusal by name,** also where the own key is off: silence is not "off". So is a setting that differs from the key of B or C, or from the checkpoint at K, or two sources that differ.
+- **The next authority keeps it.** A takeover never changes it, and the manifest of `I1` carries it.
+- It is due before any slice does claims again. Where it is written is decision 15.
 
 **A seal that ends too early** (F1). O's word alone is not enough: a disk that was set back, or lost its synced end, seals less than it once held, in good faith.
 Seen in the review: `selection.Select` then answered `NO_EFFECT` for an acknowledged write, even with an input that showed O's stream further on at another node.
@@ -217,6 +227,7 @@ Refused, each by name and before anything is written if it can be known then:
 - no broker, no enrolled guest, or a proof that does not verify;
 - A's disk gone: `WAITING(report:A)`, for good. The way out is a separate [accept-loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command), which the daemon refuses today;
 - an authority that is not the first one while etcd has no grant or activation for it, or an epoch in etcd that is not above the installed one (F3);
+- the setting of `all_origin_nameless_end` is unknown, or another than the key of B or C: `REFUSED(all_origin_nameless_end)`, before `C1`;
 - more than 4,096 slots after the last checkpoint that can be used;
 - a preferred A', a changed set of nodes, a way back to the old A. A comes back as a replica only.
 
@@ -238,7 +249,7 @@ Each is one branch and one review, off by default. "Now" means that it can start
 | T4 | Pure adapter: frames of real journals to sealed reports and `selection.Input`; `L1`, `L2`; **the check of F1, without which it is not done** | T2 for the report's promise and F1; `hb5` for a torn or lost end | now, as a library, the parts that need neither | O's synced end cut off, with a trace at each kind of place: waits; journals of three loopback daemons, killed in the six states of R10; same cut as the simulation. **Built as a library** (`recovery/survey`, 2026-12-24): reports, `L1`, `L2`, the check of F1. Open: reading a real disk and its marks (`hb5`), a journal that was trimmed, the loopback daemons |
 | T5 | Stored answers of a participant; `D3`, `D4`, `C1`, `C2` over `fence.Participant`; the record codecs | T2 | now for store and codecs | crash before and after each sync; F01, F02 with this code |
 | T6 | The messages on the carrier, offered by nobody without the key, and the recovery-only session | T5; after `r15`'s new kinds | after r15 | lost, doubled, late; mixed versions |
-| T7 | A view for another authority: baseline or slot 1, replay, ledger, answers, floor (`6e`, first half) | [conditions](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) 2, 3, 6 (built) and 7 | now, as a library | seeded model: kill at every step, then no ID twice and every acknowledged write there |
+| T7 | A view for another authority: baseline or slot 1, replay, ledger, answers, floor (`6e`, first half); **the setting of `all_origin_nameless_end` from the old authority, without which it is not done** | [conditions](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim) 2, 3, 6 (built) and 7 | now, as a library | seeded model: kill at every step, then no ID twice and every acknowledged write there; claims of each setting with the other, and with none: refused, before and after the first checkpoint |
 | T8 | Start for a report only: seal and append at A, forward at B and C (`S1`, `S2`) | T4 to T6; `hb5` for torn ends | then | loopback; FreeBSD VM: power cut below the stream |
 | T17 | The first authority in etcd: an operator's command writes policy, grant and activation for exactly the installed file (F3); refuses if etcd has other ones | T2 | before T9 | a lost answer, a repeat, two different files; then `Reserve` gives an epoch above the file's |
 | T9 | `takeover-start` up to `D2` and `D5`, with its own etcd rights | T3, T17; outside a test T13 | then | etcd restored from an old copy: refused before anything opens (F12); two commands at once; etcd killed around the transaction |
@@ -268,6 +279,10 @@ What the answer means is in [Recorded stop](../spec/Fence-store.md#recorded-stop
 7. **Asked again at the end** (T12). Between `I4` and `V1` a new question with a new nonce, checked against the floor: the answer from `C3` only says how it was then. This is the re-check of `I5` for a guest that had a recovery launch; the strict proof does not verify any more ([point 1](#where-the-specs-do-not-fit-together)).
 
 A test for each belongs to the slice: the same nonce twice, a kill before and after each sync, an answer kept from another attempt, a lower revision, the same revision with another digest, a longer history without the floor, a view too many or too few, a first proof after an answer, a lost floor.
+
+### The broker process, before it is built
+
+Step 8 of `mb5`, not a slice of this task: [part 11 of the takeover spec](../spec/Takeover/11-broker-process.md).
 
 ## Where the specs do not fit together
 
@@ -315,6 +330,7 @@ The safety review kept all but 6, which is changed here. Each is the safest that
 | 12 | A living C whose copy is behind | C must catch up from B or A's launch before `M3` | serve with B alone: against the rule of two disks |
 | 13 | The pair in the request for the stop (point 6) | the pair that is intended at `D1`, recorded there. If `M1` finds another: a new attempt. B's launch in it must still be the living one at `C3` | choose at `M1` and leave the request without a pair: a new request format |
 | 14 | A's stop, for a later attempt (point 7) | `guard-recorded-stop`: the guard's record that exactly this launch ended, read and verified again for the new promise. Until `mb5` hands it out: wait. It works only for a stop that the broker itself saw (F9) | take the first attempt's proof: simplest, but it binds another recovery and other successors |
+| 15 | Where the setting of `all_origin_nameless_end` stands | in the authority: B and C have it on disk before the first write, its hash is in every slot, and a lost disk of A does not matter. A new field, so an authority without it is "unknown" | in the promise or in the first frame of A: no change of the authority, but known only from a message or from A's journal |
 
 ## What was run
 

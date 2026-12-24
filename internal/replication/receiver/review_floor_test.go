@@ -1,0 +1,97 @@
+package receiver
+
+import (
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// Second look of the review of the write floor (REVIEW-hb5-floor.md, F2). Hundreds of streams
+// have a release at once, on a node that has only what it keeps, while the open write goes on. Each
+// checkpoint takes the most that a frame may take, and the disk may answer one frame late.
+// The rule is that of internal/normalnode/write_floor.go. All of them together take the second slot
+// and no more, whatever the open write still needs stays, and later passes write nothing twice.
+func TestReviewManyAwaitedCheckpoints(t *testing.T) {
+	const (
+		streams = 300
+		frame   = 2048 + 128<<10  // CheckpointRoomBytes and floorFrameDisk
+		part    = 4<<10 + 256<<10 // one frame of a granted write
+		slot    = 8 * part        // floorFrames
+		kept    = 2 * slot        // floorSlots
+	)
+	if segment.CheckpointRoomBytes != 2048 {
+		t.Fatal("the numbers of this test are old")
+	}
+	for _, c := range []struct {
+		name string
+		late bool  // the disk's answer is one frame old
+		goes bool  // the open write goes on between the checkpoints; else it needs all of its slot after them
+		most int64 // what the open write may lack in the end
+	}{
+		{"a current answer", false, false, 0},
+		{"a current answer, the write goes on", false, true, 0},
+		{"one frame late", true, false, frame},
+		{"one frame late, the write goes on", true, true, frame},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newLab(t, segment.OriginLimits{})
+			l.mustKeep(l.sim, true)
+			var all []*foreign
+			for n := range streams {
+				f := newForeign(t, origins[n%len(origins)])
+				f.stream.Journal = record.UUID{0x40, byte(n >> 8), byte(n), 1}
+				all = append(all, f)
+				l.ingest(f.next())
+				l.ingest(f.release())
+			}
+			started, extra, open, passes := l.own.Next(), int64(0), int64(8), 0
+			free := func() int64 { // what is really left
+				return kept + extra - int64(l.own.Next()-started)*frame - (8-open)*part
+			}
+			lowest, asked, before := int64(kept), 0, int64(kept)
+			l.rcv.cfg.OwnRoom = func(awaited bool) bool {
+				if !awaited {
+					t.Error("not awaited")
+				}
+				if asked++; c.goes && asked%5 == 0 && open > 0 {
+					open-- // the open write goes on between two checkpoints
+				}
+				says := free()
+				if c.late {
+					says, before = before, says
+				}
+				return says >= slot+frame
+			}
+			pass := func() {
+				l.advance(time.Hour)
+				l.flush()
+				passes++
+				if left := free() - open*part; left < lowest {
+					lowest = left
+				}
+			}
+			for range 5 {
+				pass()
+			}
+			wrote := l.own.Next() - started
+			t.Logf("%d of %d checkpoints, %d frames of the open write left, at least %d bytes beside them", wrote, streams, open, lowest)
+			if wrote == 0 || wrote >= streams || lowest < -c.most {
+				t.Errorf("%d checkpoints, %d bytes beside what the open write needs", wrote, lowest)
+			}
+			extra = 1 << 40
+			for range 5 {
+				pass()
+			}
+			for _, f := range all {
+				if s := l.rcv.Status(f.stream); s.CheckpointThrough != 2 || s.Blocked || s.Pending {
+					t.Fatalf("with room: %+v", s)
+				}
+			}
+			if n := l.own.Next() - started; n > streams+1 { // and the open of the stream
+				t.Errorf("%d frames for %d streams", n, streams)
+			}
+		})
+	}
+}

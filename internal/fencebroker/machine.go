@@ -135,7 +135,7 @@ func (b *Broker) end(req codec.Request, st opState) (opState, error) {
 	return b.unknown(req, st, reason+" without a positive completion")
 }
 
-// lookAgain is a look inside an operation. It audits a refusal. The end of the
+// lookAgain is a look inside an operation. It audits a refusal and marks it with ErrOpen. The end of the
 // context says nothing about the inventory: it is an error and no refusal.
 func (b *Broker) lookAgain(ctx context.Context, req codec.Request, pt PlanTarget, st opState) (evidence string, refusal, err error) {
 	evidence, refusal = b.look(ctx, req, pt)
@@ -145,7 +145,7 @@ func (b *Broker) lookAgain(ctx context.Context, req codec.Request, pt PlanTarget
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
-	return "", refusal, b.audit(EventRefused, st.Request, req.Target.VM, st.Attempts, refusal.Error())
+	return "", fmt.Errorf("%w: %w", ErrOpen, refusal), b.audit(EventRefused, st.Request, req.Target.VM, st.Attempts, refusal.Error())
 }
 
 // guard makes the tombstone revoking the target launch durable before any
@@ -342,7 +342,7 @@ func (b *Broker) sign(ctx context.Context, raw []byte, req codec.Request, pt Pla
 		}
 		if refusal != nil {
 			if !b.exitOver(st) {
-				return st, refusal // the same request or EndExpired asks again
+				return st, fmt.Errorf("%w: %w", ErrStopped, refusal) // the same request or EndExpired asks again
 			}
 			return b.unknown(req, unobserved(st), "the guest ended, but the look before the proof refused")
 		}

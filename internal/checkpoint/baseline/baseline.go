@@ -45,16 +45,19 @@ var magic = [8]byte{'H', 'F', 'S', 'N', 'B', 'A', 'S', 'E'}
 // Version 1 has every claim in its ledgers section, version 2 names the artifacts that
 // have them (claims.go). Version 3 is version 2 whose image has a receipt floor. It has a
 // number of its own because the header is all that older software reads before the catalog,
-// which it would call damaged.
+// which it would call damaged. Version 4 is one of a view whose nameless objects end
+// (logicalview.Config.NamelessEnd), with a receipt floor or without. Its number is the only
+// thing that older software sees of that: the catalog says nothing.
 const (
 	version    = 1
 	ranged     = 2
 	floored    = 3
+	nameless   = 4
 	headerSize = 8 + 4 + 4 + 2*16 + 32 + 8 + record.NormalRefSize + 2*16 + 3*(8+32)
 )
 
 // Baseline is a view's state at K in the parts the artifact has. State carries
-// no images: they are Snapshot. With Ranges it is version 2 or 3, and State has no claims.
+// no images: they are Snapshot. With Ranges it is version 2, 3 or 4, and State has no claims.
 type Baseline struct {
 	Cluster, Closure   record.UUID
 	Cut                record.SelectedRef
@@ -92,6 +95,9 @@ func New(a record.NormalAuthority, state logicalview.RecoveryState) (Baseline, e
 	return b, b.check()
 }
 
+// NamelessEnd reports whether the view that made b lets nameless objects end: version 4.
+func (b Baseline) NamelessEnd() bool { return b.State.NamelessEnd }
+
 // Recovery is the whole state again, as logicalview.Restore reads it.
 func (b Baseline) Recovery() logicalview.RecoveryState {
 	state := b.State
@@ -119,6 +125,9 @@ func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byt
 	}
 	if c.Limits.Ledger == 0 {
 		return nil, ErrNeedsLedger
+	}
+	if b.NamelessEnd() != c.NamelessEnd {
+		return nil, logicalview.ErrNamelessEnd
 	}
 	s, err := b.view(ctx, c, proof)
 	if err != nil {
@@ -164,6 +173,9 @@ func (b Baseline) check() error {
 	if b.ReceiptFloor != at.ReceiptFloor {
 		return ErrReceiptFloor
 	}
+	if s.NamelessEnd != at.NamelessEnd {
+		return fmt.Errorf("%w: the files and the ledgers differ in whether nameless objects end", ErrInvalid)
+	}
 	if !b.Ranged() {
 		return nil
 	}
@@ -185,6 +197,9 @@ func (b Baseline) Encode() ([]byte, Sections, error) {
 	}
 	if b.ReceiptFloor != 0 && !b.Ranged() {
 		return nil, Sections{}, fmt.Errorf("%w: %d in version 1", ErrReceiptFloor, b.ReceiptFloor)
+	}
+	if b.NamelessEnd() && !b.Ranged() {
+		return nil, Sections{}, fmt.Errorf("%w: files whose nameless objects end, in version 1", ErrInvalid)
 	}
 	if err := storage.ValidateSnapshot(b.Snapshot, limits(), MaxPayload); err != nil {
 		return nil, Sections{}, err
@@ -219,6 +234,8 @@ func header(b Baseline, s Sections, size [3]uint64) ([]byte, error) {
 
 func (b Baseline) version() uint32 {
 	switch {
+	case b.NamelessEnd():
+		return nameless
 	case b.Ranged() && b.ReceiptFloor != 0:
 		return floored
 	case b.Ranged():
@@ -261,7 +278,7 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 		}
 	}
 	of := binary.BigEndian.Uint32(data[len(magic):])
-	if of != version && of != ranged && of != floored {
+	if of < version || of > nameless {
 		return Baseline{}, fmt.Errorf("%w: unknown version %d", ErrInvalid, of)
 	}
 	want, err := headerOf(of, b, Sections{Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, size)
@@ -276,7 +293,7 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 	if sha256.Sum256(catalog) != m.Catalog || sha256.Sum256(payload) != m.Payload || sha256.Sum256(ledgers) != m.Ledgers {
 		return Baseline{}, fmt.Errorf("%w: a section differs from its digest", ErrInvalid)
 	}
-	if err := b.files(catalog, payload); err != nil {
+	if err := b.files(catalog, payload, of == nameless); err != nil {
 		return Baseline{}, err
 	}
 	if of != version {
@@ -296,11 +313,12 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 }
 
 // files decodes the verified catalog and payload; each must be in canonical form.
-func (b *Baseline) files(catalog, payload []byte) error {
+func (b *Baseline) files(catalog, payload []byte, namelessEnd bool) error {
 	image, err := storage.DecodeFloored(catalog, limits())
 	if err != nil {
 		return fmt.Errorf("%w: catalog: %w", ErrInvalid, err)
 	}
+	image.NamelessEnd = namelessEnd
 	b.Snapshot = storage.Snapshot{Image: image}
 	for _, p := range image.Payloads {
 		if p.Size < 0 || p.Size > int64(len(payload)) {
