@@ -117,11 +117,11 @@ type Config struct {
 	// AllOriginClientIO. Nothing reads or deletes them yet. Absent, no store and
 	// no producer exist.
 	AllOriginCheckpoints bool `json:"all_origin_checkpoints,omitempty"`
-	// AllOriginRetirement lets this node, while it is A, give up the memory of
-	// finished mutations (9d5 slice 6c); needs AllOriginCheckpoints. So far only the
-	// memory role releases, a published slot whose frames are in A's own copy, and the
-	// view's ledger of IDs is a permanent one that refused requests do not fill. No
-	// limit falls yet. Absent, A holds everything.
+	// AllOriginRetirement lets this node give up the memory of finished mutations
+	// (9d5 slice 6c; docs/spec/Configuration.md); needs AllOriginCheckpoints. While it
+	// is A, its memory role and its view do, and the ledger of IDs is a permanent one
+	// that refused requests do not fill; otherwise its origin does, for its own
+	// clients. Absent, everything stays.
 	AllOriginRetirement bool `json:"all_origin_retirement,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;

@@ -184,8 +184,8 @@ are further keys allowed only with `all_origin:true` and read only by
   ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
   journals and copies only grow. Set it on every node: one without it gets no
   copies and the others wait for it. Nodes may be restarted one by one. A node
-  that writes nothing itself stops confirming new frames after 512 checkpoints
-  per lifetime
+  that writes nothing itself stops confirming new frames after about 150,000
+  checkpoints per lifetime, or 20 hours beside two busy nodes, as nothing is trimmed
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
@@ -212,7 +212,7 @@ are further keys allowed only with `all_origin:true` and read only by
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
   A's disk holds, with their frames. So 63 bounds only the mutations since the last checkpoint; one too many gets `UNAVAILABLE` (try again) while a checkpoint may
-  still make room, and `NO_SPACE` after one that failed or five that could not. The history does not count in the volume's bytes ([6c6](../design/Core-client-receipts.md)). A copy that contradicts is in the log as `memory role`, and the
+  still make room, and `NO_SPACE` after one that failed or five that could not. The history does not count in the volume's bytes ([6c6](../design/Core-client-receipts.md)). On every other node the origin forgets a mutation once its client has the answer ([6c7](../design/Core-client-release.md#os-memory-6c7)). A copy that contradicts is in the log as `memory role`, and the
   mutation stays in memory; a read of it that hangs, as `memory role release`. A's ledger of operation IDs and objects then takes 32,768 of each, refused
   requests do not fill it, and a full one ends all writing on the volume for good
   ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and

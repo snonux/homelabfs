@@ -258,7 +258,7 @@ a launch. Other progress waits as CHECKPOINT_BLOCKED.
 **The budget** of one eighth per instance does not hold those checkpoints back.
 A node that writes nothing itself fills its instance with checkpoints only up to
 that budget, so it never begins another instance. After 512 checkpoints it would
-have stopped every other node's trims for good. The three-node model found this.
+have stopped every other node's trims for good (found by the three-node model). Other progress has a [loan](Checkpoints-W3-daemon-wiring.md#limits) (sc5).
 
 **An origin that left S.** Its stream is delivered no more, but the origin may
 come back under the same stream, and the checkpoint is the only proof of what

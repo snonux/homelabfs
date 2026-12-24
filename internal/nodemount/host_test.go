@@ -319,3 +319,34 @@ func TestPlacement(t *testing.T) {
 		}
 	}
 }
+
+// CheckGuestOptions is the Manager's own rule for a writable stage.
+func TestCheckGuestOptionsAgreesWithTheManager(t *testing.T) {
+	all, err := parseMountinfo(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, m := all[0], Manager{opts: fixedOptions}
+	agree := func(port uint16, e mountEntry, want bool) {
+		t.Helper()
+		manager := m.checkOptions(Record{Source: "127.0.0.1:/", Port: port}, e) == nil
+		if guest := CheckGuestOptions(port, e.Options, e.SBOptions) == nil; guest != want || manager != want {
+			t.Errorf("accepted: manager %v, CheckGuestOptions %v, want %v: %v", manager, guest, want, e)
+		}
+	}
+	agree(20490, here, true)
+	agree(20491, here, false)
+	for i := range here.SBOptions {
+		o := here.SBOptions[i]
+		bad := here
+		bad.SBOptions = slices.Delete(slices.Clone(here.SBOptions), i, i+1)
+		name, _, _ := strings.Cut(o, "=")
+		judged := !slices.Contains([]string{"rsize", "wsize", "namlen", "sec", "mountaddr", "mountvers", "local_lock", "addr"}, name)
+		agree(20490, bad, !judged)
+	}
+	for _, o := range unwanted {
+		bad := here
+		bad.SBOptions = append(slices.Clone(here.SBOptions), o)
+		agree(20490, bad, false)
+	}
+}
