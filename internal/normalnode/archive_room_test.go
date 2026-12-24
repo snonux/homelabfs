@@ -230,18 +230,30 @@ func TestAdminArchiveKeepsWhatIsKnown(t *testing.T) {
 	}
 }
 
-// On a small disk the gated producer keeps the four checkpoints of its own view free.
+// On a small disk the gated producer keeps the four checkpoints of its own view free, also when
+// it has nothing to archive, and the status has the same limit.
 func TestCheckpointKeepsFourCheckpointsFree(t *testing.T) {
 	c := newCheckpointWorld(t)
 	c.create("one", "two")
 	limit := 4 * c.a.largestCheckpoint()
-	for _, r := range []struct {
-		free uint64
-		full bool
-	}{{limit - 1, true}, {limit + 32<<20, false}} {
-		c.space = func() (vfs.Space, error) { return vfs.Space{Total: 9 * limit, Free: r.free}, nil }
-		if err := c.p.pass(t.Context()); errors.Is(err, ErrArchiveFull) != r.full || (err != nil) != r.full {
-			t.Errorf("%d bytes free: %v", r.free, err)
-		}
+	small := func(free uint64) {
+		c.space = func() (vfs.Space, error) { return vfs.Space{Total: 9 * limit, Free: free}, nil }
+	}
+	small(limit - 1)
+	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
+		t.Errorf("one byte below the limit: %v", err)
+	}
+	small(limit + 32<<20)
+	c.pass()
+	small(limit - 1)
+	_, stop := c.watch()
+	defer stop()
+	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) {
+		t.Errorf("with nothing to archive: %v", err)
+	}
+	status := &CatchUp{repl: c.a, o: CatchUpOptions{Space: c.p.o.Space}}
+	status.askRoom(t.Context())
+	if got := status.room.Load(); got.State != "FULL" || got.Limit != limit {
+		t.Errorf("%+v", got)
 	}
 }
