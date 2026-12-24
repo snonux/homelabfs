@@ -459,11 +459,15 @@ refuses as over SSH; client, reply format and pinned digest are the same. Decide
 
 - The digest of the installed file is compared **before** the call as well: another
   file is never run. The host key check of ssh becomes a comparison of f3's own
-  `/etc/ssh/ssh_host_ed25519_key.pub` with the enrolled key.
+  `/etc/ssh/ssh_host_ed25519_key.pub` with the enrolled key. This finds a mix-up of
+  hosts, no attacker: a copy of the file or the disk passes. The boot id must still match.
 - At the deadline the caller goes on without an answer, but the helper is **not
   killed**. Killing `lockf` would free the lock while its `arm` or `stop` goes on. A
   lost ssh session does not end the helper either. A signal to the broker's terminal
   does not reach it.
+- As sshd does, the call passes on **no descriptor** above 2 that the broker got from
+  its parent: the supervisor would keep it, and a lock on it, as long as the guest runs.
+  If they cannot be marked close-on-exec, nothing is called.
 - The broker's own command line must not name a guest: the helper counts it, and no
   exit is proven then.
 - Preflight and exercise stay on SSH, from another host: only that shows the pinned key.
@@ -563,7 +567,7 @@ independent fencing review before the next:
 | Step | Slice | Why here |
 |---|---|---|
 | 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
-| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, review pending** |
+| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, merged, used by nothing** |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |
