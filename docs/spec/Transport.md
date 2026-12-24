@@ -258,6 +258,9 @@ Ordering:
   peer's READY. One more closes the session, with a security event; one that only
   waits gives none. What waits ends with its session, and a later session with
   the same ID does not get it.
+- `OrderCertificates` for a grant whose memory is B, and the frame that opens that slot at B,
+  go one after the other on the live connection; so do B's acceptances and an `OrderKnown`
+  that B says after them. A `DURABLE` is not sent for a phase choice or result (r15).
 - Bulk carries only historical forwarding and catch-up: with
   `all_origin_retention`, a creator's own frames
   ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).

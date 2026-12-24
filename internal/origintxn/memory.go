@@ -40,7 +40,7 @@ func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
 
 // Share makes the order that this holder checks the one of the node's ordinary memory
 // role too, before the first grant. The phases then come from an Order (order.go), and
-// B gets A's certificates with each grant.
+// B learns A's certificates before each grant (OneOrder.Learn).
 func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
 	hash, err := record.NormalAuthorityHash(m.authority)
 	if err != nil {
@@ -131,7 +131,7 @@ func (m *Memory) accept(h *holding, phase uint8, target record.NormalRef, throug
 
 // prepare is P2: retain the candidate and emit PREPARED_ACCEPT to O.
 func (m *Memory) prepare(msg Message) error {
-	if len(msg.Frames) == 0 {
+	if len(msg.Frames) != 1 {
 		return ErrBinding
 	}
 	g, err := decodeGrant(msg.Frames[0])
@@ -147,7 +147,7 @@ func (m *Memory) prepare(msg Message) error {
 	}
 	h := m.held[g.ref]
 	if h == nil {
-		undo, err := m.order.Admit(memory.Reservation{Grant: g.ref, Slot: g.header.Slot, Predecessor: g.header.Predecessor, Baseline: g.header.Baseline, Certificates: msg.Frames[1:]})
+		undo, err := m.order.Admit(memory.Reservation{Grant: g.ref, Slot: g.header.Slot, Predecessor: g.header.Predecessor, Baseline: g.header.Baseline})
 		if err != nil {
 			return err
 		}

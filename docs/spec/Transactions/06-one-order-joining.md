@@ -30,14 +30,16 @@ owner's delegation, and the owner may override.
    - *48 `OrderCertificates`, A to B:* authority hash and 1 to 256 certificates, oldest first
      and without a gap. One is about 1 KiB. The encoder also ends a message at 1 MiB.
    - *With a grant:* A sends 48 on the same connection directly before the fragment or the
-     phase grant whose M is B, and does not wait for the answer. The certificates in the
-     engine's message and in `Prepare` go then. If the session ends, A sends both again.
+     phase grant whose M is B, and does not wait for the answer. Neither the engine's message
+     nor `Prepare` carries certificates. If the session ends, A sends both again.
    - *Both again although the grant came through* (C5): B has the slot open then. Certificates
      that end at or below the predecessor of that slot are known, and `Learn` changes nothing
-     and gives no error (4d-1). Any other row beside an open slot is refused. *4d-2 needs:*
-     the carrier hands 48 to `Learn` also beside an open slot, does not end the session for
-     what is known, and B's role answers the repeated grant as before; a test over two
-     sessions, with the first one lost before 48, between the two, and after both.
+     and gives no error. Any other row beside an open slot is refused. B's role answers the
+     repeated grant as before, and a B that took 48 only says so at READY and gets no 48 again.
+   - *Phase frames* (N5): a grant and its answers go as live DATA, each frame once and only from
+     its creator; the receiver keeps those of the newest four slots and builds the engine's
+     messages. An origin sends a choice or result only after its sync, so the frame itself says
+     that it is durable. A `DURABLE` could be overtaken on its other connection.
    - *Ahead:* A sends 48 at the latest when 128 certificates wait, so that the answer can be
      back before 256, and as soon as a write waits for room, so that a B that is well owes
      nothing after 5 s. While B has a slot open, A sends none.
@@ -131,8 +133,9 @@ owner's delegation, and the owner may override.
      C5. What it cannot have itself, its caller hands in, and tests hand in doubles: the reader
      of A's streams, the trim's stop, and the clock. `Machine.AnswerOverdue` does what is due
      after 5 s; nobody calls it before 4d-4.
-   - *4d-2, the wire:* bit 3, the *lost* of item 2 sent at once, kinds 47 and 48, their vectors, the Authorizer, the carrier, what
-     C5 needs (item 2), and N5 (phase grants to O and M over a connection). Needs 4d-1.
+   - *4d-2, the wire:* bit 3, kinds 47 and 48, the Authorizer, and items 2 and 5 over a
+     connection (`orderwire`); the service answers `Stuck` with `INDETERMINATE`. 4d-4 makes the
+     `End`, and calls `Opened` with a grant for B, `CertificatesAhead` and `Recheck`.
    - *4d-3, the joining:* the first four points of item 7, with the simulation of mixed
      histories, crashes of A, B and O in a run included. Needs 4d-1, not the wire.
    - *4d-4, the daemon's parts:* `Gate`, `Reserver`, both roles on B, kept by authority hash

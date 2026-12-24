@@ -199,7 +199,7 @@ down without the codec: 253 bytes, SHA-256
 
 ## The one order of A and B (r15)
 
-Status: codec, session gate, Authorizer and carrier implemented by r15 slice 4d-2,
+Status: codec, session gate, Authorizer and the carrier's hook implemented by r15 slice 4d-2,
 2026-12-24; **no key offers them**. What they are for is in
 [Transactions, part 6](../Transactions/06-one-order-joining.md). *Decided 2026-12-24 under the
 owner's delegation; the owner may override.* Both speak of the authority in the control

@@ -39,6 +39,14 @@ func ordered(t *testing.T, w *world, self record.Launch, head func() *record.Sel
 	return r, order
 }
 
+func learnAndPrepare(r *memory.Recipient, order *memory.OneOrder, s *slot, c [][]byte) error {
+	if err := order.Learn(c); err != nil {
+		return err
+	}
+	_, err := r.Prepare(memory.Prepare{Fragment: s.fragment})
+	return err
+}
+
 // B takes a slot of A's only with a whole row of certificates from the last slot that
 // it knows to the predecessor, and what it refused leaves nothing behind.
 func TestBNeedsEachCertificateBetween(t *testing.T) {
@@ -49,10 +57,7 @@ func TestBNeedsEachCertificateBetween(t *testing.T) {
 	fork, _ := certificates(t, elsewhere, 4)
 	r, order := ordered(t, w, launchB, nil)
 	s := w.grant(grantOptions{owner: true, serial: 5, predecessor: &cuts[3]})
-	take := func(s *slot, c ...[]byte) error {
-		_, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: c})
-		return err
-	}
+	take := func(s *slot, c ...[]byte) error { return learnAndPrepare(r, order, s, c) }
 	for name, c := range map[string][][]byte{
 		"none":            nil,
 		"the first lost":  raws[1:],
@@ -63,7 +68,8 @@ func TestBNeedsEachCertificateBetween(t *testing.T) {
 		"of another line": {raws[0], raws[1], fork[2], raws[3]},
 		"another line":    fork,
 	} {
-		if err := take(s, c...); !errors.Is(err, memory.ErrOrder) {
+		fresh, its := ordered(t, w, launchB, nil)
+		if err := learnAndPrepare(fresh, its, s, c); !errors.Is(err, memory.ErrOrder) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -170,7 +176,7 @@ func TestBLearnsAhead(t *testing.T) {
 		taken(c.last)
 	}
 	s := w.grant(grantOptions{owner: true, serial: 6, predecessor: &cuts[4]})
-	if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: raws[1:]}); err != nil { // with some that B knows
+	if err := learnAndPrepare(r, order, s, raws[1:]); err != nil { // with some that B knows
 		t.Fatal(err)
 	}
 	if order.Taken() != nil {
@@ -193,8 +199,8 @@ func TestAGrantWithoutRoomIsTakenBack(t *testing.T) {
 	}
 	s := w.grant(grantOptions{owner: true, serial: 3, predecessor: &cuts[1]})
 	for range 2 {
-		if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: raws}); !errors.Is(err, memory.ErrCapacity) || !order.Empty() {
-			t.Fatalf("%v, empty %v", err, order.Empty())
+		if err := learnAndPrepare(r, order, s, raws); !errors.Is(err, memory.ErrCapacity) || order.Taken() == nil || *order.Taken() != cuts[1] {
+			t.Fatalf("%v, taken %v", err, order.Taken())
 		}
 	}
 }
@@ -205,8 +211,8 @@ func TestATakesOnlyTheMachinesLastSlot(t *testing.T) {
 	_, cuts := certificates(t, w, 4)
 	var head *record.SelectedRef
 	r, _ := ordered(t, w, launchA, func() *record.SelectedRef { return head })
-	prepare := func(serial uint64, previous *record.SelectedRef, c ...[]byte) error {
-		_, err := r.Prepare(memory.Prepare{Fragment: w.grant(grantOptions{serial: serial, predecessor: previous}).fragment, Certificates: c})
+	prepare := func(serial uint64, previous *record.SelectedRef) error {
+		_, err := r.Prepare(memory.Prepare{Fragment: w.grant(grantOptions{serial: serial, predecessor: previous}).fragment})
 		return err
 	}
 	if err := prepare(3, &cuts[1]); !errors.Is(err, memory.ErrOrder) {
@@ -217,7 +223,6 @@ func TestATakesOnlyTheMachinesLastSlot(t *testing.T) {
 		"serial 1":          prepare(1, nil),
 		"an older slot":     prepare(3, &cuts[1]),
 		"a newer slot":      prepare(5, &cuts[3]),
-		"with certificates": prepare(4, &cuts[2], []byte("x")),
 		"other certificate": prepare(4, &record.SelectedRef{Slot: cuts[2].Slot, Certificate: cuts[1].Certificate}),
 	} {
 		if !errors.Is(err, memory.ErrOrder) {
@@ -279,19 +284,14 @@ func TestAnOrderOfAnotherIsNotShared(t *testing.T) {
 
 func second(_ *memory.OneOrder, err error) error { return err }
 
-// Without an order a certificate is refused, and today's rule stands.
+// Without an order today's rule stands.
 func TestWithoutAnOrderNothingIsProved(t *testing.T) {
 	w := newWorld(t)
-	raws, cuts := certificates(t, w, 2)
-	if _, err := recipient(t, w, options{}).Prepare(memory.Prepare{Fragment: w.grant(grantOptions{}).fragment, Certificates: raws}); !errors.Is(err, memory.ErrOrder) {
-		t.Fatalf("the first slot with certificates: %v", err)
-	}
+	_, cuts := certificates(t, w, 2)
 	r := recipient(t, w, options{self: launchB})
 	s := w.grant(grantOptions{owner: true, serial: 3, predecessor: &cuts[1]})
-	for _, c := range [][][]byte{nil, raws} {
-		if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: slices.Clone(c)}); !errors.Is(err, memory.ErrOrder) {
-			t.Fatalf("with %d certificates: %v", len(c), err)
-		}
+	if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment}); !errors.Is(err, memory.ErrOrder) {
+		t.Fatalf("a slot behind others: %v", err)
 	}
 }
 

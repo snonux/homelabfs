@@ -77,21 +77,30 @@ func validOrderKnown(h ControlHeader, p OrderKnown) bool {
 func validOrderCertificates(h ControlHeader, p OrderCertificates) bool {
 	var before *SelectedRef
 	for _, raw := range p.Certificates {
-		ref, err := NormalReference(raw)
-		if err != nil {
+		cut, predecessor, err := CertificateCut(raw)
+		if err != nil || cut.Slot.Authority != h.Authority || cut.Slot.Sequencer != h.Sender {
 			return false
 		}
-		r, err := DecodeNormal(raw)
-		s, ok := r.Payload.(SlotSelection)
-		if err != nil || !ok || s.Slot.Authority != h.Authority || s.Slot.Sequencer != h.Sender {
+		if before != nil && (predecessor == nil || *predecessor != *before) {
 			return false
 		}
-		if before != nil && (s.Predecessor == nil || *s.Predecessor != *before) {
-			return false
-		}
-		before = &SelectedRef{Slot: s.Slot, Certificate: ref}
+		before = &cut
 	}
 	return true
+}
+
+// CertificateCut is the slot whose certificate raw is, and the one that it names before it.
+func CertificateCut(raw []byte) (cut SelectedRef, predecessor *SelectedRef, err error) {
+	r, err := DecodeNormal(raw)
+	if err != nil {
+		return cut, nil, err
+	}
+	s, ok := r.Payload.(SlotSelection)
+	if !ok {
+		return cut, nil, failure("not a certificate")
+	}
+	ref, err := NormalReference(raw)
+	return SelectedRef{Slot: s.Slot, Certificate: ref}, s.Predecessor, err
 }
 
 // SplitCertificates puts certificates into as few messages as the limits allow, in order.

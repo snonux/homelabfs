@@ -54,12 +54,13 @@ func (o *origin) tryAccept(phase uint8, target record.NormalRef) (record.NormalR
 		return a.Ref, nil
 	}
 	durable := record.Durable{Stream: o.stream, Through: target.Sequence, Last: target}
-	if _, held := m.Holding(o.grant); !held {
-		in := memory.Prepare{Fragment: o.whole}
-		if o.g.Recipient == launchB {
-			in.Certificates = f.machine.Unseen()
+	if _, held := m.Holding(o.grant); !held || phase == 1 {
+		if !held {
+			if err := f.toB(o.g.Recipient); err != nil {
+				return record.NormalRef{}, err
+			}
 		}
-		if ref, err := keep(m.Prepare(in)); err != nil || phase == 1 {
+		if ref, err := keep(m.Prepare(memory.Prepare{Fragment: o.whole})); err != nil || phase == 1 {
 			return ref, err
 		}
 	}
@@ -90,6 +91,7 @@ func newStrict(t *testing.T) (*mixed, map[record.Launch]*memory.OneOrder) {
 		}
 		orders[l] = order
 	}
+	x.learn = orders[launchB].Learn
 	return x, orders
 }
 
