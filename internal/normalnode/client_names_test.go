@@ -223,7 +223,9 @@ func TestClientNameErrors(t *testing.T) {
 }
 
 // What a RENAME does to names, links and parents, read at both nodes.
-func TestClientRename(t *testing.T) { bothEnds(t, clientRename) }
+func TestClientRename(t *testing.T) {
+	bothEnds(t, clientRename)
+}
 
 func clientRename(t *testing.T, edit ...func(*RoleConfig)) {
 	c := newNamesWorld(t, 9210, 64, edit...)
@@ -409,7 +411,9 @@ func TestClientDoesNotRepeatInVain(t *testing.T) {
 // no name again. Without the key all_origin_nameless_end no write fails or is lost, and both
 // nodes go on reading the object by its ID. With it each write is either acknowledged before
 // the slot that takes the name, or NotFound and in no claim; the object is then gone.
-func TestClientUnlinkOfAFileInUse(t *testing.T) { bothEnds(t, clientUnlinkOfAFileInUse) }
+func TestClientUnlinkOfAFileInUse(t *testing.T) {
+	bothEnds(t, clientUnlinkOfAFileInUse)
+}
 
 func clientUnlinkOfAFileInUse(t *testing.T, edit ...func(*RoleConfig)) {
 	c := newNamesWorld(t, 9240, 256, edit...)
@@ -473,7 +477,9 @@ func (c *clientWorld) race(ofB, ofC fsapi.Command) (b, a fsapi.Errno) {
 
 // Two nodes on the same names at once. Exactly one order explains each round; nobody
 // hears Unavailable or IO, and A never keeps a slot.
-func TestClientNameRaces(t *testing.T) { bothEnds(t, clientNameRaces) }
+func TestClientNameRaces(t *testing.T) {
+	bothEnds(t, clientNameRaces)
+}
 
 func clientNameRaces(t *testing.T, edit ...func(*RoleConfig)) {
 	type outcome struct{ b, c fsapi.Errno }
@@ -582,7 +588,9 @@ func clientNameRaces(t *testing.T, edit ...func(*RoleConfig)) {
 // The session ends at every message of each operation, the looks included, and C comes
 // back. It was done once or not at all, as C was told if C was told. The same call once
 // more then does it, or finds that it is done.
-func TestClientNameSessionLost(t *testing.T) { bothEnds(t, clientNameSessionLost) }
+func TestClientNameSessionLost(t *testing.T) {
+	bothEnds(t, clientNameSessionLost)
+}
 
 func clientNameSessionLost(t *testing.T, edit ...func(*RoleConfig)) {
 	for name, of := range map[string]func(c *clientWorld, root fsapi.ObjectID) fsapi.Command{
@@ -838,7 +846,9 @@ func TestClientNameHistories(t *testing.T) {
 // UNLINK and RMDIR still pass. The bytes of an object without a name stay in use, as nobody tells A who
 // has it open. A TRUNCATE to 0 first makes room. With the key all_origin_nameless_end the
 // UNLINK makes the room itself, and so does a RENAME over the file that fills the volume.
-func TestClientNamesOnAFullVolume(t *testing.T) { bothEnds(t, clientNamesOnAFullVolume) }
+func TestClientNamesOnAFullVolume(t *testing.T) {
+	bothEnds(t, clientNamesOnAFullVolume)
+}
 
 func clientNamesOnAFullVolume(t *testing.T, edit ...func(*RoleConfig)) {
 	if len(edit) > 0 {

@@ -349,7 +349,9 @@ func TestRtg5bOldRequestFitsAgain(t *testing.T) {
 // has what C was told, and the other node goes on, or A says why not. With the key
 // all_origin_nameless_end the written file ends where the RENAME was done: then the claims
 // have every acknowledged byte, and the new file has none of them.
-func TestRtg5bRenameOverAWrittenFile(t *testing.T) { bothEnds(t, rtg5bRenameOverAWrittenFile) }
+func TestRtg5bRenameOverAWrittenFile(t *testing.T) {
+	bothEnds(t, rtg5bRenameOverAWrittenFile)
+}
 
 func rtg5bRenameOverAWrittenFile(t *testing.T, edit ...func(*RoleConfig)) {
 	var mu sync.Mutex
@@ -529,7 +531,9 @@ func (c *retireWorld) rtg5bUse() (names, tombs, live, nameless, total int) {
 // the time, so only the volume's own bytes count. With the key all_origin_nameless_end they
 // never fill the volume: the saves go on until the ledger is full, here one of
 // savesLedger IDs. The journals roll, as the daemon's do; one that does not is full first.
-func TestRtg5bSavesUntilFull(t *testing.T) { bothEnds(t, rtg5bSavesUntilFull) }
+func TestRtg5bSavesUntilFull(t *testing.T) {
+	bothEnds(t, rtg5bSavesUntilFull)
+}
 
 const savesLedger = 480 // 160 saves of three operations; without the key 131 at most fit
 
