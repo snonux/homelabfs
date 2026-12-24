@@ -5,6 +5,7 @@ package fsservice
 import (
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -148,5 +149,84 @@ func TestReviewEl5MixOnAFullVolume(t *testing.T) {
 			t.Logf("answers %v", done)
 			f.opensAgain("after the mix")
 		})
+	}
+}
+
+// What one remove of each name takes when nothing comes back, for the largest names, texts and
+// second names, against its part of the reserve.
+func TestReviewEl5TheDearestRemoves(t *testing.T) {
+	const n = 300
+	long := func(i int) string { return fmt.Sprintf("%04d%s", i, strings.Repeat("x", 251)) }
+	for _, kind := range []string{"symlink", "link", "rename over", "directory"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f := newFilled(t, smallDisk(t, 96<<20))
+			f.start()
+			root := f.c.Storage.Root
+			for i := range n {
+				switch kind {
+				case "symlink":
+					f.ok(fsapi.Command{Operation: fsapi.SymlinkOp, Parent: root, Name: long(i), Data: []byte(strings.Repeat("t", 4095))})
+				case "link":
+					if i == 0 {
+						f.write(long(0), 100)
+						continue
+					}
+					f.ok(fsapi.Command{Operation: fsapi.LinkOp, Object: f.id(long(0)), Parent: root, Name: long(i), Destination: root, NewName: long(i)})
+				case "directory":
+					f.ok(fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: long(i), Mode: 0o700})
+				default:
+					f.write(long(i), 100)
+				}
+			}
+			low := freeIn(t, f.base)
+			leaveIn(t, f.base, low)
+			first, frames := low, f.service.writer.Usage().Frames
+			for i := range n - 1 {
+				c := fsapi.Command{Operation: fsapi.Unlink, Parent: root, Name: long(i)}
+				switch kind {
+				case "directory":
+					c.Operation = fsapi.Rmdir
+				case "rename over":
+					c = fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: long(i), Destination: root, NewName: long(i + 1)}
+				}
+				f.ok(c)
+				if free := freeIn(t, f.base); free > low {
+					leaveIn(t, f.base, low)
+				} else {
+					low = free
+				}
+			}
+			frames = f.service.writer.Usage().Frames - frames
+			// The next start then needs 2 KiB more for each new frame as well.
+			took := int64(first-low)/(n-1) + frames*indexPerFrame/(n-1)
+			t.Logf("%s: %d bytes on the disk and %d frames for %d removes, so %d of %d for each", kind, first-low, frames, n-1, took, removeDisk)
+			// Symlinks with the longest text were 184 bytes over it; the fixed 4 MiB have room for that.
+			if took > removeDisk+1<<10 {
+				t.Error("a remove takes more than its part")
+			}
+		})
+	}
+}
+
+// A small volume with one file of 4 KiB that is written over in place. Each write is two
+// frames, and the reserve takes 4 KiB for each: so growth, and then every write, ends while
+// nearly all of the disk is free.
+func TestReviewEl5G2_ALongHistoryEndsASmallVolume(t *testing.T) {
+	const disk = 48 << 20
+	f := newFilled(t, smallDisk(t, disk))
+	f.start()
+	h := f.create(f.c.Storage.Root, "one").Handle
+	n, code := 0, fsapi.OK
+	for ; n < 6000 && code == fsapi.OK; n++ {
+		code = f.request(fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: int64(n % 4096), Data: []byte{byte(n)}}).Code
+	}
+	free := freeIn(t, f.base)
+	reserve, _ := f.service.DiskReserve()
+	frames := f.service.writer.Usage().Frames
+	t.Logf("write %d: %v; %d of %d bytes are free, %d frames, the reserve is %d and would be %d with 1 KiB for each frame", n, code, free, disk, frames, reserve, int64(reserve)-2*frames<<10)
+	f.opensAgain("then")
+	if code != fsapi.OK && free > disk/2 {
+		t.Errorf("a write of one byte in place: %v with %d %% of the disk free", code, free*100/disk)
 	}
 }
