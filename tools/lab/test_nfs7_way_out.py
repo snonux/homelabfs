@@ -43,8 +43,7 @@ main "$@"'''
 REFUSING_F3 = r'''eval "real_$(declare -f f3_tool)"
 f3_tool() {
 	if [ "$1 $2" = 'nfs7-net.sh undo-check' ] && [ -e "$T/net-rolled-back" ]; then
-		echo 'FAIL undo-check: W3 was rolled back on this f3 already'
-		return 1
+		return 1 # the exit is the answer; its words are the real tool's
 	fi
 	real_f3_tool "$@" || return
 	if [ "$1 $2" = 'nfs7-net.sh rollback' ]; then : >"$T/net-rolled-back"; fi

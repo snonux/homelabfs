@@ -515,7 +515,7 @@ args = cmd.split(' -- ', 1)""", 1))
     def test_h1_a_cut_line_does_not_hide_the_stop_of_rocky(self):
         """The next line is written behind the cut one: 'intent rocky-stopped'."""
         h = self.hosts()
-        p = h.bash('eval "real_$(declare -f rocky_stop)"\nrocky_stop() { printf "2026-12-2" >>"$E/journal"; real_rocky_stop; }\n'
+        p = h.bash('eval "real_$(declare -f rocky_stop)"\nrocky_stop() { stamp | head -c 9 >>"$E/journal"; real_rocky_stop; }\n'
                    'rocky_start() { kill -KILL $$; }\nmain "$@"', 'run', '--step', 'W1b', '--apply', '--run', nw.RUN, '--evidence', str(h.e))
         self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
         text = (h.e / 'journal').read_text()
@@ -540,7 +540,7 @@ args = cmd.split(' -- ', 1)""", 1))
         p = h.bash('eval "real_$(declare -f journal)"\njournal() { [ "$*" != "result undo-net rc=0" ] || kill -KILL $$; real_journal "$@"; }\nmain "$@"', *again)
         self.assertEqual((p.returncode, self.rocky(h)), (-9, 'Stopped'), p.stdout + p.stderr)
         args = self.named(h, UNDO_RUN)
-        p = h.bash('eval "real_$(declare -f f3_tool)"\nf3_tool() { case $2 in undo-check) echo "FAIL undo-check: the journal holds a rollback already"; return 1 ;; esac; real_f3_tool "$@"; }\nmain "$@"', *args)
+        p = h.bash('eval "real_$(declare -f f3_tool)"\nf3_tool() { case $2 in undo-check) return 1 ;; esac; real_f3_tool "$@"; }\nmain "$@"', *args)
         self.assertNotEqual(self.rocky(h), 'Stopped', 'the printed way out: ' + p.stdout)
 
     def test_h4_undo_w3_does_not_start_a_rocky_that_somebody_else_stopped(self):
