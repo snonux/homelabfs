@@ -108,7 +108,7 @@ func (c *clientWorld) rtg5bLedger() (states []rtg5bNames, slot map[fsapi.UUID]ui
 //     an effect, now that everything has ended;
 //   - a success: the last one has, and no other;
 //   - in doubt: at most the last one has. So nothing was sent after the doubt;
-//   - "not found", "not empty": true at a cut between the call's begin and its end.
+//   - "not found", "exists", "not empty": true at a cut between the call's begin and its end.
 func TestRtg5bEveryTryIsFinal(t *testing.T) {
 	var mu sync.Mutex
 	codes, tries := map[fsapi.Errno]int{}, map[int]int{}
@@ -208,7 +208,15 @@ func rtg5bRandom(t *testing.T, seed uint64) []rtg5bCall {
 		}
 		x := call.command
 		switch call.code {
-		case fsapi.OK, fsapi.IO, fsapi.Exists, fsapi.IsDirectory, fsapi.NotDirectory:
+		case fsapi.OK, fsapi.IO, fsapi.IsDirectory, fsapi.NotDirectory:
+		case fsapi.Exists:
+			wanted := rtg5bName{x.Parent, x.Name}
+			if x.Operation == fsapi.RenameOp {
+				wanted = rtg5bName{x.Destination, x.NewName}
+			}
+			if !at(func(n rtg5bNames) bool { _, there := n[wanted]; return there }) {
+				t.Errorf("%s: it was free all the time", what)
+			}
 		case fsapi.Invalid: // a directory into itself
 			if x.Operation != fsapi.RenameOp || x.Destination == root {
 				t.Errorf("%s", what)
