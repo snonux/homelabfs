@@ -31,6 +31,7 @@ type realVerifier struct {
 	// before sees each publication ahead of the real check.
 	before func(logicalview.Check)
 	deny   error
+	runs   bool // verify.Transactions.Runs
 	asked  []logicalview.Domain
 }
 
@@ -66,7 +67,7 @@ func (v *realVerifier) Check(ctx context.Context, c logicalview.Check) error {
 		v.h.mu.Lock()
 		v.seq = v.h.seq
 		v.h.mu.Unlock()
-		v.Verifier, err = verify.New(verify.Config{Authority: c.Authority, Frames: verify.FrameMap{}, Transactions: &verify.Transactions{Frames: v, Domain: v.domain}})
+		v.Verifier, err = verify.New(verify.Config{Authority: c.Authority, Frames: verify.FrameMap{}, Transactions: &verify.Transactions{Frames: v, Domain: v.domain, Runs: v.runs}})
 		if err != nil {
 			return err
 		}

@@ -346,6 +346,13 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		s.waited = true
 		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot}, nil
 	}
+	if !s.staged && m.runs != nil {
+		if stands, err := m.planStands(ctx); err != nil {
+			return Event{}, err
+		} else if !stands {
+			return m.deny(ctx, fsapi.Busy)
+		}
+	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
 		if errors.Is(err, fsapi.NoSpace) || errors.Is(err, ErrLater) {
