@@ -137,10 +137,9 @@ func TestReview2Hb5ConfirmSeesTheControlDirectory(t *testing.T) {
 	refused("another node in the cluster file")
 }
 
-// N5, a limit that the spec names: A lost frame 5 of the torn journal, which it had
-// confirmed. The repair refuses until A has it again. Only the origin can send it, and it
-// does not open a torn journal. The way out belongs to that of a LOST copy; with it this
-// test changes.
+// N5: A lost frame 5 of the torn journal, which it had confirmed. Only the origin can send it,
+// and it does, up to the last whole frame (way 1 for a LOST copy). The repair refuses before,
+// and after it for another reason: A's disk may have lost frame 6 as well.
 func TestReview2Hb5LostCopyOfATornJournal(t *testing.T) {
 	for _, cut := range []bool{false, true} {
 		s := newCatchUpCluster(t)
@@ -166,14 +165,14 @@ func TestReview2Hb5LostCopyOfATornJournal(t *testing.T) {
 		}
 		s.stop()
 		t.Logf("torn %v: A has frame 5 again: %v", cut, back)
+		if !back {
+			t.Fatalf("torn %v: the copy does not heal", cut)
+		}
 		if !cut {
-			if !back {
-				t.Fatal("the control: a whole journal does not heal the copy")
-			}
 			continue
 		}
-		if out, err := s.command(1, "journal-repair-tail", s.witnesses(earlier, 6)...); back || !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "confirmed it up to frame 5") {
-			t.Errorf("the repair and A's copy no longer wait for each other: back %v, %v\n%s", back, err, out)
+		if out, err := s.command(1, "journal-repair-tail", s.witnesses(earlier, 6)...); !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "once lost frames") || strings.Contains(err.Error(), "confirmed it up to") {
+			t.Errorf("the repair: %v\n%s", err, out)
 		}
 	}
 }

@@ -89,7 +89,7 @@ func TestEachStopIsLookedAt(t *testing.T) {
 				r.exec.inventoryErr = errGone
 			}
 		}
-		res, err := r.b.Submit(t.Context(), raw)
+		res, err := r.submitTwice(raw)
 		if err != nil || res.Outcome != c.want || r.exec.stopCalls != 1 || c.exitAfter > 0 != strings.Contains(res.Reason, "the guest ended") {
 			t.Errorf("%s: %+v %v, %d stops", name, res, err, r.exec.stopCalls)
 		}

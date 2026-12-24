@@ -172,6 +172,30 @@ type fakeExecutor struct {
 	inventory               []Role
 	inventoryErr            error
 	onLook                  func() // called at each look, with the lock held
+	present                 []codec.GuestViews
+}
+
+// Present says that the first VM has the views of its request in its old launch, or what
+// the test set.
+func (f *fakeExecutor) Present(_ context.Context, allow codec.Allowlist, _ codec.EnrolledTarget, _ record.UUID) ([]codec.GuestViews, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.present != nil {
+		return slices.Clone(f.present), "inventory", f.inventoryErr
+	}
+	return presentAt(allow, oldLaunch(0), uid(0x75), uid(0x76)), "inventory", f.inventoryErr
+}
+
+// presentAt is an inventory of all guests with these views in the first, looked at in l.
+func presentAt(allow codec.Allowlist, l codec.NodeLaunch, views ...record.UUID) (out []codec.GuestViews) {
+	for i, t := range allow.Targets {
+		g := codec.GuestViews{Target: codec.Target{VM: t.VM, Launch: oldLaunch(byte(i))}}
+		if i == 0 {
+			g.Target.Launch, g.Views = l, views
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 func newExecutor(t testing.TB, clock *fakeClock, store Reader) *fakeExecutor {
@@ -286,6 +310,20 @@ func (r *rig) config() Config {
 
 // restart builds a new broker over the same durable store, as after a
 // broker process restart.
+// submitTwice submits raw, and once more after its 120 s if a refusal leaves it open.
+func (r *rig) submitTwice(raw []byte) (Result, error) {
+	r.t.Helper()
+	res, err := r.b.Submit(r.t.Context(), raw)
+	if !errors.Is(err, ErrCollateral) {
+		return res, err
+	}
+	if st, err := readState(r.store, sha256.Sum256(raw)); err != nil || st.Step.terminal() {
+		r.t.Errorf("ended by an early refusal: %+v %v", st, err)
+	}
+	r.clock.Advance(TotalBudget)
+	return r.b.Submit(r.t.Context(), raw)
+}
+
 func (r *rig) restart() {
 	r.t.Helper()
 	r.store.Restart()

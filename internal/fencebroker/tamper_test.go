@@ -272,13 +272,17 @@ func questions(results map[string]fencebroker.Result) (q []question) {
 
 type opener func(*testing.T, map[string][]byte) fencebroker.Store
 
-// noWrites fails the test when a question that claims to read only writes.
+// noWrites fails the test when a question that claims to read only writes anything but
+// the record of an incident. That one is dropped, because the questions share the broker.
 type noWrites struct {
 	fencebroker.Store
 	t *testing.T
 }
 
-func (n noWrites) Put(name string, _ []byte) error {
+func (n noWrites) Put(name string, raw []byte) error {
+	if strings.HasPrefix(name, "audit/") && fencebroker.IsIncidentRecord(raw) {
+		return nil
+	}
 	n.t.Errorf("a read-only question wrote %s", name)
 	return errKilled
 }

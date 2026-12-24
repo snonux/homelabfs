@@ -220,7 +220,7 @@ func countedNotSent(t *testing.T, raw []byte, refuse error) {
 	r.exec.inventoryErr = refuse
 	r.ends()
 	r.restart()
-	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != want || r.exec.stopCalls != 0 {
+	if res, err := r.submitTwice(raw); err != nil || res.Outcome != want || r.exec.stopCalls != 0 {
 		t.Errorf("counted, not sent: %+v %v, %d stops", res, err, r.exec.stopCalls)
 	}
 }

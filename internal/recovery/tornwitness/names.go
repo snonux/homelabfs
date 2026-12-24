@@ -78,6 +78,14 @@ type names struct {
 	// sources: a cut record can have source coverages, and those have a launch behind the
 	// stream as a grant has.
 	sources bool
+	words   []word
+}
+
+// word is what a receiver checkpoint says: node has stream durably up to through.
+type word struct {
+	node    fsapi.UUID
+	stream  record.OriginStream
+	through uint64
 }
 
 func newNames(q Question) *names {
@@ -97,6 +105,9 @@ func (n *names) frame(raw []byte) error {
 	r, err := record.DecodeNormal(raw)
 	if err != nil {
 		return err
+	}
+	if f, ok := r.Payload.(record.NormalFrontier); ok && f.Stream.Origin != r.Stream.Origin {
+		n.words = append(n.words, word{r.Stream.Origin, f.Stream, f.Durable})
 	}
 	if n.mentions(raw) { // the format has every ID in its own 16 bytes
 		if f, ok := r.Payload.(record.NormalFrontier); ok {
