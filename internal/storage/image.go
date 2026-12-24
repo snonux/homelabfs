@@ -137,7 +137,7 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 // position, through the layers, in key order; perObject runs for every
 // object. Callers hold s.mu.
 func (s *Store) catalogImage(perObject func(Object) error) (image Image, err error) {
-	image = Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position}
+	image = Image{Version: 1, Volume: s.config.Volume, Root: s.config.Root, Position: s.position, ReceiptFloor: s.receiptFloor}
 	t := s.cat.catalogTotals()
 	workstats.Visited(t.Objects + t.Entries)
 	err = s.eachObject(func(o Object) error {
@@ -165,8 +165,16 @@ func (s *Store) catalogImage(perObject func(Object) error) (image Image, err err
 
 // EncodeImage serializes a clean image using deterministic version 1.0 JSON.
 // Raw names and symlink text use canonical padded base64; IDs use UUID text.
-// Limits apply symmetrically to encoding and decoding; zero selects defaults.
+// Limits apply symmetrically to encoding and decoding; zero selects defaults. An image with
+// a receipt floor has no version 1.0 and is refused (EncodeFloored).
 func EncodeImage(image Image, limits Limits) ([]byte, error) {
+	if image.ReceiptFloor != 0 {
+		return nil, errReceiptFloor
+	}
+	return encodeImage(image, limits)
+}
+
+func encodeImage(image Image, limits Limits) ([]byte, error) {
 	copyImage := image
 	copyImage.Objects = slices.Clone(image.Objects)
 	copyImage.Entries = slices.Clone(image.Entries)
@@ -207,7 +215,7 @@ func EncodeImage(image Image, limits Limits) ([]byte, error) {
 	for _, p := range image.Payloads {
 		w.Payloads = append(w.Payloads, payloadWire{toID(p.Object), p.Size, hex.EncodeToString(p.SHA256[:])})
 	}
-	raw, err := jsonBytes(w)
+	raw, err := jsonBytes(withFloor(w, image.ReceiptFloor))
 	if err != nil {
 		return nil, err
 	}
@@ -236,12 +244,19 @@ func DecodeImage(raw []byte, limits Limits) (Image, error) {
 	if err := strictJSON(raw, &w); err != nil {
 		return Image{}, err
 	}
-	if w.Magic != "HOMELABFS-CATALOG" || w.Major != 1 || w.Minor != 0 {
+	if w.Minor != 0 {
 		return Image{}, fsapi.Invalid
 	}
-	var image Image
-	image.Version = 1
+	return fromWire(w, 0, limits)
+}
+
+// fromWire is the image of w, whose minor version the caller has checked.
+func fromWire(w imageWire, floor uint64, limits Limits) (Image, error) {
+	if w.Magic != "HOMELABFS-CATALOG" || w.Major != 1 {
+		return Image{}, fsapi.Invalid
+	}
 	var err error
+	image := Image{Version: 1, ReceiptFloor: floor}
 	image.Volume, err = fsapi.ParseUUID(w.Volume)
 	if err != nil {
 		return Image{}, err
@@ -343,12 +358,12 @@ func validateImage(image Image, limits Limits) error {
 	if err = s.cat.loadImage(image); err != nil {
 		return err
 	}
-	if uint64(len(image.Receipts)) != image.Position.Sequence {
+	if image.ReceiptFloor > image.Position.Sequence || uint64(len(image.Receipts)) != image.Position.Sequence-image.ReceiptFloor {
 		return fsapi.Invalid
 	}
 	ids := map[fsapi.UUID]bool{}
 	for i, r := range image.Receipts {
-		if r.Sequence != uint64(i)+1 || !r.ID.Valid() || ids[r.ID] {
+		if r.Sequence != image.ReceiptFloor+uint64(i)+1 || !r.ID.Valid() || ids[r.ID] {
 			return fsapi.Invalid
 		}
 		ids[r.ID] = true
@@ -373,6 +388,9 @@ func validateImage(image Image, limits Limits) error {
 type noopFS struct{ Filesystem }
 
 func (s *Store) loadImage(ctx context.Context, image Image) error {
+	if image.ReceiptFloor != 0 {
+		return errReceiptFloor
+	}
 	if image.Volume != s.config.Volume || image.Root != s.config.Root {
 		return fsapi.Invalid
 	}

@@ -81,8 +81,8 @@ called retired, and a live ID whose claim is lost. Without the key it refuses st
   takes, and as many in the checkpoint before. It does not grow with the history (6c4b; before, it did, to 60 MB at slot 320).
   **A checkpoint at the stop:** with a full ledger any published slot above the current checkpoint's makes one due, not only
   the 16th, so the last checkpoint has every ID (`TestLastSlotsBeforeTheStop`).
-- **`6c5`, view built (6c5d)**: the view no longer ends at 63 claims. The daemon cannot fill this ledger yet all the same: the receipts
-  in the volume's image end it at about 460 mutations (6c6).
+- **`6c5`, view built (6c5d)**: the view no longer ends at 63 claims. Since 6c6 the receipts in the
+  volume's image do not end it at about 460 mutations either, so a daemon can fill this ledger.
 - **The key, once on, stays on for good for that volume**, however few entries it has. Without it `Restore` refuses more
   than 128 entries, and also any checkpoint that carries a retired claim. Nothing is lost then, but A cannot restore until the key is on again.
 

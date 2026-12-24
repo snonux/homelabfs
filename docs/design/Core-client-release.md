@@ -55,7 +55,7 @@ covers the frames; a release adds no reason to trim.
 
 Built, with the same key. Each pass of the checkpoint producer ends with A's view retiring **every claim up to the cut K of the checkpoint, or none**.
 The conditions and why they are enough are in [the design](Core-client-retirement.md#the-view-retires-6c5). The bound of 63 is then one of the
-claims that no checkpoint has yet; a volume takes about 460 mutations until 6c6.
+claims that no checkpoint has yet; the bound of about 460 for the volume fell with [6c6](Core-client-receipts.md).
 
 **The order in a pass.** Checkpoint published, or healed if it was damaged; read back whole; copies and A's own stream read; claims and files
 compared; the memory role's release; the turn under A's stream lock, in memory only. Healing never comes after a turn: a claim that is gone heals nothing.

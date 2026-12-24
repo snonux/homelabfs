@@ -43,9 +43,9 @@ type claimWorld struct {
 	ledger []logicalview.Claim
 }
 
-func newClaimWorld(t *testing.T, seed uint64, limit int) *claimWorld {
+func newClaimWorld(t *testing.T, seed uint64, limit int, edit ...func(*RoleConfig)) *claimWorld {
 	t.Helper()
-	w := &claimWorld{clientWorld: newLedgerWorld(t, seed, limit), disk: newStoreDisk(t, vfs.Config{Seed: seed, DataLoss: vfs.Random, NamespaceLoss: vfs.Random})}
+	w := &claimWorld{clientWorld: newLedgerWorld(t, seed, limit, edit...), disk: newStoreDisk(t, vfs.Config{Seed: seed, DataLoss: vfs.Random, NamespaceLoss: vfs.Random})}
 	w.p = w.producerAt(roleA, w.disk, 1)
 	t.Cleanup(func() { stopProducer(t, w.p) })
 	return w
@@ -481,7 +481,7 @@ func longWorld(t *testing.T, seed uint64, n int, seen func(w *claimWorld, serial
 	for serial := 2; serial <= n; serial++ {
 		node := []int{roleB, roleC}[serial%2]
 		command := fsapi.Command{Operation: fsapi.Write, Object: file, Offset: int64(serial % 7), Data: []byte(fmt.Sprintf("write %04d", serial))}
-		if serial%40 == 0 { // few: the image keeps every receipt until 6c6
+		if serial%40 == 0 { // few: nothing retires here, so the image keeps every receipt
 			command = fsapi.Command{Operation: fsapi.Create, Parent: w.rootOf(node), Name: fmt.Sprint("f", serial%40, "-", serial), Mode: 0o644, Flags: clientFlags}
 		}
 		if code := w.done(node, command).Code; code != fsapi.OK {

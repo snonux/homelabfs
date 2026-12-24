@@ -224,6 +224,9 @@ type Image struct {
 	Retired  []Descriptor
 	Receipts []Receipt
 	Payloads []Payload
+	// ReceiptFloor is the sequence at and below which Receipts has none any more. Only an
+	// image of a logical view may have one (floored.go).
+	ReceiptFloor uint64
 }
 
 // Store serializes catalog publication and payload I/O. After an I/O error its

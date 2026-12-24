@@ -33,9 +33,9 @@ func ledgerLimits(n int) logicalview.Limits {
 }
 
 // newLedgerWorld is a client world whose A has a permanent ledger of n entries.
-func newLedgerWorld(t *testing.T, seed uint64, n int) *clientWorld {
+func newLedgerWorld(t *testing.T, seed uint64, n int, edit ...func(*RoleConfig)) *clientWorld {
 	t.Helper()
-	return newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, Retirement: true}, ledgerLimits(n))
+	return newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, Retirement: true}, ledgerLimits(n), edit...)
 }
 
 func (c *clientWorld) use() logicalview.LedgerUse {

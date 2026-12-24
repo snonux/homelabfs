@@ -109,7 +109,7 @@ func projectionCatalog(image Image, limits Limits) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.position = image.Position
+	s.position, s.receiptFloor = image.Position, image.ReceiptFloor
 	if err = s.cat.loadImage(image); err != nil {
 		return nil, err
 	}
@@ -131,6 +131,8 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if !op.ID.Valid() || !op.Object.Valid() || !validPosition(op.Position, s.config.Volume) || !sameHistory(op.Position, s.position) || op.Kind < Create || op.Kind > Reclaim {
 		return fsapi.Invalid
 	}
+	// Also an operation at or below the receipt floor, of which nothing here says whether it
+	// is the same one again.
 	if s.position.Sequence == math.MaxUint64 || op.Position.Sequence != s.position.Sequence+1 {
 		return fsapi.Stale
 	}

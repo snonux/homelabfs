@@ -123,7 +123,15 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 	// The metadata pass borrows immutable input fields and uses the same primitive
 	// validators as projection, including duplicates and multi-home fragments.
 	var size int64
+	images := make(map[fsapi.UUID]storage.Snapshot, len(s.selected.images))
 	for volume, before := range s.selected.images {
+		if len(groups[volume]) > 0 {
+			var err error
+			if before.Image, err = storage.RaiseReceiptFloor(before.Image, s.floors[volume]); err != nil {
+				return nil, err
+			}
+		}
+		images[volume] = before
 		n, err := storage.ProjectedBytes(ctx, before, groups[volume], s.config.Limits.Storage, s.config.Limits.MaxSnapshotBytes)
 		if err != nil {
 			return nil, err
@@ -133,7 +141,7 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 		}
 		size += n
 	}
-	for volume, before := range s.selected.images {
+	for volume, before := range images {
 		// Unchanged images are immutable and safely shared between retained versions.
 		image := before
 		if ops := groups[volume]; len(ops) > 0 {

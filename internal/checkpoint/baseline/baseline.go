@@ -28,8 +28,9 @@ var (
 	// ErrNeedsLedger is the refusal of version 2 by a view without a permanent ledger
 	// (the key all_origin_retirement).
 	ErrNeedsLedger = errors.New("baseline: its claims are in artifacts of their own, which needs all_origin_retirement")
-	// ErrReceiptFloor is the refusal of an image that gave receipts up (slice 6c6).
-	ErrReceiptFloor = errors.New("baseline: its image has a receipt floor, which this software does not know")
+	// ErrReceiptFloor is the refusal of a baseline whose receipt floor is not that of its
+	// image, or not one that its version may have.
+	ErrReceiptFloor = fmt.Errorf("%w: a receipt floor that does not fit", ErrInvalid)
 )
 
 // Bounds of the sections. A larger state is refused on both sides.
@@ -42,15 +43,18 @@ const (
 var magic = [8]byte{'H', 'F', 'S', 'N', 'B', 'A', 'S', 'E'}
 
 // Version 1 has every claim in its ledgers section, version 2 names the artifacts that
-// have them (claims.go).
+// have them (claims.go). Version 3 is version 2 whose image has a receipt floor. It has a
+// number of its own because the header is all that older software reads before the catalog,
+// which it would call damaged.
 const (
 	version    = 1
 	ranged     = 2
+	floored    = 3
 	headerSize = 8 + 4 + 4 + 2*16 + 32 + 8 + record.NormalRefSize + 2*16 + 3*(8+32)
 )
 
 // Baseline is a view's state at K in the parts the artifact has. State carries
-// no images: they are Snapshot. With Ranges it is version 2, and State has no claims.
+// no images: they are Snapshot. With Ranges it is version 2 or 3, and State has no claims.
 type Baseline struct {
 	Cluster, Closure   record.UUID
 	Cut                record.SelectedRef
@@ -58,8 +62,8 @@ type Baseline struct {
 	Snapshot           storage.Snapshot
 	State              logicalview.RecoveryState
 	Ranges             []Range
-	// ReceiptFloor is the sequence up to which the image has no receipts any more. It is
-	// zero until slice 6c6, and any other is refused.
+	// ReceiptFloor is the sequence up to which the image has no receipts any more, and zero
+	// before the first retirement (docs/design/Core-client-receipts.md).
 	ReceiptFloor uint64
 
 	read ReadArtifact // ClaimsFrom
@@ -83,6 +87,7 @@ func New(a record.NormalAuthority, state logicalview.RecoveryState) (Baseline, e
 		return Baseline{}, fmt.Errorf("%w: not one version of the authority's volume", ErrInvalid)
 	}
 	b := Baseline{Cluster: a.Cluster, Closure: a.Closure, Cut: *state.Versions[0].Cut, Volume: v.Volume, Generation: v.Generation, Snapshot: state.Versions[0].Images[0], State: state}
+	b.ReceiptFloor = b.Snapshot.Image.ReceiptFloor
 	b.State.Versions = []logicalview.RecoveryVersion{{Cut: state.Versions[0].Cut, Pins: state.Versions[0].Pins}}
 	return b, b.check()
 }
@@ -98,7 +103,7 @@ func (b Baseline) Recovery() logicalview.RecoveryState {
 // whatever its own floor says: all of it is in a published checkpoint. The image still has
 // the floor of the checkpoint before, while A raised its own up to this one and clients
 // used that room. A replay that kept these receipts could refuse an acknowledged write for
-// want of room. It is the rule of the format; images with a floor come with slice 6c6.
+// want of room.
 func (b Baseline) ReplayFloor() uint64 { return b.Snapshot.Image.Position.Sequence }
 
 // Restore opens the baseline as a view under c, whose verifier decides about
@@ -106,7 +111,8 @@ func (b Baseline) ReplayFloor() uint64 { return b.Snapshot.Image.Position.Sequen
 // open handles are of that generation.
 //
 // Of version 2 the view gets the retired IDs and no claim, however many there are. The
-// claims are read (ClaimsFrom) and checked, one artifact at a time, and not kept.
+// claims are read (ClaimsFrom) and checked, one artifact at a time, and not kept. Its next
+// candidate leaves the receipts up to ReplayFloor out.
 func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byte) (*logicalview.Store, error) {
 	if !b.Ranged() {
 		return b.view(ctx, c, proof)
@@ -124,6 +130,9 @@ func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byt
 		}
 		return s.CheckRetired(claim)
 	})
+	if err == nil {
+		err = s.ForgetReceipts(b.Volume, b.ReplayFloor())
+	}
 	if err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
@@ -152,11 +161,11 @@ func (b Baseline) check() error {
 	if at.Volume != b.Volume || at.Position.Volume != b.Volume || at.Position.Generation != b.Generation {
 		return fmt.Errorf("%w: the catalog is of another volume history", ErrInvalid)
 	}
+	if b.ReceiptFloor != at.ReceiptFloor {
+		return ErrReceiptFloor
+	}
 	if !b.Ranged() {
 		return nil
-	}
-	if b.ReceiptFloor != 0 {
-		return ErrReceiptFloor
 	}
 	if len(s.Claims) > 0 || len(s.Handles) > 0 {
 		return fmt.Errorf("%w: claims or handles beside the ranges", ErrInvalid)
@@ -174,10 +183,13 @@ func (b Baseline) Encode() ([]byte, Sections, error) {
 	if err := b.check(); err != nil {
 		return nil, Sections{}, err
 	}
+	if b.ReceiptFloor != 0 && !b.Ranged() {
+		return nil, Sections{}, fmt.Errorf("%w: %d in version 1", ErrReceiptFloor, b.ReceiptFloor)
+	}
 	if err := storage.ValidateSnapshot(b.Snapshot, limits(), MaxPayload); err != nil {
 		return nil, Sections{}, err
 	}
-	catalog, err := storage.EncodeImage(b.Snapshot.Image, limits())
+	catalog, err := storage.EncodeFloored(b.Snapshot.Image, limits())
 	if err != nil {
 		return nil, Sections{}, err
 	}
@@ -202,10 +214,17 @@ func (b Baseline) encodeLedgers() ([]byte, error) {
 }
 
 func header(b Baseline, s Sections, size [3]uint64) ([]byte, error) {
-	if b.Ranged() {
-		return headerOf(ranged, b, s, size)
+	return headerOf(b.version(), b, s, size)
+}
+
+func (b Baseline) version() uint32 {
+	switch {
+	case b.Ranged() && b.ReceiptFloor != 0:
+		return floored
+	case b.Ranged():
+		return ranged
 	}
-	return headerOf(version, b, s, size)
+	return version
 }
 
 func headerOf(version uint32, b Baseline, s Sections, size [3]uint64) ([]byte, error) {
@@ -242,7 +261,7 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 		}
 	}
 	of := binary.BigEndian.Uint32(data[len(magic):])
-	if of != version && of != ranged {
+	if of != version && of != ranged && of != floored {
 		return Baseline{}, fmt.Errorf("%w: unknown version %d", ErrInvalid, of)
 	}
 	want, err := headerOf(of, b, Sections{Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, size)
@@ -260,12 +279,15 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 	if err := b.files(catalog, payload); err != nil {
 		return Baseline{}, err
 	}
-	if of == ranged {
+	if of != version {
 		if err := b.decodeRanged(ledgers); err != nil {
 			return Baseline{}, err
 		}
 		if !b.Ranged() { // check would take it for version 1
-			return Baseline{}, fmt.Errorf("%w: version 2 without a claim artifact", ErrInvalid)
+			return Baseline{}, fmt.Errorf("%w: version %d without a claim artifact", ErrInvalid, of)
+		}
+		if b.version() != of {
+			return Baseline{}, fmt.Errorf("%w: %d in version %d", ErrReceiptFloor, b.ReceiptFloor, of)
 		}
 	} else if err := b.decodeState(ledgers); err != nil {
 		return Baseline{}, err
@@ -275,7 +297,7 @@ func Decode(m record.ClosureCheckpoint, data []byte) (Baseline, error) {
 
 // files decodes the verified catalog and payload; each must be in canonical form.
 func (b *Baseline) files(catalog, payload []byte) error {
-	image, err := storage.DecodeImage(catalog, limits())
+	image, err := storage.DecodeFloored(catalog, limits())
 	if err != nil {
 		return fmt.Errorf("%w: catalog: %w", ErrInvalid, err)
 	}

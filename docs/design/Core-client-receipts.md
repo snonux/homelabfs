@@ -6,7 +6,7 @@
 > **Sections:** What leaves; The floor; Who verifies it; The format; Replay; The bounds; The cost; Tests;
 > Defaults taken; For 6e. This summary is not normative; the text below, and above it the specs, decide.
 
-2026-12-24. It details the entry 6c6 of [Core-client-retirement.md](Core-client-retirement.md#sub-slices). Key:
+2026-12-24. **Built**, with the key. It details the entry 6c6 of [Core-client-retirement.md](Core-client-retirement.md#sub-slices). Key:
 `all_origin_retirement`, off by default. Roles as there: **A** the sequencer, **O** the node with the call, **K** the cut of a checkpoint.
 
 ## What leaves
@@ -66,7 +66,7 @@ What the view had before its first slot has no claim. The daemon starts empty; f
 
 D3 of the review: a client may fill the volume between a retirement at K and the next checkpoint, and then A is gone. The image at K still
 has the floor of the retirement before. `Baseline.Restore` therefore raises the view's floor to K's position before anything can be staged
-(`Baseline.ReplayFloor`): everything up to K is in the checkpoint. A's own floor was never higher than K's while K was the newest checkpoint, so each replayed image is
+(`Baseline.ReplayFloor`, `Store.ForgetReceipts`): everything up to K is in the checkpoint. A's own floor was never higher than K's while K was the newest checkpoint, so each replayed image is
 at most as large as A's was, and no acknowledged write is refused.
 
 ## The bounds
@@ -79,6 +79,9 @@ For one authority in one lifetime of A, with the daemon's limits:
 | The volume: files, names and contents | 64 KiB, of which receipts take at most about 9 KB. About 43 empty files | `NoSpace`, before a grant; also if only the newest receipts are in the way |
 | Operation IDs; objects ever made | 32,768 each | `NoSpace` for every mutation, for ever |
 | A's own stream in one capture | 256 MiB: about 7,000 writes of 16 KiB; tiny ones reach the ledger's end first (calculated) | the pass fails; the view fills up; then `NoSpace`, and `last_pass` says why |
+
+A's journal is no bound here: with the key it rolls over (1,024 instances of 4,096 frames, at five frames a mutation). The test world's own kind
+does not, and is full after about 820 mutations.
 
 **So 460 is replaced by 32,768 for small writes to few files, and by about 7,000 for the largest.** No bound loses anything that was acknowledged.
 
@@ -101,9 +104,13 @@ together read about 440 GB. That is the square of 6c4b, which 6c6 does not cure 
 
 - `TestReceiptFloorRefusesOldOperation`, `TestReceiptFloorZeroKeepsTheBytes` (against bytes written down), `TestReceiptFloorStaysOutOfTheLocalStore`.
 - `TestReceiptFloorSameForPlanAndStage`: the floor moves between plan and `Stage`, and only the next candidate has it.
-- `TestReceiptFloorInBaselineAndRestore`: versions 2 and 3, a floor that differs, a gap in the operations, a ledger that is too small, no ledger.
+  `TestReceiptFloorNeedsAWholeRetirement`, `TestReceiptFloorOnlyWithAChange`, `TestReceiptFloorMakesRoom`, `TestReceiptFloorOfARestoredView`, `TestForgetReceipts`.
+- `TestReceiptFloorInBaselineAndRestore`: versions 2 and 3, a floor that differs, no ledger. `TestReceiptFloorKeepsVersions1And2`, against
+  hashes from the software before. `TestClaimsHaveEveryPosition`: a gap within an artifact, between two and at the end.
 - `TestReceiptFloorReplayFits` (D3): checkpoint, retirement, the volume filled up, A gone; the replay takes every acknowledged write.
-- `TestClientBeyond460`: 1,000 mutations, every file correct, and an image no larger at the end than after the first retirements.
+- `TestClientBeyond460`: 600 mutations over journals that roll over, every file correct, also in the last checkpoint and restored from it, and an image
+  no larger at the end than after the first retirements. Once with 1,000: at most 19.6 KB; 200 mutations took 1.3 s early and 1.6 s late.
+- Each of 41 conditions was taken out once, and a test failed.
 
 ## Defaults taken
 

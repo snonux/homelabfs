@@ -2,7 +2,8 @@ package normalnode
 
 // Claims written once (task 9d5, slice 6c4; docs/design/Core-client-retirement.md,
 // "Checkpoint and Restore"). With A's permanent ledger, the key all_origin_retirement, the
-// producer beside the clients writes baselines of version 2: a checkpoint writes only the
+// producer beside the clients writes baselines of version 2, or 3 once
+// receipts are gone: a checkpoint writes only the
 // claims after the newest one that is whole (base) and names the artifacts of the earlier
 // ones.
 //
@@ -24,14 +25,14 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
-// errRetirementKey is the end of every pass over a store of version 2 without the key.
+// errRetirementKey is the end of every pass over a store of version 2 or 3 without the key.
 // Version 1 could not name the claims that only artifacts have.
 var errRetirementKey = errors.New("normalnode: the published checkpoint keeps its claims in artifacts of their own, and the key all_origin_retirement is missing: nothing is published")
 
-// ranged reports whether the producer writes version 2.
+// ranged reports whether the producer writes version 2 or 3.
 func (p *checkpointer) ranged() bool { return p.slots > 0 && p.r.roles.cfg.Limits.Ledger > 0 }
 
-// understands refuses a current checkpoint of version 2 without the key, and lets the
+// understands refuses a current checkpoint of version 2 or 3 without the key, and lets the
 // status say so.
 func (p *checkpointer) understands(b baseline.Baseline) error {
 	missing := b.Ranged() && !p.ranged()

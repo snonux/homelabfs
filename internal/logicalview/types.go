@@ -190,7 +190,8 @@ type Store struct {
 	chained           bool // a transaction chain owns the closure's order
 	claims            map[fsapi.UUID]Claim
 	ledger            ledger
-	declined          int // slots without an effect
+	declined          int                   // slots without an effect
+	floors            map[fsapi.UUID]uint64 // the receipt floor of the next candidate, by volume
 	handles           map[fsapi.OpenHandle]openHandle
 	nextHandle        fsapi.OpenHandle
 	readers           int
