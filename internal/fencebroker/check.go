@@ -94,6 +94,8 @@ func (s opState) reached(a AuditRecord) bool {
 		step = StepGuarded
 	case EventStopSignalled, EventStopFailed:
 		step = StepStopping
+	case EventProofGivenUp:
+		return s.Step == StepUnknown && s.GuardRevision > 0
 	case EventCompleted, EventUnknown:
 		// The terminal steps differ; one never becomes the other.
 		return s.Step == StepCompleted && a.Event == EventCompleted || s.Step == StepUnknown && a.Event == EventUnknown
@@ -163,8 +165,11 @@ func (v vmRecords) granted(vm record.UUID, l codec.NodeLaunch) bool {
 // revision is one revocation or one grant, so the difference is the number of
 // the grant, which later revocations do not change.
 func (t tombstone) grantDetail() string {
-	return fmt.Sprintf("grant %d launch %v incarnation %v",
-		t.Revision-uint64(len(t.Revoked)), t.Recovery.Launch.Launch, t.Recovery.Launch.Incarnation)
+	return fmt.Sprintf("grant %d", t.Revision-uint64(len(t.Revoked))) + grantedLaunchDetail(t.Recovery.Launch)
+}
+
+func grantedLaunchDetail(l codec.NodeLaunch) string {
+	return fmt.Sprintf(" launch %v incarnation %v", l.Launch, l.Incarnation)
 }
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it
