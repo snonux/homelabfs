@@ -1,0 +1,17 @@
+The smoke adapter's host script `kept` on FreeBSD (2026-12-24, task cw3, slice A5)
+
+`kept` says after a failed run that no daemon runs and the volume is at rest (docs/Live-smoke-tests.md, "After a
+failed run"). Its tests use a shell with stand-ins, so this is the real thing.
+Where: a throwaway FreeBSD 15.1-RELEASE-p8 VM on a workstation. Not f3, no HomelabFS data.
+How: the scripts of `HFS_WRITE_SCRIPTS=DIR go test -run WriteHostScripts ./internal/smokeadapter` and `homelabfs`,
+built from the merge of cw3-a5 30ab0d34, then `sh try.sh DIR`. run.txt is the whole output.
+
+It says "done" (files and KiB before it): before the first start, after the daemon's end, twice in a row, after `stop`.
+It refuses: beside the running daemon (its PID file); the same if the PID file has another name (the process table);
+beside a daemon that runs with a copy of the configuration (the volume's lock); a wrong mark, a wrong configuration,
+a link for the directory.
+`stop` refuses another PID, and ends the daemon.
+
+Not seen: a look while the daemon closes. An idle daemon had closed before the script looked, so its first answer
+after the SIGTERM was "done" already. A daemon with much to write may take longer; then one of the three looks refuses.
+Not tested: a client that is connected, f3 itself.

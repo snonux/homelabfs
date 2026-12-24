@@ -74,6 +74,7 @@ It deletes nothing, on no machine: its only two effects are one normal unmount a
 4. f3 (`stop`): when the daemon has no connection left, SIGTERM to the recorded PID if it is this daemon; at most 15 s.
 5. f3 (`kept`): no process has the configuration, the volume's lock is free, mark and configuration have the recorded
    digests, `inspect` names the recorded volume; count its files and the disk space they use.
+   Measured beside a real daemon on [FreeBSD in a VM](lab/results/20261224-kept-vm/about.txt).
 
 So the volume, `daemon.log`, `config.json`, `run.json`, the control directory and the empty mount point all stay.
 If `create` never sent a command for the volume, it only looks that no path of it exists: a proven absence.
