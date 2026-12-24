@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -328,11 +327,4 @@ func checkPath(p string) error {
 		return fmt.Errorf("path %q is not absolute and clean", p)
 	}
 	return nil
-}
-
-func sourceOf(server netip.Addr) string {
-	if server.Is6() {
-		return "[" + server.String() + "]:/"
-	}
-	return server.String() + ":/"
 }
