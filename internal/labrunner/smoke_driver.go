@@ -28,6 +28,10 @@ type SmokeRequest struct {
 	Checkpoint         uint64 `json:"checkpoint"`
 	OracleDigest       string `json:"oracle_digest"`
 	PreserveFailedData bool   `json:"preserve_failed_data"`
+	// RootFileID is zero in the driver's request. The adapter reads it from the
+	// daemon and sets it in the copy it hands to the guest probe, which writes
+	// nothing unless the mounted root has this inode number.
+	RootFileID uint64 `json:"root_file_id"`
 }
 
 // RetainedSmokeVolume records the bounded failed-data inventory after normal
@@ -70,8 +74,9 @@ type SmokeReceipt struct {
 	Filesystem          string                     `json:"filesystem"`
 	HostFilesystem      string                     `json:"host_filesystem"`
 	Mount               string                     `json:"mount"`
-	HostMount           string                     `json:"host_mount"`
+	HostDir             string                     `json:"host_dir"`
 	Export              string                     `json:"export"`
+	NFS                 *SmokeNFSMount             `json:"nfs,omitempty"`
 	IOBytes             int64                      `json:"io_bytes"`
 	Operations          int                        `json:"operations"`
 	Checkpoint          uint64                     `json:"checkpoint"`
@@ -123,54 +128,17 @@ func RunSmokeStep(ctx context.Context, p Plan, id string, adapter SmokeAdapter) 
 	if err := verifyStage1(p); err != nil {
 		return SmokeReceipt{}, err
 	}
-	var step Step
-	for _, s := range p.Steps {
-		if s.ID == id {
-			step = s
-		}
-	}
-	if step.ID == "" {
-		return SmokeReceipt{}, errors.New("step is absent from approved plan")
-	}
-	h, err := p.Hash()
+	req, err := smokeRequest(p, id)
 	if err != nil {
 		return SmokeReceipt{}, err
 	}
-	parts := strings.Split(step.Contract, ":")
-	req := SmokeRequest{Protocol: "hfs-live-v1", PlanHash: h, Plan: p, Step: step, Operation: parts[1], Volume: parts[2]}
-	if req.Operation == "L08" {
-		var oracle SmokeReceipt
-		if err := ReadJSON(smokeOraclePath(p, req.Volume), &oracle); err != nil {
-			return SmokeReceipt{}, fmt.Errorf("read external checkpoint oracle: %w", err)
-		}
-		if oracle.PlanHash != h || oracle.Volume != req.Volume || oracle.Checkpoint == 0 || !oracle.Success {
-			return SmokeReceipt{}, errors.New("checkpoint oracle does not match this run/volume")
-		}
-		req.Checkpoint = oracle.Checkpoint
-		req.OracleDigest = oracle.OracleDigest
-	}
-	if step.Phase == "cleanup" {
-		var state State
-		if err := ReadJSON(filepath.Join(p.StateDir, "journal.json"), &state); err != nil {
-			return SmokeReceipt{}, fmt.Errorf("read preservation state: %w", err)
-		}
-		if state.PlanHash != h {
-			return SmokeReceipt{}, errors.New("preservation state hash mismatch")
-		}
-		req.PreserveFailedData = state.Aborted || forwardFailure(state) != nil
-		for _, previous := range state.History {
-			if previous.Status == "failed" {
-				req.PreserveFailedData = true
-			}
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(step.TimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.Step.TimeoutSeconds)*time.Second)
 	defer cancel()
 	receipt, err := adapter.Invoke(ctx, req)
 	if err != nil {
 		return receipt, err
 	}
-	if receipt.Protocol != req.Protocol || receipt.PlanHash != h || receipt.Step != id || receipt.Volume != req.Volume || !receipt.Terminal {
+	if receipt.Protocol != req.Protocol || receipt.PlanHash != req.PlanHash || receipt.Step != id || receipt.Volume != req.Volume || !receipt.Terminal {
 		return receipt, &Error{Category: "infrastructure", Uncertain: true, Err: errors.New("missing matching terminal deployment receipt")}
 	}
 	if !receipt.Success {
@@ -185,6 +153,53 @@ func RunSmokeStep(ctx context.Context, p Plan, id string, adapter SmokeAdapter) 
 		}
 	}
 	return receipt, nil
+}
+
+// smokeRequest builds the request of one approved step, with the checkpoint that
+// L07 persisted for L08 and the preservation mode of cleanup.
+func smokeRequest(p Plan, id string) (SmokeRequest, error) {
+	var step Step
+	for _, s := range p.Steps {
+		if s.ID == id {
+			step = s
+		}
+	}
+	if step.ID == "" {
+		return SmokeRequest{}, errors.New("step is absent from approved plan")
+	}
+	h, err := p.Hash()
+	if err != nil {
+		return SmokeRequest{}, err
+	}
+	parts := strings.Split(step.Contract, ":")
+	req := SmokeRequest{Protocol: smokeProtocol, PlanHash: h, Plan: p, Step: step, Operation: parts[1], Volume: parts[2]}
+	if req.Operation == "L08" {
+		var oracle SmokeReceipt
+		if err := ReadJSON(smokeOraclePath(p, req.Volume), &oracle); err != nil {
+			return SmokeRequest{}, fmt.Errorf("read external checkpoint oracle: %w", err)
+		}
+		if oracle.PlanHash != h || oracle.Volume != req.Volume || oracle.Checkpoint == 0 || !oracle.Success {
+			return SmokeRequest{}, errors.New("checkpoint oracle does not match this run/volume")
+		}
+		req.Checkpoint = oracle.Checkpoint
+		req.OracleDigest = oracle.OracleDigest
+	}
+	if step.Phase == "cleanup" {
+		var state State
+		if err := ReadJSON(filepath.Join(p.StateDir, "journal.json"), &state); err != nil {
+			return SmokeRequest{}, fmt.Errorf("read preservation state: %w", err)
+		}
+		if state.PlanHash != h {
+			return SmokeRequest{}, errors.New("preservation state hash mismatch")
+		}
+		req.PreserveFailedData = state.Aborted || forwardFailure(state) != nil
+		for _, previous := range state.History {
+			if previous.Status == "failed" {
+				req.PreserveFailedData = true
+			}
+		}
+	}
+	return req, nil
 }
 
 // Invoke does no shell evaluation and caps stdout/stderr together. Unknown
@@ -274,11 +289,12 @@ func (o *adapterOutput) snapshot() (string, string, bool) {
 	return o.stdout.String(), o.stderr.String(), o.exceeded
 }
 
-func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
+// smokeChecks are the exact ordered checks of the request's operation.
+func smokeChecks(req SmokeRequest) []string {
 	checks := map[string][]string{
 		"preflight": {"stage1-candidate-pass", "deployment-authorized", "versions", "pinned-ssh", "headroom", "health-before"},
 		"create":    {"dedicated-volume", "quota", "local-primary", "run-ownership"},
-		"L01":       {"live-mount-chain", "9p-capabilities", "owner-ready", "replicas-ready", "versions", "numeric-identities"},
+		"L01":       {"live-mount-chain", "nfs-mount-options", "owner-ready", "replicas-ready", "versions", "numeric-identities"},
 		"L02":       {"write-fsync-reopen-checksum"}, "L03": {"mkdir-rmdir", "rename-replace", "truncate", "hardlink", "unlink-open"},
 		"L04": {"uid-gid-mode", "allowed-access", "denied-access"}, "L05": {"flock-contention", "fcntl-contention", "mmap-flush-sync"},
 		"L06": {"sqlite-delete-full", "sqlite-wal-full", "sqlite-reopen-integrity"},
@@ -290,7 +306,11 @@ func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
 	if req.Operation == "L10" && req.PreserveFailedData {
 		checks["L10"] = []string{"clients-stopped", "normal-unpublish", "failed-data-preserved", "retained-inventory", "health-unchanged"}
 	}
-	if !reflect.DeepEqual(r.Checks, checks[req.Operation]) {
+	return checks[req.Operation]
+}
+
+func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
+	if !reflect.DeepEqual(r.Checks, smokeChecks(req)) {
 		return fmt.Errorf("%s lacks exact required evidence checks", req.Operation)
 	}
 	for _, check := range r.Checks {
@@ -315,16 +335,8 @@ func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
 			v = volume
 		}
 	}
-	absentCleanup := req.Operation == "L10" && req.PreserveFailedData && len(r.RetainedVolumes) == 1 && !r.RetainedVolumes[0].Exists
-	if r.Guest != v.Guest || r.Owner != v.Owner || r.Mount != v.GuestMount || r.HostMount != v.HostMount || r.Export != v.Export {
-		return errors.New("live evidence does not match approved guest → 9p → HomelabFS FUSE → volume identity")
-	}
-	if absentCleanup {
-		if r.Epoch != 0 || r.Filesystem != "" || r.HostFilesystem != "" {
-			return errors.New("absent-volume cleanup cannot claim an active epoch or mounted filesystem")
-		}
-	} else if r.Epoch != v.Epoch || r.Filesystem != "9p" || r.HostFilesystem != "homelabfs-fuse" {
-		return errors.New("live evidence lacks the approved owner epoch and 9p/HomelabFS FUSE chain")
+	if err := validateSmokeIdentity(req, r, v); err != nil {
+		return err
 	}
 	if req.Operation == "L10" {
 		if err := validateSmokeCleanup(req, r, v); err != nil {
@@ -332,28 +344,58 @@ func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
 		}
 	}
 	if req.Operation == "L07" || req.Operation == "L08" {
-		if len(r.OracleDigest) != 64 || strings.Trim(r.OracleDigest, "0123456789abcdef") != "" {
-			return errors.New("checkpoint requires an external expected content/metadata digest")
+		return validateSmokeReplicas(req, r, v)
+	}
+	return nil
+}
+
+// validateSmokeIdentity checks which volume the receipt speaks of and how the
+// guest reached it. The mount is not judged after a failed run: a wrong mount may
+// be what failed, and it must still be possible to unpublish it.
+func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) error {
+	preserving := req.Operation == "L10" && req.PreserveFailedData
+	if r.Guest != v.Guest || r.Owner != v.Owner || r.Mount != v.GuestMount || r.HostDir != v.HostDir || r.Export != v.Export {
+		return errors.New("live evidence does not match approved guest → NFS → HomelabFS daemon → volume identity")
+	}
+	if preserving && len(r.RetainedVolumes) == 1 && !r.RetainedVolumes[0].Exists {
+		if r.Epoch != 0 || r.Filesystem != "" || r.HostFilesystem != "" || r.NFS != nil {
+			return errors.New("absent-volume cleanup cannot claim an active epoch or mounted filesystem")
 		}
-		if req.Operation == "L08" && (r.Checkpoint != req.Checkpoint || r.OracleDigest != req.OracleDigest) {
-			return errors.New("replica inspection changed the external run checkpoint/oracle")
+		return nil
+	}
+	if r.Epoch != v.Epoch || r.Filesystem != smokeFilesystem || r.HostFilesystem != smokeHostFilesystem {
+		return errors.New("live evidence lacks the approved owner epoch and NFS/HomelabFS daemon chain")
+	}
+	if preserving {
+		return nil
+	}
+	return checkSmokeMount(v, r.NFS)
+}
+
+// validateSmokeReplicas requires every configured replica at the run's
+// checkpoint and, for L08, with the digest of the external oracle.
+func validateSmokeReplicas(req SmokeRequest, r SmokeReceipt, v SmokeVolume) error {
+	if len(r.OracleDigest) != 64 || strings.Trim(r.OracleDigest, "0123456789abcdef") != "" {
+		return errors.New("checkpoint requires an external expected content/metadata digest")
+	}
+	if req.Operation == "L08" && (r.Checkpoint != req.Checkpoint || r.OracleDigest != req.OracleDigest) {
+		return errors.New("replica inspection changed the external run checkpoint/oracle")
+	}
+	if r.Checkpoint == 0 || len(r.Replicas) != len(v.Replicas) {
+		return errors.New("replica evidence requires a nonzero common checkpoint and all configured replicas")
+	}
+	seen := map[string]bool{}
+	digest := ""
+	for _, point := range r.Replicas {
+		if !contains(v.Replicas, point.Node) || seen[point.Node] || point.Received < r.Checkpoint || point.Durable < r.Checkpoint || point.Applied < r.Checkpoint {
+			return errors.New("replica has not reached common received/durable/applied checkpoint")
 		}
-		if r.Checkpoint == 0 || len(r.Replicas) != len(v.Replicas) {
-			return errors.New("replica evidence requires a nonzero common checkpoint and all configured replicas")
-		}
-		seen := map[string]bool{}
-		digest := ""
-		for _, point := range r.Replicas {
-			if !contains(v.Replicas, point.Node) || seen[point.Node] || point.Received < r.Checkpoint || point.Durable < r.Checkpoint || point.Applied < r.Checkpoint {
-				return errors.New("replica has not reached common received/durable/applied checkpoint")
+		seen[point.Node] = true
+		if req.Operation == "L08" {
+			if len(point.Digest) != 64 || strings.Trim(point.Digest, "0123456789abcdef") != "" || digest != "" && digest != point.Digest || point.Digest != r.OracleDigest {
+				return errors.New("replica content/metadata checkpoint digests differ or are missing")
 			}
-			seen[point.Node] = true
-			if req.Operation == "L08" {
-				if len(point.Digest) != 64 || strings.Trim(point.Digest, "0123456789abcdef") != "" || digest != "" && digest != point.Digest || point.Digest != r.OracleDigest {
-					return errors.New("replica content/metadata checkpoint digests differ or are missing")
-				}
-				digest = point.Digest
-			}
+			digest = point.Digest
 		}
 	}
 	return nil

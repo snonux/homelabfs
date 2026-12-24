@@ -42,7 +42,7 @@ The runner stores its oracle and report outside the smoke volumes. No default re
 
 | ID | Check | Expected result |
 |---|---|---|
-| L01 | Inventory each real FreeBSD host and Rocky guest; verify the expected NFS path (historically FUSE and 9p) | Approved versions and identities match; unavailable mounts block testing |
+| L01 | Inventory each real FreeBSD host and Rocky guest; verify the expected NFS path ([what the mount must be](Live-smoke-runner.md#the-nfs-mount-check)) | Approved versions and identities match; another server, export or version, a soft mount and an unavailable mount block testing |
 | L02 | Create, write, fsync, reopen, read and checksum in each dedicated local-primary volume | Correct bytes; bounded completion time; no premature readiness |
 | L03 | mkdir/rmdir, rename replacement, truncate, hard link, unlink-open | Required filesystem semantics preserved through the deployed path |
 | L04 | UID/GID, mode changes, permitted and denied access using the selected test identities | Credentials and permissions preserved; unauthorized access denied |
@@ -62,8 +62,8 @@ The Stage 2 baseline profile targets real Rocky guests through adapter-managed p
 Scripts capture a per-guest/per-volume result, versions, checksums, operation history, replication positions, health before/after, and cleanup status. Success requires all selected checks and cleanup to pass. A failure stops acceptance of that canary profile and preserves evidence; do not automatically repair live storage or restart workloads.
 
 The NFS path gives up the recall of guest caches: another node can briefly read
-old data, and the read-after-write window is set by NFS6 (open, see
-[NFS-guest-path.md](NFS-guest-path.md)). Smoke checks across guests must not
+old data, for about 1 s with the deployed mount options
+([NFS6 result](NFS6-result.md)). Smoke checks across guests must not
 assume immediate visibility.
 
 Automatic failover under node crashes, stale-mount recovery, emergency mode, and destructive Kubernetes lifecycle scenarios belong to Stage 1 where applicable or to separately approved isolated deployment exercises. Routine live smoke tests demonstrate that the deployed end-to-end path works without proving every failure mode. A planned owner transfer on a smoke volume can be added later as an explicit profile, not silently included in the baseline.
