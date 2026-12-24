@@ -296,8 +296,8 @@ In the real test the cure passed 20 of 20 times, and failed as it must with an e
 | Check | Result |
 |---|---|
 | `test_review4_qc5.py`: `Limits` (3), `Refused` (2), `Sheet` (3) | Green |
-| `test_review3_qc5.py`: `Asked` (5) | ASKED |
-| `tools/quickset.py` | QUICKSET |
+| `test_review3_qc5.py`: `Asked` (5) | Green |
+| `tools/quickset.py` | PASS on the tests branch, 382 s |
 
 Not run: the full suite, the author's tests, the rest of `test_review3_qc5.py`. Not seen:
 anything on f3, among it real memory pressure and a real `swapoff`.
