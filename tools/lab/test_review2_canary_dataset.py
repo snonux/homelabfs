@@ -98,13 +98,14 @@ class Holds(Rig):
         self.assertEqual(self.run_tool('create', '--apply').returncode, 2)
 
     def test_a_destroy_that_goes_on_after_the_tool(self):
-        """zfs itself is gone and the removal happens later. Calls in between touch nothing else."""
+        """The removal outlives the tool, as when the caller gave up on a call that hangs (TERM does not end it).
+        Calls in between touch nothing else."""
         self.made()
         self.limit(1)
         other = PARENT + '/canary-20261224-r2'
         self.assertEqual(self.run_tool('create', '--apply', run='canary-20261224-r2').returncode, 0)
         keep = self.state()['ds'][other]
-        zfs = 'case $1 in destroy) (sleep 3; real "$@") >/dev/null 2>&1 & exec sleep 9 ;; esac\nreal "$@"'
+        zfs = 'case $1 in destroy) (trap "" TERM; sleep 3; real "$@") >/dev/null 2>&1 & exec sleep 9 ;; esac\nreal "$@"'
         self.instead('zfs', zfs)
         self.assertEqual(self.run_tool(*DESTROY).returncode, 1)
         for target in (PARENT, DS):
@@ -143,7 +144,7 @@ class Asked(Rig):
         """A destroy began and its end is not known. create and verify say PASS, then the dataset goes."""
         self.made()
         self.limit(1)
-        self.instead('zfs', 'case $1 in destroy) (sleep 4; real "$@") >/dev/null 2>&1 & exec sleep 9 ;; esac\nreal "$@"')
+        self.instead('zfs', 'case $1 in destroy) (trap "" TERM; sleep 4; real "$@") >/dev/null 2>&1 & exec sleep 9 ;; esac\nreal "$@"')
         self.assertEqual(self.run_tool(*DESTROY).returncode, 1)
         self.assertIn(DS, self.state()['ds'])
         codes = [self.run_tool('create', '--apply').returncode, self.run_tool('verify').returncode]
