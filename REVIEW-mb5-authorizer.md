@@ -971,3 +971,102 @@ Test: `TestKnownGapADamagedProofIsCompleted`.
   `TestKnownGapAGrantThatEndsItsOwnProof` is now `TestAGrantAfterAnotherLaunchIsRefused`. Both gaps are closed (M1, M2).
 - Not tried: a form-2 request. By the code both sides build the body with the same function, and an error there could only say *missing* of a proof that is stored.
 - Not run: the full suite, the built command, anything on FreeBSD or f3.
+
+# Tenth part: `mb5-broker-end` at `41e93b85` (the first command that writes)
+
+**Verdict: PASS with conditions.** It can merge: it is off without `-apply`, and nothing in it can reach a guest. It must not run on f3 before P1 and P2
+are done. O1 and O2 are cured. My tests are on `mb5-review-broker-end-tests` (`c008c30d`). No product code was changed.
+
+| | What | Due |
+|---|---|---|
+| P1 | FreeBSD's kernel goes on calling a clock synchronized after its source is gone | before the first run with `-apply` on f3 |
+| P2 | After a clock set back in the wrong moment an operation ends at once, and the run does not say so | before the first run with `-apply` on f3 |
+| P3 | A clock that was ahead once blocks every end of every guest until that time comes; the flag for it is not built | before `Submit` |
+| P4 | One guest's obstacle keeps the operations of all guests open | before `Submit` |
+| P5 | One damaged proof of an old, completed operation refuses the launches of all three guests | before the first proof on a real store |
+
+## P1: the kernel's word on FreeBSD
+
+Read in the source of FreeBSD (`sys/kern/kern_ntptime.c`, `sys/sys/timex.h`, `releng/15.0`; the first also on `main`) and of its `ntpd`. Not run.
+
+**The call is right.** `modes` is the first field and only a mode other than zero changes anything. The result is `TIME_ERROR` if the status has
+`STA_UNSYNC` or `STA_CLOCKERR`. The buffer is larger than the struct. After a boot the status is `STA_UNSYNC`, so it refuses.
+
+**The word is not enough.** The kernel never sets `STA_UNSYNC` by itself. Each second it only adds 500 µs to `maxerror`, and nothing looks at that. Linux
+sets `STA_UNSYNC` when `maxerror` passes 16 s; FreeBSD does not. Steps: `ntpd` synchronizes, then it is killed or loses its servers; days later
+the command still reads `TIME_OK`. The text of step 4 wants to notice exactly this (*the clock may have lost its source*).
+
+Cure: also read `maxerror`, the fourth 8-byte word on amd64, and refuse from a limit on. With 16 s, as on Linux, that is about 9 hours after the last update.
+A smaller limit is better if the lab's `ntpd` allows it; the VM shows which values are normal.
+
+**What to look at in the VM.** Print the returned state, `status` and `maxerror` each time:
+
+1. after a boot without `ntpd`: must be 5;
+2. `ntpd` started, before it has synchronized, and after: 5, then 0. Note how long it takes and how high `maxerror` goes between two updates;
+3. **the servers blocked by the firewall, `ntpd` still running:** does it ever become 5? I expect 0 and a growing `maxerror`;
+4. **`ntpd` stopped with `service ntpd stop`, and killed with `kill -9`:** the same question;
+5. `date` set back an hour by hand, with and without `ntpd`: I expect that the state does not change. The command then has only its own checks;
+6. the same with the time program that f3 really uses, if it is not `ntpd`, and with `ntpd`'s kernel discipline disabled: then it must be 5 for good, and the command could never run;
+7. as a user that is not root, and in the state after a leap second only by the text: 0 to 4 are good, 5 is not;
+8. `ntptime`, FreeBSD's own tool, must show the same state and the same `maxerror` as the command. That shows that the word is read from the right place.
+
+## P2: the moment between a look and `EndExpired`
+
+| The clock in that moment | What happens |
+|---|---|
+| back, below the start of an operation without an exit | it ends UNKNOWN at once, long before its 120 s |
+| back, but not below its start | nothing ends; the look afterwards refuses |
+| any step, and the proof is stored | it is completed, and the proof is good |
+
+The first row is no danger: this command could end such an operation only UNKNOWN anyway, and a new request can still prove the end of the guest.
+But UNKNOWN is final, and the run reports it wrongly. It prints only the refusal of the look afterwards, and nothing of the operation. The runbook says that a refusal *changes nothing*, and the spec
+that *what is open then stays open*. Both are wrong here.
+
+The cause is wider than the clock. `round` returns at the first error, before it prints what ended. So the same happens if one operation ends and another fails.
+Cure: print what ended in every case, also beside an error, and say in both texts that the call itself may end an operation if the clock goes back in it. Closing
+the moment itself is not needed. Test: `TestKnownGapAClockSetBackAfterTheLookEndsAnOperation`.
+
+## P3: a clock that is ahead
+
+Steps: an operation has no stored start; the clock is a year ahead for the moment of the call. The broker stores a start of next year. From then on
+each run refuses, for all guests, because the clock is *behind the newest record*. The spec names the missing flag and calls this the safe side. It is safe,
+but there is no way out except waiting. It costs nothing while no request can be accepted. Test: `TestKnownGapAClockAheadBlocksUntilItIsReached`.
+
+## P4: can *refuses at the first* keep a guest down that another order would free?
+
+**Yes.** Guest 0 has an operation whose time is over; guest 1 has a recorded exit without a stored proof. `broker-end` refuses for both, and guest 0 cannot
+start until somebody has built the Authorizer. One call of `EndExpired` ends guest 0's operation and keeps the exit of guest 1, and its proof can still be made afterwards.
+The same holds for a lost plan, for another allowlist and for contradicting records of guest 1.
+
+For this slice the refusal is right. Without `Submit` no such exit can arise, and a long run would lose the exit: it calls `EndExpired` every 10 s, and after 120 s the exit
+ends UNKNOWN. So do not only change the order. The real cure is that the broker ends the operations it is told to, by guest, and does not touch the others.
+Then the obstacle of one guest is named and stays, as the text wants it for the whole process (*ends when nothing is open that it can end*).
+Test: `TestKnownGapOneExitKeepsAnotherGuestDown`.
+
+## P5: must a damaged proof block all three guests?
+
+**No, not always.** `readSigned` needs the bytes to find an operation whose state is behind its proof. That question exists only for a file that no COMPLETED operation names.
+
+- **A COMPLETED operation names the file:** then its guest is known, and its state cannot be behind. No launch of any guest depends on these bytes: the revocation is in the tombstone.
+  Only whoever wants that proof must be refused.
+- **No operation names it:** it may belong to any guest. There refusing all three is right.
+
+Before this change a damaged old proof stopped no launch. Now it stops all of them, also of a guest that was never fenced. If no snapshot has the good file, the runbook says *store is damaged*, and that means three new
+guests. So a harmless fault costs the whole lab. Not recording it is right. Test: `TestKnownGapAnOldDamagedProofStopsEveryGuest`.
+
+## The other questions
+
+- **An executor, a `Submit` or a grant:** no path. The command calls only `New` and `EndExpired`. From each state that a kill leaves it wrote only operation states and audit records: never a request, a tombstone, a
+  proof or an ordinal (`TestARunWritesOnlyStatesAndAudits`).
+- **Killed at each write:** also with two guests at once, one with a stored proof and one still waiting. `broker-show` reads the store each time and says that a run would start; the next run ends the rest, and the proof is good
+  (`TestTwoGuestsAndAKillAtEachWrite`).
+- **Two runs, and a run beside a working broker:** the second gets no lock, changes nothing and does not read the key. While nothing is open a run does not ask for the lock at all (`TestARunBesideAWorkingBroker`).
+- **An exit that comes between step 2 and the lock:** the look is repeated under the lock, before the key and before the broker is made. I read the code and the author's test and found no gap; after that nobody else can write.
+
+Small: the text of the first slice still says that the format of the plans file is open. It is defined a few lines below.
+
+## Checks
+
+- My nine tests pass with `-race`; `go vet` for FreeBSD passes. Trial merge with `main` at `b968371b`: no conflict.
+- `python3 tools/quickset.py` on `c008c30d`, which holds `41e93b85`: not finished when this was pushed.
+- Not run: the full suite, the built command, anything on FreeBSD or f3.
