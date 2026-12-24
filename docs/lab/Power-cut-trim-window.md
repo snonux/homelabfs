@@ -316,5 +316,6 @@ and the writer's end when nobody reads it any more have changed, but the merge o
 brought product code that every start runs (`Store.OnStop` in `fsservice.New`).
 **So the cuts ran again** as r93 on that merge (`0b46ca4b`): 5 of 5 rounds count, no finding. Since then
 the writer polls its output twice a second and ends its daemon if nobody reads it. That
-runs in the guest, so the cuts are repeated once more on the final commit; its run and evidence
-belong here.
+runs in the guest, so the cuts ran once more, as r94 on `db13d470` of `main`: 5 of 5 rounds count, no
+finding ([evidence](results/20261224-power-cut-r94-vm/about.txt), with the writer's tests on FreeBSD).
+If the build is of a later commit that changes the daemon or the tool, they run again.
