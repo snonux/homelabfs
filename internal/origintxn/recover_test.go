@@ -38,6 +38,7 @@ func (w *world) outcome(t testing.TB, number uint64) record.TxnOutcome {
 // Missing evidence waits, conflicting evidence quarantines, and neither ever
 // decides anything.
 func TestRecoverRefusesIncompleteOrConflictingEvidence(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		edit func(t *testing.T, w *world, in *RecoverInput)
@@ -111,6 +112,7 @@ func TestRecoverRefusesIncompleteOrConflictingEvidence(t *testing.T) {
 // A disk that lost a decision after a successor had already adopted it: the
 // successor's chain names the history it rests on, so the loss is seen.
 func TestRecoverFindsAnOlderHistoryThatChanged(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		drop int // frames of the old chain lost at its origin: the decision
@@ -167,6 +169,7 @@ func TestRecoverQuarantinesASecondDifferentDecision(t *testing.T) {
 // A dies for good and its journal with it. B holds a copy of everything A
 // could have selected of its own requests, and takes over from that.
 func TestTakeoverFromTheMemoryHolderWhenTheOwnersDiskIsGone(t *testing.T) {
+	t.Parallel()
 	c := scenarios[1] // through A itself
 	probe := c.begin(t)
 	for _, at := range probe.states(probe.known) {
@@ -272,6 +275,7 @@ func TestSuccessorTakesOnlyItsOwnHistory(t *testing.T) {
 // Every adopted record is issued in a term above all earlier ones, also when
 // the first successor did not get far, and with the same operation.
 func TestAdoptedRecordsRiseInTerm(t *testing.T) {
+	t.Parallel()
 	w := decided(t, scenarios[0])
 	rid := record.RequestID{Session: w.session, Number: 2}
 	for want := uint64(2); want <= 4; want++ {
@@ -363,6 +367,7 @@ func TestASealedMemoryHolderAloneStopsTheChain(t *testing.T) {
 // decided differently. The fold does not rely on it: a second decision must
 // equal the first in outcome, code and redo.
 func TestFoldRefusesASecondDifferentDecision(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(*RecoveredTransaction){
 		"the same":        func(*RecoveredTransaction) {},
 		"another outcome": func(r *RecoveredTransaction) { r.Commit = false },

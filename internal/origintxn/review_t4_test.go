@@ -15,6 +15,7 @@ import (
 func TestReviewShowsRecoverLosesATransactionThatWasAnswered(t *testing.T) {
 	rid := func(w *world) record.RequestID { return record.RequestID{Session: w.session, Number: 2} }
 	silent, named, refused := 0, 0, 0
+	t.Parallel()
 	for i, c := range scenarios[:2] {
 		for drop := 1; drop < 5; drop++ {
 			w := decided(t, c)
