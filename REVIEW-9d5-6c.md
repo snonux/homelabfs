@@ -7,6 +7,7 @@
 - **R4 (`15b1a291`): PASS, may be merged.**
 - **6c2 (`3d78f0ad`): PASS, may be merged (off by default).** U1 and U2 before 6c5 lets the frame store go; see "6c2".
 - **6c3 (`1536c7db`): PASS, may be merged (off by default).** U2 is cured. V1 is a correction of the text for `ad5`, `6d` and `6e`; see "6c3".
+- **U1 (`a7e9864d`): PASS, may be merged (it is on for every receiver).** W1 to W3 are for 6c5; see "U1".
 
 # Design 6c
 
@@ -493,3 +494,60 @@ exclude each other.
 
 It merges with main without a conflict. My tests ran with `-race`. Of the author's tests I ran only the transaction tests of
 `logicalview`. Not done: the full suite, the lab, a ledger of 32,768 in a real daemon.
+
+# U1
+
+**PASS: `9d5-u1` at `a7e9864d` may be merged.** With a disk that keeps what it synced, I found no way to move away a frame that anybody
+relies on, and no place that counts the shorter copy for more than it holds. No finding blocks. But 6c5 needs more than this: W1 to W3.
+Tests: `9d5-review-u1-tests` (`r9d5u1_test.go`, `r9d5u1_ends_test.go`), all green with `-race`.
+
+## Findings
+
+**W1 (before 6c5). A torn end of the node's own stream keeps every cut copy closed.** By reading; the refusal has the
+author's test. Steps: A writes a checkpoint into its own stream and a frame into C's copy; the power goes; both ends are cut. At the
+next start the own stream of that launch does not open, so `EarlierUnknown` is set, and no copy is repaired until somebody releases that
+tail. Refusing is right. But A has these two writes at the same time in normal work, so after a power loss U1 may not help in
+just the case it is for. The text names the rule, not that the two come together. 6c5 needs a way out, or must count such an A as having no copy.
+
+**W2 (before 6c5). Two promises of the old text are gone without a word.** The design said that with a last frame of *full length and wrong
+bytes*, and with damage in the middle, the whole frames before it are served. Now both refuse the copy, as before U1. That is the
+safe side, and "refused as before" says it; "Still open" does not. If a disk sets the length before the data, most power losses end there: of
+all block patterns of one frame, 127 had full length and wrong bytes, and all 127 were refused. List both under "Still open", beside the cut seal.
+
+**W3 (before 6c5). A lost copy that is being filled again can be refused for good.** Steps
+(`TestR9d5U1CutWhileALostCopyIsFilled`): launch 1 confirms 5; the disk loses 4 and 5; launch 2 reports the loss, confirms 3 and
+gets 4 again; a kill cuts that write. Launch 3 takes the highest earlier checkpoint, 5, and says "this node confirmed it, up to
+frame 5". Nothing is lost, and before U1 it was refused too. It is a loss and a kill together, so rare; the operator should know that O has the frame.
+
+**W4. The limit "confirmed by a reply only" is wider than its text.** Only receiver checkpoints are asked. A closure checkpoint of
+A and a release (6c2) also rest on frames of the copy, and neither waits for a receiver checkpoint. If a disk fault shortens
+such a frame after its sync, it is set aside as a cut one. O still has it, and A has released it from its memory. No kill or power loss does
+this. Name the two in "Limits". The log line "confirmed to nobody" says more than the node knows; "in no checkpoint of this node" is what it checked. For 6c5, `holdsConfirmed` could also ask the last closure checkpoint.
+
+**W5. What was set aside is not compared with the frame that comes for its place.** Another valid frame with that sequence is taken
+without a word; over a whole frame it is a conflict (`TestR9d5U1AnotherFrameForThePlace`). An honest O cannot send one: it sends only synced
+frames, and each launch writes another stream. The bytes are kept, so a line in the log when they are no beginning of the new frame is cheap.
+
+**W6. The report can be lost.** A kill after the move and before the log line: the next open finds a whole copy and says nothing
+(`TestR9d5U1MovedButNeverTold`). The bytes are in `torn-evidence`. A count of that directory at the start would do.
+
+## The six questions
+
+1. **Holds, but for W4.** A reply, a checkpoint and `Holds` come after the sync of file and directory. A disk that writes the blocks of the
+   last frame in any order, with zeros for the others: all 254 patterns of a frame in 64-byte blocks. Only the whole frame counts; 17 patterns, all
+   shorter than the frame, are set aside; 236 are refused with not a byte changed. The cut frame fills its instance to the
+   byte, is one byte too long for it, or is the first of the next: the same result. A trimmed copy with an anchor: the same.
+2. **Holds.** The end comes from the frames that were read after the repair. The next checkpoint, of a new launch too, names that end and
+   not the cut frame. By reading: a copy that is shorter than its last checkpoint is still reported as lost; a closure checkpoint waits until the copy
+   has what the cut covers; CANCEL and the closing of a lifetime take the same end. A new authority (6a) still counts the files in
+   `torn-evidence` as data and refuses.
+3. **The same bytes, from an honest O** (W5). If O is gone, the copy ends one frame earlier, and that frame was never confirmed. If O lost its own
+   end, that frame was not synced there, so it was never sent.
+4. **Holds.** A full disk at each of the repair's changes, once or from there on: refused with "no space", the cut bytes there
+   exactly once, and the next open with room repairs it. It is tried again only at the next install or start. Two copies cut at once, beside a
+   damaged third: each for itself. Kills at each step and repeated cuts are in the author's sweep, which I read and did not repeat.
+5. **Refused as before**, by reading and in the author's tests: the own stream, a sealed instance, a cut seal, frames behind or missing.
+6. **Nothing changes.** A single-server volume uses neither the receiver nor these functions. In `newOriginSource` only the order of two
+   configuration errors is new.
+
+It merges with main without a conflict. Not done: the full suite, the lab, a real power cut on ZFS.
