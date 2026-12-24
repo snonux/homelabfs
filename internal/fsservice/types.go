@@ -263,7 +263,8 @@ type Service struct {
 	// trim.go): zero for genesis. Guarded by sourceCut once serving.
 	anchor index.Mark
 	// trimmedStart: the kept record names a floor, so the journal may be
-	// trimmed and there is no genesis to rebuild from.
+	// trimmed, or the journal starts after its next_floor. Then there is no
+	// genesis to rebuild from.
 	trimmedStart bool
 	trim         trimState
 	prepared     preparedHolder

@@ -13,6 +13,7 @@
 ## Use: guest access and canaries
 
 - [docs/NFS-guest-path.md](NFS-guest-path.md) (M): Plan for the local NFS guest mount, its gate G1-G10 and its tasks.
+- [docs/Trim-runbook.md](Trim-runbook.md) (M): Operator runbook: a volume full of its own history, and the off-by-default key trim (task rc5).
 - [docs/NFS11-result.md](NFS11-result.md) (M): Result of NFS11, the volume budget for NFS-served volumes (task e55); findings NFS11-F1 to F3.
 - [docs/NFS12-result.md](NFS12-result.md) (S): Result of NFS12, the bounded open-handle cache of the NFS front end (task h55).
 - [docs/NFS5-result.md](NFS5-result.md) (M): Result of NFS5, the off-by-default daemon keys and nfs-serve command (task 855).

@@ -28,8 +28,8 @@ import (
 // trimSegment is small, so that few files already trim the journal.
 const trimSegment = 256 << 10
 
-// openTrimmed starts the volume with Reuse and Trim, for which the daemon has no key
-// yet: from the kept store if there is a pointer, and never from another one.
+// openTrimmed starts the volume with Reuse and Trim and sizes that no key sets: from
+// the kept store if there is a pointer, and never from another one.
 func openTrimmed(ctx context.Context, c Config) (_ *localService, retErr error) {
 	v, err := inspectVolume(c)
 	if err != nil {
@@ -249,8 +249,9 @@ func requireTrimmedServes(t *testing.T, c Config, n int) {
 	}
 }
 
-// TestRepairTailTrimmed is the good case, with what the runbook adds for it. The
-// daemon of today, without Reuse, refuses such a volume and harms nothing.
+// TestRepairTailTrimmed is the good case, with what the runbook adds for it. A start
+// that finds no pointer to the store refuses such a volume and harms nothing. The
+// daemon's own starts, with the key trim and without: TestTrimKilledHalfFrame.
 func TestRepairTailTrimmed(t *testing.T) {
 	c, config := tornTrimmed(t)
 	if _, err := openTrimmed(t.Context(), c); !strings.Contains(fmt.Sprint(err), fsservice.TailRunbook) {
@@ -279,8 +280,16 @@ func TestRepairTailTrimmed(t *testing.T) {
 		t.Fatalf("done without the warning of the plan: %s", done)
 	}
 	requireSameStore(t, c, store)
+	pointer := filepath.Join(c.VolumeDir, "workspaces", keptstore.Pointer)
+	away := filepath.Join(t.TempDir(), keptstore.Pointer)
+	if err = os.Rename(pointer, away); err != nil {
+		t.Fatal(err)
+	}
 	if l, err := openLocal(t.Context(), c); err == nil {
 		t.Fatal(errors.Join(errors.New("a start without the store serves a trimmed volume"), l.close()))
+	}
+	if err = os.Rename(away, pointer); err != nil {
+		t.Fatal(err)
 	}
 	for name, b := range storeBytes(t, c) {
 		if name == filepath.Join(c.VolumeDir, "workspaces") {

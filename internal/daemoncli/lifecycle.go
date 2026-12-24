@@ -24,6 +24,7 @@ type localService struct {
 	paths   []string
 	roots   []*vfs.OS
 	lock    *os.File
+	start   keptStart // how it treated the kept workspace (trim.go)
 	faults  *testFaults
 	// frontend reports whether nfs-serve's front end admits volume calls;
 	// nil elsewhere. Only the metrics sampler reads it (task p15).
@@ -40,6 +41,7 @@ type readyMessage struct {
 	Generation        string `json:"generation"`
 	Session           string `json:"session"`
 	NormalPublication bool   `json:"normal_publication"`
+	Trim              bool   `json:"trim,omitempty"` // task rc5; absent when off
 }
 
 func openLocal(ctx context.Context, c Config) (_ *localService, retErr error) {
@@ -80,32 +82,35 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	}
 	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
 	fc.ReportHistory = c.Metrics // the only reader that warns anybody (task ec5)
-	workspace, err := freshID()
+	if local.start, err = chooseStart(ctx, c, sourcePath(c), fc); err != nil {
+		return nil, err
+	}
+	if local.start.trim {
+		if err = dropUnusedJournal(c); err != nil {
+			return nil, err
+		}
+	}
+	generation, err := freshID()
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(c.VolumeDir, "workspaces", workspace.String())
-	paths, parents := workspacePaths(c, workspace.String())
-	for _, name := range parents {
-		if err := createPrivate(name); err != nil {
+	workspace, isNew := generation.String(), local.start.kept == ""
+	if !isNew {
+		workspace = local.start.kept
+	}
+	base := filepath.Join(workspacesDir(c), workspace)
+	if isNew {
+		if err = createWorkspace(c, workspace); err != nil {
 			return nil, err
 		}
 	}
-	for _, name := range paths[2:] {
-		if err := createPrivate(name); err != nil {
-			return nil, err
-		}
-	}
-	local.paths = paths
-	for _, name := range paths {
-		root, err := vfs.NewOS(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		local.roots = append(local.roots, root)
+	local.paths, _ = workspacePaths(c, workspace)
+	if err = local.openRoots(ctx, local.paths); err != nil {
+		return nil, err
 	}
 	fc.Source, fc.Reservations = local.roots[0], local.roots[1]
-	fc.Workspace = fsservice.Workspace{ID: workspace, Data: local.roots[2], Journal: local.roots[3], Progress: local.roots[4]}
+	fc.Workspace = local.workspace(generation)
+	local.keepWorkspace(c, local.start, workspace, &fc)
 	if c.EnableTestHooks {
 		fc.Segment.Failpoint = local.faults.journal
 	}
@@ -222,8 +227,9 @@ func serve(ctx context.Context, c Config, selfTest bool, output io.Writer, logge
 		return fmt.Errorf("mounted identity check failed: %w", err)
 	}
 	logger.Info("disposable self-client mount ready", "mountpoint", c.Mountpoint, "volume", c.VolumeID, "normal_publication", false, "mmap", false)
+	local.logTrim(logger)
 	identity := a.Identity()
-	if err := json.NewEncoder(output).Encode(readyMessage{Profile: validationName, Mountpoint: c.Mountpoint, VolumeID: identity.Volume.String(), Generation: identity.Generation.String(), Session: identity.Session.String()}); err != nil {
+	if err := json.NewEncoder(output).Encode(readyMessage{Profile: validationName, Mountpoint: c.Mountpoint, VolumeID: identity.Volume.String(), Generation: identity.Generation.String(), Session: identity.Session.String(), Trim: c.Trim}); err != nil {
 		return err
 	}
 	if selfTest {

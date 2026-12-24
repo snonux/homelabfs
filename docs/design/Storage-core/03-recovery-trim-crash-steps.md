@@ -85,7 +85,7 @@ index opens at `P` again and every log, `del` file and segment is still there.
 
 The floor trails. Record `K` names `next_floor`: the last SEAL at or below
 `T(K-1)`. Checkpoint `K+1` may raise the floor to exactly that SEAL, or leave
-it. It raises it only if every pin allows it: an unresolved PREPARED, and later
+it. With Trim off it carries both marks unchanged. It raises it only if every pin allows it: an unresolved PREPARED, and later
 the replica floor of `105`/`8r3`. A pin whose position is unknown blocks.
 Single-node input today: the PREPARED frames found in the retained journal.
 

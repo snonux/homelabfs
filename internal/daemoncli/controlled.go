@@ -36,6 +36,9 @@ func OpenControlled(ctx context.Context, configPath string, limits fsservice.Lim
 	if replicationConfig(c).Enabled {
 		return nil, errAllOriginServe
 	}
+	if c.Trim {
+		return nil, errTrimControlled
+	}
 	l, err := openLocalMode(ctx, c, true, limits)
 	if err != nil {
 		return nil, err

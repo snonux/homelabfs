@@ -272,9 +272,9 @@ Start the volume as usual. If an earlier run said "NOT done", make room in the d
 
 ### A trimmed volume
 
-With Reuse on, `workspaces/REUSE` names the store that every start goes on from. The
-command reads it by itself; the steps are the same. The answers of steps 2 and 4 then
-have more lines. In step 2:
+On a volume that ran with the key [`trim`](Trim-runbook.md), `workspaces/REUSE` names
+the store that every start goes on from. The command reads it by itself; the steps are
+the same. The answers of steps 2 and 4 then have more lines. In step 2:
 
 ```text
 checked:   C1 to C6; C7 and C8: checkpoint N of the kept store names frame N
@@ -292,9 +292,13 @@ This command only reads it.
 
 - **Never** touch `workspaces/`, and do not write or remove `REUSE` by hand. Without
   that store the volume is lost, whatever the journal holds.
-- Start it with Reuse on, as before. A start without it refuses and harms nothing.
-- Restore from a snapshot only the whole volume directory, from one snapshot, to a new
-  place. A journal and a store of different times do not fit. Keep the old directory.
+- Start it as before, with `trim` or without: both go on from that store. An older
+  version without the key refuses the volume and harms nothing.
+- **Restoring from a snapshot discards every write acknowledged since it was taken**, so
+  it is the last resort, never the answer to half a frame. Restore only the whole volume
+  directory, from one snapshot, to a new place: clone it, do not roll back
+  (`zfs rollback -r` also destroys newer snapshots). A journal and a store of different
+  times do not fit. Keep the old directory.
 
 ### Every other answer
 

@@ -113,9 +113,11 @@ closed. Without a floor it builds a second workspace and leaves the first, as al
 - The command does not check that a start will take the store: payload and catalog are
   the start's to verify. A cut in front of a refused store loses nothing: the bytes
   belong to no acknowledged write, and the evidence has them.
-- The daemon has no key for Reuse or Trim yet. Its start refuses a trimmed volume with
-  or without half a frame. Volumes of `nfsdev`, the only trimmed ones today, have
-  another kind of `volume.json`, and the command does not open them.
+- The daemon's key is [`trim`](../spec/Configuration.md#trim) (task rc5, off by
+  default). Its start goes on from the kept store with the key on, and with it off
+  once a trim has dropped the journal's beginning; it refuses half a frame either way
+  until this command has cut it (`TestTrimKilledHalfFrame`). Trimmed volumes of
+  `nfsdev` have another kind of `volume.json`, and the command does not open them.
 
 **Tests.** `repair_tail_trimmed_test.go` in `daemoncli`: a process trims, is killed, and
 leaves half a frame. The good case ends with two starts that reuse the store and serve

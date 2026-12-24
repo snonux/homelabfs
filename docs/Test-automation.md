@@ -4,7 +4,7 @@
 > approved, scripted and checked, from unit tests to lab stages. When: before
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
-> packages, which tests run when, no lost tests at merge, off-lab rehearsal,
+> packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
 > local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
 > documentation checks.
 
@@ -72,6 +72,26 @@ busy processes (before: 90 s alone, 325-334 s beside other work); plain 13 s;
 `HFS_RACE_FULL=1` 59 s. With the store copy tests of lb5 the `-race` run takes
 30 s, and 62 s beside 12 busy processes. Questions that only read share one broker and no store
 is copied, which is most of the gain and drops nothing.
+
+## Long tests of the trim key
+
+The rc5 tests of `internal/daemoncli` fill volumes, and every write waits for the
+disk. By default four of them run a smaller sample; `HFS_RC5_LONG=1` runs them at
+the daemon's own sizes. Every case is in both, but only the long run of
+`TestRC5ReviewFilledByRemovesOverNFS` shows that a volume of the daemon's size gets
+free. **A change to trimming or to the pace of checkpoints, and the full suite before
+a lab window with `--trim`, need the long run.**
+
+| Test | Sample | `HFS_RC5_LONG=1` |
+|---|---|---|
+| `TestRC5ReviewKeyChangedKills` | 4 volumes, 16 kills each, redo bound 640 KiB | 45 kills each, 2.5 MiB |
+| `TestRC5ReviewRunbookCountOverNFS` | An eighth of nfs-serve's history, at most 12 changes | 16,384 operations, at most 100 changes |
+| `TestRC5ReviewFilledByRemovesOverNFS` | The same eighth. A volume that stays full says so | It gets free within 100 changes |
+| `TestTrimKilledAtEachStep` | A quarter of serve's history, all 37 kills | 4,096 frames |
+
+```sh
+HFS_RC5_LONG=1 go test -count=1 -timeout 55m -run '^(TestRC5Review.*|TestTrimKilledAtEachStep)$' ./internal/daemoncli
+```
 
 ## Which tests run when (Paul, 2026-12-23; replaces parts of task 445)
 

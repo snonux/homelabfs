@@ -25,6 +25,10 @@ const (
 // take that long only on a pool that is suspended or nearly so.
 const undoStop = 5 * time.Second
 
+// UndoNoAnswer is the log line of such a stop, with the segment and undoStop.
+// docs/Trim-runbook.md quotes it: until the pool answers the lock stays.
+const UndoNoAnswer = "undo of a failed write in %s: the file system has not answered for %v; the stop goes on without it"
+
 // ErrNotReady is the refusal of a frame while the start's truncate is owed
 // (Ready): nothing was written and the writer is not failed.
 var ErrNotReady = errors.New("the open segment's size is not in the log yet")
@@ -232,7 +236,7 @@ func (r *redoing) end() bool {
 	}
 	r.leave.Do(func() {
 		close(r.gone)
-		r.logf("undo of a failed write in %s: the file system has not answered for %v; the stop goes on without it", r.path, undoStop)
+		r.logf(UndoNoAnswer, r.path, undoStop)
 		go func() {
 			<-r.done
 			_ = r.file.Close()

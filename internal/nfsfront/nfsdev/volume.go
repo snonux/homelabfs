@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/keptstore"
+	"git.buetow.org/homelabfs/internal/reuseptr"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
@@ -456,29 +457,6 @@ var syncDir = func(dir string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// writeReusePointer replaces the pointer durably. First the workspace's own
-// directories are synced, so a durable pointer never names a workspace whose
-// roots or index a power cut took; then write, fsync, rename and the fsync of
-// workspaces/, which also holds the workspace's entry.
 func writeReusePointer(dir, name string) error {
-	ws := filepath.Join(dir, "workspaces")
-	for _, d := range []string{"data", "journal", "progress", "."} {
-		if err := syncDir(filepath.Join(ws, name, d)); err != nil {
-			return err
-		}
-	}
-	tmp := filepath.Join(ws, reusePointer+".tmp")
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(name + "\n")
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmp, filepath.Join(ws, reusePointer)); err != nil {
-		return err
-	}
-	return syncDir(ws)
+	return reuseptr.Write(filepath.Join(dir, "workspaces"), name, syncDir)
 }

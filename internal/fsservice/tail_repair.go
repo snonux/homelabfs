@@ -81,6 +81,10 @@ type TailRecord struct {
 	Floor         uint64 `json:"floor"`
 	NextFloor     uint64 `json:"next_floor"`
 	Guard         bool   `json:"guard"`
+	// Anchor is the frame after which the journal is read, 0 for genesis. It is
+	// above Floor when the commit that raised the floor was lost. It is not in the
+	// digest: the cut is the same wherever a trim left the journal's beginning.
+	Anchor uint64 `json:"-"`
 }
 
 // tornTail is what one look at the volume found.
@@ -214,7 +218,7 @@ func lookAtTail(ctx context.Context, c *Config, kept *KeptStore) (t tornTail, er
 			return t, refuseTail(8, "%w", err)
 		}
 	}
-	return t, t.makePlan(c, kept, evidence)
+	return t, t.makePlan(c, kept, evidence, a.mark)
 }
 
 // anchorOfTail is C3 with the strict reader of C7. Only a volume without a pointer
@@ -267,7 +271,7 @@ func (t tornTail) checkRecord(ctx context.Context, c *Config, a anchorChoice) er
 	return nil
 }
 
-func (t *tornTail) makePlan(c *Config, kept *KeptStore, evidence *storage.KeptEvidence) error {
+func (t *tornTail) makePlan(c *Config, kept *KeptStore, evidence *storage.KeptEvidence, anchor index.Mark) error {
 	e := t.end
 	t.plan = TailPlan{
 		Volume: c.Stream.Volume.String(), Segment: e.Name, Boundary: e.Boundary, Size: e.Size, Sequence: e.Sequence,
@@ -281,6 +285,7 @@ func (t *tornTail) makePlan(c *Config, kept *KeptStore, evidence *storage.KeptEv
 			Store: kept.Name,
 			Epoch: rec.Epoch, Through: storage.MarkSequence(rec.Through), ThroughSHA256: hex.EncodeToString(rec.Through.Frame.SHA256[:]),
 			Floor: storage.MarkSequence(rec.Floor), NextFloor: storage.MarkSequence(rec.NextFloor), Guard: evidence.Guard(),
+			Anchor: storage.MarkSequence(anchor),
 		}
 	}
 	raw, err := json.Marshal(t.plan)
