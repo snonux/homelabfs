@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -24,10 +25,15 @@ type streamReader struct {
 	before  uint64
 	covered map[record.OriginStream]uint64
 	left    int
+	// wanted, if not nil, are frames to look for: true once one was read, with this hash.
+	wanted map[record.NormalRef]bool
 }
 
 func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
 	r := &streamReader{k: cut.Cut.Slot, covered: map[record.OriginStream]uint64{}, left: maxSnapshotOwnBytes}
+	if e.leave != nil {
+		r.wanted = e.leave.frames
+	}
 	if e.current != nil { // the manifest's predecessor, of the same authority (gather)
 		r.before = e.current.Manifest.Cut.Slot.Serial
 		for _, s := range e.current.Manifest.Sources {
@@ -35,6 +41,49 @@ func (e *checkpointEvidence) reader(cut clientCut) *streamReader {
 		}
 	}
 	return r
+}
+
+// readStreams reads the copies up to the cut, and A's own stream up to before next.
+func (e *checkpointEvidence) readStreams(ctx context.Context, r *streamReader, next uint64) (others []ckpt.Stream, own ckpt.Stream, err error) {
+	began := time.Now()
+	for _, s := range e.others {
+		stream, err := r.copy(ctx, s)
+		if err != nil {
+			e.p.copiesRead(ctx, began, err)
+			return nil, own, err
+		}
+		// Below the checkpoint before, where the view may have retired claims, a copy may not
+		// end. The manifest is held to the rest.
+		if end := stream.Through(); e.p.ranged() && end < r.covered[s.Stream] {
+			err := fmt.Errorf("normalnode: copy of origin %s: it ends at %d, and the checkpoint has it up to %d", s.Stream.Origin, end, r.covered[s.Stream])
+			e.p.copiesRead(ctx, began, err)
+			return nil, own, err
+		}
+		others = append(others, stream)
+	}
+	e.p.copiesRead(ctx, began, nil)
+	own, err = r.own(ctx, e.own, next)
+	return others, own, err
+}
+
+// readAgain reads the streams behind the current checkpoint like the capture that made it,
+// for claims that are left over: no capture runs in this pass (Z1). What it reads is not
+// kept.
+func (e *checkpointEvidence) readAgain(ctx context.Context, cl *closure) error {
+	k := e.current.Manifest.Cut
+	if e.leave = e.p.leaving(cl, k); e.leave == nil {
+		return nil
+	}
+	r := e.reader(clientCut{SnapshotCut: SnapshotCut{Cut: k}})
+	_, _, err := e.readStreams(ctx, r, r.covered[e.own.Stream]+1)
+	return err
+}
+
+// took notes a frame that was read.
+func (r *streamReader) took(ref record.NormalRef) {
+	if _, ok := r.wanted[ref]; ok {
+		r.wanted[ref] = true
+	}
 }
 
 // copy reads a copy up to before the first frame of a slot after k. It grows on while it
@@ -52,6 +101,7 @@ func (r *streamReader) copy(ctx context.Context, s CheckpointStream) (ckpt.Strea
 		if r.left -= len(raw); r.left < 0 {
 			return false, fmt.Errorf("the copies exceed %d bytes", maxSnapshotOwnBytes)
 		}
+		r.took(ref)
 		return true, out.Take(ref, raw, named && r.needs(ref, slot))
 	})
 	if err != nil {
@@ -77,6 +127,7 @@ func (r *streamReader) own(ctx context.Context, s CheckpointStream, next uint64)
 		if out.Read == nil {
 			out.Anchor = ref.Sequence
 		}
+		r.took(ref)
 		return ref.Sequence+1 < next, out.Take(ref, raw, named && r.lineage(slot) && r.needs(ref, slot))
 	})
 	if err == nil && out.Through()+1 != next {

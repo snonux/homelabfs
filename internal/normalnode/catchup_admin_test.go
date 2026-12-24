@@ -6,10 +6,12 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -20,6 +22,25 @@ func adminRefusals(t *testing.T, c *CatchUp) []string {
 		t.Fatalf("lag: %+v %v", lag, err)
 	}
 	return lag.Retention.Refused
+}
+
+// largestRetirement is the status of an A that refuses the copies of a hundred earlier
+// launches, and whose last pass failed as well.
+func largestRetirement(t *testing.T, long error) *admin.Retirement {
+	t.Helper()
+	r := newRetireWorld(t, 9973, 3).nodes[roleA].r
+	var copies []receiver.RefusedCopy
+	for n := range byte(100) {
+		copies = append(copies, receiver.RefusedCopy{Stream: record.OriginStream{Origin: id(n + 1)}, Err: long})
+	}
+	r.retired.through(math.MaxUint64)
+	r.retired.refused(long)
+	r.retired.read = time.Now()
+	out := r.adminRetirement(copies)
+	if len(out.Refused) != adminRefusedCopies+1 || out.Omitted != 100-adminRefusedCopies {
+		t.Fatalf("%d refused, %d omitted", len(out.Refused), out.Omitted)
+	}
+	return out
 }
 
 // The largest reply fits an admin frame, and what it leaves out is what needs
@@ -46,6 +67,8 @@ func TestCatchUpAdminReplyFits(t *testing.T) {
 	lag := boundedLag(o)
 	lag.Retention = &admin.Retention{Refused: []string{noLeaseHolder, cutText(long.Error()), cutText(long.Error()), cutText(long.Error())}, CheckpointsBlocked: math.MaxInt}
 	lag.Retention.Streams, lag.Retention.Omitted = boundedStreams(streams)
+	lag.Ledger = &admin.Ledger{State: strings.Repeat("x", adminTextBytes), IDs: math.MaxInt, Objects: math.MaxInt, Limit: math.MaxInt}
+	lag.Retirement = largestRetirement(t, long)
 	raw, err := json.Marshal(admin.Response{Version: 1, ReplicationLag: &lag})
 	if err != nil || len(raw)+1 > 16<<10 {
 		t.Fatalf("a reply of %d bytes: %v", len(raw), err)

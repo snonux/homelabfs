@@ -31,8 +31,8 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 )
 
-// Task 9d5, slice 6c4: claims written once. The retirements here are the tests' own; the
-// daemon retires nothing yet.
+// Task 9d5, slice 6c4: claims written once. Most retirements here are the tests' own;
+// in a world with A's copies (copiesFor) a pass retires by itself (client_retire_test.go).
 
 // claimWorld is a world with a permanent ledger, its producer, which publishes at every
 // slot, and A's whole ledger so far.

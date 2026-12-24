@@ -94,7 +94,9 @@ func (s *replicationServe) checkpointReport() func(error) {
 //
 // It accepts them only without mounted domains: a mount that caches needs a
 // positive view barrier (G-08), which does not exist. Backing, retirement,
-// recovery and transactions stay refused. Candidate, selection and publication
+// recovery and transactions stay refused: with all_origin_retirement A's checkpoint
+// producer answers for its own backing and retirement before this is asked (normalnode,
+// client_retire.go), and whatever else asks is refused here. Candidate, selection and publication
 // never come here; the evidence verifier checks them (replication/verify).
 type clientTrust struct{}
 

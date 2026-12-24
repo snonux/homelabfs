@@ -90,7 +90,8 @@ type CheckpointSource interface {
 // Only the producer beside clients sets the rest: Current is then the store's own
 // answer, Proven is the checkpoint that this lifetime read back from the disk and
 // ProvenCut its slot (zero if none), and Since is when the pass under way began
-// (zero between passes).
+// (zero between passes). Kept is why the last pass that wanted to retire claims took none
+// (client_retire.go), nil once one did.
 type CheckpointObservation struct {
 	Passes, Published uint64
 	Current           record.Hash
@@ -99,6 +100,7 @@ type CheckpointObservation struct {
 	Proven            record.Hash
 	ProvenCut         uint64
 	Since             time.Time
+	Kept              error
 }
 
 var (
@@ -144,6 +146,10 @@ type checkpointer struct {
 	// the current checkpoint (client_checkpoint_heal.go).
 	known closurestore.Known
 	list  claimList
+	// back is what prove read in the pass under way, and contradiction the end of this
+	// producer: both only for the retirement (client_retire.go).
+	back          freshRead
+	contradiction error
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
@@ -439,6 +445,8 @@ type checkpointEvidence struct {
 	// writes, and the ranges that it names.
 	fresh  []logicalview.Claim
 	ranges []baseline.Range
+	// leave is what the view may give up once this checkpoint is proven, or nil.
+	leave *retirement
 }
 
 // prepare opens the store, checks the inventory and archives what is sealed.

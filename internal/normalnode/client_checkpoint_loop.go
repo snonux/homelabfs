@@ -4,7 +4,7 @@ package normalnode
 // published (task 9d5, slice 6c0; docs/design/Core-client-retirement.md). A later
 // slice lets A's view forget what a checkpoint holds. For that a checkpoint must be
 // readable and not only published, the loop must not sleep while the view fills up,
-// and a pass that hangs must be heard of. Nothing is retired here.
+// and a pass that hangs must be heard of.
 
 import (
 	"context"
@@ -180,6 +180,7 @@ func (p *checkpointer) tell(err error) {
 // current comes from here too: after an uncertain rename the store knows better than
 // the count of publications. The caller holds the authority lease.
 func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, store *closurestore.Store) error {
+	p.back = freshRead{}
 	current, ok, err := store.Current()
 	if err != nil || !ok {
 		return err
@@ -205,6 +206,11 @@ func (p *checkpointer) prove(ctx context.Context, a record.NormalAuthority, stor
 			return ctx.Err() // a stop, or another authority: no damage
 		}
 		return fmt.Errorf("%w, at slot %d: %w", errNotProven, serial, err)
+	}
+	if p.ranged() && b.Ranged() {
+		if p.back, err = newFreshRead(current, b); err != nil {
+			return err
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -3,7 +3,7 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c5c are built, 6c5d and 6c5e (they give memory up) are a
+> and the sub-slices with their tests. 6c0 to 6c5d are built, 6c5e (the frames go) is a
 > design. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
@@ -123,7 +123,7 @@ the producer. A read may come from the machine's cache; no step here can tell.
 - **An entry of the memory role** goes as in 6c2. **An entry of the ledger or the answers table never goes**; a claim's ID gets state 3.
 
 Hashes are made before the turn: published claims and kept versions never change. A claim that is left for a later pass lies in an artifact that is
-not decoded again (5), so the producer keeps the hash of each whole claim that is not retired yet, made when it decoded the artifact.
+decoded once more (5): the hash of each whole claim that is not retired yet is made when its artifact is decoded, and kept for that pass.
 The turn reads no disk. A failed condition means "next pass".
 A hash that *differs* is a contradiction: the producer stops for good and says so. The view asks its trust delegate; `clientTrust` goes on
 refusing, and a wrapper built only with the key accepts exactly the cut, the claims and the D of the running pass.
@@ -501,13 +501,11 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e must come b
 - **6c5c, the store heals the newest checkpoint** (8, 10, with Z2 to Z4). **Built.** Nothing retires. `closurestore/heal.go`, `client_checkpoint_heal.go`.
   Tests beside them; new ones: `TestHealedFileIsDurableBeforeItIsUsed` (a healed name whose directory was not synced may be damaged again after a
   power cut, so nobody rests on it before) and `TestWholePointerToAnotherCheckpoint`.
-- **6c5d, the view retires** (9, 11, 12, with Z1 and Z5). **63 falls here.** Without 6c5e a full view answers `NoSpace` until the pass is done.
-  `TestRetireOnlyProven`: written but not current, `ErrUncertain`, not read in this pass, another D, another cut. `TestRetireComparesTheWholeClaim` (D4): another
-  result, certificate, evidence, source or image. `TestRetireWaitsForTheMemoryRole`, `TestRetireBesideAnOpenSlot`, `TestRetireContradictionStops`,
-  `TestRetireKeepsTheReadersVersion`, `TestRetireAllOrNothing` and `TestLeftoverClaimsMakeAPassDue` (Z1), `TestStatusNamesTheOnlyDisk` (Z5), `TestRetireAfterReopenedStore`, `TestRetireNotForA`, `TestRetireKilledAtEachStep`, `TestRetirementKeyOff`.
-  `TestClientBeyond63`: 300 mutations with 200 creates and deletes, every file correct.
-  `TestRetirementModel`: the seeded model of 2a and 6b with retirement, repeats of old frames, lost sessions, disk errors and kills: each
-  acknowledged mutation once, no second effect, each checkpoint complete, and after a power loss the frames of every retired slot on O's and on A's disk.
+- **6c5d, the view retires** (9, 11, 12, with Z1 and Z5). **Built. 63 falls here.** Without 6c5e a full view answers `NoSpace` until the pass is done.
+  `client_retire.go`; what was decided is in [the release](Core-client-release.md#after-it-the-view-gives-the-claims-up-6c5d). Its tests: `client_retire_test.go`, a function for each
+  condition. `TestRetireKilledAtEachStep`. `TestClientBeyond63`: 300 mutations with 200 creates (the client path has no delete), every file correct.
+  `TestRetirementModel`: the seeded model of 2a and 6b with retirement, old frames again, lost sessions, disk errors of the store and a power loss: each
+  acknowledged mutation once, each checkpoint complete, the frames of every retired slot on O's and on A's disk.
 - **6c5e, the frames go and a full view says "later".** `TestFramesGoOnlyIfReadInThePass`, `TestFramesOfTheNewestCutStay`: memory flat over 300 mutations.
   `TestClientFullViewIsUnavailable`, `TestClientFullViewAfterAFailedPassIsNoSpace`: no grant in A's journal.
 

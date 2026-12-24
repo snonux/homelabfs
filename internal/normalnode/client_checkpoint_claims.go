@@ -6,8 +6,8 @@ package normalnode
 // claims after the newest one that is whole (base) and names the artifacts of the earlier
 // ones.
 //
-// Nothing is retired here. But a later slice lets the view give up what a proven
-// checkpoint holds, so every claim comes from one of two places only: A's view, or an
+// The view gives up what a proven checkpoint holds (client_retire.go), so every claim comes
+// from one of two places only: A's view, or an
 // artifact that was read back whole in this very pass. Slots that neither has refuse the
 // checkpoint.
 
@@ -180,10 +180,14 @@ func (e *checkpointEvidence) claimArtifacts() (out []record.ArtifactRef) {
 // and decoded; the ledger in binary form, decoded, as a set of IDs, and encoded again; the
 // claims of one range as bytes, 75 KB for a write of 16 KiB, and one of them decoded; and
 // the frames of the new slots. None of it grows with the history. What the producer keeps
-// between two passes is counted in answerBytes.
+// between two passes is counted in answerBytes. For each claim that may leave the view it
+// has the names of eight frames and two hashes (leavingBytes).
 func passBytes(l logicalview.Limits) uint64 {
-	return 4*uint64(l.MaxSnapshotBytes) + passLedgerBytes*uint64(l.Ledger) + 2*uint64(l.MaxClaimBytes)*uint64(l.Claims)
+	return 4*uint64(l.MaxSnapshotBytes) + passLedgerBytes*uint64(l.Ledger) + (2*uint64(l.MaxClaimBytes)+leavingBytes)*uint64(l.Claims)
 }
+
+// leavingBytes is for one claim of a retirement (TestLeavingBytes).
+const leavingBytes = 8 << 10
 
 // passLedgerBytes is for one ID and one object, in all the forms of a pass together.
 const passLedgerBytes = 512

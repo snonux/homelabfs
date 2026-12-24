@@ -35,9 +35,28 @@ type ReplicationLag struct {
 	Entries      []LagEntry `json:"entries"`
 	// Omitted counts entries that did not fit. An observer that cuts the
 	// entries keeps those that are not CURRENT.
-	Omitted   int        `json:"omitted,omitempty"`
-	Retention *Retention `json:"retention,omitempty"`
-	Ledger    *Ledger    `json:"ledger,omitempty"`
+	Omitted    int         `json:"omitted,omitempty"`
+	Retention  *Retention  `json:"retention,omitempty"`
+	Ledger     *Ledger     `json:"ledger,omitempty"`
+	Retirement *Retirement `json:"retirement,omitempty"`
+}
+
+// Retirement is what A's view gave up of the finished slots, with all_origin_retirement.
+// Through is the last such slot, zero for none: the proofs of it and of every slot before
+// are only in A's checkpoint, and its frames in A's journals and in its origin's.
+// CopiesRead is when a pass of the checkpoint producer last read all of A's copies whole up
+// to that slot, as read on A's disk. It says nothing about the origin's disk, which A cannot
+// see, nor about how A's disk is by now. Refused names each origin whose copy on A's disk
+// is failed, in conflict, full or could not be read: as far as A knows, its slots are on
+// one disk only. Omitted counts those that did not fit. State is OK, WARNING(one-disk) while Refused has an entry, or
+// STOPPED(contradiction) once A's view and its checkpoint differ: then A publishes and
+// retires nothing any more.
+type Retirement struct {
+	State      string   `json:"state"`
+	Through    uint64   `json:"through"`
+	CopiesRead string   `json:"copies_read,omitempty"`
+	Refused    []string `json:"refused"`
+	Omitted    int      `json:"omitted,omitempty"`
 }
 
 // Ledger is how full A's ledger of operation IDs and objects is, with

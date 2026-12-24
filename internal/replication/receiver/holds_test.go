@@ -3,6 +3,7 @@ package receiver
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -71,8 +72,11 @@ func TestHolds(t *testing.T) {
 
 // A copy in a state that is not good has nothing, also not the frames before.
 func TestHoldsNotInABadCopy(t *testing.T) {
-	refused := func(t *testing.T, l *lab, ref record.NormalRef) {
+	refused := func(t *testing.T, l *lab, ref record.NormalRef, why string) {
 		t.Helper()
+		if bad := l.rcv.Refused(); len(bad) != 1 || bad[0].Stream != ref.Stream || !strings.Contains(bad[0].Err.Error(), why) {
+			t.Fatalf("the refused copies are %v, want one that is %q", bad, why)
+		}
 		if err := l.rcv.Holds(t.Context(), ref); !errors.Is(err, ErrCopyUnusable) || errors.Is(err, ErrNotYet) {
 			t.Fatalf("%v", err)
 		}
@@ -85,7 +89,7 @@ func TestHoldsNotInABadCopy(t *testing.T) {
 		r := f.record(2)
 		r.Operation = id(99)
 		l.ingest(f.encode(r))
-		refused(t, l, f.ref(1))
+		refused(t, l, f.ref(1), "in conflict")
 	})
 	t.Run("full", func(t *testing.T) {
 		l := newLab(t, segment.OriginLimits{})
@@ -98,7 +102,7 @@ func TestHoldsNotInABadCopy(t *testing.T) {
 			}
 			l.ingest(f.next())
 		}
-		refused(t, l, f.ref(1))
+		refused(t, l, f.ref(1), "full")
 	})
 	t.Run("failed", func(t *testing.T) {
 		l := newLab(t, segment.OriginLimits{})
@@ -112,6 +116,20 @@ func TestHoldsNotInABadCopy(t *testing.T) {
 		if l.rcv.Status(f.stream).State != StateFailed {
 			t.Fatal("the copy did not fail")
 		}
-		refused(t, l, f.ref(1))
+		refused(t, l, f.ref(1), "canceled")
 	})
+}
+
+// A copy that is behind, with a gap or not, is not refused, nor is one without a frame.
+func TestRefusedNotIfOnlyBehind(t *testing.T) {
+	l := newLab(t, segment.OriginLimits{})
+	f, g := newForeign(t, origins[0]), newForeign(t, origins[1])
+	l.ingest(f.next())
+	f.next()
+	l.ingest(f.next()) // the second is missing
+	g.next()
+	l.ingest(g.next()) // the first is missing
+	if bad := l.rcv.Refused(); len(bad) != 0 {
+		t.Fatalf("refused: %v", bad)
+	}
 }

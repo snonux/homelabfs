@@ -134,18 +134,31 @@ func (w *releaseWorld) releases(what string, fault bool, held ...uint64) {
 // and result.
 func (c *clientWorld) framesOf(serial uint64) (origin int, refs []record.NormalRef) {
 	c.t.Helper()
+	s := c.framesBySlot()[serial]
+	return s.origin, s.refs
+}
+
+type sentFrames struct {
+	origin int
+	refs   []record.NormalRef
+}
+
+func (c *clientWorld) framesBySlot() map[uint64]sentFrames {
+	c.t.Helper()
+	all, seen := map[uint64]sentFrames{}, map[record.NormalRef]bool{}
 	for _, i := range []int{roleB, roleC} {
 		for _, f := range c.r9Sent(i, roleA) {
 			ref, err := record.NormalReference(f.Body)
-			if err != nil || slices.Contains(refs, ref) {
+			if err != nil || seen[ref] {
 				continue
 			}
-			if slot, err := originSlot(f.Body); err == nil && slot.Serial == serial {
-				origin, refs = i, append(refs, ref)
+			seen[ref] = true
+			if slot, err := originSlot(f.Body); err == nil && slot.Serial > 0 {
+				all[slot.Serial] = sentFrames{i, append(all[slot.Serial].refs, ref)}
 			}
 		}
 	}
-	return origin, refs
+	return all
 }
 
 // onTwoDisks wants the frames of every slot on A's disk and on the origin's after both
@@ -154,25 +167,31 @@ func (w *releaseWorld) onTwoDisks(serials ...uint64) {
 	w.t.Helper()
 	w.disk.Crash()
 	w.reopen()
+	all, found := w.framesBySlot(), map[record.NormalRef]bool{}
+	for _, i := range []int{roleB, roleC} {
+		disk := w.disks[i].(*vfs.Simulator)
+		disk.Crash()
+		stream := originStream(w.authority, w.nodes[i].launch.Node, w.nodes[i].r.roles.cfg.Journal)
+		err := segment.ScanOriginSource(w.t.Context(), disk, stream, segment.OriginLimits{}, func(ref record.NormalRef, _ []byte) error {
+			found[ref] = true
+			return nil
+		})
+		if err != nil {
+			w.t.Logf("the disk of node %d: %v", i, err) // what it has is judged below
+		}
+	}
 	for _, serial := range serials {
-		origin, refs := w.framesOf(serial)
+		refs := all[serial].refs
 		if len(refs) < 3 {
 			w.t.Fatalf("slot %d has %d frames", serial, len(refs))
 		}
 		if err := w.rcv.Holds(w.t.Context(), refs...); err != nil {
 			w.t.Errorf("slot %d is not on A's disk: %v", serial, err)
 		}
-		disk := w.disks[origin].(*vfs.Simulator)
-		disk.Crash()
-		found := 0
-		err := segment.ScanOriginSource(w.t.Context(), disk, refs[0].Stream, trimLimits, func(ref record.NormalRef, _ []byte) error {
-			if slices.Contains(refs, ref) {
-				found++
+		for _, ref := range refs {
+			if !found[ref] {
+				w.t.Errorf("slot %d: frame %d is not on its origin's disk", serial, ref.Sequence)
 			}
-			return nil
-		})
-		if err != nil || found != len(refs) {
-			w.t.Errorf("slot %d: %d of %d frames are on its origin's disk: %v", serial, found, len(refs), err)
 		}
 	}
 }

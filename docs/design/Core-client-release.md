@@ -1,15 +1,15 @@
 # A's memory role gives finished slots up (task 9d5, slice 6c2)
 
-> **What:** how A's memory role forgets finished slots (built, off by default), and how a copy whose last write was cut
+> **What:** how A's memory role forgets finished slots and A's view then their claims (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> or `segment.OpenCutCopy`, and before 6c5. **Sections:** when a slot may go and what it still answers (this part), A copy
+> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, A copy
 > whose last frame was cut off, Before 6e (conditions for later). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
 role on A forget a slot: the frames of its origin and the credits of its three acceptances.
-It is the first part that gives memory up. No limit falls yet: the view still takes 63 claims, and
-A's frame store keeps its copy of the frames until 6c5. Without the key A holds every slot.
+It is the first part that gives memory up; the view follows (below). A's frame store keeps its copy
+of the frames until 6c5e. Without the key A holds every slot.
 
 **When a slot may go.** Both must hold, and nothing else counts for one of them:
 
@@ -25,8 +25,8 @@ So the bytes that were on O's disk and in A's memory are on O's disk and on A's.
 
 **When A looks.** At each step of the catch-up, and nowhere else. The disk is read without the memory
 role's lock, outside A's stream lock and not on the worker that handles A's sessions, so a slow disk
-holds up no slot and no node. No write needs the release first: until 6c5 the role has room for every
-claim of the view.
+holds up no slot and no node. No write needs the release first: the role has room for every
+claim of the view. A pass of the checkpoint producer releases too, right before the view retires.
 
 **What keeps a slot.** A copy that is behind or has a gap is no fault: A asks again. A copy in
 conflict, failed, full or with other bytes is reported in A's log as `memory role`, and the slot stays.
@@ -51,6 +51,32 @@ that it released. A frame that the evidence of a resolved slot names is therefor
 **Not in it.** A restart: the memory role is in RAM and starts empty, as before. The trims of A's copy
 are those of the [retention](../spec/Checkpoints-W3-daemon-wiring.md), which need a checkpoint that
 covers the frames; a release adds no reason to trim.
+
+## After it: the view gives the claims up (6c5d)
+
+Built, with the same key. Each pass of the checkpoint producer ends with A's view retiring **every claim up to the cut K of the checkpoint, or none**.
+The conditions and why they are enough are in [the design](Core-client-retirement.md#the-view-retires-6c5). The bound of 63 is then one of the
+claims that no checkpoint has yet; a volume takes about 460 mutations until 6c6.
+
+**The order in a pass.** Checkpoint published, or healed if it was damaged; read back whole; copies and A's own stream read; claims and files
+compared; the memory role's release; the turn under A's stream lock, in memory only. Healing never comes after a turn: a claim that is gone heals nothing.
+What one pass read counts for no other: the next one starts from nothing.
+
+**What was decided while building.**
+
+- *The answer decides too.* If A's complete answer for a slot names another cut, grant or result than the claim, that is a contradiction like a differing hash.
+- *A contradiction* ends this producer: nothing is published or retired until A restarts, its checkpoint counts as unproven, so no lease rests on it,
+  and clients go on until the view is full. Log and status say it.
+- *"Not yet" is no failure.* A slot that the memory role still holds since a copy is behind keeps all claims, and the pass counts as good. The next one reads
+  checkpoint and streams again, each minute, until it is through.
+- *A copy that ends before what the last checkpoint has of it* ends the pass, and names its origin.
+- *The hashes of whole claims* live for one pass. An artifact with claims that are left over is decoded once more in the next one.
+
+**The status.** `replication-lag` of A has `retirement`: `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
+as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `WARNING(one-disk)`: as far as A knows, the slots of those
+origins are on one disk only. `STOPPED(contradiction)`: as above. `OK` says nothing about the origin's disk, which A cannot see.
+
+**Tests.** `client_retire_test.go`, `client_retire_model_test.go`; in three real daemons `TestCheckpointsWithThePermanentLedger`.
 
 ## A copy whose last frame was cut off
 

@@ -19,6 +19,7 @@ const (
 	adminLagEntries       = 20
 	adminRetentionStreams = 6
 	adminBlockedReasons   = 2
+	adminRefusedCopies    = 3 // earlier launches of a node have copies too
 	adminTextBytes        = 120
 )
 
@@ -39,6 +40,9 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	}
 	lag := boundedLag(r.delivery.observe())
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
+	if r.receiver != nil {
+		lag.Retirement = c.repl.adminRetirement(r.receiver.Refused())
+	}
 	return lag, nil
 }
 
