@@ -57,10 +57,11 @@ func (r *report) line(what, format string, a ...any) {
 	}
 }
 
-// Show prints what read returns and what a run of the broker at now would do with it. read
-// must be filestore.Read, which compares the copy. The error is a Status, that of read, or
+// Show prints what read returns and what a run of the broker would do with it. read
+// must be filestore.Read, which compares the copy. now is asked after the read: a broker may have
+// written meanwhile, and that record must not look newer than the time. The error is a Status, that of read, or
 // that of out.
-func Show(out io.Writer, read func() (fencebroker.Reader, error), now time.Time) error {
+func Show(out io.Writer, read func() (fencebroker.Reader, error), now func() time.Time) error {
 	r := &report{out: out}
 	status, err := r.show(read, now)
 	if r.err != nil {
@@ -75,8 +76,9 @@ func Show(out io.Writer, read func() (fencebroker.Reader, error), now time.Time)
 	return nil
 }
 
-func (r *report) show(read func() (fencebroker.Reader, error), now time.Time) (Status, error) {
+func (r *report) show(read func() (fencebroker.Reader, error), clock func() time.Time) (Status, error) {
 	s, err := read()
+	now := clock()
 	switch {
 	case errors.Is(err, fencebroker.ErrCopyDiffers):
 		r.line("INCIDENT", "%v", err)
@@ -100,26 +102,12 @@ func (r *report) show(read func() (fencebroker.Reader, error), now time.Time) (S
 		return r.damaged(err), nil
 	}
 	status := r.clock(now, newest)
-	refused := map[record.UUID]bool{}
-	names := map[record.UUID]string{}
-	for _, t := range allow.Targets {
-		names[t.VM] = t.Name
-		if err := fencebroker.CheckRecords(s, t.VM); err != nil {
-			refused[t.VM] = true
-			r.line("records", "%s FAIL: %v", t.Name, err)
-			continue
-		}
-		r.line("records", "%s ok", t.Name)
-	}
+	names, refused := r.guests(s, allow, open)
 	r.line("inventory", "not looked at")
 	r.line("Authorizer", "not looked at")
 	for _, o := range open {
 		status = StatusOpen
-		name, ok := names[o.Target.VM]
-		if !ok {
-			name = fmt.Sprintf("VM %v (not enrolled)", o.Target.VM)
-		}
-		r.operation(name, o, refused[o.Target.VM])
+		r.operation(names[o.Target.VM], o, refused[o.Target.VM])
 	}
 	if len(open) == 0 {
 		r.line("open", "nothing")
@@ -132,6 +120,31 @@ func (r *report) show(read func() (fencebroker.Reader, error), now time.Time) (S
 	return status, nil
 }
 
+// guests checks the records of each enrolled guest and of each other one that has an open operation. It returns
+// their names and those whose records fail.
+func (r *report) guests(s fencebroker.Reader, allow codec.Allowlist, open []fencebroker.OpenOperation) (names map[record.UUID]string, refused map[record.UUID]bool) {
+	names, refused = map[record.UUID]string{}, map[record.UUID]bool{}
+	check := func(vm record.UUID, name string) {
+		if names[vm] != "" {
+			return
+		}
+		names[vm] = name
+		if err := fencebroker.CheckRecords(s, vm); err != nil {
+			refused[vm] = true
+			r.line("records", "%s FAIL: %v", name, err)
+			return
+		}
+		r.line("records", "%s ok", name)
+	}
+	for _, t := range allow.Targets {
+		check(t.VM, t.Name)
+	}
+	for _, o := range open {
+		check(o.Target.VM, fmt.Sprintf("VM %v (not enrolled)", o.Target.VM))
+	}
+	return names, refused
+}
+
 // start says whether a run would start at all. What is said of an operation is for a run that does.
 func (r *report) start(behind, damaged bool, open []fencebroker.OpenOperation) {
 	var why []string
@@ -141,7 +154,10 @@ func (r *report) start(behind, damaged bool, open []fencebroker.OpenOperation) {
 	if damaged {
 		why = append(why, "records fail")
 	}
-	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Exit }) {
+	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Other != "" }) {
+		why = append(why, "an open operation was accepted under another allowlist or policy")
+	}
+	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Exit && !o.Proof && o.Other == "" }) {
 		why = append(why, "a recorded exit is open, and its proof would be lost")
 	}
 	if len(why) > 0 {
@@ -182,9 +198,17 @@ func (r *report) operation(name string, o fencebroker.OpenOperation, refused boo
 	if !o.Started.IsZero() {
 		r.line("", "started %s, %v left", stamp(o.Started), o.Left.Truncate(time.Second))
 	}
+	if o.Other != "" {
+		r.line("", "it was accepted under ANOTHER %s than that of this %s", o.Other, map[string]string{"allowlist": "store", "policy": "build"}[o.Other])
+	}
 	switch {
 	case refused:
 		r.line("", "no run can end it while the records of the guest fail")
+	case o.Exit && o.Other != "":
+		r.line("", "the end of the guest is recorded. No run can end it, whatever the plan, before the old %s is back", o.Other)
+	case o.Proof:
+		r.line("", "the proof is stored, only the last step is missing. A run completes it with the plan of")
+		r.line("", "run %v, recovery %v, and needs nothing else for it", o.Run, o.Recovery)
 	case o.Exit:
 		r.line("", "the end of the guest is recorded, its proof is missing. It needs an Authorizer, and")
 		r.line("", "of run %v, recovery %v, the plan and the inventory", o.Run, o.Recovery)

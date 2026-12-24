@@ -2,6 +2,7 @@ package fencebroker_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"os/exec"
@@ -21,10 +22,9 @@ import (
 
 // Attacks of the review of mb5-step8-show (REVIEW-mb5-authorizer.md, eighth part).
 
-// Finding N1: the time is taken before the store is read, and a read beside a working broker takes a while. A
-// record written meanwhile is newer than that time, so a clock that is right is called BEHIND, and a
-// store with nothing open gets status 3. When this fails the gap is closed: turn it round.
-func TestKnownGapAWorkingBrokerPutsTheClockBehind(t *testing.T) {
+// Finding N1, closed: a read beside a working broker takes a while, and a record may be written meanwhile. The time is
+// taken after the read, so a clock that is right is not called BEHIND.
+func TestAWorkingBrokerDoesNotPutTheClockBehind(t *testing.T) {
 	t.Parallel()
 	s := newShown(t)
 	b := s.open(-1)
@@ -36,9 +36,9 @@ func TestKnownGapAWorkingBrokerPutsTheClockBehind(t *testing.T) {
 			return nil, err
 		}
 		return filestore.ReadUnprivileged(s.dir, s.copyDir)
-	}, s.Now())
-	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out.String(), "BEHIND") || !strings.Contains(out.String(), "open        nothing") {
-		t.Errorf("%v: the gap is closed\n%s", err, &out)
+	}, s.Now)
+	if err != nil || strings.Contains(out.String(), "BEHIND") || !strings.Contains(out.String(), "open        nothing") {
+		t.Errorf("%v\n%s", err, &out)
 	}
 	if out, err := s.show(); err != nil {
 		t.Errorf("a moment later: %v\n%s", err, out)
@@ -61,15 +61,15 @@ func withProof(t *testing.T) *shown {
 	return nil
 }
 
-// Finding N2: the proof is in the store, and only the last step is missing. The command says that the proof is missing,
-// that it needs an Authorizer and the inventory, and that a run would lose it. EndExpired
-// completes it without either. When this fails the gap is closed: turn it round.
-func TestKnownGapAStoredProofIsCalledMissing(t *testing.T) {
+// Finding N2, closed: the proof is in the store, and only the last step is missing. The command says so and names the plan
+// that is needed. EndExpired completes it without an Authorizer and an inventory.
+func TestAStoredProofNeedsOnlyItsPlan(t *testing.T) {
 	t.Parallel()
 	s := withProof(t)
 	out, err := s.unchanged("stored proof")
-	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "its proof is missing") || !strings.Contains(out, "its proof would be lost") {
-		t.Errorf("%v: the gap is closed\n%s", err, out)
+	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "only the last step is missing") || !strings.Contains(out, "a run       would start") ||
+		strings.Contains(out, "needs an Authorizer") || strings.Contains(out, "lost") {
+		t.Errorf("%v\n%s", err, out)
 	}
 	s.InventoryGone()
 	b := s.open(-1)
@@ -102,16 +102,16 @@ func (s *shown) otherAllowlist(change func(*codec.Allowlist)) {
 	}
 }
 
-// Finding N3: the allowlist was replaced while an exit was open. No plan, Authorizer or inventory ends that exit any
-// more, only the old allowlist, and the command names those three and not the reason. When this fails
-// the gap is closed: turn it round.
-func TestKnownGapAnotherAllowlistIsNotNamed(t *testing.T) {
+// Finding N3, closed: the allowlist was replaced while an exit was open. No plan, Authorizer or inventory ends that exit any
+// more, only the old allowlist, and the command says so.
+func TestAnotherAllowlistIsNamed(t *testing.T) {
 	t.Parallel()
 	s := withProof(t)
 	s.otherAllowlist(func(a *codec.Allowlist) { a.HostKeySHA256 = jr.Hash{0xee} })
 	out, err := s.unchanged("other allowlist")
-	if !errors.Is(err, brokershow.StatusOpen) || strings.Contains(out, "allowlist") {
-		t.Errorf("%v: the gap is closed\n%s", err, out)
+	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "ANOTHER allowlist") || !strings.Contains(out, "before the old allowlist is back") ||
+		!strings.Contains(out, "a run       would refuse to start") || strings.Contains(out, "with the plan of") {
+		t.Errorf("%v\n%s", err, out)
 	}
 	b := s.open(-1)
 	defer s.close()
@@ -123,10 +123,9 @@ func TestKnownGapAnotherAllowlistIsNotNamed(t *testing.T) {
 	}
 }
 
-// Finding N4: the records of a guest that is not enrolled any more are not checked, though its operation is listed. Its
-// tombstone is gone, and the command promises an end that no run can bring. When this fails the gap is
-// closed: turn it round.
-func TestKnownGapAGuestThatIsNotEnrolledIsNotChecked(t *testing.T) {
+// Finding N4, closed: a guest that is not enrolled any more has an open operation, and its tombstone is gone. Its records are
+// checked too, and no end is promised.
+func TestAGuestThatIsNotEnrolledIsChecked(t *testing.T) {
 	t.Parallel()
 	s := newShown(t)
 	if _, err := s.open(5).Submit(t.Context(), s.Request()); err == nil {
@@ -147,8 +146,9 @@ func TestKnownGapAGuestThatIsNotEnrolledIsNotChecked(t *testing.T) {
 	})
 	s.Advance(fencebroker.TotalBudget)
 	out, err := s.unchanged("not enrolled")
-	if !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "(not enrolled)") || !strings.Contains(out, "ends it UNKNOWN at once") {
-		t.Errorf("%v: the gap is closed\n%s", err, out)
+	if !errors.Is(err, brokershow.StatusRecords) || !strings.Contains(out, "(not enrolled) FAIL") || !strings.Contains(out, "no run can end it") ||
+		strings.Contains(out, "ends it UNKNOWN at once") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -188,7 +188,7 @@ func TestShowAsAnotherUser(t *testing.T) {
 		store, copied, _ := strings.Cut(dirs, ":")
 		for _, read := range []func(string, string) (fencebroker.Reader, error){filestore.Read, filestore.ReadUnprivileged} {
 			var out bytes.Buffer
-			err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return read(store, copied) }, time.Now())
+			err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return read(store, copied) }, time.Now)
 			if err == nil || errors.As(err, new(brokershow.Status)) || out.Len() != 0 {
 				t.Errorf("%v\n%s", err, &out)
 			}
@@ -224,5 +224,28 @@ func TestShowAsAnotherUser(t *testing.T) {
 		if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%v: created: %v", dirs, err)
 		}
+	}
+}
+
+// A stored proof that is not exactly the one a broker would sign does not count: a run would look again.
+func TestOnlyTheOwnProofCounts(t *testing.T) {
+	t.Parallel()
+	s := withProof(t)
+	names, err := filepath.Glob(filepath.Join(s.dir, "attest", "*.bin"))
+	if err != nil || len(names) != 1 {
+		t.Fatal(names, err)
+	}
+	raw, err := os.ReadFile(names[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 1 // in the signature
+	sum := sha256.Sum256(raw)
+	other := filepath.Join(s.dir, fencebroker.AttestationPath(sum))
+	if err := errors.Join(os.Remove(names[0]), os.WriteFile(other, raw, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.show(); !errors.Is(err, brokershow.StatusOpen) || !strings.Contains(out, "its proof is missing") || !strings.Contains(out, "would refuse to start") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }

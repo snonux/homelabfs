@@ -151,7 +151,7 @@ func (c cli) brokerShow(args []string) error {
 	if store == "" || copied == "" {
 		return errors.New(usage)
 	}
-	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now())
+	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now)
 }
 
 // storeCheck reports on the installed broker store of this host, read-only.

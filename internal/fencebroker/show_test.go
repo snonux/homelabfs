@@ -59,7 +59,7 @@ func (s *shown) close() {
 
 func (s *shown) show() (string, error) {
 	var out bytes.Buffer
-	err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now())
+	err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now)
 	return out.String(), err
 }
 
@@ -189,6 +189,9 @@ func TestShowSaysWhatARunDoes(t *testing.T) {
 				continue
 			}
 			refuses := strings.Contains(out, "a run       would refuse to start")
+			if strings.Contains(out, "only the last step is missing") { // the plan is enough
+				s.InventoryGone()
+			}
 			if want := later < 0 && strings.Contains(out, "BEHIND") || strings.Contains(out, "its proof is missing"); refuses != want {
 				t.Errorf("%s: a run refuses to start: %v\n%s", name, refuses, out)
 			}
@@ -200,18 +203,18 @@ func TestShowSaysWhatARunDoes(t *testing.T) {
 			ended := strings.Contains(after, "open        nothing")
 			s.close()
 			said := ""
-			for _, c := range []string{"ends it UNKNOWN at once", "its proof is missing", "waits for the rest of its time", "stores its start"} {
+			for _, c := range []string{"ends it UNKNOWN at once", "its proof is missing", "only the last step is missing", "waits for the rest of its time", "stores its start"} {
 				if strings.Contains(out, c) {
 					said += c
 				}
 			}
 			met[said]++
-			if want := said == "ends it UNKNOWN at once" || said == "its proof is missing"; want != ended {
+			if want := said == "ends it UNKNOWN at once" || said == "its proof is missing" || said == "only the last step is missing"; want != ended {
 				t.Errorf("%s: said %q, ended %v\n%s", name, said, ended, out)
 			}
 		}
 	}
-	for _, c := range []string{"ends it UNKNOWN at once", "its proof is missing", "waits for the rest of its time", "stores its start"} {
+	for _, c := range []string{"ends it UNKNOWN at once", "its proof is missing", "only the last step is missing", "waits for the rest of its time", "stores its start"} {
 		if met[c] == 0 {
 			t.Errorf("never met: %q in %v", c, met)
 		}
@@ -274,7 +277,7 @@ func TestShowDisturbsNoBroker(t *testing.T) {
 	history := func(watched bool) (*shown, int) {
 		s := newShown(t)
 		stop, done := make(chan struct{}), sync.WaitGroup{}
-		looks, now := 0, s.Now()
+		looks := 0
 		if watched {
 			done.Go(func() {
 				for {
@@ -283,7 +286,7 @@ func TestShowDisturbsNoBroker(t *testing.T) {
 						return
 					default:
 						// A broker that is only working is never shown as damage.
-						if err := brokershow.Show(new(bytes.Buffer), func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, now); err != nil &&
+						if err := brokershow.Show(new(bytes.Buffer), func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now); err != nil &&
 							!errors.Is(err, brokershow.StatusOpen) && !errors.Is(err, filestore.ErrBusy) {
 							t.Errorf("beside a working broker: %v", err)
 						}

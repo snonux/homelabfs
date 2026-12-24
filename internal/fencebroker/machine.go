@@ -371,14 +371,18 @@ func (b *Broker) attest(raw []byte, req codec.Request, st opState) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	body := codec.AttestationBody{
+	return codec.SignAttestation(attestationBody(raw, req, st, g), b.cfg.Key)
+}
+
+// attestationBody is what the proof of an observed operation says. g is the exact tombstone.
+func attestationBody(raw []byte, req codec.Request, st opState, g []byte) codec.AttestationBody {
+	return codec.AttestationBody{
 		Form: req.Form, Request: raw,
 		Observation: codec.Observation{Exit: 1, NoDomain: 1, NoReplacement: 1},
 		Guard:       codec.GuardBinding{Guard: guardID(req.Target.VM), Revision: st.GuardRevision, SHA256: sha256.Sum256(g)},
 		HostBoot:    st.HostBoot, BrokerBoot: st.BrokerBoot, Ordinal: st.Ordinal,
 		Requested: st.Started, Stopped: st.Stopped, Observed: st.Observed,
 	}
-	return codec.SignAttestation(body, b.cfg.Key)
 }
 
 func (b *Broker) unknown(req codec.Request, st opState, reason string) (opState, error) {

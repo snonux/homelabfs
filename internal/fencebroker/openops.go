@@ -1,6 +1,10 @@
 package fencebroker
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"reflect"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -16,8 +20,14 @@ type OpenOperation struct {
 	Step     Step // 0: accepted, but no start was stored
 	Attempts uint8
 	Started  time.Time // zero at step 0
-	// Exit says that the end of the guest is recorded and only the proof is missing.
+	// Exit says that the end of the guest is recorded and the operation not completed.
 	Exit bool
+	// Proof says that the proof of that exit is stored too, exactly as a broker would sign it: it needs
+	// its plan to be completed, and no look (Broker.sign).
+	Proof bool
+	// Other names what the request was accepted under and this store or build does not have: a
+	// recorded exit cannot be completed then (Broker.bind). It is empty if nothing differs.
+	Other string
 	// Over says that EndExpired would end it at now, unless Exit.
 	Over bool
 	// Left is what is left of its time at now. That of a recorded exit does not
@@ -36,6 +46,14 @@ func OpenOperations(s Reader, now time.Time) (open []OpenOperation, newest time.
 	ops, err := readOperations(s)
 	if err != nil {
 		return nil, newest, err
+	}
+	raw, err := s.Get(AllowlistPath)
+	if err != nil {
+		return nil, newest, err
+	}
+	allow, err := codec.DecodeAllowlist(raw)
+	if err != nil {
+		return nil, newest, fmt.Errorf("%w: allowlist: %w", ErrCorrupt, err)
 	}
 	later := func(t record.Time) {
 		if t := goTime(t); t.After(newest) {
@@ -56,6 +74,17 @@ func OpenOperations(s Reader, now time.Time) (open []OpenOperation, newest time.
 		}
 		o := OpenOperation{Request: op.digest, Target: op.req.Target, Run: op.req.Run, Recovery: op.req.Recovery,
 			Step: st.Step, Attempts: st.Attempts, Exit: st.Step == StepObserved, Left: TotalBudget}
+		switch {
+		case op.req.AllowlistSHA256 != sha256.Sum256(raw):
+			o.Other = "allowlist"
+		case op.req.PolicySHA256 != codec.PolicyDigest():
+			o.Other = "policy"
+		}
+		if o.Exit {
+			if o.Proof, err = proofStored(s, op, allow.AttestationKey); err != nil {
+				return nil, newest, err
+			}
+		}
 		if st.Step != 0 {
 			o.Started = goTime(st.Started)
 			o.Left = max(0, o.Started.Add(TotalBudget).Sub(now.Round(0)))
@@ -64,4 +93,36 @@ func OpenOperations(s Reader, now time.Time) (open []OpenOperation, newest time.
 		open = append(open, o)
 	}
 	return open, newest, nil
+}
+
+// proofStored reports whether the store holds the bytes that Broker.sign would sign for the recorded exit op. Of
+// any other proof it says no: a broker would look again.
+func proofStored(s Reader, op stored, key [32]byte) (bool, error) {
+	t, guard, ok, err := readTombstone(s, op.req.Target.VM)
+	if errors.Is(err, ErrIncident) || err == nil && (!ok || t.Revision != op.state.GuardRevision || !t.revokes(op.req.Target.Launch)) {
+		return false, nil // CheckRecords says so
+	}
+	if err != nil {
+		return false, err
+	}
+	raw, err := s.Get(requestPath(op.digest))
+	if err != nil {
+		return false, err
+	}
+	want := attestationBody(raw, op.req, op.state, guard)
+	names, err := s.List("attest/")
+	if err != nil {
+		return false, err
+	}
+	for _, n := range names {
+		signed, err := s.Get(n)
+		if err != nil {
+			return false, err
+		}
+		a, err := codec.OpenAttestation(signed, key[:])
+		if err == nil && n == attestPath(sha256.Sum256(signed)) && reflect.DeepEqual(a.Body, want) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
