@@ -2,8 +2,8 @@
 
 > **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver); part of [Client I/O through the distributed core](Core-client-io.md).
-> **When:** before changing `internal/normalnode/client_release.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, A copy
+> **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
+> `client_retire.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
 > whose last frame was cut off, Before 6e (conditions for later). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
@@ -125,6 +125,42 @@ Both answers come before any grant: no frame in A's journal, no slot, no ledger 
 For the same reason A asks the ledger before it lets a request wait behind another node's slot, or refuses it there (`refuseBehind`, since 6c6).
 
 **Tests.** `client_frames_test.go`; `TestR9d56c5eLaterWithoutEnd`, `TestKeptPassesAreCountedOverOneSlot`, `TestFinishedOperationBehindAHolder`; `TestRetirementModel` holds the store to the claims that are left.
+
+## O's memory (6c7)
+
+The other sections are about A. The origin of a node that is not A (O) kept every operation of its clients for as long as it lived:
+request, grant and grant frame. With the key it drops one that is over (`origin.ForgetAnswered`). Without the key nothing changes.
+
+**When.** *After PUBLISHED, and once the call has its answer.* PUBLISHED alone is too early: the call asks the origin for the outcome
+only after it was woken, and an operation that the origin does not know counts as never sent. Its client would hear "had no effect" for a write
+that is done. So the client path says when: its mutations run one by one, and between two of them no call is left that asks. An operation that A
+denied goes the same way.
+
+**What stays.**
+
+- *Whatever is in doubt*, in every state from the REQUEST to the durable result, although its client heard `IO` long ago. `Resume` and `Drain` need
+  it. Once it is over, the next mutation of this node takes it along.
+- *A withdrawn operation* (A answered its CANCEL). Should a grant come all the same, only O can decline it, and a grant that nobody declines
+  holds A's only slot for ever. This is the one thing that still grows: a request (its data, at most 16 KiB, and about 1 KiB) for each session that is lost
+  between a REQUEST and its grant.
+- *The newest cut* of all that was forgotten. `Return` still refuses an M that comes back without it.
+
+**A late message.** A sends again what O may have missed, also for slots that are over; an error would end the session. It is dropped without an
+error if O knows no operation for it and its slot is not newer than the newest forgotten one. That is safe, since A opens a slot only after
+the one before has ended, and a slot granted to O ends only by O's own durable choice: up to there nothing waits for O any more. Still refused: a
+newer slot, another authority or sequencer, a grant to another launch, an acceptance for another origin, and for the newest forgotten slot
+another certificate. What O can no longer see is a contradiction about an older slot; it has no effect either.
+
+**It is never an answer to another operation.** The known operations are looked at first, by the exact grant, and the slot must be that grant's. A
+grant is matched by its operation ID; one of a slot that is over is dropped even if that ID is in use again. No client uses an ID twice, and A's
+ledger answers `Stale` to one that does.
+
+**Measured** (2026-12-24, in memory, no lab). An operation that stays takes 8 KB with a write of 3 bytes, and 13 KB with one of 1,000 bytes on the
+client path. With the key the heap of the origin grew by 59 KB over 16,000 operations, 41 KB of it in the first 4,000; the last 10,000 added less than
+2 bytes each. Barriers are not on the client path and stay as they were.
+
+**Tests.** `origin/forget_test.go`: `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`,
+`TestOriginStillRefusesAfterForget`, `TestOriginMemoryIsFlat`. On the client path `client_forget_test.go`: a session lost at each message of a write.
 
 ## A copy whose last frame was cut off
 
