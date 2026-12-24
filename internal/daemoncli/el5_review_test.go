@@ -8,9 +8,9 @@ import (
 )
 
 // Without trim every start of the daemon leaves its workspace behind, so the room that is kept
-// for "one start" is gone after one (review of el5, F2). A guard of that fact: when it turns
-// red, the text and the reserve can change.
-func TestReviewEl5EachStartLeavesAWorkspace(t *testing.T) {
+// for "one start" is gone after one (review of el5, F2). A known gap: when it turns
+// red, the text and the reserve can change (task fl5).
+func TestKnownGapFL5_EachStartLeavesAWorkspace(t *testing.T) {
 	c := trimVolume(t)
 	count := func() int {
 		names, err := os.ReadDir(workspacesDir(c))

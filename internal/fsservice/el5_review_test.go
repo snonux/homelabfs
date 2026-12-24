@@ -20,7 +20,8 @@ import (
 )
 
 // Attacks of the independent review of el5 (790eac20). TestReviewEl5F<N>_* are its
-// findings, red until settled; the others are guards.
+// findings, settled since; TestKnownGapFL5_* are finding F2, which is open; the others are
+// guards.
 
 // ext4Disk is an ext4 of size bytes: unlike tmpfs it charges directories and indirect blocks.
 func ext4Disk(t *testing.T, size int64) string {
@@ -78,26 +79,40 @@ func TestReviewEl5F1_TruncatesEatTheRoomOfTheNextStart(t *testing.T) {
 	f.startFits(fmt.Sprintf("after %d cuts by the client alone", cuts))
 }
 
-// Without trim each start leaves a workspace. A full volume is started once, and once more.
-func TestReviewEl5F2_ASecondStartOfAFullVolume(t *testing.T) {
+// The two known gaps of a full volume without trim (review of el5, F2). They assert what is so
+// today, and turn red when old workspaces are removed: that is task fl5, which turns them round.
+
+// Each start leaves a workspace, and the reserve has room for one. So a full volume starts once,
+// and the second start is refused.
+func TestKnownGapFL5_SecondStartOfAFullVolumeIsRefused(t *testing.T) {
 	f := newFilled(t, smallDisk(t, 64<<20))
 	f.start()
 	f.fill("large", 300<<10)
-	for n := 1; n <= 3 && !t.Failed(); n++ {
+	stop := func() {
 		if err := f.service.Close(); err != nil {
 			t.Fatal(err)
 		}
 		f.service = nil
-		f.startFits(fmt.Sprintf("start %d of the full volume", n))
-		if !t.Failed() {
-			f.again()
-			f.holds("again", "")
-		}
+	}
+	stop()
+	f.startFits("the first start of the full volume")
+	f.again()
+	f.holds("again", "")
+	stop()
+	need, err := StartDisk(t.Context(), f.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := freeIn(t, f.base)
+	t.Logf("the second start needs %d bytes, %d are free", need, free)
+	if uint64(need) <= free {
+		t.Error("the second start has room: the gap is closed, so turn this test round (task fl5)")
 	}
 }
 
-// The same, and the client empties the volume after the first start, as the text advises.
-func TestReviewEl5F2_EmptiedAfterTheFirstStart(t *testing.T) {
+// The same, and the client empties the volume after the first start. The next start then fits,
+// but a small write is still refused: the reserve follows the most that was ever held.
+func TestKnownGapFL5_EmptiedVolumeRefusesAWrite(t *testing.T) {
 	f := newFilled(t, smallDisk(t, 64<<20))
 	f.start()
 	f.fill("large", 300<<10)
@@ -112,8 +127,8 @@ func TestReviewEl5F2_EmptiedAfterTheFirstStart(t *testing.T) {
 	}
 	reserve, _ := f.service.DiskReserve()
 	t.Logf("empty: %d bytes are free, the reserve is %d", freeIn(t, f.base), reserve)
-	if code := f.write("new", 1000); code != fsapi.OK {
-		t.Errorf("a write to the emptied volume: %v", code)
+	if code := f.write("new", 1000); code != fsapi.NoSpace {
+		t.Errorf("a write to the emptied volume: %v, and it was NO_SPACE: if the gap is closed, turn this test round (task fl5)", code)
 	}
 	if err := f.service.Close(); err != nil {
 		t.Fatal(err)

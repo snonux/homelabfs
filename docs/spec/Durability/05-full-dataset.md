@@ -121,7 +121,7 @@ its workspace behind, and the reserve has room for one. The second start on the 
 dataset is refused, also after a supervisor's restart. Emptying the volume does not
 help the client either: the reserve follows the most that the payloads ever took at once, so a
 volume that was full and is empty may still refuse a small write. Use `trim` for a dataset with
-a tight quota, or leave room for more starts. Removing old workspaces is a task of its own.
+a tight quota, or leave room for more starts. Removing old workspaces is task fl5.
 
 ## Snapshots
 
@@ -154,8 +154,9 @@ single write of a start, commands and a stop; a tmpfs that ends at each of 48 si
 the index meets it too; `trim`. `start_room_test.go` in `internal/daemoncli`: the same over NFS
 with the real daemon, and the refused start, which leaves every name, size and time as it was.
 
-`el5_review_test.go` in both packages has the attacks of the independent review. Its two
-`TestReviewEl5F2_*` tests are **red until old workspaces are removed**.
+`el5_review_test.go` in both packages has the attacks of the independent review. Its
+`TestKnownGapFL5_*` tests hold what F2 found: they assert what is so today, and turn red when old
+workspaces are removed (task fl5).
 
 `TestZFSFullDatasets` (`internal/daemoncli`) is run by hand on ZFS, all cases in one call
 ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)): empty, small and
