@@ -1,4 +1,6 @@
-"""Tests of quickset.py: which tests a change touches."""
+"""Tests of quickset.py: which tests a change touches, and what a failure tells."""
+import os
+import re
 import unittest
 
 import quickset
@@ -40,6 +42,43 @@ class TestsOf(unittest.TestCase):
 
     def test_place_of_a_deletion_at_the_end(self):
         self.check([17], set(), False)
+
+
+class Told(unittest.TestCase):
+    """As go test -v prints parallel cases: the failed one's log is far above the end."""
+
+    def lines(self, middle):
+        out = ["=== RUN   TestCrash"]
+        out += [f"=== RUN   TestCrash/seed_{i}" for i in range(100)]
+        for i in range(100):
+            out += [f"=== NAME  TestCrash/seed_{i}", f"    crash_test.go:9: seed {i} says {'LOST' if i == 7 else 'fine'}"]
+            out += middle if i == 50 else []
+        out += ["--- FAIL: TestCrash (9.00s)"]
+        return out + [f"    --- {'FAIL' if i == 7 else 'PASS'}: TestCrash/seed_{i} (0.10s)" for i in range(100)] + ["FAIL"]
+
+    def test_failed_case_and_its_log(self):
+        got = quickset.cause(self.lines([]))
+        self.assertIn("    crash_test.go:9: seed 7 says LOST", got)
+        self.assertIn("    --- FAIL: TestCrash/seed_7 (0.10s)", got)
+        self.assertFalse([line for line in got if "says fine" in line])
+
+    def test_panic_and_race(self):
+        for first in ("panic: test timed out after 4m40s", "fatal error: out of memory", "WARNING: DATA RACE"):
+            got = quickset.cause(self.lines([first, "goroutine 7 [running]:"]))
+            self.assertIn(first, got)
+            self.assertIn("goroutine 7 [running]:", got)
+
+    def test_all_of_it_is_kept(self):
+        out = "\n".join(self.lines([]))
+        told = quickset.told("fixed internal/storage/storagecrash", out)
+        path = re.match(r"all \d+ lines: (/\S+quickset-fixed-internal-storage-storagecrash-\S+\.log)\n", told)[1]
+        self.addCleanup(os.remove, path)
+        with open(path) as f:
+            self.assertEqual(f.read(), out)
+        self.assertLess(told.index("seed 7 says LOST"), told.index("the end:"))
+
+    def test_short_output_is_told_whole(self):
+        self.assertEqual(quickset.told("vet", "a\nb"), "a\nb")
 
 
 if __name__ == "__main__":
