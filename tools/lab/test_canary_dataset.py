@@ -1,0 +1,636 @@
+"""Offline tests of canary-dataset.sh (task qk5, CN2 of the canary plan).
+
+The tool runs for real, fed on stdin as over ssh, with its ROOT= line at a
+temporary tree and zfs, zpool, jls, fstat, chmod, rmdir and date on PATH from
+the ASSUMED model canary_zfsmodel.py. Covered: the dry runs, create, verify
+and destroy, every refusal, foreign properties, a cut before and after every
+changing command with a second call, and that destroy names one dataset and
+uses no option. Nothing here contacts a host. About 2.5 minutes. Run with:
+
+    python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py' -v
+"""
+from pathlib import Path
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+TOOL = 'canary-dataset.sh'
+RUN = 'canary-20261224-r1'
+PARENT = 'zroot/hfs-canary'
+DS = PARENT + '/' + RUN
+GIB = 1 << 30
+P = 'org.homelabfs:canary'
+MODEL = (HERE / 'canary_zfsmodel.py').read_text()
+CHANGES = re.compile(r'^(zfs (create|destroy)|chmod|rmdir)\b')
+
+
+class Rig(unittest.TestCase):
+    """A temporary root, the model on PATH and a runner for the tool."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='canary-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root, self.fake, self.bin = self.tmp / 'root', self.tmp / 'fake', self.tmp / 'bin'
+        for d in (self.root / 'var/tmp', self.fake, self.bin):
+            d.mkdir(parents=True)
+        for name in ('zfs', 'zpool', 'jls', 'fstat', 'chmod', 'rmdir', 'date'):
+            (self.bin / name).write_text('#!%s -SE\n' % sys.executable + MODEL)  # -SE: a quicker start
+            (self.bin / name).chmod(0o755)
+        self.text = (HERE / TOOL).read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1)
+        self.assertIn('ROOT=%s' % self.root, self.text)
+        self.mnt = self.root / ('var/tmp/hfs-nfs7-' + RUN)
+        self.keep = self.root / ('var/tmp/hfs-nfs7-keep/' + RUN)
+        self.put({'pools': {'zroot': {'size': 100 * GIB, 'free': 60 * GIB, 'health': 'ONLINE'}}, 'guid': 1000,
+                  'snaps': [], 'marks': [], 'ds': {'zroot': self.plain()}})
+
+    @staticmethod
+    def plain(**props):
+        return {'props': props, 'type': 'filesystem', 'guid': '7', 'mounted': False}
+
+    def state(self):
+        return json.loads((self.fake / 'zfs.json').read_text())
+
+    def put(self, state):
+        (self.fake / 'zfs.json').write_text(json.dumps(state))
+
+    def edit(self, fn):
+        s = self.state()
+        fn(s)
+        self.put(s)
+
+    def set(self, name, prop, value):
+        self.edit(lambda s: s['ds'][name]['props'].__setitem__(prop, value))
+
+    def run_tool(self, *args, run=RUN):
+        calls = self.fake / 'calls'
+        calls.unlink(missing_ok=True)
+        p = subprocess.run(['sh', '-s', '--', args[0], '--run', run, *args[1:]], input=self.text, text=True,
+                           capture_output=True, timeout=60,
+                           env={'PATH': '%s:/usr/bin:/bin' % self.bin, 'FAKE': str(self.fake), 'LC_ALL': 'C'})
+        p.calls = calls.read_text().splitlines() if calls.exists() else []
+        self.assertNotIn('model:', p.stderr, 'the tool used a form of a command that the model does not know')
+        return p
+
+    def ok(self, *args):
+        p = self.run_tool(*args)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def refused(self, why, *args, rc=2, **kw):
+        """The call ends with RC, says WHY, and changed nothing."""
+        before = self.world()
+        p = self.run_tool(*args, **kw)
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        self.assertRegex(p.stderr, why)
+        self.assertFalse([c for c in p.calls if CHANGES.search(c)], p.calls)
+        self.assertEqual(self.world(), before)
+        return p
+
+    def world(self):
+        """The datasets and every file but the journal."""
+        files = sorted((str(f.relative_to(self.root)), f.stat().st_mode) for f in self.root.rglob('*')
+                       if 'hfs-nfs7-keep' not in f.parts)
+        return self.state()['ds'], files
+
+    def journal(self):
+        f = self.keep / 'dataset.journal'
+        return f.read_text() if f.exists() else ''
+
+    def made(self):
+        self.ok('create', '--apply')
+
+    def gone(self):
+        self.ok('destroy', '--dataset', DS, '--apply')
+        self.ok('destroy', '--dataset', PARENT, '--apply')
+
+
+class Create(Rig):
+    def test_dry_runs_change_nothing_and_show_every_command(self):
+        before = self.world()
+        p = self.ok('create')
+        self.assertEqual((self.world(), self.journal(), p.calls), (before, '', []))
+        self.assertIn('DRY RUN: nothing is changed', p.stdout)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY RUN create: nothing was done')
+        self.assertNotIn('PASS', p.stdout)
+        shown = [line for line in p.stdout.splitlines() if line.startswith('+ ')]
+        self.assertEqual(len(shown), 3, shown)
+        self.assertRegex(shown[0], r'^\+ zfs create -o canmount=off -o mountpoint=none .* %s$' % PARENT)
+        self.assertRegex(shown[1], r'^\+ zfs create -o quota=4294967296 -o mountpoint=%s -o canmount=on -o readonly=off '
+                         r'-o sync=standard -o com.sun:auto-snapshot=false .* %s$' % (self.mnt, DS))
+        self.assertEqual(shown[2], '+ chmod 0700 %s' % self.mnt)
+        self.made()
+        before, lines = self.world(), self.journal()
+        p = self.ok('destroy', '--dataset', DS)
+        self.assertEqual((self.world(), self.journal(), p.calls), (before, lines, []))
+        self.assertEqual([line for line in p.stdout.splitlines() if line.startswith('+ ')],
+                         ['+ zfs destroy ' + DS, '+ rmdir %s' % self.mnt])
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY RUN destroy: nothing was done')
+        self.assertEqual(self.ok('create').calls, [])
+        self.assertEqual(self.run_tool('verify', '--apply').returncode, 2)
+
+    def test_create_makes_the_dataset_and_verify_passes(self):
+        p = self.ok('create', '--apply')
+        self.assertEqual(p.stdout.splitlines()[-1], 'PASS create %s at %s' % (DS, self.mnt))
+        ds = self.state()['ds']
+        mark = ds[DS]['props'][P + '-mark']
+        self.assertRegex(mark, r'^[0-9a-f]{32}$')
+        self.assertEqual(ds[DS]['props'], {
+            'quota': str(4 * GIB), 'mountpoint': str(self.mnt), 'canmount': 'on', 'readonly': 'off', 'sync': 'standard',
+            'com.sun:auto-snapshot': 'false', P + '-run': RUN, P + '-mark': mark})
+        self.assertNotIn('reservation', ' '.join(p.calls), 'no reservation: the plan gives the canary none')
+        self.assertEqual(ds[PARENT]['props'], {'canmount': 'off', 'mountpoint': 'none', P + '-run': RUN, P + '-mark': mark})
+        self.assertFalse(ds[PARENT]['mounted'])
+        self.assertEqual(self.mnt.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(self.keep.stat().st_mode & 0o777, 0o700)
+        lines = [line.split(' ', 1)[1] for line in self.journal().splitlines()]
+        self.assertEqual(lines, ['intent create dataset=%s quota=%d mark=%s' % (DS, 4 * GIB, mark),
+                                 'made parent guid=' + ds[PARENT]['guid'], 'made dataset guid=' + ds[DS]['guid'],
+                                 'result create rc=0'])
+        self.assertEqual(self.ok('verify').stdout.strip(), 'PASS verify %s: quota %d, mounted at %s' % (DS, 4 * GIB, self.mnt))
+        before = self.world()
+        again = self.ok('create', '--apply')
+        self.assertEqual((again.calls, self.world()), ([], before))
+
+    def test_an_existing_parent_is_used_and_never_taken(self):
+        self.edit(lambda s: s['ds'].__setitem__(PARENT, self.plain(mountpoint='none', canmount='off')))
+        self.made()
+        self.assertEqual(self.state()['ds'][PARENT], self.plain(mountpoint='none', canmount='off'))
+        self.assertNotIn('made parent', self.journal())
+        self.refused('was not made by this run', 'destroy', '--dataset', PARENT, '--apply')
+        self.ok('destroy', '--dataset', DS, '--apply')
+        self.assertEqual(sorted(self.state()['ds']), ['zroot', PARENT])
+
+    def test_a_smaller_quota_is_kept_for_the_run(self):
+        self.ok('create', '--quota', str(64 << 20), '--apply')
+        self.assertEqual(self.state()['ds'][DS]['props']['quota'], str(64 << 20))
+        self.assertIn('quota %d,' % (64 << 20), self.ok('verify').stdout)
+        self.refused('begun with quota', 'create', '--quota', str(128 << 20), '--apply')
+
+    def test_usage_refuses_every_other_name_and_option(self):
+        for args, run in ((('create',), 'nfs7-20261224-r1'), (('create',), 'canary-20261224-r1/x'), (('create',), '*'),
+                          (('create', '--pool', 'zdata'), RUN), (('create', '--pool', 'zroot/bhyve'), RUN),
+                          (('create', '--quota', '4g'), RUN), (('create', '--quota', '08'), RUN),
+                          (('create', '--dataset', DS), RUN), (('destroy', '-r', '--dataset', DS), RUN),
+                          (('destroy', '--dataset', DS, '-f'), RUN), (('destroy', '--dataset', DS, PARENT), RUN),
+                          (('status',), RUN), (('create', '--recursive'), RUN)):
+            with self.subTest(args=args, run=run):
+                p = self.run_tool(*args, run=run)
+                self.assertEqual((p.returncode, p.calls), (2, []), p.stdout + p.stderr)
+        for quota in (str((16 << 20) - 1), str(4 * GIB + 1)):
+            self.refused('is not between', 'create', '--quota', quota, '--apply')
+
+    def test_a_test_pool_takes_its_own_name(self):
+        self.edit(lambda s: (s['pools'].__setitem__('hfsctx1', {'size': GIB, 'free': GIB, 'health': 'ONLINE'}),
+                             s['ds'].__setitem__('hfsctx1', self.plain())))
+        self.ok('create', '--pool', 'hfsctx1', '--quota', str(64 << 20), '--apply')
+        self.assertIn('hfsctx1/hfs-canary/' + RUN, self.state()['ds'])
+        self.refused('is absent', 'verify', rc=1)
+        self.edit(lambda s: s['ds'].__setitem__(PARENT, self.plain()) or s['ds'].__setitem__(DS, self.plain()))
+        self.refused('journal is for another dataset', 'verify')
+        self.refused('journal is for another dataset', 'destroy', '--dataset', DS, '--apply')
+
+
+class Refusals(Rig):
+    def foreign(self, **props):
+        self.edit(lambda s: (s['ds'].__setitem__(PARENT, self.plain()),
+                             s['ds'].__setitem__(DS, dict(self.plain(**props), mounted=True))))
+
+    def test_a_dataset_that_the_run_did_not_make(self):
+        self.foreign(quota=str(4 * GIB), mountpoint=str(self.mnt))
+        for args in (('create', '--apply'), ('verify',), ('destroy', '--dataset', DS, '--apply')):
+            with self.subTest(args=args):
+                self.refused("journal names no create: not made by this run", *args)
+
+    def test_the_mark_the_run_and_the_guid_are_all_checked(self):
+        self.made()
+        good = self.state()
+        mark = good['ds'][DS]['props'][P + '-mark']
+        cases = {
+            'another mark': (lambda s: s['ds'][DS]['props'].__setitem__(P + '-mark', 'f' * 32), "does not carry this run's mark"),
+            # the parent carries the same mark: a child that only inherits it is not the run's
+            'an inherited mark': (lambda s: s['ds'][DS]['props'].pop(P + '-mark'), "does not carry this run's mark"),
+            'another run': (lambda s: s['ds'][DS]['props'].__setitem__(P + '-run', 'canary-20261224-r2'), 'does not name run'),
+            'an inherited run': (lambda s: s['ds'][DS]['props'].pop(P + '-run'), 'does not name run'),
+            'another guid': (lambda s: s['ds'][DS].__setitem__('guid', '4242'), 'another guid'),
+        }
+        self.assertEqual(good['ds'][PARENT]['props'][P + '-mark'], mark)
+        for name, (change, why) in cases.items():
+            self.put(good)
+            self.edit(change)
+            for args in (('create', '--apply'), ('verify',), ('destroy', '--dataset', DS, '--apply')):
+                with self.subTest(name=name, args=args):
+                    self.refused(why, *args)
+
+    def test_a_lost_journal_makes_nothing_the_runs(self):
+        self.made()
+        shutil.rmtree(self.keep)
+        self.refused('not made by this run', 'destroy', '--dataset', DS, '--apply')
+        self.refused('not made by this run', 'destroy', '--dataset', PARENT, '--apply')
+
+    def test_a_run_of_another_name_cannot_take_the_dataset(self):
+        self.made()
+        before = self.world()
+        other = 'canary-20261224-r2'
+        p = self.run_tool('destroy', '--dataset', DS, '--apply', run=other)
+        self.assertEqual((p.returncode, p.calls, self.world()), (2, [], before), p.stderr)
+        self.assertIn('destroy takes --dataset %s/%s' % (PARENT, other), p.stderr)
+
+    def test_destroy_takes_one_dataset_named_in_full(self):
+        self.made()
+        for name in ('zroot', 'zroot/bhyve', DS + '@s', DS + '/child', PARENT + '/*', PARENT + '/', '-r', DS + ' ' + PARENT, ''):
+            with self.subTest(name=name):
+                p = self.refused('destroy takes --dataset|Usage', 'destroy', '--dataset', name, '--apply')
+                self.assertNotIn('+ ', p.stdout)
+        self.refused('destroy takes --dataset', 'destroy', '--apply')
+
+    def zrepl(self, text):
+        f = self.root / 'usr/local/etc/zrepl/zrepl.yml'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    JOB = 'jobs:\n  - name: lab\n    type: push\n    filesystems:\n%s    snapshotting:\n      type: periodic\n'
+
+    def test_a_zrepl_job_that_covers_the_dataset(self):
+        covering = {
+            'the pool and below': '      "zroot<": true\n',
+            'everything': '      "<": true\n',
+            'the parent and below': '      "zroot/bhyve/homelabfs-lab<": true\n      "%s<": true\n' % PARENT,
+            'the dataset itself': '      "%s": true\n' % DS,
+            'no quotes': '      zroot<: true\n',
+            'an exclusion of something else': '      "zroot<": true\n      "zroot/bhyve<": false\n',
+            'an exclusion that is less exact': '      "zroot<": false\n      "%s<": true\n' % PARENT,
+            'an exclusion of the parent alone': '      "zroot<": true\n      "%s": false\n' % PARENT,
+        }
+        for name, entries in covering.items():
+            with self.subTest(name=name):
+                self.zrepl(self.JOB % entries)
+                self.refused('a zrepl job selects the dataset', 'create', '--apply')
+        # a second job's exclusion does not undo the first job's selection
+        self.zrepl(self.JOB % '      "zroot<": true\n' + '  - name: other\n    filesystems:\n      "%s<": false\n' % PARENT)
+        self.refused('a zrepl job selects the dataset', 'create', '--apply')
+        for name, text in {'inline': 'jobs:\n  - name: x\n    filesystems: {"zroot<": true}\n',
+                           'empty': 'jobs:\n  - name: x\n    filesystems:\n    type: push\n',
+                           'a list': 'jobs:\n  - name: x\n    filesystems:\n      - zroot\n'}.items():
+            with self.subTest(name=name):
+                self.zrepl(text)
+                self.refused('cannot be read with certainty', 'create', '--apply')
+
+    def test_a_zrepl_job_that_does_not_cover_it(self):
+        for name, entries in {
+                'the lab only': '      "zroot/bhyve/homelabfs-lab<": true\n',
+                'excluded': '      "zroot<": true # all\n      "%s<": false\n' % PARENT,
+                'a name that only begins the same': '      "%s-old<": true\n      "zroot/hfs": true\n' % PARENT,
+                'the pool alone': '      "zroot": true\n'}.items():
+            with self.subTest(name=name):
+                self.zrepl(self.JOB % entries)
+                self.assertEqual(self.ok('create').calls, [])
+        self.zrepl(self.JOB % '      "zroot/bhyve/homelabfs-lab<": true\n')
+        self.made()
+        self.ok('verify')
+        self.zrepl(self.JOB % '      "zroot<": true\n')
+        self.refused('a zrepl job selects the dataset', 'verify', rc=1)
+
+    def test_other_snapshot_tools(self):
+        sanoid, periodic = self.root / 'usr/local/etc/sanoid/sanoid.conf', self.root / 'etc/periodic.conf'
+        for f in (sanoid, periodic):
+            f.parent.mkdir(parents=True)
+        sanoid.write_text('[zroot/bhyve]\nuse_template = production\n[template_production]\nhourly = 36\n')
+        periodic.write_text('daily_scrub_zfs_enable="YES"\n#daily_snapshot_zfs_enable="YES"\n')
+        self.assertEqual(self.ok('create').calls, [])
+        sanoid.write_text('[zroot]\nrecursive = yes\n')
+        self.refused('sanoid has a section for zroot', 'create', '--apply')
+        sanoid.unlink()
+        periodic.write_text('daily_snapshot_zfs_enable="YES"\n')
+        self.refused('enables periodic snapshots', 'create', '--apply')
+        periodic.unlink()
+        self.set('zroot', 'org.znapzend:src_plan', '1d=>1h')
+        self.refused('zroot has the snapshot property org.znapzend:src_plan', 'create', '--apply')
+        self.edit(lambda s: s['ds']['zroot']['props'].clear())
+        self.edit(lambda s: (s['ds'].__setitem__(PARENT, self.plain()), s['snaps'].append(PARENT + '@zrepl_1')))
+        self.refused('%s has snapshots' % PARENT, 'create', '--apply')
+
+    def test_a_pool_with_too_little_room(self):
+        def pool(**kw):
+            self.edit(lambda s: s['pools']['zroot'].update(kw))
+        pool(free=24 * GIB - 1)  # 20% of 100 GiB stay after 4 GiB are used: 24 GiB are needed
+        self.refused(r'less than 20% \(21474836480\) would stay', 'create', '--apply')
+        pool(free=24 * GIB)
+        self.assertEqual(self.ok('create').calls, [])
+        pool(health='DEGRADED')
+        self.refused('pool zroot is DEGRADED, not ONLINE', 'create', '--apply')
+        self.edit(lambda s: s['pools'].clear())
+        self.refused('cannot read pool zroot', 'create', '--apply')
+
+    def test_a_kept_dataset_of_another_run_claims_its_quota(self):
+        kept = PARENT + '/canary-20261223-r1'
+        self.edit(lambda s: (s['pools']['zroot'].update(free=27 * GIB), s['ds'].__setitem__(PARENT, self.plain()),
+                             s['ds'].__setitem__(kept, dict(self.plain(quota=str(4 * GIB)), used=GIB))))
+        self.edit(lambda s: s['pools']['zroot'].update(free=27 * GIB - 1))
+        self.refused('with 7516192768 still claimed by canary quotas', 'create', '--apply')
+        self.edit(lambda s: s['pools']['zroot'].update(free=27 * GIB))
+        self.assertEqual(self.ok('create').calls, [])
+        self.edit(lambda s: s['ds'][kept]['props'].pop('quota'))
+        self.refused('%s has no quota' % kept, 'create', '--apply')
+
+    def test_verify_counts_the_room_that_is_left(self):
+        self.made()
+        self.edit(lambda s: s['pools']['zroot'].update(free=24 * GIB - 98304 - 1))
+        self.refused('less than 20%', 'verify', rc=1)
+        self.edit(lambda s: s['pools']['zroot'].update(free=24 * GIB - 98304))
+        self.ok('verify')
+
+    def test_a_mount_point_that_exists(self):
+        self.mnt.mkdir()
+        self.refused('exists: a mount would hide it', 'create', '--apply')
+        (self.mnt / 'file').write_text('x')
+        self.refused('exists: a mount would hide it', 'create', '--apply')
+        shutil.rmtree(self.mnt)
+        self.mnt.symlink_to(self.root)
+        self.refused('exists: a mount would hide it', 'create', '--apply')
+
+    def test_a_dataset_that_is_gone_is_not_made_again(self):
+        self.made()
+        self.edit(lambda s: s['ds'].pop(DS))
+        self.mnt.rmdir()
+        self.refused('was made before and is gone', 'create', '--apply')
+        self.refused('is absent', 'verify', rc=1)
+
+
+class NotAsCreated(Rig):
+    """verify fails (1) and destroy refuses (2) for each difference."""
+
+    def differs(self, change, why):
+        self.made()
+        good, files = self.state(), self.world()[1]
+        change()
+        self.refused(why, 'verify', rc=1)
+        self.refused(why, 'destroy', '--dataset', DS, '--apply')
+        self.assertIn('nothing is removed', self.run_tool('destroy', '--dataset', DS).stderr)
+        return good, files
+
+    def test_each_property(self):
+        for prop, value in (('quota', str(8 * GIB)), ('quota', '0'), ('readonly', 'on'), ('sync', 'disabled'),
+                            ('canmount', 'noauto'), ('mountpoint', '/data/other'), ('com.sun:auto-snapshot', 'true'),
+                            ('reservation', str(GIB)), ('refreservation', str(GIB)), ('refquota', str(GIB))):
+            with self.subTest(prop=prop, value=value):
+                self.setUp()
+                self.differs(lambda: self.set(DS, prop, value), "%s is '%s'" % (prop, value))
+
+    def test_a_property_that_is_only_inherited(self):
+        self.differs(lambda: (self.edit(lambda s: s['ds'][DS]['props'].pop('sync')), self.set('zroot', 'sync', 'standard')),
+                     r"sync is 'standard' \(inherited from zroot\)")
+
+    def test_foreign_properties(self):
+        for prop, value in (('compression', 'off'), ('org.example:backup', 'daily'), ('org.znapzend:src_plan', '1d=>1h'),
+                            ('com.sun:auto-snapshot:daily', 'true'), ('sharenfs', 'on'), (P + '-other', 'x')):
+            with self.subTest(prop=prop):
+                self.setUp()
+                self.differs(lambda: self.set(DS, prop, value), 'property %s was not set by create' % re.escape(prop))
+
+    def test_children_snapshots_and_bookmarks(self):
+        for name, change in (('child', lambda s: s['ds'].__setitem__(DS + '/child', self.plain())),
+                             ('snapshot', lambda s: s['snaps'].append(DS + '@zrepl_20261224')),
+                             ('bookmark', lambda s: s['marks'].append(DS + '#cursor'))):
+            with self.subTest(name=name):
+                self.setUp()
+                self.differs(lambda: self.edit(change), 'has children, snapshots or bookmarks that create did not make: %s' % DS)
+
+    def test_not_mounted_a_clone_a_volume_or_another_mode(self):
+        for name, change, why in (
+                ('not mounted', lambda: self.edit(lambda s: s['ds'][DS].__setitem__('mounted', False)), "mounted is 'no'"),
+                ('a clone', lambda: self.edit(lambda s: s['ds'][DS].__setitem__('origin', 'zroot/x@s')), "origin is 'zroot/x@s'"),
+                ('a volume', lambda: self.edit(lambda s: s['ds'][DS].__setitem__('type', 'volume')), "type is 'volume'"),
+                ('mode', lambda: self.mnt.chmod(0o755), 'has mode drwxr-xr-x'),
+                ('no directory', lambda: self.mnt.rmdir(), 'is not a directory')):
+            with self.subTest(name=name):
+                self.setUp()
+                self.differs(change, why)
+
+
+class Destroy(Rig):
+    def test_destroy_removes_exactly_the_dataset_then_the_parent(self):
+        before = self.world()
+        self.made()
+        p = self.ok('destroy', '--dataset', DS, '--apply')
+        self.assertEqual(p.calls, ['zfs destroy ' + DS, 'rmdir %s' % self.mnt])
+        self.assertEqual(p.stdout.splitlines()[-1], 'PASS destroy ' + DS)
+        self.assertEqual(sorted(self.state()['ds']), ['zroot', PARENT])
+        self.assertEqual(self.ok('destroy', '--dataset', DS, '--apply').calls, [], 'a second destroy has nothing to do')
+        p = self.ok('destroy', '--dataset', PARENT, '--apply')
+        self.assertEqual(p.calls, ['zfs destroy ' + PARENT])
+        self.assertEqual(self.world(), before)
+        self.assertEqual(self.ok('destroy', '--dataset', PARENT, '--apply').calls, [])
+        self.assertEqual([line.split(' ', 1)[1] for line in self.journal().splitlines()][-4:],
+                         ['intent destroy dataset=' + DS, 'result destroy dataset=%s rc=0' % DS,
+                          'intent destroy dataset=' + PARENT, 'result destroy dataset=%s rc=0' % PARENT])
+        self.refused('was made before and is gone', 'create', '--apply')
+
+    def test_zfs_removes_the_mount_point_itself(self):
+        (self.fake / 'destroy-removes-dir').write_text('')
+        self.made()
+        self.assertEqual(self.ok('destroy', '--dataset', DS, '--apply').calls, ['zfs destroy ' + DS])
+
+    def test_in_use(self):
+        self.made()
+        (self.mnt / 'bin').mkdir()
+        self.refused(r'is not empty \(1 entries\): a kept volume goes only after a person has looked',
+                     'destroy', '--dataset', DS, '--apply')
+        (self.mnt / 'bin').rmdir()
+        for path in (self.mnt, self.mnt / 'jail'):
+            (self.fake / 'jls').write_text('/var/empty\n%s\n' % path)
+            self.refused('a jail has its root at %s' % path, 'destroy', '--dataset', DS, '--apply')
+        (self.fake / 'jls').write_text('%s-other\n' % self.mnt)
+        (self.fake / 'fstat').write_text('root     homelabfs   4242   wd %s  2 drwx------  2  r\n' % self.mnt)
+        self.refused('files are open on', 'destroy', '--dataset', DS, '--apply')
+        (self.fake / 'fstat').unlink()
+        for name in ('jls', 'fstat'):
+            (self.fake / (name + '.fails')).write_text('')
+            self.refused('cannot list', 'destroy', '--dataset', DS, '--apply')
+            (self.fake / (name + '.fails')).unlink()
+        self.ok('verify')
+        self.gone()
+
+    def test_a_busy_dataset_fails_and_nothing_is_forced(self):
+        self.made()
+        (self.fake / 'busy').write_text('')
+        before = self.world()
+        p = self.run_tool('destroy', '--dataset', DS, '--apply')
+        self.assertEqual((p.returncode, p.calls, self.world()), (1, ['zfs destroy ' + DS], before), p.stderr)
+        self.assertIn('nothing is forced', p.stderr)
+        self.assertIn('result destroy dataset=%s rc=1' % DS, self.journal())
+        self.ok('verify')
+        (self.fake / 'busy').unlink()
+        self.gone()
+
+    def test_it_checks_again_directly_before(self):
+        """What appears after the first check, here while the intent is
+        written, is seen by the second: nothing is removed."""
+        for name, hook, why in (('a file', 'echo x > %s/late', 'is not empty'),
+                                ('a jail', 'echo %s > "$FAKE/jls"', 'a jail has its root')):
+            with self.subTest(name=name):
+                self.setUp()
+                self.made()
+                (self.fake / 'on-date').write_text(hook % self.mnt + '\n')
+                p = self.run_tool('destroy', '--dataset', DS, '--apply')
+                self.assertEqual((p.returncode, p.calls), (2, []), p.stdout + p.stderr)
+                self.assertRegex(p.stderr, why)
+                self.assertIn(DS, self.state()['ds'])
+                self.assertTrue((self.fake / 'on-date.ran').exists())
+
+    def test_the_parent_goes_only_empty_and_as_made(self):
+        self.made()
+        self.refused('has children, snapshots or bookmarks', 'destroy', '--dataset', PARENT, '--apply')
+        self.ok('destroy', '--dataset', DS, '--apply')
+        good = self.state()
+        for name, change, why in (
+                ('a property', lambda s: s['ds'][PARENT]['props'].__setitem__('compression', 'off'), 'was not set by create'),
+                ('mounted', lambda s: s['ds'][PARENT]['props'].__setitem__('mountpoint', '/x'), "mountpoint is '/x'"),
+                ('a snapshot', lambda s: s['snaps'].append(PARENT + '@s'), 'has children, snapshots or bookmarks'),
+                ('another guid', lambda s: s['ds'][PARENT].__setitem__('guid', '9'), 'another guid'),
+                ('another run', lambda s: s['ds'].__setitem__(PARENT + '/canary-20261224-r2', self.plain()), 'has children')):
+            with self.subTest(name=name):
+                self.put(good)
+                self.edit(change)
+                self.refused(why, 'destroy', '--dataset', PARENT, '--apply')
+
+
+class Cut(Rig):
+    """The shell is killed before or after each changing command; a second
+    call ends in the same state as a run that was not cut."""
+
+    def cut(self, n, when, *args):
+        (self.fake / 'cut').write_text('%d %s\n' % (n, when))
+        (self.fake / 'changes').unlink(missing_ok=True)
+        p = self.run_tool(*args)
+        hit = not (self.fake / 'cut').exists()
+        (self.fake / 'cut').unlink(missing_ok=True)
+        self.assertEqual(p.returncode, -9 if hit else 0, p.stdout + p.stderr)
+        return hit
+
+    def shape(self):
+        """The world without what differs from run to run: guid and mark."""
+        ds, files = self.world()
+        for d in ds.values():
+            d.pop('guid')
+            d['props'].pop(P + '-mark', None)
+            d['props'].pop('mountpoint', None)  # below this test's own root
+        return ds, files
+
+    def test_create_cut_at_any_command_then_create_again(self):
+        self.made()
+        want = self.shape()
+        cuts = 0
+        for n in range(1, 9):
+            for when in ('before', 'after'):
+                with self.subTest(n=n, when=when):
+                    self.setUp()
+                    empty = self.world()
+                    if not self.cut(n, when, 'create', '--apply'):
+                        continue
+                    cuts += 1
+                    self.assertNotIn('result create', self.journal())
+                    self.ok('create', '--apply')
+                    self.assertEqual(self.shape(), want)
+                    self.ok('verify')
+                    marks = re.findall(r'mark=(\w+)', self.journal())
+                    self.assertEqual(len(marks), 1, 'the second call takes the first call\'s mark')
+                    self.gone()
+                    self.assertEqual(self.world(), empty)
+        self.assertEqual(cuts, 6, 'three changing commands: the parent, the dataset, chmod')
+
+    def test_create_cut_then_destroy_without_a_second_create(self):
+        """A cut create is removed by destroy as far as it is whole; a
+        dataset that is not as create leaves it wants its create first."""
+        for n, when, whole in ((1, 'after', None), (2, 'after', False), (3, 'before', False), (3, 'after', True)):
+            with self.subTest(n=n, when=when):
+                self.setUp()
+                empty = self.world()
+                self.assertTrue(self.cut(n, when, 'create', '--apply'))
+                if whole is False:
+                    self.refused('has mode drwxr-xr-x', 'destroy', '--dataset', DS, '--apply')
+                    self.ok('create', '--apply')
+                if whole is not None:
+                    self.ok('destroy', '--dataset', DS, '--apply')
+                # the first cut is after the parent was made and before its guid was noted
+                p = self.run_tool('destroy', '--dataset', PARENT, '--apply')
+                if n == 1:
+                    self.assertEqual(p.returncode, 2, 'no guid was noted: the parent is not taken')
+                    self.ok('create', '--apply')
+                    self.gone()
+                self.assertEqual(self.world(), empty)
+
+    def test_destroy_cut_at_any_command_then_destroy_again(self):
+        cuts = 0
+        for target, last in ((DS, 2), (PARENT, 1)):
+            for n in range(1, last + 2):
+                for when in ('before', 'after'):
+                    with self.subTest(target=target, n=n, when=when):
+                        self.setUp()
+                        empty = self.world()
+                        self.made()
+                        if target == PARENT:
+                            self.ok('destroy', '--dataset', DS, '--apply')
+                        if not self.cut(n, when, 'destroy', '--dataset', target, '--apply'):
+                            self.assertGreater(n, last)
+                            continue
+                        cuts += 1
+                        self.gone()
+                        self.assertEqual(self.world(), empty)
+                        self.assertIn('result destroy dataset=%s rc=0' % target, self.journal())
+        self.assertEqual(cuts, 6)
+
+    def test_after_a_cut_destroy_nothing_is_made_again(self):
+        self.made()
+        self.assertTrue(self.cut(1, 'after', 'destroy', '--dataset', DS, '--apply'))
+        self.refused('was made before and is gone', 'create', '--apply')
+        self.refused('is absent', 'verify', rc=1)
+        (self.mnt / 'late').write_text('x')
+        p = self.run_tool('destroy', '--dataset', DS, '--apply')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('is left: not empty', p.stderr)
+        self.assertTrue((self.mnt / 'late').exists())
+
+
+class Static(unittest.TestCase):
+    def test_parse_and_lint(self):
+        for tool in (TOOL,):
+            with self.subTest(tool=tool):
+                subprocess.run(['dash' if shutil.which('dash') else 'sh', '-n', str(HERE / tool)], check=True)
+                if shutil.which('shellcheck'):
+                    subprocess.run(['shellcheck', '-s', 'sh', str(HERE / tool)], check=True)
+
+    def test_functions_are_short(self):
+        for tool in (TOOL,):
+            lines = (HERE / tool).read_text().splitlines()
+            for i, line in enumerate(lines):
+                m = re.match(r'^([A-Za-z_]\w*)\(\) \{\s*$', line)
+                if m:
+                    self.assertLess(lines.index('}', i) - i - 1, 50, '%s %s' % (tool, m.group(1)))
+        for path in (HERE / 'canary_zfsmodel.py', Path(__file__)):
+            starts = [i for i, line in enumerate(path.read_text().splitlines()) if re.match(r'\s*(def|class) ', line)]
+            for a, b in zip(starts, starts[1:]):
+                self.assertLess(b - a, 50, '%s line %d' % (path.name, a + 1))
+
+    def test_the_tool_never_forces_recurses_or_reaches_a_host(self):
+        code = '\n'.join(line for line in (HERE / TOOL).read_text().splitlines() if not line.lstrip().startswith('#'))
+        self.assertEqual(re.findall(r'zfs destroy[^|;]*', code), ['zfs destroy "$TARGET" ', 'zfs destroy $TARGET failed'])
+        for bad in (r'zfs (destroy|unmount|umount|rollback|rename|promote|snapshot|send|recv|receive|set|inherit)\s+-',
+                    r'\bzfs (set|inherit|rename|rollback|snapshot|send|recv|receive|promote|unmount|umount)\b',
+                    r'\bzpool (create|destroy|export|import|add|remove|set)\b', r'\brm\b', r'\b(ssh|scp|doas|sudo)\b',
+                    r'\bkill\b', r'\bumount\b', r'^\s*(cmd )?(jail|jexec|vm|service|sysrc|kldload|ifconfig|pfctl)\s'):
+            self.assertIsNone(re.search(bad, code, re.M), bad)
+
+    def test_no_address_key_or_home_in_the_files(self):
+        for name in (TOOL, 'canary_zfsmodel.py'):
+            text = (HERE / name).read_text()
+            for bad in (r'([0-9a-f]{2}:){5}[0-9a-f]{2}', r'/home/|/Users/|/root/', r'BEGIN [A-Z ]*PRIVATE KEY', r'ssh-(ed25519|rsa) '):
+                self.assertIsNone(re.search(bad, text), '%s: %s' % (name, bad))
+
+
+if __name__ == '__main__':
+    unittest.main()
