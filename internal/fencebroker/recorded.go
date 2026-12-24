@@ -12,7 +12,9 @@ import (
 
 // RecordedStop signs that the launch in q ended and that its revocation still stands
 // (docs/spec/Fence-store.md, "Recorded stop"). It asks no host, changes nothing and
-// does not know whether the attempt exists. An error is no statement about the launch.
+// does not know whether the attempt exists. It does not look at the inventory: the
+// inventory names the present launch, and what L held was looked at for the first proof.
+// An error is no statement about the launch.
 func (b *Broker) RecordedStop(q codec.StopQuestion) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -371,12 +371,10 @@ operation; and a new request for a launch a COMPLETED operation revoked. A
 refusal writes only an audit record. A request without a state record counts as
 open. An identical request (same bytes) resumes its operation.
 
-**The look before each stop.** Collateral and authorization are asked again before the
-tombstone and directly before each signal, also after a restart. While nothing was
-signalled, a refusal is returned and audited, the operation stays open and its 120 s run
-on: the same request may ask again in them, and later it ends UNKNOWN without a stop. After
-a first signal a refusal only prevents further ones, and the observation goes on. A yes
-that names no document is a refusal.
+**Looks and ends.** Collateral and authorization are asked again before the tombstone,
+before each signal and before the proof is signed. When a refusal ends an operation, and who
+ends one that nobody asks for any more:
+[Looks and ends](../Fence-store.md#looks-and-ends).
 
 **Steps.** ACCEPTED (request stored; the state record carries the start time),
 GUARDED (tombstone durable), STOPPING (attempt counted and stored before each
@@ -389,7 +387,7 @@ broker clock is a lost reply. At most three stops are sent; after a restart the
 broker observes first and signals again only while attempts remain. Only an
 observation of the exact launch, on the pinned host boot, with supervisor
 continuity, process reaped, no domain and no replacement is positive; anything
-else ends UNKNOWN at the deadline with no attestation and the tombstone kept.
+else ends UNKNOWN at the deadline with no attestation and any tombstone kept.
 An UNKNOWN operation is terminal: resubmitting it answers UNKNOWN, and a fresh
 request (new nonce) for the same launch starts a new bounded action under the
 same tombstone. That new request needs a new controller authorization and counts
@@ -417,7 +415,7 @@ tombstone, `HFSFAU1` audit, `HFSFOR1` ordinal.
   attestation_sha256:bytes[32] || reason:blob (<=256)`. Steps 1..6 are
   ACCEPTED, GUARDED, STOPPING, OBSERVED, COMPLETED, UNKNOWN. Fields not yet
   reached are zero; the attestation hash is nonzero only at COMPLETED and the
-  reason only at UNKNOWN.
+  reason only at UNKNOWN, where revision 0 (no attempt) means: no launch revoked.
 - Tombstone (`guard/<vm hex>`): `guard:uuid || vm:uuid || revision:u64 (>=1) ||
   revoked:array<Revocation> (1..1024) || recovery_present:u8 (0|1) ||
   [launch:NodeLaunch || authorization:Artifact (kind 6)]` with
@@ -468,11 +466,15 @@ refuses as over SSH; client, reply format and pinned digest are the same. Decide
 
 - The digest of the installed file is compared **before** the call as well: another
   file is never run. The host key check of ssh becomes a comparison of f3's own
-  `/etc/ssh/ssh_host_ed25519_key.pub` with the enrolled key.
+  `/etc/ssh/ssh_host_ed25519_key.pub` with the enrolled key. This finds a mix-up of
+  hosts, no attacker: a copy of the file or the disk passes. The boot id must still match.
 - At the deadline the caller goes on without an answer, but the helper is **not
   killed**. Killing `lockf` would free the lock while its `arm` or `stop` goes on. A
   lost ssh session does not end the helper either. A signal to the broker's terminal
   does not reach it.
+- As sshd does, the call passes on **no descriptor** above 2 that the broker got from
+  its parent: the supervisor would keep it, and a lock on it, as long as the guest runs.
+  If they cannot be marked close-on-exec, nothing is called.
 - The broker's own command line must not name a guest: the helper counts it, and no
   exit is proven then.
 - Preflight and exercise stay on SSH, from another host: only that shows the pinned key.
@@ -573,7 +575,7 @@ independent fencing review before the next:
 | Step | Slice | Why here |
 |---|---|---|
 | 1 | 5a | stands alone; needs only the store of lb5. **Built, merged off;** review 1 passed, its N1 to N3 closed with 5b |
-| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, review pending** |
+| 2 | 4 | the broker's `Executor` on f3; 5a already calls `inspect` locally. **Built, merged, used by nothing** |
 | 3 | 6 | collateral first: the Authorizer signs what the inventory shows |
 | 4 | 7 | needs only the reader; fixes what the broker process must hand out |
 | 5 | 8, the process | joins 4, 6 and 7; without 5c it can only refuse |

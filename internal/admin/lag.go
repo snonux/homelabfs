@@ -23,22 +23,47 @@ const lagOperation = "replication-lag"
 // readiness evidence, and grants nothing. One reply holds roughly 35-40
 // entries before the 16 KiB admin frame refuses it.
 type ReplicationLag struct {
-	Enabled      bool       `json:"enabled"`
-	Passes       uint64     `json:"passes"`
-	CutPasses    uint64     `json:"cut_passes"`
-	LastPassCut  bool       `json:"last_pass_cut"`
-	Converged    bool       `json:"converged"`
-	Stopped      string     `json:"stopped,omitempty"`
-	Disconnected []string   `json:"disconnected"`
-	Throttled    int        `json:"throttled"`
-	Released     int        `json:"released"`
-	Entries      []LagEntry `json:"entries"`
+	Enabled      bool     `json:"enabled"`
+	Passes       uint64   `json:"passes"`
+	CutPasses    uint64   `json:"cut_passes"`
+	LastPassCut  bool     `json:"last_pass_cut"`
+	Converged    bool     `json:"converged"`
+	Stopped      string   `json:"stopped,omitempty"`
+	Disconnected []string `json:"disconnected"`
+	// DisconnectedOmitted counts those that did not fit.
+	DisconnectedOmitted int        `json:"disconnected_omitted,omitempty"`
+	Throttled           int        `json:"throttled"`
+	Released            int        `json:"released"`
+	Entries             []LagEntry `json:"entries"`
 	// Omitted counts entries that did not fit. An observer that cuts the
 	// entries keeps those that are not CURRENT.
-	Omitted    int         `json:"omitted,omitempty"`
-	Retention  *Retention  `json:"retention,omitempty"`
-	Ledger     *Ledger     `json:"ledger,omitempty"`
-	Retirement *Retirement `json:"retirement,omitempty"`
+	Omitted int `json:"omitted,omitempty"`
+	// AdmissionFull counts the requests that A denied since the authority was installed
+	// because its admission budget had no room.
+	AdmissionFull uint64      `json:"admission_full,omitempty"`
+	Retention     *Retention  `json:"retention,omitempty"`
+	Ledger        *Ledger     `json:"ledger,omitempty"`
+	Retirement    *Retirement `json:"retirement,omitempty"`
+	// Copies are the copies of other nodes' streams on which this node does not rest, on
+	// every node and whatever its keys are; CopiesOmitted counts those that did not fit.
+	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
+	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
+}
+
+// RefusedCopy is one copy that this node does not read, trim or count on, and on A a reason
+// why no checkpoint is published: then the volume stops taking writes once A's view is full.
+// Under the node's own stream it stands for all its copies. A copy that lost frames has all up
+// to Through, and this node once confirmed those up to Confirmed. CutFrame: the beginning of
+// frame Through+1 is there and waits for the whole one. Needs says what ends it, and what
+// does not.
+type RefusedCopy struct {
+	StreamOrigin  string `json:"stream_origin"`
+	StreamJournal string `json:"stream_journal"`
+	Reason        string `json:"reason"`
+	Through       uint64 `json:"through"`
+	Confirmed     uint64 `json:"confirmed,omitempty"`
+	CutFrame      bool   `json:"cut_frame,omitempty"`
+	Needs         string `json:"needs,omitempty"`
 }
 
 // Retirement is what A's view gave up of the finished slots, with all_origin_retirement.
@@ -86,9 +111,24 @@ type Ledger struct {
 // Streams are the streams a pass looked at, Omitted those that did not fit.
 type Retention struct {
 	Refused            []string          `json:"refused"`
+	RefusedOmitted     int               `json:"refused_omitted,omitempty"`
 	CheckpointsBlocked int               `json:"checkpoints_blocked"`
 	Streams            []RetentionStream `json:"streams"`
 	Omitted            int               `json:"omitted,omitempty"`
+	Archive            *ArchiveRoom      `json:"archive,omitempty"`
+}
+
+// ArchiveRoom says whether the file system of the journals has room for an archive of trimmed
+// frames, as it was at Asked. State is OK, FULL when less than Limit is free, or UNKNOWN with
+// Error. FULL and UNKNOWN stop the archive and with it new trims, not the writes. No daemon
+// writes an archive yet.
+type ArchiveRoom struct {
+	State string `json:"state"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	Limit uint64 `json:"limit"`
+	Asked string `json:"asked"`
+	Error string `json:"error,omitempty"`
 }
 
 // RetentionStream is the state of one stream. Through is the highest released
@@ -140,9 +180,16 @@ func (s *Server) lagResponse(ctx context.Context, r Request) Response {
 		response.Error = "replication lag unavailable"
 		return response
 	}
-	response.ReplicationLag = &lag
-	if raw, err := json.Marshal(response); err != nil || len(raw)+1 > maxFrame {
+	if !lag.Fits() {
 		return Response{Version: protocolVersion, Error: "replication lag exceeds admin bound"}
 	}
+	response.ReplicationLag = &lag
 	return response
+}
+
+// Fits reports whether a reply with l fits one admin frame. One that does not is refused, so an
+// observer with much to say leaves something out and counts it.
+func (l *ReplicationLag) Fits() bool {
+	raw, err := json.Marshal(Response{Version: protocolVersion, ReplicationLag: l})
+	return err == nil && len(raw)+1 <= maxFrame
 }

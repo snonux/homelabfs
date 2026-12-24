@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
@@ -39,12 +41,14 @@ const defaultCatchUpPass = 10 * time.Second
 // passes (zero: one second). Report gets the failures of a few fixed operations,
 // each with the peer it is about (zero: none), and nil once such an operation
 // succeeds; it must not block.
-// Retention, nil by default, also trims the streams.
+// Retention, nil by default, also trims the streams. Space, nil by default, lets the admin
+// socket say whether the disk of the journals has room for an archive.
 type CatchUpOptions struct {
 	Dial      BulkDialer
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
+	Space     SpaceSource
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
 }
@@ -77,6 +81,8 @@ type CatchUp struct {
 	trimMu   sync.Mutex // guards the two below
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
+
+	room atomic.Pointer[admin.ArchiveRoom] // the last answer of o.Space, or nil
 
 	peersMu  sync.Mutex     // guards reserved; orders the reads of the authority in syncPeers
 	reserved *SharedJournal // the latest own stream with a reserve, or nil
@@ -180,6 +186,9 @@ func (c *CatchUp) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		c.step(ctx)
+		if c.o.Space != nil {
+			c.room.Store(adminArchiveRoom(ctx, c.o.Space, time.Now()))
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -277,7 +286,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // openReceiver opens this node's copies and reports each one that lost frames
 // this node confirmed: their creator may have let them go since. It is an alarm
 // only. The copy goes on from what it has, and gets the frames again when the
-// creator still has them.
+// creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	var earlier []*segment.OriginSource
 	for _, j := range r.earlier {
@@ -299,7 +308,11 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	c.noteLost(ctx, a, r, rcv)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
-		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+		held := ""
+		if l.Cut {
+			held = fmt.Sprintf(". The write of frame %d was cut off; what is there stays until its creator has sent that frame again", l.Through+1)
+		}
+		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d%s. The status names it until that ends: %s", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed, held, lossNeeds(l.Through, l.Confirmed)))
 	}
 	if lost != nil {
 		c.o.Report("copy lost frames", record.UUID{}, lost)

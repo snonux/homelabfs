@@ -85,6 +85,7 @@ func (r *Receiver) noteCheckpoint(data []byte, seq uint64) {
 	default:
 		return
 	}
+	c.confirms(info)
 	if c.ck != nil && c.ck.launch == info.launch && info.through < c.ck.through {
 		// Durable is monotone per launch: a decreasing frame is no evidence.
 		return
@@ -162,6 +163,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 	now, own := r.cfg.Now(), r.ownRoom()
 	for work := 0; len(todo) > 0 && work < turnWork; todo = todo[1:] {
 		c := todo[0]
+		c.looksAgain(ctx)
 		behind := r.behind(c, own)
 		if r.departed[c.stream] == c {
 			if !behind {
@@ -251,9 +253,6 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	}
 	c.pending, c.zeroDue, c.blocked = false, false, false
 	c.zeroDone = c.zeroDone || c.through == 0
-	if c.state == StateLost {
-		c.state = StateOK
-	}
 	return nil
 }
 

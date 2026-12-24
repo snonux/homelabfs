@@ -15,7 +15,7 @@ import (
 func attackAnswers(seed uint64) []any {
 	id := transactionAsks(seed)[1].(record.TransactionCancel).ID
 	return []any{
-		record.TransactionAnswer{Ask: sim.UUID(seed, "ask/execute"), ID: id, State: uint8(fsapi.Rejected), Code: uint8(fsapi.UnknownID)},
+		record.TransactionAnswer{Ask: sim.UUID(seed, "ask/execute"), ID: id, State: uint8(fsapi.Rejected), Code: uint8(fsapi.ResourceLimit)},
 		record.TransactionSessionAnswer{Ask: sim.UUID(seed, "ask/session"), Session: id.Session, State: uint8(fsapi.SessionClosed)},
 		record.TransactionRefusal{Ask: sim.UUID(seed, "ask/execute"), Kind: 40, Reason: record.TransactionNoService},
 	}

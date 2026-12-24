@@ -23,7 +23,8 @@ const (
 	StepObserved
 	// StepCompleted: the signed attestation is stored.
 	StepCompleted
-	// StepUnknown: the budget ended without positive completion.
+	// StepUnknown: the budget ended without positive completion, or the look before the
+	// proof refused. With guard revision 0 the launch was not revoked and nothing sent.
 	StepUnknown
 )
 
@@ -61,8 +62,10 @@ func (s opState) valid() bool {
 		return s.Attempts == 0 && s.GuardRevision == 0 && s.observedFieldsZero()
 	case StepGuarded:
 		return s.Attempts == 0 && s.GuardRevision > 0 && s.observedFieldsZero()
-	case StepStopping, StepUnknown:
-		return (s.Attempts > 0 || s.Step == StepUnknown) && s.GuardRevision > 0 && s.observedFieldsZero()
+	case StepStopping:
+		return s.Attempts > 0 && s.GuardRevision > 0 && s.observedFieldsZero()
+	case StepUnknown:
+		return (s.Attempts == 0 || s.GuardRevision > 0) && s.observedFieldsZero()
 	case StepObserved, StepCompleted:
 		return s.Attempts > 0 && s.GuardRevision > 0 && s.Ordinal > 0 && s.HostBoot.Valid() && s.BrokerBoot.Valid()
 	}

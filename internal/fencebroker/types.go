@@ -148,8 +148,8 @@ type Found struct {
 
 // Collateral returns every role hosted on an enrolled VM in the launch that the
 // request wants stopped. The allowlist says which guests there are. Any error refuses
-// the request. The broker asks before it accepts a request and again before each
-// stop. The real one is collateral.Source.
+// the request. The broker asks before it accepts a request, before its tombstone, before
+// each stop and before it signs the proof, when the guest is down already. The real one is collateral.Source.
 type Collateral interface {
 	Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (Found, error)
 }
