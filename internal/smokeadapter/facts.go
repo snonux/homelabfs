@@ -222,7 +222,7 @@ type daemonFacts struct {
 // said are the names without which an answer is refused: decoded, a missing one looks
 // like false or empty. The daemon itself leaves out writes_refused if nothing is refused.
 var said = map[string][]string{
-	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed"},
+	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed", "root_file_id", "binary_sha256"},
 	"status":     {"node_id", "volumes", "enabled_faults", "test_hooks_enabled"},
 	"volume":     {"volume_id", "state", "wait_reason", "source_position"},
 	"position":   {"volume", "generation"},
@@ -292,6 +292,16 @@ func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemon
 		}
 	}
 	return d, nil
+}
+
+// build says why the running daemon is not known to be the candidate, or nothing. Its
+// digest is from its own start, so an installed file that was replaced later does not
+// matter. A daemon from before that field gives an empty one.
+func (d daemonFacts) build(want labrunner.Artifact) error {
+	if d.NFS.BinarySHA256 != want.SHA256 {
+		return refused("the running daemon was started from a binary with SHA-256 %q, the candidate has %s", d.NFS.BinarySHA256, want.SHA256)
+	}
+	return nil
 }
 
 // ready says why the daemon does not serve v as approved, or nothing.

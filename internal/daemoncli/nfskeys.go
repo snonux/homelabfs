@@ -68,6 +68,8 @@ type nfsSettings struct {
 	// unreservedPorts admits client ports of 1024 and above (tests only).
 	unreservedPorts bool
 	unpinnedReads   bool // task 3d5
+	// binarySHA256 is no key: nfs-serve sets it at its start (ownBinarySHA256).
+	binarySHA256 string
 }
 
 // hasNFSKey reports whether any NFS key is set.

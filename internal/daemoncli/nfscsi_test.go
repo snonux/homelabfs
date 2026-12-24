@@ -350,7 +350,7 @@ func TestCSIServeSignals(t *testing.T) {
 			t.Fatal("never blocked")
 		}
 	}
-	if n := readNFS(t, r.c); !n.Serving {
+	if n := readNFS(t, r.c); !n.Serving || n.RootFileID == 0 || len(n.BinarySHA256) != 64 {
 		t.Fatal("SIGUSR2 revoked the authority")
 	}
 	r.wantNFS("failed for good", nfs3StatusIO)

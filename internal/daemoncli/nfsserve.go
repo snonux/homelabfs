@@ -145,6 +145,10 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if n == nil {
 		return errNFSKeysAbsent
 	}
+	// Only nfs-status tells it, so the volume is served without it too.
+	if n.binarySHA256, err = ownBinarySHA256(); err != nil {
+		logger.Warn("nfs-status will not name this daemon's binary", "error", err)
+	}
 	if c.NFSCSI != "" {
 		return runNFSCSIServe(ctx, c, n, output, logger) // task sa5
 	}
@@ -168,7 +172,6 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 		return err
 	}
 	l.auth = auth
-	info := local.service.FrontendInfo()
 	server, err := newNFSFront(nfsFrontConfig(local, n, auth))
 	if err != nil {
 		return err
@@ -181,6 +184,13 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if l.admin, err = startAdmin(ctx, c, local, nfsObservation(n, server, auth)); err != nil {
 		return err
 	}
+	return l.serve(ctx, c, n, sigs, output, logger)
+}
+
+// serve opens the address, prints the ready line and answers signals until ctx ends or
+// the listener fails.
+func (l *nfsLifetime) serve(ctx context.Context, c Config, n *nfsSettings, sigs <-chan os.Signal, output io.Writer, logger *slog.Logger) error {
+	local, server, info := l.local, l.server, l.local.service.FrontendInfo()
 	listener, err := net.Listen("tcp", n.listen.String())
 	if err != nil {
 		return err
@@ -340,7 +350,8 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority) f
 		epoch, serving := a.Serving()
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
 			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
-			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences()}, nil
+			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences(),
+			RootFileID: s.RootFileID(), BinarySHA256: n.binarySHA256}, nil
 	}
 }
 

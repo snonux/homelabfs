@@ -33,6 +33,12 @@ type NFS struct {
 	// (nfsfront.Server.LeakedReferences, task q55). They count against the
 	// service's lookup and handle limits until the volume closes.
 	Leaked uint64 `json:"leaked_references"`
+	// RootFileID is the inode number that a client sees for the export's root
+	// (nfsfront.Server.RootFileID).
+	RootFileID uint64 `json:"root_file_id"`
+	// BinarySHA256 is the digest, taken at the daemon's start, of the program it runs,
+	// or empty if that could not be read. The installed file may be another one by now.
+	BinarySHA256 string `json:"binary_sha256"`
 	// CSI is what nfs-supervise asks a daemon under nfs_csi; absent without that key.
 	CSI *NFSCSI `json:"csi,omitempty"`
 }

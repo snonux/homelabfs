@@ -457,6 +457,7 @@ func TestNFSServeEndToEnd(t *testing.T) {
 		n.MaxConnections != 4 || n.LogicalBytes != 64<<20 || n.Open != 1 || n.Accepted != 1 || n.Calls != 3 || n.Refused != 0 {
 		t.Fatalf("nfs observation %+v", n)
 	}
+	checkRootAndBinary(t, n, client, root)
 	var out strings.Builder
 	if err := Run(t.Context(), []string{"nfs-status", "--config", file}, &out, io.Discard); err != nil || !strings.Contains(out.String(), `"serving":true`) {
 		t.Fatalf("nfs-status: %v %s", err, out.String())

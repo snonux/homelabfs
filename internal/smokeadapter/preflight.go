@@ -11,13 +11,12 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// Reasons for the checks that no command can prove today. Each is a missing answer of
-// the daemon, listed in docs/Live-smoke-runner.md; none is filled in here.
+// Reasons for the checks that no command can prove today, listed in
+// docs/Live-smoke-runner.md; none is filled in here.
 const (
-	noHostHealth   = "no operation reports the health of a host before it has a volume"
-	noRootInode    = "nfs-status does not report the inode number of the export's root, without which the probe is not run"
-	noRunningBuild = "no operation tells which binary the running daemon was started from"
-	noReplicas     = "a volume served over NFS has no replicas"
+	noHostHealth = "no operation reports the health of a host before it has a volume"
+	noIdentities = "L01 writes nothing, so it cannot show that numeric users and groups pass unchanged; L04 does"
+	noReplicas   = "a volume served over NFS has no replicas"
 )
 
 const authorizationSchema = "hfs-smoke-authorization-v1"

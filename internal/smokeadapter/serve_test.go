@@ -41,8 +41,27 @@ const (
 	otherLine = "22 1 8:1 / / rw - xfs /dev/a rw\n"
 )
 
+// labProbe is the command that runs the lab's pinned probe, whose bytes are "pass".
+var labProbe = fmt.Sprintf("guest python3 -I -c '%s' %s 4", loader, digest("pass"))
+
+// probeReport is what the guest probe prints for the mount that the shared fixture accepts.
+func probeReport(t *testing.T) string {
+	t.Helper()
+	raw, err := json.Marshal(acceptedMount(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf(`{"checks":["nfs-mount-options"],"child_cleanup":[],"history":[],"io_bytes":0,"nfs":%s,"operations":0,"probe":%q,"uncertain_children":[]}`, raw, labrunner.SmokeProbe) + "\n"
+}
+
 // nfsLine is the guest's line for the mount that the shared fixture accepts.
 func nfsLine(t *testing.T) string {
+	t.Helper()
+	m := acceptedMount(t)
+	return fmt.Sprintf("40 22 %s %s %s %s - %s %s %s\n", m.Device, m.Root, labMount, strings.Join(m.Options, ","), m.Type, m.Source, strings.Join(m.SuperOptions, ","))
+}
+
+func acceptedMount(t *testing.T) labrunner.SmokeNFSMount {
 	t.Helper()
 	raw, err := os.ReadFile("../../tools/lab/testdata/smoke-nfs-mounts.json")
 	if err != nil {
@@ -54,8 +73,7 @@ func nfsLine(t *testing.T) string {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	m := f.Accepted
-	return fmt.Sprintf("40 22 %s %s %s %s - %s %s %s\n", m.Device, m.Root, labMount, strings.Join(m.Options, ","), m.Type, m.Source, strings.Join(m.SuperOptions, ","))
+	return f.Accepted
 }
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -102,8 +120,9 @@ func labWithAgent(t *testing.T, operation string) *lab {
 		"host df -Pk /var/db/homelabfs-smoke":                        {out: "Filesystem 1024-blocks Used Available Capacity Mounted on\nzroot/var 9999999 1 1048576 1% /var\n"},
 		"host " + daemonBinary + " inspect --config " + labConfig:    {out: `{"format_version":1,"profile":"p","node_id":"n","volume_id":"v","generation":"g"}` + "\n"},
 		"host " + daemonBinary + " status --config " + labConfig:     {out: labStatus + "\n"},
-		"host " + daemonBinary + " nfs-status --config " + labConfig: {out: `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"domain_closed":false}` + "\n"},
-		"host sysctl -n hw.pagesize vm.stats.vm.v_free_count":        {out: "4096\n1048576\n"},
+		"host " + daemonBinary + " nfs-status --config " + labConfig: {out: fmt.Sprintf(`{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"domain_closed":false,"root_file_id":%d,"binary_sha256":%q}`, acceptedMount(t).RootFileID, digest("the binary")) + "\n"},
+		labProbe: {out: probeReport(t)},
+		"host sysctl -n hw.pagesize vm.stats.vm.v_free_count": {out: "4096\n1048576\n"},
 	}
 	return l
 }
@@ -324,18 +343,53 @@ func TestInventoryProvesWhatTheDaemonAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantChecks(t, r, noRootInode, "nfs-mount-options", "owner-ready")
-	for _, why := range []string{noReplicas, noRunningBuild} {
+	wantChecks(t, r, "not proven: replicas-ready ("+noReplicas+"), numeric-identities (", "live-mount-chain", "nfs-mount-options", "owner-ready", "versions")
+	for _, why := range []string{noReplicas, noIdentities} {
 		if !strings.Contains(r.Message, why) {
 			t.Errorf("the message does not name %q", why)
 		}
 	}
-	if r.Epoch != 1 || r.Filesystem != "nfs" || r.HostFilesystem != "homelabfs-nfs" || r.NFS == nil || r.NFS.DaemonListen != "172.31.254.1:32049" || r.NFS.RootFileID != 0 || r.NFS.RootInode != 0 {
+	if r.Epoch != 1 || r.Filesystem != "nfs" || r.HostFilesystem != "homelabfs-nfs" || r.NFS == nil || r.NFS.DaemonListen != "172.31.254.1:32049" || labrunner.CheckSmokeMount(l.req.Plan.Live.Volumes[0], r.NFS) != nil {
 		t.Errorf("%+v, %+v", r, r.NFS)
 	}
-	for _, call := range l.calls(t) {
-		if strings.Contains(call, "python3") {
-			t.Error("the probe ran without the root's inode number")
+	if calls := l.calls(t); calls[len(calls)-1] != labProbe+"\n" {
+		t.Errorf("the probe is not the last command: %q", calls)
+	}
+}
+
+// Without a daemon and a mount that are in order the probe, which opens the mount, does
+// not run; and what it reports is judged, not believed.
+func TestInventoryProbe(t *testing.T) {
+	const nfs, mounts = "host " + daemonBinary + " nfs-status --config " + labConfig, "guest cat /proc/self/mountinfo"
+	good := acceptedMount(t)
+	inode, device := fmt.Sprintf(`"root_inode":%d`, good.RootInode), fmt.Sprintf(`"device":%q`, good.Device)
+	for name, tc := range map[string]struct {
+		command, from, to string
+		exit              int
+		runs              bool
+		want              string
+	}{
+		"daemon in doubt":    {nfs, `"serving":true`, `"serving":false`, 0, false, "mounted root: not looked at"},
+		"mount in doubt":     {mounts, ",hard,", ",soft,", 0, false, "mounted root: not looked at"},
+		"no inode said":      {nfs, `"root_file_id"`, `"other"`, 0, false, "does not say root_file_id"},
+		"inode of an old":    {nfs, fmt.Sprintf(`"root_file_id":%d`, good.RootFileID), `"root_file_id":0`, 0, false, "root inode 0"},
+		"another inode":      {labProbe, inode, `"root_inode":7`, 0, true, "mounted root is inode 7"},
+		"daemon's own inode": {nfs, fmt.Sprintf(`"root_file_id":%d`, good.RootFileID), `"root_file_id":7`, 0, true, "the daemon exports 7"},
+		"another device":     {labProbe, device, `"device":"0:99"`, 0, true, "is now on"},
+		"soft now":           {labProbe, `"hard"`, `"soft"`, 0, true, "guest NFS mount"},
+		"failed":             {labProbe, `{"checks"`, `{"error":"mount changed","checks"`, 10, true, "status 10: mount changed"},
+		"error and status 0": {labProbe, `{"checks"`, `{"error":"x","checks"`, 0, true, "status 0: x"},
+		"no mount in it":     {labProbe, `"nfs":`, `"nfs2":`, 0, true, "is now on"},
+	} {
+		l := newLab(t, "L01")
+		a := l.answers[tc.command]
+		if !strings.Contains(a.out, tc.from) {
+			t.Fatalf("%s: %q is not in %q", name, tc.from, a.out)
+		}
+		l.answers[tc.command] = answer{out: strings.Replace(a.out, tc.from, tc.to, 1), exit: tc.exit}
+		r, err := l.run(t)
+		if err != nil || !r.Terminal || r.Success || slices.Contains(r.Checks, "live-mount-chain") || !strings.Contains(r.Message, tc.want) || slices.Contains(l.calls(t), labProbe+"\n") != tc.runs {
+			t.Errorf("%s: %q, %q, %v", name, r.Checks, r.Message, err)
 		}
 	}
 }
@@ -350,6 +404,8 @@ func TestInventoryRefusals(t *testing.T) {
 		"not serving":       {nfs, `"serving":true`, `"serving":false`, "owner-ready", "does not serve"},
 		"closed":            {nfs, `"domain_closed":false`, `"domain_closed":true`, "owner-ready", "does not serve"},
 		"another address":   {nfs, `254.1:32049`, `254.9:32049`, "owner-ready", "listens on"},
+		"another build":     {nfs, `"binary_sha256":"`, `"binary_sha256":"0`, "versions", "running daemon was started from"},
+		"no build":          {nfs, digest("the binary"), "", "versions", `SHA-256 ""`},
 		"another epoch":     {nfs, `"epoch":1`, `"epoch":2`, "owner-ready", "epoch 2"},
 		"said twice":        {nfs, `{`, `{"Serving":false,`, "owner-ready", "there twice"},
 		"two answers":       {nfs, `{`, `{}{`, "owner-ready", "more than one"},

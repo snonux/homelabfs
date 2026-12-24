@@ -2,18 +2,18 @@ package smokeadapter
 
 import (
 	"context"
+	"encoding/json"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
 // inventory is L01: it compares the guest's mount and the owner's daemon with the plan.
-// The guest probe, which opens the mount, needs the inode number of the export's root
-// from the daemon. No operation reports it, so the probe is not run and L01 fails.
+// Then the guest probe opens the mount and compares its root with the inode number that
+// the daemon gives. L01 still fails: nothing proves its other two checks yet.
 func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
-	f.lacks("live-mount-chain", noRootInode)
-	f.lacks("numeric-identities", noRootInode)
+	f.lacks("numeric-identities", noIdentities)
 	f.lacks("replicas-ready", noReplicas)
-	f.lacks("versions", noRunningBuild)
 	var v labrunner.SmokeVolume
 	var target labrunner.Target
 	for i := range req.Plan.Live.Volumes {
@@ -21,8 +21,8 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 			v, target = req.Plan.Live.Volumes[i], req.Plan.Targets[i]
 		}
 	}
-	f.needs("live-mount-chain", v.Guest, v.Owner)
-	f.needs("versions", v.Guest, v.Owner)
+	f.needs("live-mount-chain", v.Guest, v.Owner, v.Guest+" mounted root")
+	f.needs("versions", v.Guest, v.Owner, v.Owner+" running daemon")
 	f.needs("owner-ready", v.Owner)
 	f.needs("nfs-mount-options", v.Guest)
 	t, err := a.connect(ctx, req, v, "live-mount-chain", f)
@@ -39,15 +39,62 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 	if err := f.note("versions", v.Owner, host, err); err != nil || host.BinarySHA256 != candidate(req.Plan).SHA256 {
 		return err // the next commands are this binary's
 	}
+	daemon, err := a.inventoryDaemon(ctx, t, req, v, f, r)
+	if err != nil {
+		return err
+	}
+	if err := a.inventoryMount(ctx, t, v, daemon.NFS.Listen, f, r); err != nil {
+		return err
+	}
+	if len(f.missing["owner-ready"])+len(f.missing["nfs-mount-options"]) != 0 {
+		return nil // the probe opens the mount: not over a daemon or a mount in doubt
+	}
+	seen, err := t.mountedRoot(ctx, v, daemon.NFS, r.NFS.Device)
+	if err == nil {
+		r.NFS = &seen
+	}
+	return f.note("live-mount-chain", v.Guest+" mounted root", seen, err)
+}
+
+// inventoryDaemon asks the running daemon what it serves and which program it runs.
+func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunner.SmokeRequest, v labrunner.SmokeVolume, f findings, r *labrunner.SmokeReceipt) (daemonFacts, error) {
 	daemon, err := t.daemon(ctx, v)
 	if err == nil {
 		r.Epoch, r.HostFilesystem = daemon.NFS.Epoch, labrunner.SmokeHostFilesystem
+		if err := f.note("versions", v.Owner+" running daemon", daemon.NFS.BinarySHA256, daemon.build(candidate(req.Plan))); err != nil {
+			return daemon, err
+		}
 		err = daemon.ready(v)
 	}
-	if err := f.note("owner-ready", v.Owner, daemon, err); err != nil {
-		return err
+	return daemon, f.note("owner-ready", v.Owner, daemon, err)
+}
+
+// mountedRoot runs the probe, which opens the mount, and judges what it saw against what
+// the daemon says. device is the mount's in the table that was read before.
+func (t *Transport) mountedRoot(ctx context.Context, v labrunner.SmokeVolume, daemon admin.NFS, device string) (labrunner.SmokeNFSMount, error) {
+	var report struct {
+		Error string                  `json:"error"`
+		NFS   labrunner.SmokeNFSMount `json:"nfs"`
 	}
-	return a.inventoryMount(ctx, t, v, daemon.NFS.Listen, f, r)
+	result, err := t.RunProbe(ctx, daemon.RootFileID)
+	if err != nil {
+		return report.NFS, err
+	}
+	if err := json.Unmarshal(result.Stdout, &report); err != nil {
+		return report.NFS, refused("the probe's report: %w", err)
+	}
+	// These two are the daemon's to say, not the guest's.
+	report.NFS.DaemonListen, report.NFS.RootFileID = daemon.Listen, daemon.RootFileID
+	if result.Exit != 0 || report.Error != "" {
+		return report.NFS, refused("the probe failed with status %d: %s", result.Exit, report.Error)
+	}
+	if report.NFS.Device != device {
+		return report.NFS, refused("the mount was on device %q and is now on %q", device, report.NFS.Device)
+	}
+	if err := labrunner.CheckSmokeMount(v, &report.NFS); err != nil {
+		return report.NFS, refused("%w", err)
+	}
+	return report.NFS, nil
 }
 
 // inventoryMount judges the one mount at the guest mount point by the guest's table.

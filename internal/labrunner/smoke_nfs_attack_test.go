@@ -77,7 +77,7 @@ func probeVerdicts(t *testing.T, cases []judged) []string {
 
 // driverFault is the driver's answer in the same form.
 func driverFault(c judged) string {
-	if err := checkSmokeMount(SmokeVolume{NFSServer: c.Server, NFSPort: c.Port}, c.Mount); err != nil {
+	if err := CheckSmokeMount(SmokeVolume{NFSServer: c.Server, NFSPort: c.Port}, c.Mount); err != nil {
 		return err.Error()
 	}
 	return ""

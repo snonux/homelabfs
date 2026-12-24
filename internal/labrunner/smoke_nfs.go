@@ -62,12 +62,12 @@ func checkSmokeServer(v SmokeVolume) error {
 	return nil
 }
 
-// checkSmokeMount refuses a mount of another server, port, path or version, one
+// CheckSmokeMount refuses a mount of another server, port, path or version, one
 // that lacks an option of the deployed profile or has one that the node service's
 // rule names as unwanted (soft among them), a directory below the mount point, and a
 // root that is not the one the daemon exports. An option that the rule does not know,
 // such as nconnect or fatal_neterrors, passes. v is from a validated plan.
-func checkSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
+func CheckSmokeMount(v SmokeVolume, m *SmokeNFSMount) error {
 	if m == nil {
 		return errors.New("receipt has no observed NFS mount")
 	}

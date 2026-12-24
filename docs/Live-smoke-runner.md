@@ -222,7 +222,12 @@ reason, and at most 16 KiB of evidence into a check.
 | `pinned-ssh` | Both machines answer with the pinned key and run the expected system |
 | `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free |
 | `owner-ready` (L01) | `nfs-status`, `status` and `inspect` with `HOST_DIR/config.json`: it serves, at the plan's address and epoch, state `SERVING`, no refused writes, no test hooks; volume and generation of `source_position` are those of `inspect` (the `generation` beside it is new at every start). The login user must be the daemon's |
+| `versions` (L01) | As in `preflight`, and `binary_sha256` of `nfs-status` is the candidate's. The daemon took it at its own start, so a file installed since then is not mistaken for the running one |
 | `nfs-mount-options` (L01) | The guest's mount table has exactly one mount at the guest mount, no other mount hides it, and it passes the [mount check](#the-nfs-mount-check) but for the root |
+| `live-mount-chain` (L01) | Only if `owner-ready` and `nfs-mount-options` hold, the guest probe opens the mount. The adapter judges what it saw by the whole [mount check](#the-nfs-mount-check), with `root_file_id` and the address from `nfs-status` |
+
+L01 needs ten SSH connections one after the other, and the last, the probe, still 22 s of
+the step: plan steps of 60 s.
 
 **A healthy ZFS host may fail `headroom`.** The ARC takes most of the memory and gives
 part of it back, but nothing says how much for certain, so only free pages count. Then
@@ -239,8 +244,7 @@ Not proven today, so both steps fail:
 | Check | Missing |
 |---|---|
 | `health-before` | An operation that reports the health of a host before it has a volume. The adapter only sees that nothing is mounted at the guest mount yet |
-| `live-mount-chain`, `numeric-identities` | The inode number of the export's root in `nfs-status`. Without it the guest probe refuses, so it is not run |
-| `versions` (L01) | Which binary the running daemon was started from: the installed file can be newer |
+| `numeric-identities` | L01 writes nothing, so it cannot show that numeric users and groups pass unchanged. L04 shows it (`uid-gid-mode`); the contract has to say what L01 is to prove |
 | `replicas-ready` | Replicas behind NFS (A6) |
 
 The adapter owns every child and remote action. It must enforce remote
@@ -423,8 +427,7 @@ these unit tests.
 
 ## Remaining slices of the adapter (`cw3`)
 
-Plan of 2026-12-24. A1 ([SSH transport](#ssh-transport-slice-a1)) and the
-part of A2 that needs nothing new from the daemon ([preflight and
+Plan of 2026-12-24. A1 ([SSH transport](#ssh-transport-slice-a1)) and A2 as far as the daemon answers ([preflight and
 L01](#preflight-and-l01-slice-a2)) are built and were never used on a real host; the
 others are not built. Each slice is its own reviewed change, tested without a
 host, off until a reviewed plan pins the adapter. "Missing" is what the daemon at this
@@ -433,7 +436,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | Slice | Content | Missing in the daemon |
 |---|---|---|
 | A1 Transport (built) | `cmd/hfs-smoke-adapter`: strict request, SSH with the pinned `known_hosts` only, `BatchMode`, fixed argv per operation, output and time limits, probe staged and its SHA-256 checked. A lost connection, a deadline or an unknown exit is uncertain, and the call is not sent again; only reads may be repeated | Nothing |
-| A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` names neither the volume nor the root's inode number (only a daemon with `nfs_csi` gives it, at `Stage`). The running binary's version is only in `metrics` (`homelabfs_build_info`, needs the `metrics` key), without the binary's hash. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
+| A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
 | A3 `create` and clean L10 | Each command with effects proves its end by its output, not by the status alone. Create one run-owned volume with `config.json`, control directory and data all below `host_dir`, serve it, mount it in the guest and record that mount; after a clean run unmount normally [only the recorded mount](#the-nfs-mount-check), stop, remove only that | No operation deletes a volume, and only `volume-init --disposable-validation` makes one. No mark of the owning run. FreeBSD allows 103 bytes for the admin socket `CONTROL_DIR/admin-UUID.sock`, and `host_dir` has the run ID twice: directly in it, a run ID can have at most 8 characters. Quota: `nfs_logical_bytes` takes 4-128 whole MiB |
 | A4 Probes L02-L06, L09 | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
 | A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
@@ -445,8 +448,8 @@ baseline cannot pass, because L07 and L08 are mandatory. Defaults recorded here
 
 - No single-node profile that leaves out L07 and L08. If one is wanted before A6 it
   gets its own name and report, and is never called a Stage 2 pass.
-- The adapter does not turn an unanswered question into evidence. In A2 the daemon
-  should first report volume and root inode in `nfs-status`, as an
+- The adapter does not turn an unanswered question into evidence. So the daemon
+  itself reports root inode and running binary in `nfs-status`, an
   addition that changes nothing else.
 - The adapter does not edit a production export, install a package or filter rule,
   or force an unmount.

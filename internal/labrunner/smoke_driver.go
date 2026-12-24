@@ -373,7 +373,7 @@ func validateSmokeIdentity(req SmokeRequest, r SmokeReceipt, v SmokeVolume) erro
 	if preserving {
 		return nil
 	}
-	return checkSmokeMount(v, r.NFS)
+	return CheckSmokeMount(v, r.NFS)
 }
 
 // validateSmokeReplicas requires every configured replica at the run's

@@ -50,8 +50,8 @@ func TestNFSServeReportsLeakedReferences(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	want := []string{"accepted_connections", "calls", "client", "domain_closed", "dropped_replies", "enabled", "epoch", "jukebox_replies",
-		"leaked_references", "limited_connections", "listen", "logical_bytes", "max_connections", "open_connections", "refused_connections", "serving"}
+	want := []string{"accepted_connections", "binary_sha256", "calls", "client", "domain_closed", "dropped_replies", "enabled", "epoch", "jukebox_replies",
+		"leaked_references", "limited_connections", "listen", "logical_bytes", "max_connections", "open_connections", "refused_connections", "root_file_id", "serving"}
 	if !slices.Equal(keys, want) || status["leaked_references"] != float64(0) {
 		t.Fatalf("nfs-status keys %v (want %v), leaked_references %v", keys, want, status["leaked_references"])
 	}
