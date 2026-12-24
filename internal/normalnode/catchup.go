@@ -278,15 +278,8 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	if err != nil {
 		return err
 	}
-	var cut error // all in one report: the log shows only a few of an operation
-	for _, a := range rcv.SetAside() {
-		cut = errors.Join(cut, fmt.Errorf("normalnode: the copy of node %s's journal %s ended within frame %d, %d bytes of it: a write was cut off. That frame was confirmed to nobody; what is there of it is kept as %s. The copy goes on after frame %d, and its creator sends the frame again",
-			a.Stream.Origin, a.Stream.Journal, a.Sequence, a.Length, a.Path, a.Sequence-1))
-	}
-	if cut != nil {
-		c.o.Report("copy cut short", record.UUID{}, cut)
-	}
-	var lost error
+	c.reportCuts(rcv)
+	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
 	}
@@ -295,6 +288,29 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 	}
 	r.receiver = rcv
 	return nil
+}
+
+// reportCuts reports the ends of cut writes that the open of the copies set aside, and
+// what earlier opens had: a kill between a move and its report would hide that one.
+func (c *CatchUp) reportCuts(rcv *receiver.Receiver) {
+	var cut, kept error
+	for _, a := range rcv.SetAside() {
+		what := fmt.Sprintf("within frame %d, %d bytes of it: a write was cut off. That frame is in no receiver checkpoint of this node, and its creator sends it again", a.Sequence, a.Length)
+		if a.Seal {
+			what = fmt.Sprintf("within the seal behind frame %d, %d bytes of it: a write was cut off. Every frame is there, and the next one writes the seal again", a.Sequence-1, a.Length)
+		}
+		cut = errors.Join(cut, fmt.Errorf("normalnode: the copy of node %s's journal %s ended %s. The bytes are kept as %s, and the copy goes on after frame %d",
+			a.Stream.Origin, a.Stream.Journal, what, a.Path, a.Sequence-1))
+	}
+	for _, k := range rcv.KeptAside() {
+		kept = errors.Join(kept, fmt.Errorf("normalnode: %d ends of cut writes to the copy of node %s's journal %s, set aside by earlier starts, are kept in %s", k.Files, k.Stream.Origin, k.Stream.Journal, k.Directory))
+	}
+	if cut != nil {
+		c.o.Report("copy cut short", record.UUID{}, cut)
+	}
+	if kept != nil {
+		c.o.Report("cut writes kept", record.UUID{}, kept)
+	}
 }
 
 // end stops the round; afterwards nobody uses its receiver.

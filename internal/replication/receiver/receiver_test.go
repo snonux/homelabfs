@@ -47,6 +47,7 @@ type foreign struct {
 	t      *testing.T
 	stream record.OriginStream
 	frames [][]byte
+	limit  segment.OriginLimits // of the copy, where a test opens it by itself
 }
 
 func newForeign(t *testing.T, origin record.UUID) *foreign {

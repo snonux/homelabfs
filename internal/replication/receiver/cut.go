@@ -8,15 +8,20 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
-// A copy whose last frame a kill or a power cut stopped within its write opens again
+// A copy whose last write, of a frame or of a seal, a kill or a power cut stopped opens again
 // (task 9d5, finding U1; docs/design/Core-client-release.md, "A copy whose last frame was
 // cut off"). segment.OpenCutCopy decides and does it; this file says what r confirmed.
 
-// SetAside is the beginning of a frame that a cut write left at the end of a copy. It was
-// moved, unchanged, to Path when the copy was opened.
-type SetAside struct {
-	record.TornTail
-	Path string
+// SetAside is what a cut write left at the end of a copy. It was moved, unchanged, to Path
+// when the copy was opened.
+type SetAside struct{ segment.CutEnd }
+
+// KeptAside says that Files ends of cut writes, which an earlier open of a copy of Stream
+// set aside, lie in Directory. Nothing deletes them.
+type KeptAside struct {
+	Stream    record.OriginStream
+	Directory string
+	Files     int
 }
 
 // SetAside lists what this Open moved out of the copies.
@@ -26,20 +31,48 @@ func (r *Receiver) SetAside() []SetAside {
 	return slices.Clone(r.aside)
 }
 
-// openCopy opens the copy of c's stream. The latest checkpoint is r's durable word on it:
-// an origin lets a frame go only on a checkpoint, never on a reply, which a restart of
-// either side forgets. If r cannot know its latest one, the open repairs nothing.
+// KeptAside lists what earlier opens moved out of the copies. The process may have ended
+// after a move and before anybody was told, and the next open finds a whole copy.
+func (r *Receiver) KeptAside() []KeptAside {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.kept)
+}
+
+// openCopy opens the copy of c's stream and notes what lies beside it.
 func (r *Receiver) openCopy(ctx context.Context, c *copyState) (*segment.OriginSource, error) {
+	src, cut, err := r.openCut(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	now := 0
+	if cut != nil {
+		cut.Path, now = r.copies.rewrite(cut.Path), 1
+		r.aside = append(r.aside, SetAside{*cut})
+	}
+	dir := segment.TornEvidenceDirectory(c.stream)
+	names, err := listNames(ctx, r.copies, dir)
+	if err != nil {
+		return nil, err
+	}
+	if n := len(names) - now; n > 0 {
+		r.kept = append(r.kept, KeptAside{Stream: c.stream, Directory: r.copies.rewrite(dir), Files: n})
+	}
+	return src, nil
+}
+
+// openCut opens the copy, without its cut end if it has one. The latest checkpoint is r's
+// durable word on it: an origin lets a frame go only on a checkpoint, never on a reply,
+// which a restart of either side forgets. If r cannot know its latest one, the open
+// repairs nothing.
+func (r *Receiver) openCut(ctx context.Context, c *copyState) (*segment.OriginSource, *segment.CutEnd, error) {
 	if r.cfg.EarlierUnknown {
-		return segment.OpenRollingOriginSource(ctx, r.copies, c.stream, r.cfg.CopyLimits)
+		src, err := segment.OpenRollingOriginSource(ctx, r.copies, c.stream, r.cfg.CopyLimits)
+		return src, nil, err
 	}
 	var confirmed *record.NormalRef
 	if c.ck != nil && c.ck.through > 0 {
 		confirmed = &c.ck.last
 	}
-	src, cut, err := segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, confirmed)
-	if cut != nil {
-		r.aside = append(r.aside, SetAside{*cut, r.copies.rewrite(segment.TornEvidencePath(*cut))})
-	}
-	return src, err
+	return segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, confirmed)
 }

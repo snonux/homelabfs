@@ -23,23 +23,33 @@ const (
 	frameSmallest   = 200
 )
 
-// ErrNotCutOff says why a last frame that looks cut off may not be set aside.
-var ErrNotCutOff = errors.New("the last frame may be more than a write that a kill cut off")
+// ErrNotCutOff says why a last file that looks cut off may not be set aside.
+var ErrNotCutOff = errors.New("the last file may be more than a write that a kill cut off")
+
+// CutEnd is what a cut write left at the end of a copy: the beginning of the frame
+// Sequence, or with Seal that of the seal which had to be there before that frame. The
+// copy goes on with the frame Sequence. Path is where the bytes were moved to.
+type CutEnd struct {
+	record.TornTail
+	Seal bool
+	Path string
+}
 
 // OpenCutCopy opens the copy of a stream like OpenRollingOriginSource, also when a kill
-// or a power cut within the write of its last frame left only the beginning of that
-// frame (task 9d5, finding U1; the conditions are those of docs/design/Torn-tail-repair.md).
-// The beginning is moved unchanged to TornEvidencePath, and the copy ends at the frame
-// before it, checked and synced anew. The result names what was moved; nil: nothing.
+// or a power cut within its last write left only the beginning of that frame or seal
+// (task 9d5, finding U1; the conditions are those of docs/design/Torn-tail-repair.md).
+// The beginning is moved unchanged to CutEnd.Path, and the copy ends at the last whole
+// frame, checked and synced anew. The result names what was moved; nil: nothing.
 //
 // It is for a copy only: a frame of it is confirmed after file and directory are synced,
-// so what a kill cuts off was confirmed to nobody, and the origin still has it. confirmed
-// is the last frame that the caller's own durable word covers, nil if there is none. A cut
-// frame at or before it is damage, and so is another frame in its place.
+// so what a kill cuts off was confirmed to nobody, and the origin still has it. A fault of
+// the disk after the sync can look the same ("Limits" in docs/design/Core-client-release.md).
+// confirmed is the last frame that the caller's own durable word covers, nil if there is
+// none. A cut frame at or before it is damage, and so is another frame in its place.
 //
 // Whatever is not surely such an end is refused with the error of the plain open, and
 // nothing is changed.
-func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed *record.NormalRef) (*OriginSource, *record.TornTail, error) {
+func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStream, limits OriginLimits, confirmed *record.NormalRef) (*OriginSource, *CutEnd, error) {
 	// An earlier lifetime may have died between its move and the syncs after it.
 	if err := syncTornEvidence(ctx, backend, stream); err != nil {
 		return nil, nil, err
@@ -50,7 +60,7 @@ func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStrea
 	}
 	seen, err := InspectOriginSource(ctx, backend, stream, limits)
 	if err != nil || seen.Torn == nil {
-		return nil, nil, refused
+		return openCutSeal(ctx, backend, stream, limits, confirmed, refused)
 	}
 	s, err = ReleaseOriginTornTail(ctx, backend, stream, TornRelease{Limits: limits, Sealed: *seen.Torn, Repeated: true,
 		Authorize: func(ctx context.Context, torn record.TornTail) error {
@@ -59,7 +69,7 @@ func OpenCutCopy(ctx context.Context, backend Backend, stream record.OriginStrea
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w; its last frame %d is not set aside: %w", refused, seen.Torn.Sequence, err)
 	}
-	return s, seen.Torn, nil
+	return s, &CutEnd{TornTail: *seen.Torn, Path: TornEvidencePath(*seen.Torn)}, nil
 }
 
 // surelyCutOff refuses a cut frame that somebody was told of, or whose bytes are not the

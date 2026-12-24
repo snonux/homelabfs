@@ -182,58 +182,69 @@ func TestCutCopyTwiceAtTheSameByte(t *testing.T) {
 
 // The power goes at every step of the open that sets the cut frame aside, and of the
 // writes after it. At each the bytes are there, and the next open comes to the same end.
-// All frames are in one instance: a seal that is cut off is another case (below).
+// All frames are in one instance, or the last of them needs a seal before it, which is
+// then cut off as well (cut_seal_test.go).
 func TestCutCopyCutAgainAnywhere(t *testing.T) {
 	const size = 150
-	var f *foreign
-	var rest []byte
-	vfstest.Sweep(t, func(t *testing.T, c *vfstest.Cut) {
-		var l *lab
-		l, f = cutLabOn(t, c.Simulator)
-		rest = f.frames[2][:size]
-		put(t, l.sim, copyFile(f.stream, 3), rest, true)
-	}, func(t *testing.T, c *vfstest.Cut) error {
-		r, err := openOn(t, c)
-		if err != nil {
-			return err
-		}
-		for _, n := range []int{2, 3} {
-			if n == len(f.frames) {
-				f.next()
-			}
-			if _, err := r.Ingest(t.Context(), id(30), f.frames[n]); err != nil {
-				return err
-			}
-		}
-		return nil
-	}, func(t *testing.T, c *vfstest.Cut) {
-		r, err := openOn(t, c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		st := r.Status(f.stream)
-		if st.State != StateOK || st.Through < 2 {
-			t.Fatalf("%+v", st)
-		}
-		if err := r.Holds(t.Context(), f.refs(int(st.Through))...); err != nil {
-			t.Fatal(err)
-		}
-		if len(f.frames) == 3 {
+	for _, limit := range []segment.OriginLimits{{}, {Instance: segment.Limits{Segments: 3, Bytes: 1 << 20}}} {
+		var f *foreign
+		vfstest.Sweep(t, func(t *testing.T, c *vfstest.Cut) {
+			var l *lab
+			l, f = cutLabOn(t, c.Simulator, limit)
+			put(t, l.sim, copyFile(f.stream, 3), f.frames[2][:size], true)
+		}, func(t *testing.T, c *vfstest.Cut) error { return takesTwoMore(t, c, f) },
+			func(t *testing.T, c *vfstest.Cut) {
+				goesOnAfterTheCut(t, c, f, "/s00000000000000000003.", f.frames[2][:size])
+			})
+	}
+}
+
+// takesTwoMore opens the copies, and f's takes the frames 3 and 4.
+func takesTwoMore(t *testing.T, b segment.Backend, f *foreign) error {
+	r, err := openLimited(t, b, f.limit)
+	if err != nil {
+		return err
+	}
+	for _, n := range []int{2, 3} {
+		if n == len(f.frames) {
 			f.next()
 		}
-		for _, frame := range f.frames {
-			if _, err := r.Ingest(t.Context(), id(30), frame); err != nil {
-				t.Fatal(err)
-			}
+		if _, err := r.Ingest(t.Context(), id(30), f.frames[n]); err != nil {
+			return err
 		}
-		kept := false
-		for name, data := range treeOf(t, c.Simulator, "replica-v3/torn-evidence") {
-			kept = kept || strings.Contains(name, "/s00000000000000000003.") && data == string(rest)
+	}
+	return nil
+}
+
+// goesOnAfterTheCut: the next open has two frames or more, takes all of f, and the evidence
+// file whose name has part has the bytes rest.
+func goesOnAfterTheCut(t *testing.T, c *vfstest.Cut, f *foreign, part string, rest []byte) {
+	t.Helper()
+	r, err := openLimited(t, c, f.limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.Status(f.stream)
+	if st.State != StateOK || st.Through < 2 {
+		t.Fatalf("%+v", st)
+	}
+	if err := r.Holds(t.Context(), f.refs(int(st.Through))...); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.frames) == 3 {
+		f.next()
+	}
+	for _, frame := range f.frames {
+		if _, err := r.Ingest(t.Context(), id(30), frame); err != nil {
+			t.Fatal(err)
 		}
-		if !kept {
-			t.Fatal("what was cut off is gone")
+	}
+	for name, data := range treeOf(t, c.Simulator, "replica-v3/torn-evidence") {
+		if strings.Contains(name, part) && data == string(rest) {
+			return
 		}
-	})
+	}
+	t.Fatal("what was cut off is gone")
 }
 
 // The power goes within the write of a frame, and the disk keeps some of its bytes and
@@ -246,7 +257,7 @@ func TestCutCopyTornByThePower(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, f := cutLabOn(t, sim)
+		l, f := cutLabOn(t, sim, segment.OriginLimits{})
 		c := &vfstest.Cut{Simulator: sim, Left: -1, Part: 1}
 		cfg := l.rcv.cfg
 		cfg.Backend = c
@@ -279,12 +290,13 @@ func TestCutCopyTornByThePower(t *testing.T) {
 	}
 }
 
-func cutLabOn(t *testing.T, sim *vfs.Simulator) (*lab, *foreign) {
+func cutLabOn(t *testing.T, sim *vfs.Simulator, limit segment.OriginLimits) (*lab, *foreign) {
 	t.Helper()
 	mkdirs(t, sim, segment.OriginDirectory(ownStream()))
-	l := &lab{t: t, sim: sim, self: launchOf(selfNode), clock: time.Unix(1000, 0), step: time.Hour}
+	l := &lab{t: t, sim: sim, self: launchOf(selfNode), clock: time.Unix(1000, 0), step: time.Hour, copyLimit: limit}
 	l.open()
 	f := newForeign(t, origins[0])
+	f.limit = limit
 	l.ingest(f.next())
 	l.ingest(f.next())
 	f.next()
@@ -293,11 +305,15 @@ func cutLabOn(t *testing.T, sim *vfs.Simulator) (*lab, *foreign) {
 
 // openOn is lab.open over a disk that fails. An error of the copy is returned too.
 func openOn(t *testing.T, b segment.Backend) (*Receiver, error) {
+	return openLimited(t, b, segment.OriginLimits{})
+}
+
+func openLimited(t *testing.T, b segment.Backend, limit segment.OriginLimits) (*Receiver, error) {
 	own, err := segment.OpenRollingOriginSource(t.Context(), b, ownStream(), segment.OriginLimits{})
 	if err != nil {
 		return nil, err
 	}
-	r, err := Open(t.Context(), Config{Backend: b, Self: launchOf(selfNode), Authority: authority(), Volume: id(2), Own: own, OwnStream: ownStream()})
+	r, err := Open(t.Context(), Config{Backend: b, Self: launchOf(selfNode), Authority: authority(), Volume: id(2), Own: own, OwnStream: ownStream(), CopyLimits: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -417,18 +433,6 @@ func (l *lab) refusedAsToday(f *foreign, today error, before map[string]string) 
 	if after := treeOf(l.t, l.sim, "replica-v3"); !maps.Equal(before, after) {
 		l.t.Fatal("the disk was changed")
 	}
-}
-
-// Still open (docs/design/Core-client-release.md): a kill within the write of the seal
-// that ends an instance refuses the copy, as before. Nothing is changed.
-func TestCutSealIsStillRefused(t *testing.T) {
-	l, f := cutLab(t, 2, twoEach)
-	put(t, l.sim, replicaDirectory(f.stream)+"/x00000000000000000000.seal", []byte("HFSN"), true)
-	before := treeOf(t, l.sim, "replica-v3")
-	_, today := segment.OpenRollingOriginSource(t.Context(), l.rcv.copies, f.stream, twoEach)
-	f.next()
-	l.open()
-	l.refusedAsToday(f, today, before)
 }
 
 // The cut frame stays where it is while this node cannot know what it confirmed, and
