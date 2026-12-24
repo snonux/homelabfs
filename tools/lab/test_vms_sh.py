@@ -246,6 +246,56 @@ class Guest0(HostRig):
         self.assert_started('start-guest0', [])
 
 
+class LaunchGuard(HostRig):
+    """The launch guard of the guests: off as committed, and switched on here."""
+
+    def switch(self, value):
+        self.assertEqual(self.script.count('\nlaunch_guard=off\n'), 1)
+        tool = '/var/db/homelabfs-fence/bin/hfs-fence'
+        self.assertEqual(self.script.count(tool), 1)
+        guard = self.tmp / 'hfs-fence'
+        guard.write_text('#!/bin/sh\necho "guard $*" >> "$FAKE/calls"\n! grep -Fqx -- "$7" "$FAKE/refuse"\n')
+        guard.chmod(0o755)
+        (self.tmp / 'refuse').write_text('none\n')
+        self.script = self.script.replace('\nlaunch_guard=off\n', '\nlaunch_guard=%s\n' % value).replace(tool, str(guard))
+
+    @staticmethod
+    def call(name):
+        return 'guard launch -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy -name ' + name
+
+    def started(self, log):
+        return [c for c in log if c.startswith(('vm ', 'guard '))]
+
+    def test_on_starts_guests_through_the_guard_only(self):
+        self.switch('on')
+        for action, names in (('start-guest0', ['hfs-test0']), ('start-lab', ['hfs-test0', 'hfs-test1', 'hfs-test2'])):
+            for shell, proc, log in self.run_action(action):
+                with self.subTest(shell=shell, action=action):
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(self.started(log), [self.call(n) for n in names])
+
+    def test_a_refusal_ends_the_action(self):
+        self.switch('on')
+        (self.tmp / 'refuse').write_text('hfs-test1\n')
+        for shell, proc, log in self.run_action('start-lab'):
+            with self.subTest(shell=shell):
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(self.started(log), [self.call('hfs-test0'), self.call('hfs-test1')])
+
+    def test_any_other_value_starts_nothing(self):
+        for value in ('', 'ON', 'yes'):
+            self.script = host_script().replace('/dev/vmm', str(self.vmm))
+            self.switch(value)
+            for shell, proc, log in self.run_action('start-guest0'):
+                with self.subTest(shell=shell, value=value):
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(self.started(log), [])
+
+    def test_rocky_is_no_guest_of_the_guard(self):
+        self.switch('on')
+        self.assert_started('start-rocky', ['vm start rocky'])
+
+
 class Lint(unittest.TestCase):
     @unittest.skipUnless(shutil.which('shellcheck'), 'shellcheck not installed')
     def test_shellcheck(self):

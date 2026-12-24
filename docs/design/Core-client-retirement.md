@@ -3,8 +3,8 @@
 > **What:** how A gives up the memory of finished mutations, so that the limits of 63
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
-> and the sub-slices with their tests. 6c0 to 6c6 are built, 6c7 is a
-> design. A full ledger ends all writing on a volume, without a way out: for tests only.
+> and the sub-slices with their tests. 6c0 to 6c7 are
+> built. A full ledger ends all writing on a volume, without a way out: for tests only.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
 > findings; What is retired and by whose word; The view retires (6c5); What a retired claim still answers; The
@@ -493,7 +493,7 @@ The findings of the reviews: D1 is in 6c2, D2 in 6c3, D3, D5 and D6 in 6c4, Y1 t
 baseline of version 2 for whole without its claims).
 
 **6c5: the view retires,** in four slices, in this order. The first two retire nothing and lift no limit; each can stay alone on `main`.
-There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before 6c6, since `FrameStore` grew until then.
+6c5b is not among them: it moved with the conditions 2 to 6. 6c5e came before 6c6, since `FrameStore` grew until then.
 
 - **6c5a, the refusals** (conditions 1 and 7). **Built.** Nothing retires.
   `TestNoSecondViewOverPublishedData`: every claim retired, then a failed install, the same authority again, another one, and the way over a
@@ -513,8 +513,8 @@ There is no 6c5b any more: it moved with the conditions 2 to 6. 6c5e came before
 it, and the ledger knows the IDs below. Design, format (left out at zero, so local storage does not change), bounds, cost and tests:
 [Core-client-receipts.md](Core-client-receipts.md).
 
-**6c7: O's memory.** `origin.go` keeps request, grant and grant frame of each operation for
-ever. After PUBLISHED it keeps only the newest cut; a late message for an older slot is
+**6c7: O's memory.** **Built** ([what was decided](Core-client-release.md#os-memory-6c7)). O kept request, grant and grant frame of each operation for
+ever. Now it keeps only the newest cut, once an operation is published *and its call has the answer*; a late message for such a slot is
 dropped quietly, not `ErrRefused`. Needs nothing of 6c, and is last because it lifts no limit.
 - `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`.
 

@@ -47,7 +47,7 @@
   - [docs/design/Storage-core-S6b-plan/](design/Storage-core-S6b-plan/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
-- [docs/design/Core-client-io.md](design/Core-client-io.md) (L): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
+- [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.

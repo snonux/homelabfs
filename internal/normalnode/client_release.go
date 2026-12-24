@@ -139,13 +139,17 @@ func (n *Node) holds(ctx context.Context, frames []record.NormalRef) error {
 	return fmt.Errorf("%w: no catch-up runs", ErrNotReady)
 }
 
-// holds asks the receiver of the running round, which cannot end meanwhile.
+// holds asks the receiver of the running round, which cannot end meanwhile. An own stream
+// that does not open refuses every copy, as for the checkpoint producer (inventory): this
+// node does not know all that it confirmed, so no copy with a cut end was repaired either.
 func (c *CatchUp) holds(ctx context.Context, frames []record.NormalRef) error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	switch {
 	case c.round == nil:
 		return fmt.Errorf("%w: no catch-up round runs", ErrNotReady)
+	case c.round.unknown != nil:
+		return fmt.Errorf("%w: %w", errOwnUnknown, c.round.unknown)
 	case c.round.receiver == nil:
 		return errors.New("normalnode: this node keeps no copies of the volume")
 	}

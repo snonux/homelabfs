@@ -26,6 +26,7 @@
 // Away and Return (return.go) gate the origin while it has no session with M
 // and let it go on with the next one, if nothing is in doubt. With
 // Config.Resume what is in doubt is sent again instead (resume.go).
+// ForgetAnswered (forget.go) drops what is over; without it every operation stays.
 //
 // BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
 // it to A, durably records the all-origin cut A captured as a NormalBarrier
@@ -65,7 +66,7 @@ var (
 	ErrFull = errors.New("origin: stream full, nothing written")
 	// ErrIDConflict reports a changed claim under an existing operation ID.
 	ErrIDConflict = errors.New("origin: operation ID conflict")
-	// ErrUnknown reports an operation this origin never admitted.
+	// ErrUnknown reports an operation this origin never admitted, or forgot.
 	ErrUnknown = errors.New("origin: unknown operation")
 	// ErrCommitted reports a cancel after durable COMMIT: it only detaches.
 	ErrCommitted = errors.New("origin: already committed")
@@ -180,6 +181,8 @@ type Origin struct {
 	blocked  error                 // set by block
 	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
 	again    []*operation          // in doubt at the last Return: Resume sends them again
+	// forgotten is the newest cut of the operations that ForgetAnswered dropped, or nil.
+	forgotten *record.SelectedRef
 }
 
 // New checks the configuration. The owner-origin case (O = A, M = B) needs

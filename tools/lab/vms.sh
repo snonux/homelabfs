@@ -156,6 +156,17 @@ set -eu
 action=$1
 state() { vm list | awk -v n="$1" '$1==n {print $NF}'; }
 stopped() { test "$(state "$1")" = Stopped; }
+# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
+# or on. Every script that starts one has these lines, and paths_test.go in
+# internal/fencebroker/launchguard compares them and finds other launches.
+launch_guard=off
+start_guest() {
+case $launch_guard in
+off) vm start "$1" ;;
+on) /var/db/homelabfs-fence/bin/hfs-fence launch -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy -name "$1" ;;
+*) echo "launch guard: $launch_guard" >&2; exit 1 ;;
+esac
+}
 stop_vm() {
     stopped "$1" && return 0
     vm stop "$1"
@@ -244,7 +255,7 @@ case "$action" in
         ;;
     start-guest0)
         admit_guest0
-        if stopped hfs-test0; then vm start hfs-test0; fi
+        if stopped hfs-test0; then start_guest hfs-test0; fi
         ;;
     stop-rocky) stop_vm rocky ;;
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
@@ -285,7 +296,7 @@ case "$action" in
             test "$(sysrc -f "$config" -n memory)" = 2G
         done
         for i in 0 1 2; do
-            if stopped "hfs-test$i"; then vm start "hfs-test$i"; fi
+            if stopped "hfs-test$i"; then start_guest "hfs-test$i"; fi
         done
         ;;
 esac

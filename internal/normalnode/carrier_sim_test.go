@@ -183,7 +183,10 @@ func (n *memNet) glue(to int, f transport.Frame) error {
 	}
 	n.bindMu.Lock() // not n.mu: binding sends O's REQUEST through drop
 	defer n.bindMu.Unlock()
-	return n.b.bind(to, f.Body)
+	if err := n.b.bind(to, f.Body); !errors.Is(err, errNoClaim) {
+		return err
+	}
+	return nil // of the client path, which submits itself: the origin judges the grant
 }
 
 func (n *memNet) observe(c record.NormalControl) {
@@ -279,7 +282,7 @@ func (n *memNet) open(x, y int) fsapi.UUID {
 // settle waits until every carrier's inbox is empty and its worker idle,
 // twice in a row.
 func (n *memNet) settle() {
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(gcWait)
 	for quiet := 0; quiet < 2; {
 		if time.Now().After(deadline) {
 			n.b.w.t.Fatal("carriers did not settle")

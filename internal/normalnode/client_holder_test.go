@@ -22,6 +22,9 @@ import (
 // testHolderWait is slotHolderWait in these tests.
 const testHolderWait = 60 * time.Millisecond
 
+// clockAt is a clock that stands still.
+func clockAt(now time.Time) func() time.Time { return func() time.Time { return now } }
+
 func newHolderWorld(t *testing.T, seed uint64) *clientWorld {
 	return newClientWorldWith(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait})
 }
@@ -29,7 +32,7 @@ func newHolderWorld(t *testing.T, seed uint64) *clientWorld {
 // until waits for something that comes by itself.
 func (c *clientWorld) until(what string, ok func() bool) {
 	c.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(gcWait); !ok(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			c.t.Fatalf("never: %s; A: %v", what, c.net.carriers[roleA].LastError())
 		}
@@ -240,7 +243,7 @@ func TestManyShortSlotsAreNoSlowHolder(t *testing.T) {
 		after time.Duration
 		late  bool
 	}{{0, false}, {time.Hour - 1, false}, {time.Hour, true}} {
-		if err := cl.checkHolder(now.Add(step.after), time.Hour); err != nil {
+		if err := cl.checkHolder(clockAt(now.Add(step.after)), time.Hour); err != nil {
 			t.Fatal(err)
 		}
 		if late := cl.hold.late.Load() != nil; late != step.late {
@@ -417,7 +420,7 @@ func TestFinishedOperationBehindAHolder(t *testing.T) {
 			hears("before the slot is late", q, again)
 		}
 		for now, after := time.Now(), time.Duration(0); after <= time.Minute; after += time.Minute {
-			if err := cl.checkHolder(now.Add(after), time.Second); err != nil {
+			if err := cl.checkHolder(clockAt(now.Add(after)), time.Second); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -3,6 +3,7 @@ package normalnode
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -96,7 +97,7 @@ func lastCheckpoint(t *testing.T, w *trimWorld, s record.OriginStream) (last uin
 func (w *trimWorld) finishPast(s record.OriginStream, n uint64) {
 	w.w.t.Helper()
 	var p gcPass
-	for range 2000 {
+	for deadline := time.Now().Add(gcWait); time.Now().Before(deadline); {
 		if _, _, lowest := w.layout(s); lowest > n {
 			return
 		}

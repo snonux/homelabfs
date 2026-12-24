@@ -3,8 +3,10 @@ package labrunner
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,7 +29,9 @@ type LivePlan struct {
 	DeniedUID          int           `json:"denied_uid"`
 }
 
-// SmokeVolume describes one local-primary dedicated volume and guest export.
+// SmokeVolume describes one local-primary dedicated volume and its guest mount.
+// HostDir is the run-owned directory of the serving daemon on the host; nothing
+// is mounted there. Export is the path the guest mounts from NFSServer, always "/".
 type SmokeVolume struct {
 	ID         string   `json:"id"`
 	Guest      string   `json:"guest"`
@@ -35,9 +39,14 @@ type SmokeVolume struct {
 	Epoch      uint64   `json:"epoch"`
 	Replicas   []string `json:"replicas"`
 	GuestMount string   `json:"guest_mount"`
-	HostMount  string   `json:"host_mount"`
+	HostDir    string   `json:"host_dir"`
 	Export     string   `json:"export"`
+	NFSServer  string   `json:"nfs_server"`
+	NFSPort    int      `json:"nfs_port"`
 	MaxBytes   int64    `json:"max_bytes"`
+	// GuestSSH and HostSSH are how the adapter reaches Guest and Owner.
+	GuestSSH SmokeSSH `json:"guest_ssh"`
+	HostSSH  SmokeSSH `json:"host_ssh"`
 }
 
 // SmokeSteps generates the complete, reviewable baseline schedule. It performs
@@ -88,6 +97,18 @@ func (p Plan) validateLive() error {
 	if !cleanAbsolute(p.StateDir) || !cleanAbsolute(p.EvidenceDir) || pathOverlap(p.StateDir, p.EvidenceDir) {
 		return errors.New("live controller state/evidence must be separate absolute directories")
 	}
+	for _, check := range []func() error{p.validateLiveBudget, p.validateLiveArtifacts, p.validateSmokeVolumes, p.validateLiveSchedule} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateLiveBudget requires explicit bounds and one target and one resource
+// for each volume.
+func (p Plan) validateLiveBudget() error {
+	l := p.Live
 	b := p.Budget
 	if b.GuestMemoryBytes != 0 || b.CPUs != 0 || b.RestorationSeconds != 0 || b.HostHeadroomBytes <= 0 || b.DiskBytes <= 0 || b.IOBytes <= 0 || b.ArtifactBytes <= 0 || b.RetentionHours <= 0 || b.RuntimeSeconds <= 0 || b.RuntimeSeconds > 86400 || b.CleanupSeconds <= 0 || b.CleanupSeconds > 86400 || l.MaxOperations < 700*len(l.Volumes) || l.MaxOperations > 10000 || l.UID <= 0 || l.GID <= 0 || l.DeniedUID <= 0 || l.UID == l.DeniedUID {
 		return errors.New("live budgets/identities must be explicit and bounded; VM allocations and restoration are forbidden")
@@ -98,6 +119,11 @@ func (p Plan) validateLive() error {
 	if len(l.Volumes) == 0 || len(l.Volumes) > 3 || len(p.Targets) != len(l.Volumes) || len(p.Resources) != len(l.Volumes) || len(p.Steps) > 64 || len(p.Artifacts) > 32 {
 		return errors.New("live smoke requires one to three dedicated guest/volume/resource pairs")
 	}
+	return nil
+}
+
+func (p Plan) validateLiveArtifacts() error {
+	l := p.Live
 	artifacts := map[string]bool{}
 	for _, a := range p.Artifacts {
 		if !validID(a.ID) || artifacts[a.ID] || !cleanAbsolute(a.Path) || a.Version == "" || len(a.SHA256) != 64 || strings.Trim(a.SHA256, "0123456789abcdef") != "" {
@@ -113,11 +139,18 @@ func (p Plan) validateLive() error {
 	if l.Driver == l.Adapter {
 		return errors.New("live driver and deployment adapter must be distinct")
 	}
+	return nil
+}
+
+// validateSmokeVolumes refuses volumes that could be taken for one another. Every
+// export is "/", so server and port are what tells two volumes apart; they are
+// compared without the owner, because two hosts may use one host-only address.
+func (p Plan) validateSmokeVolumes() error {
+	l, b := p.Live, p.Budget
 	seen := map[string]bool{}
+	endpoints := map[string]bool{}
 	var size int64
 	for i, v := range l.Volumes {
-		t := p.Targets[i]
-		r := p.Resources[i]
 		prefix := "hfs-smoke-" + p.RunID + "-"
 		if !validID(v.ID) || !strings.HasPrefix(v.ID, prefix) || seen[v.ID] || seen[v.Guest] || !validID(v.Guest) || !validID(v.Owner) || v.Epoch == 0 || len(v.Replicas) < 2 || len(v.Replicas) > 4 || v.MaxBytes <= 0 || v.MaxBytes > b.DiskBytes-size {
 			return errors.New("live volumes require unique run-owned IDs, guest, owner, epoch, replicas and quota")
@@ -125,29 +158,51 @@ func (p Plan) validateLive() error {
 		seen[v.ID] = true
 		seen[v.Guest] = true
 		size += v.MaxBytes
-		replicas := map[string]bool{}
-		for _, node := range v.Replicas {
-			if !validID(node) || replicas[node] {
-				return errors.New("invalid replica set")
-			}
-			replicas[node] = true
+		if err := p.validateSmokeVolume(v, p.Targets[i], p.Resources[i]); err != nil {
+			return err
 		}
-		if !replicas[v.Owner] {
-			return errors.New("local primary must belong to replica set")
+		endpoint := net.JoinHostPort(v.NFSServer, strconv.Itoa(v.NFSPort))
+		if endpoints[endpoint] {
+			return fmt.Errorf("live volumes require different NFS servers or ports: %s is named twice", endpoint)
 		}
-		if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostMount != "/var/run/homelabfs/smoke/"+v.ID || v.Export != v.ID {
-			return errors.New("live mount and export paths must use the dedicated smoke namespace")
-		}
-		if t.Name != v.Guest || t.Host != v.Owner || t.InitialState != "Running" || t.Address == "" || t.Kernel == "" || t.Packages == "" {
-			return errors.New("live inventory must identify each already running Rocky guest and colocated FreeBSD owner")
-		}
-		if r.Name != v.ID || r.Kind != "smoke-volume" || r.Target != v.Guest || r.Location != v.GuestMount || r.MaxBytes != v.MaxBytes {
-			return errors.New("live resources must exactly match approved smoke volumes")
-		}
-		if pathOverlap(p.StateDir, v.GuestMount) || pathOverlap(p.EvidenceDir, v.GuestMount) || pathOverlap(p.StateDir, v.HostMount) || pathOverlap(p.EvidenceDir, v.HostMount) {
-			return errors.New("controller oracle/evidence must be outside smoke mounts")
-		}
+		endpoints[endpoint] = true
 	}
+	return p.checkSmokeEndpoints()
+}
+
+// validateSmokeVolume binds one volume to its replicas, guest, host and mount.
+func (p Plan) validateSmokeVolume(v SmokeVolume, t Target, r Resource) error {
+	replicas := map[string]bool{}
+	for _, node := range v.Replicas {
+		if !validID(node) || replicas[node] {
+			return errors.New("invalid replica set")
+		}
+		replicas[node] = true
+	}
+	if !replicas[v.Owner] {
+		return errors.New("local primary must belong to replica set")
+	}
+	if v.GuestMount != "/mnt/hfs-smoke/"+v.ID || v.HostDir != "/var/run/homelabfs/smoke/"+v.ID || v.Export != smokeExport {
+		return errors.New("live mount, host directory and export must use the dedicated smoke namespace")
+	}
+	if err := checkSmokeServer(v); err != nil {
+		return err
+	}
+	if t.Name != v.Guest || t.Host != v.Owner || t.InitialState != "Running" || t.Address == "" || t.Kernel == "" || t.Packages == "" {
+		return errors.New("live inventory must identify each already running Rocky guest and colocated FreeBSD owner")
+	}
+	if r.Name != v.ID || r.Kind != "smoke-volume" || r.Target != v.Guest || r.Location != v.GuestMount || r.MaxBytes != v.MaxBytes {
+		return errors.New("live resources must exactly match approved smoke volumes")
+	}
+	if pathOverlap(p.StateDir, v.GuestMount) || pathOverlap(p.EvidenceDir, v.GuestMount) || pathOverlap(p.StateDir, v.HostDir) || pathOverlap(p.EvidenceDir, v.HostDir) {
+		return errors.New("controller oracle/evidence must be outside smoke mounts")
+	}
+	return nil
+}
+
+// validateLiveSchedule accepts only the generated steps, within the budget.
+func (p Plan) validateLiveSchedule() error {
+	b := p.Budget
 	if len(p.Tests) != 9 {
 		return errors.New("baseline requires L01 through L09; L10 is mandatory cleanup")
 	}
