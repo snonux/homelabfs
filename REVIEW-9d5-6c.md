@@ -11,6 +11,7 @@
 - **U1 (`a7e9864d`): PASS, may be merged (it is on for every receiver).** W1 to W3 are for 6c5; see "U1".
 - **U1b (`57a56cc2`): PASS, may be merged (it is on for every receiver).** X1 is one sentence to correct before 6c5; see "U1b".
 - **6c4 (`fc93d4be`): PASS, may be merged (off by default).** X1 to X4 are closed. Y1 and Y2 before the key is used (6c5); see "6c4".
+- **6c5 design (`859d05fa`): BUILD AFTER CHANGES.** Z1 before 6c5d, Z2 to Z4 in 6c5c, Z5 with 6c5d. 6c5b is not needed for 6c5; see "6c5 design".
 
 # Design 6c
 
@@ -697,3 +698,96 @@ that this comes with `6d`/`6e`, or let the refusal at the start look.
 
 It merges with main without a conflict. My tests ran with `-race`, those of memory and rate without. Of the author's I ran `TestCheckpointMemory`.
 Not done: the full suite, the lab, a pass over 430 MB on a real disk, old software run on a version 2.
+
+# 6c5 design
+
+`859d05fa`, `Core-client-retirement.md`, "The view retires (6c5)" and its slices, held against the code of main (`6274bf4f`).
+Tests: branch `9d5-review-6c5-design-tests` (`0e0c9928`), `r9d56c5design_test.go`. They retire by hand, since nothing of 6c5 is built.
+
+**Verdict: BUILD AFTER CHANGES.** I found no way to lose an acknowledged write by the plan. Z1 stops all writing for good and must change before
+6c5d. The list:
+
+| | Change | Before |
+|---|---|---|
+| Z1 | a turn takes all claims up to K or does nothing; claims left over make a pass due | 6c5d |
+| Z2 | a damaged newest checkpoint is healed also after the store was opened again in the same lifetime | 6c5c |
+| Z3 | the manifest *before* the current one is healed too | 6c5c |
+| Z4 | the marks of the view do not go into a baseline of version 2 | 6c5c |
+| Z5 | the status says when a retired slot has no second disk any more, as far as A can know | 6c5d |
+| Z6 | corrections of the text | with the slices |
+| cut | 6c5b, and conditions 2 and 3 of 6c5a, leave 6c5 | now |
+
+## Findings
+
+**Z1. Claims that a turn leaves over can stay for ever, and then all writes stop** (`TestR9D56C5LeftoverClaims`). The design says: "If the memory role had not
+released a slot in 5, a later pass retires it without a new checkpoint". The code does not allow it. `Retire(K, ...)` drops the version at K as soon as a
+newer one is visible, whatever claims it was given, also none. After that `MarkBacking(K)` and `Retire(K)` answer `Stale` (`retainedCut`). The rest waits
+for a checkpoint at a higher K, and `due` wants 16 new slots for one.
+*Steps, as the test runs them:* the delivery of the copies is behind for a while. 60 slots, the memory role has released 1 to 5. The checkpoint at 60 is proven,
+and clients made 61 and 62 meanwhile. The turn retires 1 to 5. The role then releases all the others, and the next turn at 60 gets `Stale`. Seven more writes, then
+`NoSpace` after slot 69, with 64 claims. No pass is due before slot 76, and `unproven` does not call the room low, since it counts from the proven cut. Nothing
+changes until a restart, and a restarted A serves nothing.
+*It is not far-fetched.* The capture goes on within 5 ms after a copy arrives, but the role releases only at the next step of the catch-up, up to a
+second later. So a turn that comes before the release is the usual case. The stop needs about 48 claims left over: a delivery that was behind, or failed passes before.
+*Cure:* a turn retires all claims at or below K or calls nothing, no mark either; then K's version stays. The pass runs the role's release itself right before
+the turn. And a proven checkpoint with claims at or below its K still in the view makes a pass due, with or without new slots. The 16 slots alone must not decide any more.
+*With it:* a claim left over from an earlier turn lies in an artifact that 6c4b no longer decodes. E5 then has nothing to compare with. The producer keeps the hash of
+each whole claim that is not retired yet, taken when it decoded the artifact.
+
+**Z2. The healing of the newest checkpoint works only until the store is opened again** (`TestR9D56C5DamagedStoreDoesNotReopen`). `Open` refuses a damaged current manifest, a damaged
+`CURRENT` and an artifact of a wrong length. The design names this for `CURRENT` after a restart. But the same lifetime opens again too: after each `ErrUncertain`, and a
+failed rename of the *healing itself* is one. *Steps:* full view, the manifest at 63 is damaged; `Publish` writes it again, and the rename fails once with an I/O error.
+The next pass opens the store and gets `ErrCorrupt`, and so does every one after it, although the view has every claim and the disk works again. In the test new slots do not help either.
+*Cure:* a rename that puts right bytes under their own name is not uncertain: the name has the damaged file or the right one, and both are allowed. It fails the pass and leaves
+the store open. Only the rename to a *new* `CURRENT` stays uncertain. For that case the producer keeps the last known current checkpoint and gives it to the next `Open` of its lifetime.
+
+**Z3. The manifest before the current one is part of the proof (E4), and nobody heals it** (`TestR9D56C5DamagedPredecessor`). *Steps:* full view at 63, the checkpoint at 63 is written, and the manifest
+at 48 goes bad before the proof. `readBaseline` fails with "the one before it", so 63 is never proven, 49 to 63 are never retired, and no new slot can come.
+D7 lists baseline, claim artifact, manifest and `CURRENT` of the current checkpoint only. *Cure:* the producer keeps the bytes of both manifests in memory, a few kB, and
+puts each back under its name. Then the current manifest need not be made again either: the store has its bytes already (`Checkpoint.Object`).
+
+**Z4. A baseline at the same cut does not have the same bytes after a mark** (`TestR9D56C5MarksChangeTheBaseline`). The JSON part of version 2 carries the view's frontiers, with `Installed` and `Durable`.
+`MarkBacking(K)` changes them, so the baseline at K gets another name, and the healing "puts nothing back". The design names only a grown ledger as a cause. *When it hurts:* the marks
+are made, `Retire` fails, the view stays full, and the baseline goes bad. After a full retirement the next slot heals it. *Cure:* `WithRanges` leaves the
+two marks out, as it already evens out the states of the IDs. `TestCheckpointBytesAreTheSameAgain` must ask after a mark too. This changes bytes of version 2, so it comes before anybody uses the key.
+
+**Z5. Nothing says when a retired slot has only one disk left.** See answer 3. *Cure:* the status of A gets one line: the last retired slot, and when a pass last read all copies whole up to it.
+With a copy that is refused, failed or in conflict the line names the origin at once, also without a new slot. That O's disk is gone A cannot know, and the page should say so.
+
+**Z6. The text.**
+- Table 4 says that `Retire` keeps "K's version". It does so only while K is the visible cut.
+- Condition 1 covers the node whose view published. After a transition *another* node becomes A: its role state never published, and 6a is not asked there, so it builds an empty view beside the data. That is so today,
+  and no daemon wires it. If "the way over a transition" is to be refused, 6a's check belongs into `installChanging`.
+- Kill table: a row for the healing is missing (temporary file, rename, sync: the damaged file or the right one, `CURRENT` unchanged).
+- Condition 10: the list in memory needs the checkpoint's *cut* beside the ranges. `newClaims` holds the first new claim to it.
+- Condition 7 names `StartCatchUp`. `ReplicationConfig.Retention` is a second way to a trim (`startRetention`) and needs the same refusal.
+
+## The questions
+
+1. **"Safe without 6d and 6e if condition 1 is built first": true, for the node that is A.** I looked at every use of the claims. `Close`, and through it `reset`, `build` and `Replication.Close`, is the only guard that rests on them.
+   After a retirement the node closes cleanly and gives its lifetime back; the next one has a new launch, so it is not the sequencer, as after a kill. Not resting on the claims: fencing (its own flag, set before the view closes), CANCEL (queue and open slot
+   only), repeated requests (the ledger has state 3), repeated results (the answers table), reads at an old cut (the published history), a late frame (`isEvidence` asks the table once the claim is gone). Lag and status
+   use the ledger, not the claims. One more assumption of today does go: `due` and `unproven` take "proven" for "has room" (Z1).
+2. **The order is right.** E1 is asked in the turn. E2 to E5 are read before it, and a disk that goes bad in between is no worse than one that goes bad right after. So "the turn reads no disk" is safe, and reading under
+   the stream lock would hold up every client. *The cache:* the new artifact is read right after it was written, so that read practically always comes from memory and shows only that the
+   right bytes were handed over. What counts for the disk is the sync. It matters little, since the frames of the slot are on two disks beside it; the page should not call E4 a proof about the platter.
+3. **The loss table is right, two rows are missing.** *One file instead of a disk:* a bad frame in A's own stream. Today A's memory has it; afterwards the selection is still in the claim artifact (`Evidence.Proof`), but on the same disk.
+   *A's disk fails while A runs:* today the memory of A still has everything; afterwards only O's disk has the slot. The row "A's disk" can say both. *Two disks:* true for each retired slot at the moment of the turn: O synced fragment, choice and result
+   before its DURABLE, and A's copy was read. Grant and selection are on A's disk; O has the grant inside its fragment, and the selection nowhere unless its copy of A's stream has it.
+   *Later nobody says it.* A bad copy at A is found only by the next pass that is due, so never on a volume without new writes. The loss of O's disk is told by nobody.
+4. **Conditions 3 to 7: right, but not needed here,** see 7. If 6 is built one day: the store has one owner and `Open` takes a lock, makes directories and sweeps. A receiver that opens it beside the producer gets `ErrLocked`, and on B or C it would create one.
+   It needs a read without all that, and "no store" is not "does not open". **8 holds within Z2 to Z4.** It does not collide with a sweep (only at `Open`), nor with a lease or a pass (one lock in the store, one owner of the authority lease).
+   **10 holds:** the list is only a way to find the artifacts, each is still read, and it survives a new `Open`. 8 and 10 do not undo each other: 8 is for a view that still has the claims and no new slot, 10 for one with room.
+5. **The hash proves that the bytes are those that were decoded before by this process, and so every check of the bytes alone.** It does not prove the place of the artifact among its neighbours or its IDs in *this* ledger; the design makes those checks again, and that list is complete
+   against `EachClaim`. It also says nothing about a single claim, hence the hashes in Z1. What the producer keeps for it, up to 32,768 IDs, belongs into the reserved memory of condition 13.
+6. **Order and stopping.** 6c5a alone: harmless, today `Busy` refuses the same. 6c5b alone: changes every node, also without a key. A copy that O can never fill again stays lost there, and `usable` refuses it to every reader and trim; today it goes on. 6c5c alone:
+   good, and useful without the rest. 6c5d alone: safe with Z1. `FrameStore` then grows, but the volume ends at about 460 mutations; that bound falls with 6c6, so 6c5e must come before 6c6. 6c5e: fine. Claims need not go in the
+   order of their slots: the next checkpoints are whole (`TestR9D56C5GapsBetweenRetired`).
+7. **What can go.** *Conditions 2 to 6, so 6c5b and two thirds of 6c5a.* I asked for them in earlier reviews as conditions of 6c5; that was too early. A copy is opened once per install, in practice at the start of the daemon. A started A has a new launch and is
+   not the sequencer, so it releases and retires nothing. A cut end, a lost copy and a cut own stream therefore never meet a retirement. What they protect is the answer to somebody who asks *later* how far
+   a copy goes: that is 6e, 6d or `ad5`, and nobody asks today. Until then all of them fail closed and delete nothing. They become conditions of whichever comes first: 6e, a recovery that asks, or a trim.
+   *Also:* making the current manifest again (Z3). *Not to cut:* the whole reading of old artifacts in each pass. It retires nothing by itself, but D6 rests on it; measure it first.
+
+**Shorter order:** 6c4b, 6c5a (conditions 1 and 7), 6c5c, 6c5d, 6c5e.
+
+All five tests are green with `-race`. Not done: the full suite, the lab, Z2's failed rename itself (the healing is not built; the test opens the store again as `open` does after it), 6c4b, 6c6 and 6c7.
