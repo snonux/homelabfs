@@ -29,8 +29,9 @@ func (n namedObjects) same(m namedObjects) bool {
 // mutateNames looks before each try. After Unavailable, which says that nothing was
 // done, it looks again: only if a name has another object by now can a new request
 // succeed where the last one did not, so only then it asks again, as a new operation.
-// Else the denial had another reason, and the caller hears it. A call in doubt (IO) is
-// never repeated.
+// Else the denial had another reason, and the caller hears it. The new look is not older
+// than the plan that was denied: A publishes a slot to readers before it plans the next.
+// A call in doubt (IO) is never repeated.
 func (c *Client) mutateNames(call clientCall) fsapi.Result {
 	var last namedObjects
 	for try := range nameTries {

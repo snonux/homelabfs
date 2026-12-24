@@ -841,3 +841,33 @@ func TestClientNamesOnAFreshVolume(t *testing.T) {
 	c.writes(roleC, "a")
 	c.does(roleB, unlinkOf(root, "a"))
 }
+
+// The oracle knows RMDIR: a history with one passes, and fails with another answer.
+func TestClientNameHistoryOracle(t *testing.T) {
+	h := newHistory(t, 9791)
+	root := h.rootOf(roleC)
+	mkdir := func(parent fsapi.ObjectID, path, name string) {
+		h.calls(roleC, sim.ConcurrentIntent{Kind: "mkdir", Source: h.path(path), Mode: 0o755}, fsapi.Command{Operation: fsapi.Mkdir, Parent: parent, Name: name, Mode: 0o755})
+	}
+	mkdir(root, "d", "d")
+	h.d = h.objects["d"]
+	mkdir(h.d, "d/a", "a")
+	h.calls(roleB, sim.ConcurrentIntent{Kind: "rmdir", Source: h.path("d")}, rmdirOf(root, "d"))
+	h.calls(roleB, sim.ConcurrentIntent{Kind: "rmdir", Source: h.path("d/a")}, rmdirOf(h.d, "a"))
+	h.probes(roleB, "d")
+	limits := sim.ConcurrentLimits{States: 1_000_000}
+	if r := sim.CheckConcurrentHistory(t.Context(), h.trace, limits); r.Verdict != sim.ConcurrentPass || h.trace.Calls[2].Reply.Code != "not_empty" || h.trace.Calls[3].Reply.Code != "ok" {
+		t.Fatalf("%s: %s", r.Verdict, r.Reason)
+	}
+	for what, change := range map[string]func(*sim.ConcurrentTrace){
+		"another refusal":   func(w *sim.ConcurrentTrace) { w.Calls[2].Reply.Code = "type" },
+		"not removed":       func(w *sim.ConcurrentTrace) { w.Reads[0].Probe.Observed.Nlink = 3 },
+		"nothing was there": func(w *sim.ConcurrentTrace) { w.Calls[3].Reply.Status, w.Calls[3].Reply.Code = "rejected", "not_found" },
+	} {
+		wrong := h.trace.Clone()
+		change(&wrong)
+		if r := sim.CheckConcurrentHistory(t.Context(), wrong, limits); r.Verdict != sim.ConcurrentFail {
+			t.Errorf("%s: %s: %s", what, r.Verdict, r.Reason)
+		}
+	}
+}
