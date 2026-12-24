@@ -208,9 +208,6 @@ func (c *closure) data(ctx context.Context, header record.ControlHeader, ref rec
 		}
 	}
 	if ref.Kind == record.NormalFragmentKind {
-		// What may go is gone before the room is needed. What keeps a slot is reported
-		// by the catch-up, which asks again.
-		_ = c.releasePublished()
 		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
 			if !held { // one from before may be a slot's evidence
 				err = c.dropRefused(ref, err)

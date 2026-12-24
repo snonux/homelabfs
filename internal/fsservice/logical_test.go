@@ -185,6 +185,17 @@ func (f *logicalFixture) plan(cred fsapi.Cred, c fsapi.Command) Planned {
 }
 func (f *logicalFixture) stage(p Planned, node fsapi.UUID) (logicalview.Stage, record.Hash) {
 	f.t.Helper()
+	g := f.stageOf(p, node)
+	digest, err := f.view.Stage(f.t.Context(), g)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return g, digest
+}
+
+// stageOf is the candidate of p, not staged yet.
+func (f *logicalFixture) stageOf(p Planned, node fsapi.UUID) logicalview.Stage {
+	f.t.Helper()
 	a := f.config.Authority
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
@@ -213,11 +224,7 @@ func (f *logicalFixture) stage(p Planned, node fsapi.UUID) (logicalview.Stage, r
 			}
 		}
 	}
-	digest, err := f.view.Stage(f.t.Context(), g)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return g, digest
+	return g
 }
 func (f *logicalFixture) origin(g logicalview.Stage) *durableOrigin {
 	f.t.Helper()

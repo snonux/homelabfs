@@ -23,6 +23,9 @@ func (p clientWrites) Plan(ctx context.Context, o *logicalview.Observation, cred
 	if c.Operation != fsapi.Write || c.Handle != 0 {
 		return p.LogicalPlanner.Plan(ctx, o, cred, c, claim, allocation)
 	}
+	if err := p.AskLedger(claim); err != nil {
+		return fsservice.Planned{}, err // before the file's own errors
+	}
 	opened, err := p.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Open, Mount: c.Mount, Object: c.Object, Flags: fsapi.OpenFlags{Access: fsapi.WriteOnly}})
 	if err != nil {
 		return fsservice.Planned{}, err

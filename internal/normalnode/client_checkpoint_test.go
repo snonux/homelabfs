@@ -76,6 +76,7 @@ func newStoreDisk(t *testing.T, config vfs.Config) *gcDisk {
 
 // published is one checkpoint as a reader finds it on the disk.
 type publishedCheckpoint struct {
+	whole    baseline.Baseline
 	manifest record.ClosureCheckpoint
 	state    logicalview.RecoveryState
 	files    storage.Snapshot
@@ -113,7 +114,7 @@ func (c *clientWorld) chain(disk *vfs.Simulator) (out []publishedCheckpoint) {
 		if b, err = baseline.Decode(k.manifest, raw); err != nil {
 			break
 		}
-		k.state, k.files = b.State, b.Snapshot
+		k.state, k.files, k.whole = b.State, b.Snapshot, b
 		out, at = append(out, k), before
 	}
 	if err != nil {

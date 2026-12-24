@@ -79,6 +79,7 @@ LIVE = [
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, verdict built): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices."),
         ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
+        ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),

@@ -81,7 +81,11 @@ type Verifier interface {
 type Limits struct {
 	MaxSnapshotBytes, MaxClaimBytes                              int64
 	Versions, Claims, Handles, Readers, Dependencies, Identities int
-	Storage                                                      storage.Limits
+	// Ledger, zero by default, makes the ledger of operation IDs and objects a
+	// permanent one with room for this many of each: a refused request costs no entry,
+	// and a full ledger ends all writing. Zero, Identities bounds both.
+	Ledger  int
+	Storage storage.Limits
 }
 
 // Config transfers a verified complete baseline into owned RAM. All authority
@@ -185,9 +189,8 @@ type Store struct {
 	transaction       *TransactionReservation
 	chained           bool // a transaction chain owns the closure's order
 	claims            map[fsapi.UUID]Claim
-	used              map[fsapi.ObjectID]bool
-	identities        map[fsapi.UUID]uint8
-	allocations       map[fsapi.ObjectID]fsapi.UUID
+	ledger            ledger
+	declined          int // slots without an effect
 	handles           map[fsapi.OpenHandle]openHandle
 	nextHandle        fsapi.OpenHandle
 	readers           int

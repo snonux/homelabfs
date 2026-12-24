@@ -531,21 +531,29 @@ func (c *clientWorld) cancels() string {
 	return out.String()
 }
 
-// A releases what may go before it takes the next slot, without the catch-up's step.
-func TestReleaseBeforeAReservation(t *testing.T) {
+// No message of a client makes A look at its copies: that would hold up the one worker
+// of all its sessions (review, U2). The slots wait for the catch-up's step.
+func TestReleaseNotBesideAReservation(t *testing.T) {
 	w := newReleaseWorld(t, 9070)
+	cl := w.closureOfA()
+	holds := cl.copies.holds
+	cl.copies.holds = func(context.Context, []record.NormalRef) error {
+		t.Error("a write looks at A's copies")
+		return errInjected
+	}
 	for n := uint64(1); n <= 6; n++ {
 		w.writes(roleC, fmt.Sprint(n))
 		w.net.settle()
-		if held := w.held(); !slices.Equal(held, []uint64{n}) {
+		if held := w.held(); uint64(len(held)) != n {
 			t.Fatalf("after slot %d the slots %v are held", n, held)
 		}
 		w.feedAll()
 	}
+	cl.copies.holds = holds
+	w.releases("all six at the catch-up's step", false)
 }
 
-// The catch-up's step and a reservation may release the same slot at once. The one that
-// comes second has nothing to report.
+// Two calls may release the same slot at once. The one that comes second has nothing to report.
 func TestReleaseTwiceAtOnce(t *testing.T) {
 	w := newReleaseWorld(t, 9075)
 	w.writes(roleC, "one")

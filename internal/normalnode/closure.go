@@ -31,6 +31,7 @@ type closure struct {
 	frames         *sequencer.FrameStore
 	source         *fencedSource // A's journal, fenced on release
 	budget         *admission.Budget
+	answers        *admission.Lease // the memory of published (client_ledger.go), or nil
 	verifier       *verify.Verifier
 	serial         *SerialStream
 	published      *PublishedLog
@@ -142,6 +143,9 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	}
 	c.source = &fencedSource{source: src}
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
+		return err
+	}
+	if err = c.reserveAnswers(a); err != nil {
 		return err
 	}
 	if c.published, err = NewPublishedLog(c.carrier); err == nil && c.clients {
@@ -310,7 +314,14 @@ func (c *closure) release() bool {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
-	return c.view == nil || c.view.Close() == nil
+	if c.view != nil && c.view.Close() != nil {
+		return false
+	}
+	if c.answers != nil {
+		_ = c.answers.Release() // with the view the closure goes, and its table
+		c.answers = nil
+	}
+	return true
 }
 
 // release revokes the origin (waiting for its handlers) and fences the

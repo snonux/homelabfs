@@ -28,6 +28,19 @@ func clientRoles(r *normalnode.RoleConfig, cluster fsapi.UUID) {
 	copy(r.PermissionView[:], h[:])
 }
 
+// ledgerLimit is how many operation IDs, and how many objects, A's permanent ledger takes
+// before it ends all writing on the volume. A constant and no key: a volume whose ledger
+// is full cannot be opened by a larger number on one node.
+const ledgerLimit = 32768
+
+// retirementRoles gives A's view the permanent ledger of all_origin_retirement, and the
+// budget its room to be recovered: about 21 MB beside the 52 MB of the view.
+func retirementRoles(r *normalnode.RoleConfig) (err error) {
+	r.Limits.Ledger = ledgerLimit
+	r.Budget, err = serveBudget(96 << 20)
+	return err
+}
+
 // clientCheckpoints gives the checkpoint producer (key all_origin_checkpoints) its
 // disk and its log. The disk is the journal root through a handle of its own:
 // vfs.OS holds one lock over each rename and directory sync, so on the journals'

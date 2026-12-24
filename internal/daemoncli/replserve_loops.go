@@ -172,6 +172,7 @@ func (s *replicationServe) step(ctx context.Context) {
 	}
 	s.report("writes", fsapi.UUID{}, r.SlotWait())
 	s.report("answers", fsapi.UUID{}, r.AnswersFault())
+	s.reportLedger()
 	s.report("first write", fsapi.UUID{}, r.FirstWriteWait())
 	if ready != s.ready {
 		s.ready = ready

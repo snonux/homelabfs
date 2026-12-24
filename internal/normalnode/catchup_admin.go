@@ -34,7 +34,7 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 		return admin.ReplicationLag{}, fmt.Errorf("%w: no catch-up without an installed authority", ErrNotReady)
 	}
 	lag := boundedLag(r.delivery.observe())
-	lag.Retention = c.adminRetention(r)
+	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
 	return lag, nil
 }
 

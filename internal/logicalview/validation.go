@@ -22,13 +22,13 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if s.chained {
 		return fsapi.Unsupported // the next slot belongs to the transaction chain
 	}
-	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions || len(s.identities) >= l.Identities && s.identities[g.Claim] == 0 {
+	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions || len(s.ledger.ids) >= l.ledger() && s.ledger.state(g.Claim) == 0 {
 		return fsapi.NoSpace
 	}
 	if !g.Claim.Valid() || len(g.Intent) == 0 || int64(len(g.Intent)) > l.MaxClaimBytes || len(g.Operations) > 64 || len(g.Dependencies) > l.Dependencies {
 		return fsapi.Invalid
 	}
-	if s.identities[g.Claim] >= 2 {
+	if s.ledger.state(g.Claim) >= 2 {
 		return fsapi.Stale
 	}
 	if g.Slot.Authority != s.hash || g.Slot.Sequencer != s.config.Authority.Sequencer || !sameCut(g.Previous, s.selected.cut) || !s.validOrigin(g.Origin) || g.OriginLaunch.Node != g.Origin.Origin || !g.OriginLaunch.Incarnation.Valid() {
@@ -86,14 +86,14 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 				continue
 			}
 			id := c.After.Attr.Object
-			if s.used[id] {
-				if s.allocations[id] != g.Claim {
+			if claim, used := s.ledger.claimOf(id); used {
+				if claim != g.Claim {
 					return fsapi.Stale
 				}
 				continue
 			}
 			newAllocations[id] = true
-			if len(newAllocations) > l.Identities-len(s.used) {
+			if len(newAllocations) > l.ledger()-len(s.ledger.objects) {
 				return fsapi.NoSpace
 			}
 		}

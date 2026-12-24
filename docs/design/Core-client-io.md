@@ -517,14 +517,14 @@ acceptance need besides.
   selected and the origin's repeat ends it, as before.
 - *Without the client path* the table has the cuts alone, for readers, and nothing else changes.
 
-It is per authority, in RAM, and never drops an entry; until 6c3 the view's 63 slots bound it.
-**6c2, built**, key `all_origin_retirement`: the memory role releases a published slot whose frames are
-in A's own copy ([release](Core-client-release.md)). No limit falls yet.
+It is per authority, in RAM, never drops an entry, and is in the budget since 6c3. **Built, key
+`all_origin_retirement`:** 6c2, the memory role releases a published slot ([release](Core-client-release.md)); 6c3,
+the permanent ledger of IDs, which refused requests do not fill ([ledger](Core-client-ledger.md)). No limit falls yet.
 
 **For 6c.** Retire only through the cut of a *published* checkpoint: a claim retired before one
-holds it makes every later checkpoint refuse. `logicalview.Restore` refuses a baseline with
-carried claims (their IDs have state 3, it wants 2) and one with more claims than
-`Limits.Claims`; 6c or 6e must teach it both. The view gives up its claims, but the
+holds it makes every later checkpoint refuse. `logicalview.Restore` takes a baseline with
+carried claims (their IDs have state 3) only with the key (6c3), and refuses one with more claims than
+`Limits.Claims`; 6c4 must teach it that. The view gives up its claims, but the
 baseline does not, so each checkpoint grows with the volume's history. `Versions` in the
 baseline is K's alone.
 
@@ -534,7 +534,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 ## Remaining slices
 
 In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c2 are built.
+WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c3 are built.
 
 | # | Content | Proof |
 |---|---|---|
@@ -549,7 +549,7 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c2 
 
 1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
    order: 6c, `ad5` with 6e; 6d can go beside them.
-   **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps `used` too (every object ever created, at most 128, `identity.go` `ReserveIdentity`), so an ID ledger for claims alone does not lift the limit for CREATE; and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
+   **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
    **For 6e:** `internal/normalnode/transition_participant.go` calls `installChanging` without `Node.refuseEarlierData`; with `EmptyBaseline` that is an empty view again (A would grant nothing, since no node says that it looked). Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.

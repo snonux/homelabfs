@@ -50,9 +50,12 @@ func (o ownCopies) VerifyCoverage(c memory.Coverage) error {
 	return o.holds(context.Background(), c.Frames)
 }
 
-// releasePublished releases every slot of the memory role that may go. It must not run
-// inside serial.Sequence, because it reads the disk. The error is the first that is more
-// than a copy that is still behind.
+// releasePublished releases every slot of the memory role that may go. Only the catch-up
+// calls it, at each step. It reads the disk without a time limit, so it must run neither
+// inside serial.Sequence nor on the worker that handles A's sessions: a slow file of one
+// copy would hold up every node. The role has room for every claim of the view, so no
+// write waits for it. The error is the first that is more than a copy that is still
+// behind.
 func (c *closure) releasePublished() error {
 	if c.copies == nil {
 		return nil
@@ -66,7 +69,7 @@ func (c *closure) releasePublished() error {
 		err := c.recipient.Release(s.Grant, record.SourceCoverage{Stream: s.Result.Stream, Holder: c.copies.self, Through: s.Result.Sequence, Last: s.Result})
 		switch {
 		case err == nil, first != nil, errors.Is(err, receiver.ErrNotYet), errors.Is(err, ErrNotReady):
-		case errors.Is(err, memory.ErrState): // the other caller released it meanwhile
+		case errors.Is(err, memory.ErrState): // another call released it meanwhile
 		default:
 			first = fmt.Errorf("slot %d stays in A's memory role: %w", s.Slot.Serial, err)
 		}

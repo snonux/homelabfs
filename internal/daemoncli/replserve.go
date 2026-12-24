@@ -103,6 +103,7 @@ type replicationServe struct {
 	boot      *hostreg.Boot
 	ready     bool        // dial loop only
 	backoff   dialBackoff // dial loop only
+	ledger    ledgerLog   // dial loop only
 	faults    *faultLog   // what report logs
 }
 
@@ -159,6 +160,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	if err == nil && c.AllOriginClientIO {
 		clientRoles(s.roles, s.registry.Cluster())
+	}
+	if err == nil && c.AllOriginRetirement {
+		err = retirementRoles(s.roles)
 	}
 	if err == nil && c.AllOriginRetention {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
@@ -267,16 +271,21 @@ func serveRoles(journal *vfs.OS) (*normalnode.RoleConfig, error) {
 			return nil, err
 		}
 	}
-	config := admission.DefaultConfig()
-	pool := &config.Pools[admission.Recovery]
-	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
-	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = 64<<20, 64<<20
-	budget, err := admission.New(config)
+	budget, err := serveBudget(64 << 20)
 	if err != nil {
 		return nil, err
 	}
 	return &normalnode.RoleConfig{Committed: normalnode.EmptyBaseline{Limits: serveStoreLimits, MaxBytes: 1 << 20}, Trust: baselineOnlyTrust{},
 		Journals: normalnode.SegmentJournals{Backend: journal}, Journal: ids[0], PermissionView: ids[1], Budget: budget, Limits: serveViewLimits}, nil
+}
+
+// serveBudget is the serve path's budget, with recovery bytes for one volume.
+func serveBudget(recovery uint64) (*admission.Budget, error) {
+	config := admission.DefaultConfig()
+	pool := &config.Pools[admission.Recovery]
+	pool.Global.Bytes, pool.Global.OwnerRAM, pool.PerPeer.Bytes, pool.PerPeer.OwnerRAM = 128<<20, 128<<20, 128<<20, 128<<20
+	pool.PerVolume.Bytes, pool.PerVolume.OwnerRAM = recovery, recovery
+	return admission.New(config)
 }
 
 // baselineOnlyTrust is the serve path's trust delegate (owner default,
