@@ -123,3 +123,139 @@ Two tests hold today's gaps (`TestKnownGap…`, D1 and D2). They fail when a gap
 round.
 
 Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
+
+---
+
+# Second part: the recorded stop
+
+Reviewed: `mb5-recorded-stop` at `6366861c`: the text "Recorded stop" in `docs/spec/Fence-store.md`,
+`Broker.RecordedStop` and `VerifyRecordedStop`; compared with the takeover specs of `ad5-t2-specs` at
+`cb4a0a56`. Tests: `mb5-review-recorded-stop-tests` on top of `6366861c`. Report only.
+
+**Verdict: PASS with conditions.** I found no answer that is false about L. It can merge, because nothing
+calls it. E1 to E4 before a node relies on an answer. The cures of D1 and D2 were not pushed when
+I wrote this.
+
+## The questions in short
+
+| Question | Answer |
+|---|---|
+| Can the answer be true for L and still mislead? | Yes: about views (E3), about which launch L is (E4), and about the guard's continuity (E2) |
+| Another view of the same guest | It ended too, but no answer says so, and nothing refuses a node that assumes it (E3) |
+| A view moved after the stop, D2's case | The answer repeats the views of the first request for good. The broker looks at no inventory here (E3) |
+| A daemon's launch taken for a guest's | Refused if the incarnations differ, which is right. The text does not say that L is a guest's launch (E4) |
+| Store and copy put back together | The floor notices it only until the new history is longer than the lost one (E2) |
+| No answer ever again after one settled incident | **Not bearable as it is (E1):** the harmless incident that the runbook repairs ends all answers, also about later stops |
+| Does the text agree with the takeover specs? | In the aim yes. Seven differences, listed below |
+
+## Conditions, before a node uses it
+
+### E1. One settled incident ends all answers of a guest, and the rule counts the wrong thing
+
+1. The broker is killed between the tombstone and its copy: an ordinary kill, and nothing relied on
+   the write. The runbook lets a person finish exactly this one.
+2. The same request comes before the repair, as after any restart: `ErrIncident`, and an incident in the audit.
+3. The write is finished, the request comes again and COMPLETES. The first proof verifies.
+4. No recorded stop is given for this launch or for any later one of this guest. The audit only grows, so there
+   is no way out but a new store, key and guests.
+
+`TestKnownGapOneSettledIncidentEndsAllAnswers` shows it for this launch and three later ones. If nobody
+asks between 1 and 3, all answers come. The price: a second attempt that needs the record is
+`WAITING(close:<node>)` for good, and accept-loss cannot approve a missing exclusion away.
+
+The rule is also too weak: an incident that only `RecordedStop` or `CheckLaunch` met is written nowhere, and after
+the tombstone is put back the answers go on
+(`TestKnownGapAnIncidentThatNoRequestMetIsForgotten`).
+
+**Fix:** let only an incident count that was recorded **after** the COMPLETED of L's stop. The supervisor saw
+that stop end under records that agreed again. For an incident after it the refusal is right
+unless it was the interrupted write (`ErrInterrupted`), which the audit could name. A damaged store is no case
+for this rule: the runbook gives up such a store as a whole. And say in the text that only a request
+records an incident.
+
+### E2. The floor misses a store that was put back, once the new history is longer
+
+The text says that the floor notices store and copy put back together. `follows` accepts **any**
+higher revision:
+
+1. L stopped (revision 1), launch M granted (2), M stopped (3). The node accepts "M ended for good", floor 3.
+2. Store and copy are put back to revision 2. M is permitted again.
+3. Two more grants: revision 4. The node accepts the next answer about L.
+
+`TestKnownGapTheFloorMissesALongerHistory`: L's answer is still true, but M, which this node holds for ended
+for good, may run. Before step 3 the floor refuses, as the author's test shows.
+
+**Fix:** at least the text: the floor sees a put-back guard only while its revision is not higher.
+Better, let the answer carry a digest over the revocations in their order and their number; the node then sees that one
+is missing. The way of T2 (the present tombstone without its grant is the attested one) sees it too, but refuses
+after each further stop.
+
+### E3. The views are the first request's, and nobody compares them
+
+`VerifyRecordedStop` returns the first request, "whose views ended with the launch". Two holes:
+
+- **A wrong or corrected view.** The views rest on what a person said before the first stop. If
+  the inventory was corrected since, the answer still repeats the wrong view
+  (`TestKnownGapARecordedStopRepeatsAWrongView`, with the real inventory). D2 makes one proof wrong; this
+  makes it wrong for every later attempt. The cure of D2 does not help when the correction comes after the proof.
+- **A view that the proof does not name.** For a first proof `covers` refuses it. Here the node has no place to say which
+  views it means. "With all that ran in it" invites it to assume the rest, and `Exclude` in
+  `fullrestart` already does: it marks the cache domains of this route as covered without looking at a view.
+
+**Fix:** give `VerifyRecordedStop` the views that the node wants to close, and refuse any that the first request
+does not name. In the text: the views are the first inventory's word and the broker has not checked them
+again; the attempt compares them with its own inventory; and a view that is registered again after the stop,
+elsewhere or in a later launch of this guest, has not ended.
+
+### E4. The text does not say whose launch L is
+
+L is a **guest launch** here (node, incarnation and launch UUID, drawn by the guard). The route
+`guard-recorded-stop` excludes a predecessor launch, which is a **daemon launch** (node and the incarnation that
+`cluster.Start` draws). They are equal only if a person typed it so. The broker refuses a daemon's incarnation, so
+nothing false comes out. But a node that got its yes for the guest launch must not take it for a
+daemon launch without the join record of T2, which does not exist. Add it to "may not conclude".
+
+The section "Collateral inventory" on this branch still says that a daemon that started again has a new
+incarnation and is noticed. T2 has corrected that: it is not noticed.
+
+## Differences from the takeover specs (`cb4a0a56`)
+
+The T2 texts are part 8, "The guard after a recovery launch" (**G**) and "A proof belongs to one
+attempt" (**P**). The first three are shown by `TestAnswersThatTheTakeoverSpecsRefuse`.
+
+| # | T2 | Recorded stop | Which should hold |
+|---|---|---|---|
+| 1 | G: a higher revision only if nothing but recovery launches was added; one more revocation is no continuity | A later stop of another launch changes nothing about L | Recorded stop: L is still revoked, and the broker says so itself. G needs its rule, because there the node reads the tombstone alone. G should name the recorded stop as the way after a second stop |
+| 2 | P: the operation **that revoked L** is COMPLETED, and one that ended UNKNOWN gives no record | Some COMPLETED operation on L; the revoking one may have ended UNKNOWN | Recorded stop: the end was seen. Reword P |
+| 3 | G: an attested tombstone that held a grant is no continuity | Accepted. It arises when a recovery launch is granted while L's stop is UNKNOWN | True about L. But a later launch was then granted **before** L's end was seen, which the route in part 4 excludes by its words. Decide it in one place |
+| 4 | P: verified for the new **promise** | Bound to run, attempt and nonce; no promise in it | Either is enough if an attempt has one promise. T2 must say that the attempt's UUID stands for it, or the question carries the promise's digest |
+| 5 | P: a new attempt takes over nothing that the old one **proved**, no attestation | The node needs the first attestation, checks it and takes its views | The texts contradict each other. The recorded stop needs the old proof as a part; T2 has to allow exactly that, without the views (E3) |
+| 6 | Join record between guest launch and daemon launch | Not mentioned | T2 (E4) |
+| 7 | G: store and copy readable and equal | The text says "the records agree". The code compares the copy only if the broker was built with one (`WithCopy`) | T2: name the copy in the text, and let the broker process refuse to run without it |
+
+They agree on this: the first check stays strict; a guest already stopped is not stopped again; a stop that ended
+UNKNOWN, or that nobody watched, gives nothing; and no step without the broker's answer. Part 9 of T2
+says that a recorded attestation "still verifies" after a recovery launch, while this branch says that
+`Current` stays strict. Both are meant, for different checks; one sentence should say so.
+
+## Remarks, no condition
+
+- **A new enrolment ends all answers too.** Another allowlist, such as for one changed guest configuration, refuses
+  every earlier stop. That is the safe side, but a closure that waits for such an answer then waits for good.
+  The runbook should say: no new allowlist while an attempt is open.
+- "Accepts it once" and "keeps the nonce on disk" are the caller's duty; the function cannot see it. The slice that asks has to
+  test both.
+- What I tried in reading and found sound: the answer is signed under a context of its own, no attestation verifier takes it, and
+  the question is repeated whole. An open operation of a later launch only delays the answer.
+
+## Checks of the second part
+
+| Check | Result |
+|---|---|
+| My 5 tests, with `-race`, twice | pass |
+| `python3 tools/quickset.py` on `6903b4f7` | running when this was pushed |
+
+Four tests hold gaps (`TestKnownGap…`: two for E1, one each for E2 and E3). `TestAnswersThatTheTakeoverSpecsRefuse`
+holds differences and no gap.
+
+Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
