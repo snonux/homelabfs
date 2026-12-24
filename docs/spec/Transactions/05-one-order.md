@@ -1,7 +1,7 @@
 # Cross-volume transactions, part 5: one order for ordinary and phase grants (r15 slice 4)
 
 Status: text of 2026-12-24 with the wording of its reviews (F1 to F8, C1 to C5);
-part 4a is built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
+parts 4a and 4b are built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
 holds. Each choice is
 *decided under the owner's delegation; the owner may override.*
 
@@ -109,13 +109,32 @@ holds. Each choice is
      process, and builds no second Machine under that authority, after any slot and also
      when the closure was dropped (item 5); its two copies of the generation take the
      base. Needs 4a. Without a run each keeps today's result.
+     Decided while building: the switch is `verify.Transactions.Runs`, off by default;
+     a verifier without it answers `STALE` for a predecessor above the visible cut. The
+     view asks through `logicalview.Descender`. The proof (`record.VerifyTxnUnseen`)
+     lists the phases without an effect; what it does not know counts as an effect.
+     Where evidence is missing or a commit is not in the view, the write keeps its place
+     and each `Step` gives an error; nothing is granted, and only `DenyWaiting` answers it (4d says when). If the view moved
+     between plan and candidate, the write is answered `BUSY`. `Capture` refuses any
+     phase grant, also below the cut. `errSpent` holds after a poisoned Machine too, and
+     it is the one new rule that acts with runs disabled: it refuses a second Machine
+     also where `errHeld` and `errGone` no longer do.
+     *Not in 4b:* one view that takes both ordinary candidates and transactions (4d); a
+     restored view whose claims follow phase slots, and the base of a restored table of
+     answers (slice 5).
    - *4c, M:* item 6 in both memory roles, and B's word that it knows it. Needs 4a.
      `memory.checkOrder` stays as it is with runs disabled.
    - *4d, the joining:* the exported switch, `ClaimTransactionOrder` no longer shuts
      out ordinary writes, and the engine's own serials go in the same merge; the
      simulation of mixed histories. The service names the session of each request, and
      4d says who keeps a successor's Machine from granting a write before its first run
-     is submitted. Needs 4b and 4c.
+     is submitted. A write at the head that gets an error at each `Step` (4b) is answered
+     by A's own look at the holder (`normalnode`, `checkHolder`), also when nothing drains:
+     `slotHolderWait` (5 s) after it first failed, plus at most a tenth, it gets `BUSY`
+     through `DenyWaiting`, and what is queued behind it `UNAVAILABLE`. None of them had a
+     grant. After that a new write is tried once and refused at once, until a proof
+     succeeds, and `SlotWait` names the reason. With runs disabled nothing of this acts,
+     and a write that waits for room waits as today. Needs 4b and 4c.
    - *Slice 5:* `Recover` reads a mixed chain, chooses its one `Baseline` and gives
      the successor's base. Until then a base below the recovered generation is
      refused.

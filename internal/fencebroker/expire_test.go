@@ -53,12 +53,13 @@ func TestExpiredOperationsEndByThemselves(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.restart()
-		if err := r.withoutPlan().EndExpired(t.Context()); err != nil { // too early: gives a lost state its start
-			t.Fatalf("%d writes: %v", writes, err)
-		}
+		early := r.withoutPlan().EndExpired(t.Context()) // too early: gives a lost state its start
 		ops, err := readOperations(r.store)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if exit := ops[0].state.Step == StepObserved; exit != errors.Is(early, ErrBinding) || !exit && early != nil {
+			t.Fatalf("%d writes: %v", writes, early) // a recorded exit asks for its plan at once
 		}
 		was := ops[0].state.Step
 		seen[was]++
@@ -100,8 +101,8 @@ func TestExpiredOperationsEndByThemselves(t *testing.T) {
 	}
 }
 
-// One guest's contradiction stops neither the end of another guest's operation nor fills the
-// audit with every call.
+// One guest's contradiction does not stop the end of another guest's operation, and it is
+// recorded once, not with every call.
 func TestEndExpiredBesideAnIncident(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -125,7 +126,7 @@ func TestEndExpiredBesideAnIncident(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := countEvents(r, EventIncident); n != 0 {
+	if n := countEvents(r, EventIncident); n != 1 {
 		t.Errorf("%d incidents written", n)
 	}
 	if err := r.b.CheckLaunch(uid(0x11), codec.NodeLaunch{Node: uid(0x21), Incarnation: uid(0xe0), Launch: uid(0xe8)}); err != nil {
@@ -158,7 +159,7 @@ func TestEachProofIsLookedAt(t *testing.T) {
 		stored := len(proofs) == 1
 		met[stored]++
 		r.exec.inventoryErr = errGone
-		res, err := r.b.Submit(t.Context(), raw)
+		res, err := r.submitTwice(raw)
 		if err != nil || (res.Outcome == Completed) != stored {
 			t.Fatalf("%d writes, stored %v: %+v %v", writes, stored, res, err)
 		}
@@ -168,7 +169,7 @@ func TestEachProofIsLookedAt(t *testing.T) {
 		if stored {
 			continue
 		}
-		if proofs, err := r.store.List("attest/"); err != nil || len(proofs) != 0 || countEvents(r, EventRefused) != 1 {
+		if proofs, err := r.store.List("attest/"); err != nil || len(proofs) != 0 || countEvents(r, EventRefused) != 2 {
 			t.Errorf("%d writes: %v %v", writes, proofs, err)
 		}
 		r.exec.inventoryErr = nil

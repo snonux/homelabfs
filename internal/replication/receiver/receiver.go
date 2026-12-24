@@ -178,6 +178,8 @@ type Receiver struct {
 	strays    []string
 	aside     []SetAside
 	kept      []KeptAside
+	noted     map[record.OriginStream]bool // the note of a loss is durable (lostnote.go)
+	doubt     bool                         // see NoteDoubt
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -187,7 +189,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, noted: map[record.OriginStream]bool{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -318,6 +320,9 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	c.src = src
 	if err := r.reconcile(ctx, c); err != nil {
 		c.state, c.err = StateFailed, err
+		return c, err
+	}
+	if err := r.noteOpened(ctx, c); err != nil {
 		return c, err
 	}
 	q, err := listNames(ctx, r.cfg.Backend, quarantineRoot+"/"+streamSuffix(s))

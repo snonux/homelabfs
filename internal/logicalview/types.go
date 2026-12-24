@@ -74,6 +74,14 @@ type Verifier interface {
 	Check(context.Context, Check) error
 }
 
+// Descender is a Verifier that can prove more about a predecessor than that it is the
+// visible cut: that no slot between them changed an image. Then the view stages on its
+// visible image and names head as the predecessor. visible is nil before the first cut.
+// It is called as Check is.
+type Descender interface {
+	Descends(ctx context.Context, visible, head *record.SelectedRef) error
+}
+
 // Limits bound a preallocated admission arena. MaxSnapshotBytes counts complete
 // closure catalog encoding plus all logical payload bytes (including holes).
 // Four extra snapshot slots cover candidate/temporary copies; recovery has its

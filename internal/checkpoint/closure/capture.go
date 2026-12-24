@@ -78,7 +78,13 @@ func newIndex(v View) (*index, error) {
 	ix := &index{frames: map[record.NormalRef][]byte{}, selections: map[record.NormalRef]record.SlotSelection{}, grants: map[record.NormalRef]record.NormalGrant{},
 		choices: map[record.NormalRef]record.OriginChoice{}, results: map[record.NormalRef]record.NormalRef{}}
 	for _, s := range v.Streams { // in order: of two results for one selection the later counts
+		if s.Read != nil && s.Read.phase != nil {
+			return nil, phaseSlot(*s.Read.phase)
+		}
 		err := s.each(func(ref record.NormalRef, raw []byte) error {
+			if txnRange(ref.Kind) {
+				return phaseSlot(ref)
+			}
 			r, err := record.DecodeNormal(raw)
 			if err != nil {
 				return err
@@ -92,6 +98,13 @@ func newIndex(v View) (*index, error) {
 		}
 	}
 	return ix, nil
+}
+
+// phaseSlot refuses a capture over a phase grant of a transaction or its setup
+// (docs/spec/Transactions/05-one-order.md, item 2). A manifest maps ordinary slots only:
+// it would leave the grant out without a word, and a trim or a handover would rely on it.
+func phaseSlot(ref record.NormalRef) error {
+	return refuse(RuleDecisions, "a capture cannot carry the phase grant of kind %d at %d of origin %s yet", ref.Kind, ref.Sequence, ref.Stream.Origin)
 }
 
 func (ix *index) add(ref record.NormalRef, payload any) {
@@ -109,7 +122,7 @@ func (ix *index) add(ref record.NormalRef, payload any) {
 }
 
 // Capture builds the closure checkpoint manifest for K from a committed
-// view, then runs Verify (with every view stream as the obligation
+// view. It refuses a view with phase grants. It then runs Verify (with every view stream as the obligation
 // inventory) and VerifyFrames, so a returned manifest has passed both.
 func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 	ix, err := newIndex(v)

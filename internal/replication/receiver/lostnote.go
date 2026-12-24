@@ -1,0 +1,205 @@
+package receiver
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// The note of a loss (task 9d5, way 1 and condition P3 of docs/design/Core-client-release.md,
+// "How a loss ends"). A disk that lost confirmed frames of a journal can have lost later ones
+// too, and once the confirmed ones are back nothing else would show that. So the note is
+// durable before the copy takes the first frame again. It is written for every journal on the
+// disk, since the same fault can have taken the end of each. It stays for good, one for each
+// journal: journal-witness reads it, and that node's witness for the journal is never clean any more.
+
+// lossNote is the file in lostRoot/<stream>. Its name is all that counts; the text is for people.
+const lossNote = "lost"
+
+// lostBehind returns the highest confirmed frame behind the end of c, 0 if there is none. A
+// missing frame within the copy is no such loss: a read failed, or another frame is there.
+func (c *copyState) lostBehind() (last uint64) {
+	for _, ref := range c.missing {
+		if ref.Sequence > c.through {
+			last = max(last, ref.Sequence)
+		}
+	}
+	return last
+}
+
+// noteLoss makes the notes durable, for every journal on the disk: what was lost with these
+// frames can be the last frame of any of them, which no checkpoint names yet. Without all of
+// them the copy may take no frame, so an error closes it until the next Open. It keeps
+// lacking the frames until then, so a start that dies between two notes is followed by one
+// that finds the loss again.
+func (r *Receiver) noteLoss(ctx context.Context, c *copyState, confirmed uint64) error {
+	text := fmt.Sprintf("This disk lost confirmed frames. Its copy of journal %s ended at frame %d, and this node had confirmed frame %d.\n", c.stream.Journal, c.through, confirmed)
+	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		return c.unnoted(err)
+	}
+	return nil
+}
+
+func (c *copyState) unnoted(err error) error {
+	c.state, c.err = StateFailed, fmt.Errorf("receiver: the loss of confirmed frames cannot be noted, so the copy takes none: %w", err)
+	return c.err
+}
+
+// noteAll notes the journals that lie on this disk, and more. The present own journal is among
+// them if it has a frame. One that begins later has no note.
+func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.OriginStream) error {
+	streams, err := r.journalsHere(ctx)
+	if err != nil {
+		return err
+	}
+	streams = slices.AppendSeq(append(streams, more...), maps.Keys(r.streams)) // also one whose directory is gone
+	for _, s := range slices.AppendSeq(streams, maps.Keys(r.departed)) {
+		if err := r.writeLossNote(ctx, s, text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Receiver) writeLossNote(ctx context.Context, s record.OriginStream, text string) error {
+	if r.noted[s] {
+		return nil
+	}
+	dir := lostRoot + "/" + streamSuffix(s)
+	if err := mkdirAll(ctx, r.cfg.Backend, dir); err != nil {
+		return err
+	}
+	names, err := listNames(ctx, r.cfg.Backend, dir)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(names, lossNote) { // of an earlier loss, or of a start that died before the sync
+		err = r.cfg.Backend.SyncDir(ctx, dir)
+	} else {
+		err = publish(ctx, r.cfg.Backend, dir, lossNote, []byte(text), nil)
+	}
+	if err == nil {
+		r.noted[s] = true
+	}
+	return err
+}
+
+// journalsHere lists every copy on this disk and every own journal that has a file, whatever
+// the volume, the epoch and the origin.
+func (r *Receiver) journalsHere(ctx context.Context) ([]record.OriginStream, error) {
+	copies, err := r.streamsBelow(ctx, replicaRoot, nil)
+	if err != nil {
+		return nil, err
+	}
+	own, err := r.streamsBelow(ctx, originRoot, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range own {
+		names, err := listNames(ctx, r.cfg.Backend, segment.OriginDirectory(s))
+		if err != nil {
+			return nil, err
+		}
+		if len(names) > 0 {
+			copies = append(copies, s)
+		}
+	}
+	return copies, nil
+}
+
+// streamsBelow lists the streams with a directory in the tree root; path are the names on the
+// way there. A name that is on no way to a stream is passed over, the evidence of cut writes
+// for example.
+func (r *Receiver) streamsBelow(ctx context.Context, root string, path []string) (out []record.OriginStream, err error) {
+	const names = 7 // cluster, volume, generation, configuration, epoch, origin, journal
+	if len(path) == names {
+		s, ok := streamAt(path)
+		if ok {
+			out = append(out, s)
+		}
+		return out, nil
+	}
+	entries, err := listNames(ctx, r.cfg.Backend, strings.Join(append([]string{root}, path...), "/"))
+	for _, name := range entries {
+		if _, bad := parseUUID(name); bad != nil && len(path) != 4 {
+			continue
+		}
+		below, err := r.streamsBelow(ctx, root, append(slices.Clone(path), name))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, below...)
+	}
+	return out, err
+}
+
+// streamAt reads the path that streamSuffix gives.
+func streamAt(path []string) (s record.OriginStream, ok bool) {
+	if _, err := fmt.Sscanf(path[4], "e%d", &s.Epoch); err != nil {
+		return s, false
+	}
+	for i, id := range []*record.UUID{&s.Cluster, &s.Volume, &s.Generation, &s.Configuration, nil, &s.Origin, &s.Journal} {
+		if id == nil {
+			continue
+		}
+		var err error
+		if *id, err = parseUUID(path[i]); err != nil {
+			return s, false
+		}
+	}
+	return s, streamSuffix(s) == strings.Join(path, "/")
+}
+
+// NoteLost is for a loss that only the caller can see: a closure checkpoint covers s up to the
+// frame confirmed, and no receiver checkpoint names one so far. If the copy ends before it, the
+// loss is noted. The caller lets no frame in before that.
+func (r *Receiver) NoteLost(ctx context.Context, s record.OriginStream, confirmed uint64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.state(s)
+	if c.err != nil || c.gated || c.through >= confirmed {
+		return c.err
+	}
+	return r.noteLoss(ctx, c, confirmed)
+}
+
+// NoteDoubt is for a caller that cannot read what else this node confirmed: any copy may have
+// lost frames, and nothing would show it later. So all journals are noted as after a loss, and
+// each copy that r makes from now on before it takes a frame, since the directory of a copy can
+// be what was lost. If that fails, no open copy takes a frame until the next Open. The caller lets
+// no frame in before this returns.
+func (r *Receiver) NoteDoubt(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.doubt = true
+	err := r.noteAll(ctx, doubtText)
+	if err == nil {
+		return nil
+	}
+	for _, c := range r.streams {
+		if c.err == nil {
+			_ = c.unnoted(err)
+		}
+	}
+	return err
+}
+
+const doubtText = "What this node confirmed could not be read when its copies were opened, so whether it lost frames is not known.\n"
+
+// noteOpened writes the notes that c needs before it takes a frame.
+func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
+	if last := c.lostBehind(); last > 0 {
+		return r.noteLoss(ctx, c, last)
+	}
+	if r.doubt {
+		if err := r.writeLossNote(ctx, c.stream, doubtText); err != nil {
+			return c.unnoted(err)
+		}
+	}
+	return nil
+}

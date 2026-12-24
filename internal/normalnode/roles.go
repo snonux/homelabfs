@@ -165,9 +165,10 @@ type roleState struct {
 	producer atomic.Pointer[checkpointer]
 
 	mu      sync.Mutex
-	closure *closure   // A's closure state of the last built authority
-	held    []*closure // released closures whose view still retains claims
-	gone    bool       // a released view had published: build refuses for good (errGone)
+	closure *closure             // A's closure state of the last built authority
+	held    []*closure           // released closures whose view still retains claims
+	gone    bool                 // a released view had published: build refuses for good (errGone)
+	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
 }
 

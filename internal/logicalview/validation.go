@@ -11,6 +11,17 @@ import (
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
+// descends asks the verifier about a predecessor above the visible cut: phase slots,
+// which this view never sees, may lie between. Any other predecessor is stale.
+func (s *Store) descends(ctx context.Context, previous *record.SelectedRef) error {
+	d, ok := s.config.Verifier.(Descender)
+	if !ok || previous == nil || !validCut(*previous) || previous.Slot.Authority != s.hash || previous.Slot.Sequencer != s.config.Authority.Sequencer ||
+		s.selected.cut != nil && previous.Slot.Serial <= s.selected.cut.Slot.Serial {
+		return fsapi.Stale
+	}
+	return d.Descends(ctx, cloneCut(s.selected.cut), previous)
+}
+
 func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -34,15 +45,20 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if s.ledger.state(g.Claim) >= 2 {
 		return fsapi.Stale
 	}
-	if g.Slot.Authority != s.hash || g.Slot.Sequencer != s.config.Authority.Sequencer || !sameCut(g.Previous, s.selected.cut) || !s.validOrigin(g.Origin) || g.OriginLaunch.Node != g.Origin.Origin || !g.OriginLaunch.Incarnation.Valid() {
+	if g.Slot.Authority != s.hash || g.Slot.Sequencer != s.config.Authority.Sequencer || !s.validOrigin(g.Origin) || g.OriginLaunch.Node != g.Origin.Origin || !g.OriginLaunch.Incarnation.Valid() {
 		return fsapi.Stale
 	}
+	if !sameCut(g.Previous, s.selected.cut) {
+		if err := s.descends(ctx, g.Previous); err != nil {
+			return err
+		}
+	}
 	serial := uint64(1)
-	if s.selected.cut != nil {
-		if s.selected.cut.Slot.Serial == math.MaxUint64 {
+	if g.Previous != nil {
+		if g.Previous.Slot.Serial == math.MaxUint64 {
 			return fsapi.NoSpace
 		}
-		serial = s.selected.cut.Slot.Serial + 1
+		serial = g.Previous.Slot.Serial + 1
 	}
 	if g.Slot.Serial != serial {
 		return fsapi.Stale

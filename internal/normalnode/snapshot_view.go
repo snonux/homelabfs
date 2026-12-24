@@ -98,6 +98,9 @@ func (s SnapshotGate) cut(ctx context.Context, id record.UUID) (_ SnapshotCut, o
 		if !r.snapshot.held(s.owner) || !cl.machine.Quiescent() {
 			return errors.New("normalnode: snapshot cut outside a closed, drained gate")
 		}
+		if cl.gaveRun() {
+			return errCutRuns
+		}
 		if out.Cut, ok = cl.published.Newest(); !ok {
 			return errors.New("normalnode: nothing is published, so there is no cut to capture")
 		}

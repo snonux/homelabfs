@@ -193,17 +193,17 @@ are further keys allowed only with `all_origin:true` and read only by
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
   slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
-  and only when all run this version. A grants the first write only after every node of the
-  authority told it that its disk holds no earlier data; one without the key never does, and
-  A's log names it. From then on A serves the other nodes without B. It refuses writes
+  calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
+  A grants the first write once every node of the authority said that its disk holds no earlier data
+  (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
-  For disposable data only; an authority takes at most 63 mutations.
+  For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does. `replication-lag` does not show it.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory

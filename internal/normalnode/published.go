@@ -27,6 +27,8 @@ type PublishedLog struct {
 	// that asks again. Only the client path sets it, before the first slot; without
 	// it the entries have the cuts alone.
 	frames sequencer.Frames
+	// base is Machine.Base, or nil for 0.
+	base func() uint64
 	// unfinished is the first entry that did not become complete, or nil.
 	unfinished atomic.Pointer[error]
 }
@@ -44,6 +46,14 @@ func NewPublishedLog(next sequencer.Network) (*PublishedLog, error) {
 	return &PublishedLog{next: next}, nil
 }
 
+// generations is what a generation has beyond the serial of its slot.
+func (p *PublishedLog) generations() uint64 {
+	if p.base == nil {
+		return 0
+	}
+	return p.base()
+}
+
 // Published records the visible cut, then sends. A resend of the same
 // certificate is recorded once; a send error keeps the record, since the
 // Machine resends the exact message.
@@ -56,7 +66,7 @@ func (p *PublishedLog) Published(ctx context.Context, to record.Launch, m record
 		return err
 	}
 	err := p.next.Published(ctx, to, m)
-	if a := p.complete(m.Visible.Slot.Serial); a != nil && a.published() == m {
+	if a := p.complete(m.Visible.Slot.Serial); a != nil && a.published(p.generations()) == m {
 		return nil
 	}
 	return err
@@ -90,13 +100,13 @@ func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.Mem
 		if done.grant.ref() != a.Grant {
 			return false, nil
 		}
-		return true, p.next.Published(ctx, to, done.published())
+		return true, p.next.Published(ctx, to, done.published(p.generations()))
 	}
 	cut, ok := p.PublishedAt(a.Slot.Serial)
 	if !ok || open || a.Phase != resultPhase || cut.Slot != a.Slot {
 		return false, nil
 	}
-	return true, p.next.Published(ctx, to, record.Published{Grant: a.Grant, Selected: cut, Result: a.Target, Visible: cut, Generation: cut.Slot.Serial})
+	return true, p.next.Published(ctx, to, record.Published{Grant: a.Grant, Selected: cut, Result: a.Target, Visible: cut, Generation: p.generations() + cut.Slot.Serial})
 }
 
 // Reply forwards a REQUEST reply.

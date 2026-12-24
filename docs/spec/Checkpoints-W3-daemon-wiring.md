@@ -104,8 +104,8 @@ that has the missing frames sends them again. It stays LOST until the confirmed
 frame is there with its hash: no reader, no trim, no `Holds`
 ([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
 One that cannot send them any more does not end it, and no daemon resyncs yet: until then such a copy stays LOST, and on A the volume stops
-taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-proposal-nothing-of-it-is-built)
-says how it may end. A stream that does not open is not read ("Earlier streams").
+taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal)
+says how it may end. A stream that does not open is read only if nothing but its last write is cut off ("Earlier streams").
 
 ## Trims
 
@@ -184,7 +184,7 @@ REQUEST_REPLY. No other node hears of it and no journal has it.
 
 | State | When | O takes it as |
 |---|---|---|
-| `DENIED` with a code | (without a hold) the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`) | final |
+| `DENIED` with a code | (without a hold) the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`), the plan is not what was asked (`Unavailable`: look again, then ask again) | final |
 | `BUSY` | a hold of a capture or an install, asked before the ledger: under it an ID that the ledger knows hears `BUSY` too, not `Stale`; no room for the request in A's admission budget | final |
 | `UNSUPPORTED` | the plan does not know the operation | final |
 | `QUEUED`, `BOUND`, `ID_CONFLICT`, `RETIRED_ID` | A never sends them today | nothing: the operation stays in doubt |
@@ -199,7 +199,7 @@ the session. So does an ID that A has queued or granted: a denial would deny wha
 
 - that a frame is gone, durable, covered or not needed. A denial names no frame, and no trim, checkpoint,
   release or survey may read one;
-- that the *ID* never had an effect: `Stale` says the opposite. Only this submission had none;
+- that the *ID* never had an effect: `Stale` says the opposite with the permanent ledger, and without it also of an ID that was refused after its plan. Only this submission had none;
 - anything about another operation, or that A has room, now or later.
 
 A grant that comes all the same is a fault of A: O refuses it, which ends the session. The slot stays open, so **the
