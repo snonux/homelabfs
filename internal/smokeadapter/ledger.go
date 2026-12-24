@@ -76,11 +76,12 @@ func (l ledger) begin(r sentRecord) (*sending, error) {
 		return nil, refused("another adapter is sending to this volume: %w", err)
 	}
 	key, err := l.admit(r)
+	admitted := &sending{path: filepath.Join(l.dir, endedPrefix+key), lock: lock}
 	if err != nil {
-		_ = lock.Close()
+		admitted.release()
 		return nil, err
 	}
-	return &sending{path: filepath.Join(l.dir, endedPrefix+key), lock: lock}, nil
+	return admitted, nil
 }
 
 // admit looks and writes the record of the start. The caller holds the lock.
@@ -123,7 +124,12 @@ func (s *sending) end(r endedRecord) error {
 }
 
 // release lets other adapters look. Without a recorded end they are stopped by that.
-func (s *sending) release() { _ = s.lock.Close() }
+// It unlocks before it closes: a child of this process that is between fork and exec
+// has a copy of the file, and with a close alone would keep the lock.
+func (s *sending) release() {
+	_ = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
+	_ = s.lock.Close()
+}
 
 // refused is an error with nothing sent, or with a known end.
 func refused(format string, args ...any) error {
