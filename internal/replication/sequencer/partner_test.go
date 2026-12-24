@@ -450,31 +450,53 @@ func TestTheFirstWordOfAnOrderMadeAgain(t *testing.T) {
 	p.run(nil)
 }
 
-// What A reads back must be what it wrote.
+// What A reads back must be what it wrote: neither the certificate of another slot nor
+// another one for the same slot with the same predecessor.
 func TestAReadsBackOnlyItsOwnCertificates(t *testing.T) {
-	p := newPair(t)
-	p.word()
-	p.writes(sequencer.MaxUnseen)
-	chain := p.chain()
-	wrong := swapped{p, chain[5].selected.Certificate, chain[6].selected.Certificate}
-	p.machine.ReadFrom(wrong)
-	if part, err := p.machine.NextPart(); !errors.Is(err, sequencer.ErrLost) || part != nil {
-		t.Fatalf("%d certificates, %v", len(part), err)
+	for name, forge := range map[string]func(*pair, []placed) []byte{
+		"another slot": func(p *pair, chain []placed) []byte {
+			raw, _ := p.frames.Frame(chain[6].selected.Certificate)
+			return raw
+		},
+		"another certificate": func(p *pair, chain []placed) []byte {
+			raw, _ := p.frames.Frame(chain[5].selected.Certificate)
+			rec, err := record.DecodeNormal(raw)
+			if err != nil {
+				p.t.Fatal(err)
+			}
+			rec.Operation[0] ^= 1
+			if raw, err = record.EncodeNormal(rec); err != nil {
+				p.t.Fatal(err)
+			}
+			return raw
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPair(t)
+			p.word()
+			p.writes(sequencer.MaxUnseen)
+			chain := p.chain()
+			p.machine.ReadFrom(forged{p, chain[5].selected.Certificate, forge(p, chain)})
+			if part, err := p.machine.NextPart(); !errors.Is(err, sequencer.ErrLost) || part != nil {
+				t.Fatalf("%d certificates, %v", len(part), err)
+			}
+			p.run(sequencer.ErrLost)
+			p.writes(1)
+		})
 	}
-	p.run(sequencer.ErrLost)
-	p.writes(1)
 }
 
-type swapped struct {
-	p        *pair
-	at, with record.NormalRef
+type forged struct {
+	p   *pair
+	at  record.NormalRef
+	raw []byte
 }
 
-func (s swapped) Certificate(ref record.NormalRef) ([]byte, error) {
-	if ref == s.at {
-		ref = s.with
+func (f forged) Certificate(ref record.NormalRef) ([]byte, error) {
+	if ref == f.at {
+		return f.raw, nil
 	}
-	return s.p.Certificate(ref)
+	return f.p.Certificate(ref)
 }
 
 // first submits a successor's first run to a Machine without B's word.

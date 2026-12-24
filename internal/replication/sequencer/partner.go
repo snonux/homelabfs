@@ -236,7 +236,7 @@ func (m *Machine) restart(known *record.SelectedRef) error {
 		return fmt.Errorf("more than %d slots", limit)
 	}
 	if n == 0 && (known == nil) != (r.end == nil) || n == 0 && known != nil && *known != *r.end {
-		return errors.New("B knows another last slot")
+		return errors.New("another last slot at B")
 	}
 	keep := n // in RAM
 	if n >= maxUnseen {
