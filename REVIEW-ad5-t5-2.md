@@ -2,7 +2,7 @@
 
 > **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fdca8ec0, `ad5-promise-sync` in it) merged in.
 > **When:** before the merge, and before T6 sends a request or a daemon makes a `Node`.
-> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran.
+> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d (its own verdict and conditions).
 
 ## Verdict
 
@@ -110,3 +110,59 @@ FreeBSD and ZFS for the lock and the syncs; a real `Ledger`, as there is none; t
 ## What ran
 
 Ten new tests, about 2 s without the race detector. Quick set of e1b08709 against the merge without my tests (9f8cfff9): PASS, 93 s. The fence traces of `simtest`, F01 and F02 among them, with `main` merged in and the race detector: PASS. Full suite: not run, by the rule. No product code was changed.
+
+## The cures of this review, `ad5-t5-cures` c0eff55d
+
+**PASS with conditions.** Findings 1 and 4, the text of 2 and the rest of the old C5 are cured. Finding 3 is cured in its form; one of its new words is not true yet (finding 5).
+None of what is left opens a right or gives a wrong `CLOSED(P)`. Nothing calls the library, so the merge is safe.
+
+| | Condition | Due |
+|---|---|---|
+| C7 | Finding 5: the counter-floor row of P2 looks at the registry revision too, or the spec and `ErrNever` stop saying "for good" for it | before `ErrNever` is sent (T6) |
+| C8 | Finding 8: `fence.Participant.Close` gives the new outcome a name of its own; part 8 (the answers of a close, "all or nothing across volumes") names it | before anything but `Node` calls `Close` (`C3`), at the latest T6 |
+| C9 | Finding 6: `ErrNotYet` only for an etcd that cannot be reached | before `ErrNotYet` is sent (T6) |
+| C10 | Finding 7: a request, or a `NewNode`, whose predecessors share a volume is refused before the first effect | the same |
+
+C2 (the check in `C4`, T9) and C5 (a `C2` without a last frame, T9) stay open as they were.
+
+### Findings
+
+In `internal/recovery/participant/review_t5_3_test.go` on `ad5-review-t5-3-tests` (ca4aff7c). `Shows` passes while the finding is open.
+
+**5. Medium: "never" is taken back after a restart.** `TestReviewT53ShowsNeverIsTakenBackAfterARestart`.
+
+1. C keeps a promise with revision 4 at (2,2). Attempt 9 reserves (5,5) in etcd, and asks C with revision 3: `REFUSED(registry-revision)`, "no launch of this node ever accepts this request".
+2. C's daemon starts again. `Startup` finds the reservation of attempt 9 and writes it as a counter floor (5,5).
+3. The same promise, sent to the new launch, is **kept** and answered with done. The row for equal counters over a counter file compares the grant and not the revision.
+
+Step 2 is the ordinary case, as an attempt always reserves before it asks. No authority is opened by it and the counters still rise. But the node then keeps revision 3 where it had 4,
+and a controller that took "never" at its word has an attempt that it gave up, with a promise at C. The hole in the row is older than this change; the word "never" is new.
+
+**6. Low: a wait that does not end.** `TestReviewT53ShowsADeniedGrantLooksLikeAWait`. Every error of `GetGrant` but "not found" becomes `ErrNotYet`: also `ErrDenied`, and by reading a stored grant that cannot be decoded.
+The controller then repeats for ever, where a person should look. `Startup` does the same.
+
+**7. Low: a conflict inside one request.** `TestReviewT53ShowsAConflictWithinOneRequest`. The spec says that a volume has exactly one predecessor, but neither the request nor `NewNode` is checked for it.
+With two predecessors over one volume, the first promise is kept and makes the second a conflict. The size check had not seen it: 855,214 bytes counted, 1,282,116 needed. So the effect is there, the first reply is `corrupt record`, and the next says conflict.
+Only a wrong request does this. With small promises the attempt would quarantine itself.
+
+**8. Low now, medium with `C3`: `Close` itself is silent.** `TestReviewT53ShowsCloseIsSilentOnALowRevision`. A low revision gave `SUPERSEDED` there, which makes the controller rediscover. Now it is a plain error, which the controller takes for silence.
+`Node` is not hit, as it asks for the promise first.
+
+### The questions
+
+- **A floor that moves between the question and the work.** `Admit` asks without waiting, in the same step as it counts the work. After the promise is answered nothing new gets in (60 rounds, race detector). The own `C1` and `C2` stop first, so nothing slips between.
+  One limit: if **another** authority over the same volume is closed, work that is already admitted here is not waited for. That is right, as `CLOSED(P)` speaks for its own predecessor only, but whoever reads "no right under the volume" into it is wrong.
+- **An incomplete or failed floor.** Both refuse. The first ends when `Startup` succeeds; nothing in this package calls it again, so the daemon must. The second needs a new start.
+- **Can a healthy node be stopped for good?** Not by etcd being away: nothing is stopped then, and it admits as soon as the floor is complete. Not by an older copy of the promises either: that only lowers the floor.
+  `NewNode` stops only for this launch, on words that the same promise store never takes back: closed, retired, quarantined, failed.
+  Two things do close a healthy node, both by older rules: an etcd reservation of an attempt that was given up closes the old authority at the next start, and an unreadable promise file does until a start can read it.
+- **`REFUSED(registry-revision)` for `SUPERSEDED`.** The changed expectation in the order table is right: the floor does not supersede that promise. Both words end the attempt, and a new one is needed in both, so no attempt ends that went on before. What can be concluded wrongly is finding 5 and, outside `Node`, finding 8.
+  The other change is right too: a grant that does not match is now `SUPERSEDED` with the promise's own counters, whichever volume is first.
+- **`ErrNever` and `ErrNotYet`.** True for exhausted, retired, invalid, size and conflict. Not true for the revision (finding 5), and too wide for "not yet" (finding 6). After "size" a repeat can still get `SUPERSEDED` if the floor rose; that is no harm, as both refuse.
+- **`C2` that adds more than `C1` counted.** I found none. With 5,850 exclusions, close to the limit, `C2` fits behind `C1` after a restart and after a floor that rose. A later launch never has more rights than the first. The only way past the count is finding 7.
+- **`participant-v2` beside v1.** The older build refuses the whole store, also after a power cut, and answers again when only its own directory is there. The price: a newer build that was only started, and never answered, already bars the way back. That is the safe side; the runbook of the first build with a v2 should say it.
+
+### What ran
+
+Nine new tests, about 3 s, but about half a minute with the race detector, nearly all of it for the size of `C2`. Quick set of ca4aff7c against c0eff55d: PASS, 116 s. No product code was changed.
+Not checked: FreeBSD and ZFS, a real etcd, and the comparison of every reflowed line of part 7 with the old text; I read the changed statements.
