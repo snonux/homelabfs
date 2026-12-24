@@ -46,61 +46,139 @@ func TestABhyveThatMayNotHaveReadThePermitIsNotVisible(t *testing.T) {
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-2.md, N1). An observation does not look at the guest's
-// configuration. With the old file put back anyone can start the guest, and
-// observe still denies a replacement. Once it checks the enrolled digest, this
-// test has to want no proof.
-func TestKnownGapAnOpenedConfigurationIsStillProven(t *testing.T) {
+// N1 of REVIEW-mb5-2.md. With the old configuration put back anyone can start the
+// guest, so there is no proof, nor after any other change of the file. The
+// enrolled bytes bring it back.
+func TestAnOpenedConfigurationIsNotProven(t *testing.T) {
 	t.Parallel()
 	h, g := fenced(t)
 	const conf = "lab/hfs-test0/hfs-test0.conf"
-	h.put(conf, strings.Replace(h.get(conf), h.closing(), "", 1))
+	enrolled := h.get(conf)
+	h.put(conf, strings.Replace(enrolled, h.closing(), "", 1))
 	if f, err := h.local().Look("hfs-test0"); err != nil || f.Closed {
 		t.Fatalf("the configuration is not open: %+v %v", f, err)
 	}
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoReplacement || !o.Exited {
+		t.Errorf("opened: %+v %v", o, err)
+	}
+	h.put(conf, enrolled+"# still closed\n")
+	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoReplacement {
+		t.Errorf("changed: %+v %v", o, err)
+	}
+	h.remove(conf)
+	if o, err := h.client.observe(t.Context(), rpc, g); err == nil {
+		t.Errorf("no file: %+v", o)
+	}
+	h.put(conf, enrolled)
 	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || !o.positive() {
-		t.Errorf("the gap is closed: %+v %v", o, err)
+		t.Errorf("put back: %+v %v", o, err)
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-2.md, N2). A permit that was forgotten is noticed only by
-// observe, after the guest was stopped. arm could refuse it while the guest runs.
-func TestKnownGapAForgottenPermitIsNoticedAfterTheStop(t *testing.T) {
+// The digest alone would do for an enrolment that this build made. One that
+// claims a guard for an open configuration gets no proof either; one without a
+// guard, as the exercise has today, still sees its guest end.
+func TestOnlyAnEnrolmentWithoutAGuardMayBeOpen(t *testing.T) {
+	for guard, want := range map[string]bool{noGuard: true, testGuard: false} {
+		t.Run(guard, func(t *testing.T) {
+			t.Parallel()
+			h := newHost(t)
+			h.install(guard)
+			const conf = "lab/hfs-test0/hfs-test0.conf"
+			h.put(conf, strings.Replace(h.get(conf), h.closing(), "", 1))
+			g := h.enrol().Guests[0]
+			g.LaunchGuard = guard
+			if err := h.client.arm(t.Context(), rpc, g); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
+				t.Fatal(err)
+			}
+			if o, err := h.settled(g); err != nil || !o.Exited || o.NoReplacement != want {
+				t.Errorf("%+v %v, want no replacement %v", o, err, want)
+			}
+		})
+	}
+}
+
+// N2 of REVIEW-mb5-2.md. With a permit left, in any form, neither arm nor stop
+// goes through, so the guest runs on and its attempt is not used.
+func TestAForgottenPermitIsRefusedBeforeTheStop(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
-	h.put("root/permit-hfs-test0", "")
-	g := h.armed()
-	if err := h.client.stop(t.Context(), rpc, g, request, 1); err != nil {
-		t.Fatalf("the gap is closed: %v", err)
+	g := h.enrol().Guests[0]
+	permit := filepath.Join(h.dir, "root/permit-hfs-test0")
+	left := map[string]func() error{
+		"file":      func() error { return os.WriteFile(permit, nil, 0) },
+		"link":      func() error { return os.Symlink("nowhere", permit) },
+		"directory": func() error { return os.Mkdir(permit, 0) },
 	}
-	if o, err := h.settled(g); err != nil || o.positive() || !o.Exited {
+	refused := func(when string, call func() error) {
+		t.Helper()
+		for what, leave := range left {
+			if err := leave(); err != nil {
+				t.Fatal(err)
+			}
+			if err := call(); err == nil || !strings.Contains(err.Error(), "a permit file of this guest exists") {
+				t.Errorf("%s, %s: %v", when, what, err)
+			}
+			h.remove("root/permit-hfs-test0")
+		}
+	}
+	arm := func() error { return h.client.arm(t.Context(), rpc, g) }
+	stop := func() error { return h.client.stop(t.Context(), rpc, g, request, 1) }
+	refused("arm", arm)
+	h.put("root/permit-hfs-test1", "") // another guest's does not matter
+	if err := arm(); err != nil {
+		t.Fatal(err)
+	}
+	refused("arm again", arm)
+	refused("stop", stop)
+	h.wantNoStop()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := h.settled(g); err != nil || !o.positive() {
 		t.Errorf("%+v %v", o, err)
 	}
 }
 
-// KNOWN GAP (REVIEW-mb5-2.md, N3). observe reads the processes first and the
-// permit last. A start that comes in between, with a permit that is removed at
-// once, is in neither answer. The other order cannot miss it: no permit at first
-// means that no later start succeeds.
-func TestKnownGapAStartBetweenProcessesAndPermit(t *testing.T) {
-	t.Parallel()
-	h, g := fenced(t)
-	h.put("root/permit-hfs-test0", "")
-	old := h.get("bin/vm")
-	h.put("bin/vm", strings.Replace(old, "#!/bin/sh\n", `#!/bin/sh
+// N3 of REVIEW-mb5-2.md. A start between two looks of one observation, whose
+// permit is removed, or whose open configuration is closed again, at once. observe
+// reads both before the processes, so it denies.
+func TestAStartWithinTheObservationIsSeen(t *testing.T) {
+	const conf = "lab/hfs-test0/hfs-test0.conf"
+	for name, c := range map[string]struct {
+		open  func(*host)
+		close string
+	}{
+		"permit":        {func(h *host) { h.put("root/permit-hfs-test0", "") }, `rm -f "$FAKE/root/permit-hfs-test0"`},
+		"configuration": {func(h *host) { h.put("closed", h.get(conf)); h.put(conf, "uuid=\""+vmUUID+"\"\n") }, `cp "$FAKE/closed" "$FAKE/` + conf + `"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, g := fenced(t)
+			c.open(h)
+			// vm list is read after the processes.
+			h.put("bin/vm", strings.Replace(h.get("bin/vm"), "#!/bin/sh\n", `#!/bin/sh
 if [ "$1" = list ]; then
-	rm -f "$FAKE/root/permit-hfs-test0"
+	`+c.close+`
 	echo ' 5000 bhyve -k permit hfs-test0' >"$FAKE/processes"
 fi
 `, 1))
-	if err := os.Chmod(filepath.Join(h.dir, "bin/vm"), 0o755); err != nil { //nolint:gosec // a program
-		t.Fatal(err)
-	}
-	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || !o.positive() {
-		t.Errorf("the gap is closed: %+v %v", o, err)
-	}
-	if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.positive() {
-		t.Errorf("the start is not seen a moment later: %+v %v", o, err)
+			if err := os.Chmod(filepath.Join(h.dir, "bin/vm"), 0o755); err != nil { //nolint:gosec // a program
+				t.Fatal(err)
+			}
+			if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.NoReplacement {
+				t.Errorf("%+v %v", o, err)
+			}
+			if h.get("processes") == "" {
+				t.Error("the start did not happen")
+			}
+			if o, err := h.client.observe(t.Context(), rpc, g); err != nil || o.positive() {
+				t.Errorf("the start is not seen a moment later: %+v %v", o, err)
+			}
+		})
 	}
 }
 
