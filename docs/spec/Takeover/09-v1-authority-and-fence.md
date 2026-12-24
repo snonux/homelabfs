@@ -250,7 +250,8 @@ FenceArtifact = magic:bytes[8] (=ASCII HFSFNC1 then NUL) || major:u16 ||
 The CRC covers the 36-byte prefix and the payload. Total length is at most
 1,048,576 bytes. The accepted `(kind, major, minor, form)` tuples are exactly:
 request `(1,1,0,1)` and `(1,2,0,2)`, attestation body `(2,1,0,1)` and
-`(2,2,0,2)`, allowlist `(3,1,0,0)`. Any other tuple, magic, reserved value or
+`(2,2,0,2)`, allowlist `(3,1,0,0)`, [recorded stop](../Fence-store.md#recorded-stop)
+`(4,1,0,0)`. Any other tuple, magic, reserved value or
 mechanism fails closed. Form 1 is the flat normal authority form
 (LaunchEvidence coverage_form=1, request 1.0, verifier_version=1); form 2 is the
 emergency form of [Emergency format](../Emergency-format.md) (coverage_form=2,
