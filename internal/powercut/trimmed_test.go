@@ -143,6 +143,15 @@ func TestTrimmedNeeds(t *testing.T) {
 			t.Errorf("%s: %q, %v", p, why, known)
 		}
 	}
+	for _, x := range []struct {
+		first   uint64
+		removed int
+		want    bool
+	}{{40, 0, false}, {40, 1, true}, {1, 1, false}, {1, 2, true}} {
+		if severalUnlinks(x.first, x.removed) != x.want {
+			t.Errorf("%+v", x)
+		}
+	}
 	payload, redo := string(failpoint.StoragePayloadWritten), string(failpoint.RecoverRedoWrite)
 	for _, x := range []struct {
 		j    Job

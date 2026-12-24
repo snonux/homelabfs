@@ -27,8 +27,9 @@ All are opt-in; without the options every plan and every verdict is as before.
   That is the first gap which r4 and r5 name.
 - **Between two unlinks.** `trim-unlinked` and `trim-dir-synced` lie behind the first unlink of the
   first trim, before and after the sync of the directory. They are between two unlinks only if
-  the trim had a second segment to take. So the start after the cut must find and remove a
-  leftover; if it finds none, the round is no sample.
+  the trim had a second segment to take. So the start after the cut must find and remove one
+  more. The first segment does not count if the cut brought it back (its unlink was not synced).
+  Without a second one the round is no sample.
 - **The daemon is not held anywhere.** It is the reviewed binary without a test hook, so it is cut
   by time. `acks.log` has a line `D daemon starts` and `D daemon ready` for each start: a cut
   between the two fell into a start, but nobody knows at which step.
@@ -137,7 +138,7 @@ No sample, and no failure:
 - a trimmed start that had nothing to redo (`recover.redo-write`), or whose redo wrote no file
   data (`storage.payload-written`). In 12 rounds the first has two chances (rounds 2 and 10)
   and the second three (4, 8 and 12);
-- a first trim whose next start found no leftover;
+- a first trim whose next start found no second segment to remove;
 - a daemon volume whose journal still has its beginning.
 
 **After INCONCLUSIVE** for want of samples: a new run with `--first 13 --last 20`, the same
