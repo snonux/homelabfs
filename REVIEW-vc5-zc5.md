@@ -1,4 +1,4 @@
-BLOCKED
+PASS with conditions (round 4, at 14a18967; rounds 1 to 3: BLOCKED)
 
 # Independent review of vc5-zc5-lock, round 1
 
@@ -392,3 +392,129 @@ Reproduce: `test_h7_finish_does_not_start_a_rocky_that_it_had_brought_back`.
    (H7) start it. One case cannot be told apart from a journal: this run stopped Rocky,
    somebody else started it and stopped it again; the rollback then starts it. The
    rollback still undoes this run's own things on f3 in all cases.
+
+## Round 4
+
+**PASS with conditions**: J1 and J2 (one cure in one place) and J4 (one `sync`). No
+round 5 is needed: their four red tests turning green, beside the author's own suite,
+is enough.
+
+Subject: `vc5-zc5-lock` 14a18967 against round 3. Tests: `vc5-zc5-review-tests`
+03116542, on top of 14a18967, fake hosts only. My 36 tests of rounds 1 to 3 are all
+green. The author's sweep was read, not run again.
+
+**None of the findings is new in 14a18967.** The tests of J1 to J3 are red on c715ae20
+too, and the journal had no `sync` there either: I missed them in the earlier rounds;
+the simplification did not bring them.
+
+### H1 to H7, and N8
+
+| Finding | At 14a18967 |
+|---|---|
+| H1 cut journal line | met: the next line starts on its own, `close-line` ends the debt, and Rocky's stop stays visible |
+| H2 Rocky brought back by somebody else | met; J1 is a hole in the same rule |
+| H3 undo-w3 killed around its net rollback | met |
+| H4 undo-w3 starts a Rocky that somebody else stopped | met for the case reported; one failure branch is left (J3, no condition) |
+| H5 the same run name in another folder | met |
+| H6 a settled run whose folder is gone | met |
+| H7 finish starts Rocky a second time | met |
+| N8 | not checked as such: my reports have no N8. The only one in the lab tools is "zc5, batch review 7 N8" (`test_fence_owed.py`), the sheet's row for a full disk; that row and its test are there. If another N8 is meant, I have not judged it |
+
+**Removed parts.** None of them protected Rocky, a guest or evidence.
+`rocky-seen-stopped` and W9's way to the rollback only chose the next command: a
+start that nothing proves still leaves `rocky starting`, so the run stays named. The
+rollback printed for a missing folder could not run without that folder.
+
+### Findings
+
+**J1 (condition). A stop of Rocky that is still on its way counts as "Rocky runs".**
+`rollback_rocky` writes `rocky-seen-running`, and `rollback_all` then `undone`, as
+soon as `vm list` does not say `Stopped`. After `intent rocky-stopped` without
+`result rocky-stopped`, Rocky may still be shutting down. The rollback ends with
+PASS, Rocky goes down, and `owed` says that nothing is owed. Two ways to it:
+
+- Ctrl-C while W1b waits for the stop, then the printed rollback at once
+  (`test_j1_a_stop_on_its_way_is_not_a_rocky_that_runs`);
+- `vms.sh` gives up after its bounded wait; W1b's own rollback runs, with nobody
+  hurrying (`test_j1_a_stop_that_took_longer_than_the_wait`).
+
+How likely: Rocky must still answer ssh when the rollback checks the pin; otherwise
+the run stays owed. In a normal shutdown sshd goes early, so this is a window of
+seconds, or a guest that acts late on the ACPI request. It is a condition all the
+same, because the end state is exactly the forbidden one: Rocky down, PASS, nothing
+owed. `fence-window.sh` already handles this case (`stop_to_come`, `late_stop`).
+Cure: do the same here. While the last stop has no `result rocky-stopped` and is
+younger than the bounded wait plus a margin, wait, or end 1 and keep the debt.
+
+**J2 (condition, same place). A `vm list` without Rocky counts as "Rocky runs".**
+`f3_snapshot` runs its commands without `set -e`, so a failed `vm list` leaves an
+empty section and rc 0, and `vm_state_of` gives an empty string, which is not
+`Stopped`. If that happens in the rollback's own snapshot while Rocky is stopped by
+this run, the rollback writes `rocky-seen-running` and `undone`: Rocky down, nothing
+owed (`test_j2_a_vm_list_without_rocky_is_not_a_rocky_that_runs`). `undo_w3_start`
+and `w9_rocky` make the same comparison (read, not tested). Cure: only a state that
+is there and is not `Stopped` proves that Rocky runs; an empty one ends 1 and changes
+nothing.
+
+**J3 (no condition). undo-w3 can still start a Rocky that somebody else stopped.**
+If it finds Rocky stopped and `nfs7-net.sh rollback` then fails, `undo_w3_net` calls
+`rocky_up` without asking whose stop it was
+(`test_j3_a_failed_undo_does_not_start_a_rocky_that_somebody_else_stopped`). It holds
+the lock, and `vms.sh` refuses while a guest runs, so nothing is in danger; but "no
+tool starts a Rocky that somebody else stopped" is not true there. `undo_w3_start`
+in place of `rocky_up` is enough.
+
+**J4 (condition, small). After a power loss of the operator's machine, an undo-w3 that
+stopped Rocky is not named.** `journal()` of the NFS7 window does not sync;
+`fence-window.sh` and the lock's own note do. undo-w3 is a run of its own, so within
+the first seconds nothing of its journal is on the disk. If power goes then, the
+folder has no journal, which counts as "did nothing", although the lock's line still
+says `undo-w3 since ...`. `owed` names at most the old window, and nothing if that one
+is not in the lock (`test_j4_a_power_loss_while_undo_w3_stops_rocky`; the test drops
+what was not synced). W1b is safe: W1a's lines, long on the disk, keep the run named
+(guard). Unlikely, but it ends in the forbidden state. Cure: sync the journal in
+`journal()`, at least before `intent rocky-stopped` lets the stop go ahead, as the
+fence window does.
+
+### The five points
+
+1. **close-line.** Yes, a person can close a line that was really `intent
+   rocky-stopped`: the tool prints the line but does not look at Rocky. The step that
+   asked for the stop is then itself without a result, so the run stays owed; its
+   rollback starts nothing and says that a person decides
+   (`test_a_closed_line_that_was_the_stop_of_rocky`, three forms of the damage). Only
+   if that step also has its good result after the damaged line does `owed` fall
+   silent (checked on `journal_debt` alone). Neither a full disk nor a power loss
+   gives that: without its line the driver does not stop Rocky, and a power loss ends
+   the driver, so the step gets no result. It needs damage to a line in the middle of
+   the file, and a person who skips the sheet's look at Rocky. The sheet is enough.
+   No condition. Of use: let close-line print Rocky's state.
+   A NUL tail without a line end needs close-line twice; the second call is named.
+2. **undo_w3_again.** Sound. The real `nfs7-net.sh rollback --apply`, run twice with
+   Rocky stopped and once more with the switch still there, passes each time and
+   leaves `rocky.conf` as W0 had it; beside a running Rocky it refuses and changes
+   nothing (`NetRollbackTwice`). The dead driver's ssh call keeps the lock, so the two
+   rollbacks do not overlap. If the first one *failed* and Rocky was started again,
+   the next undo-w3 says "somebody started it", though the run did so itself: the
+   debt stays named, a person looks once more.
+3. **Two commands after a cut W5b start.** Right. The rollback with Rocky up and the
+   NIC in place ends 1 and writes no `undone`; the run stays named between the two
+   commands, and W9 ends it. By reading, and by the author's sweep; apart from J1 and
+   J2 I found no state in between that says "nothing owed".
+4. **A gate by its folder.** A window's folder that holds
+   `reviewed/tools/lab/guestgate.sh` would be named with the gate's cleanup, which
+   never starts Rocky (tried by hand). `guestgate.sh plan` refuses a folder that has
+   a plan; `nfs7-window.sh plan` does not, so a person can make such a folder by
+   giving a window a gate's `--evidence`. The run stays named, with "Rocky is stopped
+   by this run", so nothing is silent. No condition.
+5. **The changed tests.** Nothing that matters is checked less. `settle` allows two
+   commands where it allowed one, never the same twice (point 3 needs that), and
+   still checks at the end of every case that Rocky is up. The sweep still takes every step and every kill
+   point, and fails if a part is skipped. undo-w3 is swept only with an f3 that
+   refuses undo-check after the rollback: the stricter of the two. The watchdog of
+   30 s concerns load, not a check. What no sweep can see is J1: its kills come at
+   journal lines, and its fake Rocky stops at once.
+
+No VM start beside a window that holds the lock was found: each start by a tool is
+under it. `vms.sh --approved-action start-rocky`, which the tools name for a person,
+takes no lock, as before; the sheet leaves that decision to the person.
