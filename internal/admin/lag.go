@@ -37,6 +37,20 @@ type ReplicationLag struct {
 	// entries keeps those that are not CURRENT.
 	Omitted   int        `json:"omitted,omitempty"`
 	Retention *Retention `json:"retention,omitempty"`
+	Ledger    *Ledger    `json:"ledger,omitempty"`
+}
+
+// Ledger is how full A's ledger of operation IDs and objects is, with
+// all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
+// and STOPPED(ledger-full) once every write is refused for good. Percent is that of the
+// fuller part. WithoutEffect are entries of slots that were granted and declined.
+type Ledger struct {
+	State         string `json:"state"`
+	IDs           int    `json:"ids"`
+	Objects       int    `json:"objects"`
+	Limit         int    `json:"limit"`
+	Percent       int    `json:"percent"`
+	WithoutEffect int    `json:"without_effect"`
 }
 
 // Retention is what a node with all_origin_retention lets go of its journals

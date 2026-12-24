@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -35,10 +36,17 @@ func newClientWorld(t *testing.T, seed uint64, timeout time.Duration) *clientWor
 
 func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clientWorld {
 	t.Helper()
+	return newClientWorldLimited(t, seed, options, simLimits)
+}
+
+// newClientWorldLimited is newClientWorldWith with other limits of A's view.
+func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) *clientWorld {
+	t.Helper()
 	c := &clientWorld{}
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
 		c.disks[i] = rc.Journals.(SegmentJournals).Backend
+		rc.Limits = limits
 		rc.Committed = EmptyBaseline{Limits: storeLimits, MaxBytes: 1 << 20, Shared: true}
 		n := &Node{repl: carrier.repl, carrier: carrier}
 		cfg, err := n.prepareClient(ReplicationConfig{Roles: rc, Carrier: &CarrierOptions{}, Client: &options})

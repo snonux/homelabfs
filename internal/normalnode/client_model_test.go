@@ -82,7 +82,11 @@ func newModel(t *testing.T, seed uint64) *model {
 }
 
 func newModelWith(t *testing.T, seed uint64, options ClientOptions) *model {
-	m := &model{clientWorld: newClientWorldWith(t, 7000+seed, options), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
+	return newModelLimited(t, seed, options, simLimits)
+}
+
+func newModelLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) *model {
+	m := &model{clientWorld: newClientWorldLimited(t, 7000+seed, options, limits), rng: rand.New(rand.NewPCG(seed, 95)), reached: make(chan struct{})}
 	n := int(seed)
 	m.step, n = n%modelSteps, n/modelSteps
 	m.fate, n = n%modelFates, n/modelFates

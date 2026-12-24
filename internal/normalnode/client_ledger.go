@@ -1,0 +1,69 @@
+package normalnode
+
+// A's ledger of operation IDs and objects as the node sees it (task 9d5, slice 6c3;
+// docs/design/Core-client-ledger.md): what it says to the operator, and the budget of
+// the answers table, which the ledger bounds. The ledger itself is in logicalview.
+
+import (
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/admission"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+)
+
+// answerBytes is what one entry of the answers table costs at most, with its places in
+// the two maps (measured; TestAnswerBytes).
+const answerBytes = 512
+
+// reserveAnswers counts the answers table against the budget before its first entry.
+// Each slot has an ID of its own in the view's ledger and no entry is ever dropped, so
+// the ledger's limit is the table's. Without the client path the table has bare cuts
+// and stays uncounted, as before.
+func (c *closure) reserveAnswers(a record.NormalAuthority) (err error) {
+	if !c.clients {
+		return nil
+	}
+	cost := uint64(c.view.Ledger().Limit) * answerBytes
+	c.answers, err = c.budget.Reserve(admission.Request{Peer: a.Sequencer.Node.String(), Volume: a.Volumes[0].Volume.String(), Closure: a.Closure.String(),
+		Class: admission.Memory, Cost: admission.Resources{Bytes: cost, OwnerRAM: cost, Operations: 1}})
+	if err != nil {
+		return fmt.Errorf("normalnode: the answers table: %w: %w", fsapi.NoSpace, err)
+	}
+	return nil
+}
+
+// LedgerWarning is the percentage from which the status warns.
+const LedgerWarning = 90
+
+// LedgerState is what the status says about the use of a ledger.
+func LedgerState(u logicalview.LedgerUse) string {
+	switch p := u.Percent(); {
+	case p >= 100:
+		return "STOPPED(ledger-full)"
+	case p >= LedgerWarning:
+		return "WARNING(ledger)"
+	}
+	return "OK"
+}
+
+// Ledger returns on A the use of its view's ledger and which view that is. ok is false
+// on every other node and without a permanent ledger (logicalview.Limits.Ledger).
+func (r *Replication) Ledger() (use logicalview.LedgerUse, view fsapi.UUID, ok bool) {
+	cl := r.clientClosure()
+	if cl == nil || r.roles.cfg.Limits.Ledger == 0 {
+		return use, view, false
+	}
+	return cl.view.Ledger(), cl.view.Generation(), true
+}
+
+// adminLedger is Ledger for the admin socket, or nil.
+func (r *Replication) adminLedger() *admin.Ledger {
+	u, _, ok := r.Ledger()
+	if !ok {
+		return nil
+	}
+	return &admin.Ledger{State: LedgerState(u), IDs: u.IDs, Objects: u.Objects, Limit: u.Limit, Percent: u.Percent(), WithoutEffect: u.WithoutEffect}
+}
