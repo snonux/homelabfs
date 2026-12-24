@@ -130,7 +130,7 @@ func TestBothMemoryRolesFollowOneOrder(t *testing.T) {
 					if err := orders[launchB].Learn(x.machine.Unseen()[:n]); err != nil {
 						t.Fatal(err)
 					}
-					if err := x.machine.PartnerLearned(n); err != nil {
+					if err := x.machine.PartnerLearned(*orders[launchB].Taken()); err != nil {
 						t.Fatal(err)
 					}
 				}

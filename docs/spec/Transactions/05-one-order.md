@@ -132,9 +132,11 @@ holds. Each choice is
      set in `memory.Config.OneOrder` and by `origintxn.Memory.Share`, nil by default. It
      knows the last slot and the one that is open, and refuses a second slot beside an
      open one of either role. A gives it `Machine.Last`, which is the predecessor also in
-     the middle of a run. B gets with a grant exactly the certificates after the last
-     slot that it knows, oldest first; one too few or too many refuses. They may go ahead
-     in parts (`Learn`, then `PartnerLearned`). A keeps them in RAM until B has them. A
+     the middle of a run. B gets with a grant the certificates after the last
+     slot that it knows, oldest first and without a gap; one too few refuses. It skips those
+     that it knows already, for its answer may be lost. They may go ahead in parts
+     (`Learn`); the answer names the last one that B took (`Taken`, `PartnerLearned`), so
+     that one that comes twice drops nothing. A keeps them in RAM until B has them. A
      barrier is refused beside an open slot of either role; on A it names the Machine's
      last slot, on B it may be above what B knows, as today. Without B's word
      (`PartnerKnowsOrder`, for the life of its launch) a run is refused `BUSY`, and a

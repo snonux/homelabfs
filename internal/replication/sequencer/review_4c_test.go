@@ -185,15 +185,16 @@ func TestReview4cTheAnswerToLearnComesTwice(t *testing.T) {
 	if err := orders[launchB].Learn(x.machine.Unseen()); err != nil {
 		t.Fatal(err)
 	}
-	if err := x.machine.PartnerLearned(n); err != nil {
-		t.Fatal(err)
+	answer := *orders[launchB].Taken() // C2: the answer names the last certificate, not a number
+	if err := x.machine.PartnerLearned(answer); err != nil || len(x.machine.Unseen()) != 0 {
+		t.Fatal(err, len(x.machine.Unseen()))
 	}
 	for op := byte(11); op < 11+byte(n); op++ {
 		x.write(launchO2, op)
 	}
 	x.settleStrict()
-	if err := x.machine.PartnerLearned(n); err != nil {
-		return // refused is fine
+	if err := x.machine.PartnerLearned(answer); err != nil || len(x.machine.Unseen()) != n {
+		t.Fatalf("%v, %d certificates of %d", err, len(x.machine.Unseen()), n)
 	}
 	if err := refusedForGood(x); err != nil {
 		t.Errorf("A forgot certificates that B never had: %v", err)

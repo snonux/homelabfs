@@ -125,15 +125,43 @@ func TestBLearnsAhead(t *testing.T) {
 	if err := order.Learn([][]byte{raws[2], raws[4]}); !errors.Is(err, memory.ErrOrder) {
 		t.Fatalf("a gap: %v", err)
 	}
-	if err := order.Learn(raws[1:3]); !errors.Is(err, memory.ErrOrder) {
-		t.Fatalf("one again: %v", err)
+	taken := func(want int) {
+		t.Helper()
+		if got := order.Taken(); got == nil || *got != cuts[want-1] {
+			t.Fatalf("taken %+v, want serial %d", got, want)
+		}
 	}
-	if err := order.Learn(raws[2:4]); err != nil {
-		t.Fatal(err)
+	taken(2)
+	// What B knows may come again, as A cannot know that B's answer was lost (C1 of the
+	// review of 4c; this was refused before). What is wrong in it is refused all the same.
+	elsewhere := newWorld(t)
+	elsewhere.sequences[nodeA] = 100
+	fork, _ := certificates(t, elsewhere, 5)
+	for name, c := range map[string][][]byte{
+		"another one for the last slot": {fork[1]},
+		"another line up to the last":   fork[:2],
+		"another line beyond the last":  fork[:3],
+		"a gap in what is known":        {raws[0], raws[2]},
+		"known ones in a wrong order":   {raws[1], raws[0]},
+		"a known one twice":             {raws[0], raws[0], raws[1], raws[2]},
+	} {
+		if err := order.Learn(c); !errors.Is(err, memory.ErrOrder) {
+			t.Errorf("%s: %v", name, err)
+		}
+		taken(2)
+	}
+	for _, c := range []struct{ from, to, last int }{{1, 3, 3}, {0, 2, 3}, {0, 3, 3}, {0, 0, 3}, {2, 4, 4}} {
+		if err := order.Learn(raws[c.from:c.to]); err != nil {
+			t.Fatalf("one again, %+v: %v", c, err)
+		}
+		taken(c.last)
 	}
 	s := w.grant(grantOptions{owner: true, serial: 6, predecessor: &cuts[4]})
-	if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: raws[4:]}); err != nil {
+	if _, err := r.Prepare(memory.Prepare{Fragment: s.fragment, Certificates: raws[1:]}); err != nil { // with some that B knows
 		t.Fatal(err)
+	}
+	if order.Taken() != nil {
+		t.Fatal("an answer beside an open slot")
 	}
 }
 

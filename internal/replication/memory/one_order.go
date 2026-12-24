@@ -69,8 +69,9 @@ func (o *OneOrder) Empty() bool {
 }
 
 // Reservation is one grant that a memory role is asked to retain, ordinary or phase.
-// Certificates are A's, oldest first: of each slot after the last one that this M knows,
-// up to the predecessor. A itself needs none.
+// Certificates are A's, oldest first and without a gap: of each slot after the last one
+// that this M knows, up to the predecessor. It skips older ones at the front. A itself
+// needs none.
 type Reservation struct {
 	Grant        record.NormalRef
 	Slot         record.OrderedSlot
@@ -156,8 +157,8 @@ func (o *OneOrder) noFork(r Reservation) error {
 }
 
 // Learn takes certificates ahead of a grant, so that a long time without a slot for B
-// ends in no long proof: oldest first, the first one naming the last slot that B knows.
-// All of them or none count.
+// ends in no long proof: as in a Reservation, all of them or none. What B knows already
+// may come again, for A cannot know that an answer (Taken) was lost.
 func (o *OneOrder) Learn(certificates [][]byte) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -175,11 +176,25 @@ func (o *OneOrder) Learn(certificates [][]byte) error {
 	return nil
 }
 
+// Taken is B's answer to Learn: the last slot whose certificate it has, nil if none. It
+// has no answer beside an open slot, whose reservation may still be taken back.
+func (o *OneOrder) Taken() *record.SelectedRef {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.open != nil || o.last == nil {
+		return nil
+	}
+	last := *o.last
+	return &last
+}
+
 // follow goes from the last known slot along A's certificates, each naming the one
-// before it, and returns where they end. mu is held.
+// before it, and returns where they end. Those at the front that are not above the last
+// known slot are skipped, but the one at that very slot must be the same. mu is held.
 func (o *OneOrder) follow(certificates [][]byte) (*record.SelectedRef, error) {
 	at := o.last
-	for _, raw := range certificates {
+	var before *record.SelectedRef // in the row
+	for i, raw := range certificates {
 		rec, ref, err := decode(raw)
 		if err != nil {
 			return nil, err
@@ -188,10 +203,21 @@ func (o *OneOrder) follow(certificates [][]byte) (*record.SelectedRef, error) {
 		if !ok || s.Slot.Authority != o.authority || s.Slot.Sequencer != o.sequencer { // the codec ties the creator to the sequencer
 			return nil, fmt.Errorf("%w: not a certificate of A", ErrInvalid)
 		}
-		if !sameCut(s.Predecessor, at) { // the codec ties the serial to the predecessor's
+		cut := &record.SelectedRef{Slot: s.Slot, Certificate: ref}
+		if i > 0 && !sameCut(s.Predecessor, before) { // the codec ties the serial to the predecessor's
+			return nil, fmt.Errorf("%w: certificate %d does not follow the one before it", ErrOrder, s.Slot.Serial)
+		}
+		before = cut
+		if o.last != nil && s.Slot.Serial <= o.last.Slot.Serial {
+			if s.Slot.Serial == o.last.Slot.Serial && *cut != *o.last {
+				return nil, fmt.Errorf("%w: another certificate for the last known slot %d", ErrOrder, s.Slot.Serial)
+			}
+			continue
+		}
+		if !sameCut(s.Predecessor, at) {
 			return nil, fmt.Errorf("%w: certificate %d does not follow the last known slot", ErrOrder, s.Slot.Serial)
 		}
-		at = &record.SelectedRef{Slot: s.Slot, Certificate: ref}
+		at = cut
 	}
 	return at, nil
 }

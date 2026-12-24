@@ -52,7 +52,13 @@ type runs struct {
 	head    *record.SelectedRef // the last protected slot, ordinary or phase
 	given   bool                // a phase grant went out
 	partner bool                // B said that it knows the rule for M (PartnerKnowsOrder)
-	unseen  [][]byte            // certificates that B has not got yet, oldest first
+	unseen  []certificate       // those that B has not got yet, oldest first
+}
+
+// certificate is A's selection of one slot.
+type certificate struct {
+	cut record.SelectedRef
+	raw []byte
 }
 
 // turn is one run at the Machine. It implements origintxn.Turn.
@@ -195,18 +201,18 @@ func (m *Machine) advanceHead(selected record.SelectedRef) {
 	if m.runs != nil {
 		head := selected // so that a write allocates nothing more without runs
 		m.runs.head = &head
-		m.runs.protected(m.slot.stage.Recipient == m.config.Authority.OwnerPartner, m.slot.selRaw)
+		m.runs.protected(m.slot.stage.Recipient == m.config.Authority.OwnerPartner, certificate{selected, m.slot.selRaw})
 	}
 }
 
 // protected keeps the certificate of one slot for B, or forgets all if B was its M. It
-// is one small frame for each slot in between; PartnerKnows ends a long row of them.
-func (r *runs) protected(toB bool, certificate []byte) {
+// is one small frame for each slot in between; PartnerLearned ends a long row of them.
+func (r *runs) protected(toB bool, c certificate) {
 	if toB {
 		r.unseen = nil
 		return
 	}
-	r.unseen = append(r.unseen, certificate)
+	r.unseen = append(r.unseen, c)
 }
 
 // Last is the last slot of the order, also in the middle of a run: the predecessor of
@@ -240,15 +246,22 @@ func (m *Machine) Unseen() [][]byte {
 	if m.runs == nil {
 		return nil
 	}
-	return slices.Clone(m.runs.unseen)
+	raws := make([][]byte, 0, len(m.runs.unseen))
+	for _, c := range m.runs.unseen {
+		raws = append(raws, c.raw)
+	}
+	return raws
 }
 
-// PartnerLearned records that B accepted the first n certificates of Unseen (Learn).
-func (m *Machine) PartnerLearned(n int) error {
-	if m.runs == nil || n < 0 || n > len(m.runs.unseen) {
-		return reject(fsapi.Invalid, "certificates that were not sent")
+// PartnerLearned records B's answer to Learn: the last slot whose certificate it took
+// (memory.OneOrder.Taken). An answer that comes twice or late names one that is no longer
+// in the row, and changes nothing.
+func (m *Machine) PartnerLearned(last record.SelectedRef) error {
+	if m.runs == nil {
+		return reject(fsapi.Unsupported, "runs are disabled")
 	}
-	m.runs.unseen = slices.Clone(m.runs.unseen[n:])
+	i := slices.IndexFunc(m.runs.unseen, func(c certificate) bool { return c.cut == last })
+	m.runs.unseen = slices.Clone(m.runs.unseen[i+1:])
 	return nil
 }
 
@@ -440,17 +453,17 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 	if !t.open || slot != t.slot {
 		return reject(fsapi.Invalid, "certificate without its grant")
 	}
-	var certificate []byte
+	var raw []byte
 	ref, err := t.m.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
-		raw, ref, err := encode(n)
-		certificate = raw
-		return raw, ref, err
+		frame, ref, err := encode(n)
+		raw = frame
+		return frame, ref, err
 	})
 	if err != nil {
 		return err
 	}
 	t.last, t.open = &record.SelectedRef{Slot: slot, Certificate: ref}, false
-	t.m.runs.protected(t.toB, bytes.Clone(certificate)) // no grant follows before M has it
+	t.m.runs.protected(t.toB, certificate{*t.last, bytes.Clone(raw)}) // no grant follows before M has it
 	return nil
 }
 
