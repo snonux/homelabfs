@@ -34,6 +34,7 @@ type installation struct {
 	dir, copyDir string
 	mounts       map[string]Mount
 	props        map[string]map[string]string
+	devices      map[string][]string
 }
 
 func installed(t *testing.T) *installation {
@@ -50,6 +51,7 @@ func installed(t *testing.T) *installation {
 		i.copyDir: {"zfs", "zdata/hfs-fence-copy", i.copyDir},
 	}
 	i.props = map[string]map[string]string{"zroot/hfs-fence": good, "zdata/hfs-fence-copy": good}
+	i.devices = map[string][]string{"zroot": {"/dev/ada0p4"}, "zdata": {"/dev/da1p1"}}
 	return i
 }
 
@@ -80,6 +82,7 @@ func (i *installation) failed() (out []string) {
 		Properties: func(_ context.Context, ds string, _ []string) (map[string]string, error) {
 			return i.props[ds], nil
 		},
+		Devices: func(_ context.Context, pool string) ([]string, error) { return i.devices[pool], nil },
 	}}).check(i.t.Context()) {
 		if f.Err == nil {
 			continue
@@ -192,19 +195,55 @@ func TestInstallationCheckBesideABroker(t *testing.T) {
 	}
 }
 
-// Finding W2 of the review of mb5-local: the check knows pools by their names only.
-// A second pool on the stick with the hosts' keys, on a file inside the first pool
-// or on any device that can be pulled out passes it. The sheet has to name the
-// device. When this fails the gap is closed: turn it round.
-func TestKnownGapTheCheckDoesNotSeeWhatThePoolLiesOn(t *testing.T) {
+// Finding W1 of the review of mb5-local: two names are not two disks. The check
+// cannot know which stick holds the hosts' keys: that is the sheet's.
+func TestTheTwoPoolsLieOnTwoDisks(t *testing.T) {
 	t.Parallel()
-	i := installed(t)
-	const onTheStick = "keys/homelabfs-fence-copy"
-	i.mounts["/keys"] = Mount{"zfs", "keys", "/keys"}
-	i.mounts[i.copyDir] = Mount{"zfs", onTheStick, i.copyDir}
-	i.props[onTheStick] = i.props["zroot/hfs-fence"]
-	if got := i.failed(); len(got) != 0 {
-		t.Errorf("the check sees it now: %q", got)
+	const apart = "copy: on another pool than the store"
+	for name, c := range map[string]struct {
+		store, copied []string
+		ok            bool
+	}{
+		"two disks":             {[]string{"/dev/ada0p4"}, []string{"/dev/da1"}, true},
+		"mirror and encrypted":  {[]string{"/dev/ada0p4", "/dev/ada1p4"}, []string{"/dev/nda0p1.eli"}, true},
+		"number with a prefix":  {[]string{"/dev/ada1p4"}, []string{"/dev/ada10p4", "/dev/da1p4"}, true},
+		"two partitions":        {[]string{"/dev/ada0p4"}, []string{"/dev/ada0p5"}, false},
+		"disk and its slice":    {[]string{"/dev/ada0s1a"}, []string{"/dev/ada0"}, false},
+		"one half of a mirror":  {[]string{"/dev/ada0p4", "/dev/ada1p4"}, []string{"/dev/da1", "/dev/ada1p5"}, false},
+		"file inside the first": {[]string{"/dev/ada0p4"}, []string{"/zroot/second.img"}, false},
+		"memory disk":           {[]string{"/dev/ada0p4"}, []string{"/dev/md0"}, false},
+		"label":                 {[]string{"/dev/ada0p4"}, []string{"/dev/gpt/second"}, false},
+		"store on a label":      {[]string{"/dev/gpt/first"}, []string{"/dev/da1"}, false},
+		"nothing":               {[]string{"/dev/ada0p4"}, nil, false},
+	} {
+		i := installed(t)
+		i.devices = map[string][]string{"zroot": c.store, "zdata": c.copied}
+		want := []string{apart}
+		if c.ok {
+			want = nil
+		}
+		if got := i.failed(); !slices.Equal(got, want) {
+			t.Errorf("%s: failed %q", name, got)
+		}
+	}
+}
+
+func TestPoolDevicesFromZpoolList(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string][]string{
+		"zroot\n\t/dev/ada0p4\n":                            {"/dev/ada0p4"},
+		"zroot\n\tmirror-0\n\t/dev/ada0p4\n\t/dev/ada1p4\n": {"/dev/ada0p4", "/dev/ada1p4"},
+		"zroot\n":                nil,
+		"":                       nil,
+		"zdata\n\t/dev/ada0p4\n": nil,
+		"zroot\n\t/dev/ada0p4\nzdata\n\t/dev/da1\n":             nil,
+		"zroot\n\t/dev/ada0p4\n\t1234567890123\n":               nil,
+		"zroot\n\t/dev/ada0p4\ncache\n\t/dev/da0p1\n":           nil,
+		"zroot\n\t/dev/ada0p4\t1G\n\treplacing-0\n\t/dev/da0\n": nil,
+	} {
+		if got, _ := parseDevices("zroot", text); !slices.Equal(got, want) {
+			t.Errorf("%q: %q", text, got)
+		}
 	}
 }
 

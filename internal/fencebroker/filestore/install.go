@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -38,10 +39,12 @@ type Host struct {
 	Mount func(path string) (Mount, error)
 	// Properties returns the named properties of a dataset.
 	Properties func(ctx context.Context, dataset string, names []string) (map[string]string, error)
+	// Devices returns the devices that a pool lies on, with their full paths.
+	Devices func(ctx context.Context, pool string) ([]string, error)
 }
 
 // SystemHost asks the running system.
-func SystemHost() Host { return Host{Mount: mountOf, Properties: zfsProperties} }
+func SystemHost() Host { return Host{Mount: mountOf, Properties: zfsProperties, Devices: poolDevices} }
 
 // CheckInstallation reports whether the store at dir and its external
 // tombstone copy at copyDir are installed as the spec requires, and whether
@@ -84,7 +87,7 @@ func (i install) check(ctx context.Context) (out []Finding) {
 			add(p.name+": dataset properties", i.properties(ctx, m.Dataset))
 		}
 	}
-	add("copy: on another pool than the store", otherPool(mounts[0], mounts[1]))
+	add("copy: on another pool than the store", i.otherPool(ctx, mounts[0], mounts[1]))
 	add("store: directory key", i.stat(filepath.Join(i.dir, "key"), unix.S_IFDIR, 0o700))
 	add("store: key/attest.ed25519 (not opened)", i.stat(filepath.Join(i.dir, "key/attest.ed25519"), unix.S_IFREG, 0o400))
 	return append(out, i.records()...)
@@ -147,13 +150,85 @@ func (i install) properties(ctx context.Context, dataset string) error {
 	return err
 }
 
-func otherPool(store, copied Mount) error {
+// otherPool demands two pools with no disk in common: a second pool on a partition
+// of the same disk, or on a file, would be lost together with the first.
+func (i install) otherPool(ctx context.Context, store, copied Mount) error {
 	a, _, _ := strings.Cut(store.Dataset, "/")
 	b, _, _ := strings.Cut(copied.Dataset, "/")
 	if a == "" || b == "" || a == b {
 		return fmt.Errorf("%w: pools %q and %q", ErrInstall, a, b)
 	}
+	of, err := i.disks(ctx, a)
+	if err != nil {
+		return err
+	}
+	also, err := i.disks(ctx, b)
+	if err != nil {
+		return err
+	}
+	for _, d := range also {
+		if slices.Contains(of, d) {
+			return fmt.Errorf("%w: pools %q and %q are both on disk %s", ErrInstall, a, b, d)
+		}
+	}
 	return nil
+}
+
+// diskPattern is a disk of FreeBSD or a partition of it. A label, a file, a memory
+// disk and everything else does not show which disk it is on.
+var diskPattern = regexp.MustCompile(`^/dev/((?:ada|da|nda)[0-9]+)(?:p[0-9]+|s[0-9]+[a-h]?)?(?:\.eli)?$`)
+
+// disks returns the disks under a pool, or fails if one cannot be told.
+func (i install) disks(ctx context.Context, pool string) (out []string, err error) {
+	devices, err := i.host.Devices(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range devices {
+		m := diskPattern.FindStringSubmatch(d)
+		if m == nil {
+			return nil, fmt.Errorf("%w: pool %q: cannot tell the disk of %q", ErrInstall, pool, d)
+		}
+		out = append(out, m[1])
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: pool %q shows no device", ErrInstall, pool)
+	}
+	return out, nil
+}
+
+func poolDevices(ctx context.Context, pool string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/sbin/zpool", "list", "-H", "-v", "-L", "-P", "-o", "name", pool) //nolint:gosec // the pool of a mounted dataset
+	cmd.Env = []string{}
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("zpool list: %w", err)
+	}
+	return parseDevices(pool, string(b))
+}
+
+var vdevGroup = regexp.MustCompile(`^(mirror|raidz[1-3])-[0-9]+$`)
+
+// parseDevices reads "zpool list -H -v -P -o name": the pool, then each vdev after
+// a tab. It knows disks, mirrors and raidz. Anything else, such as a log or cache
+// device, a spare or a missing disk, which is shown as a number, is an error.
+func parseDevices(pool, text string) (out []string, err error) {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if lines[0] != pool {
+		return nil, fmt.Errorf("%w: zpool list of %q begins with %q", ErrInstall, pool, lines[0])
+	}
+	for _, line := range lines[1:] {
+		name, ok := strings.CutPrefix(line, "\t")
+		switch {
+		case ok && strings.HasPrefix(name, "/"):
+			out = append(out, name)
+		case !ok || !vdevGroup.MatchString(name):
+			return nil, fmt.Errorf("%w: pool %q: unknown device line %q", ErrInstall, pool, line)
+		}
+	}
+	return out, nil
 }
 
 // records checks the allowlists and what the store and copy say about each

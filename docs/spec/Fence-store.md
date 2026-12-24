@@ -312,7 +312,10 @@ demands:
   0400 for `allowlist.bin` and `key/attest.ed25519`; one link each;
 - for store and copy each an own ZFS dataset mounted exactly there, outside the
   container of the running root dataset (`pool/ROOT`), with `sync=standard`,
-  `canmount=on` and `readonly=off`; and two different pools;
+  `canmount=on` and `readonly=off`; and two different pools without a common disk. It
+  knows whole disks and partitions (`ada`, `da`, `nda`), mirrors and raidz; a pool on a
+  file, a label or anything else is refused, because its disk does not show. Which stick
+  holds the hosts' keys it cannot know: the [runbook](../lab/Fence-store.md#the-second-pool) forbids that one;
 - a readable store and copy with the same valid allowlist; for each enrolled VM
   records that agree and an equal copy; no tombstone of another VM.
 
