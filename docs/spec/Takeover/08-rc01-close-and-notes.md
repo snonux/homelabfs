@@ -251,8 +251,8 @@ in which every launch answered cannot complete `S3`.
 <a id="t2-guard-continuity"></a>
 **The guard after a recovery launch (`C3`, `I5`, restart of the controller).** The
 **first** check of an attestation wants the guard exactly as attested: same guard
-UUID, revision and bytes. An attested tombstone that itself held a recovery grant is
-refused. The COMPLETE is synced before anybody authorizes a recovery launch of that
+UUID, revision and bytes. A proof whose end was seen after a later launch was granted is
+refused, also if that launch was stopped again before. The COMPLETE is synced before anybody authorizes a recovery launch of that
 guest.
 
 A **later** check does not compare the tombstone. It asks the broker for a **recorded
@@ -279,8 +279,8 @@ an incident needs a person. An answer that is signed and still below the floor i
 a recovery launch the earlier attestation stops verifying. But `S1` needs the
 report of A's recovery launch, so no attempt with such a report could reach `V1`.
 
-*Code:* `Broker.Current` takes only the attested revision and bytes
-(`TestRejoinInhibition`), for the first check and for each later one. Until the
+*Code:* `Broker.Current` takes only the attested revision and bytes, at the revision
+at which the launch was revoked and without a grant, for the first check and for each later one. Until the
 later check exists, such an attempt stops there. `Broker.RecordedStop` is the broker's
 half, with the promise in question and answer; nothing asks for it yet.
 
