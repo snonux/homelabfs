@@ -229,3 +229,19 @@ func TestAdminArchiveKeepsWhatIsKnown(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// On a small disk the gated producer keeps the four checkpoints of its own view free.
+func TestCheckpointKeepsFourCheckpointsFree(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two")
+	limit := 4 * c.a.largestCheckpoint()
+	for _, r := range []struct {
+		free uint64
+		full bool
+	}{{limit - 1, true}, {limit + 32<<20, false}} {
+		c.space = func() (vfs.Space, error) { return vfs.Space{Total: 9 * limit, Free: r.free}, nil }
+		if err := c.p.pass(t.Context()); errors.Is(err, ErrArchiveFull) != r.full || (err != nil) != r.full {
+			t.Errorf("%d bytes free: %v", r.free, err)
+		}
+	}
+}

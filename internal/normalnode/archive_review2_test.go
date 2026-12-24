@@ -51,13 +51,13 @@ const daemonLeast = 4 * 14_876_672
 
 // With retirement a disk below its limit ends the writes of the volume after the claims that
 // the view has room for. Nothing that was acknowledged is lost, and one answer above the limit
-// cures it. On a small disk the limit is small too: the review found that one of 4 GiB, though
-// it was empty, ended the writes for good.
+// cures it. On a small disk, here of 128 MiB, the limit is small too: the review found that one
+// of 4 GiB, though it was empty, ended the writes for good.
 func TestReviewSmallDiskMakesRoom(t *testing.T) {
 	w := newRetireWorld(t, 12010, 16)
-	limit := archiveLimit(vfs.Space{Total: 4 << 30}, w.nodes[roleA].r.largestCheckpoint())
+	limit := archiveLimit(vfs.Space{Total: 128 << 20}, w.nodes[roleA].r.largestCheckpoint())
 	free := limit - 1
-	w.p.o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 4 << 30, Free: free}, nil }
+	w.p.o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 128 << 20, Free: free}, nil }
 	file, code := w.full()
 	if code != fsapi.Unavailable {
 		t.Fatal(code)

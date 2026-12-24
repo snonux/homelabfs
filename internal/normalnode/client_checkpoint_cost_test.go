@@ -14,6 +14,7 @@ import (
 	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -399,4 +400,9 @@ func TestCheckpointBytes(t *testing.T) {
 	w.untilFull(w.file(roleC, "file"), 16<<10)
 	w.fullPass()
 	check("with a full ledger", size(w.disk), checkpointBytes(ledgerLimits(daemonLedger)))
+
+	var unset logicalview.Limits
+	if got := checkpointBytes(unset); got != checkpointBytes(unset.WithDefaults()) || got < 1<<20 {
+		t.Errorf("without bounds: %d bytes", got)
+	}
 }
