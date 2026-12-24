@@ -194,70 +194,73 @@ func answered(t *testing.T, scenario int) (*syncWorld, record.RequestID, record.
 func TestReviewF2EveryDepthAndEverySyncedLedger(t *testing.T) {
 	t.Parallel()
 	for scenario := range 2 {
-		w, rid, o := answered(t, scenario)
-		node, last := o.Node, w.step
-		chain := maps.Clone(w.async)
-		w.crash(w.la)
-		w.crash(w.lb)
-		base := w.input(w.next(w.la, w.lb))
-		whole := slices.Clone(journalOf(t, base, node).Frames)
-		silent, refused, whole1, resumed, first := 0, 0, 0, 0, 0
-		for lost := 0; lost < len(whole); lost += 1 + lost/6 {
-			base.Journals = slices.Clone(base.Journals)
-			journalOf(t, base, node).Frames = whole[:len(whole)-lost]
-			gone := map[record.NormalRef]bool{}
-			for _, raw := range whole[len(whole)-lost:] {
-				gone[w.decoded(raw).ref] = true
-			}
-			for _, raw := range chain { // the selections of lost choices
-				d := w.decoded(raw)
-				if p, ok := d.rec.Payload.(record.SlotSelection); ok && gone[p.Choice] {
-					gone[d.ref] = true
+		t.Run(scenarios[scenario].name, func(t *testing.T) {
+			t.Parallel()
+			w, rid, o := answered(t, scenario)
+			node, last := o.Node, w.step
+			chain := maps.Clone(w.async)
+			w.crash(w.la)
+			w.crash(w.lb)
+			base := w.input(w.next(w.la, w.lb))
+			whole := slices.Clone(journalOf(t, base, node).Frames)
+			silent, refused, whole1, resumed, first := 0, 0, 0, 0, 0
+			for lost := 0; lost < len(whole); lost += 1 + lost/6 {
+				base.Journals = slices.Clone(base.Journals)
+				journalOf(t, base, node).Frames = whole[:len(whole)-lost]
+				gone := map[record.NormalRef]bool{}
+				for _, raw := range whole[len(whole)-lost:] {
+					gone[w.decoded(raw).ref] = true
 				}
-			}
-			for one := 0; one <= last; one += 48 {
-				for _, two := range []int{one, last} {
-					synced := func(ref record.NormalRef) bool {
-						if ref.Stream.Origin == node && scenarios[scenario].owner && lost > 0 {
-							return false // the same disk, whose end is lost
-						}
-						if ref.Stream.Volume == w.v[0] {
-							return w.made[ref] <= one
-						}
-						return w.made[ref] <= two
+				for _, raw := range chain { // the selections of lost choices
+					d := w.decoded(raw)
+					if p, ok := d.rec.Payload.(record.SlotSelection); ok && gone[p.Choice] {
+						gone[d.ref] = true
 					}
-					in := w.evidence(base, synced)
-					r, err := Recover(in)
-					switch {
-					case err != nil:
-						if lost == 0 {
-							t.Fatalf("scenario %d, nothing lost, ledger %d %d: %v", scenario, one, two, err)
+				}
+				for one := 0; one <= last; one += 48 {
+					for _, two := range []int{one, last} {
+						synced := func(ref record.NormalRef) bool {
+							if ref.Stream.Origin == node && scenarios[scenario].owner && lost > 0 {
+								return false // the same disk, whose end is lost
+							}
+							if ref.Stream.Volume == w.v[0] {
+								return w.made[ref] <= one
+							}
+							return w.made[ref] <= two
 						}
-						refused++
-						continue
-					case hasOutcome(r, rid):
-						whole1++
-						continue
-					case hasCommit(r, rid):
-						resumed++
-						continue
-					}
-					if silent++; first == 0 {
-						first = lost
-					}
-					for _, j := range in.Journals {
-						for _, raw := range w.disk(j.Node, j.Frames, synced) {
-							for ref := range gone {
-								if bytes.Contains(raw, ref.SHA256[:]) {
-									t.Fatalf("scenario %d, %d frames lost, ledger %d %d: silent, and the disk of %x names frame %d of kind %d", scenario, lost, one, two, j.Node[:1], ref.Sequence, ref.Kind)
+						in := w.evidence(base, synced)
+						r, err := Recover(in)
+						switch {
+						case err != nil:
+							if lost == 0 {
+								t.Fatalf("scenario %d, nothing lost, ledger %d %d: %v", scenario, one, two, err)
+							}
+							refused++
+							continue
+						case hasOutcome(r, rid):
+							whole1++
+							continue
+						case hasCommit(r, rid):
+							resumed++
+							continue
+						}
+						if silent++; first == 0 {
+							first = lost
+						}
+						for _, j := range in.Journals {
+							for _, raw := range w.disk(j.Node, j.Frames, synced) {
+								for ref := range gone {
+									if bytes.Contains(raw, ref.SHA256[:]) {
+										t.Fatalf("scenario %d, %d frames lost, ledger %d %d: silent, and the disk of %x names frame %d of kind %d", scenario, lost, one, two, j.Node[:1], ref.Sequence, ref.Kind)
+									}
 								}
 							}
 						}
 					}
 				}
 			}
-		}
-		t.Logf("scenario %d: %d refused, %d with the result, %d as an open commit that the successor finishes, %d gone without any trace (from %d of %d frames lost)", scenario, refused, whole1, resumed, silent, first, len(whole))
+			t.Logf("scenario %d: %d refused, %d with the result, %d as an open commit that the successor finishes, %d gone without any trace (from %d of %d frames lost)", scenario, refused, whole1, resumed, silent, first, len(whole))
+		})
 	}
 }
 
@@ -265,44 +268,47 @@ func TestReviewF2EveryDepthAndEverySyncedLedger(t *testing.T) {
 // are synced up to any earlier moment. Every such recovery decides and keeps each answer.
 func TestReviewF2AnOrdinaryRecoveryDecides(t *testing.T) {
 	t.Parallel()
-	runs, open := 0, 0
 	for scenario := range 2 {
-		for who := range 6 {
-			for at := 0; ; at += 29 {
-				w := newSyncWorld(scenarios[scenario].begin(t))
-				more := true
-				for range at {
-					if more = w.go1(); !more {
+		t.Run(scenarios[scenario].name, func(t *testing.T) {
+			t.Parallel()
+			runs, open := 0, 0
+			for who := range 6 {
+				for at := 0; ; at += 29 {
+					w := newSyncWorld(scenarios[scenario].begin(t))
+					more := true
+					for range at {
+						if more = w.go1(); !more {
+							break
+						}
+					}
+					if !more {
 						break
 					}
-				}
-				if !more {
-					break
-				}
-				for i, l := range []record.Launch{w.la, w.lb, w.lc, w.lw} {
-					if i == who || who == 5 && i < 2 {
-						w.crash(l)
+					for i, l := range []record.Launch{w.la, w.lb, w.lc, w.lw} {
+						if i == who || who == 5 && i < 2 {
+							w.crash(l)
+						}
 					}
-				}
-				base := w.input(w.next(w.la, w.lb))
-				for _, back := range []int{0, 2, 1000} {
-					in := w.evidence(base, func(ref record.NormalRef) bool { return w.made[ref] <= w.step-back })
-					r, err := Recover(in)
-					if err != nil {
-						t.Fatalf("scenario %d, launch %d ends at step %d, ledger %d behind: %v", scenario, who, at, back, err)
+					base := w.input(w.next(w.la, w.lb))
+					for _, back := range []int{0, 2, 1000} {
+						in := w.evidence(base, func(ref record.NormalRef) bool { return w.made[ref] <= w.step-back })
+						r, err := Recover(in)
+						if err != nil {
+							t.Fatalf("scenario %d, launch %d ends at step %d, ledger %d behind: %v", scenario, who, at, back, err)
+						}
+						if err := w.kept(r); err != nil {
+							t.Fatal(err)
+						}
+						runs++
 					}
-					if err := w.kept(r); err != nil {
-						t.Fatal(err)
+					if w.seq.cur != nil {
+						open++
 					}
-					runs++
-				}
-				if w.seq.cur != nil {
-					open++
 				}
 			}
-		}
+			t.Logf("%d recoveries, %d crashes with an open slot", runs, open)
+		})
 	}
-	t.Logf("%d recoveries, %d crashes with an open slot", runs, open)
 }
 
 // open goes on until A has a slot that nobody chose.
