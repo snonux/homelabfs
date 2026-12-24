@@ -55,6 +55,7 @@ type Sequencer struct {
 	frames     map[record.NormalRef][]byte
 	issued     []record.NormalRef
 	finished   map[record.NormalRef]bool
+	accepted   map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
 	cur        *slot
 	holder     work
 	queue      []work
@@ -307,6 +308,7 @@ func (s *Sequencer) protect(msg Message) error {
 		return fmt.Errorf("%w: result acceptance", ErrBinding)
 	}
 	s.frames[result.ref], s.frames[accept.ref] = result.raw, accept.raw
+	s.accept(c.grant.ref, accept.ref)
 	s.prev, s.cur, s.finished[c.grant.ref] = &selected, nil, true
 	if err := c.done(protected{ref: c.grant.ref, selected: selected, result: result.ref}, c.outcome == 1); err != nil {
 		s.err = err

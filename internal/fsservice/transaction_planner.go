@@ -3,7 +3,6 @@ package fsservice
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -65,13 +64,7 @@ var _ origintxn.Adopter = (*transactionPlanner)(nil)
 
 // transactionClaim is the view identity of a request: the same bytes always
 // have the same one, on every node and after every recovery.
-func transactionClaim(id record.TxnID) fsapi.UUID {
-	h := sha256.Sum256(append([]byte("homelabfs transaction claim\x00"), id.Digest[:]...))
-	var claim fsapi.UUID
-	copy(claim[:], h[:])
-	claim[6], claim[8] = claim[6]&15|128, claim[8]&63|128
-	return claim
-}
+func transactionClaim(id record.TxnID) fsapi.UUID { return logicalview.TransactionClaim(id) }
 
 // Plan resolves paths, expectations, permissions, replacement, ancestry and
 // capacity. Every refusal leaves the view as it was.
