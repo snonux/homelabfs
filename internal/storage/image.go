@@ -357,6 +357,9 @@ func validateImage(image Image, limits Limits) error {
 	if image.Version != 1 || !validPosition(image.Position, image.Volume) {
 		return fsapi.Invalid
 	}
+	if err = checkNamelessEnd(image); err != nil {
+		return err
+	}
 	s.position = image.Position
 	// A pure check: the catalog goes into an in-memory index.
 	if err = s.cat.loadImage(image); err != nil {

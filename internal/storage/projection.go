@@ -146,6 +146,11 @@ func projectOperation(s *Store, payloads map[fsapi.ObjectID][]byte, op Operation
 	if err != nil {
 		return err
 	}
+	if s.namelessEnd { // before the sizes are added up: the operation makes its own room
+		if err = endNameless(ov, op); err != nil {
+			return err
+		}
+	}
 	if s.cat.catalogTotals().Receipts >= s.config.Limits.Operations {
 		return fsapi.NoSpace
 	}
