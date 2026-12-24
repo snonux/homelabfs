@@ -428,8 +428,8 @@ func TestClientCheckpointBrokenDisk(t *testing.T) {
 	}
 }
 
-// After each failure the loop waits twice as long, up to a bound; a good pass
-// ends that.
+// After each failure that wrote something the loop waits twice as long, up to a
+// bound; a good pass ends that.
 func TestClientCheckpointBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}}, nil, noPromise)
@@ -446,6 +446,7 @@ func TestClientCheckpointBacksOff(t *testing.T) {
 			if len(passes) == 9 {
 				return nil
 			}
+			p.wrote = true
 			return errInjected
 		}
 		go p.runBeside(p.ctx, nil)

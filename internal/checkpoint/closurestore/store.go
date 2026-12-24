@@ -216,6 +216,35 @@ func (s *Store) Current() (c Checkpoint, ok bool, err error) {
 	return *s.current, true, nil
 }
 
+// Named reads the pointer back from the disk and wants it to name the current
+// checkpoint. Without it the next Open finds none, whatever else is whole. A
+// pointer that is damaged is replaced by the next publication.
+func (s *Store) Named(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	if s.current == nil {
+		return fmt.Errorf("%w: nothing is published", ErrRefused)
+	}
+	raw, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s is missing", ErrCorrupt, pointerName)
+	}
+	if err != nil {
+		return err
+	}
+	p, err := decodePointer(raw)
+	if err != nil {
+		return err
+	}
+	if p != (pointer{s.cluster, s.closure, s.current.Digest, uint64(len(s.current.Object))}) {
+		return fmt.Errorf("%w: the pointer names another checkpoint", ErrCorrupt)
+	}
+	return nil
+}
+
 // Checkpoint reads the manifest d of the published chain, such as the current
 // one's predecessor.
 func (s *Store) Checkpoint(ctx context.Context, d record.Hash) (Checkpoint, error) {

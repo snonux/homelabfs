@@ -86,11 +86,19 @@ type CheckpointSource interface {
 // the loop's last pass; a pass with nothing to publish has none.
 // ChangesWaiting is RetentionObservation's: changes of the authority that wait
 // for the lease, for a capture on a hung disk as long as that hangs.
+//
+// Only the producer beside clients sets the rest: Current is then the store's own
+// answer, Proven is the checkpoint that this lifetime read back from the disk and
+// ProvenCut its slot (zero if none), and Since is when the pass under way began
+// (zero between passes).
 type CheckpointObservation struct {
 	Passes, Published uint64
 	Current           record.Hash
 	Err               error
 	ChangesWaiting    int
+	Proven            record.Hash
+	ProvenCut         uint64
+	Since             time.Time
 }
 
 var (
@@ -114,6 +122,16 @@ type checkpointer struct {
 	// a capture waits for the copies on A's disk.
 	slots    uint64
 	copyWait time.Duration
+	// runBeside only (client_checkpoint_loop.go): when a pass is late, who hears
+	// of it, and whether the pass began to write. telling orders the reports.
+	limit   time.Duration
+	report  func(error)
+	telling sync.Mutex
+	wrote   bool
+	// diskFailed: the last pass failed on the store's disk. attempt is the last
+	// capture beside clients (checkpointID).
+	diskFailed bool
+	attempt    checkpointAttempt
 
 	// The authority lease guards these: every capture holds it.
 	store *closurestore.Store
@@ -121,6 +139,7 @@ type checkpointer struct {
 
 	mu       sync.Mutex // guards the fields below; never held across disk work
 	obs      CheckpointObservation
+	pressed  uint64 // the slot that roomLow last asked for a pass at
 	closed   bool
 	captures sync.WaitGroup // the barrier's, and the calls of the leaser
 }
@@ -374,6 +393,7 @@ func (p *checkpointer) open(ctx context.Context, a record.NormalAuthority) (*clo
 	}
 	s, err := closurestore.Open(ctx, p.o.Backend, a.Cluster, a.Closure)
 	if err != nil {
+		p.wrote = true // it may have been making the store
 		return nil, err
 	}
 	p.store, p.of = s, of
@@ -572,17 +592,44 @@ func readCopyWhile(ctx context.Context, s CheckpointStream, limit int, belongs f
 	}
 }
 
+// checkpointAttempt is one capture: its cut, the checkpoint before and the ID.
+type checkpointAttempt struct {
+	cut    record.SelectedRef
+	before record.Hash
+	id     record.UUID
+}
+
+// checkpointID makes the ID of a checkpoint at cut. Beside clients a repeated try
+// for the same cut after the same checkpoint gets the same one: a broken disk is
+// tried every few seconds while the view is full, and with a new ID each try could
+// leave one more manifest.
+func (e *checkpointEvidence) checkpointID(cut record.SelectedRef) (id record.UUID, err error) {
+	now := checkpointAttempt{cut: cut}
+	if e.current != nil {
+		now.before = e.current.Digest
+	}
+	if last := e.p.attempt; e.p.slots > 0 && last.id != id && last.cut == now.cut && last.before == now.before {
+		return last.id, nil
+	}
+	if _, err := rand.Read(id[:]); err != nil {
+		return id, err
+	}
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	now.id = id
+	e.p.attempt = now
+	return id, nil
+}
+
 // Meta writes the baseline and names it, the archives and the chain's anchors.
 func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Meta, error) {
 	meta := ckpt.Meta{Archive: e.archive, Anchors: map[record.OriginStream]uint64{}}
-	if _, err := rand.Read(meta.Checkpoint[:]); err != nil {
+	var err error
+	if meta.Checkpoint, err = e.checkpointID(view.Cut); err != nil {
 		return meta, err
 	}
-	meta.Checkpoint[6], meta.Checkpoint[8] = meta.Checkpoint[6]&0x0f|0x40, meta.Checkpoint[8]&0x3f|0x80
 	if e.current != nil {
 		meta.Predecessor = &e.current.Manifest
 	}
-	var err error
 	if meta.Promise, err = e.p.o.Promise(ctx, e.a); err != nil {
 		return meta, err
 	}
@@ -600,6 +647,7 @@ func (e *checkpointEvidence) Meta(ctx context.Context, view ckpt.View) (ckpt.Met
 		return meta, err
 	}
 	meta.Catalog, meta.Payload, meta.Ledgers = sections.Catalog, sections.Payload, sections.Ledgers
+	e.p.wrote = true
 	meta.Baseline, err = e.store.Put(ctx, raw)
 	return meta, err
 }
