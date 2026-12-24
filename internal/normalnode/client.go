@@ -51,7 +51,8 @@ type ClientOptions struct {
 	Checkpoints *ClientCheckpoints
 	// Retirement lets A's memory role release a published slot once A's own copy has
 	// the origin's frames (client_release.go). It needs a running catch-up, which holds
-	// the copies; without one nothing is released.
+	// the copies; without one nothing is released. On every other node its origin forgets
+	// an operation once its call has the answer (Client.forget).
 	Retirement bool
 	// now is the clock for the age of a slot; nil is time.Now. Only tests set it.
 	now func() time.Time
@@ -76,6 +77,7 @@ type Client struct {
 	timeout time.Duration
 	holder  time.Duration // ClientOptions.HolderWait
 	now     func() time.Time
+	forgets bool // ClientOptions.Retirement
 	replies clientReplies
 
 	ctx    context.Context
@@ -113,7 +115,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
 	l := c.Roles.Limits
-	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait),
+	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,
 		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
 	if k.now = c.Client.now; k.now == nil {
 		k.now = time.Now
@@ -318,12 +320,26 @@ func (c *Client) run() {
 				finish(call.request, fsapi.Result{Code: fsapi.Unavailable})
 				continue
 			}
-			finish(call.request, c.mutate(call))
+			result := c.mutate(call)
+			c.forget()
+			finish(call.request, result)
 		case <-c.halted.Done():
 		}
 	}
 	for len(c.queue) > 0 { // closed, so nothing is added any more
 		finish((<-c.queue).request, fsapi.Result{Code: fsapi.Unavailable})
+	}
+}
+
+// forget lets the origin drop what is over (origin.ForgetAnswered), with the key alone. Only run
+// may call it, between two mutations: there no call is left that asks for an operation's state. One
+// that ended in doubt is dropped after a later mutation, once it is over.
+func (c *Client) forget() {
+	if !c.forgets {
+		return
+	}
+	if o, err := c.repl.Origin(); err == nil {
+		o.ForgetAnswered()
 	}
 }
 

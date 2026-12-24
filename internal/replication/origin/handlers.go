@@ -34,7 +34,8 @@ func decode[T any](frame []byte) (record.NormalRecord, record.NormalRef, T, erro
 // HandleGrant checks A's grant against this origin's own request, payload and
 // the installed authority, then stages it. A duplicate of the staged grant is
 // a no-op; any other grant for the op is refused. A grant for a cancelled op
-// is staged and DECLINEd, never committed.
+// is staged and DECLINEd, never committed. One of a slot that is over (late) is
+// dropped, also if its operation ID is in use again: it is no answer to that.
 func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	r, ref, g, err := decode[record.NormalGrant](frame)
 	if err != nil {
@@ -47,6 +48,8 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	}
 	op := o.ops[g.Operation]
 	switch {
+	case (op == nil || op.grant.Slot != g.Slot) && o.late(g.Slot):
+		return o.checkGrantee(r, g)
 	case op == nil:
 		return refused("grant for unknown operation")
 	case op.refused:
@@ -73,10 +76,9 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	return err
 }
 
-// checkGrant is O's independent check: installed authority, its own stream
-// and launch, M, and the exact claim and payload it submitted. DecodeNormal
-// has already bound the redo's intent to the granted document.
-func (o *Origin) checkGrant(op *operation, r record.NormalRecord, g record.NormalGrant) error {
+// checkGrantee checks who issued a grant and to whom: installed authority,
+// O's own stream and launch, and M.
+func (o *Origin) checkGrantee(r record.NormalRecord, g record.NormalGrant) error {
 	a := o.cfg.Authority
 	h, err := record.NormalAuthorityHash(g.Authority)
 	switch {
@@ -86,7 +88,18 @@ func (o *Origin) checkGrant(op *operation, r record.NormalRecord, g record.Norma
 		return refused("grant not issued by the installed sequencer")
 	case g.Origin != o.cfg.Stream || g.OriginLaunch != o.cfg.Launch || g.Recipient != o.m:
 		return refused("grant origin/recipient binding")
-	case g.Document.Class != 2 || g.Document.Internal == nil:
+	}
+	return nil
+}
+
+// checkGrant is O's independent check: that of checkGrantee, and the exact
+// claim and payload it submitted. DecodeNormal has already bound the redo's
+// intent to the granted document.
+func (o *Origin) checkGrant(op *operation, r record.NormalRecord, g record.NormalGrant) error {
+	if err := o.checkGrantee(r, g); err != nil {
+		return err
+	}
+	if g.Document.Class != 2 || g.Document.Internal == nil {
 		return refused("grant document class")
 	}
 	internal := *g.Document.Internal
@@ -99,12 +112,16 @@ func (o *Origin) checkGrant(op *operation, r record.NormalRecord, g record.Norma
 	return nil
 }
 
-// lookup returns the staged op an A/M frame refers to.
+// lookup returns the staged op an A/M frame refers to, or nil without an error
+// for an unknown grant of a slot that is over (late).
 func (o *Origin) lookup(grant record.NormalRef, slot record.OrderedSlot) (*operation, error) {
 	if o.blocked != nil {
 		return nil, o.blocked
 	}
 	op := o.grants[grant]
+	if op == nil && o.late(slot) {
+		return nil, nil
+	}
 	if op == nil || slot != op.grant.Slot {
 		return nil, refused("frame for unknown grant/slot")
 	}
@@ -113,7 +130,8 @@ func (o *Origin) lookup(grant record.NormalRef, slot record.OrderedSlot) (*opera
 
 // HandleAcceptance consumes M's PREPARED (1), CHOICE (2) or RESULT (3)
 // acceptance. Only a matching PREPARED_ACCEPT on a staged, uncancelled op
-// leads to COMMIT; a late one after DECLINE changes nothing.
+// leads to COMMIT; a late one after DECLINE changes nothing, and neither does
+// one of a slot that is over.
 func (o *Origin) HandleAcceptance(ctx context.Context, frame []byte) error {
 	_, ref, p, err := decode[record.MemoryAcceptance](frame)
 	if err != nil {
@@ -125,8 +143,11 @@ func (o *Origin) HandleAcceptance(ctx context.Context, frame []byte) error {
 	if err != nil {
 		return err
 	}
-	if p.Origin != o.cfg.Stream || p.Recipient != op.grant.Recipient {
+	if p.Origin != o.cfg.Stream || p.Recipient != o.m { // checkGrant: M is the grant's
 		return refused("acceptance origin/recipient binding")
+	}
+	if op == nil {
+		return nil
 	}
 	switch p.Phase {
 	case 1:
@@ -149,7 +170,8 @@ func (o *Origin) HandleAcceptance(ctx context.Context, frame []byte) error {
 }
 
 // HandleSelection checks A's selection certificate against O's own durable
-// choice, then durably records the grant's fixed result for that outcome.
+// choice, then durably records the grant's fixed result for that outcome. One
+// of a slot that is over is dropped, unless it contradicts what is known of it.
 func (o *Origin) HandleSelection(ctx context.Context, frame []byte) error {
 	_, ref, p, err := decode[record.SlotSelection](frame)
 	if err != nil {
@@ -160,6 +182,12 @@ func (o *Origin) HandleSelection(ctx context.Context, frame []byte) error {
 	op, err := o.lookup(p.Grant, p.Slot)
 	if err != nil {
 		return err
+	}
+	if op == nil {
+		if !o.lateCut(record.SelectedRef{Slot: p.Slot, Certificate: ref}) {
+			return refused("another selection for a published slot")
+		}
+		return nil
 	}
 	if op.selected != nil {
 		if op.selected.Certificate == ref {
@@ -210,6 +238,7 @@ func samePredecessor(a, b *record.SelectedRef) bool {
 // HandlePublished verifies PUBLISHED from the installed sequencer on the
 // current session. It stays pending until O holds the certificate, its own
 // durable result and RESULT_ACCEPT; once those are held it must match them.
+// One of a slot that is over is dropped.
 func (o *Origin) HandlePublished(_ context.Context, c record.NormalControl) error {
 	p, ok := c.Payload.(record.Published)
 	if !ok {
@@ -224,6 +253,9 @@ func (o *Origin) HandlePublished(_ context.Context, c record.NormalControl) erro
 		return refused("PUBLISHED header is not the installed sequencer session")
 	}
 	op := o.grants[p.Grant]
+	if op == nil && o.lateCut(p.Selected) {
+		return nil
+	}
 	if op == nil {
 		return refused("PUBLISHED for unknown grant")
 	}
