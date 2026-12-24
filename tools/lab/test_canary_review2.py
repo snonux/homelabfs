@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review2.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-letter is the finding's in REVIEW-sk5.md. The tests of RealMounts need root and
+The tests that were marked as expected failures (D1 to D7 in REVIEW-sk5.md) are
+ordinary tests since the cures of the branch sk5-looks; their letters stayed. The tests of RealMounts need root and
 their own mount namespace; without them they are skipped.
 """
 from pathlib import Path
@@ -23,7 +23,6 @@ _spec = importlib.util.spec_from_file_location('canary_review', HERE / 'test_can
 first = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(first)
 cc, Cut = first.cc, first.Cut
-gap = unittest.expectedFailure
 
 
 class Rig(first.Rig):
@@ -42,7 +41,6 @@ class Rig(first.Rig):
 
 
 class TheLog(Rig):
-    @gap
     def test_a_torn_failure_is_forgotten(self):
         """A: the log's disk is full just when the failure should be kept."""
         real = cc.Log.add
@@ -59,7 +57,6 @@ class TheLog(Rig):
         self.paced(1)
         self.assertNotEqual(self.check()['verdict'], 'pass')
 
-    @gap
     def test_a_damaged_line_between_rounds(self):
         """A: any line before a START may be damaged, also when no round was open, and it passes."""
         self.failed_check()  # its log ends in FAILED, STOP
@@ -76,7 +73,6 @@ class TheLog(Rig):
         self.log.write_bytes((self.top / 'other.log').read_bytes())
         self.assertEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_log_and_volume_of_another_run(self):
         """B: LOG.run says which run this is, and nobody asks it."""
         other = self.top / 'other'
@@ -102,7 +98,6 @@ class TheLog(Rig):
             self.log.write_text(whole[:at])
             self.assertNotEqual(self.check()['verdict'], 'pass', at)
 
-    @gap
     def test_an_error_after_the_round_was_complete(self):
         """C: END is in the log, its fsync fails, and ERR follows: a failure for good, of the tool's own."""
         self.good(2)
@@ -118,7 +113,6 @@ class TheLog(Rig):
         self.assertTrue(state)
         self.assertNotEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_a_name_that_is_no_text(self):
         """D: a damaged directory has a name that is not UTF-8. The failure must reach the log and the RESULT."""
         real = cc.one_round
@@ -207,7 +201,6 @@ class TheLock(Rig):
         code, result = self.paced(1)
         self.assertEqual((code, result['verdict'], result['complete']), (0, 'pass', 2))
 
-    @gap
     def test_the_same_log_by_another_name(self):
         """E: the lock belongs to the name as it was given, not to the log."""
         self.holder()
@@ -215,14 +208,12 @@ class TheLock(Rig):
         alias.symlink_to(self.log)
         self.assertEqual(self.paced(1, log=alias)[0], 2)
 
-    @gap
     def test_the_lock_file_was_removed(self):
         """E: somebody tidies up *.lock while the holder runs."""
         self.holder()
         Path(str(self.log) + '.lock').unlink()
         self.assertEqual(self.paced(1)[0], 2)
 
-    @gap
     def test_a_log_that_is_a_link_to_the_nfs_mount(self):
         """E: the directory of the name is looked at, not where the file is."""
         (self.top / 'nfs').mkdir()
@@ -345,7 +336,6 @@ show(code=code, v=v, there=os.listdir(d))
 ''')
         self.assertEqual((r['code'], r['v']['verdict'], r['there']), (3, 'unknown', []))
 
-    @gap
     def test_a_mount_over_the_parent(self):
         """F: the longest mount point is hidden below another mount, and mount_of still names it."""
         r = self.inside('''
@@ -356,7 +346,6 @@ show(code=code, v=v, there=sorted(os.listdir(d)), really=source(d))
         self.assertEqual(r['really'], 'other')
         self.assertEqual((r['code'], r['there']), (2, []))
 
-    @gap
     def test_a_mount_moved_over_the_point(self):
         """F: the mount on top is the older one, so it does not come last in mountinfo."""
         r = self.inside('''

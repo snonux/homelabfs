@@ -284,7 +284,8 @@ Open points, each with the safest default taken. A review may change them.
 | D14 | Smoke without a measured use of the history (CN4) | `unknown`: the estimates in the list are not a measurement |
 | D15 | A start with neither `--first` nor `--resume` (CN4) | the identity file beside the log decides; CN5 never relies on it |
 | D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
-| D17 | A log line that is damaged right before a `START` (CN4) | taken as torn while written: the round is cut, `unknown`; anywhere else it is `fail` |
+| D17 | A log line that is damaged right before a `START`, or cut at the log's end (CN4) | taken as torn while written. In an open round: the round is cut, `unknown`. With no round open: the run is `unknown` for good, since the line may have been a `FAILED`. Anywhere else it is `fail` |
+| D19 | A log whose identity file is missing or of another run (CN4) | `unknown`, and nothing more is written: not a loss of the volume, and not shown to be this run |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

@@ -3,8 +3,8 @@ show late or besides, and what canary-client.py then says. At 3a3c12a4. No NFS, 
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review3.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-letter is the finding's in REVIEW-sk5.md.
+The tests that were marked as expected failures (D1 to D7 in REVIEW-sk5.md) are
+ordinary tests since the cures of the branch sk5-looks; their letters stayed.
 """
 from pathlib import Path
 from unittest import mock
@@ -18,7 +18,6 @@ _spec = importlib.util.spec_from_file_location('canary_review', HERE / 'test_can
 first = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(first)
 cc = first.cc
-gap = unittest.expectedFailure
 
 
 class ShownLate(first.Rig):
@@ -31,21 +30,18 @@ class ShownLate(first.Rig):
             return change(real(fd)) if left[0] >= 0 else real(fd)
         return mock.patch.object(cc, 'list_names', names)
 
-    @gap
     def test_a_name_that_one_list_leaves_out(self):
         """G: the file is there and can be read by its name; only the list lacks it."""
         self.good(5)
         with self.listing(lambda names: [n for n in names if n != 'f-000005']):
             self.assertNotEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_a_list_without_the_ledger(self):
         """G: then every entry ever acknowledged is called missing."""
         self.good(5)
         with self.listing(lambda names: [n for n in names if n != 'ledger']):
             self.assertNotEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_one_late_list_in_a_lifetime_is_not_for_good(self):
         """G: the periodic check sees one late list, FAILED is written, and the volume is given up."""
         self.good(3)
@@ -86,7 +82,6 @@ class ClientsOwnNames(first.Rig):
                 real(path, dir_fd=dir_fd)
         return mock.patch.object(cc.os, 'unlink', unlink)
 
-    @gap
     def test_the_file_that_a_check_beside_had_open(self):
         """`check` beside the workload is allowed. It reads f-000001 while round 9 removes it."""
         self.good(8)
