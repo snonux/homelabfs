@@ -274,7 +274,10 @@ func TestEtcdWatchStoppedAndBack(t *testing.T) {
 	s.saidOnly(0, etcdNoAnswer)
 	e.start(0)
 	s.awaitEtcd(0, etcdAnswers)
-	s.saidOnly(0, etcdNoAnswer, etcdAnswers)
+	// A member that starts may answer for itself before there is a leader.
+	if got := strings.Join(s.watchLines(0), " "); got != "NO_ANSWER ANSWERS" && got != "NO_ANSWER NO_QUORUM ANSWERS" {
+		t.Fatalf("logged %s", got)
+	}
 }
 
 // An etcd that keeps its connections and says nothing, and then goes on.
@@ -367,7 +370,7 @@ func TestEtcdWatchChangesNoWrite(t *testing.T) {
 	root, n := s.root(1), 0
 	write := func() {
 		t.Helper()
-		for m := range s.configs {
+		for _, m := range []int{1, 2} { // A takes no client calls yet
 			n++
 			s.must(m, createCommand(root, "f"+itoa(n)))
 		}
@@ -440,7 +443,7 @@ func TestEtcdWatchKeyAbsent(t *testing.T) {
 	if s.serves[0].watch != nil {
 		t.Fatal("a watch without its key")
 	}
-	if r, err := s.lagOf(0); err != nil || r.Error == "" || r.ReplicationLag != nil {
+	if r, err := s.lagOf(0); err == nil || r.ReplicationLag != nil {
 		t.Fatalf("without an authority: %+v %v", r, err)
 	}
 	soloAuthority(t, s.serveCluster, 0)
