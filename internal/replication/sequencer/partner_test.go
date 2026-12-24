@@ -545,6 +545,70 @@ func TestAStagedWriteWithoutRoomIsAnswered(t *testing.T) {
 	p.writes(2)
 }
 
+// The same with the real view: it is free for the next write afterwards.
+func TestTheViewIsFreeAfterAStagedWriteWasRefused(t *testing.T) {
+	f := newFixture(t)
+	source := &blindSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	now := time.Unix(1, 0)
+	if err := f.machine.AllowRunsWith(t, sequencer.RunInputs{Certificates: gone{}, Stop: func(map[record.UUID]uint64) {}, Now: func() time.Time { return now }}); err != nil {
+		t.Fatal(err)
+	}
+	write := fsapi.Command{Operation: fsapi.Truncate, Object: file, Size: 3}
+	f.submit(launchO1, 1, write)
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatal(err)
+	}
+	now = now.Add(sequencer.HolderWait)
+	if did, err := f.machine.AnswerOverdue(t.Context()); err != nil || !did {
+		t.Fatal(did, err)
+	}
+	source.full = false
+	f.submit(launchO1, 2, write)
+	f.step(sequencer.Granted)
+	f.origin(launchO1).complete(true)
+}
+
+// B is lost while a write of A's is staged and has no room: it is refused, not granted.
+func TestAStagedWriteIsNotGrantedToALostB(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.ledgers[volume].next = func() error { return segment.ErrNoRoom }
+	p.write(launchA)
+	if _, err := p.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatal(err)
+	}
+	p.b.Phases().Lose()
+	p.says(p.told[0])
+	p.ledgers[volume].next = nil
+	p.step(sequencer.Denied)
+	if got := p.replies(); len(got) != 1 || got[0] != unavailable || len(p.chain()) != 0 {
+		t.Fatalf("replies %v, %d slots", got, len(p.chain()))
+	}
+	p.writes(1)
+}
+
+// A run that found no room makes B due, until B's next answer and no longer.
+func TestARunWithoutRoomAsksBOnce(t *testing.T) {
+	p := newPair(t)
+	p.word()
+	p.writes(3)
+	p.ledgers[second].room = 0
+	if _, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchO1, Volume: second, Operations: []record.UUID{uid(91)}, Slots: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p.step(sequencer.Denied)
+	if !p.machine.Due() {
+		t.Fatal("B is not asked")
+	}
+	p.catchUp()
+	p.writes(1)
+	if p.machine.Due() {
+		t.Fatal("B is asked again after its answer")
+	}
+}
+
 // A slot is open whose copy the old B had: nothing can close it, and A says so.
 func TestBMakesItsOrderAgainBesideAnOpenSlot(t *testing.T) {
 	p := newPair(t)
@@ -678,6 +742,9 @@ func TestAFirstRunWithoutTheWordIsTakenBack(t *testing.T) {
 		t.Fatalf("A's own write: %v; the trim stops at %v", got, p.stop)
 	}
 	p.run(sequencer.ErrTaken)
+	if _, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchO1, Volume: volume, Operations: []record.UUID{uid(92)}, Slots: 1}); !errors.Is(err, sequencer.ErrTaken) {
+		t.Fatalf("a later run: %v", err)
+	}
 }
 
 // With a decided COMMIT that has no protected result nothing goes before the first run,
@@ -841,4 +908,25 @@ func TestRunsNeedTheirInputs(t *testing.T) {
 			return m.AllowRuns(t, ledgers, 0)
 		})
 	}
+}
+
+// Between A's selection and Protect B may name that slot, but only with A's certificate.
+func TestAWordWithAnotherCertificateOfTheOpenSlot(t *testing.T) {
+	p := newPair(t)
+	p.write(launchA)
+	p.step(sequencer.Granted)
+	o := p.origin(launchA)
+	o.stage()
+	if err := p.machine.Choose(t.Context(), o.choose(true)); err != nil {
+		t.Fatal(err)
+	}
+	o.protect()
+	k := p.b.Known()
+	last := *k.Last
+	last.Certificate.SHA256[0]++
+	k.Last = &last
+	if err := p.machine.PartnerSays(k); !errors.Is(err, fsapi.Invalid) {
+		t.Fatal(err)
+	}
+	p.word()
 }
