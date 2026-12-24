@@ -108,30 +108,42 @@ func (x *Executor) Observe(ctx context.Context, c fencebroker.Call) (fencebroker
 
 // codec returns the guest's allowlist entry and launch.
 func (g Guest) codec() (codec.EnrolledTarget, codec.NodeLaunch, error) {
-	t := codec.EnrolledTarget{Name: g.Name, ConfigPath: g.ConfigPath, Datasets: g.Datasets}
 	var l codec.NodeLaunch
+	t, err := g.shown()
+	if err != nil {
+		return t, l, err
+	}
 	for _, f := range []struct {
 		s    string
 		into *record.UUID
-	}{{g.VM, &t.VM}, {g.Node, &t.Node}, {g.Cluster, &t.Cluster}, {g.Node, &l.Node}, {g.Incarnation, &l.Incarnation}, {g.Launch, &l.Launch}} {
+	}{{g.Node, &t.Node}, {g.Cluster, &t.Cluster}, {g.Node, &l.Node}, {g.Incarnation, &l.Incarnation}, {g.Launch, &l.Launch}} {
 		u, err := parseUUID(f.s)
 		if err != nil {
 			return t, l, err
 		}
 		*f.into = u
 	}
-	sum, err := parseHash(g.ConfigSHA256)
-	if err != nil {
-		return t, l, err
+	return t, l, nil
+}
+
+// shown is the part of the allowlist entry that the host itself shows.
+func (g Guest) shown() (codec.EnrolledTarget, error) {
+	t := codec.EnrolledTarget{Name: g.Name, ConfigPath: g.ConfigPath, Datasets: g.Datasets}
+	var err error
+	if t.VM, err = parseUUID(g.VM); err != nil {
+		return t, err
 	}
-	t.ConfigSHA256 = sum
+	if t.ConfigSHA256, err = parseHash(g.ConfigSHA256); err != nil {
+		return t, err
+	}
 	for _, d := range g.Disks {
-		if sum, err = parseHash(d); err != nil {
-			return t, l, err
+		sum, err := parseHash(d)
+		if err != nil {
+			return t, err
 		}
 		t.Disks = append(t.Disks, sum)
 	}
-	return t, l, nil
+	return t, nil
 }
 
 func parseHash(s string) (h record.Hash, err error) {

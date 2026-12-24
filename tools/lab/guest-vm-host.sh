@@ -288,10 +288,21 @@ admit_second() {
 	[ "$free" -ge 6442450944 ] || refuse "free memory $free bytes, want 6 GiB"
 	ok "admitted: $free bytes free"
 }
+# Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
+# or on. Every script that starts one has these lines, and paths_test.go in
+# internal/fencebroker/launchguard compares them and finds other launches.
+launch_guard=off
+start_guest() {
+case $launch_guard in
+off) vm start "$1" ;;
+on) /var/db/homelabfs-fence/bin/hfs-fence launch -store /var/db/homelabfs-fence -copy /var/db/homelabfs-fence-copy -name "$1" ;;
+*) echo "launch guard: $launch_guard" >&2; exit 1 ;;
+esac
+}
 start_second() {
 	if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi
 	admit_second
-	vm start hfs-test1
+	start_guest hfs-test1
 }
 # stop_one N: vms.sh stop-lab would stop all three, also a guest that somebody else
 # started a moment ago.

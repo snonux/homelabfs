@@ -16,8 +16,8 @@
 // received by the supervisor armed while it ran, with bhyve's power-off
 // status.
 //
-// An Executor additionally needs an enrolment with a proven launch guard. No
-// vm-bhyve launch path calls the broker's guard yet, so the helper reports
-// none and New refuses every enrolment made today: only the exercise can
-// run.
+// An Executor additionally needs an enrolment with a proven launch guard. The
+// guard (package launchguard, command "hfs-fence launch" on f3) exists, but it
+// is off on every launch path, so the helper reports none and New refuses every
+// enrolment made today: only the exercise can run.
 package sshexec
