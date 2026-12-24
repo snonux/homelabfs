@@ -108,17 +108,15 @@ func (p PassReport) Converged() bool {
 }
 
 // heldState is the sender's RAM view of one held stream, rebuilt from the
-// durable source after every restart: refs[i] and sizes[i] describe sequence
-// base+i, where base is the source's authoritative anchor (1 without one) and
-// lastHash the anchor's hash of the frame at base-1. The cursor continues as
-// the creator appends.
+// durable source after every restart: run holds the frames from base on, the
+// source's authoritative anchor (1 without one), and lastHash is the anchor's hash
+// of the frame at base-1. The cursor continues as the creator appends.
 type heldState struct {
 	Held
 	cursor   *segment.OriginCursor
 	base     uint64
 	lastHash [32]byte
-	refs     []record.NormalRef
-	sizes    []int64
+	run      *Run
 }
 
 // session is one live peer. sent is the highest sequence handed to the
@@ -262,7 +260,7 @@ func (h *heldState) scan(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		h.cursor = c
+		h.cursor, h.run = c, newRun(h.Stream, h.base)
 	}
 	for {
 		data, ref, err := h.cursor.Next(ctx)
@@ -272,19 +270,14 @@ func (h *heldState) scan(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("delivery: scan held stream: %w", err)
 		}
-		h.refs, h.sizes = append(h.refs, ref), append(h.sizes, int64(len(data)))
+		if err := h.run.add(ref, int64(len(data))); err != nil {
+			return err
+		}
 	}
 }
 
 // owedTail is the last sequence that is not a receiver checkpoint (D7).
-func (h *heldState) owedTail() uint64 {
-	for i := len(h.refs) - 1; i >= 0; i-- {
-		if h.refs[i].Kind != record.NormalFrontierKind {
-			return h.base + uint64(i)
-		}
-	}
-	return 0
-}
+func (h *heldState) owedTail() uint64 { return h.run.owed }
 
 func (s *Sender) holding(st record.OriginStream) *heldState {
 	for _, h := range s.held {
@@ -401,15 +394,13 @@ func decodeCheckpoint(b []byte, holder record.Launch, st record.OriginStream) (r
 func (s *Sender) derive() Derivation { return Derive(s.input()) }
 
 // input builds the R14 input from the held journals, the reported
-// checkpoint frames and this pass's receiver observations.
+// checkpoint frames and this pass's receiver observations. The frames of the held
+// journals are in Runs.
 func (s *Sender) input() Input {
 	in := Input{Volume: s.cfg.Volume, Replicas: slices.Clone(s.cfg.Replicas)}
 	known := map[record.NormalRef]bool{}
 	for _, h := range s.held {
-		for i, ref := range h.refs {
-			in.Frames = append(in.Frames, Frame{Ref: ref, Bytes: h.sizes[i]})
-			known[ref] = true
-		}
+		in.Runs = append(in.Runs, h.run)
 		if h.base > 1 {
 			in.Bases = append(in.Bases, Base{Holder: s.cfg.Self, Stream: h.Stream, First: h.base, LastHash: h.lastHash})
 		}
@@ -420,7 +411,7 @@ func (s *Sender) input() Input {
 		if !ok || err != nil {
 			continue
 		}
-		if !known[ref] {
+		if h := s.holding(ref.Stream); !known[ref] && (h == nil || !h.run.has(ref)) {
 			in.Frames = append(in.Frames, Frame{Ref: ref, Bytes: int64(len(b))})
 			known[ref] = true
 		}
@@ -495,13 +486,14 @@ func (s *Sender) resume(sess *session, ob Obligation) uint64 {
 
 // cursorAt returns a cursor whose next frame is sequence seq.
 func (h *heldState) cursorAt(ctx context.Context, seq uint64) (*segment.OriginCursor, error) {
-	if seq < h.base || seq-h.base >= uint64(len(h.refs)) {
+	if _, held := h.run.at(seq); !held {
 		return nil, fmt.Errorf("delivery: held stream has no frame %d", seq)
 	}
 	if seq == h.base {
 		return h.Source.Cursor(ctx, nil)
 	}
-	return h.Source.Cursor(ctx, &h.refs[seq-h.base-1])
+	before, _ := h.run.at(seq - 1)
+	return h.Source.Cursor(ctx, &before.Ref)
 }
 
 // send delivers one frame under a CatchUp credit held until r replies. With

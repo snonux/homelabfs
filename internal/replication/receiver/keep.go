@@ -17,6 +17,16 @@ import (
 // behindInstances is how far behind the open instance a checkpoint may lie.
 const behindInstances = 2
 
+// ownRoom is what a turn of a flush pass knows of r's own stream.
+type ownRoom struct {
+	state     segment.ReserveState
+	instances []segment.OriginInstance
+}
+
+func (r *Receiver) ownRoom() ownRoom {
+	return ownRoom{r.cfg.Own.Reserve(), r.cfg.Own.Instances()}
+}
+
 // trimmed reports whether the own stream makes room for trims at all.
 func trimmed(s segment.ReserveState) bool { return s.Withheld > 0 }
 
@@ -28,17 +38,17 @@ func trimmed(s segment.ReserveState) bool { return s.Withheld > 0 }
 // an origin in S is written here anyway, as the first of this launch. One of an
 // origin that left S must be: nobody appends to the earlier stream any more, so
 // it would keep the frames behind it for good (task qb5).
-func (r *Receiver) behind(c *copyState, room segment.ReserveState) bool {
-	if !trimmed(room) || c.ck == nil {
+func (r *Receiver) behind(c *copyState, own ownRoom) bool {
+	if !trimmed(own.state) || c.ck == nil {
 		return false
 	}
 	if c.ck.seq == 0 {
 		return r.departed[c.stream] == c
 	}
-	instances := r.cfg.Own.Instances()
+	instances := own.instances
 	at := slices.IndexFunc(instances, func(in segment.OriginInstance) bool { return in.First <= c.ck.seq && c.ck.seq <= in.Last })
 	back := len(instances) - 1 - at
-	if room.Full && at <= 0 && back > 0 {
+	if own.state.Full && at <= 0 && back > 0 {
 		return true
 	}
 	limit := r.cfg.OwnLimits.Instances
@@ -72,27 +82,20 @@ func (r *Receiver) departedState(s record.OriginStream) *copyState {
 	return c
 }
 
-// departedBehind returns the departed streams whose checkpoint must be written
-// again and may be: the copy was verified in full in this lifetime and still
-// holds everything the checkpoint claims. A copy that is damaged, gone or
-// shorter keeps its old checkpoint, and the own stream stays pinned: nobody
+// departedReady reports whether the checkpoint of c, a departed stream that is
+// behind, may be written again: the copy was verified in full in this lifetime
+// and still holds everything the checkpoint claims. A copy that is damaged, gone
+// or shorter keeps its old checkpoint, and the own stream stays pinned: nobody
 // delivers the frames again, so a lower one would only hide the loss.
-func (r *Receiver) departedBehind(ctx context.Context) (out []*copyState) {
-	room := r.cfg.Own.Reserve()
-	for _, c := range r.departed {
-		if !r.behind(c, room) {
-			continue
-		}
-		if c.src == nil && c.err == nil {
-			r.loadDeparted(ctx, c)
-		}
-		if c.src != nil && c.err == nil && c.state == StateOK && !c.gated {
-			out = append(out, c)
-		} else {
-			c.blocked = true
-		}
+func (r *Receiver) departedReady(ctx context.Context, c *copyState) bool {
+	if c.src == nil && c.err == nil {
+		r.loadDeparted(ctx, c)
 	}
-	return out
+	if c.src != nil && c.err == nil && c.state == StateOK && !c.gated {
+		return true
+	}
+	c.blocked = true
+	return false
 }
 
 // loadDeparted verifies the copy of a departed origin. Unlike load it creates
