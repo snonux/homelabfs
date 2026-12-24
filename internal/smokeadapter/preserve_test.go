@@ -217,6 +217,7 @@ func TestPreservationRefuses(t *testing.T) {
 		"another view":      {add("mountinfo", "77 22 0:52 /sub /elsewhere rw - nfs 172.31.254.1:/ rw,addr=172.31.254.1,port=32049\n"), "another view"},
 		"no daemon":         {func(t *testing.T, m *machines) { must(t, os.Remove(m.path("serving"))) }, "nfs-status"},
 		"another volume":    {func(t *testing.T, m *machines) { m.record(t, func(r *made) { r.NodeID = r.VolumeID }) }, "create made"},
+		"another epoch":     {func(_ *testing.T, m *machines) { m.req.Plan.Live.Volumes[0].Epoch = 2 }, "serves epoch 1"},
 		"another record":    {func(t *testing.T, m *machines) { m.record(t, func(r *made) { r.PlanHash = "x" }) }, "for a person"},
 		"no record":         {func(t *testing.T, m *machines) { must(t, os.Remove(madePath(m.req))) }, "for a person"},
 		"another candidate": {func(t *testing.T, m *machines) { m.pin(t, "candidate", "other"); m.authorize(t) }, "versions"},
@@ -241,6 +242,31 @@ func TestPreservationRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// After the unmount every L10 looks again for views and connections, and the daemon is not
+// stopped while there is one; nor is a stop that did not do its work taken for one that did.
+func TestPreservationWaitsForTheLastClient(t *testing.T) {
+	t.Parallel()
+	m := failedRun(t)
+	refuses := func(want, last string) {
+		t.Helper()
+		r, err := m.step(t, "L10")
+		if sent := m.sent(t); err != nil || r.PreservedFailedData || !strings.Contains(r.Message, want) || sent[len(sent)-1] != last || m.effects(t, "stop") != 0 || !m.exists("serving") {
+			t.Fatalf("%q, %v, sent %q", r.Message, err, sent)
+		}
+	}
+	m.file(t, "superblock-stays", "")
+	refuses("still has views", "views-after")
+	refuses("still has views", "views-after")
+	m.file(t, "nfsfs", superblocks)
+	m.file(t, "connections", "1")
+	refuses("still has 1 connections", "views-after")
+	must(t, os.Remove(m.path("connections")))
+	sent := m.req.Plan.StateDir + "/smoke-sent.hfs-smoke-run-f0.L10-0.stop.json"
+	must(t, os.WriteFile(sent, []byte("{}"), 0o600))
+	m.recordEnd(t, "L10-0.stop", strings.Replace(itDid, `"exit": 0`, `"exit": 10`, 1))
+	refuses("normal-unpublish", "views-after")
 }
 
 // restFault is one thing wrong with the volume at rest; begin returns what ends it.
@@ -283,6 +309,11 @@ func (m *machines) restFaults(t *testing.T) map[string]restFault {
 			return func() { must(t, os.Remove(at("volume"))); end() }
 		}, "directory but a link"},
 		"a process": {running("tail", "-f", at("config.json")), "end of all processes"},
+		"another volume": {func() func() {
+			var node string
+			m.record(t, func(r *made) { node, r.NodeID = r.NodeID, r.VolumeID })
+			return func() { m.record(t, func(r *made) { r.NodeID = node }) }
+		}, "holds another volume"},
 		"a PID file": {func() func() {
 			m.file(t, m.control()+".pid", "1\n")
 			return func() { must(t, os.Remove(m.path(m.control()+".pid"))) }
