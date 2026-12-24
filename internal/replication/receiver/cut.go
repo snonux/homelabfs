@@ -12,8 +12,7 @@ import (
 // (task 9d5, finding U1; docs/design/Core-client-release.md, "A copy whose last frame was
 // cut off"). segment.OpenCutCopy decides and does it; this file says what r confirmed.
 
-// SetAside is what a cut write left at the end of a copy. It was moved, unchanged, to Path
-// when the copy was opened.
+// SetAside is what a cut write left at the end of a copy. It was moved, unchanged, to Path.
 type SetAside struct{ segment.CutEnd }
 
 // KeptAside says that Files ends of cut writes, which an earlier open of a copy of Stream
@@ -26,7 +25,8 @@ type KeptAside struct {
 	Err       error
 }
 
-// SetAside lists what this Open moved out of the copies.
+// SetAside lists what r moved out of the copies: when it was opened, and since then each cut
+// frame of a lost copy whose origin sent it again.
 func (r *Receiver) SetAside() []SetAside {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -73,22 +73,27 @@ func (r *Receiver) openCopy(ctx context.Context, c *copyState) (*segment.OriginS
 // repairs nothing. A closure checkpoint of this node is another such word: it can rest on
 // synced frames that no checkpoint of r names yet (Config.Covered). Both are asked, and only
 // about a copy whose end looks cut off.
+//
+// If one of them has the cut frame or a later one, the copy lost confirmed frames. Then it
+// opens without the cut frame, which stays in place (lost.go).
 func (r *Receiver) openCut(ctx context.Context, c *copyState) (*segment.OriginSource, *segment.CutEnd, error) {
 	if r.cfg.EarlierUnknown {
 		src, err := segment.OpenRollingOriginSource(ctx, r.copies, c.stream, r.cfg.CopyLimits)
 		return src, nil, err
 	}
-	return segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, func(ctx context.Context) (words []record.NormalRef, err error) {
-		if c.ck != nil && c.ck.through > 0 {
-			words = append(words, c.ck.last)
-		}
+	c.closure = nil
+	src, cut, err := segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, func(ctx context.Context) ([]record.NormalRef, error) {
 		if r.cfg.Covered == nil {
-			return words, nil
+			return c.words(), nil
 		}
 		covered, err := r.cfg.Covered(ctx, c.stream)
 		if err == nil && covered != nil {
-			words = append(words, *covered)
+			c.closure = []record.NormalRef{*covered}
 		}
-		return words, err
+		return append(c.words(), c.closure...), err
 	})
+	if err != nil {
+		src, err = r.openHeld(ctx, c, err)
+	}
+	return src, cut, err
 }

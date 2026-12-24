@@ -305,6 +305,7 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 	installPrograms := runbookScript(t, "```sh\n(set -eu\nr="+InstalledStore+"\n", ")\n```\n")
 	replacePrograms := runbookScript(t, "   ```sh\n   (set -eu\n   b="+InstalledStore+"/bin\n", ")\n   ```\n")
 	wayBack := runbookScript(t, "```sh\n(set -eu\no="+InstalledStore+"/bin\n", ")\n```\n")
+	cutShort := runbookScript(t, "```sh\n(set -eu\nn="+InstalledStore+"/bin\n", ")\n```\n")
 	for name, text := range map[string]string{
 		// The owner needs root and FreeBSD's group; the rest is install(1).
 		"install":           "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '-o root -g wheel' ] || exit 64\nshift 4\nexec /usr/bin/install \"$@\"\n",
@@ -331,6 +332,9 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 			t.Errorf("%s: %v %v", name, i, err)
 		}
 	}
+	checkCutShort(t, dir, store, func(evidence string) (string, error) {
+		return call("e=" + evidence + "\nn=" + store + "/bin\n" + cutShort)
+	})
 	must(t, os.WriteFile(filepath.Join(dir, "hfs-fence-host.sh"), []byte("another\n"), 0o600))
 	if out, err := run(); err == nil || !strings.Contains(out, "is there: stop") {
 		t.Errorf("again: %v %q", err, out)
@@ -366,6 +370,47 @@ func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
 	if out, err := back(); err == nil || !strings.Contains(out, "is missing: stop") {
 		t.Errorf("way back without the old program: %v %q", err, out)
 	}
+}
+
+// checkCutShort: whatever a replacement left that stopped before its first mv is moved
+// away and the installed programs stay. It touches nothing after the first mv, without
+// an evidence folder or over earlier evidence.
+func checkCutShort(t *testing.T, dir, store string, move func(evidence string) (string, error)) {
+	t.Helper()
+	left := []string{"hfs-fence-host.new", "hfs-fence.new", "hfs-fence-host.old", "hfs-fence.old"}
+	count := func() int {
+		names, err := filepath.Glob(filepath.Join(store, "bin/*"))
+		must(t, err)
+		return len(names)
+	}
+	for n := 1; n <= len(left); n++ {
+		evidence := filepath.Join(dir, fmt.Sprintf("evidence%d", n))
+		must(t, os.Mkdir(evidence, 0o700))
+		for _, name := range left[:n] {
+			writeProgram(t, filepath.Join(store, "bin", name), "cut")
+		}
+		for _, wrong := range []string{"", evidence + ".not"} {
+			if out, err := move(wrong); err == nil || count() != 2+n {
+				t.Errorf("evidence folder %q: %v %q", wrong, err, out)
+			}
+		}
+		if out, err := move(evidence); err != nil || out != "" || count() != 2 {
+			t.Errorf("%d files left: %v %q", n, err, out)
+		}
+		for _, name := range left[:n] {
+			if b, err := os.ReadFile(filepath.Join(evidence, name)); err != nil || string(b) != "cut" {
+				t.Errorf("%s: %q %v", name, b, err)
+			}
+		}
+		if out, err := move(evidence); err == nil || !strings.Contains(out, "nothing began: stop") {
+			t.Errorf("nothing left: %v %q", err, out)
+		}
+	}
+	writeProgram(t, filepath.Join(store, "bin/hfs-fence-host.new"), "later")
+	if out, err := move(filepath.Join(dir, "evidence1")); err == nil || !strings.Contains(out, "is there: stop") || count() != 3 {
+		t.Errorf("over earlier evidence: %v %q", err, out)
+	}
+	must(t, os.Rename(filepath.Join(store, "bin/hfs-fence-host.new"), filepath.Join(dir, "later")))
 }
 
 // checkPrograms wants helper as the installed one, the first one kept beside it, and
