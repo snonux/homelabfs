@@ -3,7 +3,6 @@ package normalnode
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -51,7 +50,7 @@ func TestReview2R45LargestReplyWithRefusedCopies(t *testing.T) {
 			Confirmed: math.MaxUint64, CutFrame: true, Needs: lossNeeds(math.MaxUint64-1, math.MaxUint64)})
 	}
 	lag.CopiesOmitted = math.MaxInt
-	t.Log(fmt.Sprintf("%d bytes without the refused copies, %d with them, the bound is %d", before, size(), 16<<10))
+	t.Logf("%d bytes without the refused copies, %d with them, the bound is %d", before, size(), 16<<10)
 	if size() > 16<<10 {
 		t.Error("the largest reply does not fit any more")
 	}
