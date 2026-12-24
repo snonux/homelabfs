@@ -2,7 +2,8 @@
 
 > **What:** independent review of `9d5-lost-way1` at `15b4ce68`: `SharedJournals.Torn`, the durable note of a loss, witness
 > format 3, and P1 to P7 in the text. **When:** before the merge, and before `journal-repair-tail` is used on data that
-> matters. **Sections:** Verdict, Findings, The points, Mutants, Not checked, Tests.
+> matters. **Sections:** Verdict, Findings, The points, Mutants, Not checked, Tests; then the second look at `77967f70`
+> (PASS with conditions, findings 5 to 8).
 
 ## Verdict
 
@@ -136,3 +137,91 @@ On `9d5-review-way1-tests`, merged with `origin/main`: `internal/daemoncli/rway1
 `internal/normalnode/rway1_test.go` (one). All pass. The two about findings 1 and 2 state what the code does **today**:
 with the cures they turn red, and each says so. Quick set of `cfacb7b9`
 against `origin/main` `aa6b4a84`: PASS, 212 s.
+
+# Second look: 77967f70
+
+Reviewed: `534fc9c0` and `77967f70`, the cures of findings 1 to 4. Tests: `9d5-review-way1-look-tests`, on top of it and merged
+with `origin/main` `569e523b`.
+
+**Verdict: PASS with conditions.** All four findings are cured. The new rule for the origin's own disk is right, but only half there (finding 5).
+
+| | Condition | When it is due |
+|---|---|---|
+| C4 | Finding 5: the origin's own journals are compared with the copies of them too. One line, tried | before the repair is used on data that is not disposable. The gap is older than this change, so it does not stop the merge |
+| C5 | Finding 6: the witness format becomes 4 | with this merge |
+| C6 | Finding 7: a failed read of the closure store is repeated before it counts as a doubt | before trims are relied on for a volume that is to last |
+
+## The cures
+
+| | Result |
+|---|---|
+| 1, a loss in another journal | **cured, both halves.** Seen by a daemon: every journal on the disk has its note before a frame comes back. Not seen: the witness compares every journal with what its node confirmed |
+| 2, the store cannot be read | **cured.** The price is finding 7, a small rest is finding 8 |
+| 3, a node with the older program | **cured,** as a rule in the spec |
+| 4, the two places in the text | **cured** |
+
+## Findings
+
+### 5. High for the repair, older than this change: the origin lost frames of its own journals (tried)
+
+The author's reason for the origin's disk is right: if it lost data, the cut frame can have been whole. But the rule looks only at its *copies*, and at
+its own journals only as far as its own closure checkpoints cover them. `TestRway1bOriginLostItsOwnFrames`:
+
+1. B has two earlier journals. A and C have both up to frame 5. B syncs frame 6 of the first, and the write is acknowledged with A's *memory*.
+2. The power goes everywhere. A and C lose nothing that they had synced. B's disk drops synced bytes: half of frame 6, and frame 5 of the second journal.
+3. A and C still have frame 5 of the second journal. A daemon sends only synced frames, so their disks prove that B's disk lost one.
+4. The repair makes its plan for frame 6. It still does after another start of B.
+
+This needs **one** faulty disk; finding 1 needed two. For a witness's own journals the check exists (`shorter`), but not for the origin.
+*Cure, tried and taken back:* call `shorter` for the origin's node and disk too. The repair then refuses, and the other tests of way 1, of the repair and of my reviews in `daemoncli` pass.
+
+### 6. Low: a witness of the earlier branch state is believed (tried)
+
+`TestRway1bWitnessOfTheEarlierBranchState`. The program at `15b4ce68` writes format 3 without looking for a loss that no daemon has seen. The new field
+is left out when it is empty, so "did not look" and "found nothing" are the same file with the same check. A had lost C's frame 5: its old witness is
+taken and the plan is made, while the same disk refuses with the present program.
+
+That program was never on `main`, so this needs somebody who ran the branch. But one digit closes it. Its notes have the same limit, which no format can cure: a disk on
+which that program healed a loss has the note for one journal only. The rule of finding 3 covers it.
+
+### 7. Medium, cost: one failed read stops the trims of other nodes for good (tried)
+
+`TestRway1bCostOfOneFailedRead`: nothing is lost anywhere, A's store cannot be read at one start, and the next start is healthy.
+
+| B's journal, torn at some later time | Repair |
+|---|---|
+| from before the failed read | refused for good |
+| the one that B writes during that start | refused for good |
+| one that begins later | possible |
+
+The second row is the one that hurts. B's current journal is the one that the next power cut tears, and one torn journal stops **all** trims of B, not only its own. So one read error on A
+and one ordinary power cut on B, and B's disk only grows until way 4 is built. No data is at risk, and to refuse is the right side.
+
+*Cure:* repeat the read some times over a few seconds before it counts. Today only what looks like a write by the producer is read again; every other error counts at once.
+A store that stays unreadable is a real doubt, and then the notes are right. The status should also say that the notes were written and why: today it is one line in the log.
+
+### 8. Low: a failed doubt and a copy that is made afterwards (tried)
+
+`TestRway1bFailedDoubtAndANewCopy`. The store cannot be read **and** the notes cannot be written. The open copies then take no frame, which is right. But a copy that is made after that, since its
+directory was gone, writes its own note alone and takes its frames. The next start reads the store, finds nothing missing, and the other journals have no note: finding 1 again. It takes
+four faults at once, so it is no condition. *Cure:* in a doubt, such a copy asks for all notes and not for its own one (`noteOpened` calls `noteAll`).
+
+## The points asked for
+
+- **A loss that no daemon has seen.** Right for every disk that is asked. I looked for a loss that the witness overlooks: it counts whole frames, trims and archives, and only the word of the disk's
+  own node. If the own journal lost that word too, the others have more of it, and the repair refuses for that. Finding 5 is the same case on the origin.
+- **Kills between the notes.** Right. The lost frame comes back only after all notes are durable, so the next start finds the loss again; and until then the witness refuses without any note (read; the author's sweep
+  covers the steps, and I did not repeat it).
+- **An honest disk is never marked.** I cut the power at every step of an ordinary run with two copies and their checkpoints, with three kinds of loss of what was not synced
+  (`TestRway1bAPowerCutIsNoLoss`): no scan finds a short journal, and no later start writes a note. This was my main worry about the cost.
+- **A stop in the middle of the open** fails the read and then the notes too, since both ask the same ended context. So a stop marks nothing (read).
+- **The rule on the origin's disk.** Keep it. After a daemon healed the copy, B's note for its own torn journal still refuses (`TestRway1bOriginHealedItsCopy`). Finding 5 is what it lacks.
+
+## Not checked
+
+A real power cut and ZFS, trims in running daemons beside the new comparison (read only), a loss during a takeover, the full suite.
+
+## Tests
+
+`internal/daemoncli/rway1b_test.go` (four) and `internal/replication/receiver/rway1b_test.go` (two), all pass. Those about findings 5, 6 and 8 state what the code does **today**, and say so when they turn
+red. Quick set of `ac4b0bdd` against `origin/main` `569e523b`: PASS, 217 s.
