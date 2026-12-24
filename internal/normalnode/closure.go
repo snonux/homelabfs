@@ -142,7 +142,7 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 		return err
 	}
 	if c.published, err = NewPublishedLog(c.carrier); err == nil && c.clients {
-		c.published.sent = map[record.NormalRef]record.Published{}
+		c.published.frames = c.frames
 	}
 	return err
 }

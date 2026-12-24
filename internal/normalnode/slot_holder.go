@@ -84,7 +84,7 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 	if err != nil {
 		return err
 	}
-	if done, err := c.published.again(ctx, to, r.Payload.(record.MemoryAcceptance).Grant); done || err != nil {
+	if done, err := c.published.again(ctx, to, r.Payload.(record.MemoryAcceptance)); done || err != nil {
 		return err
 	}
 	if err := next(ctx, a.Ref); err != nil {

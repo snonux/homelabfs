@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -186,24 +187,46 @@ func (r *Replication) admitRoles(header record.ControlHeader) (record.Hash, *rol
 
 // data retains an origin frame at A; a fragment is prepared at once and its
 // PREPARED_ACCEPT is installed on A's stream and sent back to O. A DURABLE that
-// overtook the frame is handled after it.
+// overtook the frame is handled after it. On the client path the result of a
+// published slot is compared and not kept (repeated).
 func (c *closure) data(ctx context.Context, header record.ControlHeader, ref record.NormalRef, frame []byte) error {
 	from := header.Sender
 	if ref.Stream.Origin != from.Node || ref.Creator != from {
 		return fmt.Errorf("normalnode: origin frame from another sender: %w", fsapi.Permission)
 	}
-	if err := c.frames.Retain(ref, frame); err != nil {
-		return err
+	known := false
+	if c.clients {
+		var err error
+		if known, err = c.repeated(ref, frame); err != nil {
+			return err
+		}
+	}
+	if !known {
+		if err := c.frames.Retain(ref, frame); err != nil {
+			return err
+		}
 	}
 	if ref.Kind == record.NormalFragmentKind {
 		if err := c.accept(ctx, from, func() (memory.Acceptance, error) { return c.recipient.Prepare(memory.Prepare{Fragment: frame}) }, nil); err != nil {
-			return err
+			return c.dropRefused(ref, err)
 		}
 	}
 	if d, waited := c.early.take(header, ref); waited {
 		return c.durable(ctx, header, d)
 	}
 	return nil
+}
+
+// dropRefused forgets a frame that A's memory role refused, and returns err. The role
+// holds no such bytes then, so nothing in the slot's evidence names them. The session
+// ends with err; an origin that goes on sends the frame again.
+func (c *closure) dropRefused(ref record.NormalRef, err error) error {
+	for _, refusal := range []error{memory.ErrState, memory.ErrInvalid, memory.ErrConflict, memory.ErrCapacity} {
+		if c.clients && errors.Is(err, refusal) {
+			c.frames.Forget(ref)
+		}
+	}
+	return err
 }
 
 // accept runs one memory-recipient step and the Machine step that follows it
@@ -240,7 +263,8 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 
 // durable is O's DURABLE assertion at A: a choice yields COMMIT_ACCEPT and
 // feeds the Machine's Choose, a result RESULT_ACCEPT and Protect, which
-// publishes. One whose frame A does not retain yet waits for it (earlyDurable).
+// publishes. One whose frame A does not retain yet waits for it (earlyDurable). For
+// the result of a published slot the table answers, with or without the frame.
 func (c *closure) durable(ctx context.Context, header record.ControlHeader, d record.Durable) error {
 	from := header.Sender
 	if d.Last.Creator != from || d.Last.Stream.Origin != from.Node {
@@ -251,10 +275,22 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 	default:
 		return fmt.Errorf("normalnode: DURABLE for kind %d is not routed: %w", d.Last.Kind, fsapi.Unsupported)
 	}
+	if c.clients {
+		if a, err := c.published.resultAt(d.Last); err != nil {
+			return err
+		} else if a != nil {
+			return c.answerAgain(ctx, from, a)
+		}
+	}
 	waits, err := c.early.park(header, d, func(ref record.NormalRef) bool { _, ok := c.frames.Frame(ref); return ok })
 	if waits || err != nil {
 		return err
 	}
+	return c.dropRefused(d.Last, c.asserted(ctx, from, d))
+}
+
+// asserted takes O's DURABLE for a frame that A retains.
+func (c *closure) asserted(ctx context.Context, from record.Launch, d record.Durable) error {
 	raw, _ := c.frames.Frame(d.Last)
 	r, err := record.DecodeNormal(raw)
 	if err != nil {
