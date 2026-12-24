@@ -147,10 +147,12 @@ type Retention struct {
 // so while others fill the pool. All but OK stop new checkpoints and with them new trims. No daemon writes an archive yet, but with
 // all_origin_checkpoints A writes checkpoints.
 type ArchiveRoom struct {
-	State   string `json:"state"`
-	Free    uint64 `json:"free"`
-	Total   uint64 `json:"total"`
-	Limit   uint64 `json:"limit"`
+	State string `json:"state"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	Limit uint64 `json:"limit"`
+	// Floor is what must be free for a new write with all_origin_client_io.
+	Floor   uint64 `json:"floor,omitempty"`
 	Asked   string `json:"asked"`
 	Error   string `json:"error,omitempty"`
 	Refused string `json:"refused,omitempty"`

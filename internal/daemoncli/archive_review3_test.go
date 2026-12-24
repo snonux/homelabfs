@@ -68,16 +68,22 @@ func (s *catchUpCluster) retiring() {
 	}
 }
 
-// Today: a full disk of B or C stops the writes of every node, not only its own, as soon as a
-// write of that node was granted: the slot stays open. Neither room nor a stop of that daemon ends
-// it. While that node writes nothing the others go on. A full A stops the reads as well.
+// What gets past the write floor: somebody else fills the disk between the look and the write,
+// here by a look that always finds room. A full disk of B or C then stops the writes of every
+// node, not only its own, as soon as a write of that node was granted: the slot stays open.
+// Neither room nor a stop of that daemon ends it. While that node writes nothing the others go
+// on. A full A stops the reads as well.
 func TestReviewNoByteLeft(t *testing.T) {
 	for full, role := range []string{"A", "B", "C"} {
 		t.Run(role, func(t *testing.T) {
 			t.Parallel()
 			s := newCheckpointCluster(t)
 			dir := s.smallDisk(full, 32<<20)
-			s.run(everyFourSlots())
+			opts := everyFourSlots()
+			opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) {
+				r.Client.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 39}, nil }
+			}
+			s.run(opts)
 			s.must(1, createCommand(s.root(1), "one"))
 			s.must(2, createCommand(s.root(2), "two"))
 			ballast(t, dir)

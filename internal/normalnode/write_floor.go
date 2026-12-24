@@ -1,0 +1,96 @@
+package normalnode
+
+// The write floor (docs/spec/Checkpoints-W3-daemon-wiring.md, "The write floor"): a node of the
+// client path begins nothing that its journal disk may not have the room to finish. A write that
+// meets a full disk after its grant leaves the slot open, and then nobody can write any more.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
+)
+
+// What one granted write may still put on the disk of a node, whichever role that has.
+const (
+	// floorFrames is for A, which has the most: the grant, three acceptances and the selection
+	// in its own stream, and the fragment, choice and result in its copy of the origin's. The
+	// origin has the last three.
+	floorFrames = 3 + 5
+	// floorFrameDisk is what a file system may take beside a frame: ZFS writes the record of
+	// 128 KiB at the end of a file anew before it frees the old one.
+	floorFrameDisk = 128 << 10
+	// floorSlots: the open slot, and one that a lost session left behind it in doubt.
+	floorSlots = 2
+)
+
+// ErrWriteFloor says that the disk may not have the room for all that a new write needs.
+var ErrWriteFloor = errors.New("normalnode: below the write floor")
+
+// diskRoom answers for the disk of the journals. nil has room for everything: a node without
+// the client path has no floor.
+type diskRoom struct {
+	ask SpaceSource
+	// slot is what one granted write may need here.
+	slot uint64
+}
+
+func newDiskRoom(ask SpaceSource, l logicalview.Limits) *diskRoom {
+	if ask == nil {
+		return nil
+	}
+	return &diskRoom{ask: ask, slot: slotBytes(l)}
+}
+
+// slotBytes bounds a frame of a slot as the stream's own reserve does, by its grant. That has the
+// claim, whose size the view bounds, with its request beside it.
+func slotBytes(l logicalview.Limits) uint64 {
+	return floorFrames * (2*uint64(l.WithDefaults().MaxClaimBytes) + segment.SlotFrameOverhead + floorFrameDisk)
+}
+
+// kept is what must stay free for the writes that were granted. Whatever can wait stops there:
+// the copies of other nodes' frames and the receiver's checkpoints.
+func (d *diskRoom) kept() uint64 { return floorSlots * d.slot }
+
+// floor is what must be free for a new write: what is kept, and as much again. So the copies of
+// what was granted before do not stop as soon as new writes do.
+func (d *diskRoom) floor() uint64 {
+	if d == nil {
+		return 0
+	}
+	return 2 * d.kept()
+}
+
+// begin refuses a new write, with n in all whose grant may still come. An unknown space refuses
+// too, but as something that a client may try again.
+func (d *diskRoom) begin(ctx context.Context, n int) error {
+	if d == nil {
+		return nil
+	}
+	s, err := d.ask(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: the free space is unknown: %w: %w", ErrWriteFloor, fsapi.Unavailable, err)
+	}
+	if need := d.floor() + uint64(max(n, 1)-1)*d.slot; s.Free < need {
+		return fmt.Errorf("%w: %d bytes are free and a new write needs %d: %w", ErrWriteFloor, s.Free, need, fsapi.NoSpace)
+	}
+	return nil
+}
+
+// spares reports whether size bytes that can wait may be written now.
+func (d *diskRoom) spares(ctx context.Context, size int) bool {
+	if d == nil {
+		return true
+	}
+	s, err := d.ask(ctx)
+	return err == nil && s.Free >= d.kept()+uint64(size)+floorFrameDisk
+}
+
+// sparesAgain is asked before the creators send again what found no room. It wants the room of a
+// whole slot, so that a disk at the bound does not have them send for each single frame.
+func (d *diskRoom) sparesAgain(ctx context.Context) bool {
+	return d == nil || d.spares(ctx, int(d.slot))
+}

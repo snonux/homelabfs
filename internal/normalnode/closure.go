@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -11,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -258,7 +260,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		if err != nil {
 			return fmt.Errorf("normalnode: origin journal: %w", err)
 		}
-		source = &fencedSource{source: src}
+		source = &fencedSource{source: src, room: s.cfg.room}
 		if _, shared := src.(*SharedJournal); shared {
 			serial, err := serialOver(cfg.Stream, next, source)
 			if err != nil {
@@ -284,13 +286,22 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 type fencedSource struct {
 	source origin.Source
 	fenced atomic.Bool
+
+	// room is asked before this node's origin asks for a grant, nil on A's own source.
+	// expected are the grants that may still come. The origin's lock guards it.
+	room     *diskRoom
+	expected int
 }
 
 func (f *fencedSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
 	if f.fenced.Load() {
 		return record.NormalRef{}, fmt.Errorf("%w: journal of a released role", ErrNotReady)
 	}
-	return f.source.Append(ctx, frame)
+	ref, err := f.source.Append(ctx, frame)
+	if err == nil && f.room != nil && ref.Kind == record.NormalFragmentKind && f.expected > 0 {
+		f.expected-- // as the source counts
+	}
+	return ref, err
 }
 
 // Admits forwards sequencer.Admitter.
@@ -301,11 +312,22 @@ func (f *fencedSource) Admits(frame []byte) error {
 	return nil
 }
 
-// ExpectGrants forwards origin.GrantRoom.
+// ExpectGrants forwards origin.GrantRoom, unless one grant more is below the write floor of
+// this node's disk. That is before the request is sent, so nobody opens a slot for it.
 func (f *fencedSource) ExpectGrants(n int) error {
-	if g, ok := f.source.(origin.GrantRoom); ok {
-		return g.ExpectGrants(n)
+	if n > f.expected {
+		if err := f.room.begin(context.Background(), n); errors.Is(err, fsapi.NoSpace) {
+			return fmt.Errorf("%w: %w", segment.ErrNoRoom, err)
+		} else if err != nil {
+			return err
+		}
 	}
+	if g, ok := f.source.(origin.GrantRoom); ok {
+		if err := g.ExpectGrants(n); err != nil {
+			return err
+		}
+	}
+	f.expected = n
 	return nil
 }
 

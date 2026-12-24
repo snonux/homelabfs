@@ -39,7 +39,8 @@ const (
 	Hole
 	// Conflict: n <= t with different bytes, or ingest already stopped by one.
 	Conflict
-	// Blocked: the copy is at its storage cap; ingest stops without skipping.
+	// Blocked: the copy is at its storage cap, or Config.Room has no room for the frame;
+	// ingest stops without skipping.
 	Blocked
 	// Progress: a need reply that carries only the current checkpoint.
 	Progress
@@ -85,6 +86,10 @@ type Config struct {
 	// Permitted is asked before each frame that r appends to Own; nil means always.
 	// It must not call r.
 	Permitted func() bool
+	// Room is asked before a new frame of size bytes goes into a copy; nil means always.
+	// Without room the frame is not taken (Blocked), and nothing is written or lost: its
+	// creator still owes it. It must not call r.
+	Room func(size int) bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)

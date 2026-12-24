@@ -15,16 +15,25 @@ import (
 // caller's credentials, plans the WRITE through that handle and releases it,
 // all inside the one observation of the plan, as A's read server does for READ
 // (sequencer/reads.go). So the file's mode is checked for every WRITE.
-type clientWrites struct{ *fsservice.LogicalPlanner }
+//
+// It plans nothing while A's disk is below the write floor. That is before the grant, so the
+// request is denied and leaves no slot open. A known operation hears first that it is known.
+type clientWrites struct {
+	*fsservice.LogicalPlanner
+	room *diskRoom
+}
 
 var _ sequencer.Planner = clientWrites{}
 
 func (p clientWrites) Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (planned fsservice.Planned, err error) {
-	if c.Operation != fsapi.Write || c.Handle != 0 {
-		return p.LogicalPlanner.Plan(ctx, o, cred, c, claim, allocation)
-	}
 	if err := p.AskLedger(claim); err != nil {
 		return fsservice.Planned{}, err // before the file's own errors
+	}
+	if err := p.room.begin(ctx, 1); err != nil {
+		return fsservice.Planned{}, err
+	}
+	if c.Operation != fsapi.Write || c.Handle != 0 {
+		return p.LogicalPlanner.Plan(ctx, o, cred, c, claim, allocation)
 	}
 	opened, err := p.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Open, Mount: c.Mount, Object: c.Object, Flags: fsapi.OpenFlags{Access: fsapi.WriteOnly}})
 	if err != nil {
