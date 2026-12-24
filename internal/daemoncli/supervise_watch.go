@@ -47,7 +47,7 @@ type watch struct {
 	last    error // the last bad one since then
 }
 
-func (s *supervisor) watchDaemon(ctx context.Context, pid int) watch {
+func (s *supervisor) watchDaemon(ctx context.Context, pid int, every time.Duration) watch {
 	ctx, cancel := context.WithCancel(ctx)
 	answers := make(chan answer)
 	go func() {
@@ -59,12 +59,12 @@ func (s *supervisor) watchDaemon(ctx context.Context, pid int) watch {
 				return
 			}
 			select {
-			case <-time.After(superviseProbe):
+			case <-time.After(every):
 			case <-ctx.Done():
 			}
 		}
 	}()
-	return watch{answers: answers, tick: time.NewTicker(superviseProbe), cancel: cancel}
+	return watch{answers: answers, tick: time.NewTicker(every), cancel: cancel}
 }
 
 func (w *watch) stop() {

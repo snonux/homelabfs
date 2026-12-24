@@ -237,8 +237,8 @@ func (s *OriginSource) streamsLeft() int {
 	if s.peers == nil || !s.holds(slotFrame{}, 0) {
 		return 0
 	}
-	most := max(0, maxStreams-1-len(s.foreign))
-	return sort.Search(most, func(n int) bool { return !s.holds(slotFrame{}, n+1) })
+	most, rooms := max(0, maxStreams-1-len(s.foreign)), s.checkpointRooms(slotFrame{})+s.waiting()
+	return sort.Search(most, func(n int) bool { return !s.holdsCheckpoints(rooms+n+1, len(s.peers)) })
 }
 
 // closed reports whether new work is refused however much room there is. It is

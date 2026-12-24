@@ -2,9 +2,11 @@ package receiver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -108,62 +110,111 @@ func (r *Receiver) checkpointIn(data []byte) (record.OriginStream, *checkpointIn
 	return f.Stream, info
 }
 
-// Flush writes every pending checkpoint whose interval has elapsed. A
+// turnWork bounds one turn of a flush pass (FlushIn): so many checkpoints it
+// tries to write, each with a sync, and copies of departed origins it verifies.
+const turnWork = 16
+
+// Flush is FlushIn for a caller that already excludes, or does not have, other
+// appends to r's own stream.
+func (r *Receiver) Flush(ctx context.Context) error {
+	return r.FlushIn(ctx, func(turn func() error) error { return turn() })
+}
+
+// FlushIn writes every pending checkpoint whose interval has elapsed. A
 // checkpoint over the budget (budget.go) is refused, writes nothing and stays
 // pending as CHECKPOINT_BLOCKED; ingest continues meanwhile. On an own stream
 // that is trimmed (OriginSource.ReserveRelease) it also writes a checkpoint
 // again that would hold back the trim, and while that stream is full it writes
 // only what a trim waits for (keep.go).
-func (r *Receiver) Flush(ctx context.Context) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.scanOwn(ctx); err != nil {
-		return err
-	}
-	now := r.cfg.Now()
-	for _, c := range r.sorted(r.departedBehind(ctx)...) {
-		// A gated copy writes nothing until its install is published. The
-		// exact-Last guard is belt-and-braces: a RESYNC copy whose base ref is
-		// unknown (the pointer's cut lies above the base) and that has no
-		// checkpoint yet has no exact Last to name.
-		room := r.cfg.Own.Reserve()
-		behind := r.behind(c, room)
-		due := (c.pending || c.zeroDue || behind) && !c.lostLaunch && !c.gated && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
-		if !due || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
-			continue
-		}
-		needed := trimmed(room) && (behind || c.awaited(r.cfg.Self))
-		if room.Full && !needed {
-			c.blocked = true
-			continue
-		}
-		if err := r.writeCheckpoint(ctx, c, needed); err != nil {
+//
+// One pass goes once through every copy there is when it begins, in turns of
+// turnWork. exclusive runs each turn while every other append to r's own stream
+// waits; between two turns those appends and Ingest go on. An error of exclusive
+// or of a turn ends the pass, and what is left stays pending.
+func (r *Receiver) FlushIn(ctx context.Context, exclusive func(turn func() error) error) error {
+	var left []*copyState
+	begun := false
+	for !begun || len(left) > 0 {
+		err := exclusive(func() (err error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if !begun {
+				left, begun = r.sorted(slices.Collect(maps.Values(r.departed))...), true
+			}
+			left, err = r.flushTurn(ctx, left)
 			return err
-		}
-		if !c.blocked {
-			c.lastWrite = now
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+// flushTurn flushes the copies from the front of todo and returns the rest. What
+// the own stream has room for is read again after each write only: nothing else
+// changes it during a turn, and with thousands of streams it is slow to compute.
+func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copyState, error) {
+	if err := r.scanOwn(ctx); err != nil {
+		return todo, err
+	}
+	now, own := r.cfg.Now(), r.ownRoom()
+	for work := 0; len(todo) > 0 && work < turnWork; todo = todo[1:] {
+		c := todo[0]
+		behind := r.behind(c, own)
+		if r.departed[c.stream] == c {
+			if !behind {
+				continue
+			}
+			if c.src == nil && c.err == nil {
+				work++
+			}
+			if !r.departedReady(ctx, c) {
+				continue
+			}
+		}
+		if !c.due(behind) || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
+			continue
+		}
+		needed := trimmed(own.state) && (behind || c.awaited(r.cfg.Self))
+		if own.state.Full && !needed {
+			c.blocked = true
+			continue
+		}
+		work++
+		next := r.ownNext
+		if err := r.writeCheckpoint(ctx, c, needed); err != nil {
+			return todo, err
+		}
+		if !c.blocked {
+			c.lastWrite = now
+		}
+		if r.ownNext != next {
+			own = r.ownRoom()
+		}
+	}
+	return todo, nil
+}
+
+// due reports whether c has a checkpoint to write. A gated copy writes nothing
+// until its install is published. The exact-Last guard is belt-and-braces: a
+// RESYNC copy whose base ref is unknown (the pointer's cut lies above the base)
+// and that has no checkpoint yet has no exact Last to name.
+func (c *copyState) due(behind bool) bool {
+	return (c.pending || c.zeroDue || behind) && !c.lostLaunch && !c.gated && c.src != nil && c.err == nil && (c.through == 0 || c.last.Sequence == c.through)
+}
+
 // sorted returns the state of every stream and of others, in a stable order. It
 // needs r.mu held.
 func (r *Receiver) sorted(others ...*copyState) []*copyState {
-	streams := append(make([]*copyState, 0, len(r.streams)+len(others)), others...)
-	for _, c := range r.streams {
-		streams = append(streams, c)
-	}
-	slices.SortFunc(streams, func(a, b *copyState) int { return bytes.Compare(streamKey(a.stream), streamKey(b.stream)) })
+	streams := slices.AppendSeq(others, maps.Values(r.streams))
+	slices.SortFunc(streams, func(a, b *copyState) int { return compareStreams(a.stream, b.stream) })
 	return streams
 }
 
-func streamKey(s record.OriginStream) []byte {
-	var b []byte
-	for _, u := range []record.UUID{s.Origin, s.Journal} {
-		b = append(b, u[:]...)
-	}
-	return b
+// compareStreams orders the streams of one volume.
+func compareStreams(a, b record.OriginStream) int {
+	return cmp.Or(bytes.Compare(a.Origin[:], b.Origin[:]), bytes.Compare(a.Journal[:], b.Journal[:]))
 }
 
 // writeCheckpoint appends one checkpoint for c into r's own stream, opening

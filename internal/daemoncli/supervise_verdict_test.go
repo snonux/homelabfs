@@ -127,7 +127,7 @@ func pool(t *testing.T, mode string, err error) {
 }
 
 // TestVerdictLooks: everything else that has to hold, against real records and a real check of
-// the configuration. Each verdict is one line, and nothing is written.
+// the configuration. Each verdict is one line, and only a yes writes, the evidence alone.
 func TestVerdictLooks(t *testing.T) {
 	r := newCSIRig(t)
 	r.init()
@@ -139,18 +139,27 @@ func TestVerdictLooks(t *testing.T) {
 		before := verdictTree(t, r.file.Dir)
 		s, log := inProcess(t, r)
 		defer s.rec.close()
+		s.startedAs(t)
 		s.last = fromOutside("")
 		if prepare != nil {
 			prepare(s)
 		}
-		s.judge(t.Context())
-		s.judge(t.Context())
-		text, expect := log.String(), wouldRestart[:len("would restart")]
+		s.decide(t.Context())
+		s.decide(t.Context())
+		text, expect := log.String(), restartNow[:len("restarting the daemon by itself")]
 		if want != "" {
-			expect = wouldNot
+			expect = noRestartNow
 		}
-		if strings.Count(text, "would ") != 1 || !strings.Contains(text, expect) || !strings.Contains(text, want) {
+		if strings.Count(text, "restarting the daemon by itself") != 1 || !strings.Contains(text, expect) || !strings.Contains(text, want) || s.start != (want == "") {
 			t.Errorf("%s: %s, want %s because of %q", what, text, expect, want)
+		}
+		if want == "" {
+			if k := r.killedJSON(); k.Verdict != verdictRestarted || k.Stage == 0 {
+				t.Errorf("%s: evidence %+v", what, k)
+			}
+			if err := os.Remove(filepath.Join(r.file.Dir, killedFile)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if after := verdictTree(t, r.file.Dir); after != before {
 			t.Errorf("%s: the verdict changed the directory", what)
@@ -224,12 +233,14 @@ func TestVerdictWithoutAnswering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.startedAs(t)
 	s.last = fromOutside("")
+	s.decide(t.Context())
 	f := &refusal{s: s, cancel: func() {}}
 	for range 3 {
 		f.listen(t.Context())
 	}
-	if text := log.String(); f.done != nil || strings.Count(text, wouldNot) != 1 || s.last != nil {
+	if text := log.String(); f.done != nil || strings.Count(text, `msg="`+noRestartNow) != 1 || s.last != nil || s.start || r.killedJSON().Verdict != verdictRefused {
 		t.Error(text)
 	}
 	if err := local.close(); err != nil {
@@ -249,7 +260,7 @@ func TestVerdictKnowsTheLastWord(t *testing.T) {
 		return cmd, nil
 	}
 	for i := range 100 {
-		cmd, first, err := s.launch()
+		cmd, first, err := s.launch(false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -266,28 +277,27 @@ func TestVerdictKnowsTheLastWord(t *testing.T) {
 // count is how often the log holds text.
 func (s *supervised) count(text string) int { return strings.Count(string(get(s.t, s.log)), text) }
 
-// TestSuperviseVerdict: real daemons are killed under a stage. The guest gets IO each time as
-// before, no daemon is started, and the log has one verdict for each kill.
+// TestSuperviseVerdict: real daemons are killed under a stage, and the log has one verdict for
+// each kill. Where it is a no, the guest gets IO and no daemon is started.
 func TestSuperviseVerdict(t *testing.T) {
 	r := etcdRig(t)
 	r.c.NFSRestartAfterKill = true
 	writeAllOrigin(t, r.config, r.c)
-	s := supervise(t, r, "daemon", poolEnv+"=wait")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
 	pid := s.want("serving", "").PID
 	r.stage()
 	g := r.guest()
 	g.want("staged", 0)
 	files := listing(t, r.file.Dir)
-	killed := func(what string, would, not int) {
+	killed := func(what string, yes, not int) {
 		t.Helper()
 		kill(t, pid)
 		g.want(what, nfs3StatusIO)
 		s.want("refusing", "killed")
-		s.logged("would ", would+not)
 		reminded := s.count("still not served")
 		s.logged("still not served", reminded+3)
-		if a, b := s.count(`"would restart`), s.count(`"`+wouldNot); a != would || b != not {
-			t.Fatalf("%s: %d times would, %d times would not", what, a, b)
+		if a, b := s.count(`"restarting the daemon by itself`), s.count(`"`+noRestartNow); a != yes || b != not {
+			t.Fatalf("%s: %d times yes, %d times no", what, a, b)
 		}
 		g.want(what, nfs3StatusIO)
 	}
@@ -297,13 +307,16 @@ func TestSuperviseVerdict(t *testing.T) {
 		pid = s.want("serving", "").PID
 		g.want("the operator's restart", 0)
 	}
-	killed("killed", 1, 0)
-	if left := listing(t, r.file.Dir); strings.Join(left, " ") != strings.Join(files, " ") {
+	kill(t, pid)
+	pid = s.want("serving", "").PID
+	g.want("restarted by itself", 0)
+	killed("killed again", 1, 1)
+	left := slices.DeleteFunc(listing(t, r.file.Dir), func(e string) bool { return e == killedFile })
+	if strings.Join(left, " ") != strings.Join(files, " ") {
 		t.Error("files", left, "before", files)
 	}
 	again()
-	killed("killed again", 2, 0)
-	again()
+	s.logged(armed, 1)
 	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil { // not through the supervisor
 		t.Fatal(err)
 	}
@@ -312,7 +325,7 @@ func TestSuperviseVerdict(t *testing.T) {
 			t.Fatal("never blocked")
 		}
 	}
-	killed("blocked, then killed", 2, 1)
+	killed("blocked, then killed", 1, 2)
 	s.logged("it said: the volume is blocked: watchdog", 1)
 	again()
 	if err := syscall.Kill(pid, syscall.SIGQUIT); err != nil { // Go dumps and exits with 2
@@ -330,13 +343,13 @@ func TestSuperviseVerdictOff(t *testing.T) {
 	kill(t, s.want("serving", "").PID)
 	s.want("refusing", "killed")
 	s.logged("still not served", 3)
-	if s.count("would ") != 0 {
+	if s.count("by itself") != 0 {
 		t.Error("a verdict without the key")
 	}
 }
 
 // TestSuperviseVerdictOpenPipe: a process that inherited the daemon's output keeps the pipe
-// open. The guest gets IO before the supervisor has waited for that.
+// open. The guest gets IO once the supervisor has waited supervisePipe for its end.
 func TestSuperviseVerdictOpenPipe(t *testing.T) {
 	r := fakeRig(t, true)
 	r.c.NFSRestartAfterKill = true
@@ -349,10 +362,11 @@ func TestSuperviseVerdictOpenPipe(t *testing.T) {
 		}
 	}
 	kill(t, pid)
-	s.want("refusing", "killed")
-	r.wantNFS("before the verdict", nfs3StatusIO)
-	if n := s.count("would "); n != 0 {
-		t.Error("fixture: the verdict came first")
+	begun := time.Now()
+	s.want("refusing", "its output stays open")
+	if d := time.Since(begun); d > 3*time.Second {
+		t.Error("IO after", d)
 	}
+	r.wantNFS("an open pipe", nfs3StatusIO)
 	s.logged("its output stays open", 1)
 }

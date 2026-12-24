@@ -109,7 +109,8 @@ type elsewhere struct {
 // SnapshotRecords is the node's durable copy of the records of the snapshot
 // barrier (book.Book). Durable returns how many of refs, from the first on, it
 // holds synced and byte for byte. It must not wait for the own stream or for a
-// session. What it held once it holds for good.
+// session. What it held once it holds for good: the book notes, before it answers,
+// that these may be trimmed, and a later start without them is refused service.
 type SnapshotRecords interface {
 	Durable(ctx context.Context, refs []record.NormalRef) int
 }

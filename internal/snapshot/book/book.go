@@ -161,6 +161,9 @@ type Book struct {
 	unsaved []item          // in this node's stream, not in the file yet
 	doubt   [][]byte        // frames whose write failed: in this node's stream or not
 	streams segment.Backend // of this node's streams, from Scan
+
+	letGoLog *barrier.Log         // nil until a record was let go; letgo.go
+	letGo    map[record.Hash]bool // the frames that only the book has to hold
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
@@ -172,7 +175,7 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 		return nil, err
 	}
 	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, final: map[record.NormalRef]any{},
-		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}}
+		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}, letGo: map[record.Hash]bool{}}
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -201,6 +204,9 @@ func (b *Book) replay(e barrier.Entry) error {
 func (b *Book) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.letGoLog != nil {
+		return errors.Join(b.letGoLog.Close(), b.log.Close())
+	}
 	return b.log.Close()
 }
 
@@ -208,11 +214,13 @@ func (b *Book) Close() error {
 // lifetime. The book normally has them; the stream decides, because a crash
 // can fall between the stream and the book. It skips the journal this
 // lifetime writes: place keeps those records, and what a failed write left
-// there is settled before anyone reads the book (settleLocked).
+// there is settled before anyone reads the book (settleLocked). It also reads which
+// records were let go. One that the book lacks then is no error yet: B may have it
+// (Entries).
 func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
-	b.mu.Lock()
-	b.streams = backend
-	b.mu.Unlock()
+	if err := b.scanLetGo(ctx, backend); err != nil {
+		return err
+	}
 	streams, err := segment.OriginStreams(ctx, backend, b.cluster, b.volume, b.self.Node)
 	if err != nil {
 		return err
@@ -419,8 +427,23 @@ func (b *Book) list(ctx context.Context) (items []item, count uint64, err error)
 	return b.items[:len(b.items):len(b.items)], b.countLocked(), nil
 }
 
+// lost returns ErrMissing when a record that this node's stream let go is not in
+// the book.
+func (b *Book) lost() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lostLocked()
+}
+
+func (b *Book) lostLocked() error {
+	if n := b.missingLocked(); n > 0 {
+		return fmt.Errorf("%w: %d of node %s that were trimmed from its journals; its book file was lost, damaged or replaced by an older one", ErrMissing, n, b.self.Node)
+	}
+	return nil
+}
+
 // Entries returns the known records, or ErrMissing when this node was told of
-// more than it holds.
+// more than it holds, or let one go that it does not hold.
 func (b *Book) Entries(ctx context.Context) ([]barrier.Entry, error) {
 	items, count, err := b.list(ctx)
 	if err != nil {
@@ -428,6 +451,9 @@ func (b *Book) Entries(ctx context.Context) ([]barrier.Entry, error) {
 	}
 	if count > uint64(len(items)) {
 		return nil, ErrMissing
+	}
+	if err := b.lost(); err != nil {
+		return nil, err
 	}
 	return entries(items)
 }
@@ -513,8 +539,13 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	return a, err
 }
 
-// fetched admits a FETCH of the installed sequencer and marks the epoch as its.
+// fetched admits a FETCH of the installed sequencer and marks the epoch as its. A
+// book that lost a record answers none: the sequencer sees only how many items
+// this node has, and one from another pair could make up the number.
 func (b *Book) fetched(ctx context.Context, authority func() (record.NormalAuthority, error)) error {
+	if err := b.lostLocked(); err != nil {
+		return err
+	}
 	asker, err := authority()
 	if err != nil {
 		return err
@@ -598,18 +629,22 @@ func (b *Book) releasable(r record.BackupRelease) bool {
 
 // Durable returns how many of refs, records of this node's own streams, the
 // file holds, from the first on up to one that it does not. A trim may let those
-// go (normalnode.SnapshotRecords). Every entry in b.at is synced: Append returns
-// after its sync, and OpenLog syncs what it read. What a failed save left out is
-// tried again first; if that fails too, those records do not count. A record
-// whose write is in doubt does not either, until the stream says that it is there.
+// go (normalnode.SnapshotRecords), and it is durable before the answer that the
+// book must hold them from now on (letgo.go); one for which that failed does not
+// count. Every entry in b.at is synced: Append returns after its sync, and OpenLog
+// syncs what it read. What a failed save left out is tried again first; if that
+// fails too, those records do not count. A record whose write is in doubt does not
+// either, until the stream says that it is there.
 func (b *Book) Durable(ctx context.Context, refs []record.NormalRef) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_ = b.saveLocked(ctx)
-	for n, ref := range refs {
-		if held, ok := b.at[position{ref.Stream, ref.Sequence}]; !ok || held != ref {
-			return n
+	held := 0
+	for _, ref := range refs {
+		if b.at[position{ref.Stream, ref.Sequence}] != ref {
+			break
 		}
+		held++
 	}
-	return len(refs)
+	return b.letGoLocked(ctx, refs[:held])
 }

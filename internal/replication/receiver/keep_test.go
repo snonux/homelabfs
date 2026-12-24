@@ -303,8 +303,8 @@ func TestDepartedCopyCanceledLook(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if out := l.rcv.departedBehind(ctx); len(out) != 0 {
-		t.Fatalf("%+v", out)
+	if c := l.rcv.departed[f.stream]; c == nil || l.rcv.departedReady(ctx, c) {
+		t.Fatalf("%+v", c)
 	}
 	l.flush()
 	l.wantCheckpoints("after a canceled look", f.stream, 2, 18)
