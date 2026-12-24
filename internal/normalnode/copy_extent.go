@@ -1,17 +1,20 @@
 package normalnode
 
 // How far this node's copy of another node's stream goes (task 9d5, slice 6c5b, conditions
-// 2 and 3 of docs/design/Core-client-release.md, "Before 6e"). With the key
+// 2, 3 and 6 of docs/design/Core-client-release.md, "Before 6e"). With the key
 // all_origin_retirement such a copy can be the only place on this node with the bytes of an
 // acknowledged write. So whoever builds on it, a recovery or a new authority, must never
 // take a copy that cannot be judged for one that has nothing. Nobody asks yet but the status.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -28,11 +31,11 @@ var errOwnUnknown = errors.New("normalnode: this node does not know all that it 
 // without an error is a copy that is open, whole and empty, and of which this node never
 // confirmed a frame that it knows of.
 //
-// What a node confirmed is what its receiver checkpoints name. A frame that only a closure
-// checkpoint or a release rested on can be missing without a doubt here (condition 6), so no
-// slot may count as never written because of this number.
-func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
-	_, _, generation, ok := c.repl.installedAt()
+// What a node confirmed is what its receiver checkpoints name and what its current closure
+// checkpoint covers. A frame that only a release of the memory role rested on can be missing
+// without a doubt here, so no slot may count as never written because of this number alone.
+func (c *CatchUp) CopyExtent(ctx context.Context, s record.OriginStream) (uint64, error) {
+	a, _, generation, ok := c.repl.installedAt()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var through uint64
@@ -54,12 +57,45 @@ func (c *CatchUp) CopyExtent(s record.OriginStream) (uint64, error) {
 			err = refused[at].Err
 		} else if !open {
 			err = errors.New("no copy of it is open")
+		} else {
+			err = c.holdsCovered(ctx, r, a, s)
 		}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: origin %s, journal %s: %w", ErrCopyUnknown, s.Origin, s.Journal, err)
 	}
 	return through, nil
+}
+
+// holdsCovered wants the copy of s to have the last frame that the current closure
+// checkpoint covers.
+func (c *CatchUp) holdsCovered(ctx context.Context, r *catchUpRound, a record.NormalAuthority, s record.OriginStream) error {
+	covered, err := coveredBy(ctx, c.journals.backend, a, s)
+	if err != nil || covered == nil {
+		return err
+	}
+	if err := r.receiver.Holds(ctx, *covered); err != nil {
+		return fmt.Errorf("a closure checkpoint covers it up to frame %d: %w", covered.Sequence, err)
+	}
+	return nil
+}
+
+// coveredBy returns the last frame of s that the current checkpoint of a's closure covers,
+// as it is on the disk of root, a journal root. nil: there is no store, nothing is published
+// in it, or it covers nothing of s. A store that cannot be read whole is an error. A store
+// may be open beside it: its checkpoints only advance, and only over synced frames.
+func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthority, s record.OriginStream) (*record.NormalRef, error) {
+	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
+	if err != nil {
+		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
+	}
+	if raw == nil {
+		return nil, nil
+	}
+	if at := slices.IndexFunc(m.Sources, func(c record.SourceCut) bool { return c.Stream == s }); at >= 0 {
+		return m.Sources[at].Last, nil
+	}
+	return nil, nil
 }
 
 // refusedCopies are the copies on which this node may not rest, with the reason: those of

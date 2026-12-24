@@ -193,18 +193,17 @@ func (s *Store) pointerTo(c *Checkpoint) pointer {
 // ReadCurrent returns the current manifest of a closure and the verified bytes of its
 // baseline, or no bytes if nothing is published. It needs no lock and writes nothing, not
 // even the directory: Open makes, syncs and sweeps. So it says what the files say now, not
-// what is durable.
+// what is durable. A store that lost its pointer is ErrCorrupt, as for Open.
 func ReadCurrent(ctx context.Context, b segment.Backend, cluster, closure record.UUID) (m record.ClosureCheckpoint, raw []byte, err error) {
 	s := &Store{b: readOnly{b}, dir: Root + "/" + cluster.String() + "/" + closure.String(), cluster: cluster, closure: closure}
-	head, err := s.read(ctx, pointerName, pointerSize, pointerSize)
+	p, err := s.pointed(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
-		return m, nil, nil
-	}
-	if err != nil {
+		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
+			err = nil // no directory either
+		}
 		return m, nil, err
 	}
-	p, err := decodePointer(head)
-	if err != nil || p.digest == (record.Hash{}) {
+	if err != nil || p.digest == (record.Hash{}) && p.length == 0 {
 		return m, nil, err
 	}
 	c, err := s.load(ctx, p.digest)
@@ -222,10 +221,22 @@ func (readOnly) LockDir(context.Context, string) (io.Closer, error) {
 	return nil, errors.New("closure store: opened to read only")
 }
 
-// create makes the pointer of an empty store, which names nothing. It comes
-// before any other file, so a file beside no pointer means that it was lost,
-// and with it the chain: that is not a new store.
-func (s *Store) create(ctx context.Context) (retErr error) {
+// create makes the pointer of an empty store, which names nothing.
+func (s *Store) create(ctx context.Context) error {
+	if err := s.pointerLost(ctx); err != nil {
+		return err
+	}
+	temp, err := s.spool(ctx, s.pointerTo(nil).encode())
+	if err != nil {
+		return err
+	}
+	return s.expose(ctx, temp, s.dir+"/"+pointerName)
+}
+
+// pointerLost judges a directory without a pointer. The pointer comes before any other
+// file, so a file beside none means that it was lost, and with it the chain: that is not a
+// new store.
+func (s *Store) pointerLost(ctx context.Context) (retErr error) {
 	d, err := s.b.OpenDir(ctx, s.dir)
 	if err != nil {
 		return err
@@ -239,17 +250,12 @@ func (s *Store) create(ctx context.Context) (retErr error) {
 			}
 		}
 		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
 		}
 	}
-	temp, err := s.spool(ctx, s.pointerTo(nil).encode())
-	if err != nil {
-		return err
-	}
-	return s.expose(ctx, temp, s.dir+"/"+pointerName)
 }
 
 // present checks an artifact's metadata only; Get verifies its bytes.
