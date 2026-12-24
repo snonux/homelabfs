@@ -1,4 +1,10 @@
-# Design 6c: not ready to build as written. Five things change before code; 6c1 is not touched by them
+# Review of 9d5 slice 6c
+
+- **Design 6c: not ready to build as written.** Five things change before code; 6c1 is not touched by them.
+- **6c0: PASS, may be merged (off by default).** F4 is cured. F1, F2 and F3 each have a gap that must be closed
+  before 6c5 retires anything; see "6c0" at the end.
+
+# Design 6c
 
 Independent review of `docs/design/Core-client-retirement.md` at `13ebc79a` (first read
 at `fd363c21`; the change between them concerns 6c0 only). Report only. Drop this file at
@@ -120,3 +126,61 @@ That is fail closed and no loss. It gets likelier with every checkpoint, and no 
 - 6c3: the look under the stream lock now copies up to 65,536 entries. Measure it at a full ledger.
 - 6c4: what a producer without the key does with a store that has version 2.
 - 6c5: each pass reads every artifact back. Measure it at 1,000 mutations.
+
+# 6c0
+
+Branch `9d5-6c0`, `21240338`. **PASS: it may be merged, off by default.** It retires nothing, so no finding
+here can lose data today, and none makes a client's call worse than on main. R1 and R2 block 6c5; R3 should
+be closed with them. Tests: branch `9d5-review-6c-tests` (`TestR9d56c0...`), under the race detector. **Three
+are red on purpose**, one for each finding; do not merge that branch before they are cured.
+
+## Are F1 to F4 cured at their cause?
+
+| | Cured? |
+|---|---|
+| F1, published is not readable | manifest and baseline yes; the pointer no (R1) |
+| F2, the blind pause | yes, except for a view that is already full (R2). The lost origin is named and stays fail closed, as designed |
+| F3, a silent hang | yes, unless the log has used up its lines (R3) |
+| F4, the current checkpoint | yes: after an uncertain rename the observation names the store's |
+
+**R1 (blocks 6c5). A checkpoint counts as proven although no later lifetime can open the store.** `readBack` reads
+the manifest, its predecessor's and the baseline. It takes the digest from memory and never reads `CURRENT`.
+Steps (`TestR9d56c0ProvenMeansReadable`): one byte of `CURRENT` changes after its rename. The pass ends without an
+error, `ProvenCut` is 1, and the next `Open` answers `corrupt: the pointer is damaged`. The same change in the baseline
+or the manifest is found. After a retirement by such a proof, the restart finds no checkpoint; the files are there, but
+nothing names the newest. *Cure:* read the pointer back too and compare it with the digest. The next publication
+writes it again, so "any new slot replaces it" already works.
+
+**R2 (blocks 6c5). A full view gets no try of its own.** `roomLow` allows one try for each *new* slot. A full view
+makes no new slots.
+Steps (`TestR9d56c0FullViewWaitsForThePause`): the disk is broken while the view fills up to 63 slots; the try
+for slot 63 fails too; the disk works again. Nothing happens in the next 5 s. The pause at that point is up to 64
+minutes, and with 6c5 every write gets `NoSpace` until it ends. *Cure:* with a full view, or already from 32 slots on,
+do not let the pause grow beyond one interval.
+
+**R3 (close before 6c5). A hang may never reach the log.** The pass reports it once. The daemon's log takes four
+failures of one operation in an hour, and the producer's texts name the slot, so each damaged checkpoint counts as
+a new one.
+Steps (`TestR9d56c0HangAfterFourFailures`): four such failures, then a hang: no line, and no second report,
+however long it lasts. *Cure:* repeat the report while the pass hangs, or give the hang its own operation name.
+
+**Nit.** A change of the authority during the proof ends the pass with "the current checkpoint cannot be read back ...
+context canceled". Nothing is damaged. It can use up one of the four lines.
+
+## The new risks
+
+- *Time and memory of the read back:* 3.4 MB of baseline (61 slots, nearly all of 12 KiB) take about 40 ms, beside
+  a pass of 150 ms; under the race detector 0.7 s and 1.8 s. It runs outside the stream lock. One proof holds the
+  file and its decoded form in memory, as the encoding before it does. It keeps the authority lease longer by that time.
+- *A disk that hangs in the read:* 20 writes of B and C beside it all succeed, in 0.17 s. One late report. `Close` waits
+  and ends when the read does. This is a new place to hang, with the documented consequence.
+- *A damaged checkpoint and its replacement:* it works. After a damaged manifest it takes two, as documented.
+- *A store that never proves anything:* bounded. 12 slots and 72 passes gave 12 checkpoints and 1.4 MB. A try without
+  a new slot writes nothing; it reads the baseline again once per interval. The view's limit bounds the slots.
+- *Log lines:* bounded by the daemon's log, four failures an hour and the end of each. That bound is what R3 is about.
+- *Close against the late report:* 100 times at the same moment. No deadlock, no report after `Close` returned.
+- *Key off:* the new code runs only in the loop beside clients. The gated producer gets one flag that it never reads
+  (by reading).
+
+Not done: the author's tests, the full suite, a real disk that hangs, the lab. Of my 6b tests I ran the four that this
+slice touches; they pass.
