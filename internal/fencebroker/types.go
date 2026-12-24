@@ -33,6 +33,13 @@ var (
 	ErrCollateral = errors.New("fencebroker: collateral not enumerated")
 	// ErrConflict: another request holds the target, nonce or launch.
 	ErrConflict = errors.New("fencebroker: conflicting request")
+	// ErrOpen: a look inside an operation was refused. The request is accepted and stays open for the
+	// rest of its time, so the same bytes ask again and another request gets ErrConflict. The
+	// launch may be revoked already. A request that was refused before it was accepted has no ErrOpen.
+	ErrOpen = errors.New("fencebroker: the operation stays open, send the same request again")
+	// ErrStopped: with ErrOpen, the guest has ended and its launch is revoked, but the look
+	// before the proof was refused, so there is no proof yet.
+	ErrStopped = errors.New("fencebroker: the guest has ended, not proven yet")
 	// ErrIncident: durable guard state is missing or inconsistent; a manual
 	// incident, never a fresh start.
 	ErrIncident = errors.New("fencebroker: guard incident")

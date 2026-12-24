@@ -128,9 +128,17 @@ func decodeRequest(raw []byte) (codec.Request, error) {
 
 // Submit verifies a stop request and runs or resumes its one durable
 // operation. An identical request resumes the stored operation and never
-// repeats a completed stop. A refused request returns an error and leaves
-// only an audit record. An operation that ends without positive completion
+// repeats a completed stop. An operation that ends without positive completion
 // returns Outcome Unknown with no attestation.
+//
+// An error comes with an empty Result and is never a proof. What it says about the guest:
+//   - ErrStopped: the guest has ended and its launch is revoked, but the look before
+//     the proof was refused. The same request asks again; after its time it ends UNKNOWN.
+//   - ErrOpen without ErrStopped: a look before the tombstone or the first stop was refused. No
+//     stop was sent, but the launch may be revoked. The same request asks again.
+//   - Another refusal of a request that was never accepted leaves only an audit record.
+//   - Any other error, such as of the store, of its records or of ctx, says nothing about
+//     the guest: a stop may have been sent. Send the same request again.
 func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

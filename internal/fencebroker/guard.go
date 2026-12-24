@@ -102,7 +102,9 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 
 // Current implements codec.GuardState: the attested guard must be the
 // VM's durable tombstone at the same revision and exact bytes, and the
-// other records must not know a later one. It is only the first check of an attestation.
+// other records must not know a later one. A tombstone that holds a recovery grant is refused
+// (Takeover, part 8, T2): the later launch was allowed before the end was seen, and may have
+// run. It is only the first check of an attestation.
 func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -115,6 +117,10 @@ func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
 	}
 	if g.Guard != v.guard.Guard || g.Revision != v.guard.Revision || g.SHA256 != sha256.Sum256(v.raw) {
 		return fmt.Errorf("guard of VM %v is at revision %d, attested %d", vm, v.guard.Revision, g.Revision)
+	}
+	if r := v.guard.Recovery; r != nil {
+		return fmt.Errorf("%w: the attested tombstone of VM %v, revision %d, holds a grant for the later launch %v: no proof of an earlier one is accepted",
+			ErrHistory, vm, g.Revision, r.Launch.Launch)
 	}
 	return nil
 }

@@ -279,8 +279,8 @@ an incident needs a person. An answer that is signed and still below the floor i
 a recovery launch the earlier attestation stops verifying. But `S1` needs the
 report of A's recovery launch, so no attempt with such a report could reach `V1`.
 
-*Code:* `Broker.Current` takes only the attested revision and bytes
-(`TestRejoinInhibition`), for the first check and for each later one. Until the
+*Code:* `Broker.Current` takes only the attested revision and bytes and refuses a
+tombstone with a grant, for the first check and for each later one. Until the
 later check exists, such an attempt stops there. `Broker.RecordedStop` is the broker's
 half, with the promise in question and answer; nothing asks for it yet.
 

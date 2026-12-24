@@ -403,6 +403,22 @@ the open operation could not be finished with it. Look for open operations first
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
 
+## A proof that the first check refuses
+
+The check of a new proof says *the attested tombstone … holds a grant for the later launch …*. Nothing is
+damaged and it is no incident. The proof is about an older launch L, but when L's end was seen, a
+later launch M was already allowed, and may have run. That happens when the proof about L was given up, or when a
+build from before that rule granted M, and somebody asked about L again.
+
+**There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
+stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
+[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only
+the simulator has today; until then the owner decides about the volume.
+
+**Do not** stop M to ask about L once more. The first check would take that proof, but the recorded stop
+refuses L for good, so the attempt could not finish. If M itself has to be closed, ask for a stop of M: that
+proof is good. **To avoid it,** look for open takeovers before you give a proof up.
+
 ## Replace the programs
 
 Needed when the helper or a package below `hfs-fence` has changed since the
