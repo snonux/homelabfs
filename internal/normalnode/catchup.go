@@ -51,6 +51,9 @@ type CatchUpOptions struct {
 	Space     SpaceSource
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
+	// storeWait is the pause between two reads of a closure store that cannot be read; zero is
+	// defaultStoreWait. Only tests set it.
+	storeWait time.Duration
 }
 
 // CatchUp is the running service. The node closes it.
@@ -299,6 +302,10 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // only. The copy goes on from what it has, and gets the frames again when the
 // creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	cuts, unread := c.cutsAtOpen(ctx, a)
+	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
+		return err
+	}
 	var earlier []*segment.OriginSource
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
@@ -319,7 +326,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(ctx, a, r, rcv)
+	c.noteLost(ctx, a, r, rcv, cuts, unread)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		held := ""

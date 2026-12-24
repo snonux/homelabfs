@@ -210,13 +210,13 @@ func TestRway1RepairWhileTheOriginSends(t *testing.T) {
 	}
 }
 
-// A witness of format 2, from a node with the older program, whose check is right. It is refused
+// A witness of format 2 or 3, from a node with an older program, whose check is right. It is refused
 // as a file; the disk that made it needs no change, and the new program reads the same disk.
 func TestRway1WitnessOfTheOlderFormat(t *testing.T) {
 	s, b, _ := rway1(t)
 	s.drop(0, b, 6)
 	_, w := s.witness(0, b, 6)
-	for format, taken := range map[string]bool{"homelabfs.journal-witness/3": true, "homelabfs.journal-witness/2": false} {
+	for format, taken := range map[string]bool{"homelabfs.journal-witness/4": true, "homelabfs.journal-witness/3": false, "homelabfs.journal-witness/2": false} {
 		w.Format, w.Check = format, ""
 		raw, err := json.Marshal(w)
 		if err != nil {

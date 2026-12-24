@@ -300,7 +300,7 @@ plan prints both.
 kind; a node that has to be asked without a witness; a witness to another question, out
 of date, of another node, cut or changed; a witness that has less of the journal than some
 disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
-its own node than another disk (a copy is made of synced frames only, so that node lost data); a
+its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself; a
 running replication, here or where the witness is made; a file on any of the disks that
 cannot be read, decoded or placed, a last frame that is itself cut excepted; a disk, the origin's too, that has
 less of *any* journal than its own node confirmed or than its closure checkpoints cover, whether a daemon has seen that or not; a
@@ -366,15 +366,16 @@ moment, and no checkpoint names that one yet. So before a copy that lost confirm
 `replica-lost-v3/<stream>/lost`, durably, for *every* journal on the disk, its own ones too; if it
 cannot, the copy takes none until the next round. A start that dies between two notes has no lost frame back, so the
 next one finds the loss again. It also does so for frames that only a closure
-checkpoint covers. If the closure store cannot be read at the open, a loss is possible and not known, and all journals are
-noted the same way, with those whose copy is made later in that round. Nothing removes a note. `journal-witness` reports it as `lost` (format 3; one
-of format 2, which does not look, is refused), and the repair of that journal refuses.
+checkpoint covers. If the closure store cannot be read at the open, the read is repeated: five in all, one second apart. If the last one
+fails too, a loss is possible and not known, and all journals are
+noted the same way, with those whose copy is made later in that round. Nothing removes a note. `journal-witness` reports it as `lost` (format 4; one
+of an older format, which did not look for all of this, is refused), and the repair of that journal refuses.
 
 **All nodes need this program before one of them sends.** A node with an older one takes the frames back and notes nothing,
 and after its update its witness looks clean. No node checks the version of another. So replication stands
 still on all nodes until each of them has the new program. Nothing runs that way today.
 
-**Defaults taken** (2026-12-24; the review's four findings are cured, the cures not yet reviewed): no key of its own, since a replica takes no frame that it
+**Defaults taken** (2026-12-24; reviewed twice, the cures of the second look not yet): no key of its own, since a replica takes no frame that it
 did not take before and all of it needs `all_origin_retention`, which is off by default.
 A note counts for its journal, whatever the frame, and has no way to be cleared. A journal that begins after the loss
 has none, so one loss does not stop every later repair.
@@ -382,8 +383,10 @@ has none, so one loss does not stop every later repair.
 **Limits.** A frame that somebody puts back into a stopped node's copy by hand, before a daemon saw the loss, leaves no note. A copy that is gone with its
 directory, and of which nothing was confirmed, gets none: the node has no word of it. A replica with more
 than the torn origin has never counts as current, and gets the whole frames once in each session.
+*Still open:* if the store cannot be read and the notes cannot be written either, a copy that is made after that writes its own note
+alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`); and the status does not say that a doubt was noted, only the log does.
 
-Tests: `daemoncli/lost_way1_test.go`, `daemoncli/rway1_test.go`, `normalnode/rway1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
+Tests: `daemoncli/lost_way1_test.go`, `daemoncli/rway1_test.go`, `daemoncli/rway1b_test.go`, `normalnode/rway1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
 during the first), `segment/origin_source_cut_own_test.go`.
 
 ## What retains

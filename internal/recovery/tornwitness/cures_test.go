@@ -3,12 +3,14 @@ package tornwitness
 import (
 	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs/vfstest"
 )
 
 // ownEnd leaves half of the question's frame on the origin's disk.
@@ -282,5 +284,64 @@ func TestShortByTheOwnWordOnly(t *testing.T) {
 	r := d.want("the own word", true, nil)
 	if want := (ShortCopy{StreamText(third), 2, 3}); len(r.Short) != 1 || r.Short[0] != want {
 		t.Errorf("%+v, want %+v", r.Short, want)
+	}
+}
+
+// An honest origin never has less of a journal than another node can have. The power goes at
+// every step of its writes, with seals between them; or its process is killed there, the next
+// one reads the journal, and the power goes then. What the delivery could send before the cut,
+// or that next process, is on the disk after it.
+func TestAnHonestOriginIsNeverShort(t *testing.T) {
+	const frames = 5
+	by := streamBy(10, 21)
+	limit := segment.OriginLimits{Instance: segment.Limits{Segments: 2, Bytes: 1 << 20}}
+	sent := func(src *segment.OriginSource) uint64 { return src.Next() - 1 }
+	for _, killed := range []bool{false, true} {
+		for part := range 3 {
+			for n, hit := 0, true; hit; n++ {
+				d := newDisk(t)
+				d.put(fileOf("origin-v3", by, "x"), nil) // makes the directory
+				if err := d.Unlink(t.Context(), fileOf("origin-v3", by, "x")); err != nil {
+					t.Fatal(err)
+				}
+				for dir := segment.OriginDirectory(by); ; dir = path.Dir(dir) { // durable, as the daemon makes them
+					if err := d.SyncDir(t.Context(), dir); err != nil {
+						t.Fatal(err)
+					}
+					if dir == "." {
+						break
+					}
+				}
+				c := &vfstest.Cut{Simulator: d.Simulator, Left: n, Part: part}
+				var others uint64
+				if src, err := segment.OpenRollingOriginSource(t.Context(), c, by, limit); err == nil {
+					for i := uint64(1); i <= frames && err == nil; i++ {
+						_, err = src.Append(t.Context(), plainFrame(t, by, i))
+						others = max(others, sent(src))
+					}
+				}
+				hit = c.Hit
+				if !hit && others != frames {
+					t.Fatalf("without a cut the others can have %d frames", others)
+				}
+				if killed {
+					src, err := segment.OpenRollingOriginSource(t.Context(), d.Simulator, by, limit)
+					if err != nil {
+						src, _, err = segment.OpenCutOwn(t.Context(), d.Simulator, by, limit)
+					}
+					if err == nil && src != nil {
+						others = max(others, sent(src))
+					}
+				}
+				d.Crash()
+				r, err := Scan(t.Context(), d.Simulator, question(), nil)
+				if err != nil {
+					t.Fatalf("step %d: %v", n, err)
+				}
+				if has := r.Journals[StreamText(by)]; has < others {
+					t.Fatalf("killed %v, part %d, step %d: the origin has %d frames, others can have %d", killed, part, n, has, others)
+				}
+			}
+		}
 	}
 }

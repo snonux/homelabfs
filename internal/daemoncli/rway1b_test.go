@@ -18,8 +18,8 @@ import (
 // Finding 5. Only B's disk is faulty. At a power cut it loses the ends of two of its own
 // journals: of one, frame 5, which A and C have, and of the torn one the rest of frame 6, whose
 // write was acknowledged by B's sync and A's memory. A's and C's disks show that B lost a
-// synced frame, and the repair asks this of a witness (shorter), but not of the origin itself. This
-// states what the code does today; with the cure the repair refuses.
+// synced frame, and the repair asks this of the origin as of a witness (shorter). It refuses, and frame 6
+// stays. (The test stated the fault before.)
 func TestRway1bOriginLostItsOwnFrames(t *testing.T) {
 	s := newCatchUpCluster(t)
 	b, second := s.writeEarlier(1, uuidN(201), 5), s.writeEarlier(1, uuidN(203), 5)
@@ -34,15 +34,20 @@ func TestRway1bOriginLostItsOwnFrames(t *testing.T) {
 	if !s.hasFrame(0, second, 5) || !s.hasFrame(2, second, 5) || s.lastFrame(1, second) != 4 {
 		t.Fatal("the others do not have more of B's journal than B")
 	}
-	if planned, said := s.repair(b); !planned {
-		t.Fatalf("finding 5 is cured; turn this test round: %s", said)
+	refused := func(when string) {
+		t.Helper()
+		if planned, said := s.repair(b); planned || !strings.Contains(said, "has its own journal "+second.Journal.String()+" up to frame 4, and another disk has it up to frame 5") {
+			t.Fatalf("%s: planned %v, %s", when, planned, said)
+		}
+		if _, err := os.Stat(s.framePath(1, "origin-v3", b, 6)); err != nil {
+			t.Fatalf("%s: frame 6: %v", when, err)
+		}
 	}
-	// Nor does it come to light later: B starts, and nobody gives it its frame back.
+	refused("after the power cut")
+	// B starts, and nobody gives it its frame back.
 	s.restart(retentionServeOptions)
 	s.stop()
-	if planned, said := s.repair(b); !planned {
-		t.Fatalf("finding 5 is cured; turn this test round: %s", said)
-	}
+	refused("after another start of B")
 }
 
 // The author's rule for the origin's own disk, after a daemon healed the copy: B's note for its
@@ -59,9 +64,10 @@ func TestRway1bOriginHealedItsCopy(t *testing.T) {
 	}
 }
 
-// A witness of the earlier state of the branch (15b4ce68) has format 3 too, and no field for a
-// loss that no daemon has seen. A lost C's frame 5; the older program says nothing of it. It is
-// believed, and the same disk asked with the present program refuses.
+// A witness of the earlier state of the branch (15b4ce68) has format 3, and no field for a
+// loss that no daemon has seen. A lost C's frame 5; the older program says nothing of it. Its file
+// is refused for the format, and the same disk asked with the present program for the loss.
+// (Finding 6; the test stated the fault before.)
 func TestRway1bWitnessOfTheEarlierBranchState(t *testing.T) {
 	s, b, c := rway1(t)
 	s.drop(0, b, 6)
@@ -73,7 +79,7 @@ func TestRway1bWitnessOfTheEarlierBranchState(t *testing.T) {
 	if len(w.Disk.Short) != 1 {
 		t.Fatalf("%+v", w.Disk)
 	}
-	w.Disk.Short, w.Check = nil, "" // what 15b4ce68 writes for this disk
+	w.Format, w.Disk.Short, w.Check = "homelabfs.journal-witness/3", nil, "" // what 15b4ce68 writes for this disk
 	raw, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)
@@ -84,13 +90,13 @@ func TestRway1bWitnessOfTheEarlierBranchState(t *testing.T) {
 	}
 	args := s.witnesses(b, 6)
 	args[1] = s.file(string(raw))
-	if out, err := s.command(1, "journal-repair-tail", args...); err != nil {
-		t.Fatalf("finding 6 is cured; turn this test round: %v\n%s", err, out)
+	if out, err := s.command(1, "journal-repair-tail", args...); err == nil || !strings.Contains(err.Error(), "another format") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
 // The cost of finding 2's cure. Nothing was lost anywhere; A's closure store cannot be read at
-// one start. The journals of that time are never repaired any more, one that begins later is.
+// one start, however often it is tried (normalnode's TestStoreReadAgainAtTheOpen has the read that fails for a moment). The journals of that time are never repaired any more, one that begins later is.
 func TestRway1bCostOfOneFailedRead(t *testing.T) {
 	s := newCatchUpCluster(t)
 	first := s.writeEarlier(1, uuidN(201), 5)
