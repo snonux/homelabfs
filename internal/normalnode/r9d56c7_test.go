@@ -182,16 +182,23 @@ func r9Losses(t *testing.T, seed uint64, tally *[4]atomic.Int64) {
 func TestR9d56c7LossesAndOldMessages(t *testing.T) {
 	const seeds = 24 // the review ran them nine times
 	var tally [4]atomic.Int64
-	t.Run("seeds", func(t *testing.T) {
-		for seed := range uint64(seeds) {
-			t.Run(fmt.Sprint(seed), func(t *testing.T) {
-				t.Parallel()
-				r9Losses(t, seed, &tally)
-			})
-		}
-	})
+	enough := func() bool {
+		return tally[0].Load() >= seeds && tally[1].Load() > 0 && tally[2].Load() >= 100*seeds
+	}
+	// Whether a loss meets a write is chance (23 to 35 times in 24 seeds): then more
+	// seeds, never a lower bar.
+	for from := uint64(0); from < 4*seeds && !enough(); from += seeds {
+		t.Run(fmt.Sprint("seeds from ", from), func(t *testing.T) {
+			for seed := from; seed < from+seeds; seed++ {
+				t.Run(fmt.Sprint(seed), func(t *testing.T) {
+					t.Parallel()
+					r9Losses(t, seed, &tally)
+				})
+			}
+		})
+	}
 	t.Logf("%d losses, %d writes in doubt (%d of them applied), %d old messages", tally[3].Load(), tally[0].Load(), tally[1].Load(), tally[2].Load())
-	if tally[0].Load() < seeds || tally[1].Load() == 0 || tally[2].Load() < 100*seeds {
+	if !enough() {
 		t.Error("too little")
 	}
 }

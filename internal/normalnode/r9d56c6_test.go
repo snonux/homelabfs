@@ -129,29 +129,34 @@ func TestR9d56c6EveryDiskAlone(t *testing.T) {
 	var tally r9Tally
 	var floored, declined atomic.Int64
 	const seeds = 24 // about 25 s; the review ran 60
-	t.Run("seeds", func(t *testing.T) {
-		for seed := range uint64(seeds) {
-			t.Run(fmt.Sprint(seed), func(t *testing.T) {
-				t.Parallel()
-				w := r9History(t, 54100+seed, &tally, 3)
-				if live, all := w.live(), w.everyClaim(); len(all) == 0 || len(live) == len(all) {
-					return // nothing retired; perhaps no checkpoint
-				}
-				k := w.newest()
-				if k.files.Image.ReceiptFloor > 0 {
-					floored.Add(1)
-				}
-				for _, c := range k.state.Claims {
-					if c.Evidence.NoEffect {
-						declined.Add(1)
+	enough := func() bool { return floored.Load() > 0 && declined.Load() > 0 }
+	// With -race calls time out, and fewer retire twice (one to three floors in 24
+	// seeds): then more seeds, never a lower bar.
+	for from := uint64(0); from < 4*seeds && !enough(); from += seeds {
+		t.Run(fmt.Sprint("seeds from ", from), func(t *testing.T) {
+			for seed := from; seed < from+seeds; seed++ {
+				t.Run(fmt.Sprint(seed), func(t *testing.T) {
+					t.Parallel()
+					w := r9History(t, 54100+seed, &tally, 3)
+					if live, all := w.live(), w.everyClaim(); len(all) == 0 || len(live) == len(all) {
+						return // nothing retired; perhaps no checkpoint
 					}
-				}
-				w.r9Replay(k)
-			})
-		}
-	})
+					k := w.newest()
+					if k.files.Image.ReceiptFloor > 0 {
+						floored.Add(1)
+					}
+					for _, c := range k.state.Claims {
+						if c.Evidence.NoEffect {
+							declined.Add(1)
+						}
+					}
+					w.r9Replay(k)
+				})
+			}
+		})
+	}
 	t.Logf("%d checkpoints with a floor, %d slots without effect", floored.Load(), declined.Load())
-	if floored.Load() == 0 || declined.Load() == 0 { // with -race calls time out, and fewer retire twice
+	if !enough() {
 		t.Error("too little")
 	}
 }
