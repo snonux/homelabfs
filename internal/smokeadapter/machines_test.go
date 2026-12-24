@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -146,6 +148,8 @@ printf '%%s\n' "$M $remote" >>'%s'
 line=$(printf '%%s\n' "$remote" | %s)
 case "$remote" in *hashlib*) cat;; *) %s;; esac | sh -c "$line" >"$T/out" 2>"$T/err"
 s=$?
+# What the probe left goes into a real volume, whose journal the owner has.
+case "$remote" in *hashlib*) if [ -e "$T/mirrors" ]; then "$T/bin/homelabfs" mirror 2>>"$T/mirror.err" || exit 99; fi;; esac
 %s "$T/err" >&2
 %s "$T/out"
 exit $s
@@ -209,6 +213,10 @@ func fakeDaemon(dir string, args []string) {
 	if args[0] == "with-address" {
 		fail(withAddress(args[1:]))
 	}
+	if args[0] == "mirror" {
+		fail(mirror(dir))
+		return
+	}
 	if args[0] == "-version" {
 		fmt.Println("v1")
 		return
@@ -224,10 +232,18 @@ func fakeDaemon(dir string, args []string) {
 			fail(os.Mkdir(filepath.Join(c.Volume, d), 0o700))
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
+		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
+			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
+			fail(publishMirror(dir, c))
+		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
 	case "inspect":
-		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":\"g\"}\n", c.NodeID, c.VolumeID)
+		at := admin.Position{Generation: "g"}
+		if raw, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+			fail(json.Unmarshal(raw, &at))
+		}
+		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":%q}\n", c.NodeID, c.VolumeID, at.Generation)
 	case "nfs-serve":
 		c.serve(dir, ready)
 	default:
@@ -238,7 +254,11 @@ func fakeDaemon(dir string, args []string) {
 			if err != nil {
 				start = []byte("at-start")
 			}
-			fmt.Println(strings.NewReplacer("at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
+			position := labStatus[strings.Index(labStatus, `{"volume":"v"`):strings.Index(labStatus, `,"backing_slots"`)]
+			if p, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+				position = string(p)
+			}
+			fmt.Println(strings.NewReplacer(labStatus[strings.Index(labStatus, `{"volume":"v"`):strings.Index(labStatus, `,"backing_slots"`)], position, "at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
 			return
 		}
 		connections, err := os.ReadFile(filepath.Join(dir, "connections"))

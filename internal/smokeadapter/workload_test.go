@@ -54,6 +54,7 @@ func writing(t *testing.T, more string) *machines {
 		p.Live.UID, p.Live.GID = os.Getuid(), os.Getgid()
 	}
 	m.realProbe(t, more)
+	m.file(t, "mirrors", "")
 	m.mustCreate(t)
 	return m
 }
@@ -265,6 +266,7 @@ func TestDaemonAfterTheProbe(t *testing.T) {
 			at := map[string]string{"gone": m.path("serving"), "another": m.path("restarted")}[name]
 			p := &m.req.Plan
 			p.Budget.IOBytes, p.Live.MaxOperations, p.Live.GuestWrites = 16<<20, 1000, true
+			m.file(t, "mirrors", "")
 			m.realProbe(t, "\nplain = Probe.run\ndef run(self):\n    said = plain(self)\n    "+fmt.Sprintf(tc.then, at)+"\n    return said\nProbe.run = run\n")
 			m.mustCreate(t)
 			r, err := m.step(t, "L03")

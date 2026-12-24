@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
@@ -23,6 +24,10 @@ var probeChecks = map[string][]string{
 	"L06": {"sqlite-delete-full", "sqlite-wal-full", "sqlite-reopen-integrity"},
 	"L09": {"bounded-mix"},
 }
+
+// contentCheck is the one of a step's checks that also needs the owner's journal.
+var contentCheck = map[string]string{"L02": "write-fsync-reopen-checksum", "L03": "truncate", "L04": "uid-gid-mode",
+	"L05": "mmap-flush-sync", "L06": "sqlite-reopen-integrity", "L09": "bounded-mix"}
 
 // noUsedBytes is why bounded-resources is never proven yet.
 const noUsedBytes = "neither status nor metrics of the daemon names the used bytes of a volume"
@@ -103,23 +108,13 @@ func operationOf(req labrunner.SmokeRequest, probe []byte, rootFileID uint64) op
 
 // workload is one step in which the probe writes. It reads all facts about owner, daemon and
 // mount again, writes down what is to come, runs the probe once, holds its report to that,
-// and asks the daemon once more. A probe whose end is not certified is uncertain and stops
+// asks the daemon once more, and holds the owner's journal to it too. A probe whose end is not certified is uncertain and stops
 // every later step on the volume.
 func (a adapter) workload(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	v, _ := volumeOf(req)
 	checks := probeChecks[req.Operation]
-	for _, check := range checks {
-		f.needs(check, v.Guest)
-	}
 	first := checks[0] // carries what is seen on the owner
-	f.needs(first, v.Owner, v.Owner+" after")
-	if req.Operation == "L09" {
-		f.lacks("bounded-lag", noReplicas)
-		f.lacks("bounded-resources", noUsedBytes)
-		if a.health == nil {
-			f.lacks("health-after", noHostHealth)
-		}
-	}
+	a.workloadNeeds(req.Operation, v, f)
 	m, err := readMade(req)
 	if err == nil {
 		_, err = ledgerOf(req).ended()
@@ -151,7 +146,24 @@ func (a adapter) workload(ctx context.Context, req labrunner.SmokeRequest, f fin
 			return err
 		}
 	}
-	return a.afterProbe(ctx, t, v, m, before, f, first)
+	return a.afterProbe(ctx, t, v, m, before, planned, f)
+}
+
+// workloadNeeds names who must be seen for what, and what nothing answers yet.
+func (a adapter) workloadNeeds(operation string, v labrunner.SmokeVolume, f findings) {
+	checks := probeChecks[operation]
+	for _, check := range checks {
+		f.needs(check, v.Guest)
+	}
+	f.needs(checks[0], v.Owner, v.Owner+" after")
+	f.needs(contentCheck[operation], v.Owner+" journal")
+	if operation == "L09" {
+		f.lacks("bounded-lag", noReplicas)
+		f.lacks("bounded-resources", noUsedBytes)
+		if a.health == nil {
+			f.lacks("health-after", noHostHealth)
+		}
+	}
 }
 
 // workplace says of the owner, the daemon and the mount that they are still the approved
@@ -183,19 +195,32 @@ func (a adapter) workplace(ctx context.Context, t *Transport, v labrunner.SmokeV
 }
 
 // afterProbe asks whether the same daemon still serves the volume and, in L09, for the
-// health. The positions of both answers are evidence only: nothing says yet what a position
-// must be after a number of writes.
-func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, before daemonFacts, f findings, first string) error {
-	after, err := t.daemon(ctx, v)
-	if err == nil {
-		err = errors.Join(after.ready(v), after.mine(m), after.build(candidate(t.req.Plan)))
+// health. All frames between the positions of both answers are the step's.
+func (a adapter) afterProbe(ctx context.Context, t *Transport, v labrunner.SmokeVolume, m made, before daemonFacts, planned operation, f findings) error {
+	var after daemonFacts
+	ask := func() (*admin.Position, error) {
+		var err error
+		if after, err = t.daemon(ctx, v); err == nil {
+			err = errors.Join(after.ready(v), after.mine(m), after.build(candidate(t.req.Plan)))
+		}
+		// status gives a daemon a new generation at every start.
+		if err == nil && after.Status.Volumes[0].Generation != before.Status.Volumes[0].Generation {
+			err = refused("the daemon was started again during the step")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return after.Status.Volumes[0].SourcePosition, nil
 	}
-	// status gives a daemon a new generation at every start.
-	if err == nil && after.Status.Volumes[0].Generation != before.Status.Volumes[0].Generation {
-		err = refused("the daemon was started again during the step")
-	}
-	if err := f.note(first, v.Owner+" after", after, err); err != nil {
+	to, err := ask()
+	if err := f.note(probeChecks[t.req.Operation][0], v.Owner+" after", after, err); err != nil {
 		return err
+	}
+	if err == nil && !f.open(contentCheck[t.req.Operation]) {
+		kept, err := a.keptByOwner(ctx, t, v, before.Status.Volumes[0].SourcePosition, to, planned, ask)
+		if err := f.note(contentCheck[t.req.Operation], v.Owner+" journal", kept, err); err != nil {
+			return err
+		}
 	}
 	if t.req.Operation == "L09" && a.health != nil {
 		seen, err := a.health(ctx, t, v)
