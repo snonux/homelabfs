@@ -346,6 +346,6 @@ and sends nothing.
 |---|---|
 | My new tests and those of the second part, with `-race` | pass; the gaps E1 to E3 are still there |
 | Merge with `main` | `main` is contained in `f8b768ec`; no conflict |
-| `python3 tools/quickset.py` on `f9d03220` | running when this was pushed |
+| `python3 tools/quickset.py` on `f9d03220` | PASS, 281 s, lint included. It notes four tests that are gone since `main`: my gap tests of C1 to C4, turned round by their cures. The merge has to say so |
 
 Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
