@@ -3,9 +3,11 @@ package daemoncli
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
@@ -51,7 +53,7 @@ func TestNamelessEndInDaemons(t *testing.T) {
 
 // A daemon reads the key only when it starts, and a restarted A refuses its authority for the
 // data on its disk. If the key was changed meanwhile, the log and the status of A say so;
-// with the key as it was, neither names it. No file changes.
+// with the key as it was, neither does. No file changes.
 func TestNamelessKeyChangedOverARestart(t *testing.T) {
 	const key = "all_origin_nameless_end"
 	for on, state := range map[bool]string{true: "MISSING(" + key + ")", false: "REFUSED(" + key + ")"} {
@@ -79,12 +81,15 @@ func TestNamelessKeyChangedOverARestart(t *testing.T) {
 					s.install(0, 1)
 				}
 				s.refuses(0, "origin-v3", "closure-v3")
-				said, l := strings.Contains(s.logs[0].String(), key), s.ledger(0)
-				if now != on && (!said || l == nil || l.State != state) {
+				said := strings.Contains(s.logs[0].String(), key)
+				if now == on {
+					// The status has nothing to say then, as of any A without an authority.
+					response, err := admin.Call(t.Context(), filepath.Join(s.configs[0].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+					if said || err == nil || response.ReplicationLag != nil || response.Error != "replication lag unavailable" {
+						t.Errorf("the key as it was: the log names it %v, the status is %+v, %v", said, response, err)
+					}
+				} else if l := s.ledger(0); !said || l == nil || l.State != state {
 					t.Errorf("the key changed: the log names it %v, the status is %+v, want %s", said, l, state)
-				}
-				if now == on && (said || l != nil) {
-					t.Errorf("the key as it was: the log names it %v, the status is %+v", said, l)
 				}
 				s.stop()
 			}
