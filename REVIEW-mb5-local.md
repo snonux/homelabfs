@@ -239,3 +239,170 @@ Four tests hold today's gaps (`TestKnownGap…`, `test_known_gap_…`). They fai
 is closed; then turn them round.
 
 Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
+
+---
+
+# Follow-up: descriptors (1), collateral inventory (2), the guard switched on again (3)
+
+Reviewed: (1) `mb5-local-fd` at `259b8ed7`, (2) `mb5-collateral` at `7abd30aa`, (3)
+`mb5-5c-on` at `7b183393`, in text only. Tests: `mb5-review-fd-tests` and
+`mb5-review-collateral-tests`, each on top of its slice. Report only, no code changed.
+
+| Slice | Verdict |
+|---|---|
+| (1) `mb5-local-fd` | **PASS with conditions.** N1, N3 and N4 are met for the local call. F1 before a guest is enrolled for ON |
+| (2) `mb5-collateral` | **PASS with conditions.** It can merge, because nothing imports it. C1 to C4 before the broker process uses it |
+| (3) `mb5-5c-on` | **PASS.** B1, W1 and W2 are met. It stays unmerged and needs a rebase, a new `GUARD` after F1, and the second device |
+
+## The questions in short
+
+| Question | Answer |
+|---|---|
+| Can a guest be stopped while the inventory leaves something out? | Yes, in three ways: after a kill at one point (C1, shown); when the person was wrong and nothing contradicts it (C2, C3, shown); when the daemon serves something that no file names (C4, read) |
+| An inventory that is stale or from another run | A new request is refused. Only C1 gets past |
+| Can a wrong inventory make the broker name the wrong guest? | No. The target comes from the request and the allowlist; the inventory gives roles only. Seven documents tried, exchanged names included: `hfs-test0` or nobody was stopped |
+| Is the parsing of `zpool list` right? | Yes for f3's pool, by the source of FreeBSD 15.1. No real output was seen |
+| `close_range` on FreeBSD | Right by the kernel source. A test to run there is named below |
+| Does `hfs-fence launch` pass descriptors on to the guest? | Yes (F1, shown) |
+
+## (1) `mb5-local-fd`
+
+### F1. `hfs-fence launch` gives the guest its parent's descriptors (condition)
+
+The local call is closed now, the launch is not. `launchHost.Start` runs `vm start` with
+every descriptor that came in without close-on-exec, and vm-bhyve's loop and bhyve keep them
+for the guest's life. `TestKnownGapTheGuardGivesTheGuestItsDescriptors`: the guard's parent
+holds a `flock`, the guard returns, the parent closes everything, and the lock is still held
+until the "guest" ends.
+
+- **When it bites:** a launch by hand from a shell that holds a lock (`flock F hfs-fence
+  launch …`, `exec 9<F`). By way of `vms.sh` the sshd and `doas` of f3 should close them;
+  I know that but did not check it. So it does not block the merge.
+- **Fix:** `keepDescriptors()` in `launchHost.Start`, before the command.
+- **Why now:** `launch.go` is part of `GUARD`. The change makes a new helper, and that makes
+  new enrolments. Before the window it costs one line in the helper; after it, "Replace
+  the programs" and a new `preflight` of three guests.
+
+### F2. The way back of "Replace the programs" does not run as written (small)
+
+It says: "the `.old` files, in the same way". The script stops at once if an `.old` file
+exists, and it would install `hfs-fence-host.sh` and `hfs-fence.f3` from the current folder. Write the
+way back out: `cp -p` each `.old` to `.new`, `sync`, two `mv`, `store-check`, and the
+older enrolments. Nothing unsafe follows: a pair that does not fit refuses everything.
+
+### `close_range` on FreeBSD
+
+`sys/kern/kern_descrip.c` and `sys/sys/unistd.h` of `releng/15.1`: the flag is `1<<2`, as in the
+code; the upper end is cut to the size of the table; descriptors stay open and get only the
+mark; an unknown flag is `EINVAL`, so an older kernel refuses each call instead of leaking.
+Go's number for the call is 575 there.
+
+To run in the FreeBSD 15.1 VM; it needs only `/bin/sh`, no root, no pool and no bhyve:
+
+```sh
+GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o sshexec.test ./internal/fencebroker/sshexec
+./sshexec.test -test.v -test.run 'TestNoDescriptorReachesTheLocalHelper|TestKnownGapTheGuardGivesTheGuestItsDescriptors'
+```
+
+Both must pass. The first opens three descriptors, one low, one from 100 and one from 900. It
+sees them arrive without the local runner (control) and not with it, twice, and the
+caller keeps its own.
+
+**N3** is met: comment and spec say that the digest finds a mix-up and stops no attacker.
+**N4** is met: `store-check` prints both digests and fails if the helper is not this
+program's.
+
+## (2) `mb5-collateral`
+
+### C1. After a kill at one point the inventory is never looked at again (condition)
+
+`Submit` checks the inventory and the Authorizer, stores `request.bin`, and only then writes
+the first state. Steps:
+
+1. The broker is killed between these two writes.
+2. The guest gets another etcd member, or the inventory is replaced or removed.
+3. The same request comes again. There is a `request.bin`, so the broker resumes: it looks
+   at neither the inventory nor the Authorizer, writes a state with a **new** start time,
+   and stops the guest. Because the 120 s start anew, step 3 may come any time later.
+
+`TestKnownGapAResumedRequestStopsWithoutAnotherLook` shows it for a guest that hosts more and
+for a missing inventory. The control, the same change before the request is stored, refuses.
+
+The text allows a resume without a check "for it may have been stopped already". Here that is
+not so: without a state nothing was signalled. **Fix:** a stored request without a state is
+checked like a new one. With a state the present rule is right, and its 120 s bound it. The order of the
+writes is older (8b5); the inventory makes it matter.
+
+### C2. No record says which inventory allowed the stop (condition)
+
+The document is replaced for each run and its digest is written nowhere: not in the state, the audit
+or the attestation (`TestKnownGapNoRecordNamesTheInventory`). A wrong statement can
+then not be found afterwards. **Fix:** put the SHA-256 of the inventory and of the cluster file into the
+audit line of the accepted request, and keep the document in the run's folder.
+
+### C3. Contradictions between guests pass (condition)
+
+Only the target's entry is read. The same node, launch, etcd member and view may stand
+under two names, and the other entry may say `"complete": false`
+(`TestKnownGapTwoGuestsMayClaimTheSame`). That is how the likely mistake looks: one guest looked at
+twice, or a copied block. **Fix:** refuse the document if a node, incarnation, launch, etcd
+member or view appears twice, and unless it names all enrolled guests, each of them complete.
+
+### C4. Two things that no file says (condition on the command that writes the document)
+
+- **What the daemon really loaded.** `cluster_sha256` is the digest of a file in the guest.
+  The daemon reads it once, at its start. If a volume is taken out of the file later, both
+  digests agree and the daemon still serves it. The command has to show that the daemon
+  started after the file's last change, or ask the daemon.
+- **A volume outside the cluster file.** `nfs-serve` serves the `volume_id` of its own
+  configuration, and no cluster file names it. The document has no field for it
+  (`TestAVolumeOutsideTheClusterFileCannotBeSaid`). No guest of the lab runs it today as far as the lab
+  documents say. Add a field, or write that `complete` is `false` then.
+
+### What holds
+
+- **No other guest.** Exchanged names, the target under another name, `rocky`, another
+  spelling, `complete` twice (once with an escape) and a node in capitals: nobody is stopped.
+- **Another run, allowlist, node or launch,** a missing or damaged file, or one not root's:
+  refused by the code as I read it. The author's tests cover it, and I did not repeat them.
+- **The cluster file makes it larger, never smaller:** sequencer, partner and replica for
+  each volume, whatever the configured role is.
+- **Empty lists with `"complete": true` pass.** The text says so. A wrong word that contradicts nothing
+  cannot be found by f3; C2 makes it traceable, C3 makes it rarer.
+- The source compares a request's volumes, not who their predecessor's owner was. The plan
+  carries that; it is not a finding.
+
+## (3) `mb5-5c-on`
+
+- **B1 is met.** "Back to a running Rocky" has five steps, every row leads there, a restart of f3
+  has its own answer, and `start-rocky` names the guest that is in the way.
+- **W1 is met.** `store-check` compares disks, not names. The parser takes the lines that
+  `zpool_main.c` of 15.1 prints with `-H -v -P -o name`: the pool, then a tab and
+  only the name for each device. f3's `/dev/ada0p4` passes. Log, cache and spare
+  headings come without a tab, and a missing device is a number: both are refused. The sheet names no
+  device yet and forbids the stick with the keys. Real output is still wanted before the window.
+- **W2 is met.** A shell holds the lab lock from before step 1 until Rocky runs. The drivers
+  of the fence, guest-gate and NFS7 windows take the same lock, and those of the power cut and
+  the guest VM use the same files for it; so they are refused meanwhile, for this user on this
+  workstation.
+- I computed `GUARD` (`450bcf79…`) and the pin of `vms.sh` (`3683f97f…`) again with an own
+  program: both are right **for this commit**. F1 changes `GUARD`.
+
+**Real output, when convenient,** from any FreeBSD 15.1 VM with a pool, and once more with a
+mirror or a log device: `zpool list -H -v -L -P -o name POOL | cat -vet`. Expected for one disk: the
+pool's name, then `^I/dev/…p4$`, and no further columns.
+
+## Checks of the follow-up
+
+| Check | Result |
+|---|---|
+| My 2 tests for (1), with `-race`, three times | pass; also `go vet` with `GOOS=freebsd` |
+| My 6 tests for (2), with `-race`, twice | pass |
+| `python3 tools/quickset.py` on `2548532d` (1) | PASS, 270 s, lint included; it notes the renamed switch test of the earlier slice |
+| `python3 tools/quickset.py` on `7bdd6793` (2) | PASS, 246 s, lint included |
+
+Four tests hold today's gaps (`TestKnownGap…`). They fail when a gap is closed; then turn them
+round.
+
+Not run: the full suite, anything on f3 or on FreeBSD, `zpool` itself, the author's own runs.
+No test was written for (3).
