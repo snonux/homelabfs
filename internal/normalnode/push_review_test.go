@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -20,7 +21,7 @@ import (
 func TestReviewNoStreamStarvesBehindBusyOnes(t *testing.T) {
 	for _, busy := range []int{pushFrames, 2*pushFrames + 7} {
 		t.Run(fmt.Sprint(busy, " busy"), func(t *testing.T) {
-			n, _ := pushingPair(t, 8601+uint64(busy))
+			n, session := pushingPair(t, 8601+uint64(busy))
 			r := rand.New(rand.NewPCG(uint64(busy), 3))
 			tr, all := n.tr[roleB], n.manyCheckpoints(3*pushFrames+50)
 			slices.SortFunc(all, func(a, b receiver.Checkpoint) int { return slices.Compare(a.Stream.Journal[:], b.Stream.Journal[:]) })
@@ -42,6 +43,7 @@ func TestReviewNoStreamStarvesBehindBusyOnes(t *testing.T) {
 				return nil
 			}
 			n.await("a session that is pushed to", func() bool { tr.push(t.Context(), now); return len(sent()) > 0 })
+			pushes := 0
 			for range 40 {
 				for _, i := range r.Perm(len(now))[:busy] {
 					next++
@@ -56,8 +58,18 @@ func TestReviewNoStreamStarvesBehindBusyOnes(t *testing.T) {
 				if r.IntN(6) == 0 { // as a new session
 					clear(sent())
 				}
+				before := maps.Clone(sent())
 				tr.push(t.Context(), now)
 				got := sent()
+				if maps.Equal(before, got) || got == nil {
+					// This test's network ends a session that says nothing for 10 s, and
+					// nobody dials again. With one, more than a push is always due.
+					if n.w.nodes[roleB].r.SessionReady(session) {
+						t.Fatal("a push on a live session sent nothing")
+					}
+					break
+				}
+				pushes++
 				for _, c := range now {
 					if waits[c.Stream]++; got[c.Stream] >= c.Ref.Sequence {
 						waits[c.Stream] = 0
@@ -73,7 +85,10 @@ func TestReviewNoStreamStarvesBehindBusyOnes(t *testing.T) {
 			if round := (len(all) + pushFrames - 1) / pushFrames; longest > round {
 				t.Fatalf("a stream waited for %d pushes, a round has %d", longest, round)
 			}
-			t.Logf("no stream waited for more than %d pushes", longest)
+			if pushes < 12 {
+				t.Fatalf("only %d pushes: this shows little", pushes)
+			}
+			t.Logf("no stream waited for more than %d of %d pushes", longest, pushes)
 		})
 	}
 }
