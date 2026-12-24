@@ -183,13 +183,19 @@ func stopAll(p *os.Process) (kill func()) {
 		_, _ = p.Wait()
 		for _, k := range kids {
 			_ = syscall.Kill(k, syscall.SIGKILL)
-			for exists := true; exists; {
-				raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", k))
-				exists = err == nil && !strings.Contains(string(raw), ") Z ")
+			for !dead(k) {
 				time.Sleep(time.Millisecond)
 			}
 		}
 	}
+}
+
+// dead reports that a process, which is no child of this one, holds no file any more. Its
+// first thread is a zombie while the others still end, and those keep the files open.
+func dead(pid int) bool {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	threads, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	return err != nil || strings.Contains(string(raw), ") Z ") && len(threads) <= 1
 }
 
 func cutAll(p *os.Process) { stopAll(p)() }
@@ -426,8 +432,7 @@ func TestDaemonEndsWithItsWriter(t *testing.T) {
 		t.Fatal("the writer started no daemon")
 	}
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", kids[0]))
-		if err != nil || strings.Contains(string(raw), ") Z ") {
+		if dead(kids[0]) {
 			return
 		}
 		if time.Now().After(end) {
