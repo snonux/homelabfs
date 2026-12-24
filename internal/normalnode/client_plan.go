@@ -6,6 +6,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
@@ -17,11 +18,15 @@ import (
 // (sequencer/reads.go). So the file's mode is checked for every WRITE.
 type clientWrites struct{ *fsservice.LogicalPlanner }
 
-var _ sequencer.Planner = clientWrites{}
+var _ sequencer.ExactPlanner = clientWrites{}
 
-func (p clientWrites) Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (planned fsservice.Planned, err error) {
+func (p clientWrites) Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (fsservice.Planned, error) {
+	return p.PlanExact(ctx, o, cred, c, claim, allocation, nil)
+}
+
+func (p clientWrites) PlanExact(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, same func(record.Intent) error) (planned fsservice.Planned, err error) {
 	if c.Operation != fsapi.Write || c.Handle != 0 {
-		return p.LogicalPlanner.Plan(ctx, o, cred, c, claim, allocation)
+		return p.LogicalPlanner.PlanExact(ctx, o, cred, c, claim, allocation, same)
 	}
 	if err := p.AskLedger(claim); err != nil {
 		return fsservice.Planned{}, err // before the file's own errors
@@ -37,5 +42,5 @@ func (p clientWrites) Plan(ctx context.Context, o *logicalview.Observation, cred
 		}
 	}()
 	c.Generation, c.Handle = opened.Generation, opened.Handle
-	return p.LogicalPlanner.Plan(ctx, o, cred, c, claim, allocation)
+	return p.LogicalPlanner.PlanExact(ctx, o, cred, c, claim, allocation, same)
 }

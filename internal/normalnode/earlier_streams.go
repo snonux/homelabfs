@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
 )
 
 // EarlierStreams lists node's origin streams of a's volumes on journal,
@@ -91,7 +92,8 @@ func journalNames(ctx context.Context, journal segment.Backend, dir string) (_ [
 // nothing that a caller acts on. A journal that does not open is named in the
 // error next to the ones that did; the caller may deliver those, but must
 // release nothing, since it does not know all of the node's streams. A journal
-// torn by a crash stays refused until the restart driver releases its tail.
+// torn by a crash is only sent (Torn), and stays refused until an operator sets its end aside (the command
+// journal-repair-tail).
 // Their number has no bound here, since one that is left out would stop every
 // trim for good: the closure checkpoint sets it (maxStreams). Each costs its
 // verified view in memory, a scan in every delivery pass, and at the start a read
@@ -115,6 +117,37 @@ func (s *SharedJournals) Earlier(ctx context.Context, a record.NormalAuthority, 
 		}
 	}
 	return out, errors.Join(bad...)
+}
+
+// Torn opens for reading those earlier journals that Earlier could not open because their last
+// write was cut off, up to their last whole frame (task 9d5, way 1 of
+// docs/design/Core-client-release.md, "How a loss ends"). Those frames were durable, and a copy
+// that lost one of them can get it from nobody else. They may be sent, and their checkpoints
+// read, and nothing else: the node still does not know all of its streams. The sources are not
+// shared, so no role can get one. Any other damage is Earlier's error and not repeated here.
+func (s *SharedJournals) Torn(ctx context.Context, a record.NormalAuthority, node, current record.UUID) ([]delivery.Held, error) {
+	streams, err := EarlierStreams(ctx, s.backend, a, node, current)
+	if err != nil {
+		return nil, err
+	}
+	var out []delivery.Held
+	for _, stream := range streams {
+		if s.isOpen(stream) {
+			continue
+		}
+		src, end, err := segment.OpenCutOwn(ctx, s.backend, stream, s.limits)
+		if err == nil && end != nil && src.Next() > 1 {
+			out = append(out, delivery.Held{Stream: stream, Source: src})
+		}
+	}
+	return out, ctx.Err()
+}
+
+// isOpen: also one that an uncertain append closed for this lifetime.
+func (s *SharedJournals) isOpen(stream record.OriginStream) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.open[stream] != nil
 }
 
 // forget drops a source that Earlier opened and handed to nobody.

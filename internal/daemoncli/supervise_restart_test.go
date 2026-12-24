@@ -651,6 +651,7 @@ func TestRestartEndedByOperator(t *testing.T) {
 	for !slices.Contains(listing(t, r.file.Dir), "printed") {
 		time.Sleep(10 * time.Millisecond)
 	}
+	s.logged(restartReady, 1) // "printed" says that the daemon wrote its line, not that it was read
 	s.signal(syscall.SIGUSR1)
 	s.want("refusing", "SIGUSR1 ended the automatic restart")
 	r.wantNFS("ended", nfs3StatusIO)

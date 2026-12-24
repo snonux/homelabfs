@@ -418,7 +418,8 @@ closed, smallest scope); the owner may override.*
   it B closes the session on the first ask
   ([order of turning it on](../Configuration.md), `all_origin_snapshot_holder`).
 - **Install.** The new A first exchanges all records with B, so both hold the
-  union. Then it installs pins, ends open sets and admits. **Until B answers,
+  union. If B says that its book lost records, A sends all of its own first
+  ([rules](../Checkpoints-W3-daemon-retention.md#own-stream-evidence)). Then it installs pins, ends open sets and admits. **Until B answers,
   admission stays closed**, after every install.
 - **Before an effect.** A lets B store every record before it closes the gate,
   captures, enters `HELD` and asks for a decision. Terminal records reach B

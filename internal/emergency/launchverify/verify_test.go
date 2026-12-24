@@ -71,13 +71,13 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	return fencebroker.Observation{Launch: c.Launch, Exited: true, NoDomain: true, NoReplacement: true, Continuous: true,
 		HostBoot: h.boot, Stopped: h.clock.Now()}, nil
 }
-func (h host) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, error) {
-	return collateral(), nil
+func (h host) Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (fencebroker.Found, error) {
+	return fencebroker.Found{Roles: collateral(), Evidence: "inventory"}, nil
 }
 
 type allow struct{}
 
-func (allow) Authorize(context.Context, codec.Request) error { return nil }
+func (allow) Authorize(context.Context, codec.Request) (string, error) { return "authorization", nil }
 
 func collateral() []fencebroker.Role {
 	return []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: record.UUID(volume)}, {Kind: fencebroker.RoleMount, Subject: record.UUID(view)}}
@@ -497,4 +497,8 @@ func FuzzDecodeSet(f *testing.F) {
 			t.Fatalf("an accepted set has a second encoding: %v", err)
 		}
 	})
+}
+
+func (host) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
 }

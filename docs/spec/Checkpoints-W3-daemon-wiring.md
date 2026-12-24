@@ -3,13 +3,13 @@
 > **Summary (not normative; the text below decides).** What: the key
 > `all_origin_retention` (off by default): rolling journals, delivery between
 > all nodes, copies, trims of every stream a node holds, and what the admin
-> socket shows. **The key delivers and keeps copies; it deletes nothing**,
+> socket shows; the rule for the archive and its limit. **The key delivers and keeps copies; it deletes nothing**,
 > because no daemon has a lease holder. When: before changing
 > `internal/normalnode/catchup*.go`, `shared_journals.go`, `earlier_streams.go`,
 > `retention_streams.go` or `internal/daemoncli/retentionserve.go`, or before
 > giving the daemon a lease holder. Sections: what the key does, one writer,
-> earlier streams, transport, a round, trims, observation, before any lease
-> holder, limits, operation, default path, tests, not done.
+> earlier streams, transport, a round, trims, observation, a denied request,
+> the archive and its limit, before any lease holder, limits, operation, default path, tests, not done.
 
 2026-12-23. Slice 3 of W3, after the
 [retention GC](Checkpoints-W3-daemon-retention.md), its
@@ -74,10 +74,12 @@ reported; their number has no bound (hc5). Those that open are delivered;
 - **A push is paced** (hc5 review, H3): 128 PROGRESS per step (1 s) and peer, an
   eighth of the peer's inbox, since nothing acknowledges one and a full inbox ends
   the session. The next step goes on behind the last one sent, also in a new
-  session. So 4096 checkpoints take 32 s, and with two peers that push, a worker
+  session. Before these goes the one of the journal that the peer writes now, if it is
+  due (hb5 review, F5). So 4096 checkpoints take 33 s, and with two peers that push, a worker
   that is held for more than about 4 s can still lose the session.
 - **The own stream is held in turns** (H1): a flush pass writes at most 16
-  checkpoints before other appends get their turn. With 4000 copies the longest
+  checkpoints before other appends get their turn. Before each it asks whether the
+  authority is still open, and ends if not (hb5 review, F2). With 4000 copies the longest
   turn took 35 ms on a simulated disk; on a real one add 16 syncs, and for a
   departed origin the reading of its copy.
 
@@ -98,9 +100,12 @@ writes another own stream, so the receiver also reads its checkpoints in the
 earlier ones; the highest counts. A copy that ends below it is LOST: the log
 says "copy lost frames" with both numbers, in every lifetime until the frames
 are back. The first new checkpoint then names what is still there, and a creator
-that has the missing frames sends them again. One that released them does not:
-then only the log says so. A stream that does not open is not read ("Earlier
-streams").
+that has the missing frames sends them again. It stays LOST until the confirmed
+frame is there with its hash: no reader, no trim, no `Holds`
+([rules](../design/Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim), 4 and 5).
+One that cannot send them any more does not end it, and no daemon resyncs yet: until then such a copy stays LOST, and on A the volume stops
+taking writes once its view is full. `refused_copies` ("Observation") names it, and [a proposal](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal)
+says how it may end. A stream that does not open is read only if nothing but its last write is cut off ("Earlier streams").
 
 ## Trims
 
@@ -149,9 +154,221 @@ release frame always goes into the current own stream.
 | `checkpoints_blocked` | copies whose checkpoint waits for the own stream to roll ("Limits") |
 | `streams` | per stream: passes, trims, `through`, and of the last pass what blocked it, which replicas lack the release frame, and the error |
 | `omitted` | streams left out |
+| `archive` | free space, size and [limit](#the-archive-and-its-limit) of the disk with the journals, and `OK`, `FULL`, `TOO_SMALL` or `UNKNOWN`. `OK`: at least the limit is free, and this node's last checkpoint was not refused for want of room (`refused` says why it was) |
 
-To fit one 16 KiB frame a reply has at most 20 lag entries and 6 streams. Those
-that need attention come first and `omitted` counts the rest.
+`refused_copies` is there without the key too, on every node, while there is such a copy: one that the node does not read, trim or count on.
+
+| Field | Meaning |
+|---|---|
+| `stream_origin`, `stream_journal` | whose journal it is. The node's own stream stands for all its copies |
+| `reason` | lost frames, a conflict, full, or why it does not open |
+| `through`, `confirmed` | the copy has every frame up to `through`; the node once confirmed `confirmed`, if frames are missing |
+| `cut_frame` | the beginning of the next frame is there and waits for the whole one |
+| `needs` | what ends the loss: usually the frame that the creator must send. Where nothing ends it yet, it says so |
+
+What a person can do today about a lost copy: start the creator with its journals if it is down, and keep all files of both nodes. Nothing else ends it.
+
+To fit one 16 KiB frame a reply has at most 18 lag entries, 6 streams and 3 refused copies. Those entries and streams
+that need attention come first, and `omitted` (`refused_copies_omitted`) counts the rest. If it is still too large, since an odd byte of an
+error takes six in JSON, the longest list loses its last element until the reply fits, and says how many are missing (also `disconnected_omitted`, `refused_omitted`).
+So the reply is never refused for its size.
+
+## A denied request
+
+A capture closes admission at A, so a `BUSY` is an everyday answer. It must cost its origin neither room
+nor a false "in doubt". Key: `all_origin_client_io` (needs `all_origin_retention`). Without it A takes no
+REQUEST, so nothing is denied. The wire is unchanged.
+
+**Who tells whom.** A tells the one origin (O) that sent the REQUEST, on the session it came on, by
+REQUEST_REPLY. No other node hears of it and no journal has it.
+
+| State | When | O takes it as |
+|---|---|---|
+| `DENIED` with a code | (without a hold) the plan refuses, the view is full, a slot holder is late, a first report is missing, A's ledger knows the ID (`Stale`), the plan is not what was asked (`Unavailable`: look again, then ask again) | final |
+| `BUSY` | a hold of a capture or an install, asked before the ledger: under it an ID that the ledger knows hears `BUSY` too, not `Stale`; no room for the request in A's admission budget | final |
+| `UNSUPPORTED` | the plan does not know the operation | final |
+| `QUEUED`, `BOUND`, `ID_CONFLICT`, `RETIRED_ID` | A never sends them today | nothing: the operation stays in doubt |
+
+A request that breaks the protocol (another launch, a document that no node with the key sends) still ends
+the session. So does an ID that A has queued or granted: a denial would deny what may still be done.
+
+**What O concludes:** this submission got no grant and never will. So its room goes back, `Wait` ends,
+`Status` has the denial, the same claim again gets the same answer without a message, and `Cancel` sends nothing.
+
+**What O never concludes:**
+
+- that a frame is gone, durable, covered or not needed. A denial names no frame, and no trim, checkpoint,
+  release or survey may read one;
+- that the *ID* never had an effect: `Stale` says the opposite with the permanent ledger, and without it also of an ID that was refused after its plan. Only this submission had none;
+- anything about another operation, or that A has room, now or later.
+
+A grant that comes all the same is a fault of A: O refuses it, which ends the session. The slot stays open, so **the
+closure takes no write from any node until a new authority is installed**. No data is at risk. O does not decline
+such a grant, as it does for a withdrawn request: its client path forgets a denied operation with the answer. To
+decline, O would have to keep every denied ID with its claim, and denials are everyday and unbounded, withdrawals
+are not. So the rule is A's: deny only what is not staged, and take it out before the answer.
+
+**A full budget is not silent.** A counts these denials: `admission_full` in `replication-lag`, since the authority
+was installed. The log has `WAITING(admission-full)` until a request gets room again.
+
+**Lost.** A cannot send it: A ends the session. O then does not know, and says "in doubt" to its caller. On the
+next session it sends CANCEL, never the REQUEST again; A answers UNKNOWN, and the room goes back.
+**Repeated:** the first one stands. **Late:** one of another session, of an operation that O forgot, or after a
+grant changes nothing. After a CANCEL it is as good as WITHDRAWN.
+
+**An older node.** An older O gives the room back on the same three states; only `Wait` hangs there, and its client
+path does not need it. An older A ends the session when its budget is full, which O takes as a lost denial.
+
+**Not here:** the write's wait at the [frontend](Checkpoints-W3-producer.md): a guest sees `BUSY` at once.
+
+## The archive and its limit
+
+Trimmed frames live on only in the archive. Built: the limit at both checkpoint producers and its line
+in `replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
+
+**What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
+admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
+the frames stay in the journal until a trim. Before the first trim every *replica* must hold the checkpoint D
+and all that it names, read back on its own disk. A replica that is away stops the trim, not the writes.
+
+**The limit.** Archive and journals share a file system, and the archive may not take the room of the journals.
+Limit: 10 % of the file system, at most 16 GiB, but always at least **four of the largest checkpoints that this
+node can write**. The numbers and their reasons stand in one place, `archiveLimit` in `archive_room.go`:
+
+- *10 %* is room for the journals to grow while somebody sees to the disk.
+- *Four checkpoints*, for a small disk: one because its own bytes are not asked for and may go below the limit, one
+  for the frames of what a full view still took meanwhile, and half of the limit stays for the write floor. The largest is
+  worked out from the bounds of the view: 8.8 MB in a daemon, 14.9 MB with `all_origin_retirement`.
+- *16 GiB*, because a tenth of 10 TiB would stop checkpoints with 1 TiB free.
+
+| File system | Limit with `all_origin_retirement` | Which rule |
+|---|---|---|
+| 1 GiB | 102 MiB | 10 % |
+| 4 GiB | 410 MiB | 10 % |
+| 16 GiB | 1.6 GiB | 10 % |
+| 200 GiB | 16 GiB | the cap, from 160 GiB up |
+| under 567 MiB | 57 MiB | four checkpoints; without the key 34 MiB, under 336 MiB |
+
+`replication-lag` has `limit`, `free` and `total` under `archive`, and a `state`: `OK`, `FULL` (less than the limit is
+free, or this node's last checkpoint was refused), `UNKNOWN` (the disk does not answer), or `TOO_SMALL`: the whole file
+system has no more than the limit, so not even an empty one gets a checkpoint, and only a larger one helps.
+
+A capture that would leave less than the limit, counting all it still has to archive, is refused **before it writes
+a byte or closes the gate** (the snapshot barrier holds its own gate already). So is one that cannot learn the free
+space, and below the limit also one with nothing new to archive. Baseline and manifest are not counted: they may go
+below the limit once, and then no other capture follows. The space is asked again before each artifact, so journals
+that grow meanwhile stop the capture there.
+
+The producer beside clients (`all_origin_checkpoints`) archives no frames, but it writes a baseline each time and
+nothing deletes one. It keeps the same limit, asked once in each pass before it writes. A damaged current checkpoint
+is still made whole below it. Without checkpoints a view that retires claims fills up, and A then answers `no space`.
+
+*On ZFS* free is what this dataset may still get, quotas and reservations counted. The total is not the disk's: it
+is what the dataset holds plus what is free, and shrinks when others fill the pool. So the limit shrinks with it, in the end
+to the four checkpoints, and only those really protect. That is enough for the checkpoints, not for journals that go on
+growing: a pool that others can fill needs a reservation for this dataset.
+
+**What may be dropped when it is full.** Nothing goes by itself. A full archive stops; it does not make room.
+
+| What | Dropped |
+|---|---|
+| archive artifacts, and every manifest of the chain (the proof walks back through them) | never |
+| all that a **kept** checkpoint needs: what its manifest names, *and* the claim artifacts, which only its baseline names. Kept are the current one and each that a release, a snapshot set or a running transfer names | never |
+| the stores of earlier closures, each in a directory of its own, which nobody opens any more: they may hold the only copy of trimmed frames | never, until a rule of their own |
+| `damaged-` files | never by the daemon: they are evidence |
+| `tmp-` files | at every open of their store, as today; only A opens one, so on a former A they stay |
+| **the rest**: baselines and claim artifacts of superseded checkpoints that no kept baseline names, and what an attempt left that neither a manifest nor a kept baseline names | later, by the dropping rule (step 5 below) |
+
+**What an attempt left** (a crash, or a disk that filled up, between its first artifact and `CURRENT`) belongs to the
+rest. Its *archive artifacts* need no room twice: before a capture is refused, A looks for them by their hash and
+does not count what it finds. It reads each instance for that once in a daemon's life. The next checkpoint names
+them, and from then on they are in the first row. Its *baseline and claims* are of a cut that hardly comes again.
+They stay until the dropping rule. Then A's producer may take them, under the authority lease and the store's lock,
+since then no attempt is under way. It is not built: the one deletion that exists, of `tmp-` files, goes by the
+name alone, but this one has to read every kept baseline first, or it takes what is needed.
+
+A baseline that cannot be read names nothing, so while one of a kept checkpoint cannot be read, no claim artifact
+goes. Each checkpoint has a copy of the volume in its baseline, up to 1 GiB, so on a small disk superseded
+baselines fill the archive long before the frames do.
+
+**What a full archive does to writes.** At first nothing: they go on while the archive stands still. Without new
+checkpoints nothing more is trimmed, so the streams grow, and one of two bounds ends it, both before a write is
+acknowledged:
+
+- a stream at its own bound refuses new work unwritten, as today;
+- **the write floor**, half the limit: a node with less free space takes no new write from its guests, and A
+  grants none. The answer is "no space"; what was granted ends. *Not built.*
+
+The way out is more disk. Trims against a checkpoint that every replica holds already go on and need little room.
+But on ZFS a trim gives nothing back while a snapshot has the files, and a snapshot set takes that of the journals
+too: then the set has to go first.
+
+**A disk that is full all the same** loses no acknowledged write, but it stops the trims of that node. The append
+fails with half a frame in the own journal and blocks the origin. After a restart the node takes writes again, in a
+new journal, but it cannot open the torn one, so it does not know all its streams and trims nothing. More disk does
+not cure that: it takes [journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal), with
+replication stopped on every node.
+
+*Does the write floor prevent it? Mostly, not surely (proposal, not built).* It keeps HomelabFS itself from filling the
+disk only if it also holds back the copies of other nodes' frames. Even then another dataset, a lower quota or an
+answer that is a moment old can take the last bytes in the middle of an append. So two lines are proposed:
+
+1. The write floor, copies included, before any trim. It makes the full disk rare.
+2. While less than the *limit* is free, or the free space is unknown, a node appends its own frames through a
+   spool: written and synced beside the stream, then renamed into it. A full disk then fails before the rename and the
+   journal stays whole, so after a restart it opens and its trims go on.
+
+   **A frame that fails in the spool still ends the stream until a restart**, as a failed append does today, and for
+   *every* writer of it: the origin, the receiver's checkpoints and the trims. The frame may have been sent while it was
+   being written, so another node may hold *n*. If anybody then wrote another frame *n* here, two nodes would have
+   different frames for one number. After the restart the node goes on in a new journal, as after a power cut, and *n* is
+   never used again. Only the journal stays whole; the stream does not go on.
+
+   `AppendSpooled` cannot be used for it as it is. After a failure it leaves the stream open, on purpose, for the trim. And
+   it takes its room from the [reserve](Checkpoints-W3-cleanup.md) of the trim's own frames: client frames there would use up what the
+   release frames need. It takes a writer of its own, with the normal class of each frame. The price is three directory syncs for each
+   frame, of the spool's parent, the stream and the spool, but only on a disk that is nearly full.
+
+What stays: a disk that fills from above the limit between two answers, and a power cut in a direct append. For
+those the command stays the way out. A seal can go through the spool too: it is sent to nobody, and a journal without one
+opens today. **To be settled by the review of the floor:** what the syncs cost on ZFS.
+
+**What may still be asked.** A replica that lacks trimmed frames gets a resync from D, not frames from the
+archive. The survey may ask one thing: does this node hold frames *x* to *y* of a stream, verified? Yes needs
+every byte read (`VerifyArchive`). A gap, a stream that is not listed or a disk that does not answer is no "yes".
+The archive never says that a frame is *not needed*, nor who needs it.
+
+**A crash in the middle.** There is no move: copy, then name, then unlink, each durable before the next.
+
+| Crash | Then |
+|---|---|
+| while an artifact is written | the journal has every frame; the `tmp-` file goes at the next open |
+| artifacts written, `CURRENT` not moved | they prove nothing, so no trim uses them; the next capture finds them by their hash |
+| `CURRENT` moved, nothing unlinked | each frame is there twice |
+| during the unlinks | the stream's anchor is durable before the first one and decides: from it on read the journal, below it the archive |
+
+A reader takes the journal first. Two different frames for one sequence are `ErrCorrupt`, never a choice, and a
+frame in neither is a named gap, never skipped. *No such reader is built.*
+
+**Order from here, and S1.** (1) this limit; (2) the archive on every replica, where one that is *full* stops the
+trims of all nodes, like one that is away; (3) the write floor; (4) **the cure of S1**; (5) the dropping rule;
+(6) the lease and the first trim. Nothing is dropped while a book is in doubt: a forgotten set may name it. S1 of the
+[review](https://github.com/snonux/homelabfs/blob/hb5-review-h1h4/REVIEW-hb5-h1-h4.md): a record book that was
+healed, or is new on a node that has written before, stays in doubt until every replica's book was read; in
+doubt its pins are an error, so no lease is given. It must come before any lease holder with `Records`. The
+archive is no substitute: it keeps the frames of a forgotten snapshot set, but not that they belong to one.
+
+A replica that is gone for good would leave the doubt for ever. So an **operator** can end it, by a command and never
+the daemon by itself: it names each replica whose book was not read, says that snapshot sets which **no readable
+book knows** lose their pins (also those that only this node's own lost book had), and needs the digest of this plan to go on, like
+[journal-repair-tail](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal). The decision stays in the book. If
+such a node comes back, its book is read all the same: its sets pin again what is still there, before the next trim, and
+one that already lost frames is reported, not taken for whole. *Not built.* Two conditions for whoever builds it:
+
+1. It refuses while a named replica is connected, and once its book could be read after all. A node that is only
+   rebooting is not gone for good.
+2. The digest covers the state of every book that was read. A set recorded after the plan was printed changes it, so
+   the command stops instead of taking that set's pins.
 
 ## Before any lease holder
 
@@ -183,15 +400,15 @@ Code
    the same limits on every node they fill up together.
 7. F2: done, see "Transport".
 8. Done: the merge of ib5 slice 2, see "Trims".
-9. Denials of A that reach the origin (ib5, item 8 of the
-   [cleanup](Checkpoints-W3-cleanup.md)). Room for barrier records: done (hc5).
+9. Denials of A that reach the origin: done, see [A denied request](#a-denied-request). Room for barrier records: done (hc5).
 10. **hc5**: done, many journals and the 65th restart. **sc5**: done, the
     checkpoint budget (limit 1).
 11. **qb5**: done, [own-stream evidence](Checkpoints-W3-daemon-retention.md#own-stream-evidence).
     The lease holder must pass the daemon's record book as `CatchUpRetention.Records`,
-    but **not before the cure of Q1 is reviewed** (a lost book, same section). Until
+    but **not before the cures of Q1 and of F1 of its review are reviewed** (a lost book, same section). Until
     then limit 4 stays, and with it limit 1 for a node with snapshot records.
-12. A way out for a torn earlier journal, which stops every trim for good.
+12. Done: [a torn earlier journal](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal),
+    which stops every trim, has an operator's command.
 
 Proof
 
@@ -268,15 +485,16 @@ Proof
    has read every retained byte. Writes wait meanwhile.
 6. A peer that takes nothing can hold up a delivery pass or a PROGRESS for 10 s.
 7. Streams of earlier epochs or configurations are not delivered. A torn earlier
-   journal waits for the restart driver.
+   journal waits for the operator (item 12).
 8. One volume per authority; more are refused.
-9. LOST is in the log only, not in `replication-lag`.
+9. A lost copy that its creator cannot fill again stays lost: nothing in the daemon ends it.
 10. **A disk that hangs in a checkpoint** also holds up `replication-lag` and an
     install, and with the install all session handling of that node (F5).
 11. **More than 4096 streams in PROGRESS** (H2): the others are dropped, the session
     stays, and the log says so. Their frames stay owed, also those of a present
     journal. The way out is that of limit 2. One checkpoint can still be written
-    just after a promise, which is asked before the write.
+    just after a promise, which is asked before each write. So a recovery must not take
+    the end of this node's stream, read just after its promise, as final.
 
 ## Operation
 

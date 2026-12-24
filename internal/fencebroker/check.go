@@ -62,14 +62,15 @@ func (v vmRecords) checkAudited(vm record.UUID) error {
 		if a.VM != vm || a.Event == EventRefused || a.Event == EventIncident {
 			continue // neither presumes a stored operation
 		}
-		if a.Event != EventAccepted && !v.exists {
+		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.digest == a.Request })
+		unguarded := a.Event == EventAccepted || a.Event == EventUnknown && i >= 0 && v.ops[i].state.GuardRevision == 0
+		if !unguarded && !v.exists {
 			return fmt.Errorf("%w: VM %v was guarded (audit %d) but has no tombstone", ErrIncident, vm, a.Sequence)
 		}
 		if a.Event == EventRecoveryLaunch {
 			grants++
 			continue
 		}
-		i := slices.IndexFunc(v.ops, func(op stored) bool { return op.digest == a.Request })
 		if i < 0 || !v.ops[i].state.reached(a) {
 			return fmt.Errorf("%w: operation %x is behind audit %d", ErrIncident, a.Request[:8], a.Sequence)
 		}
@@ -87,9 +88,14 @@ func (s opState) reached(a AuditRecord) bool {
 	step := StepAccepted
 	switch a.Event {
 	case EventGuarded:
+		if s.Step == StepUnknown && s.GuardRevision == 0 {
+			return false // ended without a tombstone
+		}
 		step = StepGuarded
 	case EventStopSignalled, EventStopFailed:
 		step = StepStopping
+	case EventProofGivenUp:
+		return s.Step == StepUnknown && s.GuardRevision > 0
 	case EventCompleted, EventUnknown:
 		// The terminal steps differ; one never becomes the other.
 		return s.Step == StepCompleted && a.Event == EventCompleted || s.Step == StepUnknown && a.Event == EventUnknown
@@ -122,7 +128,7 @@ func (v vmRecords) checkGuarded(s Reader, vm record.UUID) error {
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if err != nil || op.state.Step == 0 || op.req.Target.VM != vm || op.req.Target.Launch != r.Launch {
+		if err != nil || op.state.Step == 0 || op.state.Step == StepUnknown && op.state.GuardRevision == 0 || op.req.Target.VM != vm || op.req.Target.Launch != r.Launch {
 			return fmt.Errorf("%w: tombstone of VM %v names operation %x, whose record is missing or differs", ErrIncident, vm, r.Request[:8])
 		}
 	}
@@ -159,8 +165,11 @@ func (v vmRecords) granted(vm record.UUID, l codec.NodeLaunch) bool {
 // revision is one revocation or one grant, so the difference is the number of
 // the grant, which later revocations do not change.
 func (t tombstone) grantDetail() string {
-	return fmt.Sprintf("grant %d launch %v incarnation %v",
-		t.Revision-uint64(len(t.Revoked)), t.Recovery.Launch.Launch, t.Recovery.Launch.Incarnation)
+	return fmt.Sprintf("grant %d", t.Revision-uint64(len(t.Revoked))) + grantedLaunchDetail(t.Recovery.Launch)
+}
+
+func grantedLaunchDetail(l codec.NodeLaunch) string {
+	return fmt.Sprintf(" launch %v incarnation %v", l.Launch, l.Incarnation)
 }
 
 // readTombstone returns the VM's tombstone, its exact bytes and whether it

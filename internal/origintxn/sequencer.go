@@ -48,23 +48,37 @@ type work interface {
 
 // Sequencer is A: the closure's single order and its one reservation.
 type Sequencer struct {
-	cfg        Config
-	hash       record.Hash
-	serial     uint64
-	prev       *record.SelectedRef
-	frames     map[record.NormalRef][]byte
-	issued     []record.NormalRef
-	finished   map[record.NormalRef]bool
-	cur        *slot
-	holder     work
-	queue      []work
-	sessions   map[fsapi.SessionID]record.NormalRef
-	affinity   map[record.UUID]record.NormalRef
-	txns       map[record.RequestID]*txn
-	barriers   []*barrier
-	generation uint64
-	out        []Message
-	err        error
+	cfg  Config
+	hash record.Hash
+	// authorityBytes is the encoded size of cfg.Authority (room.go).
+	authorityBytes int
+	serial         uint64
+	prev           *record.SelectedRef
+	frames         map[record.NormalRef][]byte
+	issued         []record.NormalRef
+	finished       map[record.NormalRef]bool
+	accepted       map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
+	cur            *slot
+	holder         work
+	queue          []work
+	sessions       map[fsapi.SessionID]record.NormalRef
+	affinity       map[record.UUID]record.NormalRef
+	retired        map[fsapi.SessionID]*retirement
+	txns           map[record.RequestID]*txn
+	barriers       []*barrier
+	generation     uint64
+	out            []Message
+	err            error
+	// A successor's own: the chain it follows, the old frames its receipts
+	// are read from, and the adopted transactions it has not finished.
+	predecessors []record.Hash
+	past         map[record.NormalRef][]byte
+	resuming     []*txn
+	// Under an Order (order.go): the runs that wait for a turn, the one that has
+	// it, and the one that Together collects.
+	runs   []*run
+	active *run
+	group  *run
 }
 
 // NewSequencer returns A for one installed closure authority.
@@ -76,11 +90,18 @@ func NewSequencer(cfg Config) (*Sequencer, error) {
 	if cfg.Streams == nil || cfg.Streams.self != cfg.Authority.Sequencer || cfg.Journals == nil || cfg.Planner == nil || len(cfg.Domains) == 0 {
 		return nil, fmt.Errorf("origintxn: sequencer needs A's streams, journals, a planner and a barrier domain")
 	}
+	if err := checkOrder(cfg); err != nil {
+		return nil, err
+	}
 	// The barrier's domain set is canonical: sorted by domain.
 	cfg.Domains = slices.Clone(cfg.Domains)
 	slices.SortFunc(cfg.Domains, func(a, b Domain) int { return bytes.Compare(a.ID[:], b.ID[:]) })
-	return &Sequencer{cfg: cfg, hash: hash, frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
-		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, txns: map[record.RequestID]*txn{}}, nil
+	authority, err := record.EncodeNormalAuthority(cfg.Authority)
+	if err != nil {
+		return nil, err
+	}
+	return &Sequencer{cfg: cfg, hash: hash, authorityBytes: len(authority), frames: map[record.NormalRef][]byte{}, finished: map[record.NormalRef]bool{},
+		sessions: map[fsapi.SessionID]record.NormalRef{}, affinity: map[record.UUID]record.NormalRef{}, retired: map[fsapi.SessionID]*retirement{}, txns: map[record.RequestID]*txn{}}, nil
 }
 
 // Err is the first internal failure. A fails closed on it: the reservation
@@ -134,10 +155,15 @@ func (s *Sequencer) recipient(o record.Launch) record.Launch {
 	return s.cfg.Authority.Sequencer
 }
 
-// enqueue adds a holder to the FIFO for the reservation and advances.
-func (s *Sequencer) enqueue(w work) {
+// enqueue adds a holder to the FIFO for the reservation and advances. Only an
+// Order can refuse it; nothing is then left of it.
+func (s *Sequencer) enqueue(w work) error {
+	if s.cfg.Order != nil {
+		return s.submit(w)
+	}
 	s.queue = append(s.queue, w)
 	s.pump()
+	return nil
 }
 
 // pump advances the reservation holder until a slot is outstanding, the
@@ -145,15 +171,15 @@ func (s *Sequencer) enqueue(w work) {
 // other operation is issued.
 func (s *Sequencer) pump() {
 	for s.err == nil && s.cur == nil {
-		if s.holder == nil {
-			if len(s.queue) == 0 {
-				return
-			}
-			s.holder, s.queue = s.queue[0], s.queue[1:]
+		if s.holder == nil && !s.take() {
+			return
 		}
 		state, err := s.holder.step(s)
+		if s.waits(err) {
+			return
+		}
 		if err != nil {
-			s.err = err
+			s.fail(err)
 			return
 		}
 		if state != stepDone {
@@ -163,10 +189,17 @@ func (s *Sequencer) pump() {
 	}
 }
 
+// header is the slot header of the next grant.
+func (s *Sequencer) header(o record.Launch, volume record.UUID) record.TxnSlot {
+	place, previous := s.slot()
+	return record.TxnSlot{Authority: s.cfg.Authority, Slot: place, Predecessor: previous,
+		Baseline: s.cfg.Baseline, Origin: s.cfg.Journals(o.Node, volume), OriginLaunch: o, Recipient: s.recipient(o), NoEffectResult: record.GrantResult{Code: 1}}
+}
+
 // issue is P1: A builds the grant in the next serial and sends it to M and O.
 func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build func(record.TxnSlot) (any, error), done func(protected, bool) error) error {
-	h := record.TxnSlot{Authority: s.cfg.Authority, Slot: record.OrderedSlot{Authority: s.hash, Sequencer: s.cfg.Authority.Sequencer, Serial: s.serial + 1}, Predecessor: s.prev,
-		Baseline: s.cfg.Baseline, Origin: s.cfg.Journals(o.Node, volume), OriginLaunch: o, Recipient: s.recipient(o), NoEffectResult: record.GrantResult{Code: 1}}
+	h := s.header(o, volume)
+	place := h.Slot
 	payload, err := build(h)
 	if err != nil {
 		return err
@@ -174,7 +207,7 @@ func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build 
 	if payload == nil {
 		return errNoSlot
 	}
-	raw, _, err := s.cfg.Streams.encode(volume, operation, payload)
+	raw, _, err := s.cfg.Streams.encodeWith(s.placeGrant(place), volume, operation, payload)
 	if err != nil {
 		return err
 	}
@@ -182,7 +215,7 @@ func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build 
 	if err != nil {
 		return err
 	}
-	s.serial++
+	s.serial = place.Serial
 	s.frames[g.ref] = raw
 	s.issued = append(s.issued, g.ref)
 	s.cur = &slot{grant: g, done: done}
@@ -233,9 +266,12 @@ func (s *Sequencer) selectSlot(msg Message) error {
 			return err
 		}
 		h := c.grant.header
-		raw, ref, err := s.cfg.Streams.encode(h.Origin.Volume, c.grant.rec.Operation, record.SlotSelection{Grant: c.grant.ref, Slot: h.Slot, Predecessor: h.Predecessor,
+		raw, ref, err := s.cfg.Streams.encodeWith(s.placeSelection(h.Slot), h.Origin.Volume, c.grant.rec.Operation, record.SlotSelection{Grant: c.grant.ref, Slot: h.Slot, Predecessor: h.Predecessor,
 			Outcome: outcome, Choice: choice, Acceptance: accept, Volumes: []record.UUID{h.Origin.Volume}})
 		if err != nil {
+			if s.active != nil && !s.waits(err) {
+				s.fail(err)
+			}
 			return err
 		}
 		c.selection, c.outcome = decoded{raw: raw, ref: ref}, outcome
@@ -301,9 +337,11 @@ func (s *Sequencer) protect(msg Message) error {
 		return fmt.Errorf("%w: result acceptance", ErrBinding)
 	}
 	s.frames[result.ref], s.frames[accept.ref] = result.raw, accept.raw
+	s.accept(c.grant.ref, accept.ref)
 	s.prev, s.cur, s.finished[c.grant.ref] = &selected, nil, true
+	s.resolved(h.OriginLaunch, selected, result.ref)
 	if err := c.done(protected{ref: c.grant.ref, selected: selected, result: result.ref}, c.outcome == 1); err != nil {
-		s.err = err
+		s.fail(err)
 	}
 	return nil
 }
@@ -315,6 +353,8 @@ type single struct {
 	tries    int
 	finished bool
 	after    func(protected)
+	undo     func() // when an Order gives it no turn
+	content  int    // bytes of its grant beyond setupContent (room.go)
 }
 
 func (w *single) step(s *Sequencer) (stepState, error) {
@@ -344,12 +384,21 @@ func (w *single) step(s *Sequencer) (stepState, error) {
 		}
 		return stepDone, nil
 	}
+	if s.waits(err) {
+		w.tries--
+	}
 	return stepIssued, err
 }
 
 // SubmitOrdinary queues one ordinary single-slot operation for the
-// reservation. It never interleaves with a transaction's phases.
-func (s *Sequencer) SubmitOrdinary(o Ordinary) { s.enqueue(&single{ordinary: o}) }
+// reservation. It never interleaves with a transaction's phases. Under an Order
+// ordinary operations are the Order's own, and it is denied without a slot.
+func (s *Sequencer) SubmitOrdinary(o Ordinary) {
+	w := &single{ordinary: o}
+	if s.cfg.Order != nil || s.enqueue(w) != nil {
+		w.refused(s)
+	}
+}
 
 // OpenSession protects the OPEN TxnSession of an anchored session, requested
 // through origin o. Claims under the session need it.
@@ -360,9 +409,8 @@ func (s *Sequencer) OpenSession(o record.Launch, operation record.UUID, session 
 	build := func(h record.TxnSlot) (any, error) {
 		return record.TxnSession{Header: h, Principal: session.Principal, Anchor: session.Anchor, Nonce: session.Nonce, State: record.TxnSessionOpen, Credentials: credentials}, nil
 	}
-	s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: session.Anchor, Operation: operation, Build: build}, reissue: true,
+	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: session.Anchor, Operation: operation, Build: build}, reissue: true,
 		after: func(p protected) { s.sessions[session] = p.ref }})
-	return nil
 }
 
 // PublishAffinity protects manifest version 1 of the closure's fixed
@@ -373,6 +421,13 @@ func (s *Sequencer) PublishAffinity(o record.Launch, operations []record.UUID) e
 	if len(operations) != len(members) {
 		return fmt.Errorf("origintxn: affinity needs one operation per member")
 	}
+	if err := s.orderedAffinity(); err != nil {
+		return err
+	}
+	return s.Together(func() error { return s.queueAffinity(o, members, operations) })
+}
+
+func (s *Sequencer) queueAffinity(o record.Launch, members, operations []record.UUID) error {
 	var cuts []record.NormalCut
 	for i, volume := range members {
 		build := func(h record.TxnSlot) (any, error) {
@@ -384,10 +439,12 @@ func (s *Sequencer) PublishAffinity(o record.Launch, operations []record.UUID) e
 					cuts = append(cuts, record.NormalCut{Volume: m, Selected: *h.Predecessor})
 				}
 			}
-			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts}, nil
+			return record.TxnAffinity{Header: h, Closure: s.cfg.Authority.Closure, ManifestVersion: 1, Members: members, Cuts: cuts, Predecessors: s.predecessors}, nil
 		}
-		s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: volume, Operation: operations[i], Build: build}, reissue: true,
-			after: func(p protected) { s.affinity[volume] = p.ref }})
+		if err := s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: volume, Operation: operations[i], Build: build}, reissue: true,
+			after: func(p protected) { s.affinity[volume] = p.ref }}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -403,7 +460,8 @@ func (w *barrier) step(s *Sequencer) (stepState, error) {
 	if !w.captured {
 		w.captured = true
 		if w.b.Captured != nil {
-			w.b.Captured(s.prev, s.generation)
+			_, cut := s.slot()
+			w.b.Captured(cut, s.generation)
 		}
 	}
 	if !w.complete {
@@ -412,11 +470,14 @@ func (w *barrier) step(s *Sequencer) (stepState, error) {
 	return stepDone, nil
 }
 
-// SubmitBarrier queues an ordinary closure barrier for the reservation.
+// SubmitBarrier queues an ordinary closure barrier for the reservation. One that
+// an Order refuses is never captured.
 func (s *Sequencer) SubmitBarrier(b Barrier) {
 	w := &barrier{b: b}
 	s.barriers = append(s.barriers, w)
-	s.enqueue(w)
+	if s.enqueue(w) != nil {
+		s.barriers = slices.DeleteFunc(s.barriers, func(x *barrier) bool { return x == w })
+	}
 }
 
 // Barriers lists the operations of the barriers not yet completed.

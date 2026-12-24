@@ -40,6 +40,16 @@ type fakePlanner struct {
 	discarded int
 	// events orders installs ("i"), publications ("p") and discards ("d").
 	events []string
+	// visible is every published request in order. shut: a recovered COMMIT is
+	// adopted and not published yet, so nothing may be read.
+	visible []record.RequestID
+	shut    bool
+}
+
+// Adopt implements Adopter.
+func (p *fakePlanner) Adopt(_ record.TxnID, _ Plan, commit bool) error {
+	p.shut = p.shut || commit
+	return nil
 }
 
 func (p *fakePlanner) Plan(_ record.TxnID, _ record.OriginalRequest, _ record.Credentials) (Plan, fsapi.TransactionCode) {
@@ -67,8 +77,9 @@ func (p *fakePlanner) Install(_ record.TxnID, volume record.UUID, _ record.Redo)
 	p.events = append(p.events, "i")
 }
 
-func (p *fakePlanner) Publish(_ record.TxnID, generation uint64) {
+func (p *fakePlanner) Publish(id record.TxnID, generation uint64) {
 	p.published = append(p.published, generation)
+	p.visible, p.shut = append(p.visible, id.Request), false
 	p.events = append(p.events, "p")
 }
 

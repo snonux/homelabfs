@@ -1,0 +1,286 @@
+[
+ {
+  "job": "plain",
+  "outcome": "ok",
+  "error": "",
+  "logged": 801,
+  "at": 802,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "reuse",
+  "outcome": "ok",
+  "error": "",
+  "logged": 593,
+  "at": 594,
+  "reused": false,
+  "fallback": "storage: kept store not reused: redo source sequence 2289: IO: payload block checksum mismatch: block 0",
+  "block": {
+   "sequence": 2289,
+   "block": 0,
+   "file": "f000141",
+   "command": 593,
+   "checkpoint": 591,
+   "rewritten": 593,
+   "rewritten_at": 2289,
+   "redone": false,
+   "found": "at the checkpoint",
+   "parts": [
+    587
+   ],
+   "border": 0,
+   "sha256": "d09599ad138a2eb1616e45e19372febdfe4af15316494401bb04c4c5094099ca",
+   "error": ""
+  },
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "commit",
+  "outcome": "ok",
+  "error": "",
+  "logged": 164,
+  "at": 165,
+  "reused": true,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "rotate",
+  "outcome": "ok",
+  "error": "",
+  "logged": 494,
+  "at": 494,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "first",
+  "outcome": "ok",
+  "error": "",
+  "logged": 700,
+  "at": 701,
+  "reused": true,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "daemon",
+  "outcome": "ok",
+  "error": "",
+  "logged": 692,
+  "at": 693,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": null
+ },
+ {
+  "job": "tear4k",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear4k.0",
+    "logged": 34,
+    "whole": 35,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.1",
+    "logged": 34,
+    "whole": 35,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.2",
+    "logged": 33,
+    "whole": 34,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear4k.3",
+    "logged": 34,
+    "whole": 35,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "tear66k",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear66k.0",
+    "logged": 30,
+    "whole": 31,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.1",
+    "logged": 37,
+    "whole": 38,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.2",
+    "logged": 31,
+    "whole": 32,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear66k.3",
+    "logged": 32,
+    "whole": 33,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "tear1m",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "tear1m.0",
+    "logged": 34,
+    "whole": 35,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.1",
+    "logged": 36,
+    "whole": 37,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.2",
+    "logged": 35,
+    "whole": 36,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   },
+   {
+    "key": "tear1m.3",
+    "logged": 30,
+    "whole": 31,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ },
+ {
+  "job": "control",
+  "outcome": "ok",
+  "error": "",
+  "logged": 0,
+  "at": 0,
+  "reused": false,
+  "fallback": "",
+  "block": null,
+  "unverified": 0,
+  "tail": null,
+  "zeros": null,
+  "journal": null,
+  "unmeasured": "",
+  "streams": [
+   {
+    "key": "control.0",
+    "logged": 71,
+    "whole": 44,
+    "rest": 0,
+    "prefix": false,
+    "missing": false
+   }
+  ]
+ }
+]

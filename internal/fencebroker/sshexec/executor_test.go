@@ -79,6 +79,25 @@ func isPositive(o fencebroker.Observation, err error) bool {
 	return err == nil && o.Exited && o.NoDomain && o.NoReplacement && o.Continuous
 }
 
+// A clock that went back after the call was made does not lengthen it.
+func TestACallIsBoundedWhateverTheClockSays(t *testing.T) {
+	var left time.Duration
+	x, _, c := rig(t, func(ctx context.Context, _, _ string) ([]byte, error) {
+		d, ok := ctx.Deadline()
+		if left = time.Until(d); !ok {
+			t.Error("a call without a bound")
+		}
+		return nil, context.DeadlineExceeded
+	})
+	x.clock.(*clock).now = x.clock.Now().Add(-24 * time.Hour)
+	if _, err := x.Observe(t.Context(), c); err == nil || left > fencebroker.RPCBudget {
+		t.Errorf("observe: %v, bound %v", err, left)
+	}
+	if err := x.Stop(t.Context(), c); err == nil || left > fencebroker.RPCBudget {
+		t.Errorf("stop: %v, bound %v", err, left)
+	}
+}
+
 // Only a complete, current, well-formed answer about this launch counts.
 func TestObserveAcceptsOnlyACompleteReply(t *testing.T) {
 	x, _, c := rig(t, func(_ context.Context, v, tok string) ([]byte, error) { return []byte(positiveReply(v, tok)), nil })
@@ -219,12 +238,7 @@ func fakeSSH(t *testing.T, body string) SSH {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ssh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeProgram(t, path, "#!/bin/sh\n"+body+"\n", 0o700)
 	return SSH{Address: "10.20.0.133", User: "fence", IdentityFile: "/k/id", KnownHosts: "/k/hosts", path: path}
 }
 
@@ -336,14 +350,62 @@ func TestClaimedLaunchGuardMustBeTheHostsOwn(t *testing.T) {
 
 type allow struct{}
 
-func (allow) Authorize(context.Context, codec.Request) error { return nil }
-func (allow) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, error) {
-	return []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: record.UUID{1}}}, nil
+func (allow) Authorize(context.Context, codec.Request) (string, error) { return "authorization", nil }
+func (allow) Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (fencebroker.Found, error) {
+	return fencebroker.Found{Roles: []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: record.UUID{1}}}, Evidence: "inventory"}, nil
 }
 
 // brokerRun submits one request to the real broker machine over the real
 // executor, client and host helper on the simulated host.
 func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
+	t.Helper()
+	b, request := brokerOver(t, h, c, allow{})
+	res, err := b.Submit(t.Context(), request(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// refuseAt is an Authorizer whose answers from number at to number to are no.
+type refuseAt struct {
+	allow
+	at, to, asked int
+}
+
+func (r *refuseAt) Authorize(ctx context.Context, q codec.Request) (string, error) {
+	if r.asked++; r.asked >= r.at && r.asked <= r.to {
+		return "", errors.New("not now")
+	}
+	return r.allow.Authorize(ctx, q)
+}
+
+// The look before the proof refuses until the 120 s are over, and the guest is down for good. A new request
+// about the same launch still gets its proof: the helper refuses the stop, but shows the
+// exit that its supervisor saw.
+func TestANewRequestForAGuestThatIsDown(t *testing.T) {
+	t.Parallel()
+	h := newHost(t)
+	c := &fastClock{}
+	b, request := brokerOver(t, h, c, &refuseAt{at: 4, to: 5})
+	if res, err := b.Submit(t.Context(), request(8)); !errors.Is(err, fencebroker.ErrBinding) || res.Outcome != 0 {
+		t.Fatalf("an early refusal: %+v %v", res, err)
+	}
+	c.skew += fencebroker.TotalBudget
+	res, err := b.Submit(t.Context(), request(8))
+	if err != nil || res.Outcome != fencebroker.Unknown || res.Attestation != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if res, err = b.Submit(t.Context(), request(9)); err != nil || res.Outcome != fencebroker.Completed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := h.get("calls"); got != "vm stop hfs-test0\n" {
+		t.Fatalf("calls %q", got)
+	}
+}
+
+// brokerOver is a broker over the enrolled guests of h, and its requests by their nonce.
+func brokerOver(t *testing.T, h *host, c fencebroker.Clock, authorizer fencebroker.Authorizer) (*fencebroker.Broker, func(byte) []byte) {
 	t.Helper()
 	h.install(testGuard) // the guard itself is later work
 	e := h.enrol()
@@ -373,11 +435,11 @@ func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
 	}
 	id := func(b byte) record.UUID { return record.UUID{b} }
 	plan := record.Hash{9}
-	roles, _ := allow{}.Roles(t.Context(), target)
+	found, _ := allow{}.Roles(t.Context(), codec.Allowlist{}, target, codec.Request{})
 	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: store, Executor: x, Collateral: allow{},
-		Authorizer: allow{}, Clock: c, Key: key, HostBoot: boot, Boot: id(7),
+		Authorizer: authorizer, Clock: c, Key: key, HostBoot: boot, Boot: id(7),
 		Plans: []fencebroker.Plan{{Run: id(2), Recovery: id(3), Form: codec.Form1, PlanSHA256: plan,
-			Targets: []fencebroker.PlanTarget{{VM: target.VM, Collateral: roles}}}}})
+			Targets: []fencebroker.PlanTarget{{VM: target.VM, Collateral: found.Roles}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,19 +447,17 @@ func brokerRun(t *testing.T, h *host, c fencebroker.Clock) fencebroker.Result {
 		return []record.Authority{{Volume: id(1), Generation: id(4), Configuration: id(5), Epoch: epoch, Owner: id(0x20), Partner: id(0x21),
 			Members: []record.UUID{id(0x20), id(0x21), id(0x22)}, CoordinatorTerm: 7, OwnerIncarnation: id(0x60), PartnerIncarnation: id(0x61)}}
 	}
-	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: id(2), PolicySHA256: codec.PolicyDigest(),
-		AllowlistSHA256: sha256.Sum256(list), Recovery: id(3), Target: codec.Target{VM: target.VM, Launch: launch},
-		Form1:              codec.Form1Binding{PlanSHA256: plan, Predecessors: auth(4), Successors: auth(5)},
-		ServingGenerations: []record.UUID{id(6)}, Nonce: record.Hash{8},
-		Authorization: record.Artifact{Kind: 6, ID: id(8), Length: 1, SHA256: record.Hash{1}}})
-	if err != nil {
-		t.Fatal(err)
+	return b, func(nonce byte) []byte {
+		raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: id(2), PolicySHA256: codec.PolicyDigest(),
+			AllowlistSHA256: sha256.Sum256(list), Recovery: id(3), Target: codec.Target{VM: target.VM, Launch: launch},
+			Form1:              codec.Form1Binding{PlanSHA256: plan, Predecessors: auth(4), Successors: auth(5)},
+			ServingGenerations: []record.UUID{id(6)}, Nonce: record.Hash{nonce},
+			Authorization: record.Artifact{Kind: 6, ID: id(8), Length: 1, SHA256: record.Hash{1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
 	}
-	res, err := b.Submit(t.Context(), raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return res
 }
 
 func TestBrokerCompletesOverTheExecutor(t *testing.T) {
@@ -430,4 +490,8 @@ func (c *fastClock) Now() time.Time { return time.Now().Add(c.skew) }
 func (c *fastClock) Sleep(ctx context.Context, _ time.Duration) error {
 	c.skew += 40 * time.Second
 	return ctx.Err()
+}
+
+func (allow) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
 }

@@ -1,7 +1,6 @@
 package fencebroker
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"time"
 
@@ -23,7 +22,8 @@ const (
 	StepObserved
 	// StepCompleted: the signed attestation is stored.
 	StepCompleted
-	// StepUnknown: the budget ended without positive completion.
+	// StepUnknown: the budget ended without positive completion, or the look before the
+	// proof refused. With guard revision 0 the launch was not revoked and nothing sent.
 	StepUnknown
 )
 
@@ -61,8 +61,10 @@ func (s opState) valid() bool {
 		return s.Attempts == 0 && s.GuardRevision == 0 && s.observedFieldsZero()
 	case StepGuarded:
 		return s.Attempts == 0 && s.GuardRevision > 0 && s.observedFieldsZero()
-	case StepStopping, StepUnknown:
-		return (s.Attempts > 0 || s.Step == StepUnknown) && s.GuardRevision > 0 && s.observedFieldsZero()
+	case StepStopping:
+		return s.Attempts > 0 && s.GuardRevision > 0 && s.observedFieldsZero()
+	case StepUnknown:
+		return (s.Attempts == 0 || s.GuardRevision > 0) && s.observedFieldsZero()
 	case StepObserved, StepCompleted:
 		return s.Attempts > 0 && s.GuardRevision > 0 && s.Ordinal > 0 && s.HostBoot.Valid() && s.BrokerBoot.Valid()
 	}
@@ -127,12 +129,7 @@ type tombstone struct {
 	Recovery  *recoveryGrant
 }
 
-func guardID(vm record.UUID) record.UUID {
-	h := sha256.Sum256(append([]byte("HFS native-vm-stop-v1 guard\x00"), vm[:]...))
-	var u record.UUID
-	copy(u[:], h[:16])
-	return u
-}
+func guardID(vm record.UUID) record.UUID { return codec.GuardID(vm) }
 
 // revokes reports whether l is a revoked launch or reuses a revoked
 // incarnation or launch identity.
@@ -230,6 +227,8 @@ const (
 	EventIncident
 	// EventRecoveryLaunch: a fresh recovery-only launch was authorized.
 	EventRecoveryLaunch
+	// EventProofGivenUp: a named person gave up the proof of an UNKNOWN stop.
+	EventProofGivenUp
 )
 
 // AuditRecord is one audit/<sequence> record. Time is diagnostic.
@@ -244,7 +243,7 @@ type AuditRecord struct {
 }
 
 func (a AuditRecord) valid() bool {
-	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= EventRecoveryLaunch &&
+	return a.Sequence > 0 && a.Event >= EventAccepted && a.Event <= EventProofGivenUp &&
 		a.Attempts <= Attempts && validTime(a.Time) && len(a.Detail) <= maxReason
 }
 
@@ -270,6 +269,9 @@ func decodeAudit(b []byte) (AuditRecord, error) {
 	}
 	r := &reader{b: p}
 	a := AuditRecord{Sequence: r.u64(), Event: AuditEvent(r.u8()), Request: r.hash(), VM: r.uuid(), Attempts: r.u8(), Time: r.time()}
+	if !r.bad && a.Event > EventProofGivenUp { // what follows may have another layout
+		return AuditRecord{}, fmt.Errorf("%w: audit record %d is of kind %d", ErrNewer, a.Sequence, a.Event)
+	}
 	a.Detail = string(r.blob(maxReason))
 	if !r.done() || !a.valid() {
 		return AuditRecord{}, fmt.Errorf("%w: audit record", ErrCorrupt)

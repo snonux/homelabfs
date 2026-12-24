@@ -107,7 +107,7 @@ the anchor included, and returns one `ArchiveRef` per instance (`FirstIndex` =
 `LastIndex`). An instance the current checkpoint already names is not read
 again, nor is one this lifetime already archived. The open instance is never
 archived, so an archive ends at the last seal.
-The caller excludes a trim meanwhile (the authority lease).
+The caller excludes a trim meanwhile (the authority lease) and keeps [the limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit).
 
 ## VerifyArchive
 
@@ -247,7 +247,8 @@ capture:
    capture and waits until it has let go. A promise of this node cancels it
    too, but waits for nothing: one accepted while the pointer is already being
    renamed does not undo that publication.
-2. Archives the sealed instances of every listed stream, admission open.
+2. Archives the sealed instances of every listed stream, admission open, if the
+   [free space](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit) allows it, asked again before each artifact.
 3. Closes the closure gate of the snapshot barrier (`snapshot_gate.go`; there is
    no second gate) under its own hold, drains, and takes K, the end of A's own
    stream and the view's state at K. Then it opens the gate.
@@ -512,11 +513,9 @@ new install. For the gated producer they stay as written.
      wait is bounded by `Drain`; then the write gets `BUSY`.
    - **Until that place is built, `BUSY` at once stays**, and the producer stays
      unwired.
-   - **A `BUSY` must also give back the room at its origin** (review 3, from
-     reading). A denial does not reach `Origin` yet, so the operation stays counted
-     by `ExpectGrants`, three frames of up to 8 MiB, until its `Origin` is
-     replaced (W3 cleanup, "Limits"). Each capture can add some, until a remote
-     origin's stream refuses new work with nothing in it to finish.
+   - **A `BUSY` gives back the room at its origin** (review 3): three frames of up
+     to 8 MiB that `ExpectGrants` counted
+     ([a denied request](Checkpoints-W3-daemon-wiring.md#a-denied-request)).
 
    What that place must keep (the reviewer's conditions): a bounded queue, `BUSY`
    when it is full, and the order per origin; one deadline per request, counted
@@ -577,7 +576,7 @@ new install. For the gated producer they stay as written.
     one on that the book does not hold durably. One in doubt is never among those.
     Without the pins a trim removes them (review of slice 4, by test). Passing `Records`
     makes the book the only copy; a lost one [is noticed](Checkpoints-W3-daemon-retention.md#own-stream-evidence)
-    (Q1). **Do not pass it before that is reviewed.**
+    (Q1). **Do not pass it before the cure of its review's F1 is reviewed.**
 14. **One transaction frame stops the trim for good (required before wiring).** A
     retained frame that is not on the `plainFrame` list leaves HOME, TRANSACTION and
     RESULT unsurveyed, so nothing goes, and that frame never leaves either (review of

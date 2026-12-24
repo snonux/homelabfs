@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/memory"
@@ -60,7 +61,8 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 			e = denied
 			return err
 		}
-		if err := cl.machine.Submit(q); err != nil {
+		if full, refused, err := cl.submit(ctx, q); refused || err != nil {
+			e = full
 			return err
 		}
 		var err error
@@ -71,6 +73,24 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 		cl.withdraw(q.Session)
 	}
 	return e, err
+}
+
+// submit queues q at A. On the client path a request for which A's admission budget has no
+// room is answered BUSY, and refused is true: it was never queued, so it gets no grant. The
+// other errors end the session. They are requests that no node sends which keeps the protocol,
+// and an operation that A has already, which nobody may deny.
+func (c *closure) submit(ctx context.Context, q sequencer.Request) (e sequencer.Event, refused bool, err error) {
+	err = c.machine.Submit(q)
+	if err == nil {
+		c.full.now.Store(false)
+	}
+	if !c.clients || !errors.Is(err, admission.ErrCapacity) {
+		return sequencer.Event{}, false, err
+	}
+	c.full.denied.Add(1)
+	c.full.now.Store(true)
+	err = c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: q.Wire.Operation, State: replyBusy})
+	return sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: fsapi.Busy}, true, err
 }
 
 // Data is one creator frame on a READY session: A's grant, selection

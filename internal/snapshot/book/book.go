@@ -164,6 +164,9 @@ type Book struct {
 
 	letGoLog *barrier.Log         // nil until a record was let go; letgo.go
 	letGo    map[record.Hash]bool // the frames that only the book has to hold
+	lacks    map[record.Hash]bool // those of letGo that it does not hold
+	renote   []record.NormalRef   // to be noted as let go before anything else is
+	noteErr  error                // what Scan found wrong with the note
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
@@ -175,7 +178,7 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 		return nil, err
 	}
 	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, final: map[record.NormalRef]any{},
-		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}, letGo: map[record.Hash]bool{}}
+		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}, letGo: map[record.Hash]bool{}, lacks: map[record.Hash]bool{}}
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -216,7 +219,7 @@ func (b *Book) Close() error {
 // lifetime writes: place keeps those records, and what a failed write left
 // there is settled before anyone reads the book (settleLocked). It also reads which
 // records were let go. One that the book lacks then is no error yet: B may have it
-// (Entries).
+// (Entries). A note that lacks records is mended (mendNote), and NoteFault tells.
 func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
 	if err := b.scanLetGo(ctx, backend); err != nil {
 		return err
@@ -225,6 +228,7 @@ func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UU
 	if err != nil {
 		return err
 	}
+	streamed := map[record.Hash]bool{}
 	for _, s := range streams {
 		if s.Journal == skip {
 			continue
@@ -233,12 +237,14 @@ func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UU
 			if ref.Kind < record.NormalSnapshotBarrierKind || ref.Kind > record.NormalBackupReleaseKind {
 				return nil
 			}
+			streamed[ref.SHA256] = true
 			return b.put(ctx, item{record.SnapshotItemRecord, bytes.Clone(frame)}, 0)
 		})
 		if err != nil {
 			return fmt.Errorf("snapshot book: scan journal %s: %w", s.Journal, err)
 		}
 	}
+	b.mendNote(ctx, streamed, skip)
 	return nil
 }
 
@@ -315,6 +321,7 @@ func (b *Book) check(i item) (apply func(), err error) {
 	}
 	return func() {
 		b.items, b.at[at] = append(b.items, i), ref
+		delete(b.lacks, ref.SHA256)
 		switch p := r.Payload.(type) {
 		case record.SnapshotBarrier:
 			if p.Phase.Terminal() {
@@ -436,8 +443,8 @@ func (b *Book) lost() error {
 }
 
 func (b *Book) lostLocked() error {
-	if n := b.missingLocked(); n > 0 {
-		return fmt.Errorf("%w: %d of node %s that were trimmed from its journals; its book file was lost, damaged or replaced by an older one", ErrMissing, n, b.self.Node)
+	if n := len(b.lacks); n > 0 {
+		return fmt.Errorf("%w: %d of node %s that were trimmed from its journals; its book file was lost, damaged or replaced by an older one, and may lack records of other nodes and decisions too", ErrMissing, n, b.self.Node)
 	}
 	return nil
 }
@@ -505,7 +512,9 @@ func (b *Book) readLocked(epoch uint64) error {
 // returns the asker's authority while it is installed on B and no promise
 // closed it, and an error otherwise. It is read under the book's lock and must
 // not wait for a disk or the network. An answer other than OK or END says
-// nothing about what B holds; err is why.
+// nothing about what B holds; err is why. While this book lacks a record that this
+// node let go, it answers LOST and never OK or END: it takes what A stores, and
+// nothing else, until that made it whole.
 func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority func() (record.NormalAuthority, error)) (record.SnapshotAnswer, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -524,7 +533,9 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 			a.State = record.SnapshotEnd
 		}
 	case ask.Op == record.SnapshotStore:
-		err = b.putLocked(ctx, item{ask.Item, ask.Body}, ask.Index)
+		if err = b.putLocked(ctx, item{ask.Item, ask.Body}, ask.Index); err == nil && len(b.lacks) > 0 {
+			err = errStillLost
+		}
 	case ask.Op == record.SnapshotDecide:
 		err = b.decideLocked(ctx, item{record.SnapshotItemDecision, ask.Body}, authority)
 	case ask.Op == record.SnapshotDecideRelease:
@@ -532,12 +543,18 @@ func (b *Book) Answer(ctx context.Context, ask record.SnapshotAsk, authority fun
 	default:
 		err = errors.New("unknown operation")
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrMissing):
+		a.State = record.SnapshotLost
+	case err != nil:
 		a.State = record.SnapshotBusy
 	}
 	a.Count = b.countLocked()
 	return a, err
 }
+
+// errStillLost is one text for every item, so that it is logged once.
+var errStillLost = fmt.Errorf("%w: an item of the sequencer was taken, but this node's book still lacks records that it let go", ErrMissing)
 
 // fetched admits a FETCH of the installed sequencer and marks the epoch as its. A
 // book that lost a record answers none: the sequencer sees only how many items
@@ -567,8 +584,12 @@ func (b *Book) fetched(ctx context.Context, authority func() (record.NormalAutho
 // Authority and write are one step under the lock, and so is every read of a
 // later sequencer, which comes after its install here. So that read either
 // finds this decision or comes first, and then authority or the epoch refuses
-// it. A promise need not wait: it closes nothing that such a read has seen.
+// it. A promise need not wait: it closes nothing that such a read has seen. A book
+// that lost a record may have lost another decision too, so it records none.
 func (b *Book) decideLocked(ctx context.Context, i item, authority func() (record.NormalAuthority, error)) error {
+	if err := b.lostLocked(); err != nil {
+		return err
+	}
 	i.body = bytes.Clone(i.body)
 	if b.known[i.key()] {
 		return nil
@@ -634,11 +655,15 @@ func (b *Book) releasable(r record.BackupRelease) bool {
 // count. Every entry in b.at is synced: Append returns after its sync, and OpenLog
 // syncs what it read. What a failed save left out is tried again first; if that
 // fails too, those records do not count. A record whose write is in doubt does not
-// either, until the stream says that it is there.
+// either, until the stream says that it is there. While the book lacks a record that
+// was let go, or the note one that it should have, nothing more is let go.
 func (b *Book) Durable(ctx context.Context, refs []record.NormalRef) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_ = b.saveLocked(ctx)
+	if len(b.lacks) > 0 || b.renoteLocked(ctx) > 0 {
+		return 0
+	}
 	held := 0
 	for _, ref := range refs {
 		if b.at[position{ref.Stream, ref.Sequence}] != ref {

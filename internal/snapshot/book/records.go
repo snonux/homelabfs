@@ -38,7 +38,8 @@ var _ barrier.Records = (*Records)(nil)
 // Join exchanges the records with B and returns A's records for one install of
 // authority, whose sequencer this node is.
 // Afterwards A and B hold the same items: everything either had. Until B
-// answers there are no records, so no service and no admission.
+// answers there are no records, so no service and no admission. A B whose book lost
+// records first gets A's; if it still lacks some then, there are none either.
 func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAuthority) (*Records, error) {
 	r := &Records{book: b, link: link, auth: authority, sent: map[[32]byte]bool{}}
 	var err error
@@ -54,25 +55,15 @@ func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAutho
 	if err != nil {
 		return nil, err
 	}
-	for n := uint64(0); ; n++ {
-		a, err := link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotFetch, Index: n})
-		if err != nil {
-			return nil, err
+	err = r.fetch(ctx)
+	if errors.Is(err, errPartnerLost) {
+		// B takes our items all the same. Whether they made it whole, only it can say.
+		if err = r.heal(ctx); err == nil {
+			err = r.fetch(ctx)
 		}
-		if a.State == record.SnapshotEnd {
-			if err := b.put(ctx, item{kind: itemCount}, a.Count); err != nil {
-				return nil, err
-			}
-			break
-		}
-		if a.State != record.SnapshotOK || a.Item == 0 {
-			return nil, fmt.Errorf("snapshot book: B returned no item %d", n)
-		}
-		i := item{a.Item, bytes.Clone(a.Body)}
-		if err := b.put(ctx, i, 0); err != nil {
-			return nil, fmt.Errorf("snapshot book: item %d of B: %w", n, err)
-		}
-		r.sent[i.key()] = true
+	}
+	if err != nil {
+		return nil, err
 	}
 	// B is there, so this pair may decide from here on.
 	if err := b.put(ctx, pair{r.epoch, authority.Sequencer, authority.OwnerPartner}.item(), 0); err != nil {
@@ -82,6 +73,56 @@ func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAutho
 		return nil, err
 	}
 	return r, r.send(ctx, true)
+}
+
+// errPartnerLost: B's book lacks records of B's own streams (record.SnapshotLost).
+var errPartnerLost = fmt.Errorf("%w: the book of the owner partner lacks some that its journals let go, and this node could not give it all of them", ErrMissing)
+
+// fetch takes every item of B.
+func (r *Records) fetch(ctx context.Context) error {
+	b := r.book
+	for n := uint64(0); ; n++ {
+		a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotFetch, Index: n})
+		if err != nil {
+			return err
+		}
+		if a.State == record.SnapshotEnd {
+			if err := b.put(ctx, item{kind: itemCount}, a.Count); err != nil {
+				return err
+			}
+			return nil
+		}
+		if a.State == record.SnapshotLost {
+			return errPartnerLost
+		}
+		if a.State != record.SnapshotOK || a.Item == 0 {
+			return fmt.Errorf("snapshot book: B returned no item %d", n)
+		}
+		i := item{a.Item, bytes.Clone(a.Body)}
+		if err := b.put(ctx, i, 0); err != nil {
+			return fmt.Errorf("snapshot book: item %d of B: %w", n, err)
+		}
+		r.sent[i.key()] = true
+	}
+}
+
+// heal sends B every item that this node has, whether or not B says OK: its book lost
+// some. It proves nothing (r.sent stays), so everything is fetched and compared after it.
+func (r *Records) heal(ctx context.Context) error {
+	items, count, err := r.book.list(ctx)
+	if err != nil {
+		return err
+	}
+	for _, i := range items {
+		a, err := r.link.Ask(ctx, record.SnapshotAsk{Op: record.SnapshotStore, Index: count, Item: i.kind, Body: i.body})
+		if err != nil {
+			return err
+		}
+		if a.State != record.SnapshotOK && a.State != record.SnapshotLost {
+			return errors.New("snapshot book: B, which lost records, did not take one of this node")
+		}
+	}
+	return nil
 }
 
 // Entries implements barrier.Records.

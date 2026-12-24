@@ -47,7 +47,9 @@ query actual storage/broker/etcd state and reconstruct completion from verified
 evidence. A lost reply is uncertainty, not rollback. Partial configuration
 activation remains entirely gated; never compensate by restoring an old promise.
 If a successor controller supersedes an attempt, it carries forward all promises,
-selected candidates, fences, pins and configuration predecessors. Epochs cannot
+selected candidates, pins, configuration predecessors and the inhibition of stopped
+launches; the proof of a stop is asked for again
+([rule](08-rc01-close-and-notes.md#t2-proof-per-attempt)). Epochs cannot
 be reused even when an attempt never served.
 
 | Recovery.md step | Durable transition and completion evidence |
@@ -195,10 +197,11 @@ owner may override**:
   of `TxnHome`. The controller's membership comparison (D1 and D5) is
   unchanged. The discoverer that reads these facts from disks is W1.
 
-Not implemented: writing the successor's term-2 `TxnDecision` and the resumed
-phases (`origintxn` cannot resume a chain; W7), `RECOVERY_SELECT` as a durable
+The successor's decision in a new term and the resumed phases are
+[W7's resume](../Transactions/03-sn20-schemas-sn23-phases.md#restart-resume-and-takeover-w7-addendum),
+which no controller calls yet. Not implemented: `RECOVERY_SELECT` as a durable
 record of the verdict (the simulator binds the verdict into the `L2` COMPLETE
-evidence instead), session floors and closed sessions, and anchor retirement.
+evidence instead) and anchor retirement.
 The simulator scenario is
 [Transaction closure takeover](../Simulation.md#transaction-closure-takeover-sn24).
 

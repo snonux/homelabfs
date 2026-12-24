@@ -73,6 +73,15 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 		return Hole, nil
 	case c.state == StateCapped:
 		return Blocked, nil
+	case c.isAnother(ref):
+		return r.conflict(ctx, c, n, frame)
+	}
+	if c.held != nil { // the cut beginning of this very frame
+		if err := r.releaseHeld(ctx, c, frame); errors.Is(err, segment.ErrOtherFrame) {
+			return r.conflict(ctx, c, ref.Sequence, frame)
+		} else if err != nil {
+			return 0, err
+		}
 	}
 	if _, err := c.src.Append(ctx, frame); err != nil {
 		if errors.Is(err, segment.ErrLimit) {
@@ -90,6 +99,7 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 			c.state = StateOK
 		}
 	}
+	c.cameBack(ref)
 	if ref.Kind != record.NormalFrontierKind && ref.Sequence > c.checkpointThrough() {
 		c.pending = true
 	}
@@ -162,9 +172,11 @@ func (r *Receiver) Need(ctx context.Context, s record.OriginStream) (Reply, erro
 }
 
 // Checkpoint is one durable checkpoint frame of r's own stream: Stream is the
-// foreign stream it covers, Ref names the frame, Frame is its exact bytes.
+// foreign stream it covers, Last the last frame there that it confirms (zero: none), Ref
+// names the checkpoint's own frame, Frame is its exact bytes.
 type Checkpoint struct {
 	Stream record.OriginStream
+	Last   record.NormalRef
 	Ref    record.NormalRef
 	Frame  []byte
 }
@@ -184,7 +196,7 @@ func (r *Receiver) Checkpoints() ([]Checkpoint, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Checkpoint{Stream: s, Ref: ref, Frame: bytes.Clone(c.ck.data)})
+		out = append(out, Checkpoint{Stream: s, Last: c.ck.last, Ref: ref, Frame: bytes.Clone(c.ck.data)})
 	}
 	slices.SortFunc(out, func(a, b Checkpoint) int { return compareStreams(a.Stream, b.Stream) })
 	return out, nil

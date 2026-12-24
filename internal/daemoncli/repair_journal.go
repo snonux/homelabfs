@@ -1,0 +1,515 @@
+package daemoncli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
+)
+
+// journal-repair-tail (docs/spec/Checkpoints-W3-daemon-retention.md, "A torn earlier journal") sets aside the half frame, or
+// half seal, with which an earlier daemon of this node ended its own replication journal.
+// Without it such a journal stops every trim for good. Like volume-repair-tail it is
+// offline and only says what it would do until it gets --confirm. Unlike there, other nodes
+// can have been told of the frame, so each of them has to answer first (journal-witness).
+
+// journalStake is what no check can rule out.
+const journalStake = `No file on any node names this frame. That does not show what was only in memory.
+Check first:
+  - replication was stopped on every node before the first witness was made, and
+    has not run on any of them since. A start of this node shows, one of another
+    node does not: compare the times and starts above;
+  - no node's disk was replaced, emptied or set back to an older snapshot. Such
+    a disk knows of nothing, and its witness looks clean;
+  - the datasets do not have sync=disabled, and zpool status shows no errors;
+  - every layer below keeps a flush (bhyve virtual disks: not verified);
+  - a kill, a power cut or a full dataset explains the half frame;
+  - if all nodes failed at the same moment, a write that was acknowledged from
+    memory alone can be this frame. Compare its operation with your clients.
+`
+
+// ErrJournalRefused marks a cut end that stays where it is.
+var ErrJournalRefused = errors.New("the journal is not repaired, and nothing was changed")
+
+type repairJournalFlags struct {
+	config, journal, confirm string
+	witnesses                []string
+}
+
+func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, err error) {
+	f := flag.NewFlagSet("journal-repair-tail", flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.StringVar(&v.config, "config", "", "this node's configuration file")
+	validation := f.Bool("disposable-validation", false, "required: the volume holds disposable data only")
+	f.StringVar(&v.journal, "journal", "", "the journal's UUID, if more than one ends in half a frame")
+	f.StringVar(&v.confirm, "confirm", "", "the digest of the plan that a run without this flag printed")
+	f.Func("witness", "the output of journal-witness on another node; once for each of them", func(name string) error {
+		v.witnesses = append(v.witnesses, name)
+		return nil
+	})
+	if err := f.Parse(args); err != nil {
+		return v, err
+	}
+	if v.config == "" || !*validation || f.NArg() != 0 {
+		return v, errors.New("journal-repair-tail requires --config FILE --disposable-validation, and takes --journal UUID, --witness FILE and --confirm DIGEST")
+	}
+	return v, nil
+}
+
+func runRepairJournal(ctx context.Context, args []string, output, stderr io.Writer) (retErr error) {
+	v, err := parseRepairJournal(args, stderr)
+	if err != nil {
+		return err
+	}
+	j, err := openStoppedJournal(ctx, v.config)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, j.close()) }()
+	end, err := j.cutJournal(ctx, v.journal)
+	if err != nil {
+		return err
+	}
+	if end == nil {
+		if v.confirm != "" { // an earlier run can have died before its last sync
+			if err := j.syncAll(ctx); err != nil {
+				return err
+			}
+		}
+		_, err = fmt.Fprintln(output, "no journal of this node ends in half a frame or seal. Nothing was changed.\nStart replication as usual.")
+		return err
+	}
+	plan, err := j.plan(ctx, end, v.witnesses, output)
+	if err != nil {
+		return err
+	}
+	if v.confirm == "" {
+		return plan.print(output, j, v)
+	}
+	if plan.Digest != v.confirm {
+		return fmt.Errorf("%w: the plan has digest %s now, and %s was confirmed", ErrJournalRefused, plan.Digest, v.confirm)
+	}
+	return j.setAside(ctx, plan, end, output)
+}
+
+// readPeers takes every other node of the cluster file, whatever its admission, and of
+// the installed authority: each can have a copy of this node's journals.
+func (j *stoppedJournal) readPeers(ctx context.Context) error {
+	registry, err := cluster.JSONFile{Path: j.c.AllOriginCluster}.Load(ctx)
+	if err != nil {
+		return err
+	}
+	j.cluster = registry.Cluster
+	var ids []fsapi.UUID
+	for _, n := range registry.Nodes {
+		ids = append(ids, n.ID)
+	}
+	// Without a file there is no error: a new authority may be on its way, and the old one,
+	// which knew nodes that are gone, was moved away. The operator is told.
+	if j.c.AllOriginAuthority != "" {
+		a, ok, err := normalnode.LoadAuthorityFile(j.c.AllOriginAuthority)
+		if err != nil {
+			return err
+		}
+		ids, j.authority = append(ids, a.Admitted...), ok
+	}
+	j.addPeers(ids)
+	j.listed = len(j.peers)
+	if len(j.peers) == 0 {
+		return errors.New("the cluster file names no other node, so nobody can say what was sent")
+	}
+	return nil
+}
+
+func (j *stoppedJournal) addPeers(ids []fsapi.UUID) {
+	for _, id := range ids {
+		if id != j.node && !slices.Contains(j.peers, id) {
+			j.peers = append(j.peers, id)
+		}
+	}
+}
+
+// addSeen adds the nodes that a disk knows as nodes of the volume: a node that was replaced
+// in the cluster file had it too, and can have been told of the frame.
+func (j *stoppedJournal) addSeen(r tornwitness.Result) error {
+	ids := make([]fsapi.UUID, 0, len(r.Nodes)+len(r.Confirmed))
+	for _, text := range slices.Concat(r.Nodes, slices.Sorted(maps.Keys(r.Confirmed))) {
+		id, err := fsapi.ParseUUID(text)
+		if err != nil {
+			return fmt.Errorf("%w: node %q: %w", ErrJournalRefused, text, err)
+		}
+		ids = append(ids, id)
+	}
+	j.addPeers(ids)
+	return nil
+}
+
+// cutJournal finds the one journal of this node that ends in half a frame or seal: the
+// one with the UUID want, if that is given. Nil without an error: there is none. Another
+// damage is named and never repaired.
+func (j *stoppedJournal) cutJournal(ctx context.Context, want string) (*segment.OwnCutEnd, error) {
+	streams, err := segment.OriginStreams(ctx, j.root, j.cluster, j.volume, j.node)
+	if err != nil {
+		return nil, err
+	}
+	var cut []*segment.OwnCutEnd
+	var names []string
+	var damaged []error
+	known := false
+	for _, s := range streams {
+		if want != "" && s.Journal.String() != want {
+			continue
+		}
+		known = true
+		end, err := segment.FindOwnCutEnd(ctx, j.root, s, segment.OriginLimits{})
+		if err != nil {
+			damaged = append(damaged, fmt.Errorf("journal %s: %w", s.Journal, err))
+		} else if end != nil {
+			cut, names = append(cut, end), append(names, s.Journal.String())
+		}
+	}
+	switch {
+	case want != "" && !known:
+		return nil, fmt.Errorf("this node has no journal %s", want)
+	case len(damaged) > 0:
+		return nil, fmt.Errorf("%w. This is more than a cut end, and no command repairs it: %w", ErrJournalRefused, errors.Join(damaged...))
+	case len(cut) > 1:
+		return nil, fmt.Errorf("%w: %d journals end in half a frame or seal; repair them one after the other with --journal: %s", ErrJournalRefused, len(cut), strings.Join(names, " "))
+	case len(cut) == 0:
+		return nil, nil
+	}
+	return cut[0], nil
+}
+
+func (j *stoppedJournal) syncAll(ctx context.Context) error {
+	streams, err := segment.OriginStreams(ctx, j.root, j.cluster, j.volume, j.node)
+	for _, s := range streams {
+		err = errors.Join(err, segment.SyncOwnCutEnd(ctx, j.root, s))
+	}
+	return err
+}
+
+// journalPlan is what is printed, confirmed and kept beside the evidence.
+type journalPlan struct {
+	Format    string                `json:"format"`
+	Node      string                `json:"node"`
+	Question  tornwitness.Question  `json:"question"`
+	File      string                `json:"file"`
+	Seal      bool                  `json:"seal"`
+	Length    uint64                `json:"length"`
+	SHA256    string                `json:"sha256"`
+	Shown     string                `json:"shown"`
+	LastWhole uint64                `json:"last_whole_sequence"`
+	LastSum   string                `json:"last_whole_sha256"`
+	Evidence  string                `json:"evidence"`
+	Own       tornwitness.Result    `json:"own_disk"`
+	Witnesses []tornwitness.Witness `json:"witnesses"`
+	Authority bool                  `json:"authority_installed"`
+	Digest    string                `json:"plan_digest,omitempty"`
+}
+
+// plan makes the plan, or says who names the frame or has not answered.
+func (j *stoppedJournal) plan(ctx context.Context, end *segment.OwnCutEnd, files []string, output io.Writer) (journalPlan, error) {
+	starts, err := j.starts()
+	if err != nil {
+		return journalPlan{}, fmt.Errorf("%w: %w", ErrJournalRefused, err)
+	}
+	q := tornwitness.Question{Stream: end.Stream, Sequence: end.Sequence, End: tornwitness.EndText(end.Length, end.SHA256), Starts: starts}
+	p := journalPlan{Format: "homelabfs.journal-repair-tail/2", Authority: j.authority, Node: j.node.String(), Question: q, File: segment.OriginDirectory(end.Stream) + "/" + end.Name,
+		Seal: end.Seal, Length: end.Length, SHA256: hex.EncodeToString(end.SHA256[:]), Shown: shownBy(end), Evidence: end.Path}
+	if end.Last != nil {
+		p.LastWhole, p.LastSum = end.Last.Sequence, hex.EncodeToString(end.Last.SHA256[:])
+	}
+	if p.Own, err = j.scan(ctx, q, end); err != nil {
+		return p, fmt.Errorf("%w: %w", ErrJournalRefused, err)
+	}
+	if err := j.addSeen(p.Own); err != nil {
+		return p, err
+	}
+	if p.Witnesses, err = j.readWitnesses(q, files); err != nil {
+		return p, err
+	}
+	if err := errors.Join(p.named(), p.lost()); err != nil {
+		return p, err
+	}
+	if missing := j.missing(p.Witnesses); len(missing) > 0 {
+		if err := j.askWitnesses(output, p, missing); err != nil {
+			return p, err
+		}
+		return p, fmt.Errorf("%w: a witness of %d other nodes is missing", ErrJournalRefused, len(missing))
+	}
+	raw, err := json.Marshal(p)
+	sum := sha256.Sum256(raw)
+	p.Digest = hex.EncodeToString(sum[:])
+	return p, err
+}
+
+// readWitnesses takes at most one answer of each other node, to this question. The order
+// is that of the nodes, so that the digest does not depend on the command line.
+func (j *stoppedJournal) readWitnesses(q tornwitness.Question, files []string) ([]tornwitness.Witness, error) {
+	out := []tornwitness.Witness{}
+	for _, name := range files {
+		raw, err := readRegular(name, tornwitness.MaxWitness)
+		if err != nil {
+			return nil, err
+		}
+		w, err := tornwitness.DecodeWitness(raw)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("%w: %s: %w", ErrJournalRefused, name, err)
+		case w.Question != q && w.Question.Stream == q.Stream && w.Question.Sequence == q.Sequence:
+			return nil, fmt.Errorf("%w: %s is out of date: the cut end of the journal is another one now, or this node has started since. Ask every node again", ErrJournalRefused, name)
+		case w.Question != q:
+			return nil, fmt.Errorf("%w: %s answers for frame %d of journal %s, not for frame %d of %s", ErrJournalRefused, name, w.Question.Sequence, w.Question.Stream.Journal, q.Sequence, q.Stream.Journal)
+		case slices.ContainsFunc(out, func(x tornwitness.Witness) bool { return x.Node == w.Node }):
+			return nil, fmt.Errorf("%w: two witnesses of node %s", ErrJournalRefused, w.Node)
+		}
+		if err := j.addSeen(w.Disk); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	for _, w := range out { // after all of them: one can know a node that another is of
+		if !slices.ContainsFunc(j.peers, func(id fsapi.UUID) bool { return id.String() == w.Node }) {
+			return nil, fmt.Errorf("%w: a witness is of node %s, which is no other node of this cluster", ErrJournalRefused, w.Node)
+		}
+	}
+	slices.SortFunc(out, func(x, y tornwitness.Witness) int { return strings.Compare(x.Node, y.Node) })
+	return out, nil
+}
+
+func (j *stoppedJournal) missing(have []tornwitness.Witness) (out []fsapi.UUID) {
+	for _, id := range j.peers {
+		if !slices.ContainsFunc(have, func(w tornwitness.Witness) bool { return w.Node == id.String() }) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// named refuses if anything names the frame, with everything that does.
+func (p journalPlan) named() error {
+	var all []error
+	add := func(node string, r tornwitness.Result) {
+		for _, f := range r.Found {
+			all = append(all, fmt.Errorf("node %s: %s: %s", node, f.File, f.What))
+		}
+		if r.More > 0 {
+			all = append(all, fmt.Errorf("node %s: and %d more", node, r.More))
+		}
+	}
+	add(p.Node, p.Own)
+	for _, w := range p.Witnesses {
+		add(w.Node, w.Disk)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: frame %d of journal %s, or a later one, is named. Somebody was told of it, so it can be acknowledged data that this disk lost. Keep every disk as it is:\n%w",
+		ErrJournalRefused, p.Question.Sequence, p.Question.Stream.Journal, errors.Join(all...))
+}
+
+// lost refuses if a node has less of the journal than some disk shows it to have confirmed:
+// its disk was emptied, replaced or set back, and then its witness knows nothing. A copy
+// that was trimmed has the confirmed frames behind it (Held counts them). The same goes for
+// a journal of the node itself, of which another disk has more than the node, and for the origin
+// too: what it lost can be the rest of the cut frame. A loss
+// in any other journal of a disk counts as well (faulty).
+func (p journalPlan) lost() error {
+	all := append(faulty(p.Node, p.Own), p.shorter(p.Node, p.Own)...)
+	for _, w := range p.Witnesses {
+		all = append(all, faulty(w.Node, w.Disk)...)
+		var confirmed uint64
+		for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
+			confirmed = max(confirmed, r.Confirmed[w.Node])
+		}
+		if confirmed > w.Disk.Held {
+			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
+		}
+		all = append(all, p.shorter(w.Node, w.Disk)...)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: a disk lost data, so its witness cannot say what it was told. Keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
+}
+
+// faulty says what shows that node's disk r lost frames that it had synced, of whichever
+// journal. The same fault can have taken the frame in question: on another node the copy of it,
+// which no checkpoint named yet, and on the origin the rest of the cut frame itself. It is
+// refused for good once it was noted, since frames that came back hide the loss.
+func faulty(node string, r tornwitness.Result) (all []error) {
+	if r.Lost != "" {
+		all = append(all, fmt.Errorf("node %s once lost frames that it had confirmed, also if it has them again (%s)", node, r.Lost))
+	}
+	for _, c := range r.Short {
+		all = append(all, fmt.Errorf("node %s has journal %s up to frame %d, and confirmed it up to frame %d", node, c.Journal, c.Held, c.Confirmed))
+	}
+	return all
+}
+
+// shorter names each journal of node of which another disk has more than its own disk. A copy
+// is made of frames alone that their origin had synced (delivery reads them from its journal),
+// so that disk lost data.
+func (p journalPlan) shorter(node string, disk tornwitness.Result) (all []error) {
+	for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
+		for _, journal := range slices.Sorted(maps.Keys(r.Journals)) {
+			stream, err := tornwitness.ParseStream(journal)
+			if err != nil {
+				all = append(all, err)
+			} else if has := disk.Journals[journal]; stream.Origin.String() == node && r.Journals[journal] > has {
+				all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d", node, stream.Journal, has, r.Journals[journal]))
+			}
+		}
+	}
+	return all
+}
+
+func results(witnesses []tornwitness.Witness) (out []tornwitness.Result) {
+	for _, w := range witnesses {
+		out = append(out, w.Disk)
+	}
+	return out
+}
+
+// kindShown names a record kind, and says of the few kinds that no client's write is in
+// them. Of every other one it says that a write can depend on it.
+func kindShown(kind uint16) string {
+	about := "a client's write can depend on it"
+	switch kind {
+	case record.NormalOpen, record.NormalSeal:
+		about = "bookkeeping of the journal; no client's write is in it"
+	case record.NormalFrontierKind:
+		about = "a checkpoint of what this node holds; no client's write is in it"
+	case record.NormalSourceReleaseKind:
+		about = "the release of a trim; no client's write is in it"
+	}
+	return fmt.Sprintf("record kind %d, %s: %s", kind, record.NormalKindName(kind), about)
+}
+
+// shownBy is what the cut bytes still say about the write. Their header has no checksum
+// of its own, so this is a hint; the stream and the sequence in it were checked.
+func shownBy(end *segment.OwnCutEnd) string {
+	const kindAt, operationAt, creatorAt = 12, 24 + 6*16 + 8 + 8, 24 + 6*16 + 8 + 8 + 16
+	b := end.Bytes
+	switch {
+	case end.Seal:
+		return "the beginning of a seal, which holds no write; its frames are all whole"
+	case len(b) < kindAt+2:
+		return "too short to show what was written"
+	case len(b) < creatorAt+32:
+		return kindShown(binary.BigEndian.Uint16(b[kindAt:])) + "\n           too short to show the operation"
+	}
+	var operation, incarnation record.UUID
+	copy(operation[:], b[operationAt:])
+	copy(incarnation[:], b[creatorAt+16:])
+	return fmt.Sprintf("%s\n           operation %s, daemon incarnation %s", kindShown(binary.BigEndian.Uint16(b[kindAt:])), operation, incarnation)
+}
+
+func (p journalPlan) head() string {
+	what := fmt.Sprintf("frame %d", p.Question.Sequence)
+	if p.Seal {
+		what = fmt.Sprintf("a seal, before frame %d", p.Question.Sequence)
+	}
+	authority := "installed"
+	if !p.Authority {
+		authority = "NONE is installed here. A node that only an earlier one named, and that\n           has no journal on any of the disks, is not known and not asked"
+	}
+	return fmt.Sprintf(`DRY RUN: nothing was changed.
+node:      %s, %s starts
+authority: %s
+journal:   %s
+cut end:   %s, %d bytes, sha256 %s
+           %s
+last kept: frame %d, sha256 %s
+`, p.Node, countOf(p.Question.Starts), authority, tornwitness.StreamText(p.Question.Stream), what, p.Length, p.SHA256, p.Shown, p.LastWhole, p.LastSum)
+}
+
+// countOf is the number in a tornwitness.StartsText.
+func countOf(starts string) string {
+	count, _, _ := strings.Cut(starts, "-")
+	return count
+}
+
+func (j *stoppedJournal) askWitnesses(output io.Writer, p journalPlan, missing []fsapi.UUID) error {
+	_, err := fmt.Fprintf(output, `%s
+Nothing on this node's disk names it. Every other node has to answer too. Stop
+replication on all nodes, and leave it stopped until the repair is done. Then run
+this on each of the nodes below, and bring the file that it writes here:
+
+  homelabfs journal-witness --config FILE --disposable-validation --stream %s --sequence %d --end %s --origin-starts %s > WITNESS
+
+`, p.head(), tornwitness.StreamText(p.Question.Stream), p.Question.Sequence, p.Question.End, p.Question.Starts)
+	for _, id := range missing {
+		note := ""
+		if slices.Index(j.peers, id) >= j.listed {
+			note = ", which only a disk still knows. If it is gone for good, the journal stays as it is"
+		}
+		if err == nil {
+			_, err = fmt.Fprintf(output, "  missing: node %s%s\n", id, note)
+		}
+	}
+	if err == nil {
+		_, err = fmt.Fprintln(output, "\nThen run this command again with --witness WITNESS for each file.")
+	}
+	return err
+}
+
+func (p journalPlan) print(output io.Writer, j *stoppedJournal, v repairJournalFlags) error {
+	var b strings.Builder
+	b.WriteString(p.head())
+	fmt.Fprintf(&b, "evidence:  the bytes are moved unchanged to\n           %s\n           with this plan in a .json file beside them\n", filepath.Join(j.root.HostPath(), p.Evidence))
+	line := func(node string, r tornwitness.Result) {
+		fmt.Fprintf(&b, "read:      node %s: %d frames in %d files; it has the journal up to frame %d\n", node, r.Frames, r.Files, r.Held)
+		for _, c := range r.Cut {
+			fmt.Fprintf(&b, "           on it, journal %s ends in a cut frame %d: %s\n", c.Journal, c.Sequence, c.Kind)
+		}
+	}
+	line(p.Node, p.Own)
+	for _, w := range p.Witnesses {
+		line(w.Node, w.Disk)
+		fmt.Fprintf(&b, "           asked %s, after %s starts\n", w.Made, countOf(w.Starts))
+	}
+	fmt.Fprintf(&b, "plan:      %s\n\n%s\nTo set it aside:\n  homelabfs journal-repair-tail --config %s --disposable-validation", p.Digest, journalStake, v.config)
+	if v.journal != "" {
+		fmt.Fprintf(&b, " --journal %s", v.journal)
+	}
+	for _, name := range v.witnesses {
+		fmt.Fprintf(&b, " --witness %s", name)
+	}
+	fmt.Fprintf(&b, " --confirm %s\n", p.Digest)
+	_, err := io.WriteString(output, b.String())
+	return err
+}
+
+// setAside carries the plan out. The note has the digest in its name: another plan for the
+// same bytes, after a power cut brought them back, writes its own.
+func (j *stoppedJournal) setAside(ctx context.Context, p journalPlan, end *segment.OwnCutEnd, output io.Writer) error {
+	note, err := json.MarshalIndent(p, "", " ")
+	if err != nil {
+		return err
+	}
+	name := strings.TrimSuffix(p.Evidence, "partial") + p.Digest[:16] + ".json"
+	if err := segment.SetOwnCutEndAside(ctx, j.root, segment.OriginLimits{}, *end, name, append(note, '\n')); err != nil {
+		return fmt.Errorf("NOT done: %w. Run the command without --confirm again: it shows where the journal stands", err)
+	}
+	_, err = fmt.Fprintf(output, "done: journal %s ends with frame %d, and that is durable.\nThe %d bytes behind it are kept in\n  %s\nStart replication as usual; the start checks the journal again.\n",
+		p.Question.Stream.Journal, p.LastWhole, p.Length, filepath.Join(j.root.HostPath(), p.Evidence))
+	return err
+}

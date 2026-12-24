@@ -32,7 +32,7 @@ type options struct {
 	run, root, round, acks, out, dir, kind, attempt, syncedTrace, controlTrace string
 	number, logged, n, segments, repeats, syncedDone, controlDone, seed        int
 	fd, bytes                                                                  int64
-	trim, undo, nosync, drop, syncedLate, controlLate                          bool
+	trim, undo, trimmed, daemon, nosync, drop, syncedLate, controlLate         bool
 	within                                                                     time.Duration
 	args                                                                       []string
 }
@@ -88,6 +88,8 @@ func parse(name string, args []string) (options, error) {
 	f.IntVar(&o.seed, "seed", 0, "number of the attempt of fill, from 1; with the run it gives the seed and the filler")
 	f.BoolVar(&o.trim, "trim", false, "with the trim cases (opt-in)")
 	f.BoolVar(&o.undo, "undo", false, "with the undo case (opt-in)")
+	f.BoolVar(&o.trimmed, "trimmed", false, "with the start of a trimmed volume, in place of the plain start case, and a first trim (opt-in)")
+	f.BoolVar(&o.daemon, "daemon", false, "with the real daemon and its trim key (opt-in; homelabfs beside this tool)")
 	f.BoolVar(&o.nosync, "nosync", false, "without fsync")
 	f.BoolVar(&o.drop, "drop-clean-frames", false, "remove frame files that hold nothing but whole frames")
 	err := f.Parse(args)
@@ -110,7 +112,9 @@ func readRound(o options) (powercut.Round, error) {
 	return r, r.Validate()
 }
 
-func (o options) cases() powercut.Options { return powercut.Options{Trim: o.trim, Undo: o.undo} }
+func (o options) cases() powercut.Options {
+	return powercut.Options{Trim: o.trim, Undo: o.undo, Trimmed: o.trimmed, Daemon: o.daemon}
+}
 
 func plan(_ context.Context, o options) error {
 	r := powercut.PlanRound(o.run, o.root, o.number, o.logged, o.cases())

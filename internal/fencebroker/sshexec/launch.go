@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
@@ -86,8 +88,13 @@ func (h launchHost) Look(name string) (launchguard.Facts, error) {
 }
 
 // Start implements launchguard.Host. No context ends it: a launch that was
-// begun is never cut.
+// begun is never cut. The guest gets no descriptor that the guard got from its own
+// parent: vm-bhyve's loop and bhyve would keep it, and a lock on it, for the guest's
+// life. If they cannot be marked, nothing is started.
 func (h launchHost) Start(name string) (ran bool, err error) {
+	if err := keepDescriptors(); err != nil {
+		return false, fmt.Errorf("inherited descriptors: %w", err)
+	}
 	cmd := exec.Command(h.vm, "start", name)
 	cmd.Env = []string{"PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin", "LC_ALL=C"}
 	cmd.Stdout, cmd.Stderr = h.out, h.out
@@ -153,4 +160,18 @@ func (c cli) launchGuest(ctx context.Context, args []string) error {
 	}
 	_, err = fmt.Fprintf(c.out, "%s runs: pid %s launch %v incarnation %v\n", name, s.PID, s.Launch.Launch, s.Launch.Incarnation)
 	return err
+}
+
+// closeRangeCloexec is CLOSE_RANGE_CLOEXEC, the same number in Linux and FreeBSD
+// (sys/unistd.h of releng/15.1); x/sys names it only for Linux.
+const closeRangeCloexec = 1 << 2
+
+// keepDescriptors marks every descriptor above 2 close-on-exec, so that no child
+// inherits one that this process got from its own parent. Go opens its own that
+// way already. They stay open here.
+func keepDescriptors() error {
+	if _, _, errno := unix.Syscall(unix.SYS_CLOSE_RANGE, 3, uintptr(^uint32(0)), closeRangeCloexec); errno != 0 {
+		return fmt.Errorf("close_range: %w", errno)
+	}
+	return nil
 }

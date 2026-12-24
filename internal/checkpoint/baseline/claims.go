@@ -165,6 +165,29 @@ func (b Baseline) decodeClaims(r Range, data []byte, visit func(logicalview.Clai
 	return wholeRange(r, n)
 }
 
+// IsClaims reports whether data begins like a claim artifact.
+func IsClaims(data []byte) bool { return bytes.HasPrefix(data, claimsMagic[:]) }
+
+// IsBaseline reports whether data begins like a baseline artifact.
+func IsBaseline(data []byte) bool { return bytes.HasPrefix(data, magic[:]) }
+
+// ClaimsOf hands visit every claim of the claim artifact data, for a reader that has the
+// artifact and no baseline which names it. It proves the form of the bytes only.
+func ClaimsOf(data []byte, visit func(logicalview.Claim) error) error {
+	if len(data) < claimsHeader || !IsClaims(data) {
+		return fmt.Errorf("%w: no claim artifact", ErrInvalid)
+	}
+	var b Baseline
+	var r Range
+	at := data[8+4+4:]
+	for _, field := range [][]byte{b.Cluster[:], b.Closure[:], r.Authority[:]} {
+		at = at[copy(field, at):]
+	}
+	r.First, r.Last = binary.BigEndian.Uint64(at), binary.BigEndian.Uint64(at[8:])
+	r.Artifact.Length, r.Artifact.SHA256 = uint64(len(data)), sha256.Sum256(data)
+	return b.decodeClaims(r, data, visit)
+}
+
 // Ranged reports whether b is of version 2 or 3, with its claims in artifacts of their own.
 func (b Baseline) Ranged() bool { return len(b.Ranges) > 0 }
 

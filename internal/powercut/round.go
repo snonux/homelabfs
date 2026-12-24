@@ -23,12 +23,19 @@ const (
 	CaseUndo       = "undo"
 	CaseTear       = "tear"
 	CaseControl    = "control"
+	// The cases of docs/lab/Power-cut-trim-window.md, before the daemon's trim key
+	// is set anywhere.
+	CaseTrimmedStart = "trimmed-start"
+	CaseFirstTrim    = "first-trim"
+	CaseDaemon       = "daemon"
 )
 
 // Job kinds.
 const (
 	KindVolume = "volume"
 	KindFrames = "frames"
+	// KindDaemon is a volume that the real homelabfs serves (daemon.go).
+	KindDaemon = "daemon"
 )
 
 // Window is how many operations a volume job may run ahead of the
@@ -89,11 +96,14 @@ type Round struct {
 
 // Options choose the opt-in cases. Trim: the trim itself, a step of the history's
 // pace and the write of the REUSE pointer (the last two need task ub5). Undo:
-// the undo of a failed journal write (needs task gc5).
-type Options struct{ Trim, Undo bool }
+// the undo of a failed journal write (needs task gc5). Trimmed: the volume left for
+// the next round is trimmed, so its start is that of a trimmed volume, in place of the
+// plain start case; and a volume's first trim. Daemon: the real daemon with its trim key.
+type Options struct{ Trim, Undo, Trimmed, Daemon bool }
 
-// starts reports a job whose point lies in the start of a volume that exists.
-func (j Job) starts() bool { return j.Resume || j.Restart }
+// starts reports a job that starts a volume that exists, so that a refusal under the
+// recorder is a loss.
+func (j Job) starts() bool { return j.Resume || j.Restart || j.Point == daemonStarts }
 
 // Keys are the names under which a job acknowledges.
 func (j Job) Keys() []string {
@@ -137,6 +147,28 @@ var (
 	}
 	pointerPoints = []string{reusePointer}
 	undoPoints    = []string{"segment.before-undo", "segment.undo-truncated", "segment.undo-synced"}
+	// In the order in which a start over a floor comes to them. PayloadWritten lies
+	// behind the first file data that the redo writes.
+	trimmedStartPoints = []string{
+		string(failpoint.RecoverJournalSynced), string(failpoint.RecoverIndexOpened), string(failpoint.RecoverL0Committed),
+		string(failpoint.StoragePayloadWritten), string(failpoint.RecoverRedoWrite), string(failpoint.RecoverRedoCommitted),
+		string(failpoint.RecoverServing),
+	}
+	// The order of the rounds, 12 of them. The first round of a window has no start. A redo
+	// may write no file data, so PayloadWritten comes three times; or it has nothing to do,
+	// so RedoWrite and L0Committed come twice. The rounds 2 to 8 have every point once.
+	trimmedStartRounds = []string{
+		string(failpoint.RecoverIndexOpened), string(failpoint.RecoverRedoWrite), string(failpoint.RecoverIndexOpened),
+		string(failpoint.StoragePayloadWritten), string(failpoint.RecoverL0Committed), string(failpoint.RecoverJournalSynced),
+		string(failpoint.RecoverServing), string(failpoint.RecoverRedoCommitted), string(failpoint.StoragePayloadWritten),
+		string(failpoint.RecoverL0Committed), string(failpoint.RecoverRedoWrite), string(failpoint.StoragePayloadWritten),
+	}
+	// Before the first unlink of the first trim; behind it, before and after the sync of
+	// the directory. The last two lie between two unlinks if the trim has a second one.
+	firstTrimPoints = []string{
+		string(failpoint.StorageTrimBeforeUnlink), string(failpoint.StorageTrimUnlinked), string(failpoint.StorageTrimDirSynced),
+	}
+	daemonPoints = []string{daemonTrimmed, daemonStarts}
 )
 
 // reusePointer is failpoint.NFSDevReusePointer of task ub5: a start built or
@@ -152,6 +184,12 @@ const (
 	rotateAcks    = 450
 	writeAcks     = 60
 	frameAcks     = 20
+	// So many commands close three segments or more, so that the first trim has more
+	// than one to unlink (TestReviewFirstTrimHasMoreThanOneSegment).
+	firstAcks = 700
+	// The daemon has its own sizes: its first trim comes behind about this many writes
+	// of 64 KiB.
+	daemonAcks = 100
 	// Segments that no pace job fills, so that only a pace step closes one;
 	// the interval makes a step due about every 150 commands (a quarter of the
 	// redo bound of ten intervals).
@@ -183,6 +221,15 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 		r.Jobs = append(r.Jobs, Job{Name: "start", Case: CaseStart, Kind: KindVolume, Dir: dir(n-1, "left"), Seed: seedOf(run, n-1, 4),
 			Reuse: true, SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, Resume: true, Logged: logged, Point: pick(startPoints)})
 	}
+	if o.Trimmed {
+		r.leaveTrimmed(pick(trimmedStartRounds))
+		p := volume("first", CaseFirstTrim, true, firstAcks, pick(firstTrimPoints))
+		p.Trim, p.Restart, p.KeptIndex = true, true, n%2 == 0
+	}
+	if o.Daemon {
+		p := volume("daemon", CaseDaemon, false, daemonAcks, pick(daemonPoints))
+		p.Kind, p.Fill, p.SegmentBytes, p.IntervalBytes = KindDaemon, true, 0, 0
+	}
 	if o.Trim {
 		volume("trim", CaseTrim, true, rotateAcks, pick(trimPoints)).Trim = true
 		p := volume("pace", CasePace, true, writeAcks, pick(pacePoints))
@@ -207,6 +254,19 @@ func PlanRound(run, root string, n, logged int, o Options) Round {
 	return r
 }
 
+// leaveTrimmed makes the volume that is left for the next round, and the one that this
+// round starts, trimmed ones. That needs more commands before the cut.
+func (r *Round) leaveTrimmed(point string) {
+	for i := range r.Jobs {
+		switch j := &r.Jobs[i]; {
+		case j.Left:
+			j.Case, j.Trim, j.MinAcks = CaseTrimmedStart, true, rotateAcks
+		case j.Resume:
+			j.Case, j.Trim, j.Point = CaseTrimmedStart, true, point
+		}
+	}
+}
+
 // seedOf is the seed of a job. It depends on the run too, so that no run repeats the
 // scripts of another. Frame needs the upper 16 bits for the stream.
 func seedOf(run string, round, job int) uint64 {
@@ -226,7 +286,7 @@ func (r Round) Supported() error {
 		if j.Case == CasePace {
 			point = reusePointer
 		}
-		if point == "" || strings.HasPrefix(point, "segment.") {
+		if point == "" || strings.HasPrefix(point, "segment.") || j.Kind == KindDaemon {
 			continue
 		}
 		if _, err := ctl.Enable(failpoint.Name(point), failpoint.Rule{Action: failpoint.Block}); errors.Is(err, failpoint.ErrUnknownName) {
@@ -251,7 +311,7 @@ func (r Round) Validate() error {
 			return fmt.Errorf("powercut: job %s: directory %q is not a clean absolute path", j.Name, j.Dir)
 		}
 		switch j.Kind {
-		case KindVolume:
+		case KindVolume, KindDaemon:
 		case KindFrames:
 			if j.FrameBytes < 16 || j.Streams < 1 {
 				return fmt.Errorf("powercut: job %s: frame size or streams", j.Name)

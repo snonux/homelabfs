@@ -4,7 +4,7 @@
 > the application API, identity, ordering, transitions, recovery, durability,
 > and the SN20 byte schemas and SN23 phase machine. **When:** before touching
 > internal/transactions, internal/origintxn or txconformance; load only the
-> part you need. **Parts:** 3, in the table below; every old section link
+> part you need. **Parts:** 5, in the table below; every old section link
 > lands in the section map at the end. This summary is not normative; the text
 > below decides.
 
@@ -49,6 +49,8 @@ column.
 | [1. Placement, API, identity and ordering](Transactions/01-placement-api-identity-ordering.md) | Placement and the unit of availability; Application interface; Object identity, directories and hard-link lifetime; Ordering, records and protection | 27-370 |
 | [2. Transitions, recovery, durability and failures](Transactions/02-transitions-recovery-durability.md) | State transitions and visibility; Decision recovery and fencing; Durability, retention and snapshots; Failure cases and verification obligations | 371-625 |
 | [3. SN20 byte schemas and the SN23 phase machine](Transactions/03-sn20-schemas-sn23-phases.md) | Byte schemas and phase rules (SN20 addendum); Phase machine (SN23 addendum) | 626-961 |
+| [4. Decisions on the request wire](Transactions/04-request-wire-decisions.md) | Origin and operations; unknown refusals; expected parents; missing messages; the switch to features 7 (r15) | new |
+| [5. One order for ordinary and phase grants](Transactions/05-one-order.md) | The place, head and visible cut, waiting, deadlock, half-given order, M, the cut into 4a to 4d (r15 slice 4) | new |
 
 ## Section map
 

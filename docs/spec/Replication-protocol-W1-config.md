@@ -10,7 +10,7 @@
 > (task 255), the restart driver (task 355) or the accept-loss key (task
 > 005). Sections: keys, defaults, default-path proof, tests, race run, not
 > done, transition participant (255), restart driver (355), accept-loss key
-> (W2).
+> (W2). [Etcd watch](#etcd-watch-ad5-t1) (ad5) follows the defaults.
 
 ## Keys
 
@@ -26,6 +26,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_readiness` | `ReplicationConfig.Readiness`: readiness gating (R22) and the first-start formation steps |
 | `all_origin_promises` + `all_origin_promise_generation` | `ReplicationConfig.Promises` with that recovery generation |
 | `all_origin_etcd_endpoints`, `_ca`, `_cert`, `_key` | the promise floor's `GrantReader`: `coord.NewEtcd` with the daemon capability and verified mutual TLS, for the static registry's cluster |
+| `all_origin_etcd_watch` | `etcdWatch`, report only; needs the etcd keys; [below](#etcd-watch-ad5-t1) |
 | `all_origin_admin` | the replication-serve admin socket ([Administration](Administration.md#replication-serve-socket-155)), with `admin.Config.Readiness` when readiness is on |
 | `all_origin_transition` | `admin.Config.Transition` (`Node.AdminTransitions`); needs admin and readiness |
 | `all_origin_accept_loss` | `admin.Config.Loss` (`loss.Command.Serve`); needs admin; [below](#accept-loss-key-w2) |
@@ -64,6 +65,37 @@ feature deferred):
   closes after it.
 - `ReplicationConfig.Delivery` gets no key (R21 stays test-driven);
   `all_origin_retention` runs its own delivery loop per install.
+
+## Etcd watch (ad5, T1)
+
+`all_origin_etcd_watch` (off by default) looks at etcd and reports: one log line
+for each change, and `replication-lag.etcd` (with `all_origin_retention`; the log
+alone without). `since` is when a round first found the state, not when it began.
+- **`state`:** `ANSWERS`; `NO_ANSWER`; `NO_QUORUM`: a member answers for itself, but
+  none that this node reaches answers with a quorum, also while etcd starts or elects;
+  `UNREADABLE`: refused or damaged. A refused certificate looks like `NO_ANSWER`; the
+  log says which side refused and why, in fixed words, once in each outage. It never has
+  a name, address or path of a certificate. `ANSWERS` does not mean that etcd takes
+  writes: with an alarm (`NOSPACE`, `CORRUPT`) it still answers reads.
+- **`authority`:** what `activations/<volume>` names against the installed one, as of
+  `authority_read`: `SAME`, `OTHER`, `NONE` (normal today: no installer writes to etcd),
+  `NOT_INSTALLED`, or `ALLOCATION`: only the grant differs, which proves no activation.
+  While etcd cannot be read, the last answer stays, but becomes `UNKNOWN` once another
+  authority or none is installed here.
+- **Another etcd:** the log warns once for each cluster ID that was not seen before (the
+  first eight), and when `SAME` or `OTHER` becomes `NONE`, as nothing takes an activation
+  away. An etcd restored from an old copy of its own can go unnoticed.
+- **Nobody may conclude** from `ANSWERS` or `SAME` that this node may serve, or that no
+  other authority exists; from any other state, however long it lasts, that a node is
+  dead, fenced or has stopped; from `OTHER` that this node or its predecessor has
+  stopped, or which authority is newer; from a return that anything closed is open again.
+  A status can be old: `checked` is the last finished round. It is no input of a gate, a
+  takeover or a fence ([part 9](Takeover/09-v1-authority-and-fence.md)).
+- **Load:** a round, then 10 s of pause; reads only. While etcd answers that is one call
+  a round: **at most 6 calls a minute and node**, on one connection to each endpoint of
+  its own. A failed round has at most `n/2+1` reads with a quorum and `n` without for `n`
+  endpoints (5 for 3, so at most 30 a minute) and opens its connections anew. Each call
+  ends after 5 s, one at a time: with 3 endpoints a loss is told within 35 s.
 
 ## Default-path proof
 

@@ -34,3 +34,5 @@ fdeda16fe348fcc5d79fd90686a8439648afa268:tools/integration/lib9p/owned-inputs.js
 493f2414f11037cbf0b94930eb2725f086dc47b3:tools/integration/artifacts/evidence/xz3-20261217-d45/native-build-records.json:generic-api-key:100
 493f2414f11037cbf0b94930eb2725f086dc47b3:tools/integration/artifacts/evidence/xz3-20261217-d45/native-build-records.json:generic-api-key:101
 493f2414f11037cbf0b94930eb2725f086dc47b3:tools/integration/artifacts/evidence/xz3-20261217-d45/native-build-records.json:generic-api-key:303
+# A made-up token of a test, the hexadecimal digits in order (checked 2026-12-24, mb5 review tests).
+ddaec16bc77724555ccb04d0341f850db057e4dd:internal/fencebroker/sshexec/local_attack_test.go:generic-api-key:73

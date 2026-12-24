@@ -153,7 +153,8 @@ Rules:
 - Emergency 2.0 keeps its own `HFS2OBJ` numbering and needs no range here.
   `HFSNCTL` control kinds (1–14 in use, of them 12 `SnapshotAsk` and 13
   `SnapshotAnswer` by bb5, 14 `EarlierDataChecked` by 9d5; 20 `PlacementSummary` and 23
-  `PlacementAck` in use (W6, q15); 21–22 assigned by SN14; 32–33 assigned) and
+  `PlacementAck` in use (W6, q15); 21–22 assigned by SN14; 32–33 assigned; 40–46
+  the transaction request bodies in use (r15)) and
   `HFSNOBJ` object kinds
   (1–2 in use) are separate number spaces and are not reserved by this table.
 - The legacy v1 transaction records of `internal/transactions` live in the

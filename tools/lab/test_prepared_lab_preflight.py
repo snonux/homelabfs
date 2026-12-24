@@ -420,6 +420,9 @@ class PreflightTests(unittest.TestCase):
         # Extract the exact existing remote shell body, then run it locally with
         # all machine-inspection/lifecycle commands replaced by temporary fakes.
         body = (HERE / "vms.sh").read_text().split("<<'HOST'\n", 1)[1].rsplit("\nHOST", 1)[0]
+        tool = "/var/db/homelabfs-fence/bin/hfs-fence "
+        self.assertEqual(body.count(tool), 1)
+        body = body.replace(tool, "guard ")
         fakebin = self.root / "fakebin"
         fakebin.mkdir()
         live = self.fake("host", "vm list")
@@ -430,6 +433,8 @@ class PreflightTests(unittest.TestCase):
             "sysctl": '#!/bin/sh\ncase "$2" in hw.physmem) echo 17179869184;; hw.pagesize) echo 4096;; vm.stats.vm.v_free_count) printf "%s\\n" "$HFS_FAKE_FREE";; vm.stats.vm.v_inactive_count) echo 1000000;; *) exit 99;; esac\n',
             "swapinfo": '#!/bin/sh\nprintf "Device 1K-blocks Used Avail Capacity\\n/dev/swap 1024 %s 1024 0%%\\n" "$HFS_FAKE_SWAP"\n',
             "sysrc": '#!/bin/sh\necho 2G\n',
+            # hfs-fence launch ... -name NAME, reached only with the launch guard on.
+            "guard": '#!/bin/sh\n[ "$1 $6" = "launch -name" ] || exit 99\nexec vm start "$7"\n',
         }
         for name, content in programs.items():
             executable = fakebin / name

@@ -36,6 +36,7 @@ type session struct {
 	peer          record.Launch
 	local, remote []byte // exact manifest frames
 	header        record.ControlHeader
+	capability    [24]byte // the HFSNCAP descriptor the session negotiated
 	sentReady     bool
 	peerReady     bool
 	ready         bool
@@ -66,7 +67,9 @@ func (r *Replication) Open(peer cluster.Identity, id fsapi.UUID, descriptor []by
 			dropped = append(dropped, old)
 		}
 	}
-	r.sessions[id] = &session{peer: launch, header: record.ControlHeader{Authority: r.hash, Closure: r.authority.Closure, Sender: r.local, Receiver: launch, Session: id}}
+	s := &session{peer: launch, header: record.ControlHeader{Authority: r.hash, Closure: r.authority.Closure, Sender: r.local, Receiver: launch, Session: id}}
+	copy(s.capability[:], descriptor) // Negotiate accepted these exact bytes
+	r.sessions[id] = s
 	hooks := r.hooksLocked()
 	r.mu.Unlock()
 	notify(hooks, dropped)
@@ -106,14 +109,12 @@ func (r *Replication) Manifest(id fsapi.UUID) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	capability, err := r.auth.Advertise()
-	if err != nil || len(capability) != 24 {
-		return nil, fmt.Errorf("normalnode: runtime capability: %v", err)
+	if _, err := r.auth.Advertise(); err != nil { // the authority may have closed since Open
+		return nil, fmt.Errorf("normalnode: runtime capability: %w", err)
 	}
-	m := record.SessionManifest{Roles: uint8(r.auth.Permitted(r.local)), Selected: c.Selected, Visible: c.Visible, Sources: c.Sources,
+	m := record.SessionManifest{Capability: s.capability, Roles: uint8(r.auth.Permitted(r.local)), Selected: c.Selected, Visible: c.Visible, Sources: c.Sources,
 		Unresolved: c.Unresolved, Retained: c.Retained, Missing: c.Missing,
 		CreditMessages: creditMessages, CreditBytes: creditBytes, CreditOperations: creditOperations}
-	copy(m.Capability[:], capability)
 	raw, err := record.EncodeControl(record.NormalControl{Header: s.header, Payload: m})
 	if err != nil {
 		return nil, err
@@ -143,6 +144,8 @@ func (r *Replication) PeerManifest(id fsapi.UUID, raw []byte) error {
 		return fmt.Errorf("normalnode: session manifest already received")
 	case c.Header != reversed(s.header):
 		return fmt.Errorf("normalnode: manifest not bound to this session")
+	case m.Capability != s.capability:
+		return fmt.Errorf("normalnode: manifest names another capability than the session's")
 	}
 	if err := r.auth.Declare(id, r.auth.Permitted(r.local), authz.Role(m.Roles)); err != nil {
 		return err

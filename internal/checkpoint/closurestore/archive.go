@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -46,6 +47,38 @@ func DecodeArchive(stream record.OriginStream, data []byte) (segment.OriginInsta
 	return in, refs, nil
 }
 
+// IsArchive reports whether data begins like an archive artifact.
+func IsArchive(data []byte) bool { return bytes.HasPrefix(data, archiveMagic[:]) }
+
+// ArchiveFrames verifies an archive artifact of whatever stream its header names and
+// hands every frame to visit, in order.
+func ArchiveFrames(data []byte, visit func(record.NormalRef, []byte) error) (record.OriginStream, segment.OriginInstance, error) {
+	var s record.OriginStream
+	if len(data) < archivePrefix {
+		return s, segment.OriginInstance{}, fmt.Errorf("%w: archive: too short", ErrCorrupt)
+	}
+	at := data[len(archiveMagic)+4+4:]
+	for _, id := range []*record.UUID{&s.Cluster, &s.Volume, &s.Generation, &s.Configuration} {
+		at = at[copy(id[:], at):]
+	}
+	s.Epoch, at = binary.BigEndian.Uint64(at), at[8:]
+	copy(s.Journal[:], at[copy(s.Origin[:], at):])
+	in, refs, err := DecodeArchive(s, data)
+	if err != nil {
+		return s, in, err
+	}
+	const lengthAt = 16 // of the normal frame envelope; DecodeArchive checked it
+	frames := data[archivePrefix:]
+	for _, ref := range refs {
+		size := binary.BigEndian.Uint32(frames[lengthAt:])
+		if err := visit(ref, frames[:size]); err != nil {
+			return s, in, err
+		}
+		frames = frames[size:]
+	}
+	return s, in, nil
+}
+
 // Instances is the part of segment.OriginSource an archive reads.
 type Instances interface {
 	SealedInstance(ctx context.Context, index int) (segment.SealedInstance, error)
@@ -78,6 +111,60 @@ func (s *Store) Archive(ctx context.Context, stream record.OriginStream, src Ins
 	return out, nil
 }
 
+// ToArchive is how many bytes Archive would write for src: every sealed instance that neither
+// the current checkpoint names nor this lifetime archived or found (FindArchived).
+func (s *Store) ToArchive(stream record.OriginStream, src Instances) (uint64, error) {
+	head := uint64(len(archiveHead(stream)) + segment.OriginSealBytes)
+	var need uint64
+	for _, in := range append(src.LowerInstances(), src.Instances()...) {
+		if !in.Sealed {
+			continue
+		}
+		if _, ok, err := s.known(archiveKey{stream, uint64(in.Index)}); err != nil {
+			return 0, err
+		} else if !ok {
+			need += head + uint64(in.Bytes)
+		}
+	}
+	return need, nil
+}
+
+// FindArchived looks for the artifacts that an attempt before a restart left behind: Archive
+// would write nothing for them, so ToArchive no longer counts what is found. It writes nothing.
+// It has to read each instance to know the name of its artifact, but does so once in a
+// lifetime: nobody else makes files in this directory. A damaged artifact counts as absent.
+func (s *Store) FindArchived(ctx context.Context, stream record.OriginStream, src Instances) error {
+	for _, in := range append(src.LowerInstances(), src.Instances()...) {
+		key := archiveKey{stream, uint64(in.Index)}
+		if !in.Sealed || s.absent[key] {
+			continue
+		}
+		if _, ok, err := s.known(key); err != nil {
+			return err
+		} else if ok {
+			continue
+		}
+		data, ref, err := archiveOf(ctx, stream, src, in)
+		if err != nil {
+			return err
+		}
+		ref.Artifact = Reference(data)
+		switch _, err := s.Get(ctx, ref.Artifact); {
+		case err == nil:
+			s.keepArchived(key, ref)
+		case errors.Is(err, ErrCorrupt): // Get's answer for a missing one too
+			s.absent[key] = true
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+// LimitRoom makes Archive ask room before each artifact that it has to write, with its size. An
+// error ends the archive before that one.
+func (s *Store) LimitRoom(room func(ctx context.Context, need uint64) error) { s.room = room }
+
 // archiveKey names one instance of one stream.
 type archiveKey struct {
 	stream record.OriginStream
@@ -91,25 +178,39 @@ func (s *Store) known(k archiveKey) (record.ArchiveRef, bool, error) {
 	return a, ok, s.err
 }
 
-func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
+// archiveOf reads one sealed instance and makes the bytes of its artifact. The reference lacks
+// the artifact itself.
+func archiveOf(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) ([]byte, record.ArchiveRef, error) {
 	sealed, err := src.SealedInstance(ctx, in.Index)
 	if err != nil {
-		return record.ArchiveRef{}, err
+		return nil, record.ArchiveRef{}, err
 	}
 	data := slices.Concat(archiveHead(stream), sealed.Seal, sealed.Frames)
 	got, _, err := DecodeArchive(stream, data)
+	return data, record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last}, err
+}
+
+func (s *Store) archiveOne(ctx context.Context, stream record.OriginStream, src Instances, in segment.OriginInstance) (record.ArchiveRef, error) {
+	data, ref, err := archiveOf(ctx, stream, src, in)
 	if err != nil {
 		return record.ArchiveRef{}, err
 	}
-	artifact, err := s.Put(ctx, data)
-	if err != nil {
+	if s.room != nil {
+		if err := s.room(ctx, uint64(len(data))); err != nil {
+			return record.ArchiveRef{}, err
+		}
+	}
+	if ref.Artifact, err = s.Put(ctx, data); err != nil {
 		return record.ArchiveRef{}, err
 	}
-	ref := record.ArchiveRef{Stream: stream, FirstIndex: uint64(got.Index), LastIndex: uint64(got.Index), First: got.First, Last: got.Last, Artifact: artifact}
+	s.keepArchived(archiveKey{stream, ref.FirstIndex}, ref)
+	return ref, nil
+}
+
+func (s *Store) keepArchived(k archiveKey, ref record.ArchiveRef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.archived[archiveKey{stream, ref.FirstIndex}] = ref
-	return ref, nil
+	s.archived[k] = ref
 }
 
 // Archived reports whether the published chain names archives for all of

@@ -126,6 +126,7 @@ func (d *child) isReady(ctx context.Context, line []byte) {
 	if !d.deadline.IsZero() {
 		d.timer.Reset(time.Until(d.deadline))
 		d.watch = d.s.watchDaemon(ctx, d.pid, superviseRetry)
+		d.s.logger.Info(restartReady, "pid", d.pid)
 		return // prove goes on
 	}
 	d.timer.Stop()

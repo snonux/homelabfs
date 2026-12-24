@@ -82,6 +82,9 @@ type Config struct {
 	// CheckpointLoan lets checkpoints use a part of the whole own stream when
 	// the budget of an instance is used up (budget.go). Off by default.
 	CheckpointLoan bool
+	// Permitted is asked before each frame that r appends to Own; nil means always.
+	// It must not call r.
+	Permitted func() bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)
@@ -134,8 +137,16 @@ type copyState struct {
 	// released is the newest SourceRelease frame seen in the copy.
 	released uint64
 	// gated: the copy's RESYNC anchor belongs to an unpublished install.
-	gated     bool
-	ck        *checkpointInfo
+	gated bool
+	ck    *checkpointInfo
+	// highest is the last frame of the highest checkpoint that any launch of r wrote, or each
+	// different one if there are several; ck can be a lower one since a loss. closure is what the closure checkpoint covers, if it was
+	// asked. missing are those that the open copy does not have, held the cut frame behind
+	// its end that waits for them (lost.go).
+	highest   []record.NormalRef
+	closure   []record.NormalRef
+	missing   []record.NormalRef
+	held      *record.TornTail
 	lastWrite time.Time
 	err       error
 }
@@ -162,6 +173,8 @@ type Receiver struct {
 	strays    []string
 	aside     []SetAside
 	kept      []KeptAside
+	noted     map[record.OriginStream]bool // the note of a loss is durable (lostnote.go)
+	doubt     bool                         // see NoteDoubt
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -171,7 +184,7 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
+	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, noted: map[record.OriginStream]bool{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -304,6 +317,9 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 		c.state, c.err = StateFailed, err
 		return c, err
 	}
+	if err := r.noteOpened(ctx, c); err != nil {
+		return c, err
+	}
 	q, err := listNames(ctx, r.cfg.Backend, quarantineRoot+"/"+streamSuffix(s))
 	if err != nil {
 		c.state, c.err = StateFailed, err
@@ -326,7 +342,8 @@ func (r *Receiver) state(s record.OriginStream) *copyState {
 
 // reconcile derives through/last from the verified copy and compares it with
 // the latest checkpoint: the verified copy wins over a stale checkpoint, and
-// a checkpoint claiming more than the copy holds is LOST coverage.
+// a checkpoint claiming more than the copy holds is LOST coverage, also an earlier
+// and higher one than the latest.
 func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 	var after *record.NormalRef
 	base, superseded, gated := r.resyncBase(c)
@@ -343,12 +360,11 @@ func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 	} else if c.ck != nil && c.ck.through > base {
 		if _, err := c.src.Read(ctx, c.ck.last); err == nil {
 			after, c.through, c.last = &c.ck.last, c.ck.through, c.ck.last
-		} else {
-			c.state = StateLost
 		}
 	} else if c.ck != nil && c.ck.through == 0 && c.ck.launch == r.cfg.Self {
 		c.zeroDone = true
 	}
+	c.lacks(ctx, base)
 	advanced, err := r.scanCopy(ctx, c, after)
 	if err != nil {
 		return err
@@ -357,7 +373,7 @@ func (r *Receiver) reconcile(ctx context.Context, c *copyState) error {
 	case superseded:
 		// Writable only once the exact ref at through is known.
 		c.pending = c.last.Sequence == c.through
-	case c.state == StateLost:
+	case c.ck != nil && slices.Contains(c.missing, c.ck.last):
 		c.lostLaunch = c.ck.launch == r.cfg.Self
 		c.pending = !c.lostLaunch
 	case c.ck == nil:

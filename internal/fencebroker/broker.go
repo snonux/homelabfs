@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -39,6 +40,8 @@ type Broker struct {
 	allowRaw    []byte
 	allowDigest record.Hash
 	allow       codec.Allowlist
+	started     time.Time                 // of this broker process, on the wall clock
+	seen        map[record.Hash]time.Time // latest time seen in each open operation
 }
 
 // New checks the configuration and loads the allowlist from the store. Any
@@ -67,7 +70,7 @@ func New(cfg Config) (*Broker, error) {
 	if !bytes.Equal(cfg.Key.Public().(ed25519.PublicKey), allow.AttestationKey[:]) {
 		return nil, fmt.Errorf("%w: key is not the allowlist attestation key", ErrConfig)
 	}
-	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow}
+	b := &Broker{cfg: cfg, allowRaw: raw, allowDigest: sha256.Sum256(raw), allow: allow, started: cfg.Clock.Now().Round(0), seen: map[record.Hash]time.Time{}}
 	if err := b.checkPlans(); err != nil {
 		return nil, err
 	}
@@ -142,17 +145,18 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 		if err != nil {
 			return Result{}, fmt.Errorf("%w: stored request: %v", ErrCorrupt, err)
 		}
-		if _, err := b.bind(req); err != nil {
+		pt, err := b.bind(req)
+		if err != nil {
 			return Result{}, err
 		}
 		if _, err := b.checkStore(req.Target.VM); err != nil {
 			return Result{}, b.refused(err, d, req.Target.VM)
 		}
-		return b.resume(ctx, raw, d, req)
+		return b.resume(ctx, raw, d, req, pt)
 	case !errors.Is(err, ErrNotFound):
 		return Result{}, err
 	}
-	req, err := b.admit(ctx, raw, d)
+	req, pt, err := b.admit(ctx, raw, d)
 	if err != nil {
 		return Result{}, b.refused(err, d, req.Target.VM)
 	}
@@ -165,16 +169,31 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 	if err := b.audit(EventAccepted, d, req.Target.VM, 0, ""); err != nil {
 		return Result{}, err
 	}
-	return b.resume(ctx, raw, d, req)
+	return b.resume(ctx, raw, d, req, pt)
 }
 
-// refused audits a refusal; contradictory records are an incident.
+// refused audits a refusal; contradictory records are an incident, unless eventOf says so.
+// Nothing is written beside a record of a newer build.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
-	ev := EventRefused
-	if errors.Is(err, ErrIncident) || errors.Is(err, ErrCorrupt) {
-		ev = EventIncident
+	if _, newer := readAudits(b.cfg.Store); errors.Is(newer, ErrNewer) {
+		return errors.Join(err, newer)
 	}
-	return errors.Join(err, b.audit(ev, d, vm, 0, err.Error()))
+	return errors.Join(err, b.audit(b.eventOf(vm, err), d, vm, 0, err.Error()))
+}
+
+// eventOf is the audit event of an error that was met while asking about vm. A tombstone
+// write that a kill interrupted before its copy blocks the guest like every incident, until the
+// write is finished by hand. But no record relies on it and none was lost, so
+// it is recorded as a refusal and says nothing against the launches that ended before.
+func (b *Broker) eventOf(vm record.UUID, err error) AuditEvent {
+	if !errors.Is(err, ErrIncident) && !errors.Is(err, ErrCorrupt) {
+		return EventRefused
+	}
+	s, ok := b.cfg.Store.(interface{ InspectCopy(record.UUID) error })
+	if ok && errors.Is(s.InspectCopy(vm), ErrInterrupted) {
+		return EventRefused
+	}
+	return EventIncident
 }
 
 // checkStore cross-checks the records before a stop request relies on them,
@@ -188,27 +207,43 @@ func (b *Broker) checkStore(vm record.UUID) (vmRecords, error) {
 }
 
 // admit runs every check that precedes the first durable action.
-func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Request, error) {
+func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Request, PlanTarget, error) {
 	req, err := decodeRequest(raw)
 	if err != nil {
-		return codec.Request{}, err
+		return codec.Request{}, PlanTarget{}, err
 	}
 	pt, err := b.bind(req)
 	if err != nil {
-		return req, err
+		return req, pt, err
 	}
-	target, _ := b.enrolled(req.Target.VM)
-	if err := b.checkCollateral(ctx, req, target, pt); err != nil {
-		return req, err
-	}
-	if err := b.cfg.Authorizer.Authorize(ctx, req); err != nil {
-		return req, fmt.Errorf("%w: authorization: %v", ErrBinding, err)
+	if _, err := b.look(ctx, req, pt); err != nil {
+		return req, pt, err
 	}
 	v, err := b.checkStore(req.Target.VM)
 	if err != nil {
-		return req, err
+		return req, pt, err
 	}
-	return req, checkConflicts(v.ops, req, d)
+	return req, pt, checkConflicts(v.ops, req, d)
+}
+
+// look asks the inventory and the Authorizer whether the target may be stopped now,
+// and returns the names of the documents that say so. Without such a name nobody
+// could find a wrong statement afterwards, so it refuses then too.
+func (b *Broker) look(ctx context.Context, req codec.Request, pt PlanTarget) (string, error) {
+	target, _ := b.enrolled(req.Target.VM)
+	inventory, err := b.checkCollateral(ctx, req, target, pt)
+	if err != nil {
+		return "", err
+	}
+	authorization, err := b.cfg.Authorizer.Authorize(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("%w: authorization: %v", ErrBinding, err)
+	}
+	evidence := inventory + " " + authorization
+	if inventory == "" || authorization == "" || len(evidence) > maxReason {
+		return "", fmt.Errorf("%w: the inventory or the authorization names no document, or too long a one", ErrBinding)
+	}
+	return evidence, nil
 }
 
 // bind checks the request against the policy, the allowlist and one
@@ -251,11 +286,11 @@ func predecessorVolumes(req codec.Request) []record.UUID {
 }
 
 // checkCollateral requires every role found on the VM, every predecessor
-// volume and every covered view to be enumerated by the plan.
-func (b *Broker) checkCollateral(ctx context.Context, req codec.Request, t codec.EnrolledTarget, pt PlanTarget) error {
-	roles, err := b.cfg.Collateral.Roles(ctx, t)
+// volume and every covered view to be enumerated by the plan. It returns the evidence.
+func (b *Broker) checkCollateral(ctx context.Context, req codec.Request, t codec.EnrolledTarget, pt PlanTarget) (string, error) {
+	found, err := b.cfg.Collateral.Roles(ctx, b.allow, t, req)
 	if err != nil {
-		return fmt.Errorf("%w: inventory of %s: %v", ErrCollateral, t.Name, err)
+		return "", fmt.Errorf("%w: inventory of %s: %v", ErrCollateral, t.Name, err)
 	}
 	planned := map[Role]bool{}
 	volumes := map[record.UUID]bool{}
@@ -265,22 +300,22 @@ func (b *Broker) checkCollateral(ctx context.Context, req codec.Request, t codec
 			volumes[r.Subject] = true
 		}
 	}
-	for _, r := range roles {
+	for _, r := range found.Roles {
 		if !planned[r] {
-			return fmt.Errorf("%w: role %d/%v on %s", ErrCollateral, r.Kind, r.Subject, t.Name)
+			return "", fmt.Errorf("%w: role %d/%v on %s", ErrCollateral, r.Kind, r.Subject, t.Name)
 		}
 	}
 	for _, v := range predecessorVolumes(req) {
 		if !volumes[v] {
-			return fmt.Errorf("%w: predecessor volume %v", ErrCollateral, v)
+			return "", fmt.Errorf("%w: predecessor volume %v", ErrCollateral, v)
 		}
 	}
 	for _, v := range req.Views {
 		if !planned[Role{Kind: RoleMount, Subject: v}] {
-			return fmt.Errorf("%w: view %v", ErrCollateral, v)
+			return "", fmt.Errorf("%w: view %v", ErrCollateral, v)
 		}
 	}
-	return nil
+	return found.Evidence, nil
 }
 
 // stored is one durable operation.

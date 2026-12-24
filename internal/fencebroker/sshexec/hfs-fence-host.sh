@@ -1,7 +1,8 @@
 #!/bin/sh
 # HomelabFS fence host helper (task s15), the f3 side of
 # internal/fencebroker/sshexec. Installed root-owned at $ROOT/bin/hfs-fence-host
-# and reached only as an SSH forced command (docs/lab/Fence-exercise.md).
+# and reached as an SSH forced command (docs/lab/Fence-exercise.md), or by root
+# on f3 itself: the broker (local.go) and, with --locked, the launch guard.
 #
 # Four fixed verbs, for hfs-test0, hfs-test1 and hfs-test2 only:
 #   inspect TOKEN NAME                    read-only enrolment facts
@@ -324,7 +325,7 @@ case ${1-} in
 	;;
 --locked) shift ;;
 *)
-	# The one SSH argument is the client's whole command line.
+	# The one argument, over SSH and locally, is the client's whole command line.
 	[ $# = 1 ] || refuse 'one command line expected'
 	# Not one ERE: FreeBSD's regex allows at most 255 repetitions.
 	case $1 in '' | *[!A-Za-z0-9_:\ -]*) refuse 'command characters' ;; esac

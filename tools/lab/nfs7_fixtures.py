@@ -20,8 +20,17 @@ listed in NOT_RECORDED. W0's second fill (r2, REC_R2) adds what r1 lacked:
 Rocky's `who` over the tools' ssh (empty) and the nmdm device line.
 """
 from pathlib import Path
+import atexit
 import json
+import os
 import re
+import shutil
+import tempfile
+
+# The drivers take the lock of fence-owed.sh in $HOME (task vc5): no test uses
+# the user's, and two test processes never share one.
+os.environ['HOME'] = tempfile.mkdtemp(prefix='nfs7-home-')
+atexit.register(shutil.rmtree, os.environ['HOME'], True)
 
 HERE = Path(__file__).resolve().parent
 REC = HERE.parent.parent / 'docs/lab/results/20261218-nfs7/W0-preflight'

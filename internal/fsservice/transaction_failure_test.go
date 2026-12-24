@@ -535,6 +535,7 @@ func TestNewTransactionServiceRefusesAWrongBinding(t *testing.T) {
 		"history not asserted fresh": func(c *TransactionConfig) { c.FreshHistory = false },
 		"another authority":          func(c *TransactionConfig) { c.Authority.RegistryRevision++ },
 		"no view":                    func(c *TransactionConfig) { c.View = nil },
+		"no closure gate":            func(c *TransactionConfig) { c.Gate = nil },
 		"no carrier":                 func(c *TransactionConfig) { c.Carrier = nil },
 		"a view of another volume":   func(c *TransactionConfig) { c.Views[0].Volume = uid(999) },
 		"a view twice":               func(c *TransactionConfig) { c.Views[1].ID = c.Views[0].ID },

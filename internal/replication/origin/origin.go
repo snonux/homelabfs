@@ -156,13 +156,16 @@ const (
 
 // Status is the observable state of one operation. Result is present only
 // once Replied; NoEffect marks a NO_EFFECT selection. Withdrawn marks a
-// Cancelled operation that A never granted: it has no effect.
+// Cancelled operation that A never granted: it has no effect. Denied is A's
+// final denial of this submission, nil without one: no grant for it exists or
+// will. It says nothing about any frame, nor about earlier uses of the ID.
 type Status struct {
 	State     State
 	Grant     *record.NormalRef
 	Result    *record.GrantResult
 	NoEffect  bool
 	Withdrawn bool
+	Denied    *record.RequestReply
 }
 
 // Origin is one origin's state machine. Handlers serialize on one mutex, which
@@ -259,7 +262,7 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 
 // Submit admits one immutable claim and sends REQUEST to A. A retry with the
 // identical claim returns the existing status (the original result once
-// replied) without a second submission; a changed claim is ErrIDConflict. A
+// replied, the denial once denied) without a second submission; a changed claim is ErrIDConflict. A
 // claim whose frames would not all fit the stream is ErrFull and not admitted,
 // and one that surely did not leave (ErrNotSent) is taken back. After any other
 // send error the REQUEST may have arrived and is not sent again: A could deny
@@ -356,6 +359,9 @@ func (o *Origin) Cancel(ctx context.Context, id record.UUID) (Status, error) {
 }
 
 func (o *Origin) cancel(ctx context.Context, op *operation) (Status, error) {
+	if op.refused {
+		return op.status(), nil // A holds nothing of it
+	}
 	switch op.state {
 	case Submitted:
 		op.cancelled, op.state = true, Cancelled
@@ -401,7 +407,7 @@ func (o *Origin) Unresolved() []record.NormalRef {
 	return out
 }
 
-// Wait blocks until the operation is Replied, Withdrawn or Uncertain.
+// Wait blocks until the operation is Replied, Withdrawn, Denied or Uncertain.
 // Cancelling ctx only detaches the waiter; it never changes the operation.
 func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
 	o.mu.Lock()

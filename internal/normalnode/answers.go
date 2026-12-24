@@ -65,9 +65,10 @@ func (a *answer) cut() record.SelectedRef {
 }
 
 // published is the PUBLISHED that the Machine sent: it publishes one generation for
-// each slot, so the generation is the serial and the visible cut the selected one.
-func (a *answer) published() record.Published {
-	return record.Published{Grant: a.grant.ref(), Selected: a.cut(), Result: a.result.ref(), Visible: a.cut(), Generation: a.serial}
+// each slot, so the generation is base (Machine.Base) plus the serial and the visible
+// cut the selected one.
+func (a *answer) published(base uint64) record.Published {
+	return record.Published{Grant: a.grant.ref(), Selected: a.cut(), Result: a.result.ref(), Visible: a.cut(), Generation: base + a.serial}
 }
 
 // acceptance is A's RESULT_ACCEPT, encoded again. Only the exact first frame ends the
@@ -290,7 +291,9 @@ func (c *closure) answerAgain(ctx context.Context, to record.Launch, a *answer) 
 	if err != nil {
 		return err
 	}
-	err = c.serial.Sequence(ctx, func(ctx context.Context) error { return c.published.next.Published(ctx, to, a.published()) })
+	err = c.serial.Sequence(ctx, func(ctx context.Context) error {
+		return c.published.next.Published(ctx, to, a.published(c.published.generations()))
+	})
 	if err != nil {
 		return err
 	}

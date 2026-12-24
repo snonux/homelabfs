@@ -8,11 +8,13 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
@@ -51,12 +53,16 @@ type writer struct {
 	// running is closed when the held jobs stand at their points.
 	running chan struct{}
 	ended   bool
+	// deaf is closed when a line could not be written: nobody reads them any more.
+	deaf chan struct{}
 	// more and under stand in for the filler and the disk of an undo job in tests.
 	more  func() (bool, error)
 	under func(storage.Filesystem) storage.Filesystem
 	// disk stands in for the disk of every other volume job in tests: it sets Source
 	// and Data.
 	disk func(j Job, o *nfsdev.GateOptions)
+	// served are the daemons that run (daemon.go); they end with the writer.
+	served map[*served]bool
 }
 
 // Init creates the new directories of a round: a volume or a frame directory
@@ -73,6 +79,8 @@ func Init(ctx context.Context, r Round) error {
 			_, err = os.Stat(j.Dir)
 		case j.Kind == KindFrames:
 			err = os.Mkdir(j.Dir, 0o700)
+		case j.Kind == KindDaemon:
+			err = initDaemon(ctx, j.Dir)
 		default:
 			err = nfsdev.Init(ctx, j.Dir, 0o700)
 		}
@@ -84,14 +92,17 @@ func Init(ctx context.Context, r Round) error {
 }
 
 // Write runs all jobs of a round until the machine is cut. It returns only if
-// in ends: the recorder is gone, so nothing would count any more. The caller
+// in ends or out is closed: the recorder is gone, so nothing would count any more. The caller
 // must then exit, for jobs that stand at their points never return.
 func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
-	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{})}
+	w := &writer{out: out, confirmed: map[string]int{}, armed: make(chan struct{}), running: make(chan struct{}), deaf: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
+	// Go ends a program that writes to a closed standard output, and then nobody would end
+	// the daemon. Not signal.Ignore: the daemon would inherit that.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	for _, j := range r.Jobs {
 		go func() {
 			if err := w.job(ctx, j); err != nil {
@@ -99,6 +110,7 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 			}
 		}()
 	}
+	defer w.endDaemons()
 	return w.listen(in)
 }
 
@@ -106,14 +118,29 @@ func Write(ctx context.Context, r Round, in io.Reader, out io.Writer) error {
 func (w *writer) say(format string, args ...any) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, _ = fmt.Fprintf(w.out, format+"\n", args...)
+	if _, err := fmt.Fprintf(w.out, format+"\n", args...); err != nil && w.deaf != nil {
+		once(w.deaf)
+	}
 }
 
-// listen reads the recorder's lines until they end.
+// listen reads the recorder's lines until they end, or until it hears none of ours.
 func (w *writer) listen(in io.Reader) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	for line := range lines(ctx, in) {
+	look := time.NewTicker(gonePoll)
+	defer look.Stop()
+	for ch, open := lines(ctx, in), true; open; {
+		var line string
+		select {
+		case line, open = <-ch:
+		case <-w.deaf:
+			open = false
+		case <-look.C:
+			if !gone(w.out) {
+				continue
+			}
+			open = false
+		}
 		f := strings.Fields(line)
 		w.mu.Lock()
 		switch {
@@ -161,6 +188,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 	switch {
 	case j.Kind == KindFrames:
 		return w.frames(j)
+	case j.Kind == KindDaemon:
+		return w.daemon(ctx, j)
 	case j.Resume:
 		return w.start(ctx, j)
 	case j.Restart:
@@ -228,22 +257,26 @@ func (w *writer) hold(j Job) (o nfsdev.GateOptions, arm func() error, y *syncs, 
 // refused for half a frame.
 func (w *writer) miss(j Job, err error) {
 	kind := "N"
-	if torn := (*segment.TornTail)(nil); errors.As(err, &torn) {
+	// The daemon is another process: its refusal is a text.
+	if torn := (*segment.TornTail)(nil); errors.As(err, &torn) || j.Kind == KindDaemon && tornText.MatchString(err.Error()) {
 		kind = "T"
 	}
 	w.say("%s %s %s", kind, j.Name, strings.ReplaceAll(err.Error(), "\n", "; "))
 }
 
 // passed is why a start went through without standing at its point, in the words
-// of the start itself if it did not reuse its store.
-func passed(j Job, st fsservice.ReuseStatus) string {
+// of the start itself if it did not reuse its store. redone is how many frames it redid: a
+// start over a floor commits L0 only if there is one, but one that skipped it is a finding.
+func passed(j Job, st fsservice.ReuseStatus, redone uint64) string {
 	switch {
 	case st.Refused != "":
 		return strings.ReplaceAll(st.Refused, "\n", "; ")
 	case !st.Reused:
 		return "there was no kept store"
-	case j.Point == string(failpoint.RecoverRedoWrite):
+	case redone == 0 && (j.Point == string(failpoint.RecoverRedoWrite) || j.Point == string(failpoint.RecoverL0Committed)):
 		return nothingToRedo
+	case j.Case == CaseTrimmedStart && j.Point == string(failpoint.StoragePayloadWritten):
+		return noDataToRedo
 	}
 	return "reused, but it did not stop"
 }
@@ -310,6 +343,9 @@ func tick(n int, took time.Duration) time.Duration {
 // volume.
 func (w *writer) start(ctx context.Context, j Job) error {
 	<-w.armed
+	if first, err := firstFrame(j.Dir); j.Case == CaseTrimmedStart && (err != nil || first <= 1) {
+		return fmt.Errorf("the journal of the left volume begins at frame %d: no trim came before its cut (%w)", first, errors.Join(err, errUntrimmed))
+	}
 	o, arm, y, err := w.hold(j)
 	if err != nil {
 		return err
@@ -324,7 +360,7 @@ func (w *writer) start(ctx context.Context, j Job) error {
 		w.miss(j, err)
 		return nil
 	}
-	why := passed(j, c.v.Service.Reuse())
+	why := passed(j, c.v.Service.Reuse(), y.redone.Hits())
 	if b := examine(j, kept, why, false); b != nil {
 		raw, err := json.Marshal(b)
 		if err != nil {
@@ -341,15 +377,60 @@ func (w *writer) start(ctx context.Context, j Job) error {
 // still held it: the start then has to reclaim them, and the commit of that
 // could trim before the REUSE pointer is written (task dc5).
 func (w *writer) restart(ctx context.Context, j Job) error {
+	s, err := w.withoutTrim(ctx, j)
+	if err != nil || s == nil {
+		return err
+	}
+	if j.Case == CaseFirstTrim {
+		return w.firstTrim(ctx, j, s)
+	}
+	return w.start(ctx, j)
+}
+
+// withoutTrim is restart's first half. It returns the script where it stands, or nil if
+// the recorder is gone.
+func (w *writer) withoutTrim(ctx context.Context, j Job) (*Script, error) {
 	first := j
 	first.Trim, first.Reuse = false, j.KeptIndex
 	c, err := openVolume(ctx, first, nfsdev.GateOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c.v.Reclamation.SetReferences(func(fsapi.ObjectID) bool { return true })
 	s := j.script()
 	for n := 1; n <= j.MinAcks; n++ {
+		if !w.admit(j.Name, n) {
+			return nil, nil
+		}
+		if err := c.run(s.Next()); err != nil {
+			return nil, fmt.Errorf("command %d: %w", n, err)
+		}
+		w.say("A %s %d", j.Name, n)
+	}
+	if err := c.v.Close(); err != nil {
+		return nil, fmt.Errorf("stop before the restart: %w", err)
+	}
+	return s, nil
+}
+
+// firstTrim starts the volume with Trim and writes on until its first trim stops at the
+// job's point. The point is armed before the start, so no trim comes before it.
+func (w *writer) firstTrim(ctx context.Context, j Job, s *Script) error {
+	<-w.armed
+	o, arm, y, err := w.hold(j)
+	if err != nil {
+		return err
+	}
+	if err := arm(); err != nil {
+		return err
+	}
+	c, err := openVolume(ctx, j, o)
+	if err != nil {
+		w.miss(j, err)
+		return nil
+	}
+	y.opened(c)
+	for n := j.MinAcks + 1; n <= maxOps; n++ {
 		if !w.admit(j.Name, n) {
 			return nil
 		}
@@ -358,10 +439,7 @@ func (w *writer) restart(ctx context.Context, j Job) error {
 		}
 		w.say("A %s %d", j.Name, n)
 	}
-	if err := c.v.Close(); err != nil {
-		return fmt.Errorf("stop before the restart: %w", err)
-	}
-	return w.start(ctx, j)
+	return fmt.Errorf("no trim within %d commands", maxOps)
 }
 
 // frames appends frames to the job's files, one WriteAt and one fsync each,

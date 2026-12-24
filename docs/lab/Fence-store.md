@@ -4,14 +4,89 @@
 > do in an incident, with a launch guard that waits, a vmm context that stays or an open
 > operation (lb5, mb5).
 > **When:** before installing, and when a check or a guest start says so.
-> **Sections:** Install; Incident; A launch that does not end; A vmm context that
-> stays; Close the guests' configurations; Plans while an operation is open. This summary is not normative; the
-> text below decides.
+> **Sections:** One window for all of it; Install; Incident; A launch that does not end;
+> A vmm context that stays; Close the guests' configurations; Plans while an operation
+> is open; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
 [Lab operations](../Lab-operations.md) first. Never print or copy the private
 attestation key.
+
+## One window for all of it
+
+**Not done.** The order from nothing to a guard that is on, in one lab window. The
+steps themselves are in the sections below; this table has their order, the check
+after each, and the way back. Go on only if the check holds. Every state in between is
+safe: at worst a guest does not start.
+
+Two checkouts: **OFF** is `main`, **ON** is the commit of `mb5-5c-on`, reviewed and
+rebased on exactly that `main`. Do not merge ON before step 11 has passed.
+
+**Before the window,** changing nothing on f3:
+
+- f3 has two pools (step 1 of [Install](#install-once)). With one there is no window.
+- No case of the [fence exercise](Fence-exercise-sheet.md) is still wanted: once the
+  store is there, its installer refuses. No [Power-cut](Power-cut.md) `disktype` is open.
+- The full suite passed on ON. `fence-window.sh owed` names no run.
+- From ON, two builds: `go build -o hfs-fence ./cmd/hfs-fence` for the workstation, and
+  the same with `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0` and `-o hfs-fence.f3`. Note
+  the SHA-256 of `hfs-fence.f3`, the output of `helper-sha256` and the line `GUARD=` of
+  ON's `hfs-fence-host.sh`.
+- `config.json` for all three guests, as in [Fence exercise](Fence-exercise.md#configuration).
+- Everybody knows of the window: from step 4 until the merge OFF's scripts start no
+  guest, and still look successful.
+
+| Step | Do | Must show | If not, or to go back |
+|---|---|---|---|
+| 1 | OFF `vms.sh --approved-action stop-rocky` | `vm list`: Rocky and all three guests `Stopped`; `/dev/vmm` empty or not there | never force it; end the window with `start-rocky` |
+| 2 | [Install](#install-once) 1 to 5 | `store-check`, run with ON's program from a root-only folder: `FAIL` only for `allowlist.bin`, in both places, and for the records that need it | leave what is there; never delete or remake the key. Nothing uses it yet |
+| 3 | Install the programs, below | the three digests below | as step 2 |
+| 4 | [Close the configurations](#close-the-guests-configurations) 1 to 4 | six lines; the typed start ends with status 4 | put the three old files back |
+| 5 | The same section, step 5, with OFF's `start-lab` | three guests `Running`, their ssh answers, **no permit file** | permits away, shut the guests down from inside, old files back |
+| 6 | Add the run's key line ([Fence exercise](Fence-exercise.md#install-the-helper-once-as-root-on-f3), step 3). ON's `preflight` for all three guests with `-allowlist`, from the workstation. Remove the key line | `enrolment.json`: `launch_guard` is ON's `GUARD` three times, never `none`; the key line is gone | `none` means an open configuration or another helper: look, change nothing by guess. Else as step 5 |
+| 7 | [Install](#install-once) 6 and 7: the allowlist into both places | `store-check`: every line `ok` | as step 5; the allowlist stays |
+| 8 | [Close the configurations](#close-the-guests-configurations) 6: reboot inside hfs-test0 | `Stopped`, still so after 2 minutes | the path is open: as step 5 |
+| 9 | `vms.sh --approved-action stop-lab` | all three `Stopped`, no entry in `/dev/vmm` | wait; never force. [A context that stays](#a-vmm-context-that-stays) |
+| 10 | **ON** `vms.sh --approved-action start-lab` | three lines `NAME runs: pid ...`; `vm list` shows these pids; ssh answers; no permit file | a refusal started nothing: read its reason. `both locks stay held`: [this section](#a-launch-that-does-not-end), and no Rocky |
+| 11 | `stop-lab` as in 9, then the typed start of step 4 once more | ends with status 4 again: the guard left nothing open | as step 5 |
+| 12 | Merge ON to `main`. Then `vms.sh --approved-action start-rocky` | `main` has `launch_guard=on` in both scripts; Rocky is healthy | not merged: the whole way back |
+
+**Install the programs** (step 3), as root on f3, from ON only. Copy
+`hfs-fence-host.sh` and `hfs-fence.f3` into a folder of root's first, and go there:
+
+```sh
+(set -eu
+r=/var/db/homelabfs-fence
+for f in $r/bin $r/launch $r/lock; do
+  if [ -e $f ] || [ -L $f ]; then echo "$f is there: stop"; exit 1; fi
+done
+install -o root -g wheel -m 0700 -d $r/bin $r/launch
+install -o root -g wheel -m 0600 /dev/null $r/lock
+install -o root -g wheel -m 0500 hfs-fence-host.sh $r/bin/hfs-fence-host
+install -o root -g wheel -m 0500 hfs-fence.f3 $r/bin/hfs-fence
+sync
+sha256 -q $r/bin/hfs-fence-host $r/bin/hfs-fence
+$r/bin/hfs-fence helper-sha256)
+```
+
+The first and third line must be the noted `helper-sha256`, the second that of
+`hfs-fence.f3`. If it stops half way, look at what is there and preserve it.
+
+**The whole way back,** only before the first fence proof; afterwards it is
+[forbidden](#close-the-guests-configurations):
+
+1. `stop-lab`; all three `Stopped`; no permit file.
+2. Copy each `.conf.before-guard` over its `.conf` and compare them (`cmp`).
+3. If ON was merged, revert that one commit on `main`.
+4. OFF's `start-lab` must bring up all three guests.
+5. Store, copy, key, allowlist and programs stay. Nothing calls them, and with an open
+   configuration the helper reports `launch_guard=none`, so no fence is possible.
+
+Steps 2 and 3 in the other order are safe too: until both are done no guest starts.
+For a second attempt begin at step 4 and leave out the second half of 6, and 7. The
+same two lines give the same file, so the allowlist still fits; if step 10 says
+that it does not, stop: a new allowlist needs a new store, which is an own slice.
 
 ## Install (once)
 
@@ -55,6 +130,8 @@ helper is uninstalled: both use `/var/db/homelabfs-fence`.
 
    No code reads this file yet. PKCS#8 PEM is the default until the broker
    process pins its format.
+   `bin`, `launch`, `lock` and the two programs come with step 3 of the
+   [window](#one-window-for-all-of-it).
 6. First [close the guests' configurations](#close-the-guests-configurations). Then
    run the [preflight](Fence-exercise.md#run) with
    `-allowlist FILE -attestation-key HEX`. Put that one file into the store and
@@ -73,7 +150,8 @@ create it again.
 Any `ErrIncident` or `ErrCorrupt` of the broker, or a `records:` line with
 `FAIL`, is an incident. One damaged record, such as a gap in the audit numbers,
 can refuse the launches of all three guests, also of one never fenced. That is
-intended.
+intended. **No incident:** *record written by a newer build*. Nothing is damaged; put the
+[newest build](#replace-the-programs) in.
 
 1. Start no guest and send no stop. Leave the guests as they are: one that runs
    keeps running, one that is stopped stays stopped.
@@ -290,14 +368,128 @@ a proof while the file is changed, but it cannot take back one that was given.
 
 ## Plans while an operation is open
 
-An open operation blocks every launch of its VM, also of one never guarded. Only
-the same request can finish it, and only while its plan is configured. **Keep a
-plan configured until its operations are COMPLETED or UNKNOWN.** If it was
-removed, put the same plan back and send the same request; nothing else unblocks
-the VM.
+An open operation blocks every launch of its VM, also of one never guarded. In its
+120 s only the same request can finish it, and only while its plan is configured. After
+them the broker process ends it
+[by itself](../spec/Fence-store.md#looks-and-ends), so start that process if none runs; or
+send the same request once more. **Keep a plan configured until its operations are COMPLETED or
+UNKNOWN**: an exit that is recorded but not proven waits for it. After a start of f3 you have 120 s from
+the start of the broker process to put a refused inventory or authorization right for such an exit. If it was removed, put
+the same plan back and send the same request.
+
+**After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
+([`ErrUnproven`](../spec/Fence-store.md#looks-and-ends)) while there is no proof that the launch before
+ended. The way depends on the reason in the result:
+
+1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
+   right and send a **new** request about the old launch, before f3 starts again. The guest is
+   down already; the helper still shows its exit.
+2. *the 120 s budget ended without a positive completion*: see why the guest did not end, then the same. If f3 has
+   started again since, no request can bring the proof any more.
+   *the clock of the host went back*: nothing is wrong with the guest. See that the clock is right, then the same.
+3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
+   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
+   Then authorize the recovery launch.
+
+No command does step 3 or the authorization yet; they come with the broker process. Never help
+yourself by changing the store.
+
+Install no new allowlist while a takeover attempt is open: it ends the
+[recorded stop](../spec/Fence-store.md#recorded-stop) of the launches before, and no command here brings it back.
 
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
 the open operation could not be finished with it. Look for open operations first. If
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
+
+## Replace the programs
+
+Needed when the helper or a package below `hfs-fence` has changed since the
+installation, also before a second attempt with a rebased ON.
+
+Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
+know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
+[damaged](#incident), run `store-check` with the newest build.
+
+As root on f3:
+
+1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
+   `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.
+2. Run the installed `hfs-fence store-check` and keep its output: every line `ok`. Its two
+   `program` lines are the old digests; compare them with the noted ones.
+3. Keep the old files, and put the new ones beside them before they take the place:
+
+   ```sh
+   (set -eu
+   b=/var/db/homelabfs-fence/bin
+   for f in hfs-fence-host hfs-fence; do
+     if [ -e $b/$f.old ] || [ -e $b/$f.new ]; then echo "$b/$f: a replacement began already: stop"; exit 1; fi
+   done
+   install -o root -g wheel -m 0500 hfs-fence-host.sh $b/hfs-fence-host.new
+   install -o root -g wheel -m 0500 hfs-fence.f3 $b/hfs-fence.new
+   for f in hfs-fence-host hfs-fence; do cp -p $b/$f $b/$f.old; done
+   sync
+   for f in hfs-fence-host hfs-fence; do mv $b/$f.new $b/$f; done
+   sync)
+   ```
+
+4. `store-check` with the new program: both digests are the new ones, every line `ok`.
+   If only `hfs-fence.new` is left, step 3 stopped between its two `mv`: the pair does not
+   fit, and everything refuses. Do the second one. If `hfs-fence-host.new` is there too, it
+   [stopped before the first](#a-replacement-that-stopped-before-its-first-mv).
+5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
+   match. The allowlist does not name the helper and stays.
+
+**The way back closes** as soon as a broker of the new build wrote a record that the old one does not know, for
+example *proof given up*, or an UNKNOWN of a launch that was never revoked. If you do not know whether one
+did, run `store-check` directly after the way back: if the old program then says that the store is corrupt or that a
+record is of a newer build, nothing is lost. Move the `.old` files to the evidence folder and put the **new** programs in again, from step 1 on. Only `store-check` of
+the newest build decides whether a store is damaged.
+
+**Way back,** only if at least one `mv` of step 3 ran; before that the old programs still
+stand. Step 1 holds here too. Compare `sha256 -q` of both `.old` files with the digests of
+step 2: a copy that was cut short must not be installed. Then, as root on f3:
+
+```sh
+(set -eu
+o=/var/db/homelabfs-fence/bin
+for f in hfs-fence-host hfs-fence; do
+  if [ ! -f $o/$f.old ] || [ -L $o/$f.old ]; then echo "$o/$f.old is missing: stop"; exit 1; fi
+done
+for f in hfs-fence-host hfs-fence; do cp -p $o/$f.old $o/$f.new; cmp $o/$f.old $o/$f.new; done
+sync
+for f in hfs-fence-host hfs-fence; do mv $o/$f.new $o/$f; done
+sync)
+```
+
+It may be run again after a break. `store-check` then shows the two old digests and every
+line `ok`, unless the way back was closed already (above). Enrolments made with the new helper no longer match. Older ones do, unless f3
+or the guest has started again since: then a new `preflight` of all three guests.
+
+After either way move the `.old` files to the run's evidence folder before the next
+replacement.
+
+### A replacement that stopped before its first mv
+
+The old programs still stand, but its `.new` files, and `.old` ones if it came that far,
+block the next try. They may be cut short, so none of them is used again. First compare
+`sha256 -q` of both installed programs with the digests of step 2; if one differs, stop:
+this is another case. Set `e` to the run's evidence folder. Then, as root on f3:
+
+```sh
+(set -eu
+n=/var/db/homelabfs-fence/bin
+if [ ! -d "${e:?is the evidence folder}" ]; then echo "$e is no folder: stop"; exit 1; fi
+if [ ! -e $n/hfs-fence-host.new ]; then echo "the first mv ran, or nothing began: stop"; exit 1; fi
+for f in hfs-fence-host.new hfs-fence.new hfs-fence-host.old hfs-fence.old; do
+  if [ -e "$e/$f" ]; then echo "$e/$f is there: stop"; exit 1; fi
+done
+for f in hfs-fence.new hfs-fence-host.old hfs-fence.old hfs-fence-host.new; do
+  if [ -e $n/$f ]; then mv $n/$f "$e/$f"; fi
+done
+sync)
+```
+
+If this script is interrupted, run it again with `e` set to **another, new evidence folder**,
+because it stops at what the first run has moved there. Then begin again with step 1.

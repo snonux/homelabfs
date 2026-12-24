@@ -157,8 +157,21 @@ func (v view) control(f transport.Frame) error {
 			return fmt.Errorf("placement acknowledgements not admitted on this lifetime")
 		}
 		return v.need(Sequencer, Origin)
+	case record.TransactionExecute, record.TransactionCancel, record.TransactionStatus, record.TransactionSession:
+		return v.transaction(Origin, Sequencer)
+	case record.TransactionAnswer, record.TransactionSessionAnswer, record.TransactionRefusal:
+		return v.transaction(Sequencer, Origin)
 	}
 	return fmt.Errorf("unknown control body")
+}
+
+// transaction (r15) admits the transaction kinds only on a session whose HELLO
+// negotiated them: a peer that does not know them would end the session.
+func (v view) transaction(sender, receiver Role) error {
+	if !v.session.transactions {
+		return fmt.Errorf("transaction requests not negotiated on this session")
+	}
+	return v.need(sender, receiver)
 }
 
 // earlierDataChecked (9d5, 6a) is a node's word about its own disk, to the

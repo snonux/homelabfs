@@ -38,6 +38,14 @@ var (
 	ErrIncident = errors.New("fencebroker: guard incident")
 	// ErrInhibited: the launch is revoked or not the authorized recovery launch.
 	ErrInhibited = errors.New("fencebroker: launch inhibited")
+	// ErrHistory: the records do not hold what the asking node accepted before, or an end
+	// was seen only after a later launch had been granted. It is no incident by itself.
+	ErrHistory = errors.New("fencebroker: history does not support the answer")
+	// ErrUnproven: a recovery launch would lose the missing proof about the launch before.
+	ErrUnproven = errors.New("fencebroker: the launch before is not proven to have ended")
+	// ErrNewer: a whole audit record of a kind that only a newer build knows. It may forbid
+	// a launch, so it refuses as much as damage does, but it is neither damage nor an incident.
+	ErrNewer = errors.New("fencebroker: record written by a newer build")
 	// ErrCorrupt: a durable broker record does not decode.
 	ErrCorrupt = errors.New("fencebroker: corrupt broker record")
 )
@@ -138,15 +146,30 @@ type Executor interface {
 	Observe(context.Context, Call) (Observation, error)
 }
 
-// Collateral returns every role currently hosted on an enrolled VM. Any
-// error refuses the request.
-type Collateral interface {
-	Roles(context.Context, codec.EnrolledTarget) ([]Role, error)
+// Found is what one look at the inventory showed.
+type Found struct {
+	Roles []Role
+	// Evidence names the documents it relied on by their digests, and who stands for
+	// them. It goes into the audit record of the stop.
+	Evidence string
 }
 
-// Authorizer checks the request's controller authorization artifact.
+// Collateral returns every role hosted on an enrolled VM in the launch that the
+// request wants stopped. The allowlist says which guests there are. Any error refuses
+// the request. The broker asks before it accepts a request, before its tombstone, before
+// each stop and before it signs the proof, when the guest is down already. The real one is collateral.Source.
+type Collateral interface {
+	Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (Found, error)
+	// Present returns the views of every enrolled guest, in the order of the allowlist,
+	// each with the launch in which it was looked at now, and the evidence. The document
+	// must be of this run. The target's node says how the cluster file is read.
+	Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error)
+}
+
+// Authorizer checks the request's controller authorization artifact, as often as
+// Collateral is asked, and names what it relied on, as Found.Evidence does.
 type Authorizer interface {
-	Authorize(context.Context, codec.Request) error
+	Authorize(context.Context, codec.Request) (evidence string, err error)
 }
 
 // Clock is the injected broker clock. Sleep returns early only with the

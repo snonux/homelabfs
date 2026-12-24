@@ -9,6 +9,7 @@ it cannot be stubbed through PATH. Run with:
     python3 -B -m unittest discover -s tools/lab -p test_vms_sh.py -v
 """
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -39,7 +40,10 @@ esac''',
     'swapinfo': "printf 'Device 1K-blocks Used Avail Capacity\\n/dev/sw 100 %s 100 0%%\\n' \"$(cat \"$FAKE/swap\" 2>/dev/null || echo 0)\"",
     'sysrc': 'cat "$FAKE/mem" 2>/dev/null || echo 2G',
     'sleep': ':',
+    # hfs-fence launch, reached only with the launch guard on. It starts the guest.
+    'guard': 'echo "guard $*" >> "$FAKE/calls"\n! grep -Fqx -- "$7" "$FAKE/refuse" 2>/dev/null || exit 1\nexec vm start "$7"',
 }
+TOOL = '/var/db/homelabfs-fence/bin/hfs-fence'
 
 
 def host_script():
@@ -77,7 +81,8 @@ class HostRig(unittest.TestCase):
         source = host_script()
         self.assertIn('test -e /dev/vmm', source)
         self.assertIn('ls /dev/vmm', source)
-        self.script = source.replace('/dev/vmm', str(self.vmm))
+        self.assertEqual(source.count(TOOL), 1)
+        self.script = source.replace('/dev/vmm', str(self.vmm)).replace(TOOL, 'guard')
         self.inventory()
         self.processes('    1 /sbin/init', '  900 /usr/sbin/sshd', ' 1200 bhyve: rocky-old')
 
@@ -247,17 +252,12 @@ class Guest0(HostRig):
 
 
 class LaunchGuard(HostRig):
-    """The launch guard of the guests: off as committed, and switched on here."""
+    """The launch guard of the guests, on and off, whatever is committed: paths_test.go
+    in internal/fencebroker/launchguard holds the committed value."""
 
     def switch(self, value):
-        self.assertEqual(self.script.count('\nlaunch_guard=off\n'), 1)
-        tool = '/var/db/homelabfs-fence/bin/hfs-fence'
-        self.assertEqual(self.script.count(tool), 1)
-        guard = self.tmp / 'hfs-fence'
-        guard.write_text('#!/bin/sh\necho "guard $*" >> "$FAKE/calls"\n! grep -Fqx -- "$7" "$FAKE/refuse"\n')
-        guard.chmod(0o755)
-        (self.tmp / 'refuse').write_text('none\n')
-        self.script = self.script.replace('\nlaunch_guard=off\n', '\nlaunch_guard=%s\n' % value).replace(tool, str(guard))
+        self.script, n = re.subn(r'(?m)^launch_guard=.*$', 'launch_guard=' + value, self.script)
+        self.assertEqual(n, 1)
 
     @staticmethod
     def call(name):
@@ -266,13 +266,23 @@ class LaunchGuard(HostRig):
     def started(self, log):
         return [c for c in log if c.startswith(('vm ', 'guard '))]
 
+    def by_guard(self, *names):
+        return [c for n in names for c in (self.call(n), 'vm start ' + n)]
+
+    def test_off_starts_guests_as_before(self):
+        self.switch('off')
+        for shell, proc, log in self.run_action('start-lab'):
+            with self.subTest(shell=shell):
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(self.started(log), ['vm start hfs-test%d' % i for i in range(3)])
+
     def test_on_starts_guests_through_the_guard_only(self):
         self.switch('on')
         for action, names in (('start-guest0', ['hfs-test0']), ('start-lab', ['hfs-test0', 'hfs-test1', 'hfs-test2'])):
             for shell, proc, log in self.run_action(action):
                 with self.subTest(shell=shell, action=action):
                     self.assertEqual(proc.returncode, 0, proc.stderr)
-                    self.assertEqual(self.started(log), [self.call(n) for n in names])
+                    self.assertEqual(self.started(log), self.by_guard(*names))
 
     def test_a_refusal_ends_the_action(self):
         self.switch('on')
@@ -280,11 +290,10 @@ class LaunchGuard(HostRig):
         for shell, proc, log in self.run_action('start-lab'):
             with self.subTest(shell=shell):
                 self.assertNotEqual(proc.returncode, 0)
-                self.assertEqual(self.started(log), [self.call('hfs-test0'), self.call('hfs-test1')])
+                self.assertEqual(self.started(log), self.by_guard('hfs-test0') + [self.call('hfs-test1')])
 
     def test_any_other_value_starts_nothing(self):
         for value in ('', 'ON', 'yes'):
-            self.script = host_script().replace('/dev/vmm', str(self.vmm))
             self.switch(value)
             for shell, proc, log in self.run_action('start-guest0'):
                 with self.subTest(shell=shell, value=value):

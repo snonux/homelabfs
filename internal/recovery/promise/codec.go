@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"hash/crc32"
 	"strconv"
+	"strings"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Lineage is one volume of one (Cluster, RecoveryGeneration) lineage: the
@@ -24,12 +27,15 @@ type Counter struct {
 	Epoch, Term, GrantRevision, PolicyRevision uint64
 }
 
+// Directory is the store's directory in a node's control directory.
+const Directory = "promise-v1"
+
 const (
 	headerBytes      = 24
 	lineageBytes     = 48
 	counterBodyBytes = 112
 	maxEntryBytes    = 1 << 20
-	storeRoot        = "promise-v1"
+	storeRoot        = Directory
 	promiseMagic     = "HFSNPRM\x00"
 	counterMagic     = "HFSNPRC\x00"
 )
@@ -137,6 +143,24 @@ func encodeCounterFile(c Counter) ([]byte, error) {
 	return envelope(counterMagic, body), nil
 }
 
+// matchCounter decodes a counter file, which must be that of its name.
+func matchCounter(raw []byte, l Lineage, e, t uint64) (Counter, error) {
+	c, err := decodeCounterFile(raw)
+	if err != nil || c.Lineage != l || c.Epoch != e || c.Term != t {
+		return c, codecError("counter file does not match its name")
+	}
+	return c, nil
+}
+
+// matchPromise decodes a promise file, which must be that of its name.
+func matchPromise(raw []byte, l Lineage, e, t uint64) (record.TransitionPromise, []byte, error) {
+	got, p, body, err := decodePromiseFile(raw)
+	if err != nil || got != l || p.Epoch != e || p.Term != t {
+		return p, nil, codecError("promise file does not match its name")
+	}
+	return p, body, nil
+}
+
 func decodeCounterFile(b []byte) (Counter, error) {
 	body, err := open(counterMagic, b)
 	if err != nil {
@@ -188,4 +212,43 @@ func parseName(name string) (entryKind, uint64, uint64, bool) {
 
 func lineageDir(l Lineage) string {
 	return storeRoot + "/" + l.Cluster.String() + "/" + l.Generation.String() + "/" + l.Volume.String()
+}
+
+// CheckFile verifies raw, the file name of a store relative to its control directory, as a
+// load does. It is for a reader that has to know that nothing in it is hidden by damage. A
+// temporary file passes: it was never acknowledged.
+func CheckFile(name string, raw []byte) error {
+	parts := strings.Split(name, "/")
+	if len(parts) != 5 || parts[0] != storeRoot {
+		return codecError("a file outside of a volume's directory")
+	}
+	var l Lineage
+	for i, id := range []*record.UUID{&l.Cluster, &l.Generation, &l.Volume} {
+		got, err := fsapi.ParseUUID(parts[i+1])
+		if err != nil {
+			return err
+		}
+		*id = got
+	}
+	base := parts[4]
+	if isTemporary(vfs.Entry{Name: base}) {
+		return nil
+	}
+	if base == retiredName {
+		r, err := decodeRetirementFile(raw)
+		if err == nil && r.Lineage != l {
+			err = codecError("retirement does not match its directory")
+		}
+		return err
+	}
+	kind, e, t, ok := parseName(base)
+	switch {
+	case !ok:
+		return codecError("unexpected entry")
+	case kind == counterEntry:
+		_, err := matchCounter(raw, l, e, t)
+		return err
+	}
+	_, _, err := matchPromise(raw, l, e, t)
+	return err
 }

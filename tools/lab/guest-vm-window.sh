@@ -30,6 +30,9 @@ CASES=(guest-end two-guests duplicate end-reboot end-shutdown end-stop)
 END_WAIT=${HFS_GUESTVM_END:-240} # one end of hfs-test0, watched
 ALIAS=90                         # seconds after which the duplicate address goes by itself
 GUEST1=("${GUEST[@]/%172.31.253.11/172.31.253.12}")
+# Bytes that AFTER-STOP must show before Rocky is stopped: 13 GiB and 0.29e9 for
+# what a window takes (20261224-power-cut-r4). Rocky's start itself needs 13 GiB.
+ROOM=14250000000
 CANARY=0 WATCH=''
 
 fence_usage() {
@@ -287,6 +290,14 @@ canary_waits() {
 }
 eval "base_$(declare -f could_return)"
 could_return() { canary_waits && base_could_return; }
+# Asked in facts and directly before Rocky's stop, never by a start of Rocky.
+eval "base_$(declare -f could_start)"
+could_start() {
+	local left
+	base_could_start "$@" || return 1
+	left=$(awk '$1 == "AFTER-STOP" {print $2}' "$1")
+	[ "$left" -ge "$ROOM" ] || { say "AFTER-STOP $left, and this window wants $ROOM: Rocky might not start again"; return 1; }
+}
 
 # case_guest_end: Rocky's process has ended. The kill falls between the recorded
 # end and the claim's release, and the next daemon must finish that end.
@@ -335,6 +346,9 @@ case_duplicate() {
 	local n round seen=0 f
 	both_up && duplicate_on || return 1
 	for round in 1 2 3; do
+		# With the entry gone both guests answer anew, and either may win: three
+		# looks at one kept entry would say the same three times.
+		[ "$round" = 1 ] || gv forget apply >/dev/null || say "NOTE round $round: f3 did not delete its ARP entry; this may be the last look again"
 		for n in 0 1; do
 			f=$D/round$round-vm$n.txt
 			gv client "$n" 0 any >"$f" || say "NOTE round $round, VM $n: $(grep -E '^(BAD|REFUSED)' "$f")"
@@ -355,7 +369,7 @@ case_duplicate() {
 watched() {
 	local end=$1 t0 rc=0
 	shift
-	FENCE_CALL=$((END_WAIT + 60)) gv watch 0 "$end" "$END_WAIT" >"$D/watch.txt" 8>&- &
+	FENCE_CALL=$((END_WAIT + 60)) gv watch 0 "$end" "$END_WAIT" >"$D/watch.txt" 8>&- {LOCK_FD}>&- &
 	WATCH=$!
 	t0=$(now)
 	until grep -q 'ended=false' "$D/watch.txt" 2>/dev/null; do

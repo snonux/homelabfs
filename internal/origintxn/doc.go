@@ -32,12 +32,15 @@
 //   - A builds every phase grant from the Planner's single resolution, so O
 //     sends no phase content: no HFSNCTL kind is allocated, and the original
 //     request, a cancel and a retry travel as the caller's messages;
-//   - session floors, CLOSED sessions (kinds 41 and CLOSED 40), the index
-//     kinds 46 and 47, closure joins and anchor retirement are not issued.
+//   - the index kinds 46 and 47, closure joins and anchor retirement are not
+//     issued.
 //
-// fsservice.TransactionService embeds A and O (W7 slice 1). Nothing here is
-// wired into normalnode or the daemon, and the
-// fail-closed boundary of the normal3 grant path stays in place. Survey reads
-// what O's durable log alone proves; adopting a durable decision whose
-// selection is unknown is closure takeover (SN24) and is not done here.
+// Recover folds the origins' durable journals over all earlier authorities
+// into one history, and NewSuccessor continues it under a new authority: after
+// a restart of A as after a takeover ("Restart, resume and takeover" in the
+// same document). Survey reads what one origin's log alone proves.
+//
+// fsservice.TransactionService embeds A and O (W7). Nothing here is wired into
+// normalnode or the daemon, and the fail-closed boundary of the normal3 grant
+// path stays in place.
 package origintxn

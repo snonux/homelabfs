@@ -11,6 +11,7 @@
 #   nfs7-window.sh rollback  --run RUN [--apply] [--evidence DIR]
 #   nfs7-window.sh cleanup   --run RUN [--apply] [--evidence DIR] (= W9)
 #   nfs7-window.sh undo-w3   --run RUN --from OLDRUN [--apply] [--evidence DIR] (B6; B7: RUN is its own)
+#   nfs7-window.sh close-line --run RUN --line N [--apply] [--evidence DIR] (a person's: a cut journal line)
 #
 # Without --apply every step is a dry run: it calls each tool's own dry run
 # and prints every changing command with its inputs; only read-only checks
@@ -55,6 +56,12 @@
 # also when the terminal signals the whole group (the step log's tee ignores
 # them). A signal waits for the command running then (an ssh can take long):
 # `kill PID` may seem to do nothing for a while. Nothing is rolled back.
+#
+# The lock (task vc5): an apply takes the one lock of fence-owed.sh, which a
+# guest gate, a fence and a power cut run take too, so a second driver is
+# refused at once, before anything changes. rollback, cleanup (W9) and undo-w3
+# only undo: they go on when the lock file cannot be written. A dry run and W0
+# only read and take none.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -66,18 +73,21 @@ POLL=${HFS_NFS7_POLL:-5}
 MEM_RETRY=${HFS_NFS7_MEM_RETRY:-30}
 MEM_WAIT=${HFS_NFS7_MEM_WAIT:-300}
 REPL_WAIT=${HFS_NFS7_REPL_WAIT:-600}
+STOP_LATE=300 # s after a stop's request that it may still come (vms.sh waits 120 s; J1)
 SSH_S=${HFS_NFS7_SSH_S:-2} # the slowest ssh call W6.3's limits allow for (r7 review N2)
-TOOLS=(vms.sh nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh)
+TOOLS=(vms.sh nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh)
 F3=(ssh -o BatchMode=yes -o ConnectTimeout=10 f3)
 # Rocky: strict checking against the pinned file, which names the host
 # `rocky,10.20.0.123`; the alias makes `rocky.lan` look up that line (W0 B2).
 ROCKY=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$REPO/docs/lab/rocky-known_hosts" -o HostKeyAlias=rocky -o ConnectTimeout=10 root@rocky.lan)
 F2=(ssh -o BatchMode=yes -o ConnectTimeout=10 f2)
 
-ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT='' FROM=''
+ACTION='' RUN='' STEP='' APPLY=0 E='' BIN='' NFT='' SLOT='' FROM='' LINE=''
 REPL=()
 AF=()
 WD_ACTED=none
+# shellcheck source=tools/lab/fence-owed.sh disable=SC1091 # followed from the top of the checkout
+. "$LAB/fence-owed.sh" # the lock: take_lock, note_lock
 
 say() { printf '%s\n' "$*"; }
 # act CMD...: a changing local command (vms.sh). Runs only with --apply;
@@ -186,9 +196,17 @@ action_name() {
 }
 now() { date +%s; }
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# journal TEXT: one line. A last line that a full disk cut (no newline) is ended
+# first, so that only it is lost and this one stays readable (review round 3,
+# H1: a stop of Rocky written behind it would be lost too). A person closes the
+# cut one (close-line).
 journal() {
 	[ "$APPLY" = 1 ] || return 0
-	printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal"
+	[ -z "$(tail -c 1 "$E/journal" 2>/dev/null)" ] || printf '\n' >>"$E/journal" || return 1
+	# On the disk before the step goes on, the folder's entry too (a new run's
+	# first line): a power cut of this machine must not take back a stop of
+	# Rocky (review round 4, J4; as fence-window.sh's journal).
+	printf '%s %s\n' "$(stamp)" "$*" >>"$E/journal" && sync "$E/journal" "$E"
 }
 watchdog_line() {
 	say "WATCHDOG $*"
@@ -196,7 +214,7 @@ watchdog_line() {
 }
 
 usage() {
-	sed -n '6,13p' "${BASH_SOURCE[0]}" >&2
+	sed -n '6,14p' "${BASH_SOURCE[0]}" >&2
 	REFUSAL=usage
 	exit 2
 }
@@ -207,10 +225,10 @@ parse() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--apply) APPLY=1 ;;
-		--run | --step | --evidence | --bin | --nfsfront-test | --expect-slot | --repl | --from)
+		--run | --step | --evidence | --bin | --nfsfront-test | --expect-slot | --repl | --from | --line)
 			[ $# -ge 2 ] || usage
 			case $1 in
-			--run) RUN=$2 ;; --step) STEP=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --from) FROM=$2 ;;
+			--run) RUN=$2 ;; --step) STEP=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --from) FROM=$2 ;; --line) LINE=$2 ;;
 			--nfsfront-test) NFT=$2 ;; --expect-slot) SLOT=$2 ;; --repl) REPL+=("$2") ;;
 			esac
 			shift
@@ -221,7 +239,8 @@ parse() {
 	done
 	[ -z "$FROM" ] || [[ $FROM =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ && $FROM != "$RUN" ]] || usage
 	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
-	E=${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}
+	# Absolute: the lock and owed name this folder from anywhere.
+	E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
 	[ "$APPLY" = 0 ] || AF=(--apply)
 	mkdir -p "$E"
 }
@@ -295,6 +314,20 @@ import json, os, sys, time
 path, step, outcome, why = sys.argv[1:]
 s = json.load(open(path)) if os.path.exists(path) else {}
 s[step] = {"outcome": outcome, "why": why, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+json.dump(s, open(path, "w"), indent=1, sort_keys=True)
+EOF
+}
+# state_undone: from the start of a rollback on, no step before it counts as
+# passed for step_gate, but W0, which only read: a step that waited for the
+# lock meanwhile is refused, and a window takes the next run.
+state_undone() {
+	python3 - "$E/state.json" <<'EOF'
+import json, os, sys
+path = sys.argv[1]
+s = json.load(open(path)) if os.path.exists(path) else {}
+for step, v in s.items():
+    if step != "W0" and v.get("outcome") == "passed":
+        v["outcome"] = "rolled back"
 json.dump(s, open(path, "w"), indent=1, sort_keys=True)
 EOF
 }
@@ -391,6 +424,13 @@ rocky_start() {
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-rocky"; return 0; }
 	repl_idle || return 1
 	"$LAB/vms.sh" --approved-action start-rocky
+}
+# rocky_up: a start of Rocky by this run, noted before it as every change is: a
+# start that was cut off may have happened, and the journal says so (journal_debt:
+# "rocky starting", whose way out looks at Rocky first). No start without the note.
+rocky_up() {
+	journal "intent rocky-started" || { say "STOP $STEP: $E/journal does not take 'intent rocky-started' (a full disk?): Rocky is not started"; return 1; }
+	rocky_start
 }
 
 # project_stopped SNAP OUT: SNAP as `vms.sh stop-rocky` would leave it: rocky
@@ -595,7 +635,7 @@ workload() {
 		return 0
 	fi
 	journal "intent $STEP-$name"
-	client workload --mnt "$mnt" ${other:+--other "$other"} --apply -- "$@" >"$out" 2>&1 &
+	{ lock_closed; client workload --mnt "$mnt" ${other:+--other "$other"} --apply -- "$@"; } >"$out" 2>&1 &
 	pid=$!
 	watch "$vol" "$out" "$pid" "$cap" "$wd" "$n" "$act"
 	rc=$?
@@ -1334,9 +1374,8 @@ rocky_wait() {
 w1b() {
 	console_check || { say "STOP W1b: no console for the rescue path; Rocky is not stopped"; return 1; }
 	rocky_stop || return 1
-	rocky_start || return 1
+	rocky_up || return 1
 	[ "$APPLY" = 1 ] || { say "+ wait for ssh; nfs7-rocky.sh lan-check"; return 0; }
-	journal "intent rocky-started"
 	rocky_wait || return 1
 	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$(fact kernel)" ] || { say "W1b: another kernel booted"; return 1; }
 	rocky_tool nfs7-rocky.sh lan-check --run "$RUN" || return 1
@@ -1358,7 +1397,8 @@ rocky_stop() {
 	[ -z "$users" ] || { say "STOP $STEP: someone is logged in on Rocky (who): $users"; return 1; }
 	"${ROCKY[@]}" 'bash -s' <"$LAB/rocky-iormesh-check.sh" >"$E/$STEP-iormesh.txt" 2>&1 || { say "STOP $STEP: iormesh not clean"; return 1; }
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action stop-rocky"; return 0; }
-	journal "intent rocky-stopped"
+	# No stop without its note: only the journal makes the rollback start Rocky.
+	journal "intent rocky-stopped" || { say "STOP $STEP: $E/journal does not take 'intent rocky-stopped' (a full disk?): Rocky is not stopped"; return 1; }
 	"$LAB/vms.sh" --approved-action stop-rocky || { say "STOP $STEP: Rocky did not stop within the bounded wait; never forced"; return 1; }
 	f3_snapshot >"$snap"
 	[ "$(vm_state_of "$snap" rocky)" = Stopped ] && ! grep -qx rocky <<<"$(snap_section "$snap" vmm)" || return 1
@@ -1476,9 +1516,8 @@ slot_after() {
 }
 
 w5b() {
-	rocky_start || return 1
+	rocky_up || return 1
 	[ "$APPLY" = 1 ] || { say "+ slot check (vm-bhyve.log); nfs7-jail.sh verify; wait for ssh; uname -r; ip -br link; nfs7-rocky.sh lan-check --with-nic; nfs7-rocky.sh boot-check"; return 0; }
-	journal "intent rocky-started"
 	slot_after || return 1
 	# Rocky's tap has joined the bridge: still no checksum offload, no pf.
 	jail_verify || { say "W5b: the server's jail changed with Rocky's start"; return 1; }
@@ -1511,9 +1550,13 @@ print(d[0]) if len(d) == 1 else sys.exit("undo-w3: %d evidence folders name %s" 
 # memory rule (the dry run: projected from the snapshot read now); (5) ssh,
 # FROM's kernel, lan-check and boot-check. Every tool call names FROM, so
 # this run has no keep or run directory. A failed rollback after the stop
-# starts Rocky again as it was.
+# starts Rocky again as it was. Run again (owed names it after a kill), it
+# goes by this run's journal: a rollback that was cut off runs again without
+# undo-check, which refuses an f3 on which it ran (review round 3, H3); one that
+# passed is not repeated. Rocky is started only after this run's own stop
+# (undo_w3_start, H4).
 undo_w3() {
-	local fe conf kernel slot snap=$E/undo-w3-before.txt
+	local fe conf kernel slot snap=$E/undo-w3-before.txt net
 	fe=$(from_evidence) || return 1
 	conf=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["conf_sha"])' "$fe/W0-preflight/facts.json") || return 1
 	kernel=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"])' "$fe/W0-preflight/facts.json") || return 1
@@ -1527,38 +1570,95 @@ undo_w3() {
 	# "This call changed nothing" (round 2's sweep): an earlier undo-w3 that was
 	# cut off may have changed f3 or stopped Rocky; its journal says so.
 	f3_snapshot >"$snap" || { say "undo-w3: cannot read f3 (snapshot); this call changed nothing"; return 1; }
+	rocky_known "$snap" undo-w3 || return 1
 	if [ "$(vm_state_of "$snap" rocky)" != Stopped ] && ! "${ROCKY[@]}" true </dev/null; then
 		say "undo-w3: Rocky runs but does not answer ssh; this call changed nothing (plan section 8: Rocky's VNC console)"
 		return 1
 	fi
 	[ "$(pin_state)" = clear ] || { say "undo-w3: the pin of section 5a holds or cannot be read; this call changed nothing"; return 1; }
-	local rc=0
-	f3_tool nfs7-net.sh undo-check --run "$FROM" --pin-clear --expect-slot "$slot" --conf-sha "$conf" || rc=$?
-	[ "$rc" = 0 ] || { say "undo-w3: f3 is not as $FROM's W3 left it (nfs7-net.sh undo-check rc $rc above; 3: pinned); this call changed nothing$(grep -q ' intent undo-w3$' "$E/journal" 2>/dev/null && [ "$(grep -c ' intent undo-w3$' "$E/journal")" -gt 1 ] && echo "; an earlier undo-w3 of this run may have (journal $E/journal)")"; return 1; }
-	part rocky-stop
-	if [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then rocky_stop || return 1; fi
-	part net-rollback
-	if [ "$APPLY" = 0 ]; then
-		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $conf --apply (Rocky stopped; its read-only part passed in undo-check above)"
-		rocky_start || return 1
-		say "+ wait for ssh; uname -r = $kernel; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check"
-		return 0
-	fi
-	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$conf" --apply; then
-		say "undo-w3: W3's rollback failed; Rocky is started again as it was, or without network1 if only the switch destroy failed; not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
-		part rocky-start
-		rocky_start
-		return 1
-	fi
+	net=$(awk '/ intent undo-net$/ {n = "cut"} / result undo-net rc=0$/ {n = "done"} END {print n}' "$E/journal" 2>/dev/null)
+	case $net in
+	done) say "undo-w3: this run rolled $FROM's W3 back already (its journal): Rocky's start after this run's stop, and its checks, are left" ;;
+	cut) undo_w3_again "$conf" "$snap" || return 1 ;;
+	*)
+		undo_w3_net "$conf" "$slot" "$snap" || return 1
+		[ "$APPLY" = 1 ] || { say "+ wait for ssh; uname -r = $kernel; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check"; return 0; }
+		;;
+	esac
 	part rocky-start
-	rocky_start || return 1
-	journal "intent rocky-started"
+	undo_w3_start || return 1
+	[ "$APPLY" = 1 ] || { say "+ wait for ssh; uname -r = $kernel; nfs7-rocky.sh lan-check; nfs7-rocky.sh boot-check"; return 0; }
 	part rocky-checks
 	rocky_wait || return 1
 	[ "$("${ROCKY[@]}" 'uname -r' </dev/null)" = "$kernel" ] || { say "undo-w3: another kernel booted"; return 1; }
 	rocky_tool nfs7-rocky.sh lan-check --run "$FROM" || return 1
 	rocky_tool nfs7-rocky.sh boot-check --run "$FROM" || return 1
 	journal "result rocky-started rc=0"
+}
+
+# undo_w3_net CONF SLOT SNAP: undo-w3's steps (1) to (3) under FROM, noted in
+# this run's journal (undo-net). The dry run ends with the projected start.
+undo_w3_net() {
+	local rc=0
+	f3_tool nfs7-net.sh undo-check --run "$FROM" --pin-clear --expect-slot "$2" --conf-sha "$1" || rc=$?
+	[ "$rc" = 0 ] || { say "undo-w3: f3 is not as $FROM's W3 left it (nfs7-net.sh undo-check rc $rc above; 3: pinned); this call changed nothing"; return 1; }
+	part rocky-stop
+	if [ "$(vm_state_of "$3" rocky)" != Stopped ]; then rocky_stop || return 1; fi
+	part net-rollback
+	if [ "$APPLY" = 0 ]; then
+		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $1 --apply (Rocky stopped; its read-only part passed in undo-check above)"
+		rocky_start
+		return
+	fi
+	journal "intent undo-net" || return 1
+	if ! f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$1" --apply; then
+		say "undo-w3: W3's rollback failed; Rocky is started again as it was if this run stopped it (or without network1 if only the switch destroy failed); not checked here: check ssh and nfs7-rocky.sh lan-check by hand"
+		part rocky-start
+		undo_w3_start # never a Rocky that somebody else stopped (review round 4, J3)
+		return 1
+	fi
+	journal "result undo-net rc=0"
+}
+
+# undo_w3_again CONF SNAP: W3's rollback after an undo-w3 of this run that was
+# cut off in it: Rocky is stopped by that run (its stop is journaled before the
+# rollback's intent), and nfs7-net.sh rollback is made to be repeated. A Rocky
+# that runs now was started by somebody: a person decides, nothing is changed.
+undo_w3_again() {
+	say "undo-w3: an earlier undo-w3 of this run was cut off in W3's rollback (its journal $E/journal): it runs again, without undo-check, which refuses an f3 on which it ran"
+	if [ "$(vm_state_of "$2" rocky)" != Stopped ]; then
+		say "undo-w3: Rocky runs, although this run stopped it before W3's rollback: somebody started it. The rollback needs it stopped; a person decides. This call changed nothing"
+		return 1
+	fi
+	part net-rollback
+	if [ "$APPLY" = 0 ]; then
+		say "+ nfs7-net.sh rollback --run $FROM --pin-clear --conf-sha $1 --apply (again; Rocky stopped)"
+		return 0
+	fi
+	f3_tool nfs7-net.sh rollback --run "$FROM" --pin-clear --conf-sha "$1" --apply ||
+		{ say "undo-w3: W3's rollback failed again: Rocky stays stopped; a person decides (W3's Rollback in docs/lab/NFS7-window-plan.md)"; return 1; }
+	journal "result undo-net rc=0"
+}
+
+# undo_w3_start: Rocky after W3's rollback, read from f3 now. Stopped by this run
+# and not started since (its journal): started. Running: nothing to start (a
+# run that stopped it notes the sight). Stopped by somebody else: left as it is,
+# a person decides (review round 3, H4; as the rollback, G5).
+undo_w3_start() {
+	local now=$E/undo-w3-start.txt ours=''
+	if journal_debt "$E" | grep -q '^rocky '; then ours=1; fi
+	f3_snapshot >"$now" || { say "undo-w3: cannot read f3: Rocky is not started"; return 1; }
+	rocky_known "$now" undo-w3 || return 1
+	if [ "$(vm_state_of "$now" rocky)" != Stopped ]; then
+		[ -z "$ours" ] || journal rocky-seen-running
+		return 0
+	fi
+	if [ -n "$ours" ]; then
+		rocky_up
+		return
+	fi
+	say "undo-w3: Rocky is Stopped, and this run's journal shows no stop of it that was not followed by its start: Rocky is stopped by somebody else and is left as it is; a person decides who starts it (vms.sh --approved-action start-rocky), then undo-w3 again checks it"
+	return 1
 }
 
 w5c() { rocky_tool nfs7-rocky.sh prep-net --run "$RUN" "${AF[@]}"; }
@@ -1859,6 +1959,7 @@ rollback_all() {
 		mark_pinned
 		return 3
 	fi
+	[ "$APPLY" = 0 ] || state_undone # not before: a PINNED rollback undid nothing
 	part stops
 	unwind_mounts || return 1
 	part rocky-net
@@ -1873,14 +1974,45 @@ rollback_all() {
 	[ "$r" = 0 ] || { say "rollback: the server's jail is not removed (rc $r, above): it and the switch stay"; rc=1; }
 	part rocky.conf-switch
 	f3_snapshot >"$snap" || return 1
-	if [ "$(vm_state_of "$snap" rocky)" = Stopped ]; then
+	rollback_rocky "$snap" "$rc" || rc=$?
+	[ "$rc" != 3 ] || return 3
+	# The journal's end of what this run did (journal_debt); without it, it owes.
+	[ "$rc:$APPLY" != 0:1 ] || journal undone || { say "rollback: $E/journal does not take its end: owed names this run still"; rc=1; }
+	return "$rc"
+}
+
+# rollback_rocky SNAP RC: rollback_all's end, RC its result so far. With Rocky
+# stopped: rocky.conf back to W0's bytes, then the start, but only of a Rocky that
+# this run stopped and has not started since (its journal, review round 2, G5);
+# never a PASS with Rocky down. With Rocky running: the switch, unless W3's NIC
+# stays (section 9). Returns the new result.
+rollback_rocky() {
+	local rc=$2 r
+	rocky_known "$1" rollback || return 1
+	if [ "$(vm_state_of "$1" rocky)" = Stopped ]; then
 		if journaled W3 || journaled W1a; then
 			conf_back "$rc" || { r=$?; [ "$r" = 4 ] || return "$r"; rc=1; }
 			journal "result rocky-conf-w0 rc=0"
 		fi
 		part rocky-start
-		if journaled rocky-stopped; then rocky_start || return 1; fi
-	elif journaled W3 || journaled W1a; then
+		if journal_debt "$E" | grep -q '^rocky '; then
+			rocky_up || return 1
+		else
+			say "rollback: Rocky is Stopped, and $E/journal shows no stop of it by this run that was not followed by its start: Rocky is stopped by somebody else and is left as it is; a person decides who starts it (vms.sh --approved-action start-rocky, section 2's rule)"
+			rc=1
+		fi
+		return "$rc"
+	fi
+	# Not Stopped while this run's stop may still be on its way: no sight of a
+	# running Rocky (review round 4, J1; as fence-window.sh's stop_to_come).
+	if stop_on_its_way; then
+		say "rollback: Rocky was asked to stop at $(stop_asked_at) and nothing shows that it stopped: it may still be shutting down. Nothing of Rocky was changed; this run still owes. Run the rollback again once Rocky is Stopped, or after ${STOP_LATE} s from that request"
+		return 1
+	fi
+	# Running although the journal says that this run stopped it: somebody started
+	# it (review round 3, H2). Seen, so owed names W9 if the NIC stays.
+	if journal_debt "$E" | grep -q '^rocky '; then journal rocky-seen-running || rc=1; fi
+	if journaled W3 || journaled W1a; then
 		[ "$rc" != 0 ] || conf_w0 || rc=1
 		[ "$rc" != 0 ] || net_rollback || rc=$?
 		[ "$rc" != 3 ] || { mark_pinned; return 3; }
@@ -1891,6 +2023,28 @@ rollback_all() {
 		}
 	fi
 	return "$rc"
+}
+
+# rocky_known SNAP WHO: the snapshot names a state of Rocky. A failed `vm list`
+# leaves its section empty (f3_snapshot still ends 0): unknown, never "runs"
+# (review round 4, J2). WHO ends 1 then and changes nothing of Rocky.
+rocky_known() {
+	[ -z "$(vm_state_of "$1" rocky)" ] || return 0
+	say "$2: f3's vm list named no state of Rocky ($1): whether it runs is unknown; nothing of Rocky was changed, this run still owes; the same command again"
+	return 1
+}
+# stop_asked_at: the stamp of this run's last "intent rocky-stopped", if no
+# "result rocky-stopped" follows it; else nothing.
+stop_asked_at() { awk '/ intent rocky-stopped$/ {t = $1} / result rocky-stopped rc=0$/ {t = ""} END {print t}' "$E/journal" 2>/dev/null; }
+# stop_on_its_way: that stop is younger than STOP_LATE (vms.sh waits 120 s for
+# a stop and then gives up, but Rocky may still go down after that). An
+# unreadable stamp counts as young: fail closed.
+stop_on_its_way() {
+	local t at
+	t=$(stop_asked_at)
+	[ -n "$t" ] || return 1
+	at=$(date -d "$t" +%s 2>/dev/null) || return 0
+	[ $(($(now) - at)) -lt "$STOP_LATE" ]
 }
 
 # conf_w0: by the journal W3 did not run, or rocky.conf was proven to be W0's
@@ -1951,9 +2105,25 @@ w9_readme() {
 	printf '%s\n' "$f"
 }
 
+# w9_rocky: W9 never starts a VM, and its end settles the journal. So while the
+# journal says that this run stopped Rocky or began its start (journal_debt), W9
+# looks first: running, the journal says so; stopped, W9 changes nothing and
+# stops. owed names the rollback then, which starts Rocky after this run's stop.
+w9_rocky() {
+	local snap=$E/W9-rocky.txt
+	journal_debt "$E" | grep -q '^rocky ' || return 0
+	f3_snapshot >"$snap" || { say "W9: f3 was not read: whether Rocky runs is unknown; nothing was changed"; return 1; }
+	rocky_known "$snap" W9 || return 1
+	if [ "$(vm_state_of "$snap" rocky)" = Stopped ] || stop_on_its_way; then
+		say "W9: Rocky is Stopped, or a stop of it by this run may still be on its way (J1), and this run's journal says that this run stopped it or began its start: W9 starts no VM and changed nothing; the rollback starts it (fence-window.sh owed names it)"
+		return 1
+	fi
+	journal rocky-seen-running
+}
+
 w9() {
 	local v rc=0 readme
-	parts W9 "pin-check stops rocky-net volumes jail final-state replication record" \
+	parts W9 "pin-check rocky stops rocky-net volumes jail final-state replication record" \
 		"nfs7-window.sh cleanup --run $RUN --evidence $E --apply"
 	part pin-check
 	if [ "$(pin_state)" != clear ]; then
@@ -1961,6 +2131,8 @@ w9() {
 		final_state
 		return 3
 	fi
+	part rocky
+	w9_rocky || return 1
 	part stops
 	unwind_mounts || rc=1
 	[ -z "$STOP_FAILED" ] || rc=1
@@ -2002,9 +2174,12 @@ run_step() {
 	# it and ends with its last writer, so the driver's last line still gets
 	# to the screen and the log. tee ignores SIGINT itself (-i): bash 5.3 gives
 	# it back its default in a process substitution, whatever trap '' said.
-	exec > >(trap '' INT TERM HUP; exec tee -i -a "$E/$step.log") 2>&1
+	exec > >(trap '' INT TERM HUP; lock_closed; exec tee -i -a "$E/$step.log") 2>&1
 	exec 9>&1
 	say "== $step $(stamp) $([ "$APPLY" = 1 ] && echo apply || echo 'dry run')"
+	# Before its intent, so that a kill right after the intent still leaves the
+	# run that owed's way out (undo-w3 again) names (review round 2, G3).
+	[ "$step" != undo-w3 ] || journal "undo-w3-from $FROM"
 	journal "intent $step"
 	"$2"
 	rc=$?
@@ -2012,7 +2187,12 @@ run_step() {
 	if [ "$rc" = 0 ]; then
 		state_set "$step" passed
 		# bc5: a dry run has its own last line; W0 only reads, its PASS is real.
-		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then result "PASS $step"; else dry_run_end "$step"; fi
+		if [ "$APPLY" = 1 ] || [ "$step" = W0 ]; then
+			window_end
+			result "PASS $step"
+		else
+			dry_run_end "$step"
+		fi
 		return 0
 	fi
 	state_set "$step" "$([ "$rc" = 3 ] && echo pinned || echo failed)" "rc $rc"
@@ -2057,6 +2237,7 @@ stop_window() {
 		how="no rollback after $1: what it did stays"
 	else
 		rollback_all || r=$?
+		window_end
 		how="rollback rc $r"
 	fi
 	if [ "$2" = 3 ] || [ "$r" = 3 ]; then
@@ -2066,6 +2247,29 @@ stop_window() {
 	fi
 	result "STOP $1 rc $2 ($how; failed resources kept)"
 	return 1
+}
+
+# close_line_ok: line LINE of this folder's journal is one that owed names as no
+# journal line (journal_debt). Read under the lock, before its line (window_lock).
+close_line_ok() {
+	journal_debt "$E" | grep -qx "line $LINE" ||
+		die "line $LINE of $E/journal is no line that cannot be read (owed names those): nothing was done"
+}
+# close_line: a person's end of a journal line that cannot be read, a window's or
+# a gate's (review round 3, H1). It changes no host and decides nothing: the
+# person read that line and those around it, looked at Rocky and f3, and decided
+# what it was (a start of Rocky by hand, if it was a stop: vms.sh's own rules).
+# The line stays as it is; "closed-by-hand line N" says that it was read by hand.
+# Everything else the journal shows still decides.
+close_line() {
+	say "line $LINE of $E/journal, as it is: $(sed -n "${LINE}p" "$E/journal" | tr -c '[:print:]' '?')"
+	if [ "$APPLY" != 1 ]; then
+		dry_run_end close-line
+		return 0
+	fi
+	journal "closed-by-hand line $LINE" || { result "STOP close-line: $E/journal does not take its line (a full disk?)"; return 1; }
+	window_end
+	result "PASS close-line: line $LINE is read by hand; the rest of the journal still decides (fence-window.sh owed)"
 }
 
 # undo_free: no window action (W0-W9, rollback) runs in an undo-w3 run's folder (B7).
@@ -2080,6 +2284,7 @@ undo_free() {
 rollback_end() {
 	local rc=0
 	rollback_all || rc=$?
+	window_end
 	case $rc:$APPLY in
 	0:1) result "PASS rollback${STOP_FAILED:+ (stop failed, kept and marked failed:$STOP_FAILED)}" ;;
 	0:*) dry_run_end rollback ;;
@@ -2087,6 +2292,44 @@ rollback_end() {
 	*) result "STOP rollback rc $rc$([ "$APPLY" = 0 ] || echo " (failed resources kept${STOP_FAILED:+; stop failed, kept and marked failed:$STOP_FAILED})")$(dry_note)" ;;
 	esac
 	return "$rc"
+}
+
+# window_lock [CHECK ARGS...] (vc5): before anything changes. The lock names the
+# run, the action (as its RESULT line does) and the log to follow. What another
+# run owes (owing: a fence run's finish, another window's way out, a gate's
+# cleanup) is named, and only a step that undoes goes on then. CHECK (the step
+# gate) is read under the lock but before its line is written: a step it refuses
+# leaves the file as it was (review round 2, G4).
+window_lock() {
+	# shellcheck disable=SC2034 # FRUN and LOCK_LOG are note_lock's, SELF owing's
+	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log undo='' SELF='' debts
+	if [ "$APPLY" != 1 ] || [ "$RESULT_NAME" = W0 ]; then
+		"$@"
+		return
+	fi
+	case $RESULT_NAME in rollback | W9 | undo-w3 | close-line) undo=1 ;; esac
+	# shellcheck disable=SC2034 # note_lock's; neither has a log of its own
+	case $RESULT_NAME in rollback | close-line) LOCK_LOG=$E/journal ;; esac
+	take_lock
+	debts=$(owing)
+	if [ -n "$debts" ]; then
+		say "$debts"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): Rocky may be down. $RESULT_NAME starts nothing until then; rollback, cleanup and undo-w3 still run"
+	fi
+	"$@"
+	# shellcheck disable=SC2119 # not its end: that is window_end's
+	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+# window_end: at the end of every apply the line in the lock says ", owes
+# nothing" if this run's journal shows nothing done and not undone (note_lock
+# ended, journal_debt); else owed names its way out.
+window_end() {
+	# shellcheck disable=SC2034 # note_lock's
+	local FRUN=$RUN ACTION=$RESULT_NAME LOCK_LOG=$E/$RESULT_NAME.log
+	[ -n "${LOCK_FD-}" ] || return 0
+	# shellcheck disable=SC2034 # note_lock's; neither has a log of its own
+	case $RESULT_NAME in rollback | close-line) LOCK_LOG=$E/journal ;; esac
+	note_lock ended || say "$LOCK does not take the end of $RESULT_NAME: owed reads this run's journal still"
 }
 
 step_fn() {
@@ -2109,23 +2352,30 @@ main() {
 	run)
 		plan_ok
 		undo_free
-		step_gate "$STEP"
+		window_lock step_gate "$STEP" # the gate under the lock: a rollback may run meanwhile
 		run_step "$STEP" "$(step_fn "$STEP")"
 		;;
 	rollback)
 		plan_ok
 		undo_free
+		window_lock
 		STEP=rollback
 		mkdir -p "$E/rollback"
 		rollback_end
 		;;
-	cleanup) plan_ok && undo_free && run_step W9 w9 ;;
+	cleanup) plan_ok && undo_free && window_lock && run_step W9 w9 ;;
 	undo-w3)
 		[ -n "$FROM" ] || usage
 		plan_ok
 		! grep -Eq ' intent W[0-9]' "$E/journal" 2>/dev/null ||
 			die "undo-w3 runs under its own run, never a window's: $E/journal has window steps (B7)"
+		window_lock
 		run_step undo-w3 undo_w3
+		;;
+	close-line)
+		[[ $LINE =~ ^[1-9][0-9]{0,6}$ ]] || usage
+		window_lock close_line_ok
+		close_line
 		;;
 	*) usage ;;
 	esac

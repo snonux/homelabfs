@@ -57,6 +57,7 @@ LIVE = [
         ("docs/Filesystem-semantics.md", "File operations, permissions and f3s workload compatibility."),
         ("docs/Canary-patterns.md", "Five representative synthetic canary workload patterns."),
         ("docs/Canary-volumes.md", "Synthetic canary volumes, their placement and isolation."),
+        ("docs/design/Canary-plan.md", "Plan for the first canary on f3 (yr3): conditions, steps, limits, separation, tasks CN1 to CN12."),
         ("docs/Capacity-plan.md", "Bounded canary capacity and resource budgets."),
         ("docs/Deployment-readiness.md", "Prerequisites before any canary deployment."),
         ("docs/Deployment-tests.md", "Guest-path and Kubernetes lifecycle compatibility tests."),
@@ -80,10 +81,11 @@ LIVE = [
         ("docs/design/Storage-crash-harness.md", "Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5)."),
         ("docs/design/Restart-after-kill.md", "Design (mc5, built, off by default, not run on the lab): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices."),
         ("docs/design/Core-client-io.md", "Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals."),
-        ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over."),
+        ("docs/design/Core-client-ledger.md", "9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over; last, a proposal on links and the largest write."),
         ("docs/design/Core-client-release.md", "9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it."),
         ("docs/design/Core-client-retirement.md", "Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices."),
         ("docs/design/Core-client-receipts.md", "9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs."),
+        ("docs/design/Takeover-in-the-daemon.md", "Design (ad5, not built): a new sequencer after A is lost, in the real daemon: what exists, the steps with their crashes, safety, restarts, slices, open decisions."),
         ("docs/design/Torn-tail-repair.md", "9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests."),
         ("docs/design/Emergency-EW1b-plan.md", "Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions."),
         ("docs/Platform-interfaces.md", "Shared Go core, the FUSE adapters and guest paths."),
@@ -172,10 +174,10 @@ LIVE = [
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run)."),
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run)."),
         ("docs/lab/Fence-exercise-sheet.md", "Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run)."),
+        ("docs/lab/Power-cut-trim-window.md", "Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it, in a trimmed start and in a first trim (not run on the lab)."),
         ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
         ("docs/lab/Power-cut-verdict.md", "Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence."),
         ("docs/lab/Power-cut.md", "Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size; result of 2026-12-24 (passed) and what it does not show."),
-        ("docs/lab/NFS7-lan-pin.md", "NFS7 W0 blockers B1-B3 fixed: Rocky's LAN name pin and W1b proof before the second NIC, host key alias, per-job replication check."),
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
         ("docs/lab/Guest-gate.md", "NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed)."),
         ("docs/lab/Guest-gate-run.md", "NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed)."),
@@ -252,21 +254,20 @@ HISTORY = [
     # NFS7 r1 to r5 and r7 ended before or early in their window, and r6 only undid
     # r5's network; r8 (live) passed.
     # The first four NFS slices are finished; what still holds is in NFS-guest-path.md
-    # and the specs. One line for all four keeps the index under INDEX_MAX_LINES.
-    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)],
-     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755)."),
-    # The PoC used the 9p guest path, removed on 2026-12-17.
+    # and the specs. The PoC used the 9p guest path, removed on 2026-12-17.
     # The lab was set up once and must not be again (AGENTS.md).
-    ("docs/", ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md"],
-     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat)."),
+    # One line for all of them keeps the index under INDEX_MAX_LINES.
+    ("docs/", [f"docs/NFS{n}-result.md" for n in range(1, 5)] + ["docs/PoC-*.md", "docs/FreeBSD-lab-preparation.md", "docs/reviews/"],
+     "Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). "
+     "The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). "
+     "In `docs/reviews/`: reviews and task reconciliation of 2026-10-30."),
     ("docs/lab/results/", ["dated:docs/lab/results/", "docs/lab/results/20261219-nfs7-r6-undo/", "docs/lab/results/20261222-nfs7-r7/"] + [f"docs/lab/results/20261218-nfs7{r}/" for r in ("", "-r2", "-r3", "-r4", "-r5")],
      f"Lab run records and fill reviews dated up to {FROZEN_ON} (9p and zq3 era), and NFS7 r1 to r7; later runs are live."),
-    # The NFS7 window plan links the first two; r8 passed with all three.
-    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md"],
-     "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5."),
+    # The NFS7 window plan links the first two and the LAN pin; r8 passed with all four.
+    ("docs/lab/", [f"docs/lab/{n}" for n in FROZEN_LAB_DOCS] + ["docs/lab/NFS7-r2-fixes.md", "docs/lab/NFS7-r3-fixes.md", "docs/lab/NFS7-r5-fixes.md", "docs/lab/NFS7-lan-pin.md"],
+     "9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`)."),
     ("docs/spec/", ["docs/spec/Retained-9p-*.md"] + [f"docs/design/{n}" for n in FROZEN_DESIGNS],
      "Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4)."),
-    ("docs/reviews/", ["docs/reviews/"], "Reviews and task reconciliation of 2026-10-30."),
 ]
 
 

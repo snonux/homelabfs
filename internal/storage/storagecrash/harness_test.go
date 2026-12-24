@@ -309,6 +309,9 @@ type crashCase struct {
 	// ExpectEach, when set, runs after each child of a multi-child case
 	// is killed, with the child's number (1 for the first).
 	ExpectEach func(v volume, child int) error `json:"-"`
+	// AfterRepair, when set, runs after the repair of a torn tail and before
+	// the start that follows it (reopenKilled).
+	AfterRepair func(v volume) error `json:"-"`
 	// EntryHook, EntryNth and EntryLabel, when set, move a redo2 or redo3
 	// entry kill (entryCase; the hook defaults to apply.before_apply).
 	EntryHook  failpoint.Name
@@ -644,7 +647,7 @@ func crash(t *testing.T, v volume, c crashCase) (reports, error) {
 		case serve:
 			rep = rep.then(r)
 		default:
-			rep.killed, rep.output = r.killed, r.output
+			rep.killed, rep.output, rep.writing = r.killed, r.output, r.writing
 		}
 		if err != nil || !r.killed {
 			return rep, err
@@ -675,7 +678,7 @@ func (rep reports) then(next reports) reports {
 	for i := range next.acked {
 		rep.acked[i] = true
 	}
-	rep.inFlight, rep.killed, rep.done, rep.output = next.inFlight, next.killed, next.done, next.output
+	rep.inFlight, rep.killed, rep.done, rep.output, rep.writing = next.inFlight, next.killed, next.done, next.output, next.writing
 	return rep
 }
 
@@ -731,8 +734,9 @@ func runCase(t *testing.T, c crashCase, mutant bool) result {
 	}
 	// Task b65: a volume that confirmed saves always reopens, also after a
 	// kill inside a segment rotation (a65 findings F1 and F2) or inside a
-	// reservation write (d65's F3, handled by task f65): any refusal fails.
-	n, err := reopen(t, v, mutant, c.Progress)
+	// reservation write (d65's F3, handled by task f65): any refusal fails,
+	// but for the torn tail of the journal write in flight, which is repaired.
+	n, err := reopenKilled(t, v, c, rep, mutant)
 	if err != nil {
 		return result{outFailed, err}
 	}

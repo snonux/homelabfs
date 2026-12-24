@@ -114,6 +114,9 @@ are further keys allowed only with `all_origin:true` and read only by
   key; `loadConfig` refuses anything else (status admission does not inspect
   the key). Without these keys coordination is unreachable and no authority
   is installed.
+- `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in
+  `replication-lag` when etcd does not answer, has no quorum or names another authority. It
+  decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
   `control_dir/replication-admin.sock` and its audit log
   `control_dir/replication-admin.audit.jsonl`
@@ -189,25 +192,26 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
-  slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
-  and only when all run this version. A grants the first write only after every node of the
-  authority told it that its disk holds no earlier data; one without the key never does, and
-  A's log names it. From then on A serves the other nodes without B. It refuses writes
+  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
+  calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
+  A grants the first write once every node of the authority said that its disk holds no earlier data
+  (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
-  For disposable data only; an authority takes at most 63 mutations.
+  For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does. `replication-lag` does not show it.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
   **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
-  directory only grows. A failure is in the log as `checkpoint producer`; clients do not
-  notice it. Each node may have it on or off.
+  directory only grows. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
+  notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
@@ -222,6 +226,17 @@ are further keys allowed only with `all_origin:true` and read only by
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
   A restarted A, which refuses its authority for the data on its disk, says both too.
   While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+
+### What a full disk does
+
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota. Never delete journals or `closure-v3/`.
+
+| Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | No byte left |
+|---|---|---|
+| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if even an empty disk is below it | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
+| `all_origin_client_io` | nothing stops | on that node new calls get `UNAVAILABLE` until a restart, and a write in flight `IO`: in doubt. If it is A, on every node, and a restarted A serves no data |
+| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | the same |
+| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. It goes on by itself once a checkpoint has room | as for client I/O |
 
 ### When the checkpoint store stays shut
 
@@ -524,7 +539,12 @@ configured. For half a frame at the very end there is an offline command:
 would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
 takes the volume's lock, refuses replication, and starts nothing. If
 `workspaces/REUSE` names a kept store, it reads that store and never changes it
-([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). The [checkpoint package](Checkpoints.md) is not integrated into this
+([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). For half a
+frame at the end of a *replication* journal of an earlier start there are
+`journal-repair-tail` and `journal-witness`, which need `all_origin_retention`
+and a `control_dir` without foreign names
+([steps](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
+The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream by hand**; only
 [`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate
 disk capacity must account for all retained workspaces, source and reservations;

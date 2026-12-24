@@ -1,0 +1,24 @@
+FreeBSD fbtest 15.1-RELEASE-p8 FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC amd64
+vfs.zfs.txg.timeout: 5
+vfs.zfs.nocacheflush: 0
+NAME                                       PROPERTY     VALUE           SOURCE
+hfsdata0/pc-power-cut-20261224-r96/frames  recordsize   128K            default
+hfsdata0/pc-power-cut-20261224-r96/frames  compression  on              default
+hfsdata0/pc-power-cut-20261224-r96/frames  sync         standard        default
+hfsdata0/pc-power-cut-20261224-r96/frames  logbias      latency         default
+hfsdata0/pc-power-cut-20261224-r96/frames  atime        off             inherited from hfsdata0
+hfsdata0/pc-power-cut-20261224-r96/vol     recordsize   128K            default
+hfsdata0/pc-power-cut-20261224-r96/vol     compression  on              default
+hfsdata0/pc-power-cut-20261224-r96/vol     sync         standard        default
+hfsdata0/pc-power-cut-20261224-r96/vol     logbias      latency         default
+hfsdata0/pc-power-cut-20261224-r96/vol     atime        off             inherited from hfsdata0
+  pool: hfsdata0
+ state: ONLINE
+config:
+
+	NAME             STATE     READ WRITE CKSUM
+	hfsdata0         ONLINE       0     0     0
+	  gpt/hfs-data0  ONLINE       0     0     0
+
+errors: No known data errors
+the disk of hfsdata0, vtbd1, takes flushes: 3e<OPEN,CANDELETE,CANFLUSHCACHE,UNMAPPEDBIO,DIRECTCOMPLETION>

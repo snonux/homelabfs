@@ -61,7 +61,7 @@ func (t *txn) viewBarrier(s *Sequencer) (stepState, error) {
 	if len(t.acks) < len(s.cfg.Domains) {
 		return stepWait, nil
 	}
-	b := record.TxnViewBarrier{ID: t.id, Decision: t.decision.ref, Generation: s.generation + 1}
+	b := record.TxnViewBarrier{ID: t.id, Decision: t.decision.ref}
 	for _, v := range t.participants {
 		if p := t.installs[v]; p != nil {
 			b.Installs = append(b.Installs, record.TxnInstallRef{Volume: v, Install: p.ref, Selected: p.selected})
@@ -77,9 +77,10 @@ func (t *txn) viewBarrier(s *Sequencer) (stepState, error) {
 	for _, d := range s.cfg.Domains {
 		b.Domains = append(b.Domains, record.TxnDomain{Domain: d.ID, Kind: d.Kind, Evidence: t.acks[d.ID]})
 	}
-	t.generation, t.cuts = b.Generation, b.Cuts
+	t.cuts = b.Cuts
 	return t.phase(s, s.members()[0], func(h record.TxnSlot) any {
-		b.Header = h
+		b.Header, b.Generation = h, s.visibility(h.Slot)
+		t.generation = b.Generation // of this slot: a reissue has another one
 		return b
 	}, func(p *protected) { t.barrier = p })
 }
@@ -87,7 +88,7 @@ func (t *txn) viewBarrier(s *Sequencer) (stepState, error) {
 // completed protects COMPLETE with the fixed outcome and only then advances
 // the closure's visibility generation: the result-before-publication rule.
 func (t *txn) completed(s *Sequencer) (stepState, error) {
-	t.outcome = record.TxnOutcome{Outcome: record.TxnAborted, Code: 17, Generation: t.generation}
+	t.outcome = record.TxnOutcome{Outcome: record.TxnAborted, Code: t.code, Generation: t.generation}
 	if t.commit {
 		source := t.plan.Source
 		t.outcome = record.TxnOutcome{Outcome: record.TxnCommitted, Source: &source, Replacement: t.plan.Replacement, Committed: t.cuts, Generation: t.generation}

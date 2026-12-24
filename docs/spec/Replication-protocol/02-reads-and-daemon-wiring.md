@@ -85,10 +85,13 @@ assume the default": the safest default, smallest scope, feature deferred):
 - **G-09 (grant representation for application writes): open in part.** The
   adapter itself refuses every application write and every public (class 1)
   request document `Unsupported`, with and without a key. With
-  `all_origin_client_io` a client's exclusive CREATE and its WRITE go past the
-  adapter, as class 2 documents (`normalnode/client_intent.go`, task 9d5;
-  [design](../../design/Core-client-io.md)). Every other mutation is still
-  refused, and without the key every REQUEST is. A class 1 document names a
+  `all_origin_client_io` a client's exclusive CREATE, WRITE, MKDIR, SYMLINK,
+  LINK, UNLINK, RMDIR, RENAME, TRUNCATE and SETATTR (explicit times) go past the
+  adapter, as class 2 documents (`normalnode/client_intent.go`, tasks 9d5 and tg5;
+  [design](../../design/Core-client-io.md)). A denies a plan with another
+  intent than the request's `UNAVAILABLE`, before any grant; O's own check of
+  the grant stays. UNLINK, RMDIR and RENAME name the objects that O saw at A,
+  and O looks again before it asks again. Without the key every REQUEST is refused. A class 1 document names a
   Rename or Link of the transaction API; that never rides in a `NormalGrant`
   ([kinds 40 to 54](../Normal-format/03-placement-and-transaction-kinds.md#transaction-kinds-40-to-54-sn20-addendum)),
   so its refusal stays.
@@ -233,7 +236,7 @@ default": fail closed, smallest scope, feature deferred):
   in manifests (reconciliation is RC/W work), so nothing is claimed that is
   not held; mapping a request document to a command stays G-09, so
   `Replication.Request` takes the planning input from its caller (with
-  `all_origin_client_io` the client path's planner, for CREATE and WRITE). The
+  `all_origin_client_io` the client path's planner). The
   daemon links `origin` through `normalnode`; `daemoncli` set no `Roles`
   until the serve path of task 435 (below).
 
@@ -373,7 +376,7 @@ incarnations and of the peer's unresolved grants and retained acceptances,
 BARRIER routing in the node (CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping
-(CREATE and WRITE have it with `all_origin_client_io`),
+(in part there with `all_origin_client_io`, see G-09 above),
 and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
 does not route a mounted frontend through the adapter yet.

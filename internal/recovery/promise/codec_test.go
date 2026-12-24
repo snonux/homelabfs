@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 func TestPromiseFileCodec(t *testing.T) {
@@ -126,6 +128,40 @@ func TestRetirementFileCodec(t *testing.T) {
 		mut(&bad)
 		if _, err := encodeRetirementFile(bad); err == nil {
 			t.Fatalf("invalid retirement encoded: %+v", bad)
+		}
+	}
+}
+
+// CheckFile takes exactly the files that a load takes, by their name and place.
+func TestCheckFile(t *testing.T) {
+	id := func(n byte) record.UUID { return record.UUID{0: n, 6: 0x40, 8: 0x80} }
+	l := Lineage{id(1), id(2), id(3)}
+	c, err := encodeCounterFile(Counter{Lineage: l, Configuration: id(4), Epoch: 5, Term: 6, GrantRevision: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := lineageDir(l) + "/"
+	bad := bytes.Clone(c)
+	bad[len(bad)-1] ^= 1
+	for name, f := range map[string]struct {
+		file string
+		raw  []byte
+		ok   bool
+	}{
+		"whole":            {dir + counterName(5, 6), c, true},
+		"temporary":        {dir + counterName(5, 6) + tmpSuffix, nil, true},
+		"damaged":          {dir + counterName(5, 6), bad, false},
+		"another name":     {dir + counterName(5, 7), c, false},
+		"as a promise":     {dir + promiseName(5, 6), c, false},
+		"as a retirement":  {dir + retiredName, c, false},
+		"another volume":   {lineageDir(Lineage{id(1), id(2), id(9)}) + "/" + counterName(5, 6), c, false},
+		"a foreign name":   {dir + "notes", c, false},
+		"not in a volume":  {Directory + "/" + counterName(5, 6), c, false},
+		"in no store":      {"x" + dir + counterName(5, 6), c, false},
+		"no ID in its way": {Directory + "/a/b/c/" + counterName(5, 6), c, false},
+	} {
+		if err := CheckFile(f.file, f.raw); (err == nil) != f.ok {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package launchguard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -10,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -148,17 +151,63 @@ func TestEveryLaunchPathIsKnown(t *testing.T) {
 	}
 }
 
-// Every script that starts a guest has the same block and calls it. The switch
-// is off everywhere. It, and the helper's GUARD, may be turned on only together
-// and only once no open path is left: then this test wants the change.
-func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
+// guardIsOn says what the scripts and the helper have to say. It, the switches and
+// GUARD change in one commit (slice 5c), merged only once f3 is changed: no path of
+// the inventory is open then.
+const guardIsOn = false
+
+// guardDigest is what GUARD must be once the guard is on: SHA-256 over the guard's
+// own sources and the lines that call it (docs/spec/Fence-store.md, "Launch guard").
+func guardDigest(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, "internal/fencebroker/launchguard/*.go"))
+	must(t, err)
+	files = append(files, filepath.Join(root, "internal/fencebroker/sshexec/launch.go"))
+	h := sha256.New()
+	n := 0
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		must(t, err)
+		name, err := filepath.Rel(root, p)
+		must(t, err)
+		_, _ = fmt.Fprintf(h, "%s %d\n%s", name, len(b), b)
+		n++
+	}
+	if n != 5 {
+		t.Fatalf("%d sources of the guard", n)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "tools/lab/vms.sh"))
+	must(t, err)
+	m := guardBlock.FindSubmatch(b)
+	if m == nil {
+		t.Fatal("no guard block")
+	}
+	_, lines, _ := strings.Cut(string(m[0]), "\n") // without the switch itself
+	_, _ = fmt.Fprintf(h, "start_guest %d\n%s", len(lines), lines)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Every script that starts a guest has the same block and calls it. The switch and
+// the helper's GUARD are what guardIsOn says, everywhere, never one without the
+// other.
+func TestTheSwitchIsEverywhereTheSame(t *testing.T) {
+	guard, state, digest := "none", "off", guardDigest(t)
+	if guardIsOn {
+		guard, state = digest, "on"
+	}
 	helper, err := os.ReadFile(filepath.Join(root, "internal/fencebroker/sshexec/hfs-fence-host.sh"))
 	must(t, err)
-	if !strings.Contains(string(helper), "\nGUARD=none\n") {
-		t.Error("the helper claims a launch guard while guests start without it")
+	if strings.Count(string(helper), "\nGUARD=") != 1 || !strings.Contains(string(helper), "\nGUARD="+guard+"\n") {
+		t.Errorf("the helper must have GUARD=%s (with the guard on, its digest is %s)", guard, digest)
 	}
 	scripts := 0
 	for line, k := range inventory {
+		if k == open && guardIsOn {
+			t.Errorf("the guard is on and this path is open: %s", line)
+		}
 		if k != viaSwitch {
 			continue
 		}
@@ -171,8 +220,8 @@ func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
 			t.Errorf("%s: %d guard blocks, want exactly one", name, len(m))
 			continue
 		}
-		if m[0][1] != "off" {
-			t.Errorf("%s: the launch guard is %q", name, m[0][1])
+		if m[0][1] != state {
+			t.Errorf("%s: the launch guard is %q, want %q", name, m[0][1], state)
 		}
 		if n := strings.Count(string(b), "start_guest "); n == 0 {
 			t.Errorf("%s: start_guest is never called", name)
@@ -209,11 +258,11 @@ func TestTheRunbooksStepKeepsTheFirstBackup(t *testing.T) {
 	}
 	dir := t.TempDir()
 	// sysrc -f FILE NAME=VALUE...: replaces a line or appends one.
-	must(t, os.WriteFile(filepath.Join(dir, "sysrc"), []byte(`#!/bin/sh
+	writeProgram(t, filepath.Join(dir, "sysrc"), `#!/bin/sh
 [ ! -e fail ] || exit 1
 f=$2; shift 2
 for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; cat t >"$f"; done
-`), 0o700)) //nolint:gosec // a program
+`)
 	run := func(want bool) {
 		t.Helper()
 		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
@@ -245,6 +294,152 @@ for a; do grep -v "^${a%%=*}=" "$f" >t || :; echo "${a%%=*}=\"${a#*=}\"" >>t; ca
 	}
 	must(t, os.Remove(conf("hfs-test1")+".before-guard"))
 	run(false) // a closed file is never taken for the old one
+}
+
+// Step 3 of the window, as it stands in the runbook: it installs both programs once
+// and touches nothing that is there already.
+func TestTheRunbookInstallsTheProgramsOnce(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	must(t, os.Mkdir(store, 0o700))
+	installPrograms := runbookScript(t, "```sh\n(set -eu\nr="+InstalledStore+"\n", ")\n```\n")
+	replacePrograms := runbookScript(t, "   ```sh\n   (set -eu\n   b="+InstalledStore+"/bin\n", ")\n   ```\n")
+	wayBack := runbookScript(t, "```sh\n(set -eu\no="+InstalledStore+"/bin\n", ")\n```\n")
+	cutShort := runbookScript(t, "```sh\n(set -eu\nn="+InstalledStore+"/bin\n", ")\n```\n")
+	for name, text := range map[string]string{
+		// The owner needs root and FreeBSD's group; the rest is install(1).
+		"install":           "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '-o root -g wheel' ] || exit 64\nshift 4\nexec /usr/bin/install \"$@\"\n",
+		"sha256":            "#!/bin/sh\nshift\nfor f; do sha256sum \"$f\" | cut -d' ' -f1; done\n",
+		"sync":              "#!/bin/sh\n",
+		"hfs-fence-host.sh": "the helper\n",
+		"hfs-fence.f3":      "#!/bin/sh\necho \"$1 of the program\"\n",
+	} {
+		writeProgram(t, filepath.Join(dir, name), text)
+	}
+	call := func(script string) (string, error) {
+		cmd := exec.Command("/bin/sh", "-euc", script) //nolint:gosec // the runbook's own
+		cmd.Dir, cmd.Env = dir, []string{"PATH=" + dir + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	run := func() (string, error) { return call("r=" + store + "\n" + installPrograms) }
+	out, err := run()
+	if err != nil || strings.Count(out, "\n") != 3 || !strings.HasSuffix(out, "\nhelper-sha256 of the program\n") {
+		t.Fatalf("%v: %q", err, out)
+	}
+	for name, mode := range map[string]os.FileMode{"bin": 0o700, "launch": 0o700, "lock": 0o600, "bin/hfs-fence-host": 0o500, "bin/hfs-fence": 0o500} {
+		if i, err := os.Stat(filepath.Join(store, name)); err != nil || i.Mode().Perm() != mode {
+			t.Errorf("%s: %v %v", name, i, err)
+		}
+	}
+	checkCutShort(t, dir, store, func(evidence string) (string, error) {
+		return call("e=" + evidence + "\nn=" + store + "/bin\n" + cutShort)
+	})
+	must(t, os.WriteFile(filepath.Join(dir, "hfs-fence-host.sh"), []byte("another\n"), 0o600))
+	if out, err := run(); err == nil || !strings.Contains(out, "is there: stop") {
+		t.Errorf("again: %v %q", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(store, "bin/hfs-fence-host")); err != nil || string(b) != "the helper\n" {
+		t.Errorf("replaced: %q %v", b, err)
+	}
+	// "Replace the programs": the new ones stand, the old ones are kept, and a
+	// second call does not write over them.
+	replace := func() (string, error) { return call("b=" + store + "/bin\n" + replacePrograms) }
+	if out, err := replace(); err != nil || out != "" {
+		t.Fatalf("replace: %v %q", err, out)
+	}
+	if out, err := replace(); err == nil || !strings.Contains(out, "began already: stop") {
+		t.Errorf("replace again: %v %q", err, out)
+	}
+	checkPrograms(t, store, "another\n")
+	// The way back, from a finished replacement, once more, and from one that was cut
+	// between its two mv.
+	back := func() (string, error) { return call("o=" + store + "/bin\n" + wayBack) }
+	for _, cut := range []bool{false, false, true} {
+		if cut {
+			must(t, os.Remove(filepath.Join(store, "bin/hfs-fence-host")))
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence-host"), "another\n")
+			writeProgram(t, filepath.Join(store, "bin/hfs-fence.new"), "half")
+		}
+		if out, err := back(); err != nil || out != "" {
+			t.Fatalf("way back: %v %q", err, out)
+		}
+		checkPrograms(t, store, "the helper\n")
+	}
+	must(t, os.Rename(filepath.Join(store, "bin/hfs-fence.old"), filepath.Join(dir, "moved")))
+	if out, err := back(); err == nil || !strings.Contains(out, "is missing: stop") {
+		t.Errorf("way back without the old program: %v %q", err, out)
+	}
+}
+
+// checkCutShort: whatever a replacement left that stopped before its first mv is moved
+// away and the installed programs stay. It touches nothing after the first mv, without
+// an evidence folder or over earlier evidence.
+func checkCutShort(t *testing.T, dir, store string, move func(evidence string) (string, error)) {
+	t.Helper()
+	left := []string{"hfs-fence-host.new", "hfs-fence.new", "hfs-fence-host.old", "hfs-fence.old"}
+	count := func() int {
+		names, err := filepath.Glob(filepath.Join(store, "bin/*"))
+		must(t, err)
+		return len(names)
+	}
+	for n := 1; n <= len(left); n++ {
+		evidence := filepath.Join(dir, fmt.Sprintf("evidence%d", n))
+		must(t, os.Mkdir(evidence, 0o700))
+		for _, name := range left[:n] {
+			writeProgram(t, filepath.Join(store, "bin", name), "cut")
+		}
+		for _, wrong := range []string{"", evidence + ".not"} {
+			if out, err := move(wrong); err == nil || count() != 2+n {
+				t.Errorf("evidence folder %q: %v %q", wrong, err, out)
+			}
+		}
+		if out, err := move(evidence); err != nil || out != "" || count() != 2 {
+			t.Errorf("%d files left: %v %q", n, err, out)
+		}
+		for _, name := range left[:n] {
+			if b, err := os.ReadFile(filepath.Join(evidence, name)); err != nil || string(b) != "cut" {
+				t.Errorf("%s: %q %v", name, b, err)
+			}
+		}
+		if out, err := move(evidence); err == nil || !strings.Contains(out, "nothing began: stop") {
+			t.Errorf("nothing left: %v %q", err, out)
+		}
+	}
+	writeProgram(t, filepath.Join(store, "bin/hfs-fence-host.new"), "later")
+	if out, err := move(filepath.Join(dir, "evidence1")); err == nil || !strings.Contains(out, "is there: stop") || count() != 3 {
+		t.Errorf("over earlier evidence: %v %q", err, out)
+	}
+	must(t, os.Rename(filepath.Join(store, "bin/hfs-fence-host.new"), filepath.Join(dir, "later")))
+}
+
+// checkPrograms wants helper as the installed one, the first one kept beside it, and
+// nothing half done.
+func checkPrograms(t *testing.T, store, helper string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(store, "bin/*"))
+	must(t, err)
+	program := "#!/bin/sh\necho \"$1 of the program\"\n"
+	for name, want := range map[string]string{"hfs-fence-host": helper, "hfs-fence-host.old": "the helper\n", "hfs-fence": program, "hfs-fence.old": program} {
+		b, err := os.ReadFile(filepath.Join(store, "bin", name))
+		i, statErr := os.Stat(filepath.Join(store, "bin", name))
+		if err != nil || statErr != nil || string(b) != want || i.Mode().Perm() != 0o500 || len(names) != 4 {
+			t.Errorf("%s: %q %v %v, files %q", name, b, err, statErr, names)
+		}
+	}
+}
+
+// runbookScript is one script of the runbook, without its first lines.
+func runbookScript(t *testing.T, begin, end string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "docs/lab/Fence-store.md"))
+	must(t, err)
+	_, script, _ := strings.Cut(string(b), begin)
+	script, _, ok := strings.Cut(script, end)
+	if !ok {
+		t.Fatalf("no script %q in the runbook", begin)
+	}
+	return script
 }
 
 // The scan itself: each planted launch is found, in every kind of file.
@@ -282,7 +477,7 @@ func TestScanFindsPlantedLaunches(t *testing.T) {
 	}
 }
 
-// The spec names every file of the inventory and says that the guard is off.
+// The spec names every file of the inventory.
 func TestTheSpecListsTheLaunchPaths(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "docs/spec/Fence-store.md"))
 	must(t, err)
@@ -296,4 +491,13 @@ func TestTheSpecListsTheLaunchPaths(t *testing.T) {
 			t.Errorf("the spec does not list %s", name)
 		}
 	}
+}
+
+// writeProgram: no child of another test may be forked while the file is open for
+// writing, for that child would hold it open and running it would fail.
+func writeProgram(t *testing.T, path, text string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	must(t, os.WriteFile(path, []byte(text), 0o700)) //nolint:gosec // a program
 }

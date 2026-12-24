@@ -40,10 +40,12 @@ func TestNoProductionPathBuildsATransactionService(t *testing.T) {
 			return err
 		}
 		for word, owner := range map[string]string{
-			"NewTransactionService(":  "internal/fsservice/transaction_service.go",
-			".ClaimTransactionOrder(": "internal/fsservice/transaction_service.go",
-			".ReserveTransaction(":    "internal/fsservice/transaction_planner.go",
-			"origintxn.NewSequencer(": "internal/fsservice/transaction_service.go",
+			"NewTransactionService(":    "internal/fsservice/transaction_service.go",
+			"ResumeTransactionService(": "internal/fsservice/transaction_recovery.go",
+			".ClaimTransactionOrder(":   "internal/fsservice/transaction_service.go",
+			".ReserveTransaction(":      "internal/fsservice/transaction_planner.go",
+			"origintxn.NewSequencer":    "internal/fsservice/transaction_service.go",
+			"origintxn.NewSuccessor":    "internal/fsservice/transaction_recovery.go",
 		} {
 			if strings.Contains(string(source), word) && filepath.ToSlash(rel) != owner {
 				t.Errorf("%s uses %s", rel, word)

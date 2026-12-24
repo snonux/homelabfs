@@ -45,7 +45,7 @@ func (c *clientWorld) producerAt(i int, disk closurestore.Backend, slots uint64)
 	if lister == nil {
 		lister = c.copies
 	}
-	p, err := newClientCheckpointer(c.nodes[i].r, ClientCheckpoints{Backend: disk, Slots: slots, Interval: time.Millisecond}, c.watched(lister), noPromise)
+	p, err := newClientCheckpointer(c.nodes[i].r, ClientCheckpoints{Backend: disk, Space: roomy, Slots: slots, Interval: time.Millisecond}, c.watched(lister), noPromise)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestClientCheckpointBrokenDisk(t *testing.T) {
 // bound; a good pass ends that.
 func TestClientCheckpointBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}}, nil, noPromise)
+		p, err := newClientCheckpointer(&Replication{roles: &roleState{}}, ClientCheckpoints{Backend: untouchable{}, Space: roomy}, nil, noPromise)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -999,7 +999,7 @@ func TestCatchUpInventory(t *testing.T) {
 func TestStartClientCheckpointsRefuses(t *testing.T) {
 	c := newClientWorld(t, 8950, time.Second)
 	start := func(n *Node, edit func(*ReplicationConfig)) error {
-		cfg := ReplicationConfig{Client: &ClientOptions{Checkpoints: &ClientCheckpoints{Backend: untouchable{}, Interval: time.Hour}}, Promises: &PromiseOptions{}}
+		cfg := ReplicationConfig{Client: &ClientOptions{Checkpoints: &ClientCheckpoints{Backend: untouchable{}, Space: roomy, Interval: time.Hour}}, Promises: &PromiseOptions{}}
 		edit(&cfg)
 		return n.startCheckpoints(cfg)
 	}
@@ -1007,6 +1007,7 @@ func TestStartClientCheckpointsRefuses(t *testing.T) {
 		"no promise floor":   func(r *ReplicationConfig) { r.Promises = nil },
 		"the gated producer": func(r *ReplicationConfig) { r.Checkpoints = &CheckpointOptions{} },
 		"no backend":         func(r *ReplicationConfig) { r.Client.Checkpoints.Backend = nil },
+		"no space":           func(r *ReplicationConfig) { r.Client.Checkpoints.Space = nil },
 		"negative interval":  func(r *ReplicationConfig) { r.Client.Checkpoints.Interval = -1 },
 	} {
 		if n := (&Node{repl: c.nodes[roleA].r}); start(n, edit) == nil || n.checkpoints != nil {
