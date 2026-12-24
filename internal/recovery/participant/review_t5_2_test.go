@@ -24,7 +24,7 @@ import (
 )
 
 // Review of ad5-t5, second round, bfafee9d with main merged in (REVIEW-ad5-t5-2.md on ad5-review-t5-2). A test
-// named "Shows" passes while its finding is open, and says so when it is cured.
+// named "Shows" passes while its finding is open; the others of the findings were turned round with the cure.
 
 // attemptAt is a request of another attempt, with counters of its own.
 func attemptAt(t testing.TB, attempt byte, step uint16, to record.Launch, counter uint64) Request {
@@ -39,8 +39,8 @@ func attemptAt(t testing.TB, attempt byte, step uint16, to record.Launch, counte
 }
 
 // Finding 1. The controller has CLOSED(P). The node starts again and cannot read that answer. P is on its disk and
-// closes the authority, but the rights admit work: NewNode does not ask the promise store.
-func TestReviewT52ShowsRightsOpenUnderAKeptPromise(t *testing.T) {
+// closes the authority, so no right admits work.
+func TestReviewT52NoRightIsOpenUnderAKeptPromise(t *testing.T) {
 	first, later := launch(nodeC, life1), launch(nodeC, life2)
 	for _, how := range []string{"damaged", "older copy of the answers", "power cut before the answer"} {
 		disk := newDisk(t, 1, vfs.Lose)
@@ -71,8 +71,8 @@ func TestReviewT52ShowsRightsOpenUnderAKeptPromise(t *testing.T) {
 		if d.closed() != 2 {
 			t.Fatalf("%s: the promise closes %d of 2", how, d.closed())
 		}
-		if d.open() == 0 {
-			t.Errorf("%s: cured; turn this test round", how)
+		if d.open() != 0 {
+			t.Errorf("%s: %d rights open", how, d.open())
 		}
 	}
 }
@@ -83,7 +83,8 @@ func (attested) Verify(fence.Attestation) error { return nil }
 
 // Finding 2. D3 of C's first launch is in the controller's log; its file is damaged. The daemon of C starts again. The
 // controller cannot ask it, so it closes the first launch by exclusion, as the spec wants for a missing answer. Its close set is
-// complete, and the later launch still chooses under the old authority, without a promise on its disk.
+// complete, and the later launch still chooses under the old authority, without a promise on its disk. This stays so
+// here: that a restarted node serves nothing, and C4 counts the later launch, are rules outside this package.
 func TestReviewT52ShowsACompleteCloseWithAnOpenGate(t *testing.T) {
 	for _, damaged := range []bool{true, false} {
 		first, later := launch(nodeC, life1), launch(nodeC, life2)
@@ -263,9 +264,9 @@ func copyDir(t *testing.T, from, to *faultFS, dir string) {
 	}
 }
 
-// Finding 3. "No answer yet" is one error for what ends when etcd is back and for what never ends. A registry revision that is
+// Finding 3. What ends when etcd is back and what never ends have two names, the same at C1 and C2. A registry revision that is
 // too low stays so for this attempt, also when it is asked again and by the next launch.
-func TestReviewT52ShowsARefusalForGoodLooksLikeAWait(t *testing.T) {
+func TestReviewT52ARefusalForGoodIsNoWait(t *testing.T) {
 	first := launch(nodeC, life1)
 	auth := authority(0x20)
 	only := func(r Request) Request {
@@ -291,9 +292,10 @@ func TestReviewT52ShowsARefusalForGoodLooksLikeAWait(t *testing.T) {
 	handle(t, d, revision(only(attemptAt(t, 8, StepPromise, first, 2)), 4))
 	low := revision(only(attemptAt(t, 9, StepPromise, first, 5)), 3)
 	var forGood error
-	for range 3 {
-		if _, forGood = d.node.Handle(t.Context(), low); !errors.Is(forGood, ErrNoAnswer) {
-			t.Fatalf("cured? turn this test round: %v", forGood)
+	for i := range 4 {
+		low.Key.Code = []uint16{StepPromise, StepRights}[i%2]
+		if _, forGood = d.node.Handle(t.Context(), low); !errors.Is(forGood, ErrNever) || errors.Is(forGood, ErrNotYet) {
+			t.Fatalf("for good: %v", forGood)
 		}
 		d, _ = startOver(t, disk, first, &etcd{}, auth)
 	}
@@ -304,16 +306,13 @@ func TestReviewT52ShowsARefusalForGoodLooksLikeAWait(t *testing.T) {
 	grants.down = true
 	wait := only(attemptAt(t, 9, StepPromise, first, 2))
 	_, waits := d.node.Handle(t.Context(), wait)
-	if !errors.Is(waits, ErrNoAnswer) {
+	if !errors.Is(waits, ErrNotYet) || errors.Is(waits, ErrNever) {
 		t.Fatal(waits)
 	}
 	wait.Key.Code = StepRights
 	_, atRights := d.node.Handle(t.Context(), wait)
-	if atRights == nil {
-		t.Fatal("C2 without etcd")
-	}
-	if errors.Is(atRights, ErrNoAnswer) {
-		t.Error("C2 waits with ErrNoAnswer too: that part is cured")
+	if !errors.Is(atRights, ErrNotYet) || errors.Is(atRights, ErrNever) {
+		t.Fatalf("C2 without etcd: %v", atRights)
 	}
 	t.Logf("for good:     %v", forGood)
 	t.Logf("until etcd:   %v", waits)
@@ -322,47 +321,45 @@ func TestReviewT52ShowsARefusalForGoodLooksLikeAWait(t *testing.T) {
 	handle(t, d, wait)
 }
 
-// Finding 3, second part. One predecessor has two volumes. The floor of one explains the refusal, but the promise store
-// names the other, so a promise that is superseded gets no answer. With the volumes the other way round it gets one.
-func TestReviewT52ShowsTheVolumeOrderDecidesTheAnswer(t *testing.T) {
+// Finding 3, second part. One predecessor has two volumes. The floor of one explains the refusal, the other has a
+// higher registry revision. The promise is superseded, whichever volume comes first.
+func TestReviewT52TheVolumeOrderDoesNotDecideTheAnswer(t *testing.T) {
 	first := launch(nodeC, life1)
-	outcome := map[byte]error{}
 	for _, high := range []byte{0x20, 0x21} { // the volume whose floor is above the promise
 		both, one := authority(0x20), authority(0x21)
 		both.Volumes = append(both.Volumes, one.Volumes...)
 		single := map[byte]record.NormalAuthority{0x20: authority(0x20), 0x21: one}
 		single[0x20].Volumes[0].Configuration = id(0x22) // another authority than both
 		d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, both, single[0x20], single[0x21])
-		keep := func(a record.NormalAuthority, attempt byte, revision, counter uint64, step uint16) error {
+		keep := func(a record.NormalAuthority, attempt byte, revision, counter uint64) Result {
 			h := hashOf(t, a)
 			b, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(attempt), PredecessorAuthority: h, RegistryRevision: revision,
 				Epoch: counter, Term: counter, Exclusions: []record.NormalRef{ref(nodeA, 1)}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := attemptAt(t, attempt, step, first, counter)
+			r := attemptAt(t, attempt, StepPromise, first, counter)
 			r.Closes = []Close{{Predecessor: h, Promise: b}}
-			_, err = d.node.Handle(t.Context(), r)
-			return err
+			return handle(t, d, r).Results[0]
 		}
 		for v, a := range single {
 			revision, counter := uint64(4), uint64(2)
 			if v == high {
 				revision, counter = 1, 9
 			}
-			if err := keep(a, v, revision, counter, StepPromise); err != nil {
-				t.Fatal(err)
+			if got := keep(a, v, revision, counter); got.Outcome != Done {
+				t.Fatalf("%+v", got)
 			}
 		}
-		outcome[high] = keep(both, 9, 3, 5, StepPromise)
-	}
-	if outcome[0x20] != nil || !errors.Is(outcome[0x21], ErrNoAnswer) {
-		t.Fatalf("cured? turn this test round: %v", outcome)
+		if got := keep(both, 7, 3, 5); got.Outcome != Superseded || got.Epoch != 9 || got.Term != 9 {
+			t.Fatalf("volume %x above the promise: %+v", high, got)
+		}
 	}
 }
 
-// Finding 4. Two promises of a size that is allowed do not fit into one answer. The node keeps both, stops its rights and can never say so.
-func TestReviewT52ShowsAnEffectWithoutAnyAnswer(t *testing.T) {
+// Finding 4. Two promises of a size that is allowed do not fit into one answer. The node says so
+// for good, and has neither kept one nor stopped a right.
+func TestReviewT52NoEffectWithoutAnAnswer(t *testing.T) {
 	first := launch(nodeC, life1)
 	disk := newDisk(t, 1, vfs.Lose)
 	d := start(t, disk, first)
@@ -386,8 +383,8 @@ func TestReviewT52ShowsAnEffectWithoutAnyAnswer(t *testing.T) {
 	}
 	for range 2 {
 		_, err := d.node.Handle(t.Context(), r)
-		if !errors.Is(err, ErrCorrupt) || d.open() != 0 || d.closed() != 2 {
-			t.Fatalf("cured? turn this test round: %v, %d open, %d closed", err, d.open(), d.closed())
+		if !errors.Is(err, ErrNever) || d.open() != 2 || d.closed() != 0 {
+			t.Fatalf("%v, %d open, %d closed", err, d.open(), d.closed())
 		}
 	}
 }

@@ -195,7 +195,8 @@ func TestReviewT5RefusalsAreChecked(t *testing.T) {
 }
 
 // Finding 6. What an older build does with what a newer one left. A new version or a new step blocks its attempt, by
-// an error of its own. A mark that is no answer's name refuses the store. A new directory it does not see.
+// an error of its own. A mark that is no answer's name refuses the store, and so does the directory
+// of another version, by the error for a newer build.
 func TestReviewT5ANewerBuildLeftSomething(t *testing.T) {
 	good, err := EncodeAnswer(rightsAnswer(t))
 	if err != nil {
@@ -221,7 +222,10 @@ func TestReviewT5ANewerBuildLeftSomething(t *testing.T) {
 		"major version":           {other + "/" + answerName, sealAgain(major), nil, &eight},
 		"step":                    {answerDir() + "/s00035.hfsntpa", sealAgain(step), nil, &nine},
 		"unfinished file of it":   {answerDir() + "/s00035.hfsntpa.tmp", step[:40], nil, nil},
-		"another top directory":   {"participant-v2/" + cluster.String() + "/x", good, nil, nil},
+		"another top directory":   {"participant-v2/" + cluster.String() + "/x", good, ErrNewer, nil},
+		"a file of that name":     {"participant-v12", good, ErrNewer, nil},
+		"a copy that was put by":  {"participant-v1.old/x", good, nil, nil},
+		"somebody else's":         {"participants/x", good, nil, nil},
 		"mark in the directory":   {Directory + "/format-2", []byte("2"), ErrCorrupt, nil},
 		"mark beside the answers": {answerDir() + "/format-2", []byte("2"), ErrCorrupt, nil},
 	} {

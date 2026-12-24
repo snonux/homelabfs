@@ -14,6 +14,8 @@ import (
 // volume of the predecessor.
 type PromiseStore interface {
 	Promise(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, grants promise.GrantReader) (promise.Result, error)
+	// Closed is nil only while the floor lets the authority act. It never waits.
+	Closed(record.NormalAuthority) error
 }
 
 // Flusher serializes after work already handed to an asynchronous append
@@ -58,12 +60,17 @@ func NewParticipant(cfg ParticipantConfig) (*Participant, error) {
 }
 
 // Admit starts one append, sync or receipt under the predecessor. It is
-// refused once a close began. done must be called exactly once.
+// refused once a close began, and while the promise floor closes the
+// predecessor or cannot judge it: the promise may have come before a restart,
+// or for another authority over the same volume. done must be called exactly once.
 func (p *Participant) Admit() (done func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.stopped {
 		return nil, fmt.Errorf("%w: %s is closing", ErrGated, p.cfg.Domain.Key)
+	}
+	if err := p.cfg.Store.Closed(p.cfg.Predecessor); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrGated, p.cfg.Domain.Key, err)
 	}
 	p.inflight++
 	var once sync.Once

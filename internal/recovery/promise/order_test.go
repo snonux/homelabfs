@@ -25,7 +25,7 @@ func TestOrderTable(t *testing.T) {
 	}{
 		{"both higher", 8, 11, 21, 3, Accepted, 11, 21},
 		{"registry higher", 8, 11, 21, 4, Accepted, 11, 21},
-		{"registry lower", 8, 11, 21, 2, Superseded, 10, 20},
+		{"registry lower", 8, 11, 21, 2, LowRevision, 10, 20},
 		{"epoch only higher", 8, 11, 20, 3, Superseded, 10, 20},
 		{"term only higher", 8, 10, 21, 3, Superseded, 10, 20},
 		{"crossing", 8, 12, 19, 3, Superseded, 10, 20},
@@ -38,7 +38,7 @@ func TestOrderTable(t *testing.T) {
 			s := base(t)
 			p := promiseFor(t, pred, c.tr, c.e, c.term, c.rr)
 			r := mustPromise(t, s, pred, p, nil, c.want)
-			if c.want == Superseded && (r.Epoch != 10 || r.Term != 20) {
+			if (c.want == Superseded || c.want == LowRevision) && (r.Epoch != 10 || r.Term != 20) {
 				t.Fatalf("superseded reports (%d,%d)", r.Epoch, r.Term)
 			}
 			if c.want == Conflict && len(r.Existing) == 0 {

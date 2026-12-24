@@ -19,6 +19,8 @@ import (
 // ownFrames stands for the node's own stream: nothing pending, one last frame.
 type ownFrames struct{ last record.NormalRef }
 
+func (o ownFrames) MaxPending() int { return 0 }
+
 func (o ownFrames) Preserve(context.Context) ([]record.NormalRef, takeover.RAM, error) {
 	return nil, takeover.RAMEmpty, nil
 }
