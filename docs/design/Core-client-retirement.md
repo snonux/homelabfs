@@ -4,7 +4,7 @@
 > mutations and 128 objects per authority fall: what goes when and by whose word, what a
 > retired claim still answers, the ID ledger, checkpoint and Restore, failures, limits,
 > and eight sub-slices with their tests. A full ledger ends all writing on a volume, without a way
-> out: for tests only until sessions have a floor. Design; 6c0 alone is built, on its own branch.
+> out: for tests only until sessions have a floor. Design; what is built, Core-client-io.md says.
 > **When:** before changing `Store.Retire`, `memory.Recipient.Release`, the claim ledger,
 > the baseline format or the checkpoint producer's use by clients. **Sections:** Three
 > findings; What is retired and by whose word; What a retired claim still answers; The
@@ -59,8 +59,9 @@ authority over an old store, waits for 6e). Sub-slice 6c0 does it, and retires n
   its predecessor's (without it nobody can verify the manifest), the baseline and, last, `CURRENT`
   were read back from the disk and verified, in this lifetime. That happens
   after each publication and for the one found at the first open. One that fails is reported, and
-  the next slot makes a new one due: the view still has every claim, so it replaces the
-  damaged file completely. 6c5 reads it back once more right before it retires.
+  the next slot makes a new one due: the view still has every claim, so the new one has all that
+  the damaged one had (from 6c4 on see D6, "Claims written once"). 6c5 reads it back once more right
+  before it retires.
 - *F2: the pause is blind.* Only a failure that began to write doubles the pause; "a slot is
   under way", "the copy is behind" and "no catch-up round yet" wrote nothing and
   are tried again after one interval. And with 32 published slots that no proven checkpoint has,
@@ -168,6 +169,7 @@ hash of the first one. If not, that session ends and nothing is invented.
 | A new holder asks for the next slot | nothing special: its grant names the visible cut, which is kept | view |
 | A reader names an old cut (`AtLeast`) | served from the visible cut, as today. An unknown serial or another cut under this serial: `Invalid` | table |
 | A reader in the middle of a read | goes on with its version: it is pinned, at most 8, already in the budget | view |
+| The frame of a request that was refused for room (6c3), a second time | it would be new: A keeps no ID for a refused request (D2), and the grant would go to an O that has forgotten the operation, so the slot would stay open. It cannot happen today: O sends a REQUEST once, on one session. **The clients' own request IDs change that**, so whoever builds them must close this first | nothing |
 | B or C catch up | from the journals; retirement took no frame | disk |
 | A node with a **new launch** (6d) repeats frames of its old one | refused: they are another sender's. Nobody answers for the old launch any more; its call ended in doubt with it | session |
 
@@ -248,14 +250,26 @@ A checkpoint at K must carry:
 | The receipt floor of the image, zero before 6c6 | ledgers section |
 | Coverage, predecessor | manifest, as today |
 
-**Claims written once.** Each checkpoint writes one artifact with the claims after the
-predecessor's K and names it together with the earlier ones. *For each authority* the ranges must join
+**Claims written once.** Each checkpoint writes one artifact with the claims after the K of the
+last **proven** checkpoint and names it together with the earlier ones of that one (D6). Not after the
+predecessor's K: that checkpoint may be the damaged one. Example: 16 is proven, the
+artifact for 17 to 32 of the checkpoint at 32 is damaged, slot 33 comes. The new artifact has 17 to 33,
+other bytes and so another name, and the manifest names 1 to 16 and 17 to 33. The damaged file is named no
+more. With "after the predecessor's K" the producer would need 17 to 32 from it and refuse for ever, although
+the view has these claims. That it still has them is certain: only a proven checkpoint retires.
+Without a proven one the range starts at 1. In a new lifetime of the
+producer the current checkpoint is proven first; if it fails, the last proven one is looked for back along the
+predecessors, each read back whole. If none is found and the view has retired claims already, the producer
+stops and says so: nobody else has them. The manifest's predecessor stays the current checkpoint in any case.
+
+*For each authority* the ranges must join
 without a gap from 1 to its last slot, and for the current one that is K; that is the rule "every slot has
 its claim" of 6b, now checked over ranges. The next authority starts again at slot 1, so a range without
 its authority would need another format as soon as 6e puts two into one chain. The order of the authorities is
 that of the fence lineage. IDs and objects of the ledger go over to the next authority unchanged; they belong
 to no range. The producer takes new claims only from the view and earlier ones only from artifacts
-that it read and verified in this lifetime.
+that it read and verified in this lifetime. The check of the ranges compares with the proven checkpoint's; the
+slot chain in the manifest still follows the predecessor.
 
 `Publish` moves CURRENT only if every artifact is durable. It sees only what the manifest
 names, so 6c4 hands it the claim artifacts as well. Until resync copies them too, a baseline of
@@ -299,7 +313,7 @@ version 1 writes that one's claims into its first artifact.
 | Memory role releases | no message is involved | RAM is gone anyway; the frames are on O's and A's disk | needs no disk |
 | Claim artifact and baseline written | none | unnamed files stay; CURRENT is the old one | the pass fails; nothing is retired |
 | CURRENT moves | none | old or new, both complete | `ErrUncertain`: the store refuses everything, and this pass retires nothing. The next pass opens it again, in the same lifetime. That is safe: `Open` syncs the directory before it reads `CURRENT`, so what it finds is durable, and it is proven anew |
-| Read back and verified, `CURRENT` too | none | nothing retired yet | a wrong byte: not proven, nothing retired; the next slot replaces it. With a full view there is none, see "When the view is full" |
+| Read back and verified, `CURRENT` too | none | nothing retired yet | a wrong byte: not proven, nothing retired; the next slot makes a whole new one (D6). With a full view there is none: the files are put back (D7) |
 | Marks and `Retire` | none | RAM only; the checkpoint is on the disk | needs no disk |
 | `Publish` after an accepted result | none | A is fenced after a restart, as today | needs no disk. It fails behind a long read: the slot stays selected and its holding stays (D1); O's repeat ends it |
 | Table answers a repeated result | the answer is lost: O repeats on the next session, same answer | A is fenced after a restart; O stays in doubt, as today (6e) | needs no disk |
@@ -331,8 +345,36 @@ short. The producer looks once a minute, too seldom for that:
 - *A damaged checkpoint at the last slot of a full view* is not cured by that: nothing newer can replace it,
   and the producer only reads it again. Then the writes stop, and nothing is lost: the view has every
   claim. It needs a disk that takes a checkpoint, damages it, and did not deliver a proven one in the 31 slots
-  before. **To be cured in 6c5, before it retires anything:** the producer may write a second
-  checkpoint at the same cut, with a new ID, after the last *proven* one. Until then it is reported.
+  before. **To be cured in 6c5, before it retires anything** (D7), see below. Until then it is reported.
+
+**The cure (D7): the store puts the right bytes back under the name.** A second checkpoint at the same cut with
+a new ID does not help. The ID is in the manifest alone; the baseline and the claim artifact of the same
+cut have the same bytes and so the same name, and `Put` finds the damaged file there and refuses. Nor
+could it follow the last proven one, since `Publish` takes only a successor of the current checkpoint.
+Instead:
+
+- `Put`, and `Publish` for a manifest (also of the current checkpoint, where it does nothing today), compare
+  an existing file. If its bytes do **not** match
+  its name, the store writes the caller's bytes to a temporary file, syncs it, renames it over the
+  name and syncs the directory. If they match, nothing is written.
+- It is safe because the name fixes the content: the caller's bytes are hashed first and are the only
+  ones that may stand there. A reader finds the damaged file or the right one, never a mixture. A failed rename is
+  `ErrUncertain`, as always.
+- Only bytes that were *read* and differ (also a wrong length) allow it. A read error is no proof: the
+  file stays, and the pass fails. A wrong mode, a second link or another kind of file also stays refused: that is
+  not the disk's damage.
+- The current checkpoint stays the current one, with its ID and predecessor: the producer makes the
+  same artifacts from the view again, puts them, and proves that checkpoint anew. Baseline and claims at a cut
+  must therefore encode to the same bytes each time (they do today; a test holds it). If the bytes
+  come out with another name, nothing is replaced and the producer reports it.
+- A damaged `CURRENT` has no such name. It is written again from the current checkpoint that the open
+  store knows, once its files are proven. After a restart that knowledge is gone: the store stays shut, as today.
+- *Only while the view still has every claim that the file holds.* The producer never asks for it for an
+  artifact from before the last proven checkpoint. An old artifact stays as decided under "Restore".
+- The damaged bytes are gone then. The log first names the file, its length and the hash that it had.
+  Today's rule "never replaced" in Checkpoints-W3-producer.md changes with this, for this one case, and so does the
+  test that holds it.
+
 - If the view is full while a pass is running or due, a new request gets `Unavailable`
   **before any grant**: it had no effect and may be tried again. `Machine.DenyQueued` does that.
 - If the last pass failed, it gets `NoSpace` as today: waiting may not help. A's log and
@@ -370,8 +412,8 @@ how A stores what it knows, not what it answers; 6c1 lies below the key of the c
 (`all_origin_client_io`, off by default). The ledger's 32,768 of 6c3 come only with the new key. 6c0 changes
 the producer of 6b, below its key. 6c0 to 6c4 lift no limit.
 
-The review of this page (findings D1 to D5) is worked in: D1 in 6c2, D2 in 6c3, D3 and D5 in the format
-of 6c4, D4 in 6c5. None touches 6c1.
+The two reviews of this page (findings D1 to D7) are worked in: D1 in 6c2, D2 in 6c3, D3, D5 and D6 in
+6c4, D4 and D7 in 6c5. None touches 6c1.
 
 **6c0: a checkpoint one may rely on.** F1 to F4 of the review of 6b. Retires nothing.
 - `TestClientCheckpointProven`, `TestClientCheckpointProvesThePointer`: one changed byte in the baseline,
@@ -420,6 +462,9 @@ of 6c4, D4 in 6c5. None touches 6c1.
 - `TestProducerWithoutTheKeyOverV2`: it refuses the store by name and writes nothing; 6b's format could not
   carry the earlier claims. The status says that the key is missing.
 - `TestClaimArtifactMissing`, `TestClaimArtifactOtherBytes`, `TestClaimRangesGap`: publishing and Restore refuse.
+- `TestClaimRangeAfterTheLastProven` (D6): proven at 16, the artifact of 17 to 32 damaged, slot 33: the new one has
+  17 to 33, is proven, and Restore works from it. The same with two damaged checkpoints in a row, with none
+  proven yet, and with a new lifetime of the producer in between.
 - `TestClaimRangesOfTwoAuthorities` (D5): both start at slot 1 in one chain; a gap in either is refused.
 - `TestRestoreDropsReceiptsUpToK` (D3): the rule in the format, tried with a floor that the test sets.
 - `TestCheckpointCostStaysFlat`: a checkpoint writes the new claims only, at slot 32 and at 320.
@@ -433,7 +478,11 @@ of 6c4, D4 in 6c5. None touches 6c1.
 - `TestRetireComparesTheWholeClaim` (D4): the same stage with another result, certificate, evidence or source, and
   another image at K: each is a contradiction.
 - `TestRetireAfterReopenedStore`: `ErrUncertain`, the store opened again and proven, then it retires.
-- `TestClientCheckpointAgainAtTheSameCut`: a damaged checkpoint at the last slot of a full view is replaced.
+- `TestClientCheckpointAgainAtTheSameCut` (D7): a damaged baseline, claim artifact, manifest or `CURRENT` of the
+  checkpoint at the last slot of a full view: it is whole and proven again without a new slot, and then it retires.
+- `TestPutReplacesDamagedBytes` (D7): only other bytes than the name says; a read error, a wrong mode, a second link and
+  whole bytes change nothing; a failure and a kill at each step leave the damaged file or the right one.
+- `TestCheckpointBytesAreTheSameAgain`: baseline and claims of one cut, encoded twice, have the same names.
 - `TestOldClaimArtifactDamaged`: publishing stops, file and range are named, nothing is written again.
 - Each pass reads every artifact back: measured at 1,000 mutations.
 - `TestRetireWaitsForTheMemoryRole`, `TestRetireBesideAnOpenSlot`, `TestRetireContradictionStops`.
@@ -477,7 +526,9 @@ Each is the one that fails closed or does less.
   announced early, and the number comes only with the key.
 - Memory is released for *published* slots only; the evidence is compared whole, not by the claim's digest.
 - The acceptance is built again from the table and checked by its hash; no answer needs the disk.
-- A damaged old claim artifact stops A; it is not written again.
+- A damaged old claim artifact stops A; it is not written again. Damaged files of the newest checkpoint are,
+  as long as the view has all they hold.
+- A read error is not damage: nothing is replaced for it.
 - A node that never wrote is not left out of a checkpoint.
 - `Unavailable` only when a retirement is under way; otherwise today's `NoSpace`.
 - The table is per authority and in RAM; it is no new file.
