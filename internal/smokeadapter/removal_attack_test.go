@@ -121,6 +121,15 @@ func (r *removal) neighbours(t *testing.T) string {
 
 func (r *removal) left() bool { return r.exists(volumeAt) || r.exists(r.control()) }
 
+// every is the distance between the turns that are tried: n, which keeps the package within the
+// limit of the quick set, or with HFS_ALL_KILLS=1 each of them, which takes some two minutes.
+func every(n int) int {
+	if os.Getenv("HFS_ALL_KILLS") != "" {
+		return 1
+	}
+	return n
+}
+
 const killScript = `kill -9 $PPID; exit 1`
 
 func TestRemovalAttacks(t *testing.T) {
@@ -139,8 +148,8 @@ func TestRemovalAttacks(t *testing.T) {
 }
 
 // The first try is killed at any turn, the second at any of its own; the third ends it. At
-// each kill the volume has its mark as long as anything in it is left. Every ninth pair is
-// here; the review ran all of them once.
+// each kill the volume has its mark as long as anything in it is left. Without
+// HFS_ALL_KILLS a sample of the pairs.
 func killedTwice(t *testing.T) {
 	r := removable(t)
 	beside := r.neighbours(t)
@@ -153,14 +162,14 @@ func killedTwice(t *testing.T) {
 		}
 	}
 	pairs := 0
-	for first := 0; ; first++ {
-		for second := first % 9; ; second += 9 {
+	for first := 0; ; first += every(2) {
+		for second := first * 5 % every(18); ; second += every(18) {
 			what := "killed at " + strconv.Itoa(first) + " and " + strconv.Itoa(second)
 			r.whole(t)
 			r.when(t, first, killScript)
 			r.send(t, nil)
 			if !r.fired(t) {
-				if first < 15 || pairs < 10 {
+				if first < 15 || pairs < 3 {
 					t.Errorf("only %d turns, %d pairs: this tests too little", first, pairs)
 				}
 				return
@@ -211,7 +220,7 @@ func secondRunMeanwhile(t *testing.T) {
 	beside := r.neighbours(t)
 	r.secondLine(t)
 	locked, finished := 0, 0
-	for turn := 0; ; turn++ {
+	for turn := 0; ; turn += every(4) {
 		r.whole(t)
 		r.when(t, turn, `sh "$T/second" >"$T/second.out" 2>&1 </dev/null; ls -d "$T/`+volumeAt+`" "$T/`+r.control()+`" >"$T/second.left" 2>/dev/null`)
 		one := r.send(t, nil)
@@ -253,7 +262,7 @@ func secondRunMeanwhile(t *testing.T) {
 func secondRunAndKill(t *testing.T) {
 	r := removable(t)
 	beside := r.neighbours(t)
-	for turn := 0; ; turn += 3 {
+	for turn := 0; ; turn += every(5) {
 		r.whole(t)
 		r.when(t, turn, `kill -9 $PPID`)
 		r.send(t, nil)
