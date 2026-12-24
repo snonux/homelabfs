@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -41,13 +42,13 @@ func (w *releaseWorld) onDisk(refs []record.NormalRef) (n int) {
 	return n
 }
 
-// tornTailOpen is why three cases of TestR9d56c2TornTailAfterARelease are skipped: finding
-// U1 is a step of its own, before slice 6c5. Whoever builds it removes this skip.
-const tornTailOpen = "U1 is open: a torn last frame closes A's whole copy; to be cured before 6c5 (docs/design/Core-client-release.md)"
-
 // Slot 1 is released. Then A is killed, or loses its power, within the write of the
 // next frame into its copy, once for each of the disk's ways to lose what was not
 // synced. The bytes of slot 1 must be on A's disk, and A must be able to use them.
+//
+// "power, torn" leaves a few bytes that turn to zeros within the magic. That is not surely
+// the beginning of a frame, so U1's cure refuses the copy, as the single server refuses
+// such a journal. The bytes of slot 1 stay on the disk.
 func TestR9d56c2TornTailAfterARelease(t *testing.T) {
 	for _, k := range []struct {
 		name   string
@@ -56,9 +57,6 @@ func TestR9d56c2TornTailAfterARelease(t *testing.T) {
 	}{{"killed", false, vfs.Config{}}, {"power, all lost", true, vfs.Config{}},
 		{"power, the name kept", true, vfs.Config{NamespaceLoss: vfs.Keep}}, {"power, torn", true, vfs.Config{Seed: 3, DataLoss: vfs.Tear, NamespaceLoss: vfs.Keep}}} {
 		t.Run(k.name, func(t *testing.T) {
-			if k.name != "power, all lost" {
-				t.Skip(tornTailOpen)
-			}
 			w := newReleaseWorld(t, 64000)
 			w.disk = newStoreDisk(t, k.config)
 			w.reopen()
@@ -86,6 +84,15 @@ func TestR9d56c2TornTailAfterARelease(t *testing.T) {
 			_, refs := w.framesOf(1)
 			if n := w.onDisk(refs); n != len(refs) {
 				t.Errorf("%d of %d released frames are on A's disk", n, len(refs))
+			}
+			if k.name == "power, torn" {
+				if err := w.rcv.Holds(t.Context(), refs...); !errors.Is(err, receiver.ErrCopyUnusable) || len(w.rcv.SetAside()) != 0 {
+					t.Errorf("not refused: %v, set aside %v", err, w.rcv.SetAside())
+				}
+				if err := w.feed(roleC, nil); !errors.Is(err, segment.ErrCorrupt) {
+					t.Errorf("the refused copy: %v", err)
+				}
+				return
 			}
 			// What a recovery would read: the scan that takes nothing but the disk.
 			local, err := segment.ReadOriginLocal(t.Context(), replicaTree{w.disk.Simulator}, refs[0].Stream, trimLimits)

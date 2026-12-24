@@ -46,27 +46,54 @@ that it released. A frame that the evidence of a resolved slot names is therefor
 are those of the [retention](../spec/Checkpoints-W3-daemon-wiring.md), which need a checkpoint that
 covers the frames; a release adds no reason to trim.
 
-**Before 6c5: a torn end must not close the copy (U1, decided, not built).** If A is killed while its copy
-takes a later frame, the copy does not open again, and `Holds` refuses the released frames in it although they
-are whole on the disk. Until 6c5 A's frame store still has them; after it A's copy is one of only two
-places. So this is a step of its own, and 6c5 does not start without it:
+## A copy whose last frame was cut off
 
-- *What is whole counts.* At the open, the frames of the open instance before the torn end are checked one by
-  one (length, checksum, sequence, predecessor), and file and directory are synced again. Then
-  they are served by `Holds` and counted in the copy's end, as after a clean stop.
-- *The torn end is never a frame.* It is not served, counted, confirmed to its origin or read by a recovery.
-- *Nothing acknowledged is cut.* A frame is confirmed only after its sync, so a file that is too short was
-  never confirmed. Only the last one can be. It is set aside under another name, not deleted, and A's log says so; the origin,
-  which still has the frame, sends it again.
-- *Full length, wrong bytes* can be a power loss or a confirmed frame that went bad later, and after a restart A
-  cannot tell. So the frames before it are served, but it is reported as damage until the origin sends the
-  frame of that very sequence; only then is the bad file set aside and the good one written.
-- *Anything behind the bad frame* is damage in the middle: what is before it is served, and the copy takes no new
-  frame and says so.
-- *Setting aside is itself a step that can be killed:* rename, then sync the directory, then take new frames. A second
-  open after a kill at any of them comes to the same result.
-- *Its test exists:* `TestR9d56c2TornTailAfterARelease`, skipped as `tornTailOpen` in its three torn cases.
-  Also needed: a kill at each step of the setting aside, damage in the middle, and O's own stream unchanged.
+Built (finding U1), for every receiver and without a key. A kill or a power cut within the write of a
+copy's last frame closed the whole copy: `Holds` refused the released frames in it, although they are whole
+on the disk, and it took no frame any more. `segment.OpenCutCopy` opens it again. The rules are those of the
+[torn tail repair](Torn-tail-repair.md#conditions); the move is `ReleaseOriginTornTail`.
+
+- *What is whole counts.* Every frame before the end is read and checked and the open instance synced anew, as at
+  each open. `Holds` serves them, and the copy ends at the last of them.
+- *What is cut off is never a frame.* It is not served, counted or confirmed. It is moved unchanged to
+  `replica-v3/torn-evidence/`; no code deletes it. A's log says `copy cut short`, with the frame and the path.
+- *No confirmed frame can be in it.* The copy confirms a frame after file and directory are synced, and a kill does
+  not shorten a synced file. The disk is asked all the same: a frame at or below this node's latest checkpoint of the
+  stream stays where it is.
+- *A kill within the repair* leaves the frame in one of the two places. The next open syncs both and comes to the same end.
+  The same frame may be cut at the same byte again.
+
+**Refused as before**, with the old error and not a byte changed: a last frame of full length with wrong bytes, or
+one with zeros for a part of its magic, version, stream or sequence; the beginning of another frame; a whole frame with wrong
+length fields; frames behind it, or one missing before it; a cut frame in a sealed instance; a frame that this
+node confirmed, or another one than confirmed before it; and any cut frame while one of this node's earlier journals does
+not open, because then nobody knows what it confirmed.
+
+**Who learns that the copy is shorter.**
+
+| Who | What it had | What happens |
+|---|---|---|
+| O | nothing for the cut frame. What it heard of the copy's end beyond the last checkpoint is in RAM and never moves its start | sends again from behind this node's last checkpoint; frames that are there are compared and change nothing |
+| C, or A if the copy is B's | nothing: a node reports only its own copy | nothing |
+| This node | the memory role starts empty | its next checkpoint names the end that is there |
+
+**Without any new key** three things change. A copy with a cut end opens, where the catch-up said "journal stream corruption"
+until somebody acted. The open of each copy makes one more look at the disk, for `torn-evidence`. And a node may have that directory.
+A node's *own* stream with a cut end is refused as before: others may have been told of it.
+
+**Limits.** A frame that was confirmed by a reply only, with no checkpoint yet, and whose file was shortened by a
+fault of the disk later, looks the same as a cut one. It is set aside, and O still has it: O lets frames go only on
+checkpoints. If the disk lost synced bytes *and* the checkpoint, the copy just ends earlier, as it did when whole files were lost.
+
+**Still open.** A kill within the write of a *seal*, which ends each instance (4096 frames or 64 MiB in the daemon), refuses the copy as
+before (`TestCutSealIsStillRefused`); 6c5 needs that too. A copy that was resynced and has no frame yet, and the copy of an origin
+that left, are not repaired.
+
+**Tests.** `receiver/cut_test.go`: a cut at every byte of the frame, a power loss at every step of the repair, torn
+writes by seed, each refusal. `TestR9d56c2TornTailAfterARelease`: with released frames; its case `power, torn` leaves zeros within the
+magic and is refused. `TestCatchUpCopyCutShort`: the origin sends the frame again.
+
+## Next
 
 **For 6c5: a slot whose frames were trimmed from A's copy (U3).** `Holds` then gives a plain error, so the slot stays
 in the memory role for ever and is reported at each step. Nothing trims today, and holding is the safe side.

@@ -274,11 +274,19 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		earlier = append(earlier, j.OriginSource)
 	}
 	rcv, err := receiver.Open(ctx, receiver.Config{Backend: c.journals.backend, Self: c.self, Authority: a, Volume: r.volume.Volume,
-		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, Interval: c.o.Interval})
+		Own: r.own.OriginSource, OwnStream: r.own.Stream(), OwnLimits: c.journals.limits, CopyLimits: c.journals.limits, Earlier: earlier, EarlierUnknown: r.unknown != nil, Interval: c.o.Interval})
 	if err != nil {
 		return err
 	}
-	var lost error // all in one report: the log shows only a few of an operation
+	var cut error // all in one report: the log shows only a few of an operation
+	for _, a := range rcv.SetAside() {
+		cut = errors.Join(cut, fmt.Errorf("normalnode: the copy of node %s's journal %s ended within frame %d, %d bytes of it: a write was cut off. That frame was confirmed to nobody; what is there of it is kept as %s. The copy goes on after frame %d, and its creator sends the frame again",
+			a.Stream.Origin, a.Stream.Journal, a.Sequence, a.Length, a.Path, a.Sequence-1))
+	}
+	if cut != nil {
+		c.o.Report("copy cut short", record.UUID{}, cut)
+	}
+	var lost error
 	for _, l := range rcv.Lost() {
 		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
 	}

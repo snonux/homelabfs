@@ -100,15 +100,20 @@ func OpenRollingOriginSource(ctx context.Context, backend Backend, stream record
 }
 
 func newOriginSource(backend Backend, stream record.OriginStream, limit OriginLimits) (*OriginSource, error) {
-	probe := record.NormalRecord{Stream: stream, Sequence: 1, Operation: stream.Journal, Creator: record.Launch{Node: stream.Origin, Incarnation: stream.Journal}, Payload: record.OriginOpen{Segment: stream.Journal, MaximumBytes: 1024}}
-	if _, err := record.EncodeNormal(probe); err != nil {
-		return nil, err
-	}
 	limit, err := limit.normalize()
 	if err != nil {
 		return nil, err
 	}
-	return &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}, nil
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
+	if _, err := record.EncodeNormal(s.probe()); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// probe is a first frame of the stream. It encodes only if the stream is a valid one.
+func (s *OriginSource) probe() record.NormalRecord {
+	return record.NormalRecord{Stream: s.stream, Sequence: 1, Operation: s.stream.Journal, Creator: record.Launch{Node: s.stream.Origin, Incarnation: s.stream.Journal}, Payload: record.OriginOpen{Segment: s.stream.Journal, MaximumBytes: 1024}}
 }
 
 // adopt verifies a planned layout's frames through last (lower runs, the

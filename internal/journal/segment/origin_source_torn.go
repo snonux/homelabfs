@@ -194,10 +194,14 @@ func ClassifyTornTail(torn record.TornTail, asserted []DurableAssertion) TornCla
 // RecoveryOptions.Repair callback. Sealed is the exact Torn entry of a durable
 // LifetimeSeal. Authorize is consulted only after the on-disk evidence matches
 // Sealed and before any change; nil, or an error, refuses the release.
+//
+// Repeated allows the same bytes to be moved again: the copy of a stream can be cut at
+// the same byte of the same frame twice. The file replaces its equal.
 type TornRelease struct {
 	Limits    OriginLimits
 	Sealed    record.TornTail
 	Authorize func(context.Context, record.TornTail) error
+	Repeated  bool
 }
 
 // ReleaseOriginTornTail renames a sealed partial final frame unchanged into
@@ -221,7 +225,7 @@ func ReleaseOriginTornTail(ctx context.Context, backend Backend, stream record.O
 	}
 	evidenceDir := TornEvidenceDirectory(stream)
 	if !done {
-		if err := moveTorn(ctx, backend, stream, release.Sealed); err != nil {
+		if err := moveTorn(ctx, backend, stream, release.Sealed, release.Repeated); err != nil {
 			return nil, err
 		}
 	}
@@ -264,8 +268,8 @@ func locateTorn(ctx context.Context, backend Backend, stream record.OriginStream
 }
 
 // moveTorn performs steps 2-5: private evidence parents, fsync of the partial
-// file, an absent target, and the atomic rename.
-func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, torn record.TornTail) error {
+// file, an absent target (or, with repeated, an equal one), and the atomic rename.
+func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, torn record.TornTail, repeated bool) error {
 	if err := mkdirPrivate(ctx, backend, TornEvidenceDirectory(stream), ErrTornRefused); err != nil {
 		return err
 	}
@@ -275,7 +279,9 @@ func moveTorn(ctx context.Context, backend Backend, stream record.OriginStream, 
 	}
 	target := TornEvidencePath(torn)
 	if _, err := backend.Stat(ctx, target); err == nil {
-		return fmt.Errorf("%w: evidence target exists while the stream file remains", ErrTornRefused)
+		if !repeated || verifyEvidenceAt(ctx, backend, target, torn) != nil {
+			return fmt.Errorf("%w: evidence target exists while the stream file remains", ErrTornRefused)
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
