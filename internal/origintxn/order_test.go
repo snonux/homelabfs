@@ -148,6 +148,7 @@ func orderedWorld(t testing.TB) (*world, *line) {
 // sessions, then the affinity, then the open transactions, and no other run before
 // it ends. Outcomes, answers and generations are those of the engine's own order.
 func TestASuccessorProtectsEverythingAgainInItsFirstRun(t *testing.T) {
+	t.Parallel()
 	c := scenarios[0]
 	points := c.begin(t)
 	open := 0

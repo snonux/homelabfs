@@ -133,6 +133,11 @@ func (s *Store) publish() {
 
 // Open loads every floor in the control root. It fails closed on an
 // unreadable tree; damage inside one volume directory quarantines that volume.
+//
+// It syncs each directory before it trusts the names in it, and refuses if that
+// fails: a process that ended between the rename of an entry and the sync of its
+// directory left a name that a power cut can still take away. A promise answered
+// from such a name would not be on disk (N2).
 func Open(ctx context.Context, root Root, cfg Config) (*Store, error) {
 	if root == nil || !cfg.Cluster.Valid() || !cfg.Generation.Valid() {
 		return nil, fmt.Errorf("%w: store configuration", ErrInvalid)
@@ -270,6 +275,9 @@ func (s *Store) loadTree(ctx context.Context) error {
 			}
 			for _, v := range vols {
 				l := Lineage{c, g, v}
+				if err := s.root.SyncDir(ctx, lineageDir(l)); err != nil {
+					return fmt.Errorf("promise store: %w", err)
+				}
 				st := s.volume(l)
 				st.floor, st.retired, st.quarantined = s.loadVolume(ctx, l)
 			}
@@ -278,9 +286,12 @@ func (s *Store) loadTree(ctx context.Context) error {
 	return nil
 }
 
-// subdirs lists a tree level; every entry must be a directory named by a
+// subdirs syncs and lists a tree level; every entry must be a directory named by a
 // canonical UUID, or the whole load fails closed.
 func (s *Store) subdirs(ctx context.Context, dir string) ([]record.UUID, error) {
+	if err := s.root.SyncDir(ctx, dir); err != nil {
+		return nil, fmt.Errorf("promise store: %w", err)
+	}
 	entries, err := s.list(ctx, dir)
 	if err != nil {
 		return nil, err

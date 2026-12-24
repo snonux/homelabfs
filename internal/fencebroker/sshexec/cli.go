@@ -14,6 +14,7 @@ import (
 	"regexp"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/brokershow"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
@@ -23,6 +24,7 @@ const usage = `usage:
   hfs-fence preflight -config FILE -out FILE [-allowlist FILE -attestation-key HEX]
   hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]
   hfs-fence store-check -store DIR -copy DIR
+  hfs-fence broker-show -store DIR -copy DIR
   hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -32,7 +34,7 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), launch: launchAsRoot}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, launch: launchAsRoot}.run(ctx, args)
 }
 
 type cli struct {
@@ -40,6 +42,7 @@ type cli struct {
 	clock  fencebroker.Clock
 	client func(SSH) *Client
 	host   filestore.Host
+	read   func(dir, copyDir string) (fencebroker.Reader, error)
 	launch func(context.Context, launchguard.Guard, string, launchguard.Identity) (launchguard.Started, error)
 }
 
@@ -55,6 +58,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.preflight(ctx, args[1:])
 	case "store-check":
 		return c.storeCheck(ctx, args[1:])
+	case "broker-show":
+		return c.brokerShow(args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
 	case "launch":
@@ -132,6 +137,21 @@ func (c cli) preflight(ctx context.Context, args []string) error {
 	}
 	_, err = fmt.Fprintf(c.out, "enrolled %d guest(s); launch guard: %s\n", len(e.Guests), e.Guests[0].LaunchGuard)
 	return err
+}
+
+// brokerShow shows what a run of the broker process would find and do. It changes nothing.
+func (c cli) brokerShow(args []string) error {
+	var store, copied string
+	if err := parse("broker-show", args, func(f *flag.FlagSet) {
+		f.StringVar(&store, "store", "", "")
+		f.StringVar(&copied, "copy", "", "")
+	}); err != nil {
+		return err
+	}
+	if store == "" || copied == "" {
+		return errors.New(usage)
+	}
+	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now)
 }
 
 // storeCheck reports on the installed broker store of this host, read-only.

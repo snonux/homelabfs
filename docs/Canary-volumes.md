@@ -42,7 +42,8 @@ volumes, admitted nodes, running mounts or compatibility results. No live
 registry/collision inspection, infrastructure operation or workload test was
 performed for this document. The Go loopback PoC is not the filesystem described
 here. The manifest shape below is a design example, not an implemented management
-API or a complete runnable lab plan.
+API or a complete runnable lab plan. The first canary is not this one: it is one
+volume on f3 ([plan](design/Canary-plan.md)); f0 to f2 are not admitted.
 
 Only deterministic synthetic bytes belong in these volumes. Do not copy
 production files, reuse production PV/PVC names, attach existing consumers, or
@@ -409,9 +410,9 @@ incomplete, stale or cannot represent a proposed alias, fail closed.
    inside the approved lifecycle window; only then apply the readiness gates.
 
 This is the required future proof procedure. It is **not a claim that live
-collision inspection has been completed**. Every allocation, installation,
-mount and test retains its own [approval boundary](Test-automation.md); this
-document supplies no executable approval or inferred authority.
+collision inspection has been completed**. Allocation, installation, mount and test
+need a reviewed plan ([no per-run approval](Test-automation.md)); this
+document supplies no inferred authority.
 
 ## Unpublish, preservation and cleanup ownership
 

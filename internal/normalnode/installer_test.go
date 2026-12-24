@@ -82,3 +82,79 @@ func TestInstallAuthorityFileRefusesReplacement(t *testing.T) {
 		t.Fatalf("a refused install left %d entries", len(entries))
 	}
 }
+
+// nameCache models what a power cut takes: a name in dir that no sync of the
+// directory has made durable.
+type nameCache struct {
+	t       *testing.T
+	dir     string
+	durable map[string]bool
+	ended   bool // the process ends before the sync
+}
+
+func (c *nameCache) names() []string {
+	c.t.Helper()
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+var errEnded = errors.New("the process ended")
+
+func (c *nameCache) sync(dir string) error {
+	if c.ended {
+		return errEnded
+	}
+	if dir != c.dir {
+		c.t.Errorf("sync of %s, not of %s", dir, c.dir)
+	}
+	for _, n := range c.names() {
+		c.durable[n] = true
+	}
+	return nil
+}
+
+func (c *nameCache) powerCut() {
+	c.t.Helper()
+	for _, n := range c.names() {
+		if !c.durable[n] {
+			if err := os.Remove(filepath.Join(c.dir, n)); err != nil {
+				c.t.Fatal(err)
+			}
+		}
+	}
+}
+
+// An installer that ended between the link and the sync of the directory left
+// an authority that the next start may use only once it is durable; a start
+// that cannot sync refuses.
+func TestLoadAuthorityFileMakesItDurable(t *testing.T) {
+	a := testAuthority(t)
+	c := &nameCache{t: t, dir: t.TempDir(), durable: map[string]bool{}, ended: true}
+	name := filepath.Join(c.dir, "authority")
+	if err := installAuthorityFile(name, a, c.sync); !errors.Is(err, errEnded) {
+		t.Fatalf("the installer did not end: %v", err)
+	}
+	if _, ok, err := loadAuthorityFile(name, c.sync); ok || !errors.Is(err, errEnded) {
+		t.Fatalf("loaded without a sync: %v %v", ok, err)
+	}
+	c.ended = false
+	if _, ok, err := loadAuthorityFile(name, c.sync); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	c.powerCut()
+	if _, ok, err := LoadAuthorityFile(name); err != nil || !ok {
+		t.Fatalf("the authority that a start used is gone after the power cut: %v %v", ok, err)
+	}
+	// Without a file there is nothing to make durable.
+	c.ended = true
+	if _, ok, err := loadAuthorityFile(filepath.Join(c.dir, "absent"), c.sync); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+}

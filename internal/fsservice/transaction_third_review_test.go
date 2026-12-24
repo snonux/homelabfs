@@ -30,6 +30,7 @@ func cutJournal(in *TransactionRecovery, node fsapi.UUID, lost int) (left int) {
 			in.Evidence.Journals[i].Frames = j.Frames[:left:left]
 		}
 	}
+	sealDisks(&in.Evidence)
 	return left
 }
 
@@ -113,6 +114,7 @@ func TestThirdReviewKeptCopiesAreAFixpoint(t *testing.T) {
 			"kept and journal": {first, journals}, "kept alone": {first, without}, "kept twice": {slices.Concat(first, first), without}, "sealed and kept": {slices.Concat(sealed, first), journals},
 		} {
 			in.Evidence.Equivalents, in.Evidence.Journals = x.copies, x.journals
+			sealDisks(&in.Evidence)
 			got, err := RecoverTransactions(t.Context(), in)
 			if err != nil {
 				t.Fatalf("message %d, %s: %v", n, name, err)
@@ -146,6 +148,7 @@ func TestThirdReviewKeepingTheSealedCopyFailsClosed(t *testing.T) {
 		f.log.durable = nil // the disk
 		next, in = f.recovery(uid(9), uid(8))
 		in.Evidence.Journals = slices.DeleteFunc(in.Evidence.Journals, func(j origintxn.Journal) bool { return j.Node == uid(6) })
+		sealDisks(&in.Evidence)
 		in.Evidence.Equivalents = append(sealed, in.Evidence.Equivalents[len(in.Evidence.Equivalents)-1])
 		err := f.serve(next, in)
 		switch {
