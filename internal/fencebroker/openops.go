@@ -34,6 +34,14 @@ type OpenOperation struct {
 	// Left is what is left of its time at now. That of a recorded exit does not
 	// matter: it counts from the start of the next broker.
 	Left time.Duration
+
+	req codec.Request
+}
+
+// Planned says whether plans hold the plan of the operation, which a recorded exit needs to be completed.
+func (o OpenOperation) Planned(plans []Plan) error {
+	_, err := planned(plans, o.req)
+	return err
 }
 
 // What OpenOperation.Other says. The allowlist is part of the store, the policy of the build.
@@ -94,7 +102,7 @@ func OpenOperations(s Reader, now time.Time) (open []OpenOperation, newest time.
 			continue
 		}
 		o := OpenOperation{Request: op.digest, Target: op.req.Target, Run: op.req.Run, Recovery: op.req.Recovery,
-			Step: st.Step, Attempts: st.Attempts, Exit: st.Step == StepObserved, Left: TotalBudget}
+			Step: st.Step, Attempts: st.Attempts, Exit: st.Step == StepObserved, Left: TotalBudget, req: op.req}
 		o.Other = otherThan(op.req, sha256.Sum256(raw))
 		if o.Exit {
 			if o.Proof, err = proofStored(s, op, allow.AttestationKey); err != nil {
