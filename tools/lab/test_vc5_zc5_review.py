@@ -2,8 +2,8 @@
 
 Together, Killed and Pins are guards: what the review found right. Each test_f<N>_*
 is a finding of round 1 and each test_g<N>_* one of round 2 (settled in d63bcdb4 and
-c715ae20, so guards now), each test_h<N>_* one of round 3 and red until it is
-settled. On fake hosts only; those that need a full or
+c715ae20, so guards now), each test_h<N>_* one of round 3 (settled in 14a18967), each
+test_j<N>_* one of round 4 and red until it is settled. On fake hosts only; those that need a full or
 read-only disk mount a tmpfs and are skipped without root.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_vc5_zc5_review.py' -v
@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ import test_fence_owed as fo
 import test_fence_two_runs as tr
 import test_fence_window as fw
 import test_guestgate_runner as gg
+import test_nfs7_r6undo as r6
 import test_nfs7_tools as nt
 import test_nfs7_window as nw
 import test_power_cut as pc
@@ -570,6 +572,130 @@ args = cmd.split(' -- ', 1)""", 1))
         h.e.rename(h.t / 'gone')
         self.assertNotIn('OWES', self.owed(h).stdout)
 
+    # --- round 4 ---
+
+    def down_is_named(self, h, what):
+        """Runs what owed prints, up to three commands. Never down and nothing owed."""
+        said = ''
+        for _ in range(3):
+            args = self.named(h, nw.RUN)
+            if not args:
+                break
+            said += h.bash('main "$@"', *args).stdout[-300:]
+        r = self.owed(h)
+        self.assertFalse(self.rocky(h) == 'Stopped' and r.returncode == 0, '%s: Rocky is down and owed says: %s\nbefore it: %s' % (what, r.stdout, said))
+
+    def test_j1_a_stop_on_its_way_is_not_a_rocky_that_runs(self):
+        """Ctrl-C while Rocky shuts down, then the printed command at once: the call on
+        this side is gone, f3 and Rocky go on. Rocky goes down after the rollback, or
+        after 40 s, if that waits."""
+        h = self.hosts()
+        vms = h.lab / 'vms.sh'
+        text = vms.read_text()
+        old = '"--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;\n"--approved-action start-rocky")'
+        self.assertEqual(text.count(old), 1)
+        vms.write_text(text.replace(old, """"--approved-action stop-rocky")
+	setsid bash -c 'for f in /proc/$$/fd/*; do f=${f##*/}; [ $f -le 2 ] || eval "exec $f>&-"; done
+		n=0; while [ ! -e "$T/down-now" ] && [ $n -lt 400 ]; do sleep 0.1; n=$((n + 1)); done; cp "$T/snap-stopped" "$T/snap"; : >"$T/is-down"' </dev/null >/dev/null 2>&1 &
+	: >"$T/asked"; sleep 60 ;;
+"--approved-action start-rocky")"""))
+        self.plan(h)  # it pins vms.sh
+        p = subprocess.Popen(['bash', '-c', 'source "$SCRIPT"\nLAB=$LABDIR\nmain "$@"', 'nfs7-window.sh', 'run', '--step', 'W1b', '--apply', '--run', nw.RUN,
+                              '--evidence', str(h.e)], env=h.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        end = time.time() + 60
+        while not (h.t / 'asked').exists():
+            self.assertLess(time.time(), end)
+            self.assertIsNone(p.poll())
+            time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGTERM)
+        out = p.communicate(timeout=60)[0]
+        self.assertIn('not finished', out)
+        self.assertNotEqual(self.rocky(h), 'Stopped')
+        named = self.named(h, nw.RUN)
+        self.assertEqual(named[0], 'rollback')
+        said = h.bash('main "$@"', *named).stdout[-400:]
+        (h.t / 'down-now').touch()
+        while not (h.t / 'is-down').exists():
+            self.assertLess(time.time(), end + 120)
+            time.sleep(0.05)
+        r = self.owed(h)
+        self.assertFalse(self.rocky(h) == 'Stopped' and r.returncode == 0, 'Rocky is down. The printed command said: %s\nowed says: %s' % (said, r.stdout))
+
+    def test_j1_a_stop_that_took_longer_than_the_wait(self):
+        """No person needed: vms.sh gives up after its bounded wait, Rocky still answers
+        ssh, W1b's own rollback runs, and then Rocky does go down."""
+        h = self.hosts()
+        vms = h.lab / 'vms.sh'
+        text = vms.read_text()
+        old = '"--approved-action stop-rocky") cp "$T/snap-stopped" "$T/snap" ;;'
+        self.assertEqual(text.count(old), 1)
+        vms.write_text(text.replace(old, '"--approved-action stop-rocky") echo "Timed out stopping rocky" >&2; exit 1 ;;'))
+        self.plan(h)
+        p = h.main('run', '--step', 'W1b', '--apply')
+        self.assertNotEqual(p.returncode, 0)
+        h.world('stopped')
+        r = self.owed(h)
+        self.assertFalse(r.returncode == 0, 'Rocky is down. W1b said: %s\nowed says: %s' % (p.stdout[-600:], r.stdout))
+
+    def test_j2_a_vm_list_without_rocky_is_not_a_rocky_that_runs(self):
+        """f3 answers, but its `vm list` failed once, in the rollback's snapshot."""
+        h = self.hosts()
+        self.killed_in(h, 'W1b', 'rocky_start')
+        h.bash('eval "real_$(declare -f f3_snapshot)"\nf3_snapshot() { if [ "${FUNCNAME[1]}" = rollback_all ]; then '
+               'real_f3_snapshot | awk \'/^== /{s = $0} s != "== vm list" || /^== /\'; else real_f3_snapshot; fi; }\nmain "$@"',
+               *self.named(h, nw.RUN))
+        self.assertEqual(self.rocky(h), 'Stopped')
+        self.down_is_named(h, 'vm list failed once')
+
+    def test_j3_a_failed_undo_does_not_start_a_rocky_that_somebody_else_stopped(self):
+        """The rest of H4: W3's rollback fails, and that branch starts Rocky unasked."""
+        h = self.hosts()
+        again = self.undo_run(h)
+        h.world('stopped')
+        (h.t / 'net-rollback-fails').touch()
+        h.log()
+        h.bash('main "$@"', *again)
+        self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
+
+    def test_a_closed_line_that_was_the_stop_of_rocky(self):
+        """Closed without a look: the step that asked for the stop was cut off too, so
+        the run still owes, and no tool starts Rocky or says that all is well (guard)."""
+        for torn in ('2026-12-2', '2026-12-24T10:00:00Z ', '2026-12-24T10:00:00Z intent rocky-sto'):
+            with self.subTest(torn):
+                h = self.hosts()
+                self.step(h, 'W1b')
+                with open(h.e / 'journal', 'a') as f:
+                    f.write('2026-12-24T10:00:00Z intent W2\n' + torn)
+                h.world('stopped')
+                h.log()
+                self.down_is_named(h, torn)
+                self.assertEqual([c for c in nw.calls(h.log()) if 'start-rocky' in c], [])
+                self.assertIsNotNone(self.named(h, nw.RUN))
+
+
+class NetRollbackTwice(r6.NetOnR6Undo):
+    """undo_w3_again's call on the real nfs7-net.sh: twice, and after a cut (guard)."""
+
+    def back(self):
+        return self.net('rollback', '--pin-clear', '--conf-sha', r6.CONF_SHA, '--apply')
+
+    def test_twice_and_after_a_cut(self):
+        (self.r.fake / 'vm-list').write_text(r6.VM_STOPPED)
+        switches = (self.r.fake / 'switches').read_text()
+        for what in ('first', 'again', 'cut before the switch went'):
+            with self.subTest(what):
+                if what.startswith('cut'):
+                    (self.r.fake / 'switches').write_text(switches)
+                p = self.back()
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertEqual(self.conf.read_text(), r6.CONF_BEFORE)
+                self.assertNotIn('hfsnfs', (self.r.fake / 'switches').read_text())
+
+    def test_again_beside_a_running_rocky_changes_no_configuration(self):
+        p = self.back()
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.conf.read_text(), r6.CONF_AFTER)
+
 
 class FindingGate(gg.Driver):
     def owed(self):
@@ -672,7 +798,7 @@ class FindingPower(pc.Lab):
 def load_tests(loader, _tests, _pattern):
     # Only the tests of this file, not those that the harness classes bring along.
     s = unittest.TestSuite()
-    for c in (Together, Killed, Pins, Findings, FindingGate, FindingFence, FindingPower):
+    for c in (Together, Killed, Pins, Findings, NetRollbackTwice, FindingGate, FindingFence, FindingPower):
         s.addTests(c(n) for n in loader.getTestCaseNames(c) if n in vars(c))
     return s
 
