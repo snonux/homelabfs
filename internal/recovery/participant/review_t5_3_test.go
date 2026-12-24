@@ -90,29 +90,36 @@ func TestReviewT53ADeniedGrantIsNoWait(t *testing.T) {
 	}
 }
 
-// Finding 7. Two predecessors of one request share a volume. The first promise is kept and makes the second a conflict that the
-// size check did not see: the answer then has three large promises, and the effect of finding 4 is back.
-func TestReviewT53ShowsAConflictWithinOneRequest(t *testing.T) {
+// Finding 7. Two predecessors of one request share a volume. The first promise would be kept and make the second a conflict that the
+// size check did not see. Every step refuses such a request before any effect; each predecessor alone is answered.
+func TestReviewT53NoConflictWithinOneRequest(t *testing.T) {
 	first := launch(nodeC, life1)
 	x, y := authority(0x20), authority(0x20)
 	y.ManifestVersion = 2
-	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, x, y)
-	r := onePredecessor(t, StepPromise, first, x, 9, 3, 5, 2400)
-	r.Closes = append(r.Closes, onePredecessor(t, StepPromise, first, y, 9, 3, 5, 2400).Closes...)
-	if string(r.Closes[0].Predecessor[:]) > string(r.Closes[1].Predecessor[:]) {
-		r.Closes[0], r.Closes[1] = r.Closes[1], r.Closes[0]
+	for _, step := range []uint16{StepGate, StepPreserve, StepPromise, StepRights} {
+		d, _ := startOver(t, newDisk(t, 1, vfs.Lose), first, &etcd{}, x, y)
+		open := d.open()
+		r := onePredecessor(t, step, first, x, 9, 3, 5, 2400)
+		r.Closes = append(r.Closes, onePredecessor(t, step, first, y, 9, 3, 5, 2400).Closes...)
+		if string(r.Closes[0].Predecessor[:]) > string(r.Closes[1].Predecessor[:]) {
+			r.Closes[0], r.Closes[1] = r.Closes[1], r.Closes[0]
+		}
+		if !hasPromise(step) {
+			r.Closes[0].Promise, r.Closes[1].Promise = nil, nil
+		}
+		for range 2 {
+			_, err := d.node.Handle(t.Context(), r)
+			var why *Refusal
+			if !errors.Is(err, ErrNever) || !errors.As(err, &why) || why.Reason != ReasonSharedVolume || why.Predecessor != r.Closes[1].Predecessor {
+				t.Fatalf("step %d: %v", step, err)
+			}
+		}
+		if d.promises.Closed(x) != nil || d.promises.Closed(y) != nil || open == 0 || d.open() != open || d.ledger.calls != 0 {
+			t.Fatalf("step %d: an effect: %d of %d open", step, d.open(), open)
+		}
+		r.Closes = r.Closes[:1]
+		handle(t, d, r)
 	}
-	size, _, err := d.node.largest(r)
-	if err != nil || size > maxRecordBytes {
-		t.Fatalf("%d, %v", size, err)
-	}
-	_, err = d.node.Handle(t.Context(), r)
-	t.Logf("counted %d of %d: %v", size, maxRecordBytes, err)
-	if !errors.Is(err, ErrCorrupt) || d.promises.Closed(x) == nil {
-		t.Fatalf("cured? turn this test round: %v", err)
-	}
-	_, err = d.node.Handle(t.Context(), r)
-	t.Logf("again: %v", err)
 }
 
 // What held: etcd is away when the node starts. No right is stopped for that: it is refused until the floor is complete, and

@@ -511,7 +511,7 @@ counts **only while exactly that promise is on disk**, for every volume of the p
 nor another one for the attempt.
 
 **The steps** (`Node`). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
-predecessor, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
+predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
 one whose answer could be larger than a record (1 MiB): otherwise the effect would be there and could never be told. `C1` counts what `C2`
 adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also
 after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending frames and names them, or says
@@ -524,8 +524,8 @@ explicitly that there is none. That statement is no evidence of class 1, which t
 stopped stays stopped. The message for it comes with T6.
 
 - *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
-- *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise
-  or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
+- *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise,
+  two predecessors over one volume, or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
   not fit into one answer: the attempt goes to `QUARANTINED`, as after a conflict.
 - Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read, or refuses the certificate), `ErrGrantUnreadable` (the grant is
   damaged). The last two also when the startup floor is incomplete for that reason.

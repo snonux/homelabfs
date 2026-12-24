@@ -43,11 +43,14 @@ const (
 	// ReasonConflict: as ReasonSize, and another promise at the same counters is
 	// kept: the attempt goes to QUARANTINED, as after an answer that says so.
 	ReasonConflict
+	// ReasonSharedVolume: two predecessors of the request are over one volume.
+	// The promise for the first would make the second a conflict.
+	ReasonSharedVolume
 )
 
 func (r Reason) String() string {
 	return map[Reason]string{ReasonRevision: "registry-revision", ReasonExhausted: "counters-exhausted", ReasonRetired: "retired",
-		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large"}[r]
+		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large", ReasonSharedVolume: "two-predecessors-of-one-volume"}[r]
 }
 
 // Refusal is an ErrNever with its reason. Epoch and Term are the floor at ReasonRevision and ReasonExhausted.

@@ -231,9 +231,17 @@ func (n *Node) admissible(r Request) error {
 	if r.To != n.self {
 		return ErrOtherLaunch
 	}
+	volumes := map[record.UUID]bool{}
 	for _, c := range r.Closes {
-		if n.closures[c.Predecessor].Ledger == nil {
+		known := n.closures[c.Predecessor]
+		if known.Ledger == nil {
 			return fmt.Errorf("%w: %x", ErrUnknownPredecessor, c.Predecessor[:8])
+		}
+		for _, v := range known.Authority.Volumes {
+			if volumes[v.Volume] {
+				return &Refusal{Reason: ReasonSharedVolume, Predecessor: c.Predecessor}
+			}
+			volumes[v.Volume] = true
 		}
 	}
 	if hasPromise(r.Key.Code) { // C1 and C2 of one attempt carry the same bytes
