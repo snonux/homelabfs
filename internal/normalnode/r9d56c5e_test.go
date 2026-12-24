@@ -179,7 +179,8 @@ func TestR9d56c5eRepeatedCreate(t *testing.T) {
 	again := func(what string, operation fsapi.UUID, name string, code fsapi.Errno) {
 		err := cl.serial.Sequence(t.Context(), func(ctx context.Context) error {
 			volume := w.authority.Volumes[0].Volume
-			q := sequencer.Request{Wire: wire, Launch: w.nodes[roleC].launch, Session: id(1), Allocation: fsapi.ObjectID{Home: volume, Allocation: operation},
+			object := fsapi.ObjectID{Home: volume, Allocation: operation}
+			q := sequencer.Request{Wire: createOf(wire, name, object), Launch: w.nodes[roleC].launch, Session: id(1), Allocation: object,
 				Command: fsapi.Command{Operation: fsapi.Create, Mount: volume, Parent: w.rootOf(roleC), Name: name, Mode: 0o644, Flags: clientFlags}}
 			q.Wire.Operation = operation
 			if err := cl.machine.Submit(q); err != nil {
