@@ -65,7 +65,7 @@ func TestAStoredProofSurvivesAnyClock(t *testing.T) {
 			t.Errorf("%v: %v", step, err)
 		}
 		e.Advance(-step)
-		if res, err := e.shown.open(-1).Submit(t.Context(), e.Request()); completed(res, err) != nil || e.Verify(res) != nil {
+		if res, err := e.open(-1).Submit(t.Context(), e.Request()); completed(res, err) != nil || e.Verify(res) != nil {
 			t.Errorf("%v: %+v %v", step, res, err)
 		}
 		e.close()
@@ -187,7 +187,7 @@ func TestTwoGuestsAndAKillAtEachWrite(t *testing.T) {
 				t.Errorf("%s: the next run: %v", name, err)
 			}
 			e.nothingOpen(name)
-			if res, err := e.shown.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
+			if res, err := e.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
 				t.Errorf("%s: the proof: %+v %v", name, res, err)
 			}
 			e.close()
@@ -208,7 +208,7 @@ func TestKnownGapOneExitKeepsAnotherGuestDown(t *testing.T) {
 	e.Advance(time.Hour)
 	e.refuses("both", "its proof is not stored")
 	e.InventoryGone()
-	b := e.shown.open(-1)
+	b := e.open(-1)
 	if err := b.EndExpired(t.Context()); !errors.Is(err, fencebroker.ErrStopped) {
 		t.Fatalf("one call: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestKnownGapOneExitKeepsAnotherGuestDown(t *testing.T) {
 		t.Errorf("guest 0 is not free, or the exit is gone\n%s", out)
 	}
 	e.InventoryBack()
-	if res, err := e.shown.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
+	if res, err := e.open(-1).Submit(t.Context(), e.RequestOn(1, e.Old(1), 0x31)); completed(res, err) != nil {
 		t.Errorf("the proof: %+v %v", res, err)
 	}
 	e.close()
