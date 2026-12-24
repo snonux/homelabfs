@@ -250,3 +250,43 @@ func TestReviewSpooledFailureLeavesTheNumberFree(t *testing.T) {
 		t.Fatalf("%+v %v: the stream ended with the failure, turn this test around", ref, err)
 	}
 }
+
+// Each artifact asks for its own size, not only for the limit: one byte less, and it is not
+// written, though the whole had room a moment before.
+func TestReviewAnArtifactAsksForItsSize(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two", "three", "four")
+	asked := 0
+	c.space = func() (vfs.Space, error) {
+		if asked++; asked == 1 {
+			return vfs.Space{Total: roomTotal, Free: roomTotal}, nil
+		}
+		return vfs.Space{Total: roomTotal, Free: roomLimit + 1}, nil
+	}
+	if err := c.p.pass(t.Context()); !errors.Is(err, ErrArchiveFull) || asked != 2 {
+		t.Fatalf("asked %d times: %v", asked, err)
+	}
+	for name := range filesBelow(t, c.disk.Simulator, "closure-v3") {
+		if strings.Contains(name, "/artifact-") {
+			t.Errorf("%s was written", name)
+		}
+	}
+}
+
+// The pass that finds the leftovers is the one that goes on, not the next.
+func TestReviewTheLookHelpsAtOnce(t *testing.T) {
+	c := newCheckpointWorld(t)
+	c.create("one", "two", "three", "four")
+	if err := c.p.leased(t.Context(), func(ctx context.Context) error {
+		_, err := c.p.prepare(ctx, c.in.Authority, c.in.Generation, holdCheckpoint)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.producer()
+	c.space = func() (vfs.Space, error) { return vfs.Space{Total: roomTotal, Free: roomLimit}, nil }
+	c.pass()
+	if _, ok := c.current("at once"); !ok {
+		t.Error("no checkpoint")
+	}
+}
