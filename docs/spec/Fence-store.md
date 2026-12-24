@@ -191,6 +191,13 @@ commit changes, not an option or a file on f3 that could be missing. It, and
 `GUARD` of the host helper, may change only together and only when no path below
 is open. `paths_test.go` holds all of this.
 
+**The value of `GUARD` when on (decision).** SHA-256 over the guard's sources:
+`launchguard/*.go` without tests, `sshexec/launch.go` and the switch's lines. A test
+computes it, so a changed guard needs a new value, with it a new helper and new
+enrolments. The program cannot be the input, for it contains the helper. So `GUARD`
+does not show which `hfs-fence` is installed on f3; the
+[runbook](../lab/Fence-store.md#one-window-for-all-of-it) compares that file.
+
 ### Launch paths
 
 The scan covers all tracked kinds of files except tests, fakes and frozen
