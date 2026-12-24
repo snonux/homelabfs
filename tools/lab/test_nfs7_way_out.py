@@ -127,42 +127,49 @@ class WayOut(unittest.TestCase):
             r = self.owed()
         self.assertNotEqual(self.rocky(), 'Stopped', '%s: Rocky is down and nothing is owed\n%s' % (where, '\n'.join(said)))
 
-    def sweep(self, args, label, keep=True, run=nw.RUN, e=None, rc=0):
-        """Every kill point of ARGS from the state now, each settled; then ARGS
-        runs to its end with RC, and its state stays if KEEP. Returns the kill points."""
+    def sweep(self, args, label, keep=True, run=nw.RUN, e=None, rc=0, share=(1, 1)):
+        """Every kill point of ARGS from the state now, or those of this SHARE (I of
+        N), each settled; then ARGS runs to its end with RC, and its state stays if
+        KEEP. Returns the kill points it took."""
         self.save()
-        k = 0
+        k, took = share[0], 0
         while True:
-            k += 1
             p = self.run_killed(args, k, run, e or self.h.e)
             if p.returncode != -9:
                 break
             with self.subTest(label, kill=k):
                 self.settle('%s, killed before line %d of its journal' % (label, k))
             self.restore()
-        self.assertGreater(k, 1, '%s wrote no line of the journal: %s' % (label, p.stdout[-3000:]))
+            k, took = k + share[1], took + 1
+        self.assertGreater(took, 0, '%s: no kill point: %s' % (label, p.stdout[-3000:]))
         # The run to its end: the plain driver, from the state before any kill.
         self.restore()
         p = self.h.bash(self.prelude + 'main "$@"', *args, '--run', run, '--evidence', str(e or self.h.e))
         self.assertEqual(p.returncode, rc, label + ': ' + p.stdout[-3000:])
         if not keep:
             self.restore()
-        return k - 1
+        return took
 
 
-PARTS = nw.STEPS[1:] + ['undo-w3']
+# The two steps with the most kill points are shared out: share I of N takes the
+# kill points I, I+N, I+2N, ... of the step, so the shares together take each one.
+SHARES = {'W6': 3, 'W8': 6}
+PARTS = ['%s:%d/%d' % (s, i, SHARES[s]) if s in SHARES else s
+         for s in nw.STEPS[1:] for i in range(1, SHARES.get(s, 1) + 1)] + ['undo-w3']
 
 
 class Part(WayOut):
     """One part of the sweep, named by WAY_OUT_PART (Sweep sets it): a step of one
-    window from W0, with the steps before it run to their ends, and the
-    rollbacks after W4 and W5c; or undo-w3."""
+    window from W0, or a share of its kill points (SHARES), with the steps before
+    it run to their ends, and the rollbacks after W4 and W5c; or undo-w3."""
 
     def setUp(self):
         self.part = os.environ.get('WAY_OUT_PART')
         if not self.part:
             self.skipTest('a part of Sweep, which runs every part')
         self.assertIn(self.part, PARTS)
+        self.part, _, share = self.part.partition(':')
+        self.share = tuple(map(int, (share or '1/1').split('/')))
         self.fresh()
 
     def test_part(self):
@@ -195,7 +202,7 @@ class Part(WayOut):
         self.ok(self.h.main('preflight'))
         for before in nw.STEPS[1:nw.STEPS.index(step)]:
             self.ok(self.h.bash('main "$@"', *step_args(before), '--run', nw.RUN, '--evidence', str(self.h.e)))
-        self.assertGreater(self.sweep(step_args(step), step), 0, step)
+        self.assertGreater(self.sweep(step_args(step), step, share=self.share), 0, step)
         if step == 'W4':
             self.sweep(('rollback', '--apply'), 'rollback after W4', keep=False)
         if step == 'W5c':
