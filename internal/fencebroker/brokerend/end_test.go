@@ -156,7 +156,7 @@ func TestKernelsWord(t *testing.T) {
 		}
 	}
 	// The kernel still says 0 after its source is gone; only the error grows.
-	for maxError, ok := range map[time.Duration]bool{0: true, time.Second: true, time.Second + time.Microsecond: false, 16 * time.Second: false, -1: false} {
+	for maxError, ok := range map[time.Duration]bool{0: true, maxClockError: true, maxClockError + time.Microsecond: false, 16 * time.Second: false, -1: false} {
 		if err := stateError(0, maxError, nil); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), maxError.String()) {
 			t.Errorf("maximum error %v: %v", maxError, err)
 		}
