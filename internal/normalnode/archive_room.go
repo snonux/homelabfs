@@ -22,7 +22,7 @@ import (
 // A tenth is room for the journals to grow while somebody sees to the disk. Four checkpoints,
 // since a small file system has no tenth worth the name: one, because its own bytes are not
 // asked for and may go below the limit; one for the frames of the mutations that a full view
-// still took meanwhile; and half of the limit stays for the write floor, which is not built.
+// still took meanwhile; and half of the limit stays for the write floor (write_floor.go).
 // 16 GiB, because past that a larger disk needs no more of it: a tenth of 10 TiB would stop
 // checkpoints with 1 TiB free.
 const (

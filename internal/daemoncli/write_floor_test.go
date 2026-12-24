@@ -3,15 +3,23 @@
 package daemoncli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // The write floor on real small disks, with the daemon's own question (task hb5). They need a
@@ -143,4 +151,102 @@ func TestWriteFloorIsReachedByWriting(t *testing.T) {
 			}
 		})
 	}
+}
+
+// While a node does not know how much is free it begins nothing either, but a client may try
+// again. With an answer it goes on. A node that is not asked for a write stops nobody.
+func TestWriteFloorWithoutAnAnswer(t *testing.T) {
+	s := newCheckpointCluster(t)
+	var silent atomic.Int32
+	silent.Store(-1)
+	opts := everyFourSlots()
+	opts.assemble = func(c Config, disk *vfs.OS, r *normalnode.ReplicationConfig) {
+		me := slices.IndexFunc(s.configs[:], func(o Config) bool { return o.NodeID == c.NodeID })
+		r.Client.Space = func(ctx context.Context) (vfs.Space, error) {
+			if int(silent.Load()) == me {
+				return vfs.Space{}, syscall.EIO
+			}
+			return disk.Space(ctx)
+		}
+	}
+	s.run(opts)
+	for mute := range s.configs {
+		silent.Store(int32(mute))
+		for m := 1; m <= 2; m++ {
+			err := s.try(m, fmt.Sprint("mute ", mute, m))
+			if refused := mute == 0 || mute == m; refused && !errors.Is(err, fsapi.Unavailable) || !refused && err != nil {
+				t.Errorf("node %d while %d is mute: %v", m, mute, err)
+			}
+		}
+		silent.Store(-1)
+		for m := 1; m <= 2; m++ {
+			if err := s.try(m, fmt.Sprint("after ", mute, m)); err != nil {
+				t.Errorf("node %d after %d was mute: %v", m, mute, err)
+			}
+		}
+	}
+}
+
+// What one granted write really puts on the disk of each node, against what the floor keeps for
+// it: the largest write, the longest name and the longest link.
+func TestWriteFloorHoldsASlot(t *testing.T) {
+	s := newCheckpointCluster(t)
+	s.run(everyFourSlots())
+	file := s.must(2, createCommand(s.root(2), strings.Repeat("n", 255))).Attr.Object
+	s.must(1, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
+	s.must(1, fsapi.Command{Operation: fsapi.SymlinkOp, Parent: s.root(1), Name: strings.Repeat("l", 255), Data: []byte(strings.Repeat("t", 4095))})
+	s.must(2, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: 16 << 10, Data: make([]byte, 16<<10)})
+	floor := s.floorOf(0)
+	streams := []record.OriginStream{s.own(0), s.own(1), s.own(2)}
+	for m := 1; m <= 2; m++ {
+		s.converged(m, s.own(m), s.lastResult(m))
+	}
+	s.stop()
+	const slots, frames, overhead = 4, 8, 128 << 10 // floorSlots (twice, for the copies), floorFrames, floorFrameDisk
+	most := floor/slots/frames - overhead
+	for m := range s.configs {
+		count, size := map[record.NormalRef]int{}, 0
+		for _, stream := range streams {
+			for _, raw := range s.framesOf(m, stream) {
+				if grant, ok := grantOf(t, raw); ok {
+					count[grant]++
+					size = max(size, len(raw))
+				}
+			}
+		}
+		n := slices.Max(slices.Collect(maps.Values(count)))
+		t.Logf("node %d: %d slots, %d frames at most, the largest of %d bytes of %d", m, len(count), n, size, most)
+		if len(count) != 4 || n > frames || uint64(size) > most {
+			t.Errorf("node %d: more than the floor keeps", m)
+		}
+	}
+}
+
+// grantOf names the slot of a frame.
+func grantOf(t *testing.T, raw []byte) (grant record.NormalRef, ok bool) {
+	t.Helper()
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch p := r.Payload.(type) {
+	case record.NormalGrant:
+		grant, err = record.NormalReference(raw)
+	case record.OriginFragment:
+		grant, err = record.NormalReference(p.GrantBytes)
+	case record.OriginChoice:
+		grant = p.Grant
+	case record.SlotSelection:
+		grant = p.Grant
+	case record.NormalResult:
+		grant = p.Grant
+	case record.MemoryAcceptance:
+		grant = p.Grant
+	default:
+		return grant, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return grant, true
 }

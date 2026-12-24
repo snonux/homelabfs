@@ -14,11 +14,11 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
-// What one granted write may still put on the disk of a node, whichever role that has.
+// What one granted write may still put on the disk of a node. That is the same on each: the
+// frames that it does not write itself it gets as copies.
 const (
-	// floorFrames is for A, which has the most: the grant, three acceptances and the selection
-	// in its own stream, and the fragment, choice and result in its copy of the origin's. The
-	// origin has the last three.
+	// floorFrames: fragment, choice and result of the origin; the grant, three acceptances and
+	// the selection of A.
 	floorFrames = 3 + 5
 	// floorFrameDisk is what a file system may take beside a frame: ZFS writes the record of
 	// 128 KiB at the end of a file anew before it frees the old one.

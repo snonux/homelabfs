@@ -108,6 +108,7 @@ type lab struct {
 	// test controls the batching interval with advance.
 	step      time.Duration
 	copyLimit segment.OriginLimits
+	room      func(int) bool
 	cuts      func(record.OriginStream) (*record.SelectedRef, *record.SelectedRef, *record.SelectedRef)
 	loan      bool
 }
@@ -153,7 +154,7 @@ func (l *lab) open() {
 	rcv, err := Open(ctx, Config{
 		Backend: l.sim, Self: l.self, Authority: authority(), Volume: id(2),
 		Own: own, OwnStream: ownStream(), OwnLimits: l.limit, CopyLimits: l.copyLimit,
-		Cuts: l.cuts, Interval: time.Second, Now: l.now, CheckpointLoan: l.loan,
+		Cuts: l.cuts, Interval: time.Second, Now: l.now, CheckpointLoan: l.loan, Room: l.room,
 	})
 	if err != nil {
 		l.t.Fatal(err)

@@ -1,0 +1,90 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The marks of the write floor, to the byte. A new write needs twice what is kept, each further
+// grant that may come one slot more, and what can wait leaves what is kept.
+func TestDiskRoom(t *testing.T) {
+	var space vfs.Space
+	var broken error
+	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return space, broken }, simLimits)
+	const slot = 8 * (128<<10 + 4<<10 + 128<<10)
+	if d.slot != slot || d.kept() != 2*slot || d.floor() != 4*slot {
+		t.Fatalf("a slot of %d, %d kept, a floor of %d", d.slot, d.kept(), d.floor())
+	}
+	// A's checkpoints stop far above it: half of their smallest limit is more.
+	if limit := archiveLimit(vfs.Space{}, checkpointBytes(simLimits)); d.floor() > limit/2 {
+		t.Errorf("a floor of %d, and checkpoints stop at %d", d.floor(), limit)
+	}
+	for _, c := range []struct {
+		n    int
+		free uint64
+		want error
+	}{{1, 4 * slot, nil}, {1, 4*slot - 1, fsapi.NoSpace}, {3, 6 * slot, nil}, {3, 6*slot - 1, fsapi.NoSpace}} {
+		space.Free = c.free
+		if err := d.begin(t.Context(), c.n); !errors.Is(err, c.want) || errors.Is(err, ErrWriteFloor) != (c.want != nil) {
+			t.Errorf("%d grants with %d bytes free: %v", c.n, c.free, err)
+		}
+	}
+	for free, want := range map[uint64]bool{2*slot + 5 + floorFrameDisk: true, 2*slot + 4 + floorFrameDisk: false} {
+		if space.Free = free; d.spares(t.Context(), 5) != want {
+			t.Errorf("5 bytes that can wait with %d free: not %v", free, want)
+		}
+	}
+	if space.Free = 3 * slot; d.sparesAgain(t.Context()) || !d.spares(t.Context(), 5) {
+		t.Error("the creators send again without the room of a slot")
+	}
+	space.Free, broken = 1<<40, errInjected
+	if err := d.begin(t.Context(), 1); !errors.Is(err, fsapi.Unavailable) || errors.Is(err, fsapi.NoSpace) || d.spares(t.Context(), 1) {
+		t.Errorf("an unknown space: %v", err)
+	}
+	if none := newDiskRoom(nil, simLimits); none.begin(t.Context(), 9) != nil || !none.spares(t.Context(), 1<<30) || !none.sparesAgain(t.Context()) || none.floor() != 0 {
+		t.Error("a node without the client path has a floor")
+	}
+}
+
+type countingSource struct{ expected []int }
+
+func (s *countingSource) Append(context.Context, []byte) (record.NormalRef, error) {
+	return record.NormalRef{Kind: record.NormalFragmentKind}, nil
+}
+
+func (s *countingSource) ExpectGrants(n int) error {
+	s.expected = append(s.expected, n)
+	return nil
+}
+
+// The origin's stream asks the disk for each grant more, also after an earlier one was staged,
+// and never when it gives room back.
+func TestFencedSourceAsksForEachGrant(t *testing.T) {
+	free, inner := uint64(1<<40), &countingSource{}
+	f := &fencedSource{source: inner, room: newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)}
+	if err := errors.Join(f.ExpectGrants(1), f.ExpectGrants(2)); err != nil {
+		t.Fatal(err)
+	}
+	free = 0
+	if err := f.ExpectGrants(3); !errors.Is(err, segment.ErrNoRoom) || !errors.Is(err, fsapi.NoSpace) {
+		t.Errorf("one more: %v", err)
+	}
+	if err := f.ExpectGrants(1); err != nil {
+		t.Errorf("one less: %v", err)
+	}
+	if _, err := f.Append(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ExpectGrants(1); !errors.Is(err, segment.ErrNoRoom) {
+		t.Errorf("the next one after a fragment: %v", err)
+	}
+	if len(inner.expected) != 3 {
+		t.Errorf("the stream heard %v", inner.expected)
+	}
+}
