@@ -376,6 +376,13 @@ The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` a
 `_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
 `sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
 
+The run kind `canary` (task rk5, [plan](design/Canary-plan.md#the-run-kind-in-the-tools-cn3)): `test_canary_kind.py`, on fake
+hosts, about a minute. Its `OldNames` holds the tools to what `main` gave for a run named `nfs7-*` before the kind
+existed: `canary_kind_record.py` runs the jail, serve, Rocky, client and net tools and the lock with fixed inputs and
+gives one SHA-256 per exit status, output, list of calls and written file (`testdata/canary-kind-old-names.json`). A
+change that is meant to alter one of them records the file again, from a checkout where only that change differs, and
+says so in its commit; `--text` shows the pieces themselves.
+
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
 
