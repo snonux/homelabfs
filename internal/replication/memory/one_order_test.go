@@ -183,6 +183,10 @@ func TestATakesOnlyTheMachinesLastSlot(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	older := w.grant(grantOptions{serial: 4, predecessor: &cuts[2], cuts: []record.NormalCut{{Volume: uuid(0x11), Selected: cuts[1]}}})
+	if _, err := r.Prepare(older.prepare()); !errors.Is(err, memory.ErrOrder) {
+		t.Errorf("a cut below the predecessor: %v", err)
+	}
 	if err := prepare(4, &cuts[2]); err != nil {
 		t.Fatal(err)
 	}

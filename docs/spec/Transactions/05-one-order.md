@@ -1,5 +1,9 @@
 # Cross-volume transactions, part 5: one order for ordinary and phase grants (r15 slice 4)
 
+> **What:** how ordinary writes and the phases of a cross-volume transaction share one order of a closure.
+> **When:** before you change `sequencer.Machine`, `origintxn`, the memory roles, or what reads the visible cut.
+> **Sections:** items 1 to 7 are the rules (place, head and visible cut, waiting, no deadlock, half-given order, M, runs disabled); item 8 is the cut into parts 4a to 4d and slice 5, with what was decided while building.
+
 Status: text of 2026-12-24 with the wording of its reviews (F1 to F8, C1 to C5);
 parts 4a, 4b and 4c are built, switched off and used by nothing. Until 4d [W7 item 3](03-sn20-schemas-sn23-phases.md#filesystem-service-w7-addendum)
 holds. Each choice is
