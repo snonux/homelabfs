@@ -149,7 +149,9 @@ denied goes the same way.
 error if O knows no operation for it and its slot is not newer than the newest forgotten one. That is safe, since A opens a slot only after
 the one before has ended, and a slot granted to O ends only by O's own durable choice: up to there nothing waits for O any more. Still refused: a
 newer slot, another authority or sequencer, a grant to another launch, an acceptance for another origin, and for the newest forgotten slot
-another certificate. What O can no longer see is a contradiction about an older slot; it has no effect either.
+another certificate. What O can no longer see is a contradiction about an older slot, also
+about one whose own operation is still in doubt: a message under another grant for it is dropped. It has no effect either, since the
+operation in doubt is found by its exact grant alone, and a second grant under its own ID and slot is still refused.
 
 **It is never an answer to another operation.** The known operations are looked at first, by the exact grant, and the slot must be that grant's. A
 grant is matched by its operation ID; one of a slot that is over is dropped even if that ID is in use again. No client uses an ID twice, and A's
