@@ -199,8 +199,8 @@ failed receipt that says so, and sends nothing. Its transport is
   never sent, may be followed by a new attempt with its own number
   (`….COMMAND.2.json`), at most 20 in a step. `hfs-lab` reconciliation does not change these records:
   the operator, having seen that the remote command ended, writes the missing
-  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1}`; this command
-  is then not tried again in its step.
+  `smoke-ended.…` file by hand, for example `{"sent": true, "exit": -1, "busy": false, "at": "TIME"}`,
+  with all four members, or nothing more is sent; this command is then not tried again in its step.
 
 `TestRealSSHD` tries this against a real `sshd` on loopback, with its own keys, as an
 ordinary user and on a free port. Without OpenSSH, or as root, it is skipped with
@@ -281,12 +281,12 @@ A failed step ends `create` and undoes nothing. L10 without the controller's rec
 contacts nobody.
 
 **L10 after a clean run** goes on only while all before it is proven. What it cannot prove
-stays as it is, and the runner then asks for preservation, which is A5:
+stays as it is, and the runner then asks for preservation, which is [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off:
 
 1. No command on the volume has an open end; the daemon serves the recorded volume; the one
    mount has the recorded ID, device and source and passes the mount check.
 2. `views-before` reads the mount tables of all tasks in the guest and the kernel's list of
-   NFS superblocks. A mount counts if it has the recorded device, whatever its root, or
+   NFS superblocks. An NFS mount counts if it has the recorded device, whatever its root, or
    comes from the server's address without showing another port. Beside the recorded mount
    only its copies may be there: same device, root `/`, source and path. The guest's
    services with a mount namespace of their own get one, and it goes with the mount.
@@ -384,8 +384,8 @@ volume; disappearance alone does not prove cleanup.
 
 L02-L06 and L09 are **off**: without `"guest_writes": true` in the plan's `live` object the
 adapter refuses them before anything is sent. The key is part of the approved hash; left
-out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and after a failed step cleanup is slice
-A5. With it, each step:
+out, it changes no hash. Keep it off on real hosts for now: L09 cannot pass, and after a failed step cleanup is
+[slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off too. With it, each step:
 
 1. reads the record of `create` and the ledger: an unknown end stops it;
 2. reads again both systems, the binary, `status`, `nfs-status`, `inspect` and the guest's mount table. Volume,
@@ -394,7 +394,7 @@ A5. With it, each step:
    (for L02 and L04 also owner, L04 mode) of each file that the probe will leave, from the plan alone. For the
    two SQLite files of L06 only the names, because their bytes are not determined. It says what was to be written, not
    that it was; if it exists, the step is not run again. `only_if_cut` has the names that a killed or failed step
-   may leave besides, SQLite's and an NFS client's `.nfs*` among them; A5 must not take them for foreign ones;
+   may leave besides, SQLite's and an NFS client's `.nfs*` among them; A5 does not take them for foreign ones;
 4. runs the probe once. Exit 0 or 10 with no child left certifies its end; everything else is
    uncertain and stops all later commands with effects on the volume. Before it reads a file back the probe syncs it
    and drops the guest's cached pages, or it would only see what it wrote itself;
@@ -550,7 +550,7 @@ these unit tests.
 
 ## Remaining slices of the adapter (`cw3`)
 
-Plan of 2026-12-24. [A4](#probes-that-write-slice-a4) is built and off. A1 ([SSH transport](#ssh-transport-slice-a1)), and as far as the daemon answers A2 ([preflight and
+Plan of 2026-12-24. [A4](#probes-that-write-slice-a4) and A5 are built and off. A1 ([SSH transport](#ssh-transport-slice-a1)), and as far as the daemon answers A2 ([preflight and
 L01](#preflight-and-l01-slice-a2)) and A3 ([create and L10](#create-and-l10-slice-a3)), are built and were never used on a real host; the
 others are not built. Each slice is its own reviewed change, tested without a
 host, off until a reviewed plan pins the adapter. "Missing" is what the daemon at this
@@ -562,7 +562,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. No health of a host, for `health-unchanged`, so a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | No used bytes of a volume in `status` or `metrics`, for `bounded-resources` and the retained inventory |
-| A5 Failed run | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 fails |
+| A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 names it and touches nothing |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
 
 Order: A1, A2, A3, A4, A5; A6 waits for the distributed core behind NFS. Until A6 the
