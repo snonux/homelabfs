@@ -4,7 +4,7 @@
 > do in an incident, with a launch guard that waits, a vmm context that stays or an open
 > operation (lb5, mb5).
 > **When:** before installing, and when a check or a guest start says so.
-> **Sections:** One window for all of it; Install; Incident; A launch that does not end;
+> **Sections:** One window for all of it; Install; Incident; What is open; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
 > is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
@@ -185,7 +185,8 @@ sync
 ```
 
 Run `store-check` again: every line must say `ok`. Then start the broker and send
-the same request again, or authorize the same recovery launch again.
+the same request again. An interrupted grant is not repeated: draw
+[new identities](#a-proof-that-the-first-check-refuses) and authorize those.
 
 **Damaged store or copy.** There is no repair. A new store beside the old
 guests would not know which launches were revoked. So:
@@ -197,6 +198,22 @@ guests would not know which launches were revoked. So:
 - a way back is an own slice. The safe direction is new guests with new VM
   UUIDs, a new key, allowlist, store and copy, so that no old launch or
   attestation can match.
+
+## What is open
+
+`hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of the broker process, which is not
+built yet, would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
+and the kernel's word on the clock.
+
+| Exit | Meaning |
+|---|---|
+| 0 | nothing is open and nothing is wrong |
+| 1 | not looked: wrong call, store unreadable, or it changed during each try |
+| 3 | an operation is open, or this clock is behind the records |
+| 4 | records damaged, contradictory or of a newer build |
+| 5 | store and copy differ: only the incident is shown |
+
+It can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
 
 ## A launch that does not end
 

@@ -63,6 +63,9 @@ func (s *StoreRig) Present(l codec.NodeLaunch, views ...record.UUID) {
 // Views are those of every request.
 func (s *StoreRig) Views() []record.UUID { return []record.UUID{uid(0x75), uid(0x76)} }
 
+// Now is the time on the broker clock.
+func (s *StoreRig) Now() time.Time { return s.r.clock.Now() }
+
 // Elapsed and Advance read and move the broker clock.
 func (s *StoreRig) Elapsed() time.Duration  { return s.r.clock.Now().Sub(t0) }
 func (s *StoreRig) Advance(d time.Duration) { s.r.clock.Advance(d) }

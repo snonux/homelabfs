@@ -1,0 +1,198 @@
+// Package brokershow is the first slice of the broker process (mb5 step 8,
+// docs/design/Takeover-in-the-daemon.md): it shows what a run would find and do. It takes no
+// lock, opens no key, makes no Broker and writes nothing.
+package brokershow
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// Status is the exit status of the command, as an error. Without one it is 0: nothing is
+// open and nothing is wrong. 1 is every other error, and 2 is that of a Go panic.
+type Status int
+
+const (
+	// StatusOpen: an operation is open, or the clock is behind the records.
+	StatusOpen Status = 3
+	// StatusRecords: records are damaged, contradict each other or are of a newer build.
+	StatusRecords Status = 4
+	// StatusCopy: the store and its copy differ, so nothing could be listed.
+	StatusCopy Status = 5
+)
+
+func (s Status) Error() string {
+	switch s {
+	case StatusOpen:
+		return "an operation is open or the clock is behind; nothing was changed"
+	case StatusRecords:
+		return "the records are damaged, contradict each other or are of a newer build; nothing was changed"
+	case StatusCopy:
+		return "the store and its copy differ; nothing was changed"
+	}
+	return fmt.Sprintf("status %d", int(s))
+}
+
+// ExitCode is the exit status of the command.
+func (s Status) ExitCode() int { return int(s) }
+
+const storeCheck = "hfs-fence store-check says what is wrong. It counts only with the broker stopped"
+
+type report struct {
+	out io.Writer
+	err error // of the first write that failed
+}
+
+func (r *report) line(what, format string, a ...any) {
+	if r.err == nil {
+		_, r.err = fmt.Fprintf(r.out, "%-10s  %s\n", what, fmt.Sprintf(format, a...))
+	}
+}
+
+// Show prints what read returns and what a run of the broker at now would do with it. read
+// must be filestore.Read, which compares the copy. The error is a Status, that of read, or
+// that of out.
+func Show(out io.Writer, read func() (fencebroker.Reader, error), now time.Time) error {
+	r := &report{out: out}
+	status, err := r.show(read, now)
+	if r.err != nil {
+		return r.err
+	}
+	if err != nil {
+		return err
+	}
+	if status != 0 {
+		return status
+	}
+	return nil
+}
+
+func (r *report) show(read func() (fencebroker.Reader, error), now time.Time) (Status, error) {
+	s, err := read()
+	switch {
+	case errors.Is(err, fencebroker.ErrCopyDiffers):
+		r.line("INCIDENT", "%v", err)
+		r.line("", "nothing can be listed. %s", storeCheck)
+		return StatusCopy, nil
+	case refusesRecords(err):
+		return r.damaged(err), nil
+	case err != nil:
+		return 0, err
+	}
+	raw, err := s.Get(fencebroker.AllowlistPath)
+	if err != nil {
+		return 0, err
+	}
+	allow, err := codec.DecodeAllowlist(raw)
+	if err != nil {
+		return r.damaged(fmt.Errorf("allowlist: %w", err)), nil
+	}
+	open, newest, err := fencebroker.OpenOperations(s, now)
+	if err != nil {
+		return r.damaged(err), nil
+	}
+	status := r.clock(now, newest)
+	refused := map[record.UUID]bool{}
+	names := map[record.UUID]string{}
+	for _, t := range allow.Targets {
+		names[t.VM] = t.Name
+		if err := fencebroker.CheckRecords(s, t.VM); err != nil {
+			refused[t.VM] = true
+			r.line("records", "%s FAIL: %v", t.Name, err)
+			continue
+		}
+		r.line("records", "%s ok", t.Name)
+	}
+	r.line("inventory", "not looked at")
+	r.line("Authorizer", "not looked at")
+	for _, o := range open {
+		status = StatusOpen
+		name, ok := names[o.Target.VM]
+		if !ok {
+			name = fmt.Sprintf("VM %v (not enrolled)", o.Target.VM)
+		}
+		r.operation(name, o, refused[o.Target.VM])
+	}
+	if len(open) == 0 {
+		r.line("open", "nothing")
+	}
+	r.start(now.Before(newest), len(refused) > 0, open)
+	if len(refused) > 0 {
+		r.line("", "%s", storeCheck)
+		status = StatusRecords
+	}
+	return status, nil
+}
+
+// start says whether a run would start at all. What is said of an operation is for a run that does.
+func (r *report) start(behind, damaged bool, open []fencebroker.OpenOperation) {
+	var why []string
+	if behind {
+		why = append(why, "the clock is behind the records")
+	}
+	if damaged {
+		why = append(why, "records fail")
+	}
+	if slices.ContainsFunc(open, func(o fencebroker.OpenOperation) bool { return o.Exit }) {
+		why = append(why, "a recorded exit is open, and its proof would be lost")
+	}
+	if len(why) > 0 {
+		r.line("a run", "would refuse to start: %s", strings.Join(why, "; "))
+		return
+	}
+	r.line("a run", "would start, if the kernel calls the clock synchronized")
+}
+
+func refusesRecords(err error) bool {
+	return errors.Is(err, fencebroker.ErrIncident) || errors.Is(err, fencebroker.ErrCorrupt) || errors.Is(err, fencebroker.ErrNewer)
+}
+
+func (r *report) damaged(err error) Status {
+	r.line("records", "FAIL: %v", err)
+	r.line("", "nothing can be listed. %s", storeCheck)
+	return StatusRecords
+}
+
+func (r *report) clock(now, newest time.Time) Status {
+	r.line("clock", "%s here; whether the kernel calls it synchronized was not looked at", stamp(now))
+	if newest.IsZero() {
+		return 0
+	}
+	if !now.Before(newest) {
+		r.line("", "the newest record is of %s", stamp(newest))
+		return 0
+	}
+	r.line("", "it is BEHIND the newest record of %s", stamp(newest))
+	return StatusOpen
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+func (r *report) operation(name string, o fencebroker.OpenOperation, refused bool) {
+	r.line("open", "%s operation %x of run %v, %v", name, o.Request[:8], o.Run, o.Step)
+	r.line("", "launch %v, stops counted: %d", o.Target.Launch.Launch, o.Attempts)
+	if !o.Started.IsZero() {
+		r.line("", "started %s, %v left", stamp(o.Started), o.Left.Truncate(time.Second))
+	}
+	switch {
+	case refused:
+		r.line("", "no run can end it while the records of the guest fail")
+	case o.Exit:
+		r.line("", "the end of the guest is recorded, its proof is missing. It needs an Authorizer, and")
+		r.line("", "of run %v, recovery %v, the plan and the inventory", o.Run, o.Recovery)
+	case o.Over:
+		r.line("", "its time is over: a run ends it UNKNOWN at once")
+	case o.Step == 0:
+		r.line("", "a run stores its start, waits %v and ends it UNKNOWN", fencebroker.TotalBudget)
+	default:
+		r.line("", "a run waits for the rest of its time and ends it UNKNOWN")
+	}
+}

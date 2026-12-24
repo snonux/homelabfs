@@ -263,7 +263,7 @@ A test for each belongs to the slice: the same nonce twice, a kill before and af
 
 ### The broker process, before it is built
 
-Step 8 of [mb5](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19). **Proposal of 2026-12-24, its three open points decided below; nothing of it is built.**
+Step 8 of [mb5](../spec/Takeover/09-v1-authority-and-fence.md#broker-state-machine-sn19). **Proposal of 2026-12-24, its three open points decided below. Built is only the command that shows.**
 While it holds the store no guest starts ([limits](../spec/Fence-store.md#limits)). So it is a command that ends, not a service: one operation per run.
 
 **At its start,** in this order. Until step 4 it takes no lock, reads no key and writes nothing, so a wait costs nothing: guests start,
@@ -279,7 +279,7 @@ and the [120 s of a recorded exit](../spec/Fence-store.md#looks-and-ends) do not
    It waits, says for what, and ends when the operator ends it. A readable document can still refuse the request; the 120 s are for that.
    To end an exit whose documents never come back, the operator says so with a flag of its own; it then ends UNKNOWN after its 120 s.
    The flag does not help if the exit's **plan** is lost: nothing ends that exit, and its guest stays blocked until the same plan is back.
-4. **Lock,** then step 2 again under it, because the store may have changed, and **once more the look for a recorded exit**. If there is one that step 3 did not
+4. **Lock,** then steps 1 **and** 2 again under it, because the clock may have lost its source and the store may have changed while step 3 waited, and **once more the look for a recorded exit**. If there is one that step 3 did not
    wait for, it gives the lock back and begins again at step 3 (the first slice refuses): `New` would start its 120 s. Only then key, `New` and `EndExpired`, before anything else.
 
 After that it submits its one request, if it has one, and calls `EndExpired` every 10 s while an operation is open that it can end. On `ErrOpen` it sends the same bytes again, at the same pace.
@@ -299,16 +299,16 @@ guest: the helper would count the process as that guest, and no exit could be pr
 
 Recovery grants, `GiveUpProof` and `RecordedStop` are commands of their own, later; each needs a review.
 
-**First slice, without any power action:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE [-apply]`, off by default like every command here.
+**First slice, without any power action,** in two commands.
 
-- Without `-apply` it only shows: it looks at the points of steps 1 to 3 once, **never waits and never refuses for the clock**, and prints each open operation, its step, the time left, what
-  a run would do and what it would wait for or refuse. It takes no lock, makes no `Broker` and never opens the key.
-- With `-apply` it does steps 1, 2 and 4 and calls `EndExpired` until nothing is open that it can end. It ends what is over without a recorded exit. **At a recorded
+- **Built:** [`hfs-fence broker-show`](../lab/Fence-store.md#what-is-open) `-store DIR -copy DIR`. It looks once, never waits, never refuses for the clock, and prints each open operation, its
+  time left, what a run would do, and which run's plan a recorded exit needs. It needs no plans file, whose format is still open.
+- **Next:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`. It does steps 1, 2 and 4 and calls `EndExpired` until nothing is open that it can end. It ends what is over without a recorded exit. **At a recorded
   exit it refuses to start**, before step 3 and again under the lock, because no Authorizer exists that could say yes, and a run would lose its proof. So it never waits.
 - That refusal is a dead end on purpose: the exit stays, and what is over for the other guests is not ended either. Nothing is lost, and without `Submit` no exit can arise.
   **So the Authorizer and the flag of step 3 must be built before `Submit`.**
 - Its `Executor` answers an error to `Stop` and `Observe`, and the command never makes the one of the local helper. It has no `Submit`, no grant and no request file.
-- Tests, with fakes and real files: no call reaches the executor at any step of any operation; without `-apply` not one byte or time of the store changes, the access time apart; a clock not
+- Tests, with fakes and real files: no call reaches the executor at any step of any operation; a clock not
   synchronized, behind the records, or set back during the run; a kill at each write; two runs at once; a guard that waits meanwhile; a recorded exit, also one that
   comes between step 2 and the lock, is still there afterwards; a lost plan; records that contradict each other.
 - It proves the start, the lock and the end of a run. It proves nothing about a stop. Next come the Authorizer and the flag, then `Submit` over a fake helper; a real stop only after 5c, in a lab window.

@@ -150,6 +150,9 @@ of that VM's node, records that agree, no open operation, and either no
 tombstone or the newest confirmed grant for exactly that launch. A readable
 guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
+**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a
+run of the broker process, not built yet, would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
+
 ## Launch guard
 
 Task mb5, 2026-12-24; code and fakes only, **off**, never run on FreeBSD.
