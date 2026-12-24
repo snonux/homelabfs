@@ -349,3 +349,150 @@ and sends nothing.
 | `python3 tools/quickset.py` on `f9d03220` | PASS, 281 s, lint included. It notes four tests that are gone since `main`: my gap tests of C1 to C4, turned round by their cures. The merge has to say so |
 
 Not run: the full suite, anything on f3 or on FreeBSD, the author's own runs.
+
+---
+
+# Fourth part: the recorded stop, second version
+
+Reviewed: `mb5-recorded-stop-2` at `cbc2a34f` against `f8b768ec`: the cures of E1 to E4 and the decisions on the seven
+differences; compared with the takeover specs of `ad5-t2-specs` at `3a6113ec`. Tests:
+`mb5-review-recorded-stop-2-tests`, with my tests of the third part merged in. Report only.
+
+**Verdict: PASS with conditions.** It can merge: nothing calls it, and no answer that I got is false about L
+itself. H1 to H4 come before a node relies on an answer, F1 and F2 before the broker process runs.
+
+| Earlier finding | State |
+|---|---|
+| E1 | cured for an incident before L's end. An incident that the runbook settles **after** it still ends all answers: H1 |
+| E2 | **cured.** The chain holds; what a node may keep as its floor needs one sentence: H3 |
+| E3 | cured where the inventory names the right launch: H4 |
+| E4 | cured |
+| F1, F2 | open, and both fit into this branch (below) |
+
+## What the author asked for first
+
+**The digest chained over the audit records holds.** `TestOnlyAnUnrecordedRevocationEscapesTheFloor`: the broker is
+killed at any write of a later stop and at any write of its end, a node asks, store and copy are put back to each earlier
+moment and grow past the floor. In 38 answers no stop with a proof was lost unnoticed. Exactly one thing
+escapes: the revocation of a launch whose stop ended UNKNOWN, if two kills lost **both** of its audit
+records (GUARDED and UNKNOWN). No answer had said anything about that launch. So the text's "the store still held
+everything that the node had accepted before" is right for answers and proofs, not for the guard named in them.
+Say so, or write the missing audit record before the next answer.
+
+**The comparison of the views** has one hole when the inventory names another launch: H4.
+
+## Conditions, before a node relies on an answer
+
+### H1. A settled incident after L's end still ends its answers for good
+
+1. L's stop is COMPLETED, and the answers come.
+2. A recovery launch is granted. The broker is killed between the tombstone and its copy.
+3. The operator grants again, as after any kill. The broker refuses, and now **records** the incident. Before this change
+   only a stop request did.
+4. The write is finished by the runbook, and the grant works. L never gets an answer again.
+
+`TestKnownGapAnInterruptedGrantEndsTheAnswers`. By the new table nobody can end that by a proof: "the owner
+gives the volume up, and the lab starts with a new store, key and guests". That is far too dear for one kill in a
+window that the spec itself expects, and the moment is the usual one: a grant follows a stop.
+
+**Fix:** the interrupted write is no incident of this kind. `InspectCopy` tells it apart already (`ErrInterrupted`: the copy
+is exactly one revision behind, its predecessor, and no record relies on it). Let `met` and `refused` ask it and record it as
+refused, not as an incident.
+
+### H2. A later launch that ran before L's end was seen is forgotten once it is stopped
+
+1. L's stop ends UNKNOWN. M is granted and runs.
+2. M is stopped, COMPLETED. Its revocation takes the grant out of the tombstone.
+3. A new request about L COMPLETES. The tombstone holds no grant, so the broker answers about L.
+
+`TestKnownGapAStoppedGrantIsForgotten`. The text says "no later launch was allowed before", and part 4 wants the end seen
+"before any later launch of that guest was granted". Neither holds here. That L ended is still true, as far as the
+supervisor's word goes, so this breaks the decided rule and closes nothing false.
+
+**Fix:** ask the audit, not the tombstone: no `EventRecoveryLaunch` of this VM between the first revocation of L and the
+COMPLETED on it. A grant without its audit record allows nothing, so none is missed.
+
+### H3. A floor with the guard of a proof and the history of an older answer misses a lost proof
+
+Duty 4 lets the node keep "the highest guard, with the history", and "of an attestation the guard alone". A node that
+accepted an answer and later a first proof can read this as the highest of each. With a history in the floor the
+broker does not look for the proof:
+
+1. Answer at revision 2 with its history. M's first proof at revision 3 replaces only the guard.
+2. Store and copy are put back to revision 2 and grow to 4. The answer about L comes, and M may start again.
+
+`TestKnownGapAMixedFloorMissesALostProof`. With the guard alone the broker sees it.
+
+**Fix:** in duty 4 and at `codec.Floor`: a floor is **one** accepted thing as a whole. After a first proof it is that guard
+with an empty history. Better, two functions that make a floor from a proof and from an answer, and no
+other way.
+
+### H4. The inventory may name a launch that never was
+
+If the inventory names L, the views must be the same. If it names **any** other launch, only the views of L that it lists
+are refused. The broker does not ask whether that launch was ever granted:
+
+1. The document of L places a view elsewhere, or leaves it out. With L's name in it, there is no answer.
+2. With one wrong digit in the incarnation it is "a later launch" that says nothing about the view. The answer comes, and
+   the node's own check passes too.
+
+`TestKnownGapAnInventedLaunchHidesAView`.
+
+**Fix:** the broker knows better. A guest with a tombstone can only have been looked at in a revoked launch or in one whose grant
+is in the audit. Refuse any other name.
+
+A limit remains that belongs in the text: a document that still describes L, although a later launch has run since, is
+believed (`TestAnOldInventoryIsBelieved`). The operator has to look anew after each grant.
+
+## F1 and F2: do they fit into this branch?
+
+**Yes, both.**
+
+- **F2** is one condition in `over`. I tried it: of all tests below `internal/fencebroker` only my gap test fails, as it
+  should. Leave a margin, so that a small correction of the clock ends no running stop: over is also a start that lies
+  more than `TotalBudget` ahead. `stop` should ask `over` too.
+- **F1** is half there: the runbook now forbids the grant while the stop before is UNKNOWN. Two things are missing. In "Looks
+  and ends" the chance still "ends with the next start of f3"; it ends with the next recovery launch as well. And the broker
+  should refuse that grant unless the caller says that the proof is given up. Nothing outside tests calls
+  `AuthorizeRecoveryLaunch`, so a further argument costs nothing now. With that, H2 can arise only by such a decision.
+
+## The four proposed sentences
+
+I have them as the assignment gives them; I found no wording on the branch. **All four are right, and `3a6113ec` says
+the substance of each already.** Better adjust its text than add sentences.
+
+| Sentence | Verdict |
+|---|---|
+| Guard continuity also holds after a second stop | Right. In part 8: "Recovery launches and further revocations of the guest do not matter to it" |
+| An operation on exactly this launch is COMPLETED, even if an earlier one ended UNKNOWN | Right, with one addition: and no later launch was granted before that end was seen, by the audit (H2) |
+| The question carries the digest of the new promise | Right: of the **stored bytes** of the promise. The broker only repeats it, so the node compares the whole question |
+| `Current` stays strict | Right, for the first check. Every later one, also after a restart of the controller, is a recorded stop |
+
+## What still differs from `3a6113ec`
+
+| # | T2 | This branch | Which should hold |
+|---|---|---|---|
+| 1 | The later check has "the recorded attestation as first proof"; a new attempt gets that attestation from the broker and has to name its digest | No proof in the question; the answer names it | Branch. It is simpler, and nothing of the old attempt is taken over |
+| 2 | **Any** incident of the guest in the audit is no continuity | Only one after L's end | Branch, with H1 |
+| 3 | The floor is the highest guard | Guard and history | Branch. The guard alone was E2 |
+| 4 | A signed answer below the floor is "evidence that no longer verifies" | The broker then signs nothing, so the node sees only a refusal, which is a wait | Branch. T2 should say that a refusal for the floor needs a person too |
+| 5 | After an incident: `COLD` | Not even that, because `host-boot-succession` wants a continuous guard | Branch: part 4 says so itself |
+| 6 | Nothing about views | Three lists compared | Branch; T2 needs a reference |
+| 7 | "Without the promise in the answer" (a note on the code) | It has it | Update the note |
+
+## Remarks, no condition
+
+- `met` compares only with the last audit record of the VM. Two callers that meet differently worded incidents in turn write one
+  record each time, and `EndExpired` comes every 10 s.
+- A damaged record of one guest is recorded as an incident of each guest that is asked about.
+- The payload changed under the same version 1.0. That is right only because no answer was ever given outside tests.
+
+## Checks of the fourth part
+
+| Check | Result |
+|---|---|
+| My 6 new tests and those of the earlier parts, with `-race` | pass; the gaps H1 to H4, F1 and F2 are there |
+| All tests below `internal/fencebroker` with the cure of F2 (without its margin) | only the gap test of F2 fails |
+| `python3 tools/quickset.py` on `add8d032` | running when this was pushed |
+
+Not run: the full suite, anything on f3 or on FreeBSD.
