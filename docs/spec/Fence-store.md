@@ -477,8 +477,11 @@ revocation still stood when you asked.* It is the evidence of the route
 It does not make `Current` and the attestation verifier less strict: the first check of a
 proof wants the guard exactly as attested, and L's end seen before a later launch was allowed (K2;
 [way out](../lab/Fence-store.md#a-proof-that-the-first-check-refuses)). `Current` is told the launch. It refuses a
-tombstone that holds a recovery grant, and one whose revision is not that of L's revocation: then the later launch
-was stopped again before. The recorded stop asks the same.
+tombstone that holds a recovery grant, and it counts the grants before (L2, L3).
+**The count:** each revision of a tombstone is a grant or a revocation, so the grants up to the attested one are its revision less its revocations. From L's own first grant on, all
+of them must be grants of L, by the audit. If L was never granted, it is older than the first tombstone, and there
+must be none. So a wrong request before L's stop costs no proof, whatever it revoked, and a later launch counts also if L
+was revoked only after it. The recorded stop asks the same.
 
 **L is a guest's launch:** the node, incarnation and launch UUID that the guard drew. A daemon's
 launch is another thing with an incarnation of its own. Without a join record of the two, which
@@ -506,13 +509,12 @@ proof is named for the evidence only; nobody has to have it. No time is in it.
 - the run is one of its approved plans, and the plan names the VM;
 - the records agree, and no incident of this VM was recorded **after** the end of L's stop. One
   before it was settled by then, because the end was seen under records that agreed;
-- no operation on the VM is open, and the tombstone revokes exactly L. A later stop of another launch
+- no operation on the VM is open, and the tombstone revokes L, by itself or by an identity that it shares. A later stop of another launch
   is no obstacle;
 - an operation on L is COMPLETED, under the present allowlist and key. L may have been revoked by an
-  earlier one that ended UNKNOWN; such a one by itself never gets an answer;
-- **no later launch was allowed before that end was seen**: the attested guard revision is the one
-  at which L was revoked, since each grant and each other revocation is one more, and that tombstone
-  held no grant. A grant that a kill interrupted counts too, although it allowed nothing;
+  earlier one, also one with a wrong identity, that ended UNKNOWN; such a one by itself never gets an answer;
+- **no later launch was allowed before that end was seen**: the attested tombstone held
+  no grant, and the grants before it are [counted](#recorded-stop) as above. A grant that a kill interrupted counts too, although it allowed nothing;
 - the records contain the node's floor: the history up to its length, or, if it has none, the
   attestation with that guard;
 - the views agree, and the inventory looked at L or at a later launch (next paragraph).

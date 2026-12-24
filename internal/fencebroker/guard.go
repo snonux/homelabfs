@@ -104,7 +104,7 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 // VM's durable tombstone at the same revision and exact bytes, and the
 // other records must not know a later one. The end of the attested launch l must have been
 // seen before a later launch was allowed, which may have run (Takeover, part 8, T2): the tombstone
-// holds no recovery grant, and its revision is the one at which l was revoked. It is only the first check of an attestation.
+// holds no recovery grant, and seenInTime counts those that it held before. It is only the first check of an attestation.
 func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -122,7 +122,7 @@ func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBindin
 		return fmt.Errorf("%w: the attested tombstone of VM %v, revision %d, holds a grant for the later launch %v: no proof of an earlier one is accepted",
 			ErrHistory, vm, g.Revision, r.Launch.Launch)
 	}
-	return b.met(vm, b.seenInTime(v, l, g))
+	return v.seenInTime(vm, l, g)
 }
 
 // Resolve implements codec.Resolver over the stored signed attestations.
