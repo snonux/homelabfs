@@ -390,7 +390,8 @@ behaviour, and the single-node path zq3 tests is not changed:
   [Simulation R07](../Simulation.md#returning-former-owner-scenario-r07-rc15)
   and [Takeover RC15](../Takeover.md#rc15-returning-owner-implementation-decisions):
   catch-up from the successor authority needs successor writes after
-  activation (the serve path refuses every REQUEST, G-09) and a transition
+  activation (without `all_origin_client_io` the serve path refuses every
+  REQUEST, G-09; with it, a new authority over written data) and a transition
   run in the daemon (task 255 routes I3, but nothing builds the participant);
   the launch-exact "held by its own old launch" check
   needs `internal/recovery/rejoin` wired into a running node, and on the

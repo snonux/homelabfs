@@ -12,7 +12,8 @@
 
 2026-12-23. **Slices 1, 2a, 6a and 6b are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
-"What is lost when" on the state with 6a, except in "Who does each step today".
+"What is lost when" on the state with 6a; "Who does each step today" is of
+2026-12-24, and "key" there is `all_origin_client_io`.
 **After a restart of A or of all three nodes the data is kept, but not served until `ad5`.**
 Roles: **A** is the sequencer (preferred owner), **B** the owner partner, **O** the
 node whose daemon got the call, **M** the memory recipient: A when O is not A, B
@@ -187,22 +188,22 @@ from an empty baseline (RC21). Until 6e this path is for disposable data only.
 
 | Step | Code | State |
 |---|---|---|
-| Client contract | `fsapi.Filesystem` | exists; nobody implements it over the core |
+| Client contract | `fsapi.Filesystem` | key: `normalnode/client.go`, on a node that is not A; no front end calls it yet |
 | O's operation | `replication/origin` `Submit`, `Wait`, handlers | exists, built by `normalnode/closure.go` |
-| REQUEST at A | `normalnode/carrier_recv.go` `request`, `inbound.go` | needs a `Planner`; the daemon sets none (G-09) |
-| Planning | `fsservice/logical.go` | exists; a WRITE needs a handle of A's view |
+| REQUEST at A | `normalnode/carrier_recv.go` `request`, `inbound.go` | key: `client.go` sets the `Planner`, for CREATE (exclusive) and WRITE in class 2 documents. Without the key there is none, and every REQUEST is refused (G-09) |
+| Planning | `fsservice/logical.go` | exists; a WRITE needs a handle of A's view, which `client_plan.go` opens with the key |
 | Grant, select, publish | `replication/sequencer` | exists |
 | M = A | `replication/memory`, `normalnode/inbound.go` | exists |
 | M = B | `replication/memory` | library only; no node builds it |
 | Evidence | `replication/verify` | exists for candidate, selection, publication |
-| Trust in the other phases | `daemoncli/replserve.go` `baselineOnlyTrust` | refuses all but the baseline |
-| Reads at A | `sequencer/reads.go` | exists; stopped by the trust delegate |
-| Reads at O | `replication/allorigin` | exists; no command links it |
+| Trust in the other phases | `daemoncli/replserve.go` `baselineOnlyTrust` | refuses all but the baseline; key: `clientTrust` also accepts reads and A's own handles |
+| Reads at A | `sequencer/reads.go` | exists; served with the key, else stopped by the trust delegate |
+| Reads at O | `replication/allorigin` | exists; built only with the key, for reads |
 | Copies on the others | `normalnode/catchup*.go` | exists with `all_origin_retention` |
 
 ## The glue of slices 1 and 2a, file by file
 
-- `normalnode/client_intent.go`: **G-09** for class 2 documents, both ways. O compares
+- `normalnode/client_intent.go`: **G-09** for CREATE and WRITE, class 2, both ways. O compares
   the grant with its request byte for byte, so the intent must be the planner's.
 - `client.go`, `client_calls.go`, `client_replies.go`: the `fsapi.Filesystem` of a node
   and A's replies to its calls. A reply must not cancel a Send: that ends the connection.

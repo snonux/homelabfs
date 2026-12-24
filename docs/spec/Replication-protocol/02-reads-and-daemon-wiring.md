@@ -66,7 +66,8 @@ yet submitted by a buffered guest require the verified frontend drain contract.
 ### All-origin adapter (R10 part 2)
 
 `internal/replication/allorigin` is the first fsservice all-origin adapter. It
-is off by default (its `Config.Enabled` is false and no command links it). It
+is off by default (its `Config.Enabled` is false; only the client path of the
+off-by-default key `all_origin_client_io` builds one, for its reads). It
 routes admitted internal (class 2) requests to the origin state machine and a
 non-owner's LOOKUP, GETATTR, READDIR (first page), READ (by object, no handle)
 and READLINK to A's READ_REQUEST server, passing the newest cut it has seen as
@@ -81,10 +82,16 @@ assume the default": the safest default, smallest scope, feature deferred):
   configuration naming any mounted cache domain is refused `Unsupported`. The
   view barrier that lets a mounted domain close or receive publication is
   still open.
-- **G-09 (grant representation for application writes): deferred.** The
-  adapter refuses every application write and every public (class 1) request
-  document `Unsupported`. Defining how an application write becomes a granted
-  request document is the next step before the adapter can serve writes.
+- **G-09 (grant representation for application writes): open in part.** The
+  adapter itself refuses every application write and every public (class 1)
+  request document `Unsupported`, with and without a key. With
+  `all_origin_client_io` a client's exclusive CREATE and its WRITE go past the
+  adapter, as class 2 documents (`normalnode/client_intent.go`, task 9d5;
+  [design](../../design/Core-client-io.md)). Every other mutation is still
+  refused, and without the key every REQUEST is. A class 1 document names a
+  Rename or Link of the transaction API; that never rides in a `NormalGrant`
+  ([kinds 40 to 54](../Normal-format/03-placement-and-transaction-kinds.md#transaction-kinds-40-to-54-sn20-addendum)),
+  so its refusal stays.
 
 Everything else fails closed: unknown operations and document classes, a read
 on A itself (A reads locally), another mount, a handle, a required source cut,
@@ -225,7 +232,8 @@ default": fail closed, smallest scope, feature deferred):
   work); retained acceptances and missing dependencies are not yet reported
   in manifests (reconciliation is RC/W work), so nothing is claimed that is
   not held; mapping a request document to a command stays G-09, so
-  `Replication.Request` takes the planning input from its caller. The
+  `Replication.Request` takes the planning input from its caller (with
+  `all_origin_client_io` the client path's planner, for CREATE and WRITE). The
   daemon links `origin` through `normalnode`; `daemoncli` set no `Roles`
   until the serve path of task 435 (below).
 
@@ -364,7 +372,8 @@ keepalive for idle normal sessions (reconnect only), reconciliation of
 incarnations and of the peer's unresolved grants and retained acceptances,
 BARRIER routing in the node (CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
-installed authority (R17/R19), G-13 option (b), the G-09 request mapping,
+installed authority (R17/R19), G-13 option (b), the G-09 request mapping
+(CREATE and WRITE have it with `all_origin_client_io`),
 and the adapter's fidelity gaps (handle reads, READDIR
 `DirectoryRevision` and directory `Attr`), which are carried: the wiring
 does not route a mounted frontend through the adapter yet.
