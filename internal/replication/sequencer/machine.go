@@ -59,6 +59,7 @@ type outstanding struct {
 	staged    bool
 	plan      fsservice.Planned
 	waited    bool // no room for the grant, or no proof of its predecessor: encode it again
+	full      bool // it waits for room in A's stream
 	grantRaw  []byte
 	grant     record.NormalRef
 	choice    Choice
@@ -212,6 +213,11 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if m.poisoned {
 		return Event{}, ErrPoisoned
 	}
+	if m.stuck() {
+		if e, denied, err := m.denyBehind(ctx); denied || err != nil {
+			return e, err
+		}
+	}
 	if s := m.slot; s != nil {
 		if s.phase <= planned {
 			return m.issue(ctx)
@@ -221,7 +227,7 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if e, ok, err := m.stepBarrier(ctx, nil); ok {
 		return e, err
 	}
-	if e, ok, err := m.stepRun(nil); ok {
+	if e, ok, err := m.stepRun(ctx, nil); ok {
 		return e, err
 	}
 	lease, ok := m.config.Budget.Next()
@@ -231,7 +237,7 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if e, ok, err := m.stepBarrier(ctx, lease); ok {
 		return e, err
 	}
-	if e, ok, err := m.stepRun(lease); ok {
+	if e, ok, err := m.stepRun(ctx, lease); ok {
 		return e, err
 	}
 	r, ok := m.queued[lease]
@@ -347,17 +353,25 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		if s.grantRaw, s.grant, err = m.grantFrame(s.stage, s.request, s.plan); err != nil {
 			return Event{}, err
 		}
-		s.waited = false
+		s.waited, s.full = false, false
+	}
+	if s.stage.Recipient == m.config.Authority.OwnerPartner && m.runs.refusesB() {
+		if err := m.unstage(); err != nil {
+			return Event{}, err
+		}
+		return m.deny(ctx, fsapi.Unavailable)
 	}
 	if !s.staged && noRoom(m.config.Ledger, s.grantRaw) {
 		// New work waits first when the stream is full: no grant exists and
 		// nothing is staged. The request keeps the head of the queue.
 		s.waited = true
+		m.waitsForRoom(s)
 		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot}, nil
 	}
 	if !s.staged && m.runs != nil {
 		if stands, err := m.planStands(ctx); err != nil {
 			s.waited = true // as below
+			m.waits(s.request.Wire.Operation)
 			return Event{}, err
 		} else if !stands {
 			return m.deny(ctx, fsapi.Busy)
@@ -375,15 +389,21 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 			// Above a run the proof may be missing for good. Nothing was granted or
 			// staged, so DenyWaiting may answer the request.
 			s.waited = m.runs != nil
+			m.waits(s.request.Wire.Operation)
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}
 		s.digest, s.staged = digest, true
 	}
 	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
-		s.waited = errors.Is(err, segment.ErrNoRoom)
+		if s.waited = errors.Is(err, segment.ErrNoRoom); s.waited {
+			m.waitsForRoom(s)
+		}
 		return Event{}, err
 	}
 	s.phase, m.gave = granted, true
+	if m.runs != nil {
+		m.runs.refusing = false
+	}
 	event := Event{Kind: Granted, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}
 	if err := m.config.Network.Grant(ctx, s.request.Launch, s.grantRaw); err != nil {
 		return event, fmt.Errorf("%s: send grant: %w", errPrefix, err)

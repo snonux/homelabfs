@@ -275,6 +275,7 @@ func (s *Service) startSweep(ctx context.Context) error {
 		return err
 	}
 	defer s.publishHistory()
+	defer s.publishUsed()
 	err := s.sweep(ctx)
 	if err == nil {
 		return nil

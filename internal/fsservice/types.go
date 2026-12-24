@@ -254,6 +254,8 @@ type Service struct {
 	orphans     map[fsapi.ObjectID]int64
 	history     *historyReport // nil without Config.ReportHistory
 	disk        diskReserve
+	usedAt      uint64        // the worker's: the journal sequence of used (used_bytes.go)
+	used        atomic.Uint64 // the used bytes plus one, 0 while unknown
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	unpinned    int // lifetimes without the pin they should have (task xc5)
 	handles     map[fsapi.OpenHandle]handle

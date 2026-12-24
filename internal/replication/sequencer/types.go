@@ -72,6 +72,8 @@ type ExactPlanner interface {
 type View interface {
 	Begin(context.Context) (*logicalview.Observation, error)
 	Stage(context.Context, logicalview.Stage) (record.Hash, error)
+	// Unstage drops a staged candidate that got no grant.
+	Unstage(claim fsapi.UUID, digest record.Hash) error
 	Select(context.Context, logicalview.Evidence) error
 	Publish(context.Context, logicalview.Evidence) error
 }

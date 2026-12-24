@@ -352,8 +352,7 @@ starts, contacts or signals a daemon; a running `replication-serve` with no
 authority installed reads the file at its next dial tick, task 435) and
 refuses a configuration without
 `all_origin:true`. The `--authority` file must be a regular file (not a
-symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
-`NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
+symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical `NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
 configuration names no cluster, and a node start refuses an authority of
 another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
@@ -370,7 +369,8 @@ installed path and the authority hash as JSON. A crash between linking and
 removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
-removes the temporary name after checking it.
+removes the temporary name after checking it. A start syncs the directory before it
+uses the file, so the daemon must be able to read that directory.
 
 `homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
 [barrier operation](Backup-policy.md#admin-barrier-operations) to the
@@ -471,7 +471,7 @@ closed), then revokes the authority; only once Revoke reports the front
 end's domain closed are the admin socket and the volume closed. Otherwise
 admission is blocked and both stay until process exit. `nfs-status --config
 FILE` prints the read-only `nfs` admin observation
-([Administration](Administration.md#nfs-855)).
+([Administration](Administration.md#nfs-855)), also [the volume's use and the host](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host).
 
 Hard-mount controls (task `865`, off until used; [NFS7 window
 plan](../lab/NFS7-window-plan.md) section 4): `nfs-serve` catches SIGUSR1

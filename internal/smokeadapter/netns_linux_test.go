@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"golang.org/x/sys/unix"
@@ -113,4 +114,23 @@ func realDaemon(t *testing.T) *machines {
 		}
 	}
 	return m
+}
+
+// Both ends of a run with what the built daemon really says of its use and its host.
+func TestDaemonFactsWithTheRealDaemon(t *testing.T) {
+	t.Parallel()
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		createAndCleanup(t, m)
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		m := realDaemon(t)
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		m.mustCreate(t)
+		m.preserves(t)
+		m.keptWith(t, 0)
+	})
 }

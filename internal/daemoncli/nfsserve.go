@@ -355,7 +355,7 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority, l
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
 			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
 			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences(),
-			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256(), ReserveBytes: reserve}, nil
+			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256(), Usage: l.self.usage(), ReserveBytes: reserve, Host: l.self.host()}, nil
 	}
 }
 

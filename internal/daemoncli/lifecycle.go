@@ -32,6 +32,9 @@ type localService struct {
 	// guestRefused reports that the last CSI Stage was refused for its guest; nil
 	// without guest_vm. Only the metrics sampler reads it (task cc5).
 	guestRefused func() bool
+	// self is what this daemon says of its use and its host (selfreport.go), nil while
+	// nobody can ask.
+	self *selfReport
 }
 
 type readyMessage struct {

@@ -435,7 +435,7 @@ func noRemovalIfL10Fails(t *testing.T) {
 		health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 		want   string
 	}{
-		"nobody can say": {nil, "health-unchanged (" + noHostHealth + ")"},
+		"nobody can say": {nil, "health-unchanged (" + noFacts + ")"},
 		"it changed": {func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) {
 			return "worse", refused("worse")
 		}, "health-unchanged (f0: worse)"},

@@ -496,11 +496,16 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 }
 
 // readPointer loads the root pointer and the manifest it names; nil when no
-// pointer was ever published.
+// pointer was ever published. It makes the pointer durable first: an install
+// that ended before the sync of the directory left one that a power cut takes
+// back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 	name := r.gatedDir() + "/" + pointerName
 	present, err := exists(ctx, r.cfg.Backend, name)
 	if err != nil || !present {
+		return nil, err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, r.gatedDir()); err != nil {
 		return nil, err
 	}
 	raw, err := readBounded(ctx, r.cfg.Backend, name, 4096)
@@ -588,6 +593,10 @@ func (r *Receiver) installRoot(ctx context.Context, p *stagePlan) error {
 		}
 		if present {
 			if err := verifyWhole(ctx, r.cfg.Backend, target, a); err != nil {
+				return err
+			}
+			// An install that ended after the rename may not have synced the name.
+			if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
 				return err
 			}
 			continue
