@@ -60,6 +60,9 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	if err != nil {
 		return f.note("clients-stopped", "commands", nil, err)
 	}
+	if err := cleanRun(req); err != nil { // before anything is sent, so that preservation finds all as it was
+		return f.note("volume-deleted", "records of the run", nil, err)
+	}
 	t, err := a.connect(ctx, req, v, "connection", f)
 	if t == nil {
 		return err

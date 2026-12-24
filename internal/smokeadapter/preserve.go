@@ -90,7 +90,7 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	if err := a.hostHealth(ctx, t, v, f); err != nil {
 		return err
 	}
-	used, err := t.lastUsed(ctx, v, atRest)
+	used, err := t.lastUsed(ctx, v, m, atRest)
 	if isUncertain(err) {
 		return err
 	}

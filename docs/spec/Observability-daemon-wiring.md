@@ -114,11 +114,14 @@ question scans the volume or waits for the worker or a disk.
 | `host.fs_total_bytes`, `host.fs_free_bytes` | The file system of the journal, as this daemon may use it. On ZFS the total is what the data set uses and may still use: a quota limits it, and so does what others take from the pool. Which of them does, the daemon does not know. |
 | `host.fs_age_seconds` | How long ago the file system was asked. |
 
-- **The disk is asked in the background**: the file system every 10 s, the space of
-  the directories every minute. That look reads the names and sizes of the files
+- **The disk is asked in the background**, by two goroutines, so a long look at the
+  directories delays no question to the file system: that one comes every 10 s, the
+  look every minute. The look reads the names and sizes of the files
   of the present workspace and the journal, never their contents, and takes at most
-  a hundredth of the time; earlier workspaces are read once in a daemon's life. If the
-  disk hangs or refuses, the last answer stays and its age grows: check the age.
+  a hundredth of the time, so after one of over 1.8 s `disk_age_seconds` can pass 180; earlier
+  workspaces are read once in a daemon's life. If a question hangs or is
+  refused, the last answer stays and its age grows: check the age. A young answer
+  does not prove a healthy disk: a suspended ZFS pool may answer from memory (not tried).
 - **After an unclean stop** `used_bytes` is exact: a start counts it from what it recovered,
   so it is the sum of the recovered files. It can differ from the last answer
   before the stop by commands that were not acknowledged. The disk numbers

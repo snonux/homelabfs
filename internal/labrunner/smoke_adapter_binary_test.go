@@ -126,17 +126,24 @@ func TestFailedRunKey(t *testing.T) {
 	}
 }
 
-// daemon_facts, too, is in no hash of a plan that does not set it.
+// daemon_facts and min_free_bytes, too, are in no hash of a plan that does not set them.
 func TestDaemonFactsKey(t *testing.T) {
 	p, _, _ := liveFixture(t)
 	raw, err := json.Marshal(p)
-	if err != nil || strings.Contains(string(raw), "daemon_facts") {
-		t.Fatalf("the key is in a plan that does not set it: %v", err)
+	if err != nil || strings.Contains(string(raw), "daemon_facts") || strings.Contains(string(raw), "min_free_bytes") {
+		t.Fatalf("a key is in a plan that does not set it: %v", err)
 	}
 	before, live := mustHash(p), *p.Live
 	live.DaemonFacts = true
 	p.Live = &live
 	if err := p.Validate(); err != nil || mustHash(p) == before {
 		t.Fatalf("the key is not part of the hash: %v", err)
+	}
+	before, live.MinFreeBytes = mustHash(p), 1<<30
+	if err := p.Validate(); err != nil || mustHash(p) == before {
+		t.Fatalf("min_free_bytes is not part of the hash: %v", err)
+	}
+	if live.MinFreeBytes = -1; p.Validate() == nil {
+		t.Fatal("a floor below nothing")
 	}
 }

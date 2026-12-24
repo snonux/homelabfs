@@ -48,7 +48,7 @@ func (a adapter) handle(ctx context.Context, req labrunner.SmokeRequest) (labrun
 	f := findings{needed: map[string][]string{}, observed: map[string]map[string]any{}, missing: map[string][]string{}}
 	receipt := labrunner.RefusedSmokeReceipt(req, "")
 	if a.health == nil && req.Plan.Live.DaemonFacts {
-		a.health = hostUnchanged
+		a.health = a.hostUnchanged
 	}
 	var perform func(context.Context, labrunner.SmokeRequest, findings, *labrunner.SmokeReceipt) error
 	switch req.Operation {

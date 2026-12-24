@@ -40,6 +40,9 @@ type LivePlan struct {
 	// plan and to what it said after create (docs/Live-smoke-tests.md). With it a clean L10
 	// can pass, and then it removes the volume.
 	DaemonFacts bool `json:"daemon_facts,omitempty"`
+	// MinFreeBytes is what the owner's file system must still have free at the end of the run.
+	// With DaemonFacts and without this no health of the host is proven.
+	MinFreeBytes int64 `json:"min_free_bytes,omitempty"`
 }
 
 // SmokeVolume describes one local-primary dedicated volume and its guest mount.
@@ -126,7 +129,7 @@ func (p Plan) validateLive() error {
 func (p Plan) validateLiveBudget() error {
 	l := p.Live
 	b := p.Budget
-	if b.GuestMemoryBytes != 0 || b.CPUs != 0 || b.RestorationSeconds != 0 || b.HostHeadroomBytes <= 0 || b.DiskBytes <= 0 || b.IOBytes <= 0 || b.ArtifactBytes <= 0 || b.RetentionHours <= 0 || b.RuntimeSeconds <= 0 || b.RuntimeSeconds > 86400 || b.CleanupSeconds <= 0 || b.CleanupSeconds > 86400 || l.MaxOperations < 700*len(l.Volumes) || l.MaxOperations > 10000 || l.UID <= 0 || l.GID <= 0 || l.DeniedUID <= 0 || l.UID == l.DeniedUID {
+	if b.GuestMemoryBytes != 0 || b.CPUs != 0 || b.RestorationSeconds != 0 || b.HostHeadroomBytes <= 0 || b.DiskBytes <= 0 || b.IOBytes <= 0 || b.ArtifactBytes <= 0 || b.RetentionHours <= 0 || b.RuntimeSeconds <= 0 || b.RuntimeSeconds > 86400 || b.CleanupSeconds <= 0 || b.CleanupSeconds > 86400 || l.MinFreeBytes < 0 || l.MaxOperations < 700*len(l.Volumes) || l.MaxOperations > 10000 || l.UID <= 0 || l.GID <= 0 || l.DeniedUID <= 0 || l.UID == l.DeniedUID {
 		return errors.New("live budgets/identities must be explicit and bounded; VM allocations and restoration are forbidden")
 	}
 	if int64(b.RetentionHours) > int64((1<<63-1)/time.Hour) {

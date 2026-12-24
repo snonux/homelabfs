@@ -3,7 +3,7 @@ package daemoncli
 // What nfs-status and metrics say of the volume's use and of the host
 // (docs/spec/Observability-daemon-wiring.md, "What the daemon says of its use and its host").
 // A question reads what is in memory and asks the kernel for this process alone, so it is
-// answered while a disk hangs. One goroutine asks the disk, and its answers have an age.
+// answered while a disk hangs. Two goroutines ask the disk, and its answers have an age.
 
 import (
 	"context"
@@ -59,19 +59,29 @@ func startSelfReport(c Config, l *localService) *selfReport {
 	return r
 }
 
-// askDisk asks until ctx ends. A question that failed leaves the last answer, which ages.
+// askDisk asks until ctx ends, for the space and for the look apart: a look at a large volume
+// takes long. A question that failed leaves the last answer, which ages.
 func (r *selfReport) askDisk(ctx context.Context, space func(context.Context) (vfs.Space, error), look func(context.Context) (diskUse, error)) {
 	defer close(r.done)
-	var nextLook time.Time
-	for ctx.Err() == nil {
-		ask(ctx, &r.fs, space)
-		if begin := time.Now(); !begin.Before(nextLook) {
+	looked := make(chan struct{})
+	go func() {
+		defer close(looked)
+		repeat(ctx, func() time.Duration {
+			begin := time.Now()
 			ask(ctx, &r.disk, look)
-			nextLook = time.Now().Add(max(lookPeriod, lookPause*time.Since(begin)))
-		}
+			return max(lookPeriod, lookPause*time.Since(begin))
+		})
+	}()
+	repeat(ctx, func() time.Duration { ask(ctx, &r.fs, space); return fsPeriod })
+	<-looked
+}
+
+// repeat calls question, which says how long to wait then, until ctx ends.
+func repeat(ctx context.Context, question func() time.Duration) {
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-		case <-time.After(fsPeriod):
+		case <-time.After(question()):
 		}
 	}
 }

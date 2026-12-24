@@ -26,13 +26,21 @@ func (s saidFacts) String() string {
 // asks makes the adapter ask for the facts, as Serve does it, with a daemon that says them.
 func (m *machines) asks(t *testing.T) *machines {
 	t.Helper()
-	m.req.Plan.Live.DaemonFacts, m.adapter.health = true, nil
+	m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health = true, 1<<29, nil
 	m.file(t, "facts", plainFacts.String())
 	return m
 }
 
+// laterFacts is what the daemon says after another look at everything.
+func laterFacts() saidFacts {
+	s := plainFacts
+	s.uptime += 300
+	return s
+}
+
 func TestCleanupWithDaemonFacts(t *testing.T) {
-	createAndCleanup(t, fakeMachines(t).asks(t))
+	m := fakeMachines(t).asks(t)
+	createAndCleanup(t, m, func() { m.file(t, "facts", laterFacts().String()) })
 }
 
 // Without the key nothing of it is used, whatever the daemon says.
@@ -66,9 +74,13 @@ func TestHostChanged(t *testing.T) {
 		"space of the run":   {func(s *saidFacts) { s.free -= 1 << 30 }, ""},
 		"more space":         {func(s *saidFacts) { s.free *= 2 }, ""},
 		"a byte too many":    {func(s *saidFacts) { s.free -= 1<<30 + 1 }, "less free than after create"},
+		"the floor":          {func(s *saidFacts) { s.free = 9 << 29 }, ""},
 		"another boot":       {func(s *saidFacts) { s.boot = strings.Repeat("0b", 16) }, "the host was started again"},
 		"a younger daemon":   {func(s *saidFacts) { s.uptime = 99 }, "the daemon was started again"},
 		"no boot":            {func(s *saidFacts) { s.boot = "" }, "does not know the boot"},
+		"the same look":      {func(s *saidFacts) { s.uptime, s.fsAge = 150, 53 }, errSameLook.Error()},
+		"cut to seconds":     {func(s *saidFacts) { s.uptime, s.fsAge = 105, 4 }, errSameLook.Error()},
+		"just another look":  {func(s *saidFacts) { s.uptime, s.fsAge = 105, 3 }, ""},
 		"a disk that hangs":  {func(s *saidFacts) { s.fsAge = maxFSAge + 1 }, "last answered 61 seconds ago"},
 		"another generation": {nil, "the daemon was started again"},
 		"an older daemon":    {nil, "says nothing of its host"},
@@ -77,11 +89,12 @@ func TestHostChanged(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t).asks(t)
 			m.mustCreate(t)
-			s := plainFacts
+			s := laterFacts()
 			if tc.change != nil {
 				tc.change(&s)
-				m.file(t, "facts", s.String())
-			} else {
+			}
+			m.file(t, "facts", s.String())
+			if tc.change == nil {
 				m.file(t, map[string]string{"another generation": "restarted", "an older daemon": "facts"}[name], strings.Repeat("later", len(name)/16))
 			}
 			r, err := m.step(t, "L10")
@@ -153,6 +166,7 @@ func TestFailedRunWithDaemonFacts(t *testing.T) {
 	m := fakeMachinesWithAgent(t).asks(t)
 	m.mustCreate(t)
 	m.preserves(t)
+	m.file(t, "facts", laterFacts().String())
 	m.keptWith(t, 5000)
 
 	// The daemon has ended: nobody can say it now, and nothing is made up.

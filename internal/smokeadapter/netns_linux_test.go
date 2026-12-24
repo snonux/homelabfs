@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"golang.org/x/sys/unix"
@@ -121,13 +122,13 @@ func TestDaemonFactsWithTheRealDaemon(t *testing.T) {
 	t.Run("clean", func(t *testing.T) {
 		t.Parallel()
 		m := realDaemon(t)
-		m.req.Plan.Live.DaemonFacts, m.adapter.health = true, nil
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
 		createAndCleanup(t, m)
 	})
 	t.Run("failed", func(t *testing.T) {
 		t.Parallel()
 		m := realDaemon(t)
-		m.req.Plan.Live.DaemonFacts, m.adapter.health = true, nil
+		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
 		m.mustCreate(t)
 		m.preserves(t)
 		m.keptWith(t, 0)

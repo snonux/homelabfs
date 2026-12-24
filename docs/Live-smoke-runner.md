@@ -285,8 +285,10 @@ contacts nobody.
 **L10 after a clean run** goes on only while all before it is proven. What it cannot prove
 stays as it is, and the runner then asks for preservation, which is [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off:
 
-1. No command on the volume has an open end; the daemon serves the recorded volume; the one
-   mount has the recorded ID, device and source and passes the mount check.
+1. **Nothing in the run's records is a failure or unknown**, on any of its volumes: ends of commands, a step
+   without a done probe, the runner's journal. Else L10 sends nothing, whatever the request says. A busy
+   unmount may be tried again, and a step that a person reconciled as passed counts so. Then the daemon
+   must serve the recorded volume, and the one mount has the recorded ID, device and source and passes the mount check.
 2. `views-before` reads the mount tables of all tasks in the guest and the kernel's list of
    NFS superblocks. An NFS mount counts if it has the recorded device, whatever its root, or
    comes from the server's address without showing another port. Beside the recorded mount
