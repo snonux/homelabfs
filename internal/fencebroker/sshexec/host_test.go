@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -175,13 +176,14 @@ func TestCleanupWaitsForTheSupervisor(t *testing.T) {
 // install writes the helper with the test's locations and launch guard.
 func (h *host) install(guard string) {
 	h.t.Helper()
-	src := string(hostHelper)
+	// Whatever is committed: launchguard's paths_test.go holds that value.
+	src := regexp.MustCompile(`(?m)^GUARD=(none|[0-9a-f]{64})$`).ReplaceAllString(string(hostHelper), "GUARD=@")
 	for from, to := range map[string]string{
 		"PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\n": "PATH=" + h.dir + "/bin:/usr/bin:/bin\n",
 		"ROOT=/var/db/homelabfs-fence\n":                                      "ROOT=" + h.dir + "/root\n",
 		"LAB=/zroot/bhyve/homelabfs-lab\n":                                    "LAB=" + h.dir + "/lab\n",
 		"VMM=/dev/vmm\n":                                                      "VMM=" + h.dir + "/vmm\n",
-		"GUARD=none\n":                                                        "GUARD=" + guard + "\n",
+		"GUARD=@\n":                                                           "GUARD=" + guard + "\n",
 		"for d in / /var /var/db ":                                            "for d in / ",
 		"for d in /zroot /zroot/bhyve ":                                       "for d in " + h.dir + "/zroot " + h.dir + "/zroot/bhyve ",
 	} {

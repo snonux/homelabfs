@@ -1,6 +1,8 @@
 package launchguard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -148,17 +150,63 @@ func TestEveryLaunchPathIsKnown(t *testing.T) {
 	}
 }
 
-// Every script that starts a guest has the same block and calls it. The switch
-// is off everywhere. It, and the helper's GUARD, may be turned on only together
-// and only once no open path is left: then this test wants the change.
-func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
+// guardIsOn says what the scripts and the helper have to say. It, the switches and
+// GUARD change in one commit (slice 5c), merged only once f3 is changed: no path of
+// the inventory is open then.
+const guardIsOn = false
+
+// guardDigest is what GUARD must be once the guard is on: SHA-256 over the guard's
+// own sources and the lines that call it (docs/spec/Fence-store.md, "Launch guard").
+func guardDigest(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, "internal/fencebroker/launchguard/*.go"))
+	must(t, err)
+	files = append(files, filepath.Join(root, "internal/fencebroker/sshexec/launch.go"))
+	h := sha256.New()
+	n := 0
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		must(t, err)
+		name, err := filepath.Rel(root, p)
+		must(t, err)
+		_, _ = fmt.Fprintf(h, "%s %d\n%s", name, len(b), b)
+		n++
+	}
+	if n != 5 {
+		t.Fatalf("%d sources of the guard", n)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "tools/lab/vms.sh"))
+	must(t, err)
+	m := guardBlock.FindSubmatch(b)
+	if m == nil {
+		t.Fatal("no guard block")
+	}
+	_, lines, _ := strings.Cut(string(m[0]), "\n") // without the switch itself
+	_, _ = fmt.Fprintf(h, "start_guest %d\n%s", len(lines), lines)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Every script that starts a guest has the same block and calls it. The switch and
+// the helper's GUARD are what guardIsOn says, everywhere, never one without the
+// other.
+func TestTheSwitchIsEverywhereTheSame(t *testing.T) {
+	guard, state, digest := "none", "off", guardDigest(t)
+	if guardIsOn {
+		guard, state = digest, "on"
+	}
 	helper, err := os.ReadFile(filepath.Join(root, "internal/fencebroker/sshexec/hfs-fence-host.sh"))
 	must(t, err)
-	if !strings.Contains(string(helper), "\nGUARD=none\n") {
-		t.Error("the helper claims a launch guard while guests start without it")
+	if strings.Count(string(helper), "\nGUARD=") != 1 || !strings.Contains(string(helper), "\nGUARD="+guard+"\n") {
+		t.Errorf("the helper must have GUARD=%s (with the guard on, its digest is %s)", guard, digest)
 	}
 	scripts := 0
 	for line, k := range inventory {
+		if k == open && guardIsOn {
+			t.Errorf("the guard is on and this path is open: %s", line)
+		}
 		if k != viaSwitch {
 			continue
 		}
@@ -171,8 +219,8 @@ func TestTheSwitchIsOffAndEverywhereTheSame(t *testing.T) {
 			t.Errorf("%s: %d guard blocks, want exactly one", name, len(m))
 			continue
 		}
-		if m[0][1] != "off" {
-			t.Errorf("%s: the launch guard is %q", name, m[0][1])
+		if m[0][1] != state {
+			t.Errorf("%s: the launch guard is %q, want %q", name, m[0][1], state)
 		}
 		if n := strings.Count(string(b), "start_guest "); n == 0 {
 			t.Errorf("%s: start_guest is never called", name)
@@ -329,7 +377,7 @@ func TestScanFindsPlantedLaunches(t *testing.T) {
 	}
 }
 
-// The spec names every file of the inventory and says that the guard is off.
+// The spec names every file of the inventory.
 func TestTheSpecListsTheLaunchPaths(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "docs/spec/Fence-store.md"))
 	must(t, err)
