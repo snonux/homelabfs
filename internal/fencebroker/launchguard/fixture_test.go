@@ -273,7 +273,9 @@ func (brokerHost) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Ob
 func (brokerHost) Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (fencebroker.Found, error) {
 	return fencebroker.Found{Roles: roles, Evidence: "inventory"}, nil
 }
-func (brokerHost) Authorize(context.Context, codec.Request) (string, error) { return "authorization", nil }
+func (brokerHost) Authorize(context.Context, codec.Request) (string, error) {
+	return "authorization", nil
+}
 
 type brokerClock struct{ now time.Time }
 
