@@ -254,13 +254,12 @@ func (c *corrected) Observe(ctx context.Context, call fencebroker.Call) (fencebr
 	return o, err
 }
 
-// Finding D2: a look that says "this view is not in this guest" prevents only the next
-// stop. The proof is signed all the same, for the view that the last look placed
-// elsewhere, where its clients go on. Without a second stop there is not even a look.
-// When this fails the gap is closed: turn it round.
-func TestKnownGapAProofForAViewThatALookPlacedElsewhere(t *testing.T) {
+// Finding D2, closed: no proof is signed for a view that a look placed elsewhere, where
+// its clients go on, whether or not there was a look since the stop. The guest is down
+// and stays revoked, and a request with the right view gets its proof.
+func TestNoProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ exitAt, refusals int }{"looked at and refused": {2, 1}, "never looked at again": {1, 0}} {
+	for name, c := range map[string]struct{ exitAt, refusals int }{"looked at and refused": {2, 2}, "not looked at since the stop": {1, 1}} {
 		r := newRig(t)
 		r.second(func(g string) string { return g })
 		h := &corrected{exitAt: c.exitAt}
@@ -276,8 +275,8 @@ func TestKnownGapAProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := b.Submit(t.Context(), r.request())
-		if err != nil || res.Outcome != fencebroker.Completed || h.stops != 1 {
-			t.Errorf("%s: %v %v, %d stops: the gap is closed", name, res.Outcome, err, h.stops)
+		if err != nil || res.Outcome != fencebroker.Unknown || res.Attestation != nil || h.stops != 1 {
+			t.Errorf("%s: %v %v, %d stops", name, res.Outcome, err, h.stops)
 			continue
 		}
 		if _, err := r.look(); !errors.Is(err, ErrInventory) || !strings.Contains(err.Error(), "is not in this guest") {
@@ -296,14 +295,32 @@ func TestKnownGapAProofForAViewThatALookPlacedElsewhere(t *testing.T) {
 		if refusals != c.refusals {
 			t.Errorf("%s: %d refusals", name, refusals)
 		}
-		// The takeover's own verifier takes the proof for this view.
+		if names, err := s.List("attest/"); err != nil || len(names) != 0 {
+			t.Errorf("%s: a proof was stored: %v %v", name, names, err)
+		}
+		// Another plan and request, with the view that is there. The guest is down already.
+		r.req.Views, r.req.Nonce = []record.UUID{uid(view + 1)}, record.Hash{0x77}
+		roles := append(want(), fencebroker.Role{Kind: fencebroker.RoleMount, Subject: uid(view + 1)})
+		if b, err = fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: h, Collateral: r.source, Authorizer: h, Clock: clock{},
+			Key: r.key, HostBoot: uid(0x82), Boot: uid(0x83), Plans: []fencebroker.Plan{{Run: uid(run), Recovery: uid(recovery), Form: codec.Form1, PlanSHA256: record.Hash{9},
+				Targets: []fencebroker.PlanTarget{{VM: uid(vm), Collateral: roles}}}}}); err != nil {
+			t.Fatal(err)
+		}
+		h.correct = func() {}
+		if res, err = b.Submit(t.Context(), r.request()); err != nil || res.Outcome != fencebroker.Completed {
+			t.Errorf("%s: the right request: %v %v", name, res.Outcome, err)
+			continue
+		}
 		v, err := codec.NewVerifier(codec.Pins{Form: codec.Form1, Run: uid(run), Recovery: uid(recovery), PlanSHA256: record.Hash{9},
 			AllowlistSHA256: sha256.Sum256(r.raw), Allowlist: r.raw}, b, b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := v.Verify(fence.Attestation{Ref: res.Ref, Launch: record.Launch{Node: uid(node), Incarnation: uid(incarnation)}, Views: []record.UUID{uid(view)}}); err != nil {
-			t.Errorf("%s: %v: the gap is closed", name, err)
+		for id, right := range map[record.UUID]bool{uid(view): false, uid(view + 1): true} {
+			err := v.Verify(fence.Attestation{Ref: res.Ref, Launch: record.Launch{Node: uid(node), Incarnation: uid(incarnation)}, Views: []record.UUID{id}})
+			if (err == nil) != right {
+				t.Errorf("%s: view %v: %v", name, id, err)
+			}
 		}
 	}
 }

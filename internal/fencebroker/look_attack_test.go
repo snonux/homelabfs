@@ -30,12 +30,10 @@ func killed(t *testing.T, writes int, raw []byte) *rig {
 	return r
 }
 
-// Finding D1: the look comes before the tombstone, but after the 120 s it is left out
-// and the tombstone is written all the same, only for the operation to end UNKNOWN. So
-// a request that was refused each time revokes the launch of a running guest, and the
-// guest cannot start again without a recovery grant. When this fails the gap is
-// closed: turn it round.
-func TestKnownGapARefusedRequestRevokesTheLaunch(t *testing.T) {
+// Finding D1, closed: a request that was refused each time ends UNKNOWN after its 120 s
+// without a tombstone. The guest nobody was allowed to stop can start again, and another
+// request can be accepted.
+func TestARefusedRequestRevokesNothing(t *testing.T) {
 	t.Parallel()
 	raw := encode(t, request(t, 0, 1))
 	for _, writes := range []int{1, 2, 3} {
@@ -52,8 +50,17 @@ func TestKnownGapARefusedRequestRevokesTheLaunch(t *testing.T) {
 		if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Unknown || r.exec.stopCalls != 0 {
 			t.Fatalf("%d writes: %+v %v, %d stops", writes, res, err, r.exec.stopCalls)
 		}
-		if err := r.b.CheckLaunch(uid(0x10), freshLaunch()); !errors.Is(err, ErrInhibited) {
-			t.Errorf("%d writes: a launch is permitted (%v): the gap is closed", writes, err)
+		for _, l := range []codec.NodeLaunch{oldLaunch(0), freshLaunch()} {
+			if err := r.b.CheckLaunch(uid(0x10), l); err != nil {
+				t.Errorf("%d writes: launch %v: %v", writes, l.Launch, err)
+			}
+		}
+		if _, err := r.store.Get(guardPath(uid(0x10))); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%d writes: a tombstone: %v", writes, err)
+		}
+		r.exec.inventoryErr = nil
+		if res, err := r.b.Submit(t.Context(), encode(t, request(t, 0, 2))); err != nil || res.Outcome != Completed {
+			t.Errorf("%d writes: a new request: %+v %v", writes, res, err)
 		}
 	}
 }
@@ -148,7 +155,8 @@ func (r *rig) ends() {
 }
 
 // A guest that ends by itself between the look and the signal, or after a refused
-// look, gives a proof only if an attempt was counted: the exit itself is true then.
+// look, gives a proof only if an attempt was counted and the look before the proof says
+// yes: the exit itself is true then.
 func TestAGuestThatEndsByItself(t *testing.T) {
 	t.Parallel()
 	raw := encode(t, request(t, 0, 1))
@@ -185,7 +193,19 @@ func TestAGuestThatEndsByItself(t *testing.T) {
 		}
 	}
 	// Killed after the attempt was counted and before it was sent; then every look
-	// refuses and the guest ends: COMPLETED with no stop sent.
+	// refuses and the guest ends: no proof (D2). If the looks say yes again: COMPLETED with
+	// no stop sent.
+	for _, refuse := range []error{errGone, nil} {
+		countedNotSent(t, raw, refuse)
+	}
+}
+
+func countedNotSent(t *testing.T, raw []byte, refuse error) {
+	t.Helper()
+	want := Completed
+	if refuse != nil {
+		want = Unknown
+	}
 	var r *rig
 	for writes := 1; ; writes++ {
 		r = newRig(t)
@@ -197,10 +217,10 @@ func TestAGuestThatEndsByItself(t *testing.T) {
 			break
 		}
 	}
-	r.exec.inventoryErr = errGone
+	r.exec.inventoryErr = refuse
 	r.ends()
 	r.restart()
-	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Completed || r.exec.stopCalls != 0 {
+	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != want || r.exec.stopCalls != 0 {
 		t.Errorf("counted, not sent: %+v %v, %d stops", res, err, r.exec.stopCalls)
 	}
 }

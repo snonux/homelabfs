@@ -74,14 +74,14 @@ func TestAfterAKillNothingIsStoppedWithoutALook(t *testing.T) {
 }
 
 // Each stop has a look of its own. A refused later one sends no more, but what the
-// first did is still observed.
+// first did is still observed. The proof needs a look too.
 func TestEachStopIsLookedAt(t *testing.T) {
 	t.Parallel()
 	raw := encode(t, request(t, 0, 1))
 	for name, c := range map[string]struct {
 		exitAfter int
 		want      Outcome
-	}{"the first stop worked": {3, Completed}, "it did not": {-1, Unknown}} {
+	}{"the first stop worked, no proof": {3, Unknown}, "it did not": {-1, Unknown}} {
 		r := newRig(t)
 		r.exec.exitAfter, r.exec.loseStopReply = c.exitAfter, 1
 		r.exec.onLook = func() {
@@ -90,7 +90,7 @@ func TestEachStopIsLookedAt(t *testing.T) {
 			}
 		}
 		res, err := r.b.Submit(t.Context(), raw)
-		if err != nil || res.Outcome != c.want || r.exec.stopCalls != 1 {
+		if err != nil || res.Outcome != c.want || r.exec.stopCalls != 1 || c.exitAfter > 0 != strings.Contains(res.Reason, "the guest ended") {
 			t.Errorf("%s: %+v %v, %d stops", name, res, err, r.exec.stopCalls)
 		}
 	}
@@ -98,7 +98,7 @@ func TestEachStopIsLookedAt(t *testing.T) {
 	r.exec.exitAfter, r.exec.failStop = 0, 2
 	looks := 0
 	r.exec.onLook = func() { looks++ }
-	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Completed || r.exec.stopCalls != 3 || looks != 5 {
+	if res, err := r.b.Submit(t.Context(), raw); err != nil || res.Outcome != Completed || r.exec.stopCalls != 3 || looks != 6 {
 		t.Errorf("%+v %v, %d stops, %d looks", res, err, r.exec.stopCalls, looks)
 	}
 	for _, a := range r.signalled() {
