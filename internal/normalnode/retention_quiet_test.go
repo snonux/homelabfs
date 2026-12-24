@@ -70,6 +70,16 @@ func TestTrimPassesSnapshotRecordsInTheBook(t *testing.T) {
 			at := w.writeSnapshotRecord()
 			w.write(roleB, 2*trimFrames)
 			past := at + trimFrames // in the next instance; not the tail, which may be a checkpoint that nobody owes
+			// All frames first, without a tick: each tick with new ones costs A and C one of
+			// the few checkpoints that their streams have room for (trimLimits).
+			w.await("B's frames at the others", func() bool {
+				for _, m := range []int{roleA, roleC} {
+					if w.svc[m].current().receiver.Status(own.Stream()).Through < at+2*trimFrames {
+						return false
+					}
+				}
+				return true
+			})
 			w.until("B's frames elsewhere", func() bool { return w.through(roleB, roleA) >= past && w.through(roleB, roleC) >= past })
 			book := &heldRecords{n: -1}
 			w.options.Retention.Records = book

@@ -564,8 +564,8 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b and 6c0 to 6c4 
 8. *A request that waits for room in A's journal* holds no grant, so the bound above does
    not apply: every write behind it waits without a limit, and no `WAITING` names it.
    Reserves of retention can keep it so while another node is away
-   (`TestClientBehindARequestWithoutRoom`). Such a request could be denied after
-   `slotHolderWait` as well: it was never granted.
+   (`TestClientBehindARequestWithoutRoom`). With room again it gets its slot, and the bound
+   counts from then. It could be denied after `slotHolderWait` too: it was never granted.
 9. Slices 2b, 3, 4, 5 and 7.
 
 Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63

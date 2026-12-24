@@ -293,7 +293,7 @@ func (w *trimWorld) trimmed(s record.OriginStream) bool {
 func (w *trimWorld) finish(s record.OriginStream) {
 	w.w.t.Helper()
 	var p gcPass
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(gcWait)
 	for !w.trimmed(s) {
 		if p = w.pass(s); p.stop != nil || time.Now().After(deadline) {
 			for m, s := range w.svc {
@@ -476,7 +476,7 @@ func trimAfterFault(t *testing.T, kind int, k int64, crash bool) (reached bool) 
 		}
 		return nil
 	}
-	stopped, deadline := false, time.Now().Add(20*time.Second)
+	stopped, deadline := false, time.Now().Add(gcWait)
 	for !w.trimmed(s) && !stopped && seen.Load() <= k {
 		if time.Now().After(deadline) {
 			t.Fatal("the trim never reached the step or its end")

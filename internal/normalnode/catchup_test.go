@@ -3,6 +3,8 @@ package normalnode
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -40,6 +42,48 @@ func newCatchUpWorld(t *testing.T, seed uint64) *catchUpWorld {
 	return newCatchUpWorldWith(t, seed, CatchUpOptions{Interval: time.Millisecond}, catchUpLimits, func(*catchUpWorld) {})
 }
 
+// silentNetwork is a network on which a connection may be silent for any time. An
+// endpoint closes one that is silent for longer than its Timeout, and nothing in a
+// catchUpWorld opens a session again: on a slow machine it would then wait for ever.
+type silentNetwork struct{ transport.Network }
+
+func (n silentNetwork) Listen(ctx context.Context, local netip.AddrPort) (net.Listener, error) {
+	l, err := n.Network.Listen(ctx, local)
+	if err != nil {
+		return nil, err
+	}
+	return silentListener{l}, nil
+}
+
+func (n silentNetwork) Dial(ctx context.Context, local, remote netip.AddrPort) (net.Conn, error) {
+	c, err := n.Network.Dial(ctx, local, remote)
+	if err != nil {
+		return nil, err
+	}
+	return silentConn{c}, nil
+}
+
+type silentListener struct{ net.Listener }
+
+func (l silentListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return silentConn{c}, nil
+}
+
+type silentConn struct{ net.Conn }
+
+// SetReadDeadline takes only a deadline that ends a read now, as a cancelled context
+// sets it. One in the future is the limit on silence.
+func (c silentConn) SetReadDeadline(at time.Time) error {
+	if time.Until(at) > 0 {
+		at = time.Time{}
+	}
+	return c.Conn.SetReadDeadline(at)
+}
+
 // newCatchUpWorldWith is newCatchUpWorld with o's intervals and retention.
 // before runs once the authority is known and before any service looks at a disk.
 func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits segment.OriginLimits, before func(*catchUpWorld)) *catchUpWorld {
@@ -54,7 +98,9 @@ func newCatchUpWorldWith(t *testing.T, seed uint64, o CatchUpOptions, limits seg
 		c.disks[m].inTrim.Store(true) // every mutating step runs the hook
 		rc.Journals = NewSharedJournals(c.disks[m], limits)
 	})
-	c.socketNet = newSocketNetOver(t, w, mem, true, func(int, *transport.Config) {})
+	c.socketNet = newSocketNetOver(t, w, mem, true, func(_ int, tc *transport.Config) {
+		tc.Network = silentNetwork{tc.Network}
+	})
 	before(c)
 	for m := range w.nodes {
 		c.startService(m)

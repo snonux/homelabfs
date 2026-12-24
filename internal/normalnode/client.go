@@ -53,6 +53,8 @@ type ClientOptions struct {
 	// the origin's frames (client_release.go). It needs a running catch-up, which holds
 	// the copies; without one nothing is released.
 	Retirement bool
+	// now is the clock for the age of a slot; nil is time.Now. Only tests set it.
+	now func() time.Time
 }
 
 // Bounds of one node's client path. Mutations run one at a time; the rest
@@ -73,6 +75,7 @@ type Client struct {
 	limit   int             // the bytes of one WRITE that A's planner takes
 	timeout time.Duration
 	holder  time.Duration // ClientOptions.HolderWait
+	now     func() time.Time
 	replies clientReplies
 
 	ctx    context.Context
@@ -112,6 +115,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait),
 		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
+	if k.now = c.Client.now; k.now == nil {
+		k.now = time.Now
+	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
@@ -143,14 +149,15 @@ func (n *Node) startClient() {
 
 // watchHolder looks at the age of the open slot, if this node is A. An error is
 // that of one message or one plan, which the next look or A's next step repeats;
-// the carrier has ended the session that lost a message.
+// the carrier has ended the session that lost a message. The time of a tick is not
+// used: it can be old by the time the look starts (checkHolder).
 func (c *Client) watchHolder() {
 	t := time.NewTicker(max(c.holder/10, time.Millisecond))
 	defer t.Stop()
 	for {
 		select {
-		case now := <-t.C:
-			_ = c.repl.checkSlotHolder(now, c.holder)
+		case <-t.C:
+			_ = c.repl.checkSlotHolder(c.now, c.holder)
 		case <-c.ctx.Done():
 			return
 		}
