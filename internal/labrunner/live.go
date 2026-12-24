@@ -38,7 +38,8 @@ type LivePlan struct {
 	FailedRun bool `json:"failed_run,omitempty"`
 	// DaemonFacts lets the adapter hold what the daemon says of its use and its host to the
 	// plan and to what it said after create (docs/Live-smoke-tests.md). With it a clean L10
-	// can pass, and then it removes the volume.
+	// can pass, and then it removes the volume. It needs FailedRun: a clean L10 that refuses
+	// leaves mount and daemon to the preservation.
 	DaemonFacts bool `json:"daemon_facts,omitempty"`
 	// MinFreeBytes is what the owner's file system must still have free at the end of the run.
 	// With DaemonFacts and without this no health of the host is proven.
@@ -142,6 +143,9 @@ func (p Plan) validateLiveBudget() error {
 	}
 	if len(l.Volumes) == 0 || len(l.Volumes) > 3 || len(p.Targets) != len(l.Volumes) || len(p.Resources) != len(l.Volumes) || len(p.Steps) > 64 || len(p.Artifacts) > 32 {
 		return errors.New("live smoke requires one to three dedicated guest/volume/resource pairs")
+	}
+	if l.DaemonFacts && !l.FailedRun {
+		return errors.New("live.daemon_facts needs live.failed_run: without it nothing could preserve the volume after a refused clean cleanup")
 	}
 	return nil
 }
@@ -270,8 +274,8 @@ func (p Plan) validateLiveSchedule() error {
 		if s.TimeoutSeconds < 1 || s.TimeoutSeconds > 86400 || s.MaxAttempts < 1 || s.MaxAttempts > 3 || s.Phase != "cleanup" && s.MaxAttempts != 1 || !reflect.DeepEqual(s, x) {
 			return fmt.Errorf("live step %d differs from the supported non-disruptive schedule", i)
 		}
-		if s.Phase == "cleanup" && s.MaxAttempts < 2 && (p.Live.DaemonFacts || p.Live.FailedRun) {
-			return fmt.Errorf("step %s needs max_attempts 2 with live.daemon_facts or live.failed_run: one for preservation after a refused clean cleanup", s.ID)
+		if s.Phase == "cleanup" && s.MaxAttempts < 2 && p.Live.FailedRun {
+			return fmt.Errorf("step %s needs max_attempts 2 with live.failed_run: one for preservation after a refused clean cleanup", s.ID)
 		}
 		if s.Phase == "cleanup" {
 			cleanup += s.TimeoutSeconds * s.MaxAttempts

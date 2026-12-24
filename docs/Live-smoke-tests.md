@@ -120,7 +120,7 @@ Without `daemon_facts` (below) a real L10 fails even if all of this worked: `hea
 ## What the daemon says (`daemon_facts`)
 
 **Off** unless the plan's `live` object has `"daemon_facts": true`, which is part of the approved hash, as is `min_free_bytes`. **With it a clean L10 can
-pass, and then it removes the volume.** Set `failed_run` too: without it the attempt for preservation is refused, and a person ends mount and daemon. The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
+pass, and then it removes the volume.** A plan that sets it without `failed_run` is refused: after a refused clean L10 nothing could preserve the volume. The adapter uses [these members](spec/Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host) of `nfs-status`:
 
 | Check | Proven if |
 |---|---|

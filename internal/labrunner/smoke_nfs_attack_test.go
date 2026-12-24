@@ -454,7 +454,7 @@ func TestScheduleLeavesPreservationOneAttempt(t *testing.T) {
 		t.Errorf("preservation was asked for in %v", c.modes)
 	}
 
-	for name, set := range map[string]func(*LivePlan){"neither": func(*LivePlan) {}, "daemon_facts": func(l *LivePlan) { l.DaemonFacts = true }, "failed_run": func(l *LivePlan) { l.FailedRun = true }} {
+	for name, set := range map[string]func(*LivePlan){"neither": func(*LivePlan) {}, "both": func(l *LivePlan) { l.DaemonFacts, l.FailedRun = true, true }, "failed_run": func(l *LivePlan) { l.FailedRun = true }} {
 		live := *p.Live
 		set(&live)
 		q := p

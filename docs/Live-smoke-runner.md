@@ -283,7 +283,7 @@ A failed step ends `create` and undoes nothing. L10 without the controller's rec
 contacts nobody.
 
 **L10 after a clean run** goes on only while all before it is proven. What it cannot prove
-stays as it is, and the runner, started once more with cleanup, asks for preservation: [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off. For that the generated schedule gives L10 `max_attempts` 2, and a plan with `daemon_facts` or `failed_run` needs at least that. The second attempt is never a clean one:
+stays as it is, and the runner, started once more with cleanup, asks for preservation: [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off. For that the generated schedule gives L10 `max_attempts` 2, and a plan with `failed_run`, which `daemon_facts` needs too, must have at least that. The second attempt is never a clean one:
 
 1. **Nothing in the run's records is a failure or unknown**, on any of its volumes: ends of commands, a step
    without a done probe, the runner's journal. That must be there and readable. Else L10 sends nothing, whatever the request says. A busy
