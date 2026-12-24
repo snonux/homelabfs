@@ -271,6 +271,9 @@ func (s *Service) Close() error {
 	// (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
 		err = errors.Join(err, s.applied.Store.CloseClean(end))
+		// A late reader of the closed store tells nothing more, so this wait is the last.
+		s.applied.Store.OnStop(func(error) {})
+		s.telling.Wait()
 	}
 	return err
 }
@@ -691,11 +694,13 @@ func (s *Service) header(id fsapi.UUID) record.Header {
 }
 
 // storeStopped blocks the service with the store, from whatever goroutine, and before the store
-// refuses its first call: nothing can be served until a new service rebuilds the store.
+// refuses its first call: nothing can be served until a new service rebuilds the store. The
+// store's mutex is held, so the log line gets a goroutine of its own: a log whose reader hangs
+// must not stop everybody who asks the store. Close waits for the line.
 func (s *Service) storeStopped(err error) {
 	s.blockCause.CompareAndSwap(0, uint32(errno(err)))
 	s.stopFor("store-stopped")
-	s.logf("the store stopped serving: %v", err)
+	s.telling.Go(func() { s.logf("the store stopped serving: %v", err) })
 }
 
 func (s *Service) block(err error) error {
