@@ -126,7 +126,7 @@ func (r *Receiver) Flush(ctx context.Context) error {
 // pending as CHECKPOINT_BLOCKED; ingest continues meanwhile. On an own stream
 // that is trimmed (OriginSource.ReserveRelease) it also writes a checkpoint
 // again that would hold back the trim, and while that stream is full it writes
-// only what a trim waits for (keep.go).
+// only what a trim waits for (keep.go). Config.OwnRoom can hold back more.
 //
 // One pass goes once through every copy there is when it begins, in turns of
 // turnWork. exclusive runs each turn while every other append to r's own stream
@@ -180,7 +180,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 			continue
 		}
 		needed := trimmed(own.state) && (behind || c.awaited(r.cfg.Self))
-		if own.state.Full && !needed {
+		if own.state.Full && !needed || r.cfg.OwnRoom != nil && !r.cfg.OwnRoom(needed) {
 			c.blocked = true
 			continue
 		}

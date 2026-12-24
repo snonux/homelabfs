@@ -202,7 +202,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	r := serveReplication(c, s.roles, s.grantSource())
 	if r.Client != nil {
-		r.Client.Journal = s.journal
+		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
 		s.clientCheckpoints(r.Client.Checkpoints)
 	}
 	if s.opts.assemble != nil {
