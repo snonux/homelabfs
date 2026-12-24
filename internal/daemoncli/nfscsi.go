@@ -476,6 +476,7 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 	if err := d.announce(output); err != nil {
 		return err
 	}
+	defer n.binary.start(ctx, takeOwnBinary, logger)()
 	return d.wait(ctx, sigs)
 }
 

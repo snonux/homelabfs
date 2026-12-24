@@ -50,7 +50,7 @@ obligations and lag from durable evidence (R14, pure, not wired into serving);
 `internal/recovery` is a reserved package boundary. The distributed
 replication, commit, fencing and failover protocol is not implemented. `internal/logicalview`
 holds the bounded committed [owner RAM views](spec/Logical-views.md).
-`internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
+`internal/guestmount` reads a guest's mount table and links nothing. `internal/nodemount` (Linux only, [CSI](spec/CSI.md)) mounts, checks and unmounts
 the guest's NFS mounts; `internal/csirecord` keeps the host's stage records and
 claims, and `internal/csihostapi` is the host's mTLS publication API over a
 backend interface, with its client. `internal/csidriver`

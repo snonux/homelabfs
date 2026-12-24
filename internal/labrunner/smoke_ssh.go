@@ -114,6 +114,15 @@ func (p Plan) ReadArtifact(id string, limit int64) ([]byte, error) {
 	return nil, fmt.Errorf("plan has no artifact %q", id)
 }
 
+// readPinned is ReadJSON for a pinned artifact.
+func (p Plan) readPinned(id string, value any) error {
+	raw, err := p.ReadArtifact(id, maxJSON)
+	if err != nil {
+		return err
+	}
+	return decodeJSON(id, raw, value)
+}
+
 // VerifyStage1 checks that the plan's candidate passed Stage 1.
 func (p Plan) VerifyStage1() error { return verifyStage1(p) }
 

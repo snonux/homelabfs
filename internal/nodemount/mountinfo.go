@@ -12,7 +12,15 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"git.buetow.org/homelabfs/internal/guestmount"
 )
+
+// mountEntry is one line of a mountinfo file; the parser is in guestmount, which other
+// programs than the driver may link.
+type mountEntry = guestmount.Entry
+
+func parseMountinfo(raw string) ([]mountEntry, error) { return guestmount.ParseMountinfo(raw) }
 
 // option returns the value of key in opts ("" for a bare flag).
 func option(opts []string, key string) (string, bool) {
@@ -27,7 +35,7 @@ func option(opts []string, key string) (string, bool) {
 // ofExport reports whether e is a mount of source and port. Every view of one
 // host has the same source, so the port tells views apart. An entry that shows
 // no port counts as a match (fail closed).
-func (e mountEntry) ofExport(source string, port uint16) bool {
+func ofExport(e mountEntry, source string, port uint16) bool {
 	p, shown := option(e.SBOptions, "port")
 	return e.Source == source && (!shown || p == strconv.Itoa(int(port)))
 }

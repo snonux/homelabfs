@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -359,6 +360,28 @@ func TestLiveStage1CandidateGate(t *testing.T) {
 	}
 	if err := verifyStage1(p); err == nil {
 		t.Fatal("untested candidate passed entry gate")
+	}
+}
+
+// The gate judges the bytes whose digest is in the plan, not what the path holds by now.
+func TestLiveStage1FilesChangedAfterTheCheck(t *testing.T) {
+	for _, id := range []string{"stage1-plan", "stage1-evidence"} {
+		p, _, _ := liveFixture(t)
+		if err := errors.Join(p.VerifyArtifacts(), verifyStage1(p)); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(p.Artifacts, func(a Artifact) bool { return a.ID == id })
+		f, err := os.OpenFile(p.Artifacts[i].Path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString("\n") // the same JSON value, other bytes
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyStage1(p); err == nil || !strings.Contains(err.Error(), "changed") {
+			t.Errorf("%s: %v", id, err)
+		}
 	}
 }
 

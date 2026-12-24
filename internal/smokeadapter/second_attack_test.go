@@ -1,11 +1,12 @@
 package smokeadapter
 
 // Attacks of the review of slice A2, second look: the authorization of cleanup and the
-// probe's report. A name that ends in Today holds a finding as it is now.
+// probe's report.
 
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -85,13 +86,16 @@ func TestReportsOfAnotherMount(t *testing.T) {
 	}
 }
 
-// D4: what the probe itself says that it proved, and which inode number it compared with,
-// is not looked at. The pinned probe never prints such a report.
-func TestReportWithoutItsCheckPassesToday(t *testing.T) {
+// D4: a report must say that the probe proved its one check, and with the inode number that
+// it was given.
+func TestReportWithoutItsCheckIsRefused(t *testing.T) {
 	good := probeReport(t)
 	inode := fmt.Sprintf(`"root_file_id":%d`, acceptedMount(t).RootFileID)
 	for name, report := range map[string]string{
 		"no check":             strings.Replace(good, `["nfs-mount-options"]`, `[]`, 1),
+		"another check":        strings.Replace(good, `["nfs-mount-options"]`, `["bounded-mix"]`, 1),
+		"one check more":       strings.Replace(good, `["nfs-mount-options"]`, `["nfs-mount-options","x"]`, 1),
+		"no list of checks":    strings.Replace(good, `"checks":["nfs-mount-options"],`, ``, 1),
 		"another inode number": strings.Replace(good, inode, `"root_file_id":7`, 1),
 	} {
 		l := newLab(t, "L01")
@@ -99,8 +103,52 @@ func TestReportWithoutItsCheckPassesToday(t *testing.T) {
 			t.Fatalf("%s: nothing was changed", name)
 		}
 		l.answers[labProbe] = answer{out: report}
-		if r, err := l.run(t); err != nil || !slices.Contains(r.Checks, "live-mount-chain") {
-			t.Errorf("fixed: %s: %q, %v; turn this test round", name, r.Message, err)
+		if r, err := l.run(t); err != nil || slices.Contains(r.Checks, "live-mount-chain") || !strings.Contains(r.Message, "the probe compared with") {
+			t.Errorf("%s: %q, %v", name, r.Message, err)
 		}
+	}
+}
+
+// D2: the daemon knows its digest only a moment after its start. L01 asks again, and takes
+// the whole answer again, but not for ever and not at the cost of the probe.
+func TestInventoryAsksAgainForTheBinary(t *testing.T) {
+	const ask = "host " + daemonBinary + " nfs-status --config " + labConfig
+	asked := func(l *lab) (n int) {
+		for _, c := range l.calls(t) {
+			if c == ask+"\n" {
+				n++
+			}
+		}
+		return n
+	}
+	l := newLab(t, "L01")
+	whole := l.answers[ask].out
+	without := strings.Replace(whole, `,"binary_sha256":"`+digest("the binary")+`"`, "", 1)
+	if without == whole {
+		t.Fatal("nothing was changed")
+	}
+	l.answers[ask] = answer{out: without}
+	r, err := l.run(t)
+	if err != nil || slices.Contains(r.Checks, "versions") || !slices.Contains(r.Checks, "owner-ready") || !strings.Contains(r.Message, "not proven yet") || asked(l) != 1+maxAsks {
+		t.Errorf("%q, %q, %v, asked %d times", r.Checks, r.Message, err, asked(l))
+	}
+	// Known at the third time: the fake counts its own calls.
+	l = newLab(t, "L01")
+	l.answers[ask] = answer{out: without}
+	l.write(t)
+	raw, err := os.ReadFile(l.adapter.ssh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := fmt.Sprintf("if [ \"$asked\" = '%s' ] && [ $(grep -c nfs-status '%s') -ge 3 ]; then echo '%s'; exit 0; fi\nif ", ask, l.log, strings.TrimSpace(whole))
+	if err := writeProgram(l.adapter.ssh, strings.Replace(string(raw), "if ", late, 1)); err != nil {
+		t.Fatal(err)
+	}
+	r, err = l.adapter.handle(within(t, time.Minute), l.req)
+	if err != nil || !slices.Contains(r.Checks, "versions") || asked(l) != 3 {
+		t.Errorf("%q, %q, %v, asked %d times", r.Checks, r.Message, err, asked(l))
+	}
+	if pauseFor(within(t, keepSeconds*time.Second), 0) || !pauseFor(within(t, (keepSeconds+5)*time.Second), 0) {
+		t.Error("a pause takes the time of the rest, or there is none")
 	}
 }

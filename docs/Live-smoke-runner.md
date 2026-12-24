@@ -222,9 +222,9 @@ reason, and at most 16 KiB of evidence into a check.
 | `pinned-ssh` | Both machines answer with the pinned key and run the expected system |
 | `headroom` | Free pages of the owner cover `host_headroom_bytes`, and `/var/db/homelabfs-smoke` is there, not on a memory disk, and has `disk_bytes` free |
 | `owner-ready` (L01) | `nfs-status`, `status` and `inspect` with `HOST_DIR/config.json`: it serves, at the plan's address and epoch, state `SERVING`, no refused writes, no test hooks; volume and generation of `source_position` are those of `inspect` (the `generation` beside it is new at every start). The login user must be the daemon's |
-| `versions` (L01) | As in `preflight`, and `binary_sha256` of `nfs-status` is the candidate's. The daemon took it at its own start, so a file installed since then is not mistaken for the running one |
-| `nfs-mount-options` (L01) | The guest's mount table has exactly one mount at the guest mount, no other mount hides it, and it passes the [mount check](#the-nfs-mount-check) but for the root |
-| `live-mount-chain` (L01) | Only if `owner-ready` and `nfs-mount-options` hold, the guest probe opens the mount. The adapter judges what it saw by the whole [mount check](#the-nfs-mount-check), with `root_file_id` and the address from `nfs-status` |
+| `versions` (L01) | As in `preflight`, and `binary_sha256` of `nfs-status` is the candidate's. It is of the program that runs, so a file installed since then is not mistaken for it. The daemon takes it after its export answers; while it is absent L01 asks again, at most five times and never at the cost of the probe, and then calls it not proven yet |
+| `nfs-mount-options` (L01) | The guest's mount table has exactly one mount at the guest mount, no other mount hides it (a walk from the root by parent ID, as the kernel goes), and it passes the [mount check](#the-nfs-mount-check) but for the root |
+| `live-mount-chain` (L01) | Only if `owner-ready` and `nfs-mount-options` hold, the guest probe opens the mount. The adapter judges what it saw by the whole [mount check](#the-nfs-mount-check), with `root_file_id` and the address from `nfs-status`; the report must name that number and its one check |
 
 L01 needs ten SSH connections one after the other, and the last, the probe, still 22 s of
 the step: plan steps of 60 s.

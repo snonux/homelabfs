@@ -13,8 +13,8 @@ import (
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/guestmount"
 	"git.buetow.org/homelabfs/internal/labrunner"
-	"git.buetow.org/homelabfs/internal/nodemount"
 )
 
 // What the adapter reads on the two machines. Every command here changes nothing.
@@ -187,7 +187,7 @@ func numbers(text []string, want int) ([]int64, error) {
 
 // guestMounts lists every mount at the volume's guest mount point, from the table
 // alone: nothing touches the mount, which could block. The caller judges the count.
-func (t *Transport) guestMounts(ctx context.Context, v labrunner.SmokeVolume) ([]nodemount.GuestMount, error) {
+func (t *Transport) guestMounts(ctx context.Context, v labrunner.SmokeVolume) ([]guestmount.GuestMount, error) {
 	table, err := t.read(ctx, Guest, "mounts", "cat /proc/self/mountinfo")
 	if err != nil {
 		return nil, err
@@ -195,7 +195,7 @@ func (t *Transport) guestMounts(ctx context.Context, v labrunner.SmokeVolume) ([
 	if !strings.HasSuffix(table, "\n") {
 		return nil, refused("the guest's mount table is empty or cut")
 	}
-	found, err := nodemount.MountsAt(table, v.GuestMount)
+	found, err := guestmount.MountsAt(table, v.GuestMount)
 	if err != nil {
 		return nil, refused("%w", err)
 	}
@@ -220,9 +220,10 @@ type daemonFacts struct {
 }
 
 // said are the names without which an answer is refused: decoded, a missing one looks
-// like false or empty. The daemon itself leaves out writes_refused if nothing is refused.
+// like false or empty. The daemon itself leaves out writes_refused if nothing is refused,
+// and binary_sha256 until it knows it.
 var said = map[string][]string{
-	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed", "root_file_id", "binary_sha256"},
+	"nfs-status": {"enabled", "listen", "epoch", "serving", "domain_closed", "root_file_id"},
 	"status":     {"node_id", "volumes", "enabled_faults", "test_hooks_enabled"},
 	"volume":     {"volume_id", "state", "wait_reason", "source_position"},
 	"position":   {"volume", "generation"},
@@ -294,12 +295,15 @@ func (t *Transport) daemon(ctx context.Context, v labrunner.SmokeVolume) (daemon
 	return d, nil
 }
 
-// build says why the running daemon is not known to be the candidate, or nothing. Its
-// digest is from its own start, so an installed file that was replaced later does not
-// matter. A daemon from before that field gives an empty one.
+// build says why the running daemon is not known to be the candidate, or nothing. The
+// digest is of the program that runs, so an installed file that was replaced later does
+// not matter.
 func (d daemonFacts) build(want labrunner.Artifact) error {
+	if d.NFS.BinarySHA256 == "" {
+		return refused("not proven yet: the running daemon does not say which binary it runs; it needs a moment after its start, and an older one never does")
+	}
 	if d.NFS.BinarySHA256 != want.SHA256 {
-		return refused("the running daemon was started from a binary with SHA-256 %q, the candidate has %s", d.NFS.BinarySHA256, want.SHA256)
+		return refused("the running daemon runs a binary with SHA-256 %q, the candidate has %s", d.NFS.BinarySHA256, want.SHA256)
 	}
 	return nil
 }

@@ -23,7 +23,7 @@ func TestOwnBinaryHelper(t *testing.T) {
 	}
 	_, _ = os.Stdout.WriteString("runs\n")
 	_, _ = os.Stdin.Read(make([]byte, 1))
-	digest, err := ownBinarySHA256()
+	digest, err := ownBinarySHA256(t.Context())
 	if err != nil {
 		digest = "none: " + err.Error()
 	}
@@ -92,18 +92,18 @@ func TestRunningProgramWhoseFileChanges(t *testing.T) {
 	}
 }
 
-// D3: the same path twice is no proof that the file behind it is the running one. The
-// kernel can go on naming a path that leads elsewhere by now: something was mounted over
+// D3: the same path twice is no proof that the file behind it is the running one, as the
+// comment of binarySHA256 says. This test holds that limit. The kernel can go on naming a path that leads elsewhere by now: something was mounted over
 // its directory, the process has another root directory, or the old file came back
 // between the two questions. Then the digest is that of the other file.
-func TestSamePathOfAnotherFileToday(t *testing.T) {
+func TestSamePathIsNoProofOfTheFile(t *testing.T) {
 	dir := t.TempDir()
 	other := filepath.Join(dir, "homelabfs")
 	if err := os.WriteFile(other, []byte("not the running program"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := binarySHA256(func() (string, error) { return other, nil })
+	got, err := binarySHA256(t.Context(), func() (string, error) { return other, nil })
 	if err != nil || got != fileSHA256(t, other) {
-		t.Errorf("fixed: %q, %v; turn this test round", got, err)
+		t.Errorf("%q, %v: if the file is proven now, correct the comment of binarySHA256", got, err)
 	}
 }

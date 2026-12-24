@@ -1,4 +1,4 @@
-package nodemount
+package guestmount
 
 // Review of cw3 A2, second look: MountsAt's Hidden against what the kernel itself does.
 
@@ -72,11 +72,11 @@ func tmpfs(path string) error {
 
 // walk goes down path as the kernel does: from a mount to the one that is mounted on it at
 // the next directory, by the parent's ID alone. The order of the table plays no part.
-func walk(entries []mountEntry, path string) (int, bool) {
+func walk(entries []Entry, path string) (int, bool) {
 	listed := func(id int) bool {
-		return slices.ContainsFunc(entries, func(e mountEntry) bool { return e.ID == id })
+		return slices.ContainsFunc(entries, func(e Entry) bool { return e.ID == id })
 	}
-	at := slices.IndexFunc(entries, func(e mountEntry) bool { return e.Target == "/" && !listed(e.Parent) })
+	at := slices.IndexFunc(entries, func(e Entry) bool { return e.Target == "/" && !listed(e.Parent) })
 	if at < 0 {
 		return 0, false
 	}
@@ -84,7 +84,7 @@ func walk(entries []mountEntry, path string) (int, bool) {
 	for _, name := range append([]string{""}, strings.Split(strings.Trim(path, "/"), "/")...) {
 		dir = filepath.Join(dir, name)
 		for range entries {
-			i := slices.IndexFunc(entries, func(e mountEntry) bool { return e.Parent == id && e.ID != id && e.Target == dir })
+			i := slices.IndexFunc(entries, func(e Entry) bool { return e.Parent == id && e.ID != id && e.Target == dir })
 			if i < 0 {
 				break
 			}
@@ -95,12 +95,9 @@ func walk(entries []mountEntry, path string) (int, bool) {
 }
 
 // Up to eight mounts over and below one another, some of them moved. The kernel says where
-// each path leads. The walk is always right.
-//
-// D1: Hidden is not. It goes by the order of the table, which is the order in which mounts
-// were made. So it refuses a mount that is seen if a hidden one is at a directory between,
-// and, but only once a mount was moved, it passes one that is hidden.
-func TestHiddenAgainstTheKernelToday(t *testing.T) {
+// each path leads. The walk is always right, and since D1 is cured so is Hidden, which went
+// by the order of the table before.
+func TestHiddenAgainstTheKernel(t *testing.T) {
 	base := t.TempDir()
 	for _, moves := range []bool{false, true} {
 		judged, passed, refused := 0, 0, 0
@@ -133,7 +130,7 @@ func TestHiddenAgainstTheKernelToday(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					entries, err := parseMountinfo(string(raw))
+					entries, err := ParseMountinfo(string(raw))
 					if err != nil {
 						return err
 					}
@@ -163,17 +160,14 @@ func TestHiddenAgainstTheKernelToday(t *testing.T) {
 			return nil
 		})
 		t.Logf("moves %v: of %d judgements %d pass a hidden mount and %d refuse a visible one", moves, judged, passed, refused)
-		if !moves && passed != 0 {
-			t.Error("a hidden mount passes though none was moved")
-		}
-		if refused == 0 || moves && passed == 0 {
-			t.Errorf("fixed: moves %v; turn this test round", moves)
+		if judged < 2000 || passed != 0 || refused != 0 {
+			t.Errorf("moves %v: %d judgements, %d hidden mounts pass, %d visible ones are refused", moves, judged, passed, refused)
 		}
 	}
 }
 
-// D1 as tables, which need no root. A Today case is judged wrong as yet.
-func TestHiddenTablesToday(t *testing.T) {
+// D1 as tables, which need no root.
+func TestHiddenTables(t *testing.T) {
 	const root, good = "22 1 8:1 / / rw - xfs /dev/a rw\n", "/mnt/x/y"
 	for name, tc := range map[string]struct {
 		table  string
@@ -184,13 +178,13 @@ func TestHiddenTablesToday(t *testing.T) {
 		"a hidden one between":  {root + "30 22 0:60 / /mnt/x rw - tmpfs t rw\n31 22 0:61 / /mnt rw - tmpfs t rw\n42 31 0:52 / /mnt/x/y rw - nfs s:/ rw\n", false},
 	} {
 		got, err := MountsAt(tc.table, good)
-		entries, _ := parseMountinfo(tc.table)
+		entries, _ := ParseMountinfo(tc.table)
 		end, _ := walk(entries, good)
 		if err != nil || len(got) != 1 || (end != 42) != tc.hidden {
 			t.Fatalf("%s: not the case that this test is about: %+v, %v, %d", name, got, err, end)
 		}
-		if got[0].Hidden == tc.hidden {
-			t.Errorf("fixed: %s; turn this test round", name)
+		if got[0].Hidden != tc.hidden {
+			t.Errorf("%s: hidden is %v", name, got[0].Hidden)
 		}
 	}
 }

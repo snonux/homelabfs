@@ -3,6 +3,8 @@ package smokeadapter
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
@@ -59,6 +61,14 @@ func (a adapter) inventory(ctx context.Context, req labrunner.SmokeRequest, f fi
 // inventoryDaemon asks the running daemon what it serves and which program it runs.
 func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunner.SmokeRequest, v labrunner.SmokeVolume, f findings, r *labrunner.SmokeReceipt) (daemonFacts, error) {
 	daemon, err := t.daemon(ctx, v)
+	// Its digest comes a moment after its first answers. Take all answers again, so that
+	// they are of one daemon.
+	for range maxAsks {
+		if err != nil || daemon.NFS.BinarySHA256 != "" || !pauseFor(ctx, a.pause) {
+			break
+		}
+		daemon, err = t.daemon(ctx, v)
+	}
 	if err == nil {
 		r.Epoch, r.HostFilesystem = daemon.NFS.Epoch, labrunner.SmokeHostFilesystem
 		if err := f.note("versions", v.Owner+" running daemon", daemon.NFS.BinarySHA256, daemon.build(candidate(req.Plan))); err != nil {
@@ -69,12 +79,33 @@ func (a adapter) inventoryDaemon(ctx context.Context, t *Transport, req labrunne
 	return daemon, f.note("owner-ready", v.Owner, daemon, err)
 }
 
+// maxAsks is how often a daemon is asked again for what it does not know yet, and
+// keepSeconds what stays for the rest of the step.
+const (
+	maxAsks     = 5
+	keepSeconds = reserveSeconds + 15
+)
+
+// pauseFor waits, unless that would leave too little of the step.
+func pauseFor(ctx context.Context, d time.Duration) bool {
+	if end, ok := ctx.Deadline(); !ok || time.Until(end)-d < keepSeconds*time.Second {
+		return false
+	}
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // mountedRoot runs the probe, which opens the mount, and judges what it saw against what
 // the daemon says. device is the mount's in the table that was read before.
 func (t *Transport) mountedRoot(ctx context.Context, v labrunner.SmokeVolume, daemon admin.NFS, device string) (labrunner.SmokeNFSMount, error) {
 	var report struct {
-		Error string                  `json:"error"`
-		NFS   labrunner.SmokeNFSMount `json:"nfs"`
+		Error  string                  `json:"error"`
+		Checks []string                `json:"checks"`
+		NFS    labrunner.SmokeNFSMount `json:"nfs"`
 	}
 	result, err := t.RunProbe(ctx, daemon.RootFileID)
 	if err != nil {
@@ -84,6 +115,7 @@ func (t *Transport) mountedRoot(ctx context.Context, v labrunner.SmokeVolume, da
 		return report.NFS, refused("the probe's report: %w", err)
 	}
 	// These two are the daemon's to say, not the guest's.
+	compared := report.NFS.RootFileID
 	report.NFS.DaemonListen, report.NFS.RootFileID = daemon.Listen, daemon.RootFileID
 	if result.Exit != 0 || report.Error != "" {
 		return report.NFS, refused("the probe failed with status %d: %s", result.Exit, report.Error)
@@ -93,6 +125,10 @@ func (t *Transport) mountedRoot(ctx context.Context, v labrunner.SmokeVolume, da
 	}
 	if err := labrunner.CheckSmokeMount(v, &report.NFS); err != nil {
 		return report.NFS, refused("%w", err)
+	}
+	// What it says of itself: the number that it was given, and its one check.
+	if compared != daemon.RootFileID || !slices.Equal(report.Checks, []string{"nfs-mount-options"}) {
+		return report.NFS, refused("the probe compared with inode %d and proved %q", compared, report.Checks)
 	}
 	return report.NFS, nil
 }

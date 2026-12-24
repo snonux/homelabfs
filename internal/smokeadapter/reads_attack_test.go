@@ -192,7 +192,6 @@ func TestSilentDaemonIsNotReady(t *testing.T) {
 	nfs, status, inspect := "host "+daemonBinary+" nfs-status --config "+labConfig, "host "+daemonBinary+" status --config "+labConfig, "host "+daemonBinary+" inspect --config "+labConfig
 	for name, tc := range map[string]struct{ command, out, want string }{
 		"nfs-status without domain_closed": {nfs, `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"root_file_id":1,"binary_sha256":""}`, "does not say domain_closed"},
-		"nfs-status without a binary":      {nfs, `{"enabled":true,"listen":"172.31.254.1:32049","epoch":1,"serving":true,"domain_closed":false,"root_file_id":1}`, "does not say binary_sha256"},
 		"status without hooks":             {status, strings.Replace(labStatus, `,"test_hooks_enabled":false`, "", 1), "does not say test_hooks_enabled"},
 		"status without faults":            {status, strings.Replace(labStatus, `"enabled_faults":[],`, "", 1), "does not say enabled_faults"},
 		"faults null":                      {status, strings.Replace(labStatus, `"enabled_faults":[]`, `"enabled_faults":null`, 1), "does not say enabled_faults"},

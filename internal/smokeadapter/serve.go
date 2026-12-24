@@ -13,10 +13,11 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-// adapter answers requests. Tests replace its two fields.
+// adapter answers requests. Tests replace its fields.
 type adapter struct {
 	ssh    string
 	stage1 func(labrunner.Plan) error
+	pause  time.Duration // before a daemon is asked again
 }
 
 // Serve answers the one request on in with one receipt on out. Only preflight and L01
@@ -31,7 +32,7 @@ func Serve(in io.Reader, out io.Writer) error {
 	// The driver kills the adapter at the step's deadline; end before that.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.Step.TimeoutSeconds)*time.Second-2*time.Second)
 	defer cancel()
-	receipt, err := adapter{ssh: sshProgram, stage1: labrunner.Plan.VerifyStage1}.handle(ctx, req)
+	receipt, err := adapter{ssh: sshProgram, stage1: labrunner.Plan.VerifyStage1, pause: 2 * time.Second}.handle(ctx, req)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-package nodemount
+package guestmount
 
 import (
 	"slices"
@@ -42,6 +42,9 @@ func TestMountsAtSeesAHiddenMount(t *testing.T) {
 		"the parent is hidden":    {root + "30 22 0:60 / /mnt/x rw - tmpfs t rw\n40 30 0:52 / /mnt/x/y rw - nfs s:/ rw\n41 22 0:61 / /mnt rw - tmpfs t rw\n", true},
 		"stacked over the parent": {root + "30 22 0:60 / /mnt/x rw - tmpfs t rw\n40 30 0:52 / /mnt/x/y rw - nfs s:/ rw\n41 30 0:61 / /mnt/x rw - tmpfs t rw\n", true},
 		"no root in the table":    {good, true},
+		"two ways to go":          {root + "30 22 0:60 / /mnt/x rw - tmpfs t rw\n31 22 0:61 / /mnt/x rw - tmpfs t rw\n40 30 0:52 / /mnt/x/y rw - nfs s:/ rw\n", true},
+		"two roots":               {root + "23 2 8:2 / / rw - xfs /dev/b rw\n" + good, true},
+		"a loop":                  {root + "40 41 0:52 / /mnt/x/y rw - nfs s:/ rw\n41 40 0:52 / /mnt/x rw - tmpfs t rw\n", true},
 	} {
 		got, err := MountsAt(tc.table, "/mnt/x/y")
 		if err != nil || len(got) != 1 || got[0].Hidden != tc.hidden {

@@ -430,13 +430,11 @@ func smokeOraclePath(p Plan, volume string) string {
 	return filepath.Join(p.StateDir, "smoke-oracle-"+volume+".json")
 }
 
+// verifyStage1 judges the bytes that it hashes: the files can have changed since the
+// artifacts were checked.
 func verifyStage1(p Plan) error {
-	paths := map[string]string{}
-	for _, a := range p.Artifacts {
-		paths[a.ID] = a.Path
-	}
 	var earlier Plan
-	if err := ReadJSON(paths[p.Live.Stage1Plan], &earlier); err != nil {
+	if err := p.readPinned(p.Live.Stage1Plan, &earlier); err != nil {
 		return fmt.Errorf("read Stage 1 plan: %w", err)
 	}
 	if earlier.Stage != "stage1" {
@@ -447,7 +445,7 @@ func verifyStage1(p Plan) error {
 		return err
 	}
 	var report Report
-	if err := ReadJSON(paths[p.Live.Stage1Evidence], &report); err != nil {
+	if err := p.readPinned(p.Live.Stage1Evidence, &report); err != nil {
 		return err
 	}
 	if !report.Success || !report.Complete || report.PlanHash != h || report.RunID != earlier.RunID || len(report.Results) != len(earlier.Steps) {

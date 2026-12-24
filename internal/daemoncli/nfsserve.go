@@ -145,10 +145,6 @@ func runNFSServe(ctx context.Context, c Config, output io.Writer, logger *slog.L
 	if n == nil {
 		return errNFSKeysAbsent
 	}
-	// Only nfs-status tells it, so the volume is served without it too.
-	if n.binarySHA256, err = ownBinarySHA256(); err != nil {
-		logger.Warn("nfs-status will not name this daemon's binary", "error", err)
-	}
 	if c.NFSCSI != "" {
 		return runNFSCSIServe(ctx, c, n, output, logger) // task sa5
 	}
@@ -212,6 +208,7 @@ func (l *nfsLifetime) serve(ctx context.Context, c Config, n *nfsSettings, sigs 
 		Generation: info.Generation.String(), LogicalBytes: n.budget.LogicalBytes, FailForGood: true, DrillHold: true, UnpinnedReads: n.unpinnedReads, Trim: c.Trim}); err != nil {
 		return err
 	}
+	defer n.binary.start(ctx, takeOwnBinary, logger)()
 	for {
 		select {
 		case <-ctx.Done():
@@ -354,7 +351,7 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority) f
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
 			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
 			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences(),
-			RootFileID: s.RootFileID(), BinarySHA256: n.binarySHA256}, nil
+			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256()}, nil
 	}
 }
 
