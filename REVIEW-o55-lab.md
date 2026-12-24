@@ -2,7 +2,7 @@
 
 > **What:** an independent look at the evidence in `docs/lab/results/20261224-power-cut-r1`, `-r3`, `-r4`, `-r5`.
 > **When:** before the result is quoted. **Sections:** verdict, findings, 1 evidence, 2 plan, 3 wording,
-> 4 numbers, 5 before r5, what was run, 6 r5 (the run with trim, and what it means for rc5).
+> 4 numbers, 5 before r5, what was run, 6 r5 (the run with trim, and what it means for rc5), 7 merged rc5 (`624f452c`).
 
 ## Verdict
 
@@ -277,7 +277,7 @@ on are the same idea there, but rc5 changes the choice of the floor and of the j
 
 **Before the merge:** `rc5-trim-key` (`cbdf4ace`) no longer merges cleanly: `internal/daemoncli/replserve.go` and
 `nfskeys_test.go` conflict with `main`. The first holds the lock between trim and replication (N3, N8), and `main` has
-changed `internal/storage` since. The merged result needs a short review and the tests of rc5.
+changed `internal/storage` since. The merged result needs a short review and the tests of rc5. Done: [section 7](#7-merged-rc5).
 
 **Before the key is set anywhere, canaries included,** point 1 of rc5's own check list is only partly met:
 
@@ -297,3 +297,90 @@ mirror shows that this does not always hold.
 `judge` of `7e4e20a7` over r5 and over r4 with r5; the counting script; the scripts of all 30 trim volumes up to their
 point, `pace` once more from command 150; the `left` volumes of rounds 1, 5 and 9. The replay ran on Linux without a
 power cut. The tests were temporary and are not pushed. rc5 was read, not run. No full suite, nothing fixed.
+
+## 7. Merged rc5
+
+**The merge may go to `main`, with the key off. Nothing in it needs a change first.** Reviewed: `624f452c` on
+`rc5-merge`, that is `main` `3084484e` with `cbdf4ace`; the code is that of `5dfebd00`. The key itself stays
+forbidden, as the runbook now says. Two low findings are about documents:
+
+| | Weight | What |
+|---|---|---|
+| M1 | low | The check list in the spec ("before the key is set anywhere") knows neither the window with this key nor the disk that must honour flushes. The runbook names both, but it sends the reader to that list for the gates |
+| M2 | low | A cut in the start of a trimmed volume, the other half of my condition in 6.5, is in neither text |
+
+### 7.1 The conflicts
+
+Right. I let git merge the two parents again and compared: in the code only the two conflict files differ from the
+automatic result. `replserve.go` has `store` of `main` and `inUse` of rc5; `nfskeys_test.go` has the longer key list of
+`main` plus `metrics` and `trim`. The rest of rc5's change to `internal` is line for line that of its branch.
+
+The order that results in `startReplicationServe` is the right one: lock, look for `REUSE`, second root, roles. The
+lock is given back after both roots are closed.
+
+### 7.2 Can a trimming and a replicating daemon meet?
+
+**I found no order in which they do.** The second root is opened while the lock is held and after the look for `REUSE`.
+Closing it does not free the lock, which belongs to a descriptor of its own. The checkpoint store of `main` locks a
+directory too, but a deeper one, not the journal's root. It ran beside rc5's lock without a clash.
+
+Two temporary tests on this commit, with `all_origin_checkpoints` and `all_origin_retirement` on:
+
+| Order | Result |
+|---|---|
+| three replicating daemons run and have published a checkpoint, then trim starts | refused on each; the lock is held |
+| they have stopped, then trim starts | refused on each, also after a start with neither key; no `REUSE` written; the lock is free |
+| their `normal-journal` was moved away, `incarnations` is left | refused |
+| trim is held just before it writes `REUSE`, the replication starts | the replication runs, trim gives up |
+| after that | each is refused: `incarnations` stops trim, `REUSE` stops the replication. One start without a key frees the volume for the replication (rc5's own test) |
+| trim runs, or has stopped, then the replication starts | refused; it leaves only an empty directory, which the next start with trim removes |
+
+Both ran in one process; `flock` counts by open file, so two processes behave alike. Somebody who moves both marks away
+by hand still gets past the check, as before the merge.
+
+### 7.3 What `main` changed under rc5
+
+Nothing that the floor, the choice of the journal's beginning or the pace relies on. Since `7e4e20a7`, `main` did not
+touch `committer.go`, `reopen.go`, `floor.go` and the redo in `internal/storage`, nor `internal/apply`,
+`internal/index` or the journal's writer, trim and recovery.
+
+There is one contact. 6c6 gave the exported image a receipt floor, and `catalogImage` fills it from
+`Store.receiptFloor`, the field that a trim raises. It does no harm: `Export` refuses a trimmed store before it gets
+there, as it did before, and the only other caller works on stores that were loaded from an image and never trim. So
+no image with a floor comes out of a trimmed volume.
+
+### 7.4 Without the key
+
+**The files are the same, except for the page layout of `index.db`, which also differs between two runs of `main`.**
+I ran one script on both commits, three times each, with fixed random numbers and a fixed clock: 450 steps (create,
+write, remove) over three starts. Journal, payloads, identities, names, modes and sizes were identical in all six
+runs. The three indexes held the same keys and values (1,548, 753 and 2,344). So "byte for byte" holds for
+everything but the index file, and for that the content holds.
+
+The script used the local service, not NFS, and no kill.
+
+### 7.5 Tests on this commit
+
+All passed on Linux, without the race detector; nothing failed.
+
+| Package | Passed |
+|---|---|
+| `internal/storage`, `storagecrash` | 119, 78 |
+| `internal/fsservice` | 271 |
+| `internal/daemoncli` | 415 |
+| `internal/nfsfront/nfsdev`, `internal/apply` | 15, 49 |
+| `internal/journal/segment`, `internal/logicalview` | 222, 44 |
+
+These count top-level tests. rc5 brings 58 new ones: 56 passed, and the other two are helpers that other tests start as
+a child process, so they skip when run alone. The tests that need a ZFS dataset or a lab guest skipped too.
+
+### 7.6 The runbook
+
+The new sentences are true and strict enough. The three open gates agree with 6.5, "cut the mechanism 20 times, not
+this key" is exact, and section 5.1 of `Power-cut.md` does say what is quoted. Beyond M1 and M2 one nuance: the test
+that twice served wrong content simulated the cut; "after a power cut" reads as if it had been a real one.
+
+### What was run for the merge
+
+What stands above. The temporary tests are not pushed. Not run: the race detector, FreeBSD or ZFS (only `go vet` for
+FreeBSD), the rest of the suite. The race run on `5dfebd00` still has to pass; I have not seen its result.
