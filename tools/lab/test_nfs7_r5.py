@@ -615,7 +615,9 @@ class Wiring(unittest.TestCase):
         self.assertIn('W5b: NetworkManager, network-online or wg0 not as planned', p.stdout)
         self.assertIn('RESULT STOP W5b', p.stdout)
         j = [l.split(' ', 1)[1] for l in self.h.journal()]
-        self.assertEqual(j[j.index('intent W5b'):], ['intent W5b', 'intent rocky-started', 'result W5b rc=1'])
+        # The STOP's rollback finds Rocky running after the cut start and notes it
+        # (review round 3 of vc5-zc5, H2): owed then names W9, not the rollback.
+        self.assertEqual(j[j.index('intent W5b'):], ['intent W5b', 'intent rocky-started', 'result W5b rc=1', 'rocky-seen-running'])
 
 
 class StepDryRunsFromR6(SD.StepDryRuns):

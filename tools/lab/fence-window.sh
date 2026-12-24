@@ -227,6 +227,12 @@ cancel() {
 	exit 1
 }
 stop_asked() { [ "$UNASKED" = 0 ] && journaled rocky-stopped; }
+# stop_owed: this run asked Rocky to stop, and no start of it by this run passed
+# since. Only then does finish start Rocky: once it brought Rocky back, a later
+# stop is somebody else's (review round 3, H7). A start that was cut off owes.
+stop_owed() {
+	stop_asked && [ "$(awk '/ intent rocky-stopped$/ {s = 1} / result rocky-started rc=0$/ {s = 0} END {print s + 0}' "$E/journal")" = 1 ]
+}
 # stop_to_come: Rocky was asked to stop, and nothing shows that it did or that
 # it was started again: it may still go down.
 stop_to_come() { stop_asked && ! grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal"; }
@@ -957,7 +963,10 @@ start_rocky() {
 		stopped)
 			if gone rocky 30 && gone guests 30; then
 				journal 'intent rocky-started'
-				rocky_start && return 0
+				if rocky_start; then
+					journal 'result rocky-started rc=0' || :
+					return 0
+				fi
 			fi
 			;;
 		locked) say 'vm list says "Locked" for Rocky: down, but vm-bhyve keeps a run.lock for it, and vms.sh does not start it then' ;;
@@ -988,8 +997,8 @@ finish_rocky() {
 		say 'Rocky was asked to stop: waiting for that, or for its answer that it runs on'
 		state=$(late_stop "$state")
 	fi
-	if [[ $state =~ ^(stopped|locked)$ ]] && ! stop_asked; then
-		say 'STOP: Rocky is down, but this run did not stop it: not started. Ask who did'
+	if [[ $state =~ ^(stopped|locked)$ ]] && ! stop_owed; then
+		say 'STOP: Rocky is down, but this run did not stop it, or started it again since: not started. A person decides who starts it'
 		return 1
 	fi
 	if [ "$state" != running ]; then start_rocky || return 1; fi

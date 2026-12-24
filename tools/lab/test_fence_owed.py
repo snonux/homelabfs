@@ -237,6 +237,17 @@ class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of round 1; round 2 of th
                 (self.t / LOCK).write_text(line)
                 self.assertEqual(self.bash('lock_read').stdout, '%s\tnothing\t%s/n\n' % (self.W, self.t))
 
+    def test_a_gate_after_close_line_stays_a_gate(self):  # round 4: close-line's line takes a gate's place
+        (self.t / 'g/reviewed/tools/lab').mkdir(parents=True)
+        (self.t / 'g/reviewed/tools/lab/guestgate.sh').write_text('')
+        (self.t / LOCK).write_text('pid 3, %s close-line since x, log %s/g/journal\n' % (self.G, self.t))
+        self.assertEqual(self.bash('lock_read').stdout, '%s\tcleanup\t%s/g\n' % (self.G, self.t))
+        (self.t / 'g/journal').write_text(PREPARED + 'cut\n')
+        self.assertEqual(self.bash('lock_read').stdout, '%s\tcleanup-close %d\t%s/g\n' % (self.G, len(PREPARED.splitlines()) + 1, self.t))
+        p = self.bash('note_lock_test() { FRUN=x E=$2/other ACTION=facts APPLY=1 SINCE=now; note_lock; }; note_lock_test; cat "$2/%s"' % LOCK)
+        self.assertIn('owes a cleanup: %s, log %s/g/journal' % (self.G, self.t), p.stdout, p.stderr)
+        self.assertIn('nfs7-window.sh close-line --line', self.bash('owing').stdout)
+
     def test_the_way_out_of_each_and_of_no_one_its_own(self):
         (self.t / LOCK).write_text(self.window + self.gate)
         out = self.bash('owing').stdout
@@ -308,10 +319,16 @@ class JournalDebt(unittest.TestCase):  # round 2 of the review of vc5-zc5: G1, G
         ('W1b killed, W1a again (G1)', ('intent W1b',) + STOP + ('intent W1a', 'result W1a rc=0'),
          ['cut W1b', 'open W1a', 'rocky stopped', 'way rollback']),
         ('after W5b (G2)', W3 + ('intent W5b',) + START + ('result W5b rc=0', 'intent W6'), ['cut W6', 'open W3', 'way w9']),
-        ('W5b cut in its start', W3 + ('intent W5b', 'intent rocky-started'), ['cut W5b', 'open W3', 'rocky starting', 'way w9']),
+        # Round 4: while Rocky may be down from this run, the rollback (it starts
+        # Rocky, or sees it run and notes that; then W9, below).
+        ('W5b cut in its start', W3 + ('intent W5b', 'intent rocky-started'), ['cut W5b', 'open W3', 'rocky starting', 'way rollback']),
+        ('the rollback saw it run (H2)', W3 + ('intent W5b', 'intent rocky-started', 'rocky-seen-running', 'result rollback rc=1'),
+         ['cut W5b', 'open W3', 'way w9']),
         ('W5b cut before its start', W3 + ('intent W5b',), ['cut W5b', 'open W3', 'rocky stopped', 'way rollback']),
-        ('W9 saw it stopped', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'rocky-seen-stopped', 'result W9 rc=1'),
-         ['cut W5b', 'open W3', 'rocky stopped', 'way rollback']),
+        ('W9 found it stopped', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'result W9 rc=1'),
+         ['cut W5b', 'open W3', 'rocky starting', 'way rollback']),
+        ('a journal of round 3 with rocky-seen-stopped', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'rocky-seen-stopped', 'result W9 rc=1'),
+         ['cut W5b', 'open W3', 'rocky starting', 'way rollback']),
         ('W9 saw it run, and passed', W3 + ('intent W5b', 'intent rocky-started', 'intent W9', 'rocky-seen-running', 'result W9 rc=0'), []),
         ('a passed rollback', W3 + ('intent W4', 'result W4 rc=1', 'result rocky-conf-w0 rc=0', 'intent rocky-started', 'undone'), []),
         ('a rollback cut after its start', W3 + ('result rocky-conf-w0 rc=0', 'intent rocky-started'),
@@ -338,15 +355,26 @@ class JournalDebt(unittest.TestCase):  # round 2 of the review of vc5-zc5: G1, G
                 self.assertEqual(self.debt(), want)
 
     def test_what_cannot_be_read_is_a_debt(self):
-        self.assertEqual(self.debt('gone'), ['unread its folder %s/gone is not there or cannot be read' % self.t, 'way rollback'])
+        # No journal to read: no command can run there; a person finds it (look).
+        self.assertEqual(self.debt('gone'), ['unread its folder %s/gone is not there or cannot be read' % self.t, 'way look'])
         (self.t / 'e').mkdir()
         self.assertEqual(self.debt(), [])  # no journal, no state: nothing was done
         (self.t / 'e/state.json').write_text('{"W0": {"outcome": "passed"}}')
         self.assertEqual(self.debt(), [])
         (self.t / 'e/state.json').write_text('{"W0": {"outcome": "passed"}, "W1a": {"outcome": "passed"}}')
-        self.assertEqual(self.debt(), ['unread %s/e/journal is missing, but a step ran' % self.t, 'way rollback'])
+        self.assertEqual(self.debt(), ['unread %s/e/journal is missing, but a step ran' % self.t, 'way look'])
         (self.t / 'e/journal').write_text(journal('intent W1', 'result W1 rc=0') + 'xxxx\n')
-        self.assertEqual(self.debt(), ['unread line 3 of the journal is no journal line', 'way rollback'])
+        self.assertEqual(self.debt(), ['line 3', 'way close 3'])
+
+    def test_a_cut_line_is_closed_by_hand_and_the_rest_still_decides(self):  # H1
+        (self.t / 'e').mkdir()
+        cut = journal('intent W2') + '2026-12-24T10:00:0'  # a full disk cut it
+        (self.t / 'e/journal').write_text(cut + '\n' + journal('intent rocky-stopped'))
+        self.assertEqual(self.debt(), ['cut W2', 'line 2', 'rocky stopped', 'way close 2'])
+        (self.t / 'e/journal').write_text(cut + '\n' + journal('intent rocky-stopped', 'closed-by-hand line 2'))
+        self.assertEqual(self.debt(), ['cut W2', 'rocky stopped', 'way rollback'])
+        (self.t / 'e/journal').write_text(cut + '\n' + journal('closed-by-hand line 9'))
+        self.assertEqual(self.debt(), ['cut W2', 'line 2', 'way close 2'], 'only the line it names')
 
 
 class OtherDrivers(Owed):  # vc5

@@ -584,7 +584,13 @@ class FindingGate(gg.Driver):
     def test_g6_the_gate_names_a_way_out_that_can_start_rocky(self):
         """It runs from its own copy, which has no vms.sh; the checkout has."""
         self.plan()
-        fw.write(Path(self.env['HOME']) / LOCK, 'pid 1, nfs7-20261224-r9 W3 since 2026-12-24T10:00:00Z, log /nowhere/n/W3.log\n')
+        # A window whose journal shows Rocky stopped by it: its rollback is named.
+        # (A folder that is not there names no command since round 4: a person
+        # finds it; a rollback cannot run without it.)
+        n = Path(self.env['HOME']) / 'n'
+        n.mkdir()
+        fw.write(n / 'journal', fo.journal('intent W2', 'intent rocky-stopped', 'result rocky-stopped rc=0'))
+        fw.write(Path(self.env['HOME']) / LOCK, 'pid 1, nfs7-20261224-r9 W3 since 2026-12-24T10:00:00Z, log %s/W3.log\n' % n)
         p = self.do('prepare', '--apply')
         self.assertIn('REFUSED another run owes its end', p.stdout + p.stderr)
         at = re.search(r'cd (\S+) && tools/lab/nfs7-window.sh rollback', p.stdout).group(1)

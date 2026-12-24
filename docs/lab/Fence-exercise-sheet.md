@@ -320,7 +320,7 @@ tools/lab/fence-window.sh owed
 | It prints | Do |
 |---|---|
 | `A DRIVER LIVES`, always the first line | **Start nothing**, whatever else it prints. Run the `tail -F` it shows, wait for the `RESULT` line, then run `owed` again |
-| `OWES FINISH RUN (...): cd ...`, `OWES ROLLBACK RUN (...): cd ...` (an NFS7 window cut off), `OWES CLEANUP RUN (...): ...` (a guest gate) | **Rocky may be down.** Copy everything after `): ` and run it as it is |
+| `OWES FINISH RUN (...): cd ...`, `OWES ROLLBACK RUN (...): cd ...` (an NFS7 window cut off), `OWES CLEANUP RUN (...): ...` (a guest gate); `OWES CLOSE-LINE`: a journal line that cannot be read; `bring the folder or its journal back`: no command | **Rocky may be down.** Copy everything after `): ` and run it as it is. `CLOSE-LINE`: first read that line and those around it, look at Rocky (`ssh f3 'doas -n vm list'`), decide what it was (a stop of Rocky: who starts it is decided by a person, `vms.sh --approved-action start-rocky`), then run the `cd ... && ... close-line ...` at its end and `owed` again. No command: find the folder as in the next row |
 | `OWES FINISH RUN (its folder ... is not there`, `... holds no run`, or `OWES FINISH ?` | **Rocky may be down, and the run was not found.** Look where the line says: another branch (`git switch`), `git stash list` (`git stash pop`), another checkout. Bring the folder back, run `owed` again. If it is nowhere: tell Paul; see "Never found" below |
 | `none of the N runs ... owes a finish` | nothing: this exercise did not leave Rocky down. If it is down, ask who stopped it |
 | `NO RUN`, `NO RECORD` | wrong checkout, user or workstation: go to the right one. Until then Rocky may be down |
@@ -342,7 +342,7 @@ ends in any other way, find the line in its output:
 | `Rocky is down and was not started` | the lines above it say why: memory, swap, a foreign VM, busy replication, or `BAD` for a context, process or call that still shows Rocky or a guest | wait or have its owner clear it; the same command again |
 | `Rocky on f3 now: locked`, or `admission: hfs-test0 is not stopped` with nothing of it running | f3 crashed and vm-bhyve kept the VM's `run.lock` | tell Paul; the lock is his to clear. Then the same command |
 | `f3 gives no answer` | f3 or the network is away | the same command when f3 is back |
-| `Rocky is down, but this run did not stop it` | another run or person did | another `OWES` line first; else ask |
+| `Rocky is down, but this run did not stop it`, `stopped by somebody else` | another run or person did, or stopped it again after this run started it; no tool starts it then | another `OWES` line first; else a person decides who starts it |
 | `FAIL Rocky: another kernel`, and no other `FAIL` | Rocky is up, no emergency: it was updated since `facts`, so `finish` can never pass | do not repeat it. By day: close it by hand, below |
 | `Rocky is not healthy` | the `FAIL` lines above it say what; it may still be shutting down or booting | look at its console: `ssh -L 5900:127.0.0.1:5900 f3`, then a VNC client on `localhost:5900`. Then the same command |
 | `replication is not done` | Rocky is up | the same command after the next cycle (10 min); never touch the sink |
