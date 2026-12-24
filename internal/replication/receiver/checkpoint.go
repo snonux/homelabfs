@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 // ErrCheckpoint marks a top-level NormalFrontier that breaks the receiver
@@ -64,20 +63,6 @@ func cutBefore(left, right *record.SelectedRef) bool {
 		return false
 	}
 	return left.Slot.Authority == right.Slot.Authority && left.Slot.Sequencer == right.Slot.Sequencer && left.Slot.Serial <= right.Slot.Serial && (left.Slot.Serial != right.Slot.Serial || *left == *right)
-}
-
-// checkpointBudget returns the per-instance checkpoint ceiling: one eighth of
-// the own stream's instance limit, rounded down, at least one frame (and one
-// byte).
-func checkpointBudget(l segment.OriginLimits) (int, int64) {
-	segments, bytes := l.Instance.Segments, l.Instance.Bytes
-	if segments == 0 {
-		segments = 4096
-	}
-	if bytes == 0 {
-		bytes = 64 << 20
-	}
-	return max(1, segments/8), max(1, bytes/8)
 }
 
 // operationID derives a stable, nonzero operation identity for a frame the

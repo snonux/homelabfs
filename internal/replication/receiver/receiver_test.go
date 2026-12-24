@@ -55,7 +55,7 @@ func newForeign(t *testing.T, origin record.UUID) *foreign {
 }
 
 func (f *foreign) record(n uint64) record.NormalRecord {
-	r := record.NormalRecord{Stream: f.stream, Sequence: n, Operation: id(byte(80 + n)), Creator: launchOf(f.stream.Origin)}
+	r := record.NormalRecord{Stream: f.stream, Sequence: n, Operation: id(byte(80 + n%170)), Creator: launchOf(f.stream.Origin)}
 	if n == 1 {
 		r.Payload = record.OriginOpen{Segment: id(70), MaximumBytes: 1024}
 		return r
@@ -109,6 +109,7 @@ type lab struct {
 	step      time.Duration
 	copyLimit segment.OriginLimits
 	cuts      func(record.OriginStream) (*record.SelectedRef, *record.SelectedRef, *record.SelectedRef)
+	loan      bool
 }
 
 func ownStream() record.OriginStream { return streamOf(selfNode) }
@@ -152,7 +153,7 @@ func (l *lab) open() {
 	rcv, err := Open(ctx, Config{
 		Backend: l.sim, Self: l.self, Authority: authority(), Volume: id(2),
 		Own: own, OwnStream: ownStream(), OwnLimits: l.limit, CopyLimits: l.copyLimit,
-		Cuts: l.cuts, Interval: time.Second, Now: l.now,
+		Cuts: l.cuts, Interval: time.Second, Now: l.now, CheckpointLoan: l.loan,
 	})
 	if err != nil {
 		l.t.Fatal(err)

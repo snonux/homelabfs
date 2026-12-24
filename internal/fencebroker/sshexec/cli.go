@@ -13,13 +13,15 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
+	"git.buetow.org/homelabfs/internal/fencebroker/launchguard"
 )
 
 const usage = `usage:
   hfs-fence helper-sha256
   hfs-fence preflight -config FILE -out FILE [-allowlist FILE -attestation-key HEX]
   hfs-fence exercise -config FILE -enrolment FILE -target NAME -run ID [-evidence DIR -apply]
-  hfs-fence store-check -store DIR -copy DIR`
+  hfs-fence store-check -store DIR -copy DIR
+  hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
@@ -28,7 +30,7 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost()}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), launch: launchAsRoot}.run(ctx, args)
 }
 
 type cli struct {
@@ -36,6 +38,7 @@ type cli struct {
 	clock  fencebroker.Clock
 	client func(SSH) *Client
 	host   filestore.Host
+	launch func(context.Context, launchguard.Guard, string, launchguard.Identity) (launchguard.Started, error)
 }
 
 func (c cli) run(ctx context.Context, args []string) error {
@@ -52,6 +55,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.storeCheck(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
+	case "launch":
+		return c.launchGuest(ctx, args[1:])
 	}
 	return errors.New(usage)
 }

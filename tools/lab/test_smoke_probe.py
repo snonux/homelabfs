@@ -15,6 +15,8 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location("smoke_probe", pathlib.Path(__file__).with_name("smoke-probe.py"))
 probe_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe_module)
+# Shared with internal/labrunner/smoke_nfs_test.go.
+MOUNTS = json.loads(pathlib.Path(__file__).with_name("testdata").joinpath("smoke-nfs-mounts.json").read_text())
 
 
 class SmokeProbeTest(unittest.TestCase):
@@ -22,7 +24,7 @@ class SmokeProbeTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.previous = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
         os.chdir(self.directory.name)
-        request = {"protocol": "hfs-live-v1", "volume": "hfs-smoke-unit-fake", "operation": "L02", "plan_hash": "a" * 64,
+        request = {"protocol": "hfs-live-v2", "volume": "hfs-smoke-unit-fake", "operation": "L02", "plan_hash": "a" * 64,
                    "plan": {"live": {"volumes": [{"id": "hfs-smoke-unit-fake"}],
                                      "max_operations": 1000, "uid": 21001, "gid": 21001, "denied_uid": 21002},
                             "budget": {"io_bytes": 16 << 20}}}
@@ -255,16 +257,135 @@ class SmokeProbeTest(unittest.TestCase):
         self.assertIn("error", reports[0])
         self.assertEqual(reports[1]["error"], "injected failure while reporting probe error")
 
-    def test_raw_fallback_mount_rejected_before_directory_creation(self):
-        self.probe.plan.update({"stage": "stage2", "profile": "live-smoke", "run_id": "unit", "disruptions": []})
+    def approve_mount(self, change=None):
+        """Point the probe at the fixture's mount; its mountinfo lines, changed."""
+        accepted = {**MOUNTS["accepted"], **(change or {})}
         mount = "/mnt/hfs-smoke/hfs-smoke-unit-fake"
-        self.probe.volume.update({"guest_mount": mount, "export": "hfs-smoke-unit-fake"})
+        self.probe.plan.update({"stage": "stage2", "profile": "live-smoke", "run_id": "unit", "disruptions": []})
+        self.probe.volume.update({"guest_mount": mount, "export": "/", "nfs_server": MOUNTS["server"],
+                                  "nfs_port": MOUNTS["port"], "max_bytes": 1 << 20})
+        self.probe.request.update({"root_file_id": accepted["root_file_id"], "step": {"timeout_seconds": 30}})
+        return "23 1 %s %s %s %s shared:1 - %s %s %s\n" % (
+            accepted["device"], accepted["root"], mount, ",".join(accepted["options"]),
+            accepted["type"], accepted["source"], ",".join(accepted["super_options"]))
+
+    def enter_with(self, record, root=None, mnt_id="23", action=None):
+        """Run action (default enter) with mountinfo record; the opened root's stat is root."""
+        root = root or MOUNTS["accepted"]
+        directory = os.path.realpath(self.directory.name)
+        mount = self.probe.volume["guest_mount"]
+        real_open, real_stat = os.open, os.stat
+
+        def fake_file(path, *args, **kwargs):
+            return io.StringIO(record if path == "/proc/self/mountinfo" else "pos:\t0\nmnt_id:\t%s\n" % mnt_id)
+
+        def fake_open(path, *args, **kwargs):
+            if path == mount:
+                path = directory
+            return real_open(path, *args, **kwargs)
+
+        def status(device, inode):
+            major, minor = map(int, device.split(":"))
+            return mock.Mock(st_dev=os.makedev(major, minor), st_ino=inode)
+
+        with mock.patch("builtins.open", side_effect=fake_file), \
+                mock.patch.object(os, "open", fake_open), \
+                mock.patch.object(os.path, "realpath", side_effect=lambda path: path), \
+                mock.patch.object(os, "fstat", lambda fd: status(root["root_device"], root["root_inode"])), \
+                mock.patch.object(os, "stat", lambda path, **kw: status(root["parent_device"], 2)
+                                  if path == "/mnt/hfs-smoke" else real_stat(path, **kw)), \
+                mock.patch.object(probe_module.signal, "alarm"), mock.patch.object(probe_module.signal, "signal"), \
+                mock.patch.object(probe_module.resource, "setrlimit"):
+            (action or self.probe.enter)()
+
+    def test_raw_fallback_mount_rejected_before_directory_creation(self):
+        mount = "/mnt/hfs-smoke/hfs-smoke-unit-fake"
+        self.approve_mount()
         record = "23 1 0:1 / " + mount + " rw - ext4 /dev/fake rw\n"
         with mock.patch("builtins.open", mock.mock_open(read_data=record)), mock.patch.object(
                 os.path, "realpath", side_effect=lambda path: path), mock.patch.object(os, "mkdir") as create:
-            with self.assertRaisesRegex(RuntimeError, "exact deployed 9p mount/export"):
+            with self.assertRaisesRegex(RuntimeError, "exact deployed NFS mount/export"):
                 self.probe.enter()
             create.assert_not_called()
+
+    def test_approved_nfs_mount_is_entered(self):
+        self.enter_with(self.approve_mount())
+        self.assertEqual(os.listdir(self.directory.name), ["hfs-smoke-unit-L02"])
+        self.assertEqual(self.probe.child_evidence()["nfs"], MOUNTS["accepted"])
+
+    def test_every_other_mount_is_refused_before_a_write(self):
+        self.assertGreater(len(MOUNTS["refused"]), 30)
+        for case in MOUNTS["refused"]:
+            with self.subTest(case["name"]):
+                record = self.approve_mount(case["set"])
+                with self.assertRaisesRegex(RuntimeError, "exact deployed NFS mount/export|not the daemon's export"):
+                    self.enter_with(record, {**MOUNTS["accepted"], **case["set"]})
+                self.assertEqual(os.listdir(self.directory.name), [])
+
+    def test_a_wrong_export_is_not_even_opened(self):
+        # A hard mount of a wrong or dead server could block without end.
+        record = self.approve_mount({"source": "172.31.254.9:/"})
+        with mock.patch.object(os, "open") as opened:
+            with self.assertRaisesRegex(RuntimeError, "source 172.31.254.9:/"):
+                with mock.patch("builtins.open", mock.mock_open(read_data=record)), \
+                        mock.patch.object(os.path, "realpath", side_effect=lambda path: path):
+                    self.probe.enter()
+        opened.assert_not_called()
+
+    def test_absent_stacked_or_changed_mount_is_refused(self):
+        record = self.approve_mount()
+        elsewhere = record.replace("/mnt/hfs-smoke/hfs-smoke-unit-fake ", "/mnt/hfs-smoke/hfs-smoke-unit-fake-2 ")
+        for name, lines, mnt_id in (("absent", "", "23"), ("elsewhere", elsewhere, "23"),
+                                    ("stacked", record + record.replace("23 ", "24 ", 1), "24"),
+                                    ("replaced", record, "99")):
+            with self.subTest(name):
+                with self.assertRaisesRegex(RuntimeError, "[02] mounts|mount changed"):
+                    self.enter_with(lines, mnt_id=mnt_id)
+                self.assertEqual(os.listdir(self.directory.name), [])
+
+    def test_odd_mount_elsewhere_does_not_stop_the_probe(self):
+        # Review 1 of cw3, cured: the kernel escapes neither a carriage return nor a
+        # byte that is not UTF-8. One such mount anywhere in the guest stopped the
+        # probe with an error that did not name the cause.
+        record = self.approve_mount()
+        target = self.probe.volume["guest_mount"]
+        path = os.path.join(self.directory.name, "mountinfo")
+        for odd in (b"/mnt/a\rb", b"/mnt/a\xffb", b"/mnt/a\r", b"\r" + target.encode(), target.encode() + b"\xff"):
+            with self.subTest(odd):
+                with open(path, "wb") as out:
+                    out.write(b"24 1 0:9 / " + odd + b" rw - tmpfs x rw\n" + record.encode())
+                with probe_module.open_mountinfo(path) as lines:
+                    found = probe_module.mounts_at(target, lines)
+                self.assertEqual([mount["id"] for mount in found], ["23"])
+                self.assertIsNone(probe_module.export_fault(found[0], MOUNTS["server"], MOUNTS["port"]))
+
+    def test_odd_byte_in_the_mount_itself_is_refused_and_reported(self):
+        path = os.path.join(self.directory.name, "mountinfo")
+        with open(path, "wb") as out:
+            out.write(self.approve_mount().encode().replace(b"172.31.254.1:/ ", b"172.31.254.1:/\xff\r "))
+        with probe_module.open_mountinfo(path) as lines:
+            found, = probe_module.mounts_at(self.probe.volume["guest_mount"], lines)
+        fault = probe_module.export_fault(found, MOUNTS["server"], MOUNTS["port"])
+        self.assertIn("source 172.31.254.1:/", fault)
+        json.dumps(fault).encode("ascii")  # what main() prints
+
+    def test_old_protocol_or_export_is_refused(self):
+        for holder, key, value in ((self.probe.request, "protocol", "hfs-live-v1"),
+                                   (self.probe.volume, "export", "hfs-smoke-unit-fake")):
+            with self.subTest(key):
+                record = self.approve_mount()
+                with mock.patch.dict(holder, {key: value}):
+                    with self.assertRaisesRegex(RuntimeError, "invalid Stage 2 smoke namespace"):
+                        self.enter_with(record)
+
+    def test_l01_only_looks_at_the_mount(self):
+        self.probe.op = "L01"
+        results = []
+        self.enter_with(self.approve_mount(), action=lambda: results.append(self.probe.run()))
+        self.assertEqual(os.listdir(self.directory.name), [])
+        result, = results
+        self.assertEqual((result["checks"], result["io_bytes"], result["operations"]), (["nfs-mount-options"], 0, 0))
+        self.assertEqual(result["nfs"], MOUNTS["accepted"])
 
     @unittest.skipUnless(os.geteuid() == 0, "numeric identity switching requires root")
     def test_numeric_identities(self):
