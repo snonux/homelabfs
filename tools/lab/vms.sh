@@ -236,7 +236,8 @@ available_bytes() {
 #   that is not the lab's, Yes under AUTO: r2 starts by itself, so Rocky would
 #   meet it later. A list whose first line is no header is not understood.
 # - the kernel's contexts. devfs has /dev/vmm only while there is one.
-# - the processes: `vm start NAME`, `vm _run NAME`, a loader or bhyve of NAME.
+# - the processes: `vm start NAME`, `vm _run NAME`, a loader or bhyve of NAME, and
+#   the launch guard that still waits for NAME.
 find_beside() {
     inventory=$(vm list)
     contexts=
@@ -256,6 +257,10 @@ find_beside() {
             if (word=="vm" && $(i+1)=="startall") {other("startall"); next}
             if (word=="vm" && $(i+1) ~ /^(start|_run|restart)$/) {
                 for (k=i+2; k<=NF; k++) if ($k !~ /^-/) other($k)
+                next
+            }
+            if (word=="hfs-fence" && $(i+1)=="launch") {
+                for (k=i+2; k<NF; k++) if ($k=="-name") other($(k+1))
                 next
             }
             if (word=="bhyve:") {other($(i+1)); next}
@@ -379,7 +384,8 @@ case "$action" in
         if stopped rocky; then
             admit_rocky_memory
             refuse_beside_rocky
-            vm start rocky
+            # One line, as the launch inventory knows it (docs/spec/Fence-store.md).
+            if stopped rocky; then vm start rocky; fi
         else
             rocky_is_up
         fi

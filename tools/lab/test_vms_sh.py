@@ -211,7 +211,8 @@ class HostScript(HostRig):
         """X1: `vm list` says Stopped until the loader runs; the processes know better."""
         for line in ('/bin/sh /usr/local/sbin/vm start r2', '/bin/sh /usr/local/sbin/vm start rocky r2',
                      '/bin/sh /usr/local/sbin/vm _run r2', 'sh vm restart r2', '/usr/sbin/bhyveload -m 12G -d /dev/zvol/x r2',
-                     '/usr/sbin/bhyve -c 4 -m 12G -H r2', 'bhyve: r2 (bhyve)', 'timeout 9 /usr/sbin/bhyve -c 4 r2'):
+                     '/usr/sbin/bhyve -c 4 -m 12G -H r2', 'bhyve: r2 (bhyve)', 'timeout 9 /usr/sbin/bhyve -c 4 r2',
+                     '/var/db/homelabfs-fence/bin/hfs-fence launch -store /s -copy /c -name r2'):
             self.processes('    1 /sbin/init', ' 4711 ' + line)
             for action in ('start-rocky', 'start-lab', 'start-guest0'):
                 self.beside(action, 'r2 (process 4711)')
@@ -240,7 +241,7 @@ class HostScript(HostRig):
 
     def test_no_tool_uses_the_stop_without_a_start(self):
         users = [p.name for p in HERE.iterdir() if p.suffix in ('.sh', '.py') and not p.name.startswith('test_')
-                 and 'stop-rocky-stay-down' in p.read_text()]
+                 and any('stop-rocky-stay-down' in line.split('#')[0] for line in p.read_text().splitlines())]
         self.assertEqual(users, ['vms.sh'])
 
     def test_no_rocky_without_a_whole_inventory(self):
@@ -319,7 +320,8 @@ class HostScript(HostRig):
             (self.tmp / 'calls').unlink(missing_ok=True)
             proc = subprocess.run(shell + ['-s', '--', 'stop-rocky'], input=self.script, text=True, capture_output=True, timeout=30,
                                   env={'PATH': self.path, 'FAKE': str(self.tmp), 'LC_ALL': 'C'})
-            self.assertEqual((proc.returncode, (self.tmp / 'calls').read_text()), (0, 'vm stop rocky\n'), proc.stderr)
+            calls = [c for c in (self.tmp / 'calls').read_text().splitlines() if not c.startswith('ps ')]
+            self.assertEqual((proc.returncode, calls), (0, ['vm stop rocky']), proc.stderr)
 
     def test_start_lab_without_zq3(self):
         self.assert_started('start-lab', ['vm start hfs-test%d' % i for i in range(3)])
