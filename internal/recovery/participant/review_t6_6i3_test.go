@@ -375,3 +375,52 @@ func TestReviewT66i3BusyIsNeverForGood(t *testing.T) {
 		}
 	}
 }
+
+// Finding 78. An ask can come to the place when its time is over and its asker has gone. It finds the place
+// free, has it for a moment, and does nothing there; whoever comes in that moment is told BUSY. Before, he
+// waited. So a test that repeats an ask has to wait for the step, and not only for a free place.
+func TestReviewT66i3AnAskThatComesLateToThePlace(t *testing.T) {
+	late, let, calls := make(chan struct{}), make(chan struct{}), 0
+	inside, on := make(chan struct{}), make(chan struct{})
+	root, d, door := behindDoor(t, noEmergency)
+	door.barred = func() error {
+		switch calls++; calls {
+		case 1: // the machine is busy: the step is not on yet
+			close(late)
+			<-let
+		case 2: // it has the place, and ends without a look at the node
+			close(inside)
+			<-on
+		}
+		return nil
+	}
+	root.set(func(int, string, string) error { return nil })
+	ask := requestTo(t, StepGate, launch(nodeA, life1))
+	ctx, gone := context.WithCancel(t.Context())
+	door.limit = 5 * time.Second
+	told := make(chan error, 1)
+	go func() { _, err := door.Ask(ctx, controller, ask); told <- err }()
+	<-late
+	gone()
+	if err := <-told; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if done, err := door.Shut(record.Hash{}); err != nil {
+		t.Fatalf("the place is not free: %v", err)
+	} else {
+		done(false)
+	}
+	close(let)
+	<-inside
+	if _, err := askDoor(t, door, ask); nameOf(ask, err) != "BUSY" {
+		t.Fatalf("beside an ask that is over: %v", err)
+	}
+	close(on)
+	door.ended(t)
+	if root.n != 0 || len(d.node.store.Traces()) != 0 || len(d.node.store.answers) != 0 {
+		t.Fatalf("it did something: %d calls", root.n)
+	}
+	if _, err := askDoor(t, door, ask); err != nil {
+		t.Fatal(err)
+	}
+}

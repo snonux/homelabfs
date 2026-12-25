@@ -40,9 +40,13 @@ func within[T any](t *testing.T, what string, f func() T) T {
 func (d *Door) ended(t *testing.T) {
 	t.Helper()
 	for end := time.Now().Add(patience); ; time.Sleep(time.Millisecond) {
+		d.life.Lock()
+		steps := len(d.life.steps) // also one that has not come to the place yet
+		d.life.Unlock()
 		if done, err := d.Shut(record.Hash{}); err == nil {
-			done(false)
-			return
+			if done(false); steps == 0 {
+				return
+			}
 		}
 		if time.Now().After(end) {
 			t.Fatal("the step keeps the door")
