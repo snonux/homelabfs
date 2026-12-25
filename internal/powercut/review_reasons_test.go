@@ -198,19 +198,55 @@ func TestReasonsRetryLosesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tornDaemon(t, j, n)
+	torn1(t, j, n)
 	log, err := os.ReadFile(filepath.Join(j.Dir, "daemon.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	said := string(log[len(before):])
-	// tornDaemon's own start, then the refused one, then two.
+	// The start of torn1, then the refused one, then two.
 	torn := tornText.FindStringIndex(said)
 	if torn == nil {
 		t.Fatal(said)
 	}
 	if a, b := strings.Count(said[:torn[0]], "fsservice: start: reuse"), strings.Count(said[torn[0]:], "fsservice: start: reuse"); a != 1 || b != 2 {
 		t.Errorf("%d lines before the refusal, %d behind it:\n%s", a, b, said)
+	}
+}
+
+// torn1 is tornDaemon without its assumption that the kill comes behind the frame that
+// releases the file: under load it comes before, and the bytes that go are the command's own.
+// So the volume may stand before that command or behind it.
+func torn1(t *testing.T, j Job, commands int) {
+	t.Helper()
+	d, err := serveDaemon(j.Dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := j.script()
+	for range commands {
+		s.Next()
+	}
+	err = d.client.run(s.Next())
+	d.kill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := journalFiles(daemonVolume(j.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := files[len(files)-1]
+	info, err := os.Stat(last)
+	if err == nil {
+		err = os.Truncate(last, info.Size()-5)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := verifyDaemon(t.Context(), j, commands)
+	if r.Outcome != OutcomeTorn || r.Tail == nil || r.At > commands+1 || !r.Reused || r.Fallback != "" || r.Unmeasured != "" {
+		t.Errorf("half a frame: %+v, %+v", r, r.Tail)
 	}
 }
 
@@ -364,7 +400,7 @@ func TestReasonsOfARealDaemon(t *testing.T) {
 	if r.Outcome != OutcomeOK || !r.Reused || r.Fallback != "" || r.Block != nil || r.Unmeasured != "" {
 		t.Errorf("%+v", r)
 	}
-	tornDaemon(t, j, r.At+after)
+	torn1(t, j, r.At+after)
 	raw, err := os.ReadFile(filepath.Join(j.Dir, "daemon.log"))
 	if err != nil {
 		t.Fatal(err)
