@@ -206,14 +206,14 @@ for name in dir(w2.F3):  # part 2's own tests run in part 2
 class Second(unittest.TestCase):
     """guest-vm-host.sh start-second: the one start of a lab guest that is not in vms.sh."""
 
-    def admitted(self, rows, ps=''):
+    def admitted(self, rows, ps='', whole=None):
         text = (HERE / 'guest-vm-host.sh').read_text()
-        body = re.search(r'(?ms)^admit_second\(\) \{\n.*?^\}\n', text).group(0)
+        body = ''.join(re.search(r'(?ms)^%s\(\) \{\n.*?^\}\n' % f, text).group(0) for f in ('vm_processes', 'beside_first', 'admit_second'))
         rig = '''set -eu
 refuse() { echo "REFUSED $*"; exit 1; }
 ok() { echo "$*"; }
 match() { printf '%s\\n' "$1" | grep -Eqx -- "$2"; }
-vm() { printf '%s\\n' "$ROWS"; }
+vm() { [ "$ROWS" != fails ] && printf '%s\\n' "$ROWS"; }
 ps() { printf '%s\\n' "$PS"; }
 state_of() { vm list | awk -v n="$1" '$1 == n {print $NF}'; }
 stopped() { [ "$(state_of "$1")" = Stopped ]; }
@@ -224,7 +224,7 @@ memory_left() { echo '9000000000 9000000000'; }
 P= LAB=/lab
 ''' + body + 'admit_second\n'
         base = '\n'.join([tv.HEADER, 'hfs-test0 l b 2 2G - No Running (5)'] + ['%s l b 2 2G - No Stopped' % n for n in ('rocky', 'freebsd', 'hfs-test1', 'hfs-test2')])
-        p = subprocess.run(['sh', '-c', rig], env={'PATH': '/usr/bin:/bin', 'ROWS': base + rows, 'PS': ps}, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(['sh', '-c', rig], env={'PATH': '/usr/bin:/bin', 'ROWS': whole or base + rows, 'PS': ps}, capture_output=True, text=True, timeout=60)
         self.assertEqual(p.stderr, '')
         return p.returncode == 0
 
@@ -232,10 +232,19 @@ P= LAB=/lab
         self.assertTrue(self.admitted(''))
         self.assertFalse(self.admitted('\n' + w2.R2 + 'Running (77)'))
 
-    @open_finding
     def test_beside_a_vm_that_starts_by_itself_or_is_starting(self):
         """Y2: X1 is open here: r2 is Stopped for a moment, and hfs-test1 is admitted."""
         self.assertEqual((self.admitted('\n' + w2.R2 + 'Stopped'), self.admitted('\n' + R2_NO + 'Stopped', ' 77 /bin/sh /usr/local/sbin/vm _run r2')), (False, False))
+
+    def test_the_processes_are_read_as_in_vms_sh(self):
+        both = [re.search(r'(?ms)^vm_processes\(\) \{\n.*?^\}\n', (HERE / f).read_text()).group(0) for f in ('vms.sh', 'guest-vm-host.sh')]
+        self.assertEqual(*both)
+
+    def test_a_reading_that_fails_admits_nothing(self):
+        self.assertFalse(self.admitted('', whole='fails'))
+        self.assertFalse(self.admitted('', whole='hfs-test0 l b 2 2G - No Running (5)\nhfs-test1 l b 2 2G - No Stopped'))
+        text = (HERE / 'guest-vm-host.sh').read_text()
+        self.assertRegex(text, r'beside_first [^\n]*\n\tstart_guest hfs-test1\n')
 
 
 if __name__ == '__main__':

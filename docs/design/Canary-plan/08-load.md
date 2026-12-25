@@ -8,7 +8,8 @@
 > hosts; **what only a real host can show**; not checked.
 > Not normative for the forms: [part 5](05-evidence.md) decides what the evidence must hold.
 
-Nothing of it has run on f3, on Rocky or on any other real host. The tests play the hosts.
+None of these steps has run on f3 or on the lab's Rocky; the tests play the hosts. `canary-load.sh` and its unit ran on a
+Rocky VM ([below](#what-only-a-real-host-can-show)).
 
 ## The whole run in commands
 
@@ -155,7 +156,8 @@ the call on Rocky and changes nothing until it is gone; the dead-man's or the wa
 - `state-before.json`, `clocks.json` and step `check` are taken inside `prepare`, under the lock, before the first change.
 - The program itself is not copied into `evidence/`; its hash is in `plan.json` (D88). The repository is public.
 - Of the kernel's log only the lines about NFS, hung tasks and the marks come home, with the number of the others
-  (D89): a firewall's lines hold addresses.
+  (D89): a firewall's lines hold addresses. Lines `NFSD:` are left out and counted too: they are of an NFS server in that
+  host itself, which the canary's client is not. Only the VM script below has one there.
 
 ## f3's ZFS cache
 
@@ -179,7 +181,9 @@ It refuses a host with the lab's names or address, and one that exports somethin
 It ends with `RESULT PASS n checks`. It shows: the unit starts from a call on stdin under SELinux and lives on in
 systemd; the limits that systemd holds; the stop within a round; the end by the client's seconds, and by systemd when
 the client hangs; `nsenter` into the namespace of a real `systemd-inhibit`; that a command on a mount without a server is
-ended in time; the mark and its form in the real kernel log; no SELinux denial. It has not run yet.
+ended in time; the mark and its form in the real kernel log; no SELinux denial. On 2026-12-25 it ran on Rocky 9.9
+(5.14.0-741.22.1.el9_9, nfs-utils 2.5.4-45): 28 of 29 checks held. The one that failed found that journald names a
+mark's line `unknown`; the tool, the evaluator and the plays take that form since, and it has to run once more.
 
 It does not show HomelabFS: its server is the VM's own. **Only the rehearsal (CN9)** shows the real daemon's start,
 restart with kept mounts, the smoke's time and use on it, `fail F2` under a real client, and a whole run.

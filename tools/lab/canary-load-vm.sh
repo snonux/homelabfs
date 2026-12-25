@@ -28,9 +28,9 @@ RUN=canary-20990101-r$(($$ % 900 + 100))
 DIR=/var/tmp/hfs-nfs7-$RUN
 VOL=/var/tmp/hfsvm-export-$RUN
 UNIT=hfs-$RUN.service
-N=0 OUT='' RC=0 BAD='' LINK='' NFSD='' EXPORTED='' HELD='' T0=''
+N=0 OUT='' RC=0 END='RESULT FAIL cut off' BAD='' LINK='' NFSD='' EXPORTED='' HELD='' T0=''
 
-refuse() { echo "RESULT REFUSED $*"; exit 2; }
+refuse() { END="RESULT REFUSED $*"; exit 2; }
 check() { # NAME STATUS [MORE]
 	N=$((N + 1))
 	if [ "$2" = 0 ]; then echo "ok $1"; else echo "NOT ok $1: ${3-}"; BAD="$BAD $1;"; fi
@@ -72,15 +72,24 @@ sum() { sha256sum "$1" | cut -d' ' -f1; }
 # A stop of nfs-server takes every export that is not in /etc/exports away.
 server_up() { systemctl start nfs-server && exportfs -o rw,no_root_squash,insecure,fsid=7791 "$SERVER:$VOL"; }
 
+# held: the holder of the namespace runs; the mount lives in its namespace only.
+held() { client status; grep -Eq '^HOLDER [0-9]+$' <<<"$OUT"; }
+
 undo() {
-	[ -z "$EXPORTED" ] || server_up # else the unmount below could not end
-	call '' stop --apply
-	if [ -n "$HELD" ]; then
-		client umount --mnt a --apply && client ns-down --apply || echo "LEFT: the mount or the holder of $DIR; look before the VM is used again"
+	if [ -n "$HELD" ] && held; then
+		[ -z "$EXPORTED" ] || server_up # else the unmount below could not end
+		call '' stop --apply
+		client umount --mnt a --apply
+		client ns-down --apply
+		! held || echo "LEFT: the holder of $DIR, with its mount if it has one; look before the VM is used again"
 	fi
 	[ -z "$EXPORTED" ] || exportfs -u "$SERVER:$VOL"
 	[ -z "$NFSD" ] || systemctl stop nfs-server
 	[ -z "$LINK" ] || ip link del hfsvm0
+}
+finish() {
+	undo
+	echo "$END"
 }
 
 no_lab_here() {
@@ -94,15 +103,14 @@ no_lab_here() {
 	[ -z "$(systemctl list-units --all --no-legend --plain 'hfs-*')" ] || refuse 'a unit hfs-* is here'
 	! ip -o addr | grep -q '172\.31\.254\.' || refuse "the lab's address is in use here"
 	! nft list tables 2>/dev/null | grep -q hfs || refuse "the lab's nftables table is here"
-	[ -z "$(exportfs)" ] || refuse 'this host exports something already'
+	# No etab: this host never exported anything, and exportfs would complain about the file.
+	[ ! -e /var/lib/nfs/etab ] || [ -z "$(exportfs)" ] || refuse 'this host exports something already'
 	for f in nfs7-client.sh nfs7-client.py canary-client.py; do [ -f "$HERE/$f" ] || refuse "$f is not beside this script"; done
 }
 
 make() {
 	T0=$(date +%s)
 	(umask 077 && mkdir -p "$DIR/bin" "$VOL") && cp "$HERE/nfs7-client.py" "$HERE/canary-client.py" "$DIR/bin/" || refuse 'no directory'
-	trap undo EXIT
-	trap 'exit 1' INT TERM HUP
 	ip link add hfsvm0 type dummy && LINK=1 && ip addr add "$SERVER/32" dev hfsvm0 && ip link set hfsvm0 up || refuse 'no interface'
 	systemctl -q is-active nfs-server || NFSD=1
 	server_up && EXPORTED=1 || refuse 'the NFS server does not start'
@@ -165,7 +173,7 @@ server_gone() {
 	want 'the mount goes on when the server is back' done_now check
 }
 
-one_mark() { [ "$(grep -Ec "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(\+0000|\+00:00) [^ ]+ kernel: hfs-canary-mark $RUN watch\$" <<<"$OUT")" = 1 ]; }
+one_mark() { [ "$(grep -Ec "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}(\+0000|\+00:00) [^ ]+ (kernel|unknown): hfs-canary-mark $RUN watch\$" <<<"$OUT")" = 1 ]; }
 kernel() {
 	want 'the mark' done_now mark --step watch --apply
 	want 'the mark again: there already' done_now mark --step watch --apply
@@ -180,6 +188,8 @@ denied() {
 	[ -z "$OUT" ]
 }
 
+trap finish EXIT
+trap 'exit 1' INT TERM HUP
 no_lab_here
 make
 unit
@@ -189,6 +199,5 @@ kernel
 want 'SELinux denied nothing of it' denied
 want 'the unmount' client umount --mnt a --apply
 want 'the end of the namespace' client ns-down --apply
-[ -n "$BAD" ] || HELD=''
-[ -z "$BAD" ] || { echo "RESULT FAIL of $N:$BAD"; exit 1; }
-echo "RESULT PASS $N checks"
+[ -z "$BAD" ] || { END="RESULT FAIL of $N:$BAD"; exit 1; }
+END="RESULT PASS $N checks"

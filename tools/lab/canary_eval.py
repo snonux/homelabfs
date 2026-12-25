@@ -134,6 +134,7 @@ FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json'
          'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
          'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
 STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
+MARKED = re.compile(STAMP.pattern + r'\S+ (?:kernel|unknown): ' + MARK + r' ')  # journald's name for a line that a program wrote to /dev/kmsg is "unknown" (Rocky 9.9)
 
 
 def taken_names():
@@ -1109,7 +1110,7 @@ def part_client(ev, c):
             elif not inside(windows, at):
                 ev.unexcused(c, 'client/kernel.log: the server did not respond at %sZ, outside a planned failure' % m[1], at)
         if MARK in line:
-            marks.setdefault(' '.join(line.split(MARK, 1)[1].split()), []).append(at)
+            marks.setdefault(' '.join(line.split(MARK, 1)[1].split()), []).append(at if MARKED.search(line) else None)
     run = ev.json('plan.json').get('run')
     for step in ('watch', 'stop-workload'):
         at, (lo, hi) = marks.get('%s %s' % (run, step), []), ev.step(step)
