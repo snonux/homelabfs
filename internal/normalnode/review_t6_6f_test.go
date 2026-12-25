@@ -179,14 +179,14 @@ func TestReviewT66fShowsAReadAnswerAfterTheDrain(t *testing.T) {
 	c.writes(roleC, "first")
 	held, on := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if b, err := record.DecodeControl(f.Body); err == nil {
 			if _, ok := b.Payload.(record.ReadReply); ok {
 				once.Do(func() { close(held); <-on })
 			}
 		}
 		return nil
-	}
+	})
 	r, err := c.dispatch(roleC, fsapi.Command{Operation: fsapi.Lookup, Parent: c.rootOf(roleC), Name: "first", Unreferenced: true})
 	if err != nil {
 		t.Fatal(err)

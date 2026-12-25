@@ -61,12 +61,12 @@ func TestAStoppedRightAtEveryMessage(t *testing.T) {
 		c := newClientWorldLimited(t, 700+uint64(k), ClientOptions{ReadTimeout: time.Second}, simLimits, withRights)
 		right := c.choiceOf(roleC)
 		var seen atomic.Int64
-		c.net.lose = func(transport.Frame) bool {
+		c.net.lose.set(func(transport.Frame) bool {
 			if seen.Add(1) == k {
 				right.Stop()
 			}
 			return false
-		}
+		})
 		r, err := c.create(roleC, "file")
 		if err != nil {
 			t.Fatalf("stop %d: %v", k, err)

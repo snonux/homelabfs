@@ -263,12 +263,12 @@ func (r *runWorld) ready() {
 // toB makes the carrier do what with each phase frame from A to B, until it is changed.
 func (r *runWorld) toB(what func() error) {
 	b := r.nodes[roleB].launch.Node
-	r.net.refuse = func(f transport.Frame) error {
+	r.net.refuse.set(func(f transport.Frame) error {
 		if f.Destination == b && f.Kind == transport.Data {
 			return what()
 		}
 		return nil
-	}
+	})
 }
 
 // B is lost in the middle of a run, also after a second install, whose carrier has to hear
@@ -284,9 +284,9 @@ func TestARunHearsThatBIsLost(t *testing.T) {
 				r.net.open(roleA, roleB)
 				r.net.open(roleA, roleC)
 			}
-			r.net.lose = func(f transport.Frame) bool {
+			r.net.lose.set(func(f transport.Frame) bool {
 				return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data
-			}
+			})
 			c := r.rename(1, "one", "two")
 			r.closure().drive(t.Context())
 			r.net.settle()
@@ -324,7 +324,7 @@ func TestALostPhaseMessageGoesOnTheNextSession(t *testing.T) {
 	if r.nodes[roleA].r.SessionReady(id) {
 		t.Fatal("the session that lost a phase message lives")
 	}
-	r.net.refuse = nil
+	r.net.refuse.set(nil)
 	r.net.open(roleA, roleB)
 	if out := answered(r, c); out.State != fsapi.Committed || r.names() != "two" {
 		t.Fatalf("%+v, %s", out, r.names())

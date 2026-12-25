@@ -40,6 +40,11 @@ var oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
 var (
 	freedPeriod = 200 * time.Millisecond
 	freedWait   = 10 * time.Second
+	// roomNow is the clock of that wait, and a test's way to let it pass without a sleep. The
+	// removal itself ends with freedWait of real time.
+	roomNow = time.Now
+	// roomLimit ends the removal with that time; a test ends it at a step of the removal instead.
+	roomLimit = context.WithDeadline
 )
 
 type oldWorkspaces struct {

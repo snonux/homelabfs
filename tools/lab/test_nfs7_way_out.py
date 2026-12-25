@@ -23,6 +23,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import left_running
 import test_fence_window as fw
 import test_nfs7_r5 as r5
 import test_nfs7_window as nw
@@ -84,6 +85,9 @@ class WayOut(unittest.TestCase):
         shutil.copytree(self.h.t, self.saved, symlinks=True)
 
     def restore(self):
+        # The kill took the driver's session. A child in a session of its own would still
+        # write into the state that is restored here.
+        self.assertEqual(left_running.end(self.h.t), [], 'processes of the killed driver that do not end')
         shutil.rmtree(self.h.t)
         shutil.copytree(self.saved, self.h.t, symlinks=True)
 

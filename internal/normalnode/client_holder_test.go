@@ -91,7 +91,7 @@ func (c *clientWorld) slots() (names []string) {
 func (c *clientWorld) lost(session fsapi.UUID, k int64) <-chan struct{} {
 	var count atomic.Int64
 	at := make(chan struct{})
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if f.Session != session {
 			return false
 		}
@@ -100,7 +100,7 @@ func (c *clientWorld) lost(session fsapi.UUID, k int64) <-chan struct{} {
 			close(at)
 		}
 		return n >= k
-	}
+	})
 	return at
 }
 
@@ -257,7 +257,7 @@ func TestManyShortSlotsAreNoSlowHolder(t *testing.T) {
 func TestHungSendToTheHolder(t *testing.T) {
 	c := newHolderWorld(t, 1230)
 	session := c.ac
-	c.net.hang = func(f transport.Frame) bool { return f.Session == session && isGrant(f) }
+	c.net.hang.set(func(f transport.Frame) bool { return f.Session == session && isGrant(f) })
 	held, err := c.create(roleC, "held")
 	if err != nil {
 		t.Fatal(err)
@@ -286,12 +286,12 @@ func TestHungSendToTheHolder(t *testing.T) {
 func TestLostPublishedFreesTheSlot(t *testing.T) {
 	c := newHolderWorld(t, 1240)
 	session := c.ac
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if f.Session == session && f.Source == c.nodes[roleA].launch.Node && isPublished(f) {
 			return errors.New("the connection broke")
 		}
 		return nil
-	}
+	})
 	held, err := c.create(roleC, "held")
 	if err != nil {
 		t.Fatal(err)
@@ -327,12 +327,12 @@ func TestStoppedHolderAtEveryMessage(t *testing.T) {
 		var count atomic.Int64
 		var stopped sync.WaitGroup
 		stopped.Add(1)
-		c.net.lose = func(f transport.Frame) bool {
+		c.net.lose.set(func(f transport.Frame) bool {
 			if f.Session == session && count.Add(1) == k {
 				go func() { defer stopped.Done(); c.clients[roleC].drain(); c.away(roleC, session) }()
 			}
 			return false
-		}
+		})
 		r, err := c.create(roleC, "file")
 		if err != nil {
 			t.Fatal(err)

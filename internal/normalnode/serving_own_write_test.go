@@ -68,7 +68,7 @@ var ownPlaces = map[string]func(*testing.T, *runWorld) (step func(context.Contex
 	"the fragment": func(t *testing.T, r *runWorld) func(context.Context, *Replication) error {
 		var mu sync.Mutex
 		var fragment []byte
-		r.net.lose = func(f transport.Frame) bool {
+		r.net.lose.set(func(f transport.Frame) bool {
 			ref, err := record.NormalReference(f.Body)
 			if f.Kind != transport.Data || err != nil || ref.Kind != record.NormalFragmentKind || f.Source != r.nodes[roleA].launch.Node {
 				return false
@@ -77,7 +77,7 @@ var ownPlaces = map[string]func(*testing.T, *runWorld) (step func(context.Contex
 			defer mu.Unlock()
 			fragment = append([]byte(nil), f.Body...)
 			return true
-		}
+		})
 		if _, ok := r.own("own"); !ok || fragment == nil {
 			t.Fatal("A sent no fragment")
 		}
@@ -148,7 +148,7 @@ func certifiedAtB(t *testing.T, r *runWorld) (certificate, result []byte, ref re
 // answersOfB counts what B sends A as DATA from now on. Nothing is held back any more.
 func (r *runWorld) answersOfB(at func()) *atomic.Int64 {
 	n, b := new(atomic.Int64), r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == b && f.Kind == transport.Data {
 			n.Add(1)
 			if at != nil {
@@ -156,7 +156,7 @@ func (r *runWorld) answersOfB(at func()) *atomic.Int64 {
 			}
 		}
 		return false
-	}
+	})
 	return n
 }
 

@@ -123,7 +123,7 @@ func (w *powerWorld) stopLife(reached func() bool, node int, kinds []fence.Kind,
 	stopAll(w.t, w.nodes[node].r, kinds...)
 	w.net.settle()
 	sent := &phases{node: w.nodes[node].launch.Node}
-	w.net.lose = func(f transport.Frame) bool { sent.saw(f); return false }
+	w.net.lose.set(func(f transport.Frame) bool { sent.saw(f); return false })
 	end := w.closure().serial.Next()
 	switch {
 	case out.State == fsapi.Committed, out.State == fsapi.Indeterminate:
@@ -159,7 +159,7 @@ func (w *powerWorld) stopLife(reached func() bool, node int, kinds []fence.Kind,
 			w.t.Fatalf("a view that is reserved %v, and the status %v", reserved, status)
 		}
 	}
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	w.lifeGoesOn(out, both)
 	return out, true
 }
@@ -248,7 +248,7 @@ func hookSyncs(w *powerWorld, stop func(int)) {
 func hookMessages(w *powerWorld, stop func(int)) {
 	var mu sync.Mutex
 	n, a, b := 0, w.nodes[roleA].launch.Node, w.nodes[roleB].launch.Node
-	w.net.lose = func(f transport.Frame) bool {
+	w.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == a && f.Destination == b || f.Source == b && f.Destination == a {
 			mu.Lock()
 			defer mu.Unlock()
@@ -256,7 +256,7 @@ func hookMessages(w *powerWorld, stop func(int)) {
 			stop(n)
 		}
 		return false
-	}
+	})
 }
 
 // The right of B is stopped at a message between A and B in turn. B keeps what it has and says that
@@ -341,7 +341,7 @@ func TestDrainWaitsForAnAcceptanceOfB(t *testing.T) {
 	right, b := rightOf(t, r.nodes[roleB].r, fence.PartnerMemory), r.nodes[roleB].launch.Node
 	var once sync.Once
 	var early atomic.Bool
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == b && f.Kind == transport.Data {
 			once.Do(func() {
 				right.Stop()
@@ -351,7 +351,7 @@ func TestDrainWaitsForAnAcceptanceOfB(t *testing.T) {
 			})
 		}
 		return false
-	}
+	})
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Indeterminate {
 		t.Fatalf("%+v", out)
 	}
@@ -538,14 +538,14 @@ func TestTheRightsChangeNoTransaction(t *testing.T) {
 	life := func(edit func(*RoleConfig)) (said, wrote []string) {
 		r := newRunWorldWith(t, 9770, func(_ int, c *RoleConfig) { edit(c) })
 		var mu sync.Mutex
-		r.net.lose = func(f transport.Frame) bool {
+		r.net.lose.set(func(f transport.Frame) bool {
 			if f.Kind == transport.Data {
 				mu.Lock()
 				defer mu.Unlock()
 				said = append(said, fmt.Sprintf("%v %s", f.Source == r.nodes[roleA].launch.Node, bodyName(f.Body)))
 			}
 			return false
-		}
+		})
 		r.ready()
 		for i, x := range script {
 			if out := answered(r, r.rename(uint64(i+1), x[0], x[1])); out.State != fsapi.Committed {

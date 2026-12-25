@@ -250,9 +250,9 @@ func undecided(t *testing.T, seed uint64) (*runWorld, *fsapi.Completion[fsapi.Tr
 			t.Fatal(status)
 		}
 		var heard atomic.Int64
-		r.net.lose = func(f transport.Frame) bool {
+		r.net.lose.set(func(f transport.Frame) bool {
 			return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data && heard.Add(1) > int64(through)
-		}
+		})
 		c := r.rename(1, "one", "two")
 		r.closure().drive(t.Context())
 		r.net.settle()

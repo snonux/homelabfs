@@ -151,7 +151,7 @@ func endingRun(t *testing.T, seed uint64, edit ...func(*RoleConfig)) (ended, lat
 		case <-ended:
 		}
 		<-ended
-		w.net.lose = func(transport.Frame) bool { return false }
+		w.net.lose.set(func(transport.Frame) bool { return false })
 	} else {
 		both(16)
 	}

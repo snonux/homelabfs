@@ -67,6 +67,58 @@ func noRoomFor(t *testing.T, n int, wait time.Duration) {
 	}
 }
 
+// leapingClock lets the wait for space pass by its order and not by a sleep: each question for
+// the time finds a tenth of freedWait gone. The removal keeps the limit that a daemon has,
+// freedWait of real time, however loaded the machine is.
+func leapingClock(t *testing.T) {
+	t.Helper()
+	now, period, begin, asked := roomNow, freedPeriod, time.Now(), 0
+	t.Cleanup(func() { roomNow, freedPeriod = now, period })
+	freedPeriod = time.Millisecond
+	roomNow = func() time.Time {
+		asked++
+		return begin.Add(time.Duration(asked-1) * freedWait / 10)
+	}
+}
+
+// slowPlace is a disk that does not get one file removed in time: the time of the removal is
+// over when its first unlink is asked for.
+type slowPlace struct {
+	vfs.Place
+	slow *atomic.Bool
+	over *context.CancelFunc
+}
+
+func (p slowPlace) Enter(ctx context.Context, name string) (vfs.Place, error) {
+	in, err := p.Place.Enter(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return slowPlace{in, p.slow, p.over}, nil
+}
+
+func (p slowPlace) Unlink(ctx context.Context, name string) error {
+	if p.slow.Load() {
+		(*p.over)()
+		return ctx.Err()
+	}
+	return p.Place.Unlink(ctx, name)
+}
+
+type slowDisk struct {
+	oldspace.FS
+	slow *atomic.Bool
+	over *context.CancelFunc
+}
+
+func (f slowDisk) Place(ctx context.Context) (vfs.Place, error) {
+	p, err := f.FS.Place(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slowPlace{p, f.slow, f.over}, nil
+}
+
 // What a kill left stays through the next daemon's life, and goes once that one stopped
 // cleanly (F4).
 func TestEvidenceOfAKillStaysUntilACleanStop(t *testing.T) {
@@ -108,8 +160,55 @@ func TestEvidenceGoesForAStartWithoutRoom(t *testing.T) {
 	if !slices.Contains(workspacesOf(t, c), older) {
 		t.Fatal("the older evidence is gone already")
 	}
-	noRoomFor(t, 1<<30, 50*time.Millisecond)
-	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) {
+	// Not a short freedWait: the evidence goes in its last three tenths, and 15 ms of 50 were too
+	// little for a removal on a loaded machine (1 of 300 runs).
+	noRoomFor(t, 1<<30, freedWait)
+	leapingClock(t)
+	begin := time.Now()
+	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) || strings.Contains(err.Error(), "The time ended a removal") {
+		t.Fatal(err)
+	}
+	if took := time.Since(begin); took > freedWait/2 {
+		t.Errorf("the start waited %v: the clock did not leap", took)
+	}
+	wantWorkspaces(t, c, last)
+}
+
+// On a disk that is too slow for the time that the evidence has, the start is refused and says
+// that a removal was cut. What it began stays marked, and the next start goes on with it.
+func TestARemovalThatTheTimeCutsGoesOnAtTheNextStart(t *testing.T) {
+	c := removingVolume(t)
+	older := killedDaemon(t, c)
+	last := killedDaemon(t, c)
+	var slow atomic.Bool
+	var over context.CancelFunc
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return slowDisk{f, &slow, &over} }
+	roomLimit = func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		limited, cancel := context.WithCancel(ctx)
+		over = cancel
+		return limited, cancel
+	}
+	defer func() {
+		oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
+		roomLimit = context.WithDeadline
+	}()
+	slow.Store(true)
+	noRoomFor(t, 1<<30, freedWait)
+	leapingClock(t)
+	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "The time ended a removal that had begun; the next start goes on with it") {
+		t.Fatal(err)
+	}
+	wantWorkspaces(t, c, older, last)
+	if have := markerOf(t, c, older); have != oldspace.Removing {
+		t.Fatalf("the cut removal left %q", have)
+	}
+	if have := markerOf(t, c, last); have != oldspace.Marker {
+		t.Fatalf("the last daemon's has %q", have)
+	}
+	slow.Store(false)
+	roomLimit = context.WithDeadline
+	leapingClock(t)
+	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) || strings.Contains(err.Error(), "The time ended a removal") {
 		t.Fatal(err)
 	}
 	wantWorkspaces(t, c, last)

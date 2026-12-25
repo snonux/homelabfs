@@ -161,7 +161,7 @@ func TestLook4d3ATornFrameInARun(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, loss %d", name, loss), func(t *testing.T) {
 				t.Parallel()
 				hit, unread, resumed := 0, 0, 0
-				for k := 1; k < 60; k += 3 {
+				for k := 1; k < 60; k += shortStride(3) {
 					names := []vfs.LossMode{vfs.Lose, vfs.Keep}[k%2]
 					w := beginCrash(t, lookDisks(t, uint64(1000+k), loss, names), origin)
 					n := w.nodes[at]

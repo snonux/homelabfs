@@ -206,14 +206,14 @@ func TestLook4d4fAPhaseFrameAtANodeWithoutAnEnd(t *testing.T) {
 	var mu sync.Mutex
 	var phase []byte
 	a, b := r.nodes[roleA].launch, r.nodes[roleB].launch
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if phase == nil && f.Kind == transport.Data && f.Source == a.Node && f.Destination == b.Node && orderwire.Phase(f.Body) {
 			phase = f.Body
 		}
 		return false
-	}
+	})
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
 	}

@@ -136,7 +136,7 @@ func (n *memNet) requestsSent() (count int) {
 // returned function reports how many envelopes were seen.
 func (c *clientWorld) cutAt(k int64) (seen func() int64) {
 	var count atomic.Int64
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if f.Session != c.ac {
 			return false
 		}
@@ -147,7 +147,7 @@ func (c *clientWorld) cutAt(k int64) (seen func() int64) {
 			}
 		}
 		return k > 0 && n >= k
-	}
+	})
 	return count.Load
 }
 
@@ -214,7 +214,7 @@ func TestClientReplyDoesNotCancelTheSend(t *testing.T) {
 		return false
 	}
 	var checked atomic.Int64
-	c.net.sending = func(ctx context.Context, f transport.Frame) {
+	c.net.sending.set(func(ctx context.Context, f transport.Frame) {
 		m, err := record.DecodeControl(f.Body)
 		if err != nil {
 			return
@@ -232,7 +232,7 @@ func TestClientReplyDoesNotCancelTheSend(t *testing.T) {
 			}
 			checked.Add(1)
 		}
-	}
+	})
 	if r, err = c.create(roleC, "file"); err != nil || c.code(r) != fsapi.Exists {
 		t.Fatalf("a denied create: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestClientWithoutSessionSendsNothing(t *testing.T) {
 func TestClientClose(t *testing.T) {
 	c := newClientWorld(t, 300, time.Second)
 	lost := make(chan struct{}, 1)
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if f.Session == c.ac && f.Kind == transport.Data { // A's grant
 			select {
 			case lost <- struct{}{}:
@@ -283,7 +283,7 @@ func TestClientClose(t *testing.T) {
 			return true
 		}
 		return false
-	}
+	})
 	first, err := c.create(roleC, "first")
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +324,7 @@ func TestClientReadTimeout(t *testing.T) {
 // Beyond the bounds a call is refused at once with Busy.
 func TestClientBounds(t *testing.T) {
 	c := newClientWorld(t, 500, time.Minute)
-	c.net.lose = func(f transport.Frame) bool { return f.Session == c.ac }
+	c.net.lose.set(func(f transport.Frame) bool { return f.Session == c.ac })
 	root, err := c.clients[roleC].Root()
 	if err != nil {
 		t.Fatal(err)

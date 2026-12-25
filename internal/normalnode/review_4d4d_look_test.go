@@ -37,14 +37,14 @@ func (r *runWorld) lookTraffic() func() int {
 	var mu sync.Mutex
 	n := 0
 	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == a && f.Destination == b || f.Source == b && f.Destination == a {
 			mu.Lock()
 			n++
 			mu.Unlock()
 		}
 		return false
-	}
+	})
 	return func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -68,7 +68,7 @@ func TestLook4d4dASealedBAndALivingADoNotTalkForEver(t *testing.T) {
 				r.create("three") // B lacks its certificate
 				a, cl := r.nodes[roleA].r, r.closure()
 				if inRun {
-					r.net.lose = func(f transport.Frame) bool { return r.lookBetweenAB(f) && f.Source == r.nodes[roleB].launch.Node }
+					r.net.lose.set(func(f transport.Frame) bool { return r.lookBetweenAB(f) && f.Source == r.nodes[roleB].launch.Node })
 					_ = r.rename(1, "one", "two")
 					cl.drive(t.Context())
 					r.net.settle()
@@ -197,7 +197,7 @@ func TestLook4d4dTheSerialsGoOnBehindWhatOnlyBsCopyHas(t *testing.T) {
 		if w.begin() && w.work(1) {
 			break
 		}
-		w.net.lose = nil
+		w.net.lose.set(nil)
 		w.cut(false)
 		if !w.lookCutEnd(100) {
 			w.finish()
@@ -510,7 +510,7 @@ func TestLook4d4dBsCopyIsOlderThanAsJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	bNode := w.nodes[roleB].launch.Node
-	w.net.lose = func(f transport.Frame) bool { return f.Source == bNode } // A does not hear of the seal
+	w.net.lose.set(func(f transport.Frame) bool { return f.Source == bNode }) // A does not hear of the seal
 	if _, err := w.nodes[roleB].r.roles.partners.Seal(hash); err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestLook4d4dBsCopyIsOlderThanAsJournal(t *testing.T) {
 	if t.Logf("A wrote %d frames after B was sealed", wrote); wrote == 0 {
 		t.Fatal("A wrote nothing behind B's copy, so the copy is not older")
 	}
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	w.cut(false)
 	w.finish()
 	t.Logf("after the recovery: request 2 %+v, %d aborted", w.told[2], w.aborts)
