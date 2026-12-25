@@ -111,7 +111,7 @@ func (c *catchUpWorld) fullDisk(m int, free uint64) *fullDisk {
 	d := &fullDisk{}
 	d.free.Store(1 << 40)
 	d.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: uint64(max(d.free.Load(), 0))}, nil }, simLimits)
-	c.svc[m].roles.room = d.room
+	setRoom(c.svc[m], d.room)
 	take := func() {
 		if now := d.free.Add(-smallFile); now < d.lowest.Load() {
 			d.lowest.Store(now)
@@ -146,10 +146,19 @@ func (d *fullDisk) above() int64 { return (d.free.Load() - int64(d.room.slot)) /
 // B after the first round. Every file is counted. Whatever the order: no disk goes below its slot,
 // no stream closes, and no pass hangs. All of them end, in every order, also after an install
 // with its new sessions, and since task ll5 after a restart of B between two low nodes as well.
-func TestReviewLowNodesInEveryOrder(t *testing.T) {
+//
+// One test for each kind of middle, twelve worlds each: the 36 worlds in one test took 709 s
+// with the race detector on a loaded machine. Together they ask what the one test asked.
+func TestReviewLowNodesInEveryOrder(t *testing.T) { lowNodesInEveryOrder(t, "") }
+
+func TestReviewLowNodesInEveryOrderWithAnInstall(t *testing.T) { lowNodesInEveryOrder(t, "install") }
+
+func TestReviewLowNodesInEveryOrderWithARestart(t *testing.T) { lowNodesInEveryOrder(t, "restart") }
+
+func lowNodesInEveryOrder(t *testing.T, middle string) {
 	orders := [][]int{{roleA, roleB, roleC}, {roleA, roleC, roleB}, {roleB, roleA, roleC}, {roleB, roleC, roleA}, {roleC, roleA, roleB}, {roleC, roleB, roleA}}
 	for _, low := range [][]int{{roleB, roleC}, {roleA, roleB, roleC}} {
-		for _, middle := range []string{"", "install", "restart"} {
+		{
 			ended := map[string][]string{}
 			for n, order := range orders {
 				name := fmt.Sprintf("%d low, %s, order %v", len(low), middle, order)
@@ -193,7 +202,7 @@ func TestReviewLowNodesInEveryOrder(t *testing.T) {
 					}
 				case "restart":
 					w.relaunch(true)
-					w.svc[roleB].roles.room = disks[roleB].room
+					setRoom(w.svc[roleB], disks[roleB].room)
 					w.svc[roleB].trimAll(t.Context()) // its first round, which says that it looked
 				}
 				if middle == "restart" {
@@ -281,7 +290,7 @@ func TestReviewShowsAFailedFirstRoundCountsAsALook(t *testing.T) {
 		t.Fatal("another stream")
 	}
 	b := w.svc[roleB]
-	b.roles.room = room
+	setRoom(b, room)
 	if h := b.hold(); !h.unknown {
 		t.Fatalf("after the restart: %+v", h)
 	}
@@ -420,7 +429,7 @@ func TestReviewARestartBetweenTwoLowNodes(t *testing.T) {
 		}
 	}
 	w.relaunch(true)
-	w.svc[roleB].roles.room = disks[roleB].room
+	setRoom(w.svc[roleB], disks[roleB].room)
 	w.svc[roleB].trimAll(t.Context())
 	var p gcPass
 	for n := 0; n < 300 && !w.trimmed(before); n++ {
@@ -470,7 +479,7 @@ func TestReviewWhatARestartedNodeReadsFromACopy(t *testing.T) {
 	s, a := w.kind(kindCopy), w.w.nodes[roleA].launch
 	w.relaunch(true)
 	b := w.svc[roleB]
-	b.roles.room = room
+	setRoom(b, room)
 	w.lookedAtAll(roleB)
 	end := b.current().receiver.Status(s).Through
 	if end >= w.own(roleC).Next()-1 {

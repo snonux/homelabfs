@@ -201,7 +201,7 @@ func TestALowNodeTrimsItsCopyAfterARestart(t *testing.T) {
 		t.Fatalf("B has C's to %d", end)
 	}
 	w.relaunch(true)
-	w.svc[roleB].roles.room = room
+	setRoom(w.svc[roleB], room)
 	w.lookedAtAll(roleB)
 	var p gcPass
 	for n := 0; n < 100 && !w.trimmed(s); n++ {
