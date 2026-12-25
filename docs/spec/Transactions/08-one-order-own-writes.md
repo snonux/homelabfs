@@ -144,8 +144,11 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      waits for ever by it: who waits at A's origin hears that the right to choose is stopped, a request
      without a grant is denied by the stopped A as every such request, and the open slot is named by
      `RestartWait`, which a stopped A also notes at its sweep. A slot of a run is not such a slot: its
-     service ends it, and its wait has its own name. With only the sequencer's right stopped the origin still
-     writes and sends its choice behind B's `PREPARED_ACCEPT`: that is its step, and it has its right.
+     service ends it, and its wait has its own name. With only the sequencer's right stopped the origin has
+     its right to choose until the sweep of the next point stops it, which the stop starts at once: an
+     acceptance of B that is quicker than that sweep still gets the origin's choice behind
+     `PREPARED_ACCEPT`, one frame, which A's Machine does not take; behind the sweep nothing goes out.
+     Both are right, and neither publishes (`TestAStoppedAKeepsTheSessionWithB` asks each on purpose).
    - *A stop of the sequencer's right alone* (K1 of the review of part 2d). A right does not come back, so
      behind it the Machine steps nothing more under this authority, and an own slot that is open then is
      ended by nobody in this process, whether A's right to choose stands or not. A takeover stops both; one
