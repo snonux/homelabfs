@@ -1,7 +1,8 @@
 # Cross-volume transactions, part 7: which cuts count (r15 slice 4d-4e)
 
-Status: text of 2026-12-25. It fills in "phase cuts" of [part 6](06-one-order-joining.md), whose words it
-uses, and is decided under the owner's delegation. All of it is behind `RoleConfig.runs`, which no daemon sets.
+Status: text of 2026-12-25, built the same day and off: all of it is behind `RoleConfig.runs`, which no daemon
+sets. It fills in "phase cuts" of [part 6](06-one-order-joining.md), whose words it uses, and is decided under
+the owner's delegation. Item 7 names the test of each sentence.
 
 A *cut* is a slot with the certificate that selected it. A reader learns one from a `READ_REPLY`, an origin from
 `PUBLISHED`, any node from A's manifest. It names it as `AtLeast` of its next read. A's *published log*
@@ -17,10 +18,15 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    - All other phase slots have none: session, affinity, claim, bind, prepare, decision, install, a `COMPLETE` of an
      ABORT, result, retirement. The order goes over them, so serials of the log have gaps. No reader hears of such a
      cut, and one that is named is `INVALID`.
+   - The entry of a transaction has the cut alone, for ever: there is no result of an origin to answer again. An
+     acceptance of an ordinary write that names its serial is refused, and no `PUBLISHED` is made of it.
+   - A view that showed a transaction has published, as one that showed a write: once it is released, this
+     lifetime builds no second one.
 3. **The marks of a cut,** in this order, all under A's one stream lock:
    - *noted:* the log has it, the view does not show it yet. A comes here with a transaction only when `COMPLETE` is
-     protected. A manifest may name the cut from here on. A read is refused: the gate of the view is shut for a
-     transaction, and a reader behind an ordinary cut that it names is held (`ErrReadBehind`).
+     protected. A manifest may name the cut from here on; with runs no checkpoint is made yet (item 6), so today
+     none does. A read is refused: the gate of the view is shut for a transaction, and a reader behind an ordinary
+     cut that it names is held (`ErrReadBehind`).
    - *shown:* the view shows it. Only now is there a reply that names it, and only later does a message of the
      next slot leave, so nobody can name a cut that the log does not have.
    - *taken back:* the view refused, so the log forgets it. An ordinary slot may be tried again. For a transaction
@@ -48,5 +54,20 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    install in this process can make the node A again, under no authority. The status says `WAITING(restart)`, with the
    transaction, whether its COMMIT is decided, and that a new start and a new authority recover it from the disks.
    The refused install says the same. It never ends by itself, and the node may still be B or C.
+   - *Decided* is what the process was told: an INSTALL of the COMMIT is protected, or the transaction was adopted
+     as a COMMIT. Else the status says that it was not told, and that the disks say it. It never says "not decided".
+   - The status is `Replication.RestartWait`. No loop of a daemon reports it yet; a daemon logs the refused install.
+   - A closure that is held for published claims alone has no such status: a retirement can give it back.
 6. **Not here:** the checkpoint and the snapshot, which refuse a chain with phase slots (4d-6), and a log that a
    reader of an earlier authority could go on with.
+7. **Tests** (`internal/normalnode/published_cuts_test.go`, and for item 5 `run_service_test.go`). The first of
+   item 2 and all of items 3 and 4 were red against a product that showed a transaction without noting its cut.
+   - Item 2: `TestTheLogHasTheCutOfACommittedComplete` compares the log with A's journal, slot by slot;
+     `TestNoPublishedIsMadeOfATransactionsCut`.
+   - Item 3: `TestACutIsNotedBeforeItIsShown`, for a view that shows and for one that refuses.
+   - Item 4: `TestCutsCountAfterAPowerCutAtEachSync`, `...AtEachMessage` and `...AtEachMark`, alone and with B. A
+     reader's last read is taken from the RAM of the dead A. They cut every seventh sync or message;
+     `HOMELABFS_ALL_CUTS=1` takes each. `TestThePowerOfAnotherNodeLeavesTheLog`.
+   - Item 5: `TestAnInstallEndsTheServiceInItsBarrier`, `TestTheStatusNamesAViewThatStaysReserved`.
+   - Not shown by a test: a manifest that names a noted cut, for none is made with runs, and the row "before the
+     COMMIT decision is durable" beyond this: no reader saw the effect, and each answer that was given stays.
