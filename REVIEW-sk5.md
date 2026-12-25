@@ -2,7 +2,7 @@
 
 > **What:** independent review, report only, of `39046a9d` (`sk5-canary-workload`). It merges cleanly with
 > `origin/main` `3325fdff`. **Read it** before the merge, and before CN5, CN6 and CN8 use the tools. **Sections:** verdict,
-> conditions, notes, the questions, what to measure on Rocky, what ran, second look (`82a4f2ae`), third look: what is shown late (`3a3c12a4`), **last look (`72324e3e`)**.
+> conditions, notes, the questions, what to measure on Rocky, what ran, second look (`82a4f2ae`), third look: what is shown late (`3a3c12a4`), last look (`72324e3e`), **the CHECK line (`8fe9ae0f`)**.
 
 ## Verdict of the first look, `39046a9d`: PASS with conditions
 
@@ -363,3 +363,33 @@ the other lab tools do not. Their private mount namespace makes it unlikely.
 - `sk5-review-4-tests`, on top of `72324e3e`: `tools/lab/test_canary_review4.py`, 13 tests, 7 of them marked `expectedFailure` (D8 to D10).
 - The four `test_canary_review*.py` on btrfs; the new one on ext4 too. `python3 tools/quickset.py origin/main`: PASS, 145 s.
 - Not run: the author's `test_canary_client.py` (so its state on btrfs is not checked here), the full suite, NFS, a lab host. No product code changed.
+
+# The CHECK line: `8fe9ae0f`
+
+## Verdict: PASS with conditions
+
+D8, D9 and D10 are met. One condition is new; it is a wrong `fail`, never a wrong `pass`.
+
+| # | What | Due |
+|---|---|---|
+| D11 | An `INTENT` that lacks only its line break comes back to life | before the 24 hours (CN10) |
+
+**D11.** The log's disk gets full exactly one byte before the end of an `INTENT` line. The next start reads that line as torn and
+begins round 9. Its `START` then writes the missing line break first, and so makes the old `INTENT 9` a whole line. Now the log has round 9 twice:
+"round 9 follows round 9", `fail` for good, and the volume is whole. I tried a full disk at every byte of a round: it is the only one. The fault is
+older than this change; my earlier test left bytes out. *Cure:* end a torn line with something that keeps it torn, such as ` torn` and then the
+line break, or remember its state as it was read.
+
+## Looked at
+
+- **The changed test** (`test_a_wrong_read_back_on_a_log_that_takes_nothing`): **right.** I had wanted `fail` where the cure now reads
+  nothing. If `CHECK` cannot be written, no wrong bytes are seen, so there is nothing to forget, and `unknown` is the honest answer. The
+  test proves that nothing was read, and its second half keeps my case: `CHECK` fits, `BAD` does not, and it is `fail` and later
+  not `pass`. The other marks went without a change to a body.
+- **A kill** right before or after each line of a lifetime whose check fails: once `CHECK` is written, no later check passes.
+- **`CHECK` without a result** stays `unknown` over a torn line, a `STOP` and a new `START`. For CN5: a SIGKILL during a check that hangs costs
+  the run its `pass`, as I had asked for.
+- **`.nfs` names** need 24 digits and the bytes of a round of this run. By reading, and my tests of the last look.
+
+**Ran:** `test_canary_review5.py` on `uk5-review-1-tests`, 2 tests, 1 marked `expectedFailure`; all five `test_canary_review*.py` on a real btrfs:
+green. The quick set is in `REVIEW-uk5.md`. The branch conflicts with `origin/main` `df012df4`; see there.
