@@ -1,0 +1,4 @@
+=== RUN   TestGuestVMLab
+LAB {"role":"records","uid":8750,"state":"staged","boot":"UUID-6","stage":1,"claim":{"worker":"r0","stage":1,"unproven":0}}
+--- PASS: TestGuestVMLab (0.02s)
+PASS
