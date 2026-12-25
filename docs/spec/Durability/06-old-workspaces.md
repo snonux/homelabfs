@@ -1,10 +1,14 @@
 # Durability and read freshness, part 6: old workspaces (fl5)
 
-Part 6 of [Durability and read freshness](../Durability.md), task fl5 (2026-12-25): when
-`nfs-serve` without `trim` removes what earlier starts left. **Off by default**: only the key
-[`remove_old_workspaces`](../Configuration.md#remove-old-workspaces) removes anything, because that
-deletes and cannot be undone. Nothing else removes a workspace: not `serve`, `mount`, the controlled
-runtime, or a start with `trim`.
+> **What:** part 6 of [Durability and read freshness](../Durability.md), task fl5 (2026-12-25): when
+> `nfs-serve` without `trim` removes what earlier starts left. **Off by default**: only the key
+> [`remove_old_workspaces`](../Configuration.md#remove-old-workspaces) removes anything, because that
+> deletes and cannot be undone. **When:** before turning the key on, before changing the markers or
+> `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
+> The rule, with the gap of question 6; After a kill, a panic or a hang; When, and how; Tests; Not
+> done. This summary is not normative; the text below decides.
+
+Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
 Without the key each start leaves its workspace, as before, and a full dataset
 [opens once more](05-full-dataset.md#the-start). The markers and `LAST` below are written all the
@@ -39,7 +43,13 @@ how far the workspace came. It changes by a rename, so there is always exactly o
 
 `workspaces/LAST` names the last workspace that could serve: its directories are synced, then the
 new `LAST` and its name. Then the marker becomes `WORKSPACE`. If `LAST` cannot be written the volume
-serves all the same, and nothing goes; if the marker cannot be renamed the start fails.
+serves all the same, and nothing goes.
+
+**No start is refused for a marker.** If the disk refuses to write or rename it, the start takes it away, says so
+in the log, and serves; without one the workspace stays until a person removes it. Only a clean stop marks such a workspace
+again, as `STOPPED`. If the marker cannot even be taken away, the daemon tries again each second and at its stop, with
+an error in the log. A kill before that leaves a workspace that served under `STARTING`: its evidence may go early,
+but not without question 6.
 
 ## The rule
 
@@ -55,8 +65,9 @@ A workspace is removed only if the key is on and all of this holds:
 5. It is **free**: `STARTING`, `STOPPED` or `REMOVING`. For `WORKSPACE` see below.
 6. **The journal has all that it knows**: the last operation that its index committed, and each object
    that has a directory in it. If not, the journal lost its end, and the workspace may have the only
-   copy of acknowledged files: it stays, with an error in the log. So does one that served and whose
-   index does not read.
+   copy of acknowledged files: it stays, with an error in the log. So does one whose index is damaged, in whatever way: the
+   index is read page by page and not mapped, so that no damage can end the daemon. Only a `STARTING` one may
+   have no index yet. What this question does not see is [below](#the-gap-of-question-6).
 7. In it is nothing but what a start makes: at the top `data`, `journal`, `progress`, below only
    files and directories, all on the mount of `workspaces`. This is looked through before the first
    name goes.
@@ -66,6 +77,14 @@ which mount the open directory is on (Linux: the mount's number; FreeBSD: identi
 point, so also `nullfs` and a child dataset). A mount or link that somebody makes in the middle
 ends it, and nothing behind it goes.
 
+### The gap of question 6
+
+The index of a daemon that serves is committed after a minute, or after 8 MiB or 16,384 keys **of index**, and data does
+not count. So of a daemon that was **killed**, question 6 can miss **about a minute of acknowledged writes to files that were
+there before, of any size**: 400 writes of 32 KiB to one file, 12 MiB, were unknown to its index
+(`TestReviewFl5bHowLongAWriteIsNotSeen`). New files are seen. A loss needs three things together: a kill, a journal that lost just
+that minute, and then a clean stop, a second kill or a start without room before anybody looks.
+
 ## After a kill, a panic or a hang
 
 Such a workspace (`WORKSPACE`, and not in use) stays as evidence until the first of these:
@@ -73,8 +92,10 @@ Such a workspace (`WORKSPACE`, and not in use) stays as evidence until the first
 - **A later daemon stopped cleanly.** The start after that removes it.
 - **A later daemon was killed too.** Beside a daemon that serves only the newest one stays. So a node
   that is killed again and again has two workspaces on its disk, and only the evidence of the last kill.
-- **A start has no room** and did not get it from the free ones within 2 s. The one that `LAST` names
-  stays then too.
+- **A start has no room**, the files of the free ones that it removed are smaller than what is missing, and 7 s
+  brought no more, in which ZFS has given back what was on its way. If they are large enough, their space only comes late,
+  or a snapshot holds it: then the start waits its full time and is refused, and the evidence stays. The next start finds
+  nothing free any more and takes the evidence after its 7 s, under a snapshot for nothing. The one that `LAST` names stays always.
 - A person removes it.
 
 Until then it takes room: on a full dataset a volume that was killed starts again, and growing commands may get
@@ -89,8 +110,8 @@ A copy that is put back under its own name with its marker is a workspace like a
 
 - **After the start**, beside the commands: 64 names at a time, then a pause as long as the work took,
   at least 5 ms. The stop waits for the one file system call that runs. The next start goes on.
-- **Before a start that has no room**: first the free ones, then the killed ones, then the start waits
-  for the space. ZFS gives it back some seconds after the removal, so a start also waits
+- **Before a start that has no room**: first the free ones, then a wait for their space, then, as said above, the killed
+  ones, and a wait for theirs, for which 3 s are left: on ZFS it may be the next start that gets it. ZFS gives it back some seconds after the removal, so a start also waits
   when it found nothing to remove: the daemon before may have removed something just before its stop.
   Removal and wait together take **10 s at most**, for `READY_S=15` in `tools/lab/nfs7-serve.sh`; the start itself
   must fit into the rest, and `nfs_ready_timeout_ms` must not be shorter than both. If the space
@@ -119,6 +140,7 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
   the start; the next start has every acknowledged byte.
 - `TestFullVolumeKilledAtAnyMoment`: 30 times SIGKILL in a start or just after it, on a full disk.
 - `TestReviewEl5F2_*`: a full volume opens again and again, and takes writes when emptied.
+- `TestAStartWithoutItsMarker`, `TestADamagedIndexStays`, `TestReviewFl5b*`; in `internal/index` `TestFile*`.
 - `TestEvidence*`, `TestOnlyACleanStopIsWrittenDown`, `TestAJournalWithoutTheLastWrite`,
   `TestNoRemovalBeforeAJournalThatDoesNotRead`, `TestStartWaits*`, `TestReviewFl5F2_*`, `TestReviewFl5F3_*`.
 
@@ -131,9 +153,8 @@ With it off: `TestNothingGoesWithoutTheKey` and `TestKnownGapFL5_*`.
   ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)). The first version ran on
   FreeBSD 15.1 with 512-byte sectors; 12 of 13 cases passed, and one start did not wait
   for the space that the daemon before had freed. It waits now; that has not run on ZFS.
-- The mount check on FreeBSD is built and not run: `nullfs` and a child dataset are to be tried.
-- Rule 6 does not see a write to an older file that a killed daemon applied after the last
-  commit of its index. The evidence of a kill stays through the next daemon's life for that too.
+- The mount check on FreeBSD is built and its result is not known here: `TestReviewFl5bMounts` tries `nullfs`, `tmpfs` and a child dataset.
+- [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.
 - **Workspaces from before this change stay**, because nothing says what they are. A volume that is

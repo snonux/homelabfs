@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -285,5 +287,128 @@ func TestADamagedIndexStays(t *testing.T) {
 				closeTrimVolume(t, l)
 			}
 		})
+	}
+}
+
+// refusing answers each change of a marker that match names as a full disk does.
+type refusing struct {
+	oldspace.FS
+	match func(op, name string) bool
+}
+
+func (f refusing) refuse(op, name string) error {
+	if f.match(op, filepath.Base(name)) {
+		return &os.PathError{Op: op, Path: name, Err: syscall.EDQUOT}
+	}
+	return nil
+}
+
+func (f refusing) Rename(ctx context.Context, from, to string) error {
+	if err := f.refuse("rename", to); err != nil {
+		return err
+	}
+	return f.FS.Rename(ctx, from, to)
+}
+
+func (f refusing) Unlink(ctx context.Context, name string) error {
+	if err := f.refuse("unlink", name); err != nil {
+		return err
+	}
+	return f.FS.Unlink(ctx, name)
+}
+
+// A disk that refuses the marker refuses no start, with the key or without. The workspace then
+// has none and never goes, unless a clean stop can mark it (G1).
+func TestAStartWithoutItsMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		at              string // the marker that cannot be written
+		key, stop, kept bool   // kept: also the unlink fails until the volume serves
+	}{
+		{"made, key off", oldspace.Starting, false, false, false},
+		{"made", oldspace.Starting, true, false, false},
+		{"serves", oldspace.Marker, true, false, false},
+		{"serves, and stays for a while", oldspace.Marker, true, false, true},
+		{"serves, marked at the stop", oldspace.Marker, true, true, false},
+		{"made, marked at the stop", oldspace.Starting, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := removingVolume(t)
+			c.RemoveOldWorkspaces = tc.key
+			l := swept(t, c)
+			putTailFiles(t, l, 0, 2)
+			closeTrimVolume(t, l)
+			var serving atomic.Bool
+			oldSpaceFS = func(f oldspace.FS) oldspace.FS {
+				return refusing{f, func(op, name string) bool {
+					switch {
+					case op == "unlink":
+						return tc.kept && !serving.Load() && name == oldspace.Starting
+					case name == oldspace.Stopped:
+						return !tc.stop
+					}
+					return name == tc.at
+				}}
+			}
+			defer func() { oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f } }()
+			l = openVolumeWith(t, c, nfsDefault)
+			bare := currentOf(l)
+			if tc.kept && markerOf(t, c, bare) != oldspace.Starting {
+				t.Fatal("the unlink did not fail: this shows nothing")
+			}
+			serving.Store(true)
+			checkTailFiles(t, l, 2)
+			l.old.work.Wait() // also for the next try to take the marker away
+			if have := markerOf(t, c, bare); have != "" {
+				t.Fatalf("while it serves: %q", have)
+			}
+			closeTrimVolume(t, l)
+			want := ""
+			if tc.stop {
+				want = oldspace.Stopped
+			}
+			if have := markerOf(t, c, bare); have != want {
+				t.Fatalf("after the stop: %q, want %q", have, want)
+			}
+			oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
+			for range 2 {
+				l = swept(t, c)
+				checkTailFiles(t, l, 2)
+				closeTrimVolume(t, l)
+			}
+			if have := slices.Contains(workspacesOf(t, c), bare); have == tc.stop {
+				t.Errorf("it is there: %v", have)
+			}
+		})
+	}
+}
+
+// When the free ones have what the start needs, their space only comes late, and the evidence
+// of a kill does not go for that. When it never comes the next start decides again (G2).
+func TestEvidenceStaysWhenTheFreeOnesAreEnough(t *testing.T) {
+	c := removingVolume(t)
+	k := killedDaemon(t, c)
+	l := swept(t, c)
+	last := currentOf(l)
+	l.service.BlockAdmission("failure") // so that no clean stop frees k
+	_ = l.close()
+	free := killedStart(t, c)
+	if err := os.WriteFile(filepath.Join(workspacesDir(c), free, "progress", "large"), make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noRoomFor(t, 1<<30, 100*time.Millisecond)
+	fc := sourceConfig(t, c)
+	look, err := readSource(t.Context(), c, fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startSpace = func(context.Context, *vfs.OS) (vfs.Space, error) {
+		return vfs.Space{Total: plentyFree, Free: uint64(look.StartDisk) - 32<<10}, nil
+	}
+	for _, want := range [][]string{{k, last}, {last}} {
+		if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) {
+			t.Fatal(err)
+		}
+		wantWorkspaces(t, c, want...)
 	}
 }

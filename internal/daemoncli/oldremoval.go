@@ -94,7 +94,7 @@ func (o *oldWorkspaces) sweep(ctx context.Context, pause oldspace.Pause) error {
 	if err != nil {
 		return err
 	}
-	stay, err := o.remove(ctx, p.Free, pause)
+	stay, _, err := o.remove(ctx, p.Free, pause)
 	if err != nil {
 		return err
 	}
@@ -104,20 +104,21 @@ func (o *oldWorkspaces) sweep(ctx context.Context, pause oldspace.Pause) error {
 }
 
 // remove removes these workspaces, but for each that knows more than the journal, and says how
-// many stay. An error means that ctx ended it.
-func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pause oldspace.Pause) (stay uint64, err error) {
+// many stay and how many bytes their files had. An error means that ctx ended it.
+func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pause oldspace.Pause) (stay, bytes uint64, err error) {
 	for _, w := range old {
 		if err := o.compare(ctx, w); err != nil {
 			stay++
 			if ctx.Err() != nil {
-				return stay, ctx.Err()
+				return stay, bytes, ctx.Err()
 			}
 			o.sayAhead(w.ID, err)
 			continue
 		}
 		gone, err := oldspace.Remove(ctx, o.fs, o.c.VolumeID, w.ID, pause)
+		bytes += gone.Bytes
 		if ctx.Err() != nil {
-			return stay, ctx.Err()
+			return stay, bytes, ctx.Err()
 		}
 		if err != nil {
 			stay++
@@ -127,7 +128,7 @@ func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pa
 		o.removed.Add(1)
 		slog.Default().Info("removed a workspace of an earlier start", "volume", o.c.VolumeID, "workspace", w.ID, "marker", w.State, "files", gone.Files, "bytes", gone.Bytes)
 	}
-	return stay, nil
+	return stay, bytes, nil
 }
 
 // errAhead says that a workspace knows what the journal does not have.
@@ -144,7 +145,7 @@ func (o *oldWorkspaces) sayAhead(id string, err error) {
 // compare returns nil if the journal has all that the workspace is known to know: the last
 // operation that its index has committed, and with it all before, and every object that has a
 // directory, committed or not. It does not see a write to an older file that came after the
-// last commit of a daemon that was killed. The journal is the one that the start read, and
+// last commit of a daemon that was killed: up to a minute of writes, of any size. The journal is the one that the start read, and
 // every old workspace is older.
 func (o *oldWorkspaces) compare(ctx context.Context, w oldspace.Workspace) (err error) {
 	if w.State == oldspace.Removing { // compared before its removal began
@@ -197,12 +198,17 @@ func startRoom(ctx context.Context, c Config, fc fsservice.Config, o *oldWorkspa
 }
 
 // makeRoom removes what may go before a start that was refused, and waits until the space is
-// there: first what is free, and only when that did not help in a fifth of the time what did not
-// stop cleanly. It waits also when nothing went. The space of what the daemon before removed
-// can still be on its way, and so can that of a start that was killed while it waited.
+// there. It waits also when nothing went. The space of what the daemon before removed can still
+// be on its way, and so can that of a start that was killed while it waited.
+//
+// First goes what is free. What did not stop cleanly is evidence: it goes only when seven tenths
+// of the time are over, in which late space has come, and not at all in this start when the files
+// that went have what is missing. Then their space comes later, or a snapshot holds it, and the
+// next start, which finds nothing free any more, decides again.
 func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
 	begin := time.Now()
-	limited, cancel := context.WithDeadline(ctx, begin.Add(freedWait))
+	end := begin.Add(freedWait)
+	limited, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	p, err := o.plan(limited)
 	if err != nil {
@@ -211,18 +217,23 @@ func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
 	if o.journal == nil {
 		return errors.Join(refused, ctx.Err())
 	}
-	until := begin.Add(freedWait)
-	if len(p.Killed) > 0 {
-		until = begin.Add(freedWait / 5)
+	before, err := freeForStart(ctx, o.c)
+	if err != nil {
+		return err
 	}
-	room := false
-	for _, old := range [][]oldspace.Workspace{p.Free, p.Killed} {
-		// It ends early only with the time, or because the daemon is told to stop.
-		_, _ = o.remove(limited, old, noRest)
-		if room, err = o.waitRoom(ctx, until); err != nil || room {
-			return err
-		}
-		until = begin.Add(freedWait)
+	// remove ends early only with the time, or because the daemon is told to stop.
+	_, gone, _ := o.remove(limited, p.Free, noRest)
+	until := end
+	if enough := before+gone >= uint64(o.journal.StartDisk); len(p.Killed) > 0 && !enough {
+		until = begin.Add(freedWait * 7 / 10)
+	}
+	room, err := o.waitRoom(ctx, until)
+	if err == nil && !room && until.Before(end) {
+		_, _, _ = o.remove(limited, p.Killed, noRest)
+		room, err = o.waitRoom(ctx, end)
+	}
+	if err != nil || room {
+		return err
 	}
 	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), time.Since(begin).Round(time.Second))
 }
