@@ -1,10 +1,10 @@
 # Review of the canary's planned failures (task wk5, CN8)
 
-> **What:** two reviews of wk5, each with its verdict and conditions. Part 1: `wk5-failures` at 85ea4fe8. Part 2:
-> `wk5-cures` at 29818bdd, with `f3-carries-r2`.
-> **When:** before the merge, the rehearsal or the canary of F1 to F3. Part 2 is the newer word where both speak.
+> **What:** three reviews of wk5, each with its verdict. Part 1: `wk5-failures` at 85ea4fe8. Part 2: `wk5-cures` at
+> 29818bdd, with `f3-carries-r2`. Part 3: `wk5-vms` at 586a4177.
+> **When:** before the merge, the rehearsal or the canary of F1 to F3. The later part is the newer word.
 > **Sections:** part 1: verdict, findings, a VM that is not ours, the six places, what was run; part 2: verdict, W2 and r2,
-> a stop with no start after it, the other findings, what was run.
+> a stop with no start after it, the other findings, what was run; part 3: verdict, the questions, findings, what was run.
 
 Reviewed: `wk5-failures` at 85ea4fe8. Tests: `tools/lab/test_wk5_review_1.py` on `wk5-review-1-tests`. No host was
 contacted and no product code was changed.
@@ -268,3 +268,85 @@ missing in my part 1 too. It holds for every point of F1 to F3, not only for the
 - The quick set at 834047dd6: `RESULT PASS`, 0 skipped. No full suite.
 - Not shown: `vm list` of the real vm-bhyve while a UEFI guest starts. That it says `Stopped` is this repository's own record for
   the lab's guests; how long it lasts for r2 is not known.
+
+# Part 3: vms.sh with one look at every other VM (wk5-vms at 586a4177)
+
+Tests: `tools/lab/test_wk5_review_3.py` on `wk5-review-3-tests`. No host was contacted, no product code was changed.
+X3, X6 and X9 are on another branch and were not looked at.
+
+## Verdict
+
+**BLOCK, for one line (Y1).** X1, X2, X4, X5, X7 and X8 are cured in `vms.sh` and the documents. But on the real f3
+`stop-rocky` would refuse every time, and F3 with it. It fails to the safe side: nothing harms r2. With Y1 cured and its two
+tests turned round this is a PASS; no further look is needed for it.
+
+| # | Finding | Due |
+|---|---|---|
+| Y1 | bhyve's own helper processes count as VMs: a running Rocky cannot be stopped | **merge** |
+| Y5 | `stop-rocky-stay-down` says "stays down" of a Rocky that is just starting | before Rocky next runs on f3 |
+| Y2 | `guest-vm-host.sh start-second` does not have the new look | before a lab step on f3 |
+| Y3 | After the last look comes one more `vm list`, in `start-guest0` more than that | before a lab step on f3 |
+| Y4 | Four ways to start a VM that the process look does not know | before a lab step on f3; `-name=` before the guard is on |
+
+## The questions
+
+**Can something still start beside another VM?** Yes, in these cases:
+- For longer than milliseconds (Y3). `stopped rocky` and `stopped hfs-testN` after the last look are a whole `vm list` each,
+  and what it says about others is thrown away. In `start-guest0` swap, configuration and memory are read after the look too.
+- `hfs-test1` by `guest-vm-host.sh` (Y2).
+- Beside a start in one of the forms of Y4, as long as no context shows it.
+
+r2 itself has `Yes` under AUTO, so `vms.sh` refuses beside it in any state. Y3 and Y4 concern VMs without AUTO.
+
+**Can the process look refuse for a word that is no VM?** Yes, for one that is always there when Rocky runs: Y1. Nothing else
+that I could think of: zrepl and its `zfs send`, `zfs:` titles, tmux (also a session named `vm` or `bhyve`), vi, less and tail on
+vm-bhyve's files and logs, `cu` and `vm console`, `man vm`, `daemon`, Garage, a shell with our own command line. A command
+such as `sh -c "vm start rocky; vm list"` or `grep bhyve: FILE` does refuse, while it runs. The refusal names the PID, and it is
+over when that process is. So a stopped Rocky is not locked out for good by a word.
+
+**The awk of FreeBSD.** All programs ran under the one-true-awk (Debian's `original-awk`, version 20231127), mawk and gawk
+with the same results: `index`, `sub` with the regex, `$(i+1)` beyond NF (empty, and no field is made), a name with `%s`, a line of
+200 KB. Which version f3 has I do not know.
+
+## Findings
+
+**Y1.** Beside `bhyve: rocky (bhyve)` f3 shows `bhyve: system.pwd (bhyve)` and `bhyve: system.grp (bhyve)`. That is in
+`tools/lab/testdata/canary-check-real.txt` of 2026-12-25, and in many records of a running Rocky since 13 November. They are bhyve's Casper helpers. `internal/vmproc` knows them and leaves out `system.*`, `zygote` and `casper`.
+`find_beside` takes them for two VMs. So:
+- `stop-rocky` refuses whenever Rocky runs. F3 never gets past it, nor do the other drivers that stop Rocky.
+- `start-rocky` with Rocky up ends with an error, not with "nothing to do".
+- `stop-rocky-stay-down` does not ask and works.
+
+Cure: leave out the names of `helperName` in `internal/vmproc/vmproc.go` after `bhyve:`. I tried it on a scratch copy: both
+tests pass, and r2 with helpers of its own still refuses. A VM of such a name would still show in `vm list` and `/dev/vmm`.
+The author's tests did not find it because their played Rocky has no helpers; the rig should take its lines from the recording.
+
+**Y2.** `admit_second` reads the inventory and the contexts, but neither AUTO nor the processes, and its `vm list | awk` passes when
+`vm list` fails. It admitted `hfs-test1` beside a stopped r2 with AUTO, and beside `vm _run r2`. Part 2 named this.
+
+**Y3.** Take Rocky's or the guest's own state from `$inventory` of the last look, and make that look the last thing before the
+start, in `start-guest0` too. Then only `ls`, `ps` and awk lie between.
+
+**Y4.** Not known: `hfs-fence launch -name=N` and `--name N` (Go takes both; the scripts write `-name N`), `vm install`, and options
+of vm-bhyve before the verb (`vm -tf _run r2`). I did not see the last form on f3; vm-bhyve's source was not at hand.
+
+**Y5.** While `vm start rocky` works, `vm list` says `Stopped`. The stop then does nothing, says that Rocky stays down, and ends
+with 0; Rocky comes up. This is X1 seen from the other side, and the word is for just the moment when Rocky harms r2. Look
+for `vm start` and `vm _run` of rocky, and for its context: then say "Rocky is starting, give the command again", status 1.
+And "is shut down cleanly" is printed before the attempt; "is being shut down" would be true.
+
+**Remarks**, no condition:
+- `rocky_is_up` says of `Locked` that a person clears it. The attempt n8 saw `Locked (this host)` on a guest that was just starting.
+  The text should say to look for a process of Rocky first, or somebody removes a live lock.
+- `start-lab` and `start-guest0` still take a `swapinfo` that fails for swap 0. Their memory rule stays.
+- AGENTS.md wants Paul's word for the stop with no start. That is stricter than my X7, and right.
+
+**A fault of my own.** `test_r2_starts_between_the_first_look_and_the_last` in part 2 kept the changed inventory from one step to
+the next. So it never tested the last reading, and I wrote that such a start is seen. It is seen at every reading but the last (Y3).
+
+## What was run
+
+- `test_wk5_review_3.py`: 17 tests, 9 pass, 8 are open findings (`HFS_SHOW=1` shows each reason). Under dash, busybox and bash, each with three awks. The same as uid 65534 with PIDs over
+  1,500,000. Not run on btrfs this time.
+- The quick set at be13a2440: `RESULT PASS`, 0 skipped. No full suite.
+- Not shown: FreeBSD's own `sh`, and how long `vm list` takes on f3.
