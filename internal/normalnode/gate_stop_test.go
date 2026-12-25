@@ -283,6 +283,11 @@ func TestAStoppedGateInsideASlot(t *testing.T) {
 	if err := cl.cancel(t.Context(), header, record.Cancel{Operation: operation}); !errors.Is(err, ErrGateStopped) {
 		t.Fatal("CANCEL of a granted write:", err)
 	}
+	// Nor is its REQUEST denied when it comes again: that would say that it has no effect.
+	again := sequencer.Request{Wire: g.lastRequest(roleC), Launch: g.nodes[roleC].launch, Session: id(1)}
+	if _, err := g.nodes[roleA].r.enqueue(t.Context(), cl, again); again.Wire.Operation != operation || !errors.Is(err, ErrGateStopped) {
+		t.Fatal("REQUEST of a granted write:", err)
+	}
 	if all := g.all(); len(all) != n {
 		t.Fatal("A sent", all[n:])
 	}
