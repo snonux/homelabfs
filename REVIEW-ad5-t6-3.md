@@ -1,24 +1,25 @@
 # Review of ad5, T6, third file: the ledger, the issued frontier, and transactions
 
-> **What:** independent safety review of slices 6g (c8a2f543) and 6f-2 (2145cc81) of T6, with verdicts, conditions C54 to C62 and findings 53 to 60.
-> **When:** before slice 6h or 6i, part 2 of 4d-4g or T8 is built, before anybody uses the frontier of a `C2` (T9), or when a condition from C54 on is closed.
-> **Sections:** the two tables; Part 11 (c8a2f543); Part 12 (2145cc81); Do the attacks notice anything?; What ran; Not checked.
+> **What:** independent safety review of slices 6g (c8a2f543), 6f-2 (2145cc81) and 6h (b35b9118) of T6, with verdicts, conditions C54 to C66 and findings 53 to 65.
+> **When:** before slice 6i, part 2 of 4d-4g or T8 is built, before anybody uses the frontier of a `C2` (T9), or when a condition from C54 on is closed.
+> **Sections:** the two tables; Part 11 (c8a2f543); Part 12 (2145cc81); Part 13 (b35b9118); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-2.md`; parts, findings and conditions go on from there. Report only: no product
-code or text changed. Tests of part 11: branch `ad5-review-t6-6g-tests`, `review_t6_6g_test.go` in `internal/normalnode`. Of part 12: branch `ad5-review-t6-6f2-tests`, `review_t6_6f2_test.go` there and in `internal/replication/sequencer`. A test with "Shows" in its name passes while
+code or text changed. Tests of part 11: branch `ad5-review-t6-6g-tests`, `review_t6_6g_test.go` in `internal/normalnode`. Of part 12: branch `ad5-review-t6-6f2-tests`, `review_t6_6f2_test.go` there and in `internal/replication/sequencer`. Of part 13: branch `ad5-review-t6-6h-tests`, `review_t6_6h_test.go` in `internal/normalnode`, `internal/recovery/participant` and `internal/admin`. A test with "Shows" in its name passes while
 its finding is open.
 
 | Part | What | Verdict |
 |---|---|---|
 | 11 | `ad5-t6-6g`, c8a2f543 against 1ac0be59, slice 6g with C35 | **PASS with conditions**, C54 to C58 |
 | 12 | `ad5-t6-6f2`, 2145cc81 against be31574e (first 9a0f42c8 against 04dba075), slice 6f-2 with C36, C50, C53, C56 | **PASS with conditions**, C59 to C62 |
+| 13 | `ad5-t6-6h`, b35b9118 against ba69f72f, slice 6h with C15, C30, C41, C43, C46, C49, C55, C60 | **PASS with conditions**, C63 to C66 |
 
 | Condition | Due | State |
 |---|---|---|
 | **C35**, `C2` gives A's issued frontier, or no answer | 6g | **met** |
 | **C32**, nobody takes the last frame of `C2` for a frontier | T9 | the texts are met; the code that reads it is still to come |
 | **C54**, `D4` and `C2` end with their request also beside a disk that hangs | 6i | new |
-| **C55**, the operator is told what ends an uncertain write | 6h | new |
+| **C55**, the operator is told what ends an uncertain write | 6h | **met**; two words are missing, C65 |
 | **C56**, `D4` at B does not say *nothing was pending* over acceptances that B has in RAM only | 6f-2 | **met** |
 | **C57**, a grant that a released role refused does not make the frontier unknown, or the text says that it does | 6i | new |
 | **C58**, the lint of the merge check passes | before the merge | **met** |
@@ -26,9 +27,17 @@ its finding is open.
 | **C50**, the list of who writes in A's stream has the receiver and the trim | 6f-2 | **met** |
 | **C53**, no roles for runs beside rights that do not stop them | 6f-2 | **met**: they hang on the rights now |
 | **C59**, part 14 names the one who is refused by the stop, or that one hears `INDETERMINATE` | 6i | new |
-| **C60**, the status `WAITING(restart)` also for a service that failed before the stop | 6h | new |
+| **C60**, the status `WAITING(restart)` also for a service that failed before the stop | 6h | **met** |
 | **C61**, a recovery beside an old A that lives, or the text says that A ends first | text: 6i; code: before evidence is handed in (T8) | new |
 | **C62**, the text on what `Seal` gives has B's ordinary role | part 2 of 4d-4g | new |
+| **C41**, a stop without an answer has its own words | 6h | **met** |
+| **C46**, **C49**, the way out is shown to nobody before it can be done | 6h | **met**; reading `Kept` at a node and ending an attempt are still missing, and all texts say so |
+| **C15**, **C30**, the attempts of a node, and each cause that holds it | 6h | **met** |
+| **C43**, a worse refusal comes before the registry | 6h | met but for a retired predecessor, C66 |
+| **C63**, the new tests of the status pass each time | **before the merge** | new |
+| **C64**, the status waits for no disk | 6i | new |
+| **C65**, the reason texts fit their cause, and name B's exception | 6i | new |
+| **C66**, a retired predecessor is told before the registry | text: 6i; code: before `WayOut` has a caller, or T7 acts on the refusal | new |
 
 C47, C51 and C52 are not part of these slices and stay as they are in the second file.
 
@@ -185,6 +194,84 @@ accepted is in B's RAM and no recovery asks for it. Today nobody is answered for
 - **C61:** *before 6i* part 14 says that with transactions the successor needs the end of the old A, or its seal. *Before anybody hands in evidence (T8)* a stopped A that lives can give that seal, proved empty by the code and not by the caller's word, or the refusal says for such a node that it may be ended.
 - **C62, due with part 2 of 4d-4g, before a client is answered for a write of A's own:** item 3 and the paragraph on `D4` say that `Seal` has the phase role only; and part 3 says how the rest reaches a successor.
 
+## Part 13: b35b9118, slice 6h, the status of a takeover at a node
+
+**PASS with four conditions, one of them due before the merge** (tests that fail by chance). No attack made the status say *done*, *idle* or *safe* where it is not. No text sends a person to a step that frees a gate. Two texts
+name a wrong cure, and beside a disk that hangs the status itself hangs.
+
+### Nothing with the key off
+
+By reading. `admin.ReplicationLag` gets `takeover` and `not_installed` in one hook only, `notInstalledLag`, which the daemon puts in place behind `all_origin_takeover`. Both are left out of the JSON when nil. `startTakeover` returns at once without its option, so there is no
+store, no door, no notes of asks and no reader of etcd in the background. The rights, and so `issuedFrontier` and the new half of `stoppedWait`, exist only with that option too. The look at stored answers that a node makes without the key fills the new notes in RAM and shows them to nobody; it
+knows no stop of its own launch, so its error is word for word the old one. Reason 15 is read on takeover sessions only.
+
+### What an operator can do
+
+**There is no command.** This slice adds no request that ends an attempt, takes one back or opens a gate, and the texts say so (C49). `AdminTakeover` changes nothing. So nobody can free a right that a successor relies on, late or twice. What is left is the restart that the texts name:
+
+| Restart at | Why it frees nothing that somebody relies on |
+|---|---|
+| `GATES_STOPPED_UNANSWERED` | No answer was given. If the attempt goes on, the controller hears `OTHER_LAUNCH`, and the new launch counts as one more to exclude. If `C1` had kept its promise, the floor closes the authority, and `CLOSED` is the first reason |
+| `STORE_FAILED` | If the answer did reach the disk, the next start finds it and says `GATES_STOPPED` |
+| `PERSON(write-uncertain)` | The frontier stays unknown, and the text names exclusion and the report of the disk |
+
+### What the status says
+
+| Attack | Result |
+|---|---|
+| An answer whose write fails behind its rename | `STORE_FAILED`, also in the line of the attempt; never "no answer is stored" as the reason |
+| Six attempts at once, with three readers of the status, etcd reads, the install of the successor and the close, eight lives, with the race detector | No hang, no race, never more than four lines, and none behind the successor |
+| A controller that asks at a node that runs for long | No `NOBODY_ASKS`. The author's tests do not see it if the mark counts from the start |
+| Somebody without the right | Leaves nothing in the status (the author's test, and by reading: the note comes behind the check of 6d) |
+| etcd away, or the reservation of another | The last answered read with its time, and the error beside it. Nothing is called gone because etcd is silent |
+| Another epoch or registry revision | Another authority has another hash. Lines about others come last and have no mark |
+| **C43** over 400 random floors of two predecessors | Each of the 134 times that a node blamed the registry, an attempt with the revision that it names was then taken by both. A retired predecessor is the exception: **finding 61** |
+| What the operator learns of others | File names in the control root, launches and short hashes, at the level *Read* of the admin socket. No key and no address |
+| The locks of the write path | None: not A's stream lock, not the view. But the lock of the answer store: **finding 62** |
+
+### Finding 61: a retired predecessor is hidden behind the registry
+
+Part 15 says that `retired` is told before the registry revision. `worse` asks `Floor`, and that knows no retirement; only `Closed` and `Promise` do. Steps: a node keeps a promise of revision 9 for X, and a loss record retired Y. An attempt over X and Y with revision 4 gets `NEVER(registry-revision)` with 9 if
+X is asked first, by the order of the hashes. With a promise above the node's own registry it is always `PERSON(revision-ahead)`. After the registry is raised the same request gets `NEVER(retired)`. So all guests would stop for nothing, which is what C43 is there for. Today the status says to
+raise nothing and stop no guest, so nobody does. Test: `TestReviewT66hShowsARetiredPredecessorBehindTheRegistry`.
+
+### Finding 62: the status waits for the disk
+
+Part 15 says that it "waits for no disk". `Traces` takes the lock of the answer store, and `put` holds that lock through its syncs. Steps: a controller asks for `D3`, and the disk of the control root hangs in the sync of the answer. From then on `replication-lag` gives no reply, though
+`not_installed` alone still would, as before this slice. The one command that could name the cause is silent. **It also takes the admin socket with it:** the hook does not look at its context, so each request keeps one of the 16 places after its asker is gone. After 16 looks every other
+command of that socket is closed unread. The reader in the background hangs as well, and with it the close of the node. Tests: `TestReviewT66hShowsAStatusThatWaitsForTheDisk`, `TestReviewT66hShowsTracesThatWaitForTheDisk`, `TestReviewT66hShowsWhatAHungStatusTakes`. No daemon stores an answer today.
+
+### Finding 63: two reasons with the wrong cure
+
+- `ANSWER_UNREADABLE` also stands for an answer of a **newer format.** Part 12 says of it: nothing is broken, start the newer build again. The status says "put the damaged file back from a copy and restart".
+- `QUARANTINED` also stands for a floor that **etcd or the node's own stream contradicts.** Then every file is whole, and there is no "damaged one". Whoever follows the text puts back an older copy of the promise store, and a promise that it lacks is then lost. The stored answers and etcd's grant
+  still close the authority in most cases, but part 7 has no such step: a person resolves it.
+- Part 12 says never to replace an answer, nor to put `participant-v1` back without the `promise-v1` of the same moment. The status says neither. The *one damaged file* from a copy is right, as its bytes never change; a whole directory is not.
+
+Tests: `TestReviewT66hShowsANewerAnswerCalledDamaged`, `TestReviewT66hShowsAQuarantineWithoutADamagedFile`.
+
+### Finding 64: "restart" without its exception
+
+Part 15 makes one exception to **every** restart: not the node of B while A's disk cannot be read, as B's RAM may have the only other copy of an acknowledged write. A refusal says it. The five reasons of `not_installed` that name a restart do not. A held node of today never was B, so it has nothing to lose. That ends when a
+node can lose its authority in the same launch: with runs a refused install does it already, in tests. And "see to the disk" does not say to **keep** it. Whoever puts a new disk in before the restart throws away the report that the next sentence relies on; `EARLIER_DATA` says "keep", these do not.
+Test: `TestReviewT66hShowsARestartWithoutTheException`.
+
+### Finding 65: three new tests fail by chance
+
+On b35b9118 without any change, each alone 200 times on 4 cores: `TestStatusOfManyAttempts` fails **92 times** ("4 reads", "3 reads"), `TestStatusOfOtherControllers` 8, `TestStatusOfAnAnsweredAttempt` once. The node's own reader makes its first pass when its goroutine gets a turn, which may be in the middle of
+the test, and then puts its map over the one that the test had read. A daemon has one reader, so this is a fault of the tests only. But the quick set runs them.
+
+### The row 6h and the texts
+
+The row says what was built, and that `WayOut` has no caller; a search finds none. The configuration page has both kinds of stop. I compared the short head of part 15 with its text: it agrees, but for the disk (finding 62). The tables of parts 12 and 15 agree with the names in the code.
+
+### Conditions
+
+- **C63, due before the merge:** the three tests pass each time: they wait for the first pass of the reader, or run without it.
+- **C64, due in 6i, with C54:** the status takes no lock that is held over a sync, or gives up with its context and says that the answer store is busy. My tests turned round.
+- **C65, due in 6i, before a `D3` can be stored at a node that serves:** the needs of a newer answer and of a contradicted floor are their own; each restart names B's exception, or part 15 says why a held node has none; "see to the disk" says to keep it until its report is read.
+- **C66:** *in 6i* part 15 says that a retirement can be hidden, or it is no longer so. *Before `WayOut` has a caller, or T7 acts on such a refusal,* `worse` asks for the retirement too.
+
 ## Do the attacks notice anything?
 
 **Part 11.** Fourteen changes in a copy of c8a2f543. **The author's tests see all of them,** each in the package where the change is:
@@ -195,7 +282,15 @@ a count of its own for each right or for the role; a close without a count, or w
 **Part 12.** 31 changes in copies of 2145cc81. The author's tests see 25 of them, 23 in `normalnode`. **Three only mine see:** a phase frame that B takes without its right, an acceptance that waits when the stop comes and still leaves, and a right that B gives back before the step.
 **Nobody sees three,** and I found no harm in them: certificates learned without the right (the order is lost by then, or they are true), a stopped own write that does not say `Lost` itself (whoever watches the right says it), and a watch that a reset leaves behind (it stops a role whose right is gone anyway).
 
+**Part 13.** 16 changes in a copy of b35b9118. The author's tests see 15. **One only mine see:** `NOBODY_ASKS` that counts from the start although a controller asks. Mine see six in all.
+
 ## What ran
+
+Part 13, on 85edece4, my tests over b35b9118:
+
+- My tests two and three times with the race detector: pass. The author's tests of the status 200 times each: finding 65.
+- golangci-lint 2.15.0 on the lines that are new since ba69f72f, in the changed packages: nothing.
+- The quick set and `internal/normalnode` whole: by the author, not repeated.
 
 Part 12, on 227f135e, my tests over 2145cc81:
 
@@ -213,6 +308,7 @@ Part 11:
 
 ## Not checked
 
+- Part 13: a real disk that hangs, a real etcd, and how the status looks in a tool that prints it. While attempts are shown, the background reads share the client of the asks, and a new client waits for the reads that run; how long an ask can wait for that is C45, in 6i.
 - A real `D3` that stops these rights in a daemon: nothing asks before 6i.
 - A real send that hangs in a socket: my sends hang in the test network, and the limit is read, not measured.
 - `Recover` over a chain with an ordinary write of A's own: part 3 of 4d-4g. It refuses.
