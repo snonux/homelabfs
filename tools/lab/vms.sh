@@ -319,7 +319,8 @@ case "$action" in
         if stopped rocky; then
             admit_rocky_memory
             refuse_beside_rocky
-            vm start rocky
+            # One line, as the launch inventory knows it (docs/spec/Fence-store.md).
+            if stopped rocky; then vm start rocky; fi
         fi
         ;;
     start-lab)
