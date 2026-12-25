@@ -61,8 +61,13 @@ verified, and fails closed (`journal-prefix-check-failed`) on any difference,
 short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
 (default 5 minutes), also on an idle volume, and starts the next pass when the
 period ends. It holds no lock that a commit needs, except that it decides a
-missing file under sourceCut's read lock, after any commit in flight (a SEAL
-rename), for the time of one cursor read. The
+missing file under sourceCut's read lock, after any commit or trim in flight,
+for the time of one cursor read. A missing file is a failure if the cursor still
+names that very file, and only then: a SEAL may have renamed the segment since the
+check looked, and with `Storage.Trim` on a trim may have unlinked it, also one after
+the other. The check then goes on with the new name, or is done with a trimmed
+segment. A pass goes by the segments' first sequences, not by their place in the
+cursor, so a trim during a pass leaves out no segment that stays. The
 default is about 3.6 MB/s at the 1 GiB journal ceiling. Any read or open error,
 including a transient one, fails closed (the service stops; a restart verifies
 completely).
