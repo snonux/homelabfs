@@ -1,4 +1,4 @@
-Third look, b61413ca: PASS with conditions (at the end), none before the merge with the key off. Second look, 849fa1c6: PASS with conditions (at the end). First look, 77c9d83b: PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
+Fourth look, 0469c527: PASS with conditions (at the end), none before the merge with the key off. Third look, b61413ca: PASS with conditions (at the end), none before the merge with the key off. Second look, 849fa1c6: PASS with conditions (at the end). First look, 77c9d83b: PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
 
 # Independent review of fl5-old-workspaces 77c9d83b
 
@@ -280,3 +280,72 @@ whoever turns the key on later finds that it does not free them.
 
 Quick set on 6f72e053 against d490007b (the `main` that is merged in), 215 s: all passes but the changed tests and the package `internal/index`, where exactly H1 and H2 fail.
 A run against 849fa1c6 was cut off by my own limit of 230 s, because that base also takes in all that came from `main`. No full suite.
+
+---
+
+# Fourth look: 0469c527
+
+**Verdict: PASS with conditions, none of them before the merge.** H1 is cured, and the author's order is better than mine. **Tests:** branch
+`fl5-review-4-tests`, 060e9c43: `internal/daemoncli/fl5_review_4_test.go`. `TestReviewFl5dI1_*` is the finding and red. Linux, on a disk that refuses the
+rename of a removal. The starts of b61413ca are those of its own test binary, on the same volumes (`HFS_FL5_OLD`; without it the committed tests leave
+them out). What ZFS does at 0 bytes free is the user's measurement: rename and new file refused, unlink and `rmdir` allowed, the last-block cases passed, and with a snapshot a refusal with its reason.
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| J1 (I1) | The text says that a copy without its empty directories is not kept as evidence, and how to copy | before the key is on by default |
+| J2 | The text says what an older build makes of a half-removed workspace (below), and no longer that this has not run on ZFS | before the key is on by default |
+| D6 | One lab window with the key. ZFS with a snapshot is done | before the key is on by default |
+
+E1 and E2 of the third look are met.
+
+## Is their sign better in every case?
+
+**Yes for a removal, no for a copy.** With my order a death after the first objects leaves a workspace that is marked `STOPPED` or `WORKSPACE` and has lost files, and
+nothing says so. A person who looks at it takes it for what the daemon left. With theirs, one step that costs no space says it first, and that step is
+durable before anything of worth goes. My order also relied on the index to be asked again; theirs does that too, as the objects go before the index. The one
+case where mine is better is I1, because there the sign is missing and no removal ever began.
+
+## Finding
+
+**I1. Evidence that is put back without its empty directory is freed at once.** `progress` is always empty, and that is what some copies leave out: `rsync --prune-empty-dirs`, or a
+way through an object store or git. The whole workspace of a killed daemon, without `progress`, went beside the next daemon. b61413ca kept it through that daemon's life. Question 6 is still asked, but more mildly: a
+missing index or `data` counts as "already removed", where it was an error before. The text covers a person who removes `progress`, not a copy that loses it. It takes a copy under its
+own name with its marker, which the text already calls unsafe, so words are enough: keep the evidence outside `workspaces`, or remove its marker. `TestReviewFl5dI1_*`.
+
+## The attacks
+
+**A death at each change, then each kind of start.** A volume with one workspace that may go and one of a killed daemon. 31 deaths left the first one half removed. In none was a part gone
+with `progress` still there. The evidence beside it was whole after every death.
+
+- *This build, key on:* the rest goes, the evidence stays, all files are there.
+- *Key off:* nothing changes. The key turned on after that: the rest goes.
+- *b61413ca, with the key and then without, then this build again:* all files there, no part of the evidence taken, and the rest goes in the end.
+
+**What b61413ca makes of it.** It loses nothing, because the journal has all that went. But it misleads in two ways:
+
+- 8 of the 31 stay there for as long as that build runs, with an ERROR that they "cannot be compared with the journal": the index was gone, or `data`. They take little space by then.
+- A half-removed workspace of a killed daemon is **shown as evidence** ("it did not stop cleanly: evidence until ..."), although its objects are gone. Whoever looks into that kill
+  could take the missing files for its result.
+
+That is a matter of a downgrade with the key on, so a sentence is enough. This build's own log could help as well: with the key off it says that such a workspace "would go", and not that a part is gone already.
+
+**An `rmdir` that is not durable.** With each sync after it failing, two starts in a row removed `progress` and nothing else; with a disk that works the next one ended it.
+If the power takes the `rmdir` back, the workspace is whole and counts as whole; that is by reading, and the author's power cuts cover it.
+
+**`progress` missing for another reason.**
+
+- *Old builds:* each made it, and before fl5 nothing had a marker, so nothing of theirs is freed (by reading).
+- *A start that was killed before it made it:* it never served, and was free anyway.
+- *A person or a copy:* I1.
+- *Something in it:* after 40 files, serving and stopped, it was empty. Only the restart of the controlled runtime writes there, and that sets no marker (by reading). If something is in it, the `rmdir` refuses, and all stays.
+
+**Going on with a journal that has less than before.** The journal was put back to an older state after each death. In 31 cases the index was still there: two more starts took nothing more, and
+the workspace stayed as it was. In 8 the index had gone, and the rest went; it held nothing that a person could use. b61413ca did not ask again for `REMOVING`, so this is better than before.
+One thing cannot be seen any more, by reading: files that a killed daemon made after the last commit of its index were known by their directories only, and those go first. If the journal loses exactly those after
+the removal began, no error says so. The journal had them when the removal was decided, so the removal does not cause the loss.
+
+## Runs
+
+Quick set on 060e9c43 against b61413ca, 179 s: all passes but the changed tests, where exactly I1 fails. No full suite; no ZFS here.
