@@ -202,6 +202,12 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 // would show an empty view beside the data. The look is before the lock, since it reads,
 // and so before anything is touched: a refusal leaves the installed authority and its
 // sessions as they are, like a request that never came.
+//
+// With runs that is not so (C1 of the review of 4d-4d). The roles of the installed
+// authority go before the look and are fenced, for what they wrote behind it would be
+// missing in what the new authority begins from (beginRuns). A refusal then leaves the node
+// without any authority and without sessions, and says so. Only an install of the very
+// authority that runs touches nothing.
 func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
