@@ -345,7 +345,7 @@ the rule is here before one does.
 
 The repair cannot judge either safely. A disk, the origin's or a witness's, that has one of them for *any* journal is refused, and the refusal
 names the journal and the file (a resynced copy of another journal than the one in question makes the disk unreadable, with that reason:
-nothing on it has the frames that could have named the cut one). What was set aside stays for good. A resynced copy reads as a trimmed one once a later trim removed its anchor (`CompactAnchors`; by reading): it then counts frames that it never had, which can only refuse more. A rule that takes them needs the tool's own record of what it did. *Open, due before an emergency tool is wired into a command:* nothing but the witness format (5 since cl5) keeps an older binary's silence from reading as "found nothing".
+nothing on it has the frames that could have named the cut one). What was set aside stays for good. A resynced copy reads as a trimmed one once a later trim removed its anchor (`CompactAnchors`; by reading): it then counts frames that it never had, which can only refuse more. A rule that takes them needs the tool's own record of what it did. The witness format is 5 since cl5, so that the silence of an older binary, which looks for neither, is not read as "found nothing" (K6).
 
 **A cut last frame of another journal** is no finding, since it was never durable, but for
 what its bytes name. Two torn nodes would else refuse each other for good. The witness and the plan list each

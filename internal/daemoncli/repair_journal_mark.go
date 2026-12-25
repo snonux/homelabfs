@@ -17,8 +17,10 @@ import (
 // that is short"). A node that lost a frame of an old journal of its own never gets it back, and
 // the repair refuses that node for good, as an origin and as a witness. The mark says where the
 // journal ended, after every journal on the disk got the note of a loss. From then on the rule
-// leaves the marked journal out while it still ends there; the journals with a note stay as they
-// are. It sets no frame aside and makes no journal shorter.
+// leaves the marked journal out while it has not lost more, so that this node's own journals
+// that begin later can be repaired. The journals with a note stay as they are, and the marked
+// disk is no witness for a journal of another node (REVIEW-cl5.md, K1). The mark sets no frame
+// aside and makes no journal shorter. Nothing takes it back.
 
 // markLost marks this node's own journal with the UUID journal, whose last whole frame must be
 // endsAt. gone is the name of one that is gone whole, with endsAt 0.
@@ -51,10 +53,12 @@ func (j *stoppedJournal) markLost(ctx context.Context, journal, gone string, end
 		return fmt.Errorf("NOT done: %w. Run the command again: without its last file nothing counts as marked", err)
 	}
 	_, err = fmt.Fprintf(output, `marked: journal %s of this node ends at frame %d, and that is durable.
-%d journals are on this disk. Each has the note of a loss now, and its cut end, if it has
-or gets one, stays as it is for good. Journals that begin from now on can be repaired,
-while the marked journal still ends at frame %d. No frame was moved.
-`, journal, endsAt, len(noted), endsAt)
+%d journals have the note of a loss now: each that is on this disk, and the marked one. The
+cut end of each, if it has or gets one, stays as it is for good. Journals that this node
+begins from now on can be repaired, while the marked journal has not lost more. This node
+is no witness for a journal of another node any more, so the cut ends of the other nodes'
+journals stay as they are too. No frame was moved.
+`, journal, endsAt, len(noted))
 	return err
 }
 
