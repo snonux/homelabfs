@@ -1,6 +1,10 @@
 package storage
 
-import "git.buetow.org/homelabfs/internal/fsapi"
+import (
+	"context"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+)
 
 // PayloadUse bounds what the payload files take on disk, by the sizes of all objects, holes
 // included: now, and the most at once since the store was built or reopened.
@@ -57,4 +61,37 @@ func (s *Store) PayloadUse() PayloadUse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cat.totals.payload
+}
+
+// GivesBack is what a cut of the payload of an object to size gives back at least, counted no
+// further than enough: the blocks with data in the whole records behind the new end, or all of
+// them if nothing remains. ZFS keeps the record that the end is in at its size. The sums tell which
+// blocks have data; the disk is not asked, because ZFS says late what became free.
+func (s *Store) GivesBack(ctx context.Context, id fsapi.ObjectID, size, enough int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.readable(ctx); err != nil {
+		return 0, err
+	}
+	first := uint64(roundUp(size, payloadRecord) / BlockSize)
+	stored, err := s.groupsFrom(id, first/GroupBlocks)
+	if err != nil {
+		return 0, err
+	}
+	var back int64
+	for _, g := range stored {
+		if back >= enough {
+			break
+		}
+		recs, err := s.readGroups(id, g, g)
+		if err != nil {
+			return 0, err
+		}
+		for i, sum := range recs[g] {
+			if g*GroupBlocks+uint64(i) >= first && sum != (blockSum{}) {
+				back += BlockSize
+			}
+		}
+	}
+	return back, nil
 }

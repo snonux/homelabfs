@@ -31,7 +31,7 @@ import (
 // Each command may use some of them and must leave the rest (diskLine). A remove may use all
 // but the first: if others filled the disk, it is the client's only way out, and there are no
 // more removes than names. What can be repeated without end and gives nothing back, such as
-// cutting a file byte by byte, never gets into the part for the start (review of el5, F1).
+// cutting a file byte by byte or cutting holes, never gets into the part for the start (review of el5, F1).
 //
 // The bounds below are for a file system with blocks of 4 KiB, and for ZFS with records of
 // 128 KiB and no compression.
@@ -218,16 +218,25 @@ func (s *Service) admitDisk(ctx context.Context, line diskLine, cost diskCost) e
 }
 
 // planCost is the cost of a planned mutation that writes data: a frame holds it, and the
-// payload takes it too, also in a hole or anew over what is there.
-func planCost(p *plan, data int) diskCost {
+// payload takes it too, also in a hole or anew over what is there. A cut counts by the data
+// that is stored behind the new end, and not by the size (gl5, G1): one in a hole frees nothing.
+func (s *Service) planCost(ctx context.Context, p *plan, data int) (diskCost, error) {
 	c := diskCost{bytes: 2*int64(data) + commandDisk + createDisk, objects: int64(len(p.created))}
 	for id, o := range p.objects {
-		c.grows += storage.PayloadOf(o.Attr)
+		by := storage.PayloadOf(o.Attr)
 		if old, ok := p.original[id]; ok {
-			c.grows -= storage.PayloadOf(old.Attr)
+			by -= storage.PayloadOf(old.Attr)
 		}
+		if by < 0 {
+			back, err := s.applied.Store.GivesBack(ctx, id, o.Attr.Size, removeDisk)
+			if err != nil {
+				return c, err
+			}
+			by = max(by, -back)
+		}
+		c.grows += by
 	}
-	return c
+	return c, nil
 }
 
 // publishDisk copies the reserve for whoever asks. Only the worker calls it, and the start.
