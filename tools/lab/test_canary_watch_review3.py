@@ -4,7 +4,7 @@ and the cures of X1 to X10. No host.
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_watch_review3.py' -v
 
 A test marked expectedFailure states what should hold and does not yet; its
-number (Y1 to Y6) is the condition's in REVIEW-vk5.md, "Last look".
+number (Y1 to Y7) is the condition's in REVIEW-vk5.md, "Last look".
 """
 from pathlib import Path
 import os
@@ -183,6 +183,21 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         p = subprocess.run(['dash', '-s', '--', 'kill9', '--run', RUN, '--name', NAME, '--apply'], input=head + '\n' + (HERE / 'guestgate-f3.sh').read_text(),
                            env=self.env, capture_output=True, text=True, timeout=60)
         self.assertTrue(tw.alive(pid), p.stdout + p.stderr)
+
+    @gap
+    def test_a_signal_while_the_lock_is_made(self):
+        """Y7: SIGTERM (or a lost ssh session's SIGHUP) during `mkdir lock`: the trap runs when mkdir is done and before LOCKED=1.
+        The lock stays without a PID, which nobody ever removes: every action and the dead-man are shut out."""
+        real = shutil.which('mkdir', path='/usr/bin:/bin')
+        fake = self.r.bin / 'mkdir'
+        fake.write_text('#!/bin/sh\n%s "$@" || exit 1\ncase "$*" in */%s/lock) ! /bin/rm "$FAKE/term-once" 2>/dev/null || kill -TERM $PPID ;; esac\n' % (real, NAME))
+        fake.chmod(0o755)
+        (self.r.fake / 'term-once').touch()
+        until = time.time() + 5
+        while (self.r.fake / 'term-once').exists() and time.time() < until:
+            time.sleep(0.02)
+        time.sleep(1)
+        self.assertFalse((self.vol / 'lock').exists(), 'PID %s' % ((self.vol / 'lock/pid').read_text() if (self.vol / 'lock/pid').exists() else 'none'))
 
     def test_the_way_without_a_fault(self):
         self.beat()
