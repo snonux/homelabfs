@@ -237,6 +237,13 @@ func (w *powerWorld) cut(both bool) {
 func (w *powerWorld) boot(role int) {
 	w.t.Helper()
 	n := w.nodes[role]
+	for i, x := range w.nodes { // the others see its connections end
+		if id, ok := w.net.b.sessions[[2]int{min(i, role), max(i, role)}]; ok && i != role {
+			x.r.CloseSession(id)
+			delete(w.net.b.sessions, [2]int{min(i, role), max(i, role)})
+		}
+	}
+	w.net.settle() // no worker of a node that lives is on its way to the old carrier
 	_ = w.net.carriers[role].Close()
 	_ = n.r.Close()
 	w.disks[role].Crash()
@@ -386,7 +393,7 @@ func (w *powerWorld) torn(both bool) bool {
 	if err == nil {
 		return false // the same install again is no other one
 	}
-	if !errors.Is(err, ErrEarlierData) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "it is not the beginning of frame") && (!both || !strings.Contains(err.Error(), "was cut off")) {
+	if !errors.Is(err, ErrEarlierData) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "doubtful-disk: not read whole") && (!both || !strings.Contains(err.Error(), "was cut off")) {
 		w.t.Fatal(err)
 	}
 	return true
@@ -480,28 +487,34 @@ func TestRecoverAfterACutAtEachMessage(t *testing.T) {
 
 // The successor loses its power too, at each sync of its install, of the run that it goes on
 // with and of its next one. The first cut leaves the first rename early, in its middle or late.
+// B goes with one of the cuts, both or none: if it dies with the second alone, nothing but the
+// copy that the successor kept has what the first A had not synced.
 func TestRecoverAfterACutInTheRecovery(t *testing.T) {
-	for i, first := range []int{45, 75, 105} {
-		for _, both := range []bool{false, true} {
-			t.Run(fmt.Sprintf("first at %d, B too %v", first, both), func(t *testing.T) {
-				t.Parallel()
-				cuts(t, 2*i+1, func(at int) bool {
-					w := newPowerWorld(t, 92, vfs.Lose)
-					w.power[roleA].at = first
-					if w.begin() && w.work(1) {
-						t.Fatal("the first life has no such sync")
-					}
-					w.cut(both)
-					w.power[roleA].at = at
-					if w.begin() && w.work(2) {
-						return false
-					}
-					w.cut(both)
-					w.finish()
-					return true
-				})
+	for i, x := range []struct {
+		first      int
+		one, other bool
+	}{{45, false, false}, {75, false, true}, {105, false, true}, {45, true, true}, {75, true, false}, {105, true, true}} {
+		t.Run(fmt.Sprintf("first at %d, B too %v and %v", x.first, x.one, x.other), func(t *testing.T) {
+			t.Parallel()
+			kept := 0
+			cuts(t, i+1, func(at int) bool {
+				w := newPowerWorld(t, 92, vfs.Lose)
+				w.power[roleA].at = x.first
+				if w.begin() && w.work(1) {
+					t.Fatal("the first life has no such sync")
+				}
+				w.cut(x.one)
+				w.power[roleA].at = at
+				if w.begin() && w.work(2) {
+					return false
+				}
+				w.cut(x.other)
+				w.finish()
+				kept += len(w.kept)
+				return true
 			})
-		}
+			t.Logf("%d copies kept", kept)
+		})
 	}
 }
 
