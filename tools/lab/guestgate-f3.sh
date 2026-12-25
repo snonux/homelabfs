@@ -52,8 +52,13 @@
 JOURNAL_LOGICAL=16777216
 
 # others: a process that serves this volume's config, by the process list.
-# shellcheck disable=SC2009 # pgrep has no fixed-string match
-others() { ps -ax -ww -o command= | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep; }
+# A process list that fails or is empty is no reading, and never "no other"
+# (review vk5, Z1): 1, and nothing is printed.
+others() {
+	# shellcheck disable=SC2009 # pgrep has no fixed-string match
+	ol=$(ps -ax -ww -o command=) && [ -n "$ol" ] || return 1
+	printf '%s\n' "$ol" | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep || true
+}
 
 # meant N: a tool ended lifetime N, or was about to: nfs7-serve.sh and kill9 write
 # that into the journal before they send a signal.
@@ -127,7 +132,8 @@ kill9() {
 		sleep 0.1
 		i=$((i + 1))
 	done
-	[ -z "$(others)" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
+	o=$(others) || { journal "result kill9 rc=1"; fail "the process list gave no answer: whether another nfs-serve of $VOL runs is not known; its admin socket stays"; }
+	[ -z "$o" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
 	sock=$VOL/control/admin-$id.sock
 	[ ! -S "$sock" ] || rm "$sock"
 	journal "result kill9 rc=0"
