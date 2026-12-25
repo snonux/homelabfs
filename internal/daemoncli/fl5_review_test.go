@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -253,17 +254,17 @@ func TestReviewFl5TheMarkerAfterAFailure(t *testing.T) {
 	c := trimVolume(t)
 	c.EnableTestHooks = true
 	var took []time.Duration
-	for range 10 {
+	for i := range 10 {
 		l := openVolumeWith(t, c, nfsDefault)
 		marker := filepath.Join(workspacesDir(c), currentOf(l), oldspace.Marker)
 		l.faults.journalBeforeSync.Store(true)
-		if code := request(t, l, fsapi.Command{Operation: fsapi.Mkdir, Parent: l.service.FrontendInfo().Root, Name: "lost", Mode: 0o700}).Code; code == fsapi.OK {
+		if code := request(t, l, fsapi.Command{Operation: fsapi.Mkdir, Parent: l.service.FrontendInfo().Root, Name: "lost" + strconv.Itoa(i), Mode: 0o700}).Code; code != fsapi.IO {
 			t.Fatal("the fault did nothing")
 		}
 		at := time.Now() // the client has its answer
 		for present(marker) {
 			if time.Since(at) > 5*time.Second {
-				t.Fatal("the marker stays")
+				t.Fatalf("the marker stays; the service is %v, %+v", l.service.State(), l.service.Status().WaitReason)
 			}
 		}
 		l.old.work.Wait()
