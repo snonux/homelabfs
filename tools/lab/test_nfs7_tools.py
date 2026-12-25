@@ -38,7 +38,9 @@ RUN = 'nfs7-20261218-r1'
 LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
 COMMON = {
     'sha256': LOG + 'sha256sum "$2" | cut -d" " -f1',
-    'sysctl': LOG + 'cat "$FAKE/forwarding"',
+    # kern.boottime is nfs7-serve.sh's, for when a process began (the proof before a signal); not logged.
+    'sysctl': 'if [ "$*" = "-n kern.boottime" ]; then echo "{ sec = $(cat "$FAKE/boot" 2>/dev/null || echo 1700000000), usec = 0 } x"; exit 0; fi\n'
+              + LOG + 'cat "$FAKE/forwarding"',
     'pfctl': LOG + 'case "$2" in info) cat "$FAKE/pf";; *) :;; esac',
     'sleep': 'exec /bin/sleep "$(awk -v s="$1" "BEGIN {print (s > 0.2) ? 0.2 : s}")"',
 }
@@ -1274,6 +1276,77 @@ class Serve(unittest.TestCase):
         journal = (self.rundir / 'serve.journal').read_text()
         self.assertIn('intent USR1', journal)
         self.assertIn('result USR1 rc=0', journal)
+
+    def proof_broken(self, how):
+        """A started lifetime whose daemon, or what is written down of it, is no longer what the proof wants."""
+        life = self.vol / 'life-1'
+        if how == 'on the host':
+            (self.r.fake / 'ps-jid').write_text('0\n')
+        elif how == 'another jail':
+            (self.r.fake / 'ps-jid').write_text('7\n')
+        elif how == 'begun at another time':
+            (life / 'server.since').write_text('%d\n' % (int((life / 'server.since').read_text()) + 5))
+        elif how == 'no start written down':
+            (life / 'server.since').unlink()
+        elif how == 'a start that is no number':
+            (life / 'server.since').write_text('soon\n')
+        elif how == 'the boot time cannot be read':
+            (self.r.fake / 'boot').write_text('x\n')
+        elif how == 'a process of the host with the same words':
+            # `alive` takes it for the daemon: its command line has "nfs-serve --config" and the config. It is in
+            # no jail, did not begin when the daemon did, and no homelabfs of this run is its program.
+            p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'nfs-serve', '--config',
+                                  '/var/tmp/hfs-nfs7-%s/w6/config.json' % RUN], start_new_session=True)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            (life / 'server.pid').write_text('%d\n' % p.pid)
+            return p
+        return None
+
+    def test_no_signal_without_the_proof(self):
+        """Review vk5, X1 (Paul, 2026-12-26): f3 runs a production VM. Before SIGUSR1, SIGUSR2, SIGQUIT and SIGTERM
+        one ps call must show the PID begun when it was written down, in the run's jail, of this user, with this
+        run's command line. Whatever differs or cannot be read: REFUSED, and nothing is sent."""
+        for how in ('on the host', 'another jail', 'begun at another time', 'no start written down', 'a start that is no number',
+                    'the boot time cannot be read', 'a process of the host with the same words'):
+            with self.subTest(how=how):
+                self.reap()
+                shutil.rmtree(self.vol, True)
+                for f in ('ps-jid', 'boot', 'homelabfs.log'):
+                    (self.r.fake / f).unlink(missing_ok=True)
+                self.init()
+                self.start()
+                (self.vol / 'deadman.stop').write_text('the test signals alone\n')
+                daemon = int((self.vol / 'life-1/server.pid').read_text())
+                self.addCleanup(lambda pid=daemon: alive(pid) and os.kill(pid, 15))
+                other = self.proof_broken(how)
+                for args in (('fail',), ('hold',), ('hung',), ('stop', '--pin', 'clear')):
+                    p = self.sv(*args, '--apply')
+                    self.assertEqual(p.returncode, 2, (args, p.stdout + p.stderr))
+                    self.assertIn('is not proved to be this run\'s own process at this moment', p.stderr)
+                time.sleep(0.3)
+                self.assertEqual(self.log().count('USR') + self.log().count('TERM') + self.log().count('QUIT'), 0, self.log())
+                self.assertTrue(alive(daemon))
+                if other:
+                    self.assertIsNone(other.poll(), 'the process of the host got a signal')
+
+    def test_the_proof_holds_for_the_run_s_own_daemons(self):
+        """The four signals reach the run's own daemon, and SIGTERM the supervisor of a refuse-all lifetime."""
+        self.init()
+        self.start()
+        self.assertRegex((self.vol / 'life-1/server.since').read_text(), r'^\d+\n$')
+        for args in (('hold',), ('fail',)):
+            self.assertEqual(self.sv(*args, '--apply').returncode, 0)
+        p = self.sv('stop', '--apply', '--pin', 'held', '--then-refuse-all')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex((self.vol / 'life-2/supervisor.since').read_text(), r'^\d+\n$')
+        (self.r.fake / 'ps-jid').write_text('0\n')
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual((p.returncode, 'is not proved' in p.stderr), (2, True), p.stdout + p.stderr)
+        (self.r.fake / 'ps-jid').unlink()
+        p = self.sv('stop', '--apply', '--pin', 'clear')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(self.log(), r'USR2 \d+\n(.*\n)*USR1 \d+\n(.*\n)*TERM \d+\n(.*\n)*TERM \d+')
 
     def test_stop_refused_while_pinned(self):
         self.init()

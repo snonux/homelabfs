@@ -78,6 +78,7 @@ daemon's memory stays in use, and that is the time in which the host can still r
 **The heartbeat rests on a fresh answer** (W4, W5). The daemon is asked last in a look, and no heartbeat is given on
 an answer older than 30 s. "No heartbeat for 120 s" ends the run only if nobody else gave one either: the watcher
 reads the age of the volume's `heartbeat` file, so the driver's heartbeat at the start of F1's new lifetime counts.
+One of a time more than 5 s ahead is not fresh (X2). The driver gives heartbeats only in `start`, never in a loop.
 
 ## Not known
 
@@ -120,10 +121,30 @@ lifetime, so a step makes no new daemon there either.
 **A watcher that ends says why and acts** (W1, W8). It tries at up to 12 looks, 10 s apart: no daemon alive, or the
 dead-man has fired: nothing to do, and said. The PID is proven: `nfs7-serve.sh fail`, with 60 s for it. If the tool
 cannot (the volume's lock is held by a call that hangs or died), **the second way**: the watcher sends SIGUSR1
-itself, to that one PID, proven again right before, and only to a run lifetime whose ready line has
+itself, to that one PID, proved right before (below), and only to a run lifetime whose ready line has
 `fail_for_good` (without it the signal would end the process). It takes no lock and touches nothing else. If the PID
-is not proven in all 12 looks (another process has it), no signal goes anywhere: `watcher/not-ended` says so, `status`
+is not proved in all 12 looks (another process has it), no signal goes anywhere: `watcher/not-ended` says so, `status`
 shows `NOTENDED`, the exit status is 1, and the dead-man acts at its time.
+
+**The proof before a signal** (review vk5, X1; Paul, 2026-12-26). f3 runs a production VM, so no signal may reach a
+process that is not proved to be this run's daemon at that moment. One call, right before the signal,
+`ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p PID,SELF`, must show all of this, and the tool's
+own shell beside it (so a `ps` that failed is not read as an answer):
+
+| What | Compared with |
+|---|---|
+| the start in seconds since boot (time since boot less `etimes`) | what was written down at the lifetime's first look (`watcher/daemon.seen`), within 2 s; `lstart` does not count here |
+| the jail (`jid`) | `jls -j hfsnfs7 jid`, and that jail's root is the run's directory |
+| the user (`uid`) | the tool's own (`id -u`) |
+| the command line | the run's binary, `nfs-serve --config`, and this volume's config, as the jail names them |
+
+A PID of 0 or 1, the tool's own, or a reading that fails: no signal. The same rule holds for **every signal of
+`nfs7-serve.sh`** (`fail`, `hold`, the dead-man's SIGQUIT, `stop`): they all go through its `send`, which calls the
+same proof with the start that `start` wrote into the lifetime (`server.since`). The supervisor of a refuse-all
+lifetime is `daemon(8)` on the host with a title of its own: it is proved by its child, which is the daemon as above
+and names it as its parent in the same call. A test finds a `kill` without that proof in either tool
+(`no_proof`). **What is left:** the moment between the `ps` call and the signal, some milliseconds, in which the PID
+would have to end and be given to another process; a shell has no way to close that.
 
 ## One watcher
 
@@ -175,7 +196,15 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 - `swapinfo -k` has the header with `1K-blocks`, and a `Total` line with two devices.
 - `timeout 2 sleep 30` ends after 2 s with a status that is not 0; `date -u -r EPOCH` works.
 - `daemon -f -p FILE -o FILE` starts a process that lives after its starter's session is gone.
-- With `--step-clock`, by hand and as root only (W1; 34 checks then): it steps the clock 7 s forward and, seconds
+- The proof's `ps` call gives six columns to this user, root or not; the watcher's `proved` refuses its own shell and
+  PID 1; and a watcher whose `fail` is refused sends **no signal** to a daemon that is in no jail of the run, says so
+  and leaves with `watcher/not-ended`.
+- A PID over `kern.pid_max` (99999) makes `ps` refuse the whole call: "not known", never "gone" (seen on 15.1).
+- With `--jail`, by hand and as root only (38 checks then): it makes a jail of its own name at `/`, starts one process
+  in it with a daemon's command line, and asks whether `ps -o jid` shows that jail, to root and to `nobody`, and
+  whether `proved` takes it and refuses the same command on the host, another start and another volume; then it
+  removes the jail, also when it is ended in between.
+- With `--step-clock`, by hand and as root only (W1; 39 checks then): it steps the clock 7 s forward and, seconds
   later, 7 s back, each at the edge of a second, so the clock is right again within about a tenth of a second; ended in
   between, it steps back first; if something else set the clock meanwhile, it leaves it and says so. It asks whether
   `kern.boottime` moves with the step, whether `lstart` does (a note), whether the start since boot stays, and whether
@@ -183,9 +212,11 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 - Not in the script, for f3 only: the real `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)`
   under an `ssh` that is cut; `/bin/kill -USR1` to the real daemon.
 
-**Not yet run on a FreeBSD** (built after the VM's 23 of 23): everything with `etimes`, the dead-man's command line,
-and `--step-clock`. Please run `sh tools/lab/canary-watch-vm.sh` and, as root, `sh tools/lab/canary-watch-vm.sh
---step-clock` again.
+**Run on FreeBSD 15.1** at `d7a67067` (Paul, 2026-12-26): 25 of 25 as root and as nobody, 34 of 34 with
+`--step-clock`: a step moves `lstart` and `kern.boottime`, not the start since boot. **Not yet run there:** the
+proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, and `--jail`. Please run
+`sh tools/lab/canary-watch-vm.sh` as nobody and as root, and as root `sh tools/lab/canary-watch-vm.sh --jail
+--step-clock`.
 
 ## Found on the way: the dead-man failed a healthy volume
 
@@ -196,6 +227,12 @@ every 5 s for 24 hours it would have ended a real canary more often than not. Cu
 three writers: the heartbeat is written beside and renamed into place (`beat`), each writer with a temporary file of
 its own (`heartbeat.new.PID`; review vk5, W9: the driver and the watcher both write). No output of it changed. Its own tests
 (`test_nfs7_tools.py`, 112) pass; that tool has an independent review, which this change needs too.
+
+More changes there after the second look (X1, X7, X8, X10): every signal goes through `send` and its proof (above);
+`start` writes `server.since` or `supervisor.since` and fails if it cannot (a lifetime of an older copy has none and
+gets no signal: stop it with the copy that started it); the tick without the lock leaves a volume with
+`deadman.stop` alone; `launch` makes no `current` for a lifetime whose directory could not be made; `jail-gone` is
+written with `touch`, so a full disk does not end the dead-man; `ps -ww` for the command line.
 
 A second change there (review vk5, W8): when the dataset is full, `mkdir` of the volume's lock fails though nobody
 holds it, and the dead-man skipped every look. It now probes with a second directory; if that cannot be made either,

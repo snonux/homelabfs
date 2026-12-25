@@ -40,7 +40,6 @@ class OwnSignal(tw.Played):
         self.program(serve, text.replace('\nfail) ', '\nfail) [ -e "$FAKE/meanwhile" ] || { : >"$FAKE/meanwhile"; %s; }; ' % sh, 1))
         (self.fake / 'used').write_text('%d\n' % (3 << 30))
 
-    @gap
     def test_a_foreign_process_with_the_same_lstart(self):
         """X1: the daemon died, its PID was used again an hour later, and the clock went back an hour: `lstart` is the
         same to the second, and that alone is enough for same_start. nfs7-serve.sh reads the command line before each
@@ -71,7 +70,6 @@ class OwnSignal(tw.Played):
 
 
 class Guard(tw.Played):
-    @gap
     def test_a_heartbeat_of_a_time_to_come(self):
         """X2: the watcher died, the clock went back 900 s, a new watcher starts, the daemon does not answer. The file says
         900 s from now: the dead-man waits 1020 s, and since W5 the watcher takes it for a fresh one too."""
@@ -244,7 +242,6 @@ class DeadMan(tw.Real):
         (self.vol / 'lock/pid').write_text('%d\n' % pid)
         self.addCleanup(shutil.rmtree, self.vol / 'lock', True)
 
-    @gap
     def test_a_released_volume_on_a_full_dataset(self):
         """X7: `release` made deadman.stop, and the disk is full before the next tick. The tick without the lock does not look
         for deadman.stop: the healthy daemon that the dead-man had to leave alone gets SIGUSR1."""
@@ -254,7 +251,6 @@ class DeadMan(tw.Real):
             (self.vol / name).touch()
         self.assertIsNone(self.failed_within(tw.DEADMAN + 4), 'a released, healthy daemon was failed')
 
-    @gap
     def test_refuse_all_that_cannot_be_started(self):
         """X8: no daemon, and the disk is full: `launch` goes on although mkdir failed (set -e does not hold behind ||):
         `current` names a lifetime that does not exist, and nobody finds the one that ran."""
@@ -300,7 +296,6 @@ class DeadMan(tw.Real):
         self.addCleanup(shutil.rmtree, self.vol / 'lock', True)
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 4))
 
-    @gap
     def test_the_jail_is_gone_and_nothing_can_be_written(self):
         """X8: `: >file` that fails ends a POSIX shell, `|| true` or not: the dead-man dies. (deadman.fired was changed to `touch`
         for that; jail-gone was not.) When the jail is back nobody guards it."""

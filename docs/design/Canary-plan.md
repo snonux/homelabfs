@@ -330,6 +330,8 @@ Open points, each with the safest default taken. A review may change them.
 | D56 | The heartbeat and the daemon's answer (CN7, W4, W5) | the daemon is asked last; no heartbeat on an answer older than 30 s; "late" only if the volume's heartbeat file is 120 s old too |
 | D57 | The evaluator's output (CN6, W12) | a reason once with its number; 20 of a kind in a part, and the number of the others |
 | D58 | `driver.log`, `reviewed/`, `taken.list` (CN6, W11) | the log's last line names the run and no line another; an unnamed file under `reviewed/` and a taken file that is missing are `INCONCLUSIVE` |
+| D59 | A signal on f3 (CN7 and `nfs7-serve.sh`, review vk5 X1; Paul, 2026-12-26) | only after one `ps` call shows the PID's start since boot, jail, user and command line of this run; any reading that fails: no signal; in both tools |
+| D60 | A heartbeat of a time to come (CN7, X2) | more than 5 s ahead is not fresh |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

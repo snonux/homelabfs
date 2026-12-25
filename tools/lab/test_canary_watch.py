@@ -41,10 +41,12 @@ NAME = 'w6'
 TOOL = HERE / 'canary-watch.sh'
 START = te.T0 + 1810
 BOOT = START - 5000
-PID = 5004242  # above any pid_max: no real process of the test machine has it
-DEADMAN_PID = 5004300
+PID = 54242  # above this machine's pid_max (32768), so no real process has it; FreeBSD's is 99999 (PS)
+DEADMAN_PID = 54300
 SINCE = 5000 - 610  # when the fake daemon began, in seconds since the played boot
 BEGAN = 'Thu Dec 24 00:20:00 2026'
+# The daemon's command line as f3's ps shows it: jexec keeps the PID, the paths are the jail's.
+COMMAND = '/var/tmp/hfs-nfs7-%s/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-%s/%s/config.json --disposable-validation\n' % (RUN, RUN, NAME)
 MIB = 1 << 20
 GIB = 1 << 30
 BASE = '/var/tmp'  # where the other canary tests work; btrfs on the test machines
@@ -92,17 +94,41 @@ exec "$@"'''
 # ps as the watcher asks it. A PID with a file FAKE/lstart-PID began then, by the played clock; etimes is
 # the clock less that, as FreeBSD's ps computes it (so a step that moves the clock, the boot time and
 # lstart together leaves it). A real PID began 4000 + PID % 1000 seconds after the played boot.
+# The proof before a signal asks pid, ppid, etimes, jid, uid and command in one call: the fake daemon is in
+# jail 1 (FAKE/jid-PID says another), of this user (FAKE/uid-PID), with the run's command line (FAKE/command-PID).
+# FreeBSD's ps refuses the whole call for a PID over kern.pid_max, 99999 ("process id too large"; seen on Paul's
+# FreeBSD 15.1): so does this one.
 PS = '''case "$*" in
-"-o pid= -o state= -o etimes= -o lstart= -p "* | "-o pid= -o state= -o command= -p "*) ;;
+"-o pid= -o state= -o etimes= -o lstart= -p "* | "-ww -o pid= -o state= -o command= -p "*) ;;
+"-ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "*) ;;
 *) echo "ps $*" >>"$FAKE/forbidden"; exit 64 ;;
 esac
 [ ! -e "$FAKE/ps-fails" ] || exit 1
+for last; do :; done
+for p in $(echo "$last" | /usr/bin/tr , " "); do
+	[ "$p" -le 99999 ] || { echo "ps: $p: process id too large" >&2; exit 1; }
+done
+if [ "$5" = ppid= ]; then
+	echo "$*" >>"$FAKE/proofs"
+	[ ! -e "$FAKE/proof-fails" ] || exit 1
+	c=$(/bin/cat "$FAKE/clock") b=$(/bin/cat "$FAKE/boot") u=$(/usr/bin/id -u)
+	for p in $(echo "$last" | /usr/bin/tr , " "); do
+		if [ -f "$FAKE/lstart-$p" ]; then
+			l=$(/bin/cat "$FAKE/lstart-$p")
+			[ -n "$l" ] || continue
+			echo "$p 1 $((c - $(/bin/date -u -d "$l" +%s))) $(/bin/cat "$FAKE/jid-$p" 2>/dev/null || echo 1) $(/bin/cat "$FAKE/uid-$p" 2>/dev/null || echo "$u") $(/bin/cat "$FAKE/command-$p" 2>/dev/null || /bin/cat "$FAKE/command")"
+		elif [ -n "$(/bin/ps -o pid= -p "$p" 2>/dev/null)" ]; then
+			echo "$p 1 $((c - b - 4000 - p % 1000)) 0 $u $(/bin/ps -o command= -p "$p")"
+		fi
+	done
+	exit 0
+fi
 case "$*" in *command=*) ;; *) [ ! -e "$FAKE/ps-slow" ] || echo "$(($(/bin/cat "$FAKE/clock") + $(/bin/cat "$FAKE/ps-slow")))" >"$FAKE/clock" ;; esac
 c=$(/bin/cat "$FAKE/clock") b=$(/bin/cat "$FAKE/boot")
 for last; do :; done
 for p in $(echo "$last" | /usr/bin/tr , " "); do
 	real=$(/bin/ps -o state= -p "$p" 2>/dev/null | /usr/bin/tr -d " ")
-	if [ "$6" = command= ]; then
+	if [ "$7" = command= ]; then
 		if [ -f "$FAKE/command-$p" ]; then echo "$p S $(/bin/cat "$FAKE/command-$p")"; elif [ -n "$real" ]; then echo "$p $real $(/bin/ps -o command= -p "$p")"; fi
 	elif [ -f "$FAKE/lstart-$p" ]; then
 		l=$(/bin/cat "$FAKE/lstart-$p")
@@ -120,6 +146,12 @@ ZFS = '''[ "$1 $2 $3 $4 $5" = "get -Hp -o value used" ] || { echo "zfs $*" >>"$F
 [ ! -e "$FAKE/zfs-fails" ] || exit 1
 /bin/cat "$FAKE/used"'''
 DAEMON = 'echo "daemon $*" >>"$FAKE/daemons"'
+JLS = '''[ ! -e "$FAKE/jls-fails" ] || exit 1
+case "$*" in
+"-j hfsnfs7 jid") /bin/cat "$FAKE/jail-jid" ;;
+"-j hfsnfs7 path") /bin/cat "$FAKE/jail-path" ;;
+*) echo "jls $*" >>"$FAKE/forbidden"; exit 64 ;;
+esac'''
 SERVE = '''#!/bin/sh
 V=$(dirname "$0")/../%s
 case $1 in
@@ -143,6 +175,13 @@ def flag(value):
     return 'true' if value else 'false'
 
 
+def no_proof(code, kill):
+    """The lines of shell CODE that send a signal (the form KILL) and do not come right after the proof."""
+    lines = code.splitlines()
+    return [l for i, l in enumerate(lines) if re.search(kill, l) and not re.match(r'\s*proved "\$[A-Za-z0-9]+" .*\|\|', lines[i - 1])
+            and not (lines[i - 1].lstrip().startswith('{ note "no signal') and re.match(r'\s*proved "\$[A-Za-z0-9]+" .*\|\|$', lines[i - 2]))]
+
+
 class Played(unittest.TestCase):
     """The watcher's looks under a played clock."""
 
@@ -157,7 +196,7 @@ class Played(unittest.TestCase):
         for d in (self.fake, self.bin, self.rundir / 'bin', self.vol, self.w / 'metrics'):
             d.mkdir(parents=True)
         fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS, 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON,
-                 'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"', 'kill': KILL}
+                 'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"', 'kill': KILL, 'jls': JLS}
         fakes.update({n: 'exec %s "$@"' % shutil.which(n, path='/usr/bin:/bin') for n in WRAPPED})
         for name, body in fakes.items():
             self.program(self.bin / name, '#!/bin/sh\n' + COUNT + body + '\n')
@@ -177,6 +216,9 @@ class Played(unittest.TestCase):
         (self.fake / ('lstart-%d' % PID)).write_text(BEGAN + '\n')
         (self.vol / 'deadman.pid').write_text('%d\n' % DEADMAN_PID)
         (self.fake / ('command-%d' % DEADMAN_PID)).write_text('/bin/sh %s/bin/nfs7-serve.sh deadman --run %s --name %s --apply\n' % (self.rundir, RUN, NAME))
+        (self.fake / 'jail-jid').write_text('1\n')
+        (self.fake / 'jail-path').write_text('%s\n' % self.rundir)
+        (self.fake / 'command').write_text(COMMAND)
         (self.fake / 'used').write_text('%d\n' % (1 << 30))
         self.history(2500)
         self.swap(0)
@@ -746,7 +788,7 @@ class Identity(Played):
         self.assertIn('no signal', self.log())
 
     def test_the_script_sends_one_signal_to_one_pid(self):
-        """The only signal of its own is SIGUSR1 to $PID in own_signal, after `identity` said yes there."""
+        """The only signal of its own is SIGUSR1 to $PID in own_signal, right after `proved` there (review vk5, X1)."""
         text = TOOL.read_text()
         code = '\n'.join(l.split(' # ')[0] for l in text.splitlines() if not l.lstrip().startswith('#'))
         for word in ('kill', 'pkill', 'pgrep', 'killall', 'pfctl', 'zfs set', 'zfs destroy', 'zfs inherit', 'vm ', 'bhyve', 'ssh', 'service '):
@@ -756,8 +798,75 @@ class Identity(Played):
         self.assertEqual(re.findall(r'.*\$KILL.*', code), ['\t"$KILL" -USR1 "$PID" 2>>"$W/watcher.log" || { note "SIGUSR1 to PID $PID failed"; return 1; }'])
         own = code[code.index('\nown_signal() {'):]
         own = own[:own.index('\n}\n')]
-        self.assertLess(own.index('identity\n\t[ "$SAME" = yes ] || {'), own.index('"$KILL"'))
         self.assertIn('\nKILL=/bin/kill\n', code)
+        self.assertEqual(no_proof(code, r'"\$KILL" '), [])
+        self.assertEqual(no_proof(code.replace('proved "$PID" "${since%%|*}" ||', 'true ||'), r'"\$KILL" '), [own.splitlines()[-2]])
+
+    def test_every_signal_of_nfs7_serve_follows_its_proof(self):
+        """The same rule for the tool that the watcher calls (Paul, 2026-12-26): `kill -0` asks only; every other
+        kill is the one in `send`, right after `proved`; and nothing else can signal."""
+        code = '\n'.join(l.split(' # ')[0] for l in (HERE / 'nfs7-serve.sh').read_text().splitlines() if not l.lstrip().startswith('#'))
+        for word in ('pkill', 'killall', 'kill -9', 'kill -KILL', 'service ', 'jail -r', 'jexec "$JAIL" kill'):
+            self.assertNotIn(word, code)
+        kills = [l.strip() for l in re.findall(r'.*\bkill\b.*', code) if not re.search(r'\bkill -0 "\$', l) and 'no SIGKILL' not in l]
+        self.assertEqual(kills, ['cmd kill "-$1" "$2"'])
+        self.assertEqual(no_proof(code, r'cmd kill '), [])
+        self.assertEqual(no_proof(code.replace('proved "$2" "$3" "${4-}" ||', 'true ||'), r'cmd kill '), ['\tcmd kill "-$1" "$2"'])
+        self.assertEqual(sorted(set(re.findall(r'\bsend ([A-Z"$1]+) ', code))), ['"$1"', 'QUIT', 'TERM'])
+        for text, form in ((code, r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1\$\{3:\+,\$3\},\$\$"'),
+                           (TOOL.read_text(), r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1,\$\$"')):
+            self.assertEqual(len(re.findall(r'ps -ww -o ' + form, text)), 1)
+
+    def test_the_watchers_own_signal_needs_every_part_of_the_proof(self):
+        """Review vk5, X1: the start since boot, the jail, the user and the command line with the run's own paths,
+        in one ps call right before the signal. Whatever differs or cannot be read: no signal, ever."""
+        good = COMMAND.strip()
+        for what, sh, sent in (
+                ('all of it', ':', True),
+                ('a bhyve', 'echo "bhyve: rocky (bhyve)" >"$FAKE/command-%d"' % PID, False),
+                ('another run', 'echo "%s" >"$FAKE/command-%d"' % (good.replace(RUN, 'canary-20261224-r2'), PID), False),
+                ('another volume', 'echo "%s" >"$FAKE/command-%d"' % (good.replace('/%s/config.json' % NAME, '/w7/config.json'), PID), False),
+                ('refuse-all is this run\'s too', 'echo "%s --refuse-all" >"$FAKE/command-%d"' % (good, PID), True),
+                ('no nfs-serve', 'echo "%s" >"$FAKE/command-%d"' % (good.replace('nfs-serve', 'nfs-status'), PID), False),
+                ('the words in another order', 'echo "sh -c echo nfs-serve --config x %s" >"$FAKE/command-%d"' % (good.split()[0], PID), False),
+                ('on the host', 'echo 0 >"$FAKE/jid-%d"' % PID, False),
+                ('another jail', 'echo 2 >"$FAKE/jid-%d"' % PID, False),
+                ('another user', 'echo 12345 >"$FAKE/uid-%d"' % PID, False),
+                ('the jail is gone', ': >"$FAKE/jls-fails"', False),
+                ('the jail of another run', 'echo /var/tmp/hfs-nfs7-other >"$FAKE/jail-path"', False),
+                ('a jail without a number', 'echo x >"$FAKE/jail-jid"', False),
+                ('ps fails', ': >"$FAKE/proof-fails"', False),
+                ('begun 3 s later', '/bin/sed -i "s/|%d|/|%d|/" "$W/daemon.seen"' % (SINCE, SINCE - 3), False),
+                ('begun 2 s later', '/bin/sed -i "s/|%d|/|%d|/" "$W/daemon.seen"' % (SINCE, SINCE - 2), True),
+                ('no start written down', '/bin/sed -i "s/|%d|/||/" "$W/daemon.seen"' % SINCE, False)):
+            with self.subTest(what):
+                self.setUp()
+                (self.fake / 'fail-refused').touch()
+                (self.fake / 'used').write_text('%d\n' % (3 << 30))
+                serve = self.rundir / 'bin/nfs7-serve.sh'
+                self.program(serve, serve.read_text().replace('\nfail) ', '\nfail) %s; ' % sh, 1))
+                self.watch(40)
+                self.assertEqual(sorted({k for k, _ in self.kills()}), ['-USR1 %d' % PID] if sent else [], self.log())
+                self.assertEqual((self.w / 'not-ended').exists(), not sent)
+                if not sent:
+                    self.assertIn('no signal: PID %d is not' % PID, self.log())
+                self.assertHarmless()
+
+    def test_one_ps_call_right_before_each_signal(self):
+        (self.fake / 'fail-refused').touch()
+        (self.fake / 'kill-fails').touch()
+        (self.fake / 'used').write_text('%d\n' % (3 << 30))
+        self.watch()
+        self.assertEqual(len((self.fake / 'proofs').read_text().splitlines()), len(self.kills()))
+        self.assertEqual(len(self.kills()), 12)
+
+    def test_ps_refuses_a_pid_over_freebsds_limit(self):
+        """Seen on FreeBSD 15.1: one PID over kern.pid_max (99999) and ps answers nothing for the whole call. The
+        watcher reads that as "not known", never as "gone"."""
+        (self.vol / 'deadman.pid').write_text('99999999\n')
+        self.watch(60)
+        self.assertIn('the dead-man of the volume was not seen', self.log())
+        self.assertEqual((self.beats(), self.fails(), self.ended()), ([], [], ''))
 
     def test_a_tool_that_cannot_fail_the_volume_and_the_watchers_own_signal(self):
         """Review vk5, W8: the volume's lock is held, so nfs7-serve.sh fail gives up. The watcher's own signal goes
@@ -1440,7 +1549,26 @@ class Real(unittest.TestCase):
 
 VM_FAKES = {
     'uname': '[ "$*" = "-s" ] && cat "$FAKE/uname" || echo 14.2-RELEASE',
-    'jls': 'exit "$(cat "$FAKE/jls")"',
+    # The lab's jail is there or not (FAKE/jls); a jail that the script made itself (the fake `jail`) is number 5 at /.
+    'jls': '''[ "$1" = -j ] || exit 64
+if [ "$2" = hfsnfs7 ]; then exit "$(cat "$FAKE/jls")"; fi
+[ -e "$FAKE/jail-$2" ] || exit 1
+case "${3-}" in jid) echo 5 ;; path) echo / ;; esac''',
+    'jail': '''case "$1" in
+-c) [ "$*" = "-c $2 path=/ persist" ] || exit 64; : >"$FAKE/jail-${2#name=}" ;;
+-r) [ -e "$FAKE/jail-$2" ] || exit 1
+	for p in $(cat "$FAKE/jail-$2"); do kill "$p" 2>/dev/null; done
+	rm "$FAKE/jail-$2" ;;
+*) exit 64 ;;
+esac''',
+    'jexec': '''[ -e "$FAKE/jail-$1" ] || exit 1
+echo $$ >>"$FAKE/jail-$1"
+shift
+JAILJID=5 exec "$@"''',
+    'su': '[ "$1 $2 $3" = "-m nobody -c" ] || exit 64\nexec /bin/sh -c "$4"',
+    # FreeBSD's ps: `-o jid=` (a process that the fake jexec started is in jail 5, any other on the host), and no
+    # answer at all when one PID is over kern.pid_max, 99999 (seen on Paul's FreeBSD 15.1).
+    'ps': 'exec python3 -S "$FAKE/ps.py" "$@"',
     # The clock is the machine's and FAKE/offset: a date that sets it writes that file and never the machine's clock.
     'date': '''off=$(cat "$FAKE/offset" 2>/dev/null || echo 0)
 now=$(($(/bin/date +%s) + off))
@@ -1471,6 +1599,29 @@ setsid /bin/sh -c 'echo $$ >"$0"; exec "$@"' "$pidfile" "$@" >"$out" 2>&1 </dev/
 }
 
 
+VM_PS = '''import os, subprocess, sys
+a = sys.argv[1:]
+pids = a[a.index('-p') + 1].split(',') if '-p' in a else []
+for p in pids:
+    if p.isdigit() and int(p) > 99999:
+        sys.exit('ps: %s: process id too large' % p)
+if 'jid=' not in a:
+    os.execv('/bin/ps', ['ps'] + a)
+at = [i for i, x in enumerate(a) if x.endswith('=')].index(a.index('jid='))
+real = [x for i, x in enumerate(a) if x != 'jid=' and not (x == '-o' and a[i + 1] == 'jid=')]
+for line in subprocess.run(['/bin/ps'] + real, capture_output=True, text=True).stdout.splitlines():
+    f = line.split(None, at)
+    try:
+        env = open('/proc/%s/environ' % f[0], 'rb').read().split(b'\\0')
+    except OSError:
+        env = []
+    f = f[:at] + ['5' if b'JAILJID=5' in env else '0'] + ' '.join(f[at:]).split(None, 1)
+    if 'uid=' in a:
+        f[at + 1] = open(os.environ['FAKE'] + '/uid').read().strip()  # the user that the fake `id` names
+    print(' '.join(f))
+'''
+
+
 class VmScript(unittest.TestCase):
     """canary-watch-vm.sh, the script for Paul's FreeBSD VM, here under dash with FreeBSD's commands
     as fakes over Linux's: that it ends in a RESULT line, PASS when all is as assumed and FAIL with
@@ -1482,7 +1633,7 @@ class VmScript(unittest.TestCase):
         (tmp / 'bin').mkdir()
         for name, body in VM_FAKES.items():
             Played.program(tmp / 'bin' / name, '#!/bin/sh\n' + body + '\n')
-        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'uid': '1001\n', 'vm': '1000\n786432\n262144\n0\n4096\n',
+        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'uid': '1001\n', 'ps.py': VM_PS, 'vm': '1000\n786432\n262144\n0\n4096\n',
                   'swapinfo': 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3 2097152 0 2097152 0%\n'}
         values.update(files)
         for name, text in values.items():
@@ -1506,7 +1657,7 @@ class VmScript(unittest.TestCase):
         self.assertEqual(q.returncode, 1, q.stdout)
         self.assertIn(' step-forward-is-set', q.stdout.splitlines()[-1])
         self.assertFalse(Path(failing['FAKE'], 'date-set').exists())
-        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 34 checks'), p.stdout + p.stderr)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 39 checks'), p.stdout + p.stderr)
         self.assertEqual(Path(env['FAKE'], 'date-set').read_text().split(), ['7', '-7'])
         self.assertEqual(Path(env['FAKE'], 'offset').read_text(), '0\n')
         self.assertRegex(p.stdout, "note ps -o lstart of a living process: '.*' before the step forward, '.*' after: it did not move")
@@ -1514,6 +1665,35 @@ class VmScript(unittest.TestCase):
         p = self.call(env, '--step-clock')
         self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --step-clock sets the clock: as root only\n'))
         self.assertFalse(Path(env['FAKE'], 'date-set').exists())
+
+    def test_a_jail_of_its_own(self):
+        """--jail, with fakes of jail, jexec, jls and su: a process in the script's own jail is shown with that jail
+        by ps, to nobody too, and the watcher's `proved` takes it and nothing beside it. The jail is removed, also
+        when the script is ended. Not as another user."""
+        env = self.rig(uid='0\n')
+        p = self.call(env, '--jail')
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 38 checks'), p.stdout + p.stderr)
+        for name in ('ps-proof-row-as-this-user', 'proved-refuses-what-is-not-the-daemon', 'no-signal-to-a-process-outside-the-jail',
+                     'ps-jid-of-a-jailed-process', 'ps-jid-of-a-jailed-process-as-nobody', 'proved-takes-the-jailed-daemon',
+                     'proved-refuses-the-same-command-on-the-host', 'proved-refuses-another-start', 'proved-refuses-another-volume', 'jail-removed'):
+            self.assertIn('\nok %s\n' % name, p.stdout)
+        self.assertIn("note ps for PID 99999999: 'unknown' ('ps: 99999999: process id too large')", p.stdout)
+        self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [])
+        env = self.rig()
+        p = self.call(env, '--jail')
+        self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --jail makes a jail: as root only\n'))
+        env = self.rig(uid='0\n')
+        with open(Path(env['FAKE'], 'out'), 'w') as f:
+            q = subprocess.Popen(['dash', str(HERE / 'canary-watch-vm.sh'), '--jail'], env=env, stdout=f, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 120
+        while not list(Path(env['FAKE']).glob('jail-*')) and time.time() < deadline:
+            time.sleep(0.1)
+        time.sleep(1)
+        q.terminate()
+        self.assertEqual(q.wait(timeout=60), 1)
+        for d in re.findall(r'files in (\S+)', Path(env['FAKE'], 'out').read_text()):
+            self.addCleanup(shutil.rmtree, d, True)
+        self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [], 'the jail was left')
 
     def test_a_step_that_is_cut_off(self):
         """A script that is ended after the step forward steps back before it leaves, and leaves nothing running."""
@@ -1542,11 +1722,11 @@ class VmScript(unittest.TestCase):
         bad = self.rig(swapinfo='Device 512-blocks Used Avail Capacity\n/dev/ada0p3 4194304 0 4194304 0%\n', vm='1000\n786432\nmany\n0\n4096\n')
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             p, q = pool.map(self.call, (good, bad))
-        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 25 checks'), p.stdout + p.stderr)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 30 checks'), p.stdout + p.stderr)
         self.assertNotIn('not ok', p.stdout)
         self.assertFalse(Path(good['FAKE'], 'date-set').exists(), 'the clock was set without --step-clock')
         last = q.stdout.splitlines()[-1]
-        self.assertEqual((q.returncode, last.split(':')[0]), (1, 'RESULT FAIL 5 of 25'), q.stdout + q.stderr)
+        self.assertEqual((q.returncode, last.split(':')[0]), (1, 'RESULT FAIL 5 of 30'), q.stdout + q.stderr)
         for name in ('sysctl-vm-five-numbers', 'swapinfo-header', 'swapinfo-numbers', 'heartbeats-in-8-s', 'minutes-without-null'):
             self.assertIn(' ' + name, last)
 
@@ -1563,11 +1743,11 @@ class VmScript(unittest.TestCase):
         are the watcher's own functions, taken from its text when it runs."""
         tool, vm = TOOL.read_text(), (HERE / 'canary-watch-vm.sh').read_text()
         p = subprocess.run(['dash', '-c', '%s\nTOOL=%s\nown_functions' % (vm[vm.index('own_functions() {'):vm.index('\nask_ps() {')], TOOL)], capture_output=True, text=True)
-        self.assertEqual(re.findall(r'^([a-z_]+)\(\) \{', p.stdout, re.M), ['now', 'number', 'mono', 'near', 'shows', 'proc'], p.stderr)
+        self.assertEqual(re.findall(r'^([a-z_]+)\(\) \{', p.stdout, re.M), ['now', 'number', 'mono', 'near', 'shows', 'proc', 'proved'], p.stderr)
         self.assertEqual(p.stdout.count('\n'), sum(tool[tool.index('\n%s() {' % f) + 1:].index('}\n') > 0 and
                                                     tool[tool.index('\n%s() {' % f) + 1:].split('\n}\n')[0].count('\n') + 2 if not
                                                     tool[tool.index('\n%s() {' % f) + 1:].split('\n')[0].endswith('}') else 1
-                                                    for f in ('now', 'number', 'mono', 'near', 'shows', 'proc')))
+                                                    for f in ('now', 'number', 'mono', 'near', 'shows', 'proc', 'proved')))
         for piece in ('NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}',
                       'sysctl -n vm.stats.vm.v_swappgsout vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count hw.pagesize',
                       "sed -n 's/^{ sec = \\([0-9]*\\),.*/\\1/p'"):

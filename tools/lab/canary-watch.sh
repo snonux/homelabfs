@@ -139,6 +139,9 @@ parse() {
 	SERVE=$RUNDIR/bin/nfs7-serve.sh
 	SELF=$RUNDIR/bin/canary-watch.sh
 	VOL=$RUNDIR/$NAME
+	# The daemon's binary and config as the jail names them, and so as ps shows them.
+	JBIN=/var/tmp/hfs-nfs7-$RUN/bin/homelabfs
+	JCONFIG=/var/tmp/hfs-nfs7-$RUN/$NAME/config.json
 	W=$RUNDIR/watcher
 	MINUTES=$W/minutes.jsonl
 	# The same files as the jail names them.
@@ -348,7 +351,8 @@ identity() {
 look_deadman() {
 	DEADMAN=null DM=$(cat "$VOL/deadman.pid" 2>/dev/null) || DM=''
 	if number "$DM"; then
-		out=$(ps -o pid= -o state= -o command= -p "$DM,$$" 2>/dev/null) || true
+		# -ww: with a terminal, ps cuts the command at its width (review vk5, X10).
+		out=$(ps -ww -o pid= -o state= -o command= -p "$DM,$$" 2>/dev/null) || true
 		shows "$out" "$$" || return 0
 		if printf '%s\n' "$out" | awk -v p="$DM" '$1 == p && $2 !~ /^Z/' | grep -qF -- "nfs7-serve.sh deadman --run $RUN --name $NAME"; then
 			DEADMAN=yes DM_MISSED=0
@@ -458,11 +462,44 @@ end_try() {
 # volume's lock. SIGUSR1 to the one PID that was just proven to be the daemon
 # seen first, of a run lifetime whose ready line has fail_for_good (without
 # that, SIGUSR1 would end the process). Nothing else of the host is touched.
+# proved PID SINCE: 0 only if one ps call, right now, shows PID begun at SINCE
+# (seconds since boot, which a step of the clock does not change), of this
+# tool's user, in the run's jail, with the daemon's command line of this run
+# (binary and config). f3 runs a production VM: any reading that fails, and
+# anything that differs, means no signal (review vk5, X1; Paul, 2026-12-26).
+# The same proof as nfs7-serve.sh's before each of its signals.
+proved() {
+	case $1 in '' | *[!0-9]* | 0 | 1 | ??????????*) return 1 ;; esac
+	number "$2" && [ "$1" != "$$" ] || return 1
+	pv_jid=$(jls -j "$JAIL" jid 2>/dev/null) || return 1
+	pv_uid=$(id -u 2>/dev/null) || return 1
+	number "$pv_jid" && number "$pv_uid" && [ "$pv_jid" -gt 0 ] || return 1
+	[ "$(jls -j "$JAIL" path 2>/dev/null)" = "$RUNDIR" ] || return 1
+	pv_m=$(mono)
+	[ -n "$pv_m" ] || return 1
+	pv_out=$(ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "$1,$$" 2>/dev/null) || true
+	printf '%s\n' "$pv_out" | awk -v me="$$" -v p="$1" -v s="$2" -v m="$pv_m" -v j="$pv_jid" -v u="$pv_uid" \
+		-v b="$JBIN" -v c="$JCONFIG" -v tol="$SAME_S" '
+		$1 == me { self++ }
+		$1 == p {
+			np++; pe = $3; pj = $4; pu = $5
+			for (i = 6; i + 3 <= NF; i++)
+				if (substr($i, length($i) - length(b) + 1) == b && $(i + 1) == "nfs-serve" && $(i + 2) == "--config" && $(i + 3) == c) pc = 1
+		}
+		END {
+			if (self != 1 || np != 1 || pe !~ /^[0-9]+$/ || pu != u || pj != j || !pc) exit 1
+			d = m - pe - s
+			if (d < 0) d = -d
+			exit !(d <= tol)
+		}'
+}
 own_signal() {
 	case $(field LIFETIME) in *" MODE run") ;; *) note "no signal: the lifetime is no run lifetime, or status gave no answer"; return 1 ;; esac
 	case $(field READY) in *'"fail_for_good":true'*) ;; *) note "no signal: the lifetime's ready line has no fail_for_good"; return 1 ;; esac
-	identity
-	[ "$SAME" = yes ] || { note "no signal: PID $PID is not proven to be the process seen first ($SAME)"; return 1; }
+	seen=$(cat "$W/daemon.seen" 2>/dev/null) || seen=''
+	case $seen in "$LIFE|$PID|"*) since=${seen#"$LIFE|$PID|"} ;; *) note "no signal: PID $PID of $LIFE is not the one written down first"; return 1 ;; esac
+	proved "$PID" "${since%%|*}" ||
+		{ note "no signal: PID $PID is not proved to be this run's daemon at this moment (start since boot, jail, user, command line)"; return 1; }
 	"$KILL" -USR1 "$PID" 2>>"$W/watcher.log" || { note "SIGUSR1 to PID $PID failed"; return 1; }
 	note "SIGUSR1 to PID $PID ($LIFE, begun $BEGAN) by the watcher itself"
 }
@@ -492,8 +529,10 @@ over() {
 	# either (the driver's start gives one in F1; review vk5, W5): the file that
 	# the dead-man reads is that old too, or cannot be read.
 	if [ -n "$M_BEAT" ] && [ $(($2 - M_BEAT)) -ge "$LATE_S" ]; then
+		# One of a time to come (the clock went back since) is not fresh: the
+		# dead-man would wait that much longer (review vk5, X2).
 		hb=$(cat "$VOL/heartbeat" 2>/dev/null) || hb=''
-		if ! number "$hb" || [ $(($1 - hb)) -ge "$LATE_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
+		if ! number "$hb" || [ $(($1 - hb)) -ge "$LATE_S" ] || [ $((hb - $1)) -gt "$JUMP_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
 	fi
 }
 
