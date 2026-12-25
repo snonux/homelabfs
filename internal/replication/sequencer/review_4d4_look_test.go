@@ -3,10 +3,14 @@ package sequencer_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Review of r15 slice 4d-4 (0858cadd), my own attacks. Report: REVIEW-r15-4d4-look.md.
@@ -166,5 +170,132 @@ func TestLook4d4TheGateAndASuccessorsFirstRun(t *testing.T) {
 			}
 			t.Logf("%d resumed, %d left unfinished", resumed, unfinished)
 		})
+	}
+}
+
+// Attack on settleRefused for what an earlier authority left: after the successor's first
+// run was taken back, every question about the recovered session, in any order and again,
+// gets "not known here now" and never an answer that the next authority would break: no
+// REJECTED, no CLOSED, no READY, no NOT FOUND for the request that was committed. A session
+// that nobody ever protected may be rejected. The next authority then has all of it, and
+// what was asked meanwhile changed nothing.
+func TestLook4d4QuestionsAfterTheFirstRunWasTakenBack(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newCrashService(t, 4, vfs.Lose, func(w *crashWorld) { w.now = func() time.Time { return now } })
+	if out := servedAnswer(s, s.service.RegisterSession(s.client)); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	if out := servedAnswer(s, s.move(1, here, there)); out.State != fsapi.Committed {
+		t.Fatalf("%+v", out)
+	}
+	s.w.crash(s.w.nodes[inA])
+	s.next(inA)
+	step := func() { // no message goes through, so B's word never comes
+		t.Helper()
+		a := s.w.nodes[inA]
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if _, err := s.w.machine.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.w.machine.AnswerOverdue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := s.w.session
+	other.Nonce = uid(77)
+	stranger, err := fsapi.NewSessionRequest(other, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closing, err := fsapi.NewRetirementRequest(s.client, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, err := fsapi.NewRetirementRequest(s.client, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := fsapi.NewIdentityRequest(s.client, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// nobody waits for the session when the run is taken back: only a retirement does
+	early := s.service.RetireSession(closing)
+	step()
+	s.service.Advance()
+	now = now.Add(sequencer.HolderWait)
+	for range 5 {
+		step()
+		s.service.Advance()
+	}
+	if len(s.w.slots()) != 0 {
+		t.Fatalf("slots %v", s.w.slots())
+	}
+	ask := func(round int) {
+		t.Helper()
+		for name, c := range map[string]*fsapi.Completion[fsapi.SessionOutcome]{"close": s.service.RetireSession(closing), "floor": s.service.RetireSession(floor), "register": s.service.RegisterSession(s.client), "the early close": early} {
+			for range 3 {
+				step()
+				s.service.Advance()
+			}
+			if !isDone(c.Done()) {
+				t.Errorf("round %d, %s: no answer", round, name)
+				continue
+			}
+			if out, _ := c.Wait(t.Context()); out.State != fsapi.SessionIndeterminate && out.State != fsapi.SessionPending {
+				t.Errorf("round %d, %s of the recovered session: %+v", round, name, out)
+			}
+		}
+		for name, c := range map[string]*fsapi.Completion[fsapi.TransactionOutcome]{"status of 1": s.service.GetStatus(status), "1 again": s.move(1, here, there), "3": s.move(3, there, here)} {
+			for range 3 {
+				step()
+				s.service.Advance()
+			}
+			if !isDone(c.Done()) {
+				t.Errorf("round %d, %s: no answer", round, name)
+				continue
+			}
+			out, _ := c.Wait(t.Context())
+			if name != "3" && out.State == fsapi.Committed {
+				continue // true, and nobody can break it
+			}
+			if out.State != fsapi.Indeterminate {
+				t.Errorf("round %d, %s: %+v", round, name, out)
+			}
+		}
+		c := s.service.RegisterSession(stranger)
+		for range 3 {
+			step()
+			s.service.Advance()
+		}
+		if !isDone(c.Done()) {
+			t.Errorf("round %d: the new session has no answer", round)
+		} else if out, _ := c.Wait(t.Context()); out.State == fsapi.SessionReady || out.State == fsapi.SessionClosed {
+			t.Errorf("round %d: a session that nobody protected: %+v", round, out)
+		}
+	}
+	ask(1)
+	ask(2)
+	if isDone(s.service.Resumed()) || s.service.Err() != nil {
+		t.Fatalf("resumed, or failed: %v", s.service.Err())
+	}
+	if len(s.w.slots()) != 0 {
+		t.Fatalf("the questions were granted slots: %v", s.w.slots())
+	}
+	s.w.crash(s.w.nodes[inA])
+	s.next(inC)
+	s.until(func() bool { return isDone(s.service.Resumed()) })
+	if out := servedAnswer(s, s.service.RegisterSession(s.client)); out.State != fsapi.SessionReady {
+		t.Fatalf("the recovered session at the next authority: %+v", out)
+	}
+	if out := servedAnswer(s, s.move(1, here, there)); out.State != fsapi.Committed || s.at() != "there" {
+		t.Fatalf("request 1 at the next authority: %+v, the file is %s", out, s.at())
+	}
+	if out := servedAnswer(s, s.move(3, there, here)); out.State != fsapi.Committed || s.at() != "here" {
+		t.Fatalf("request 3 at the next authority: %+v, the file is %s", out, s.at())
+	}
+	if out := servedAnswer(s, s.service.RegisterSession(stranger)); out.State != fsapi.SessionReady {
+		t.Fatalf("the new session at the next authority: %+v", out)
 	}
 }
