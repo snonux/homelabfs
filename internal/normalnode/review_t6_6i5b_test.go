@@ -526,3 +526,48 @@ func TestReviewT66i5bStoppedByOneWhoNeverComesBack(t *testing.T) {
 		h.without(participant.ErrGatesStopped)
 	}
 }
+
+// Work that a role began before D4 hangs, for each right by itself. While it does, D4 is not answered and nothing
+// is stored, also when the time of the ask is over. The repeat behind the end of the work is answered.
+func TestReviewT66i5bWorkThatHangsBehindD4(t *testing.T) {
+	for role, name := range roleNames {
+		for k := range 2 {
+			h, n, _ := serves(t, role)
+			rights := n.repl.roles.rights[h.hash()]
+			if k >= len(rights) {
+				continue // C has one
+			}
+			leave, err := rights[k].Admit()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			ended := make(chan error, 1)
+			ask := h.ask(n, participant.StepPreserve)
+			go func() {
+				_, err := askDoor(ctx, n.takeover.door, ask)
+				ended <- err
+			}()
+			for _, r := range rights {
+				<-r.Stopped()
+			}
+			cancel()
+			if err := <-ended; err == nil {
+				t.Fatalf("%s: answered beside work of %s", name, rights[k].Domain().Kind)
+			}
+			h.tells(n, "the ask ended", HeldUnanswered)
+			leave()
+			for {
+				_, err := askDoor(t.Context(), n.takeover.door, ask)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, participant.ErrBusy) && !errors.Is(err, participant.ErrNotYet) {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			h.tells(n, "the work has ended", HeldGates)
+		}
+	}
+}
