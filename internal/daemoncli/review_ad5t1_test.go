@@ -85,8 +85,12 @@ type lineCounter struct{ n int }
 func (c *lineCounter) Write(b []byte) (int, error) { c.n++; return len(b), nil }
 
 // Three days of an etcd that comes and goes with every round and names something else each
-// time it is there: what one round can put into the log, and what stays in memory.
+// time it is there: what one round can put into the log, and what stays in memory. In a
+// process of its own, for the heap is that of all tests.
 func TestReviewAd5T1DaysOfFlapping(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	up, n := true, 0
 	e := &scriptedEtcd{}
 	e.observe = func(int) error {

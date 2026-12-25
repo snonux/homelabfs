@@ -127,12 +127,17 @@ func TestReviewT66i2aManyReadersAndTheEnd(t *testing.T) {
 }
 
 // With real clients and an etcd that is away: many failed reads at once leave neither goroutines nor
-// clients behind, and the end does not either.
+// clients behind, and the end does not either. In a process of its own: what an earlier test
+// left behind may start goroutines here, or end some and so hide a leak.
 func TestReviewT66i2aRealClientsWhileEtcdIsAway(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	c, _ := loadTakeover(t, func(*Config) {})
 	takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&c)
 	opts := takeoverOptions()
 	opts.etcdTimeout = 30 * time.Millisecond
+	mark := goroutines()
 	g, err := openTakeoverGrants(t.Context(), c, uuidN(1), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +178,9 @@ func TestReviewT66i2aRealClientsWhileEtcdIsAway(t *testing.T) {
 	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if left := newGoroutines(mark, 0); len(left) != 0 {
+		t.Fatalf("%d goroutines left after the end:\n%s", len(left), strings.Join(left, "\n\n"))
 	}
 }
 
