@@ -98,7 +98,7 @@ func TestReviewT62AnAnswerOverTheNewLimit(t *testing.T) {
 	if a, err := DecodeAnswer(resp.Answer); err != nil || a.Request != small.Request {
 		t.Fatalf("the small answer: %v", err)
 	}
-	if info, err := disk.Simulator.Stat(t.Context(), dir+"/"+fileName(StepRights)); err != nil || info.Size != 1<<20 {
+	if info, err := disk.Stat(t.Context(), dir+"/"+fileName(StepRights)); err != nil || info.Size != 1<<20 {
 		t.Fatalf("%+v, %v", info, err)
 	}
 }
