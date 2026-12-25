@@ -201,7 +201,8 @@ func (m *Materialize) Verify(ctx context.Context, r Request, ev []Evidence) (boo
 	return false, nil
 }
 
-// choosePair picks the first two eligible candidates on distinct nodes. With
+// choosePair picks the first two eligible candidates on distinct nodes, and asks no
+// candidate behind them. With
 // cfg.OneOrder B is an eligible one whose launch builds the one order (orderPair): a B
 // without that property would give no word, and runs would stay off under the new
 // authority for good.
@@ -217,6 +218,9 @@ func (m *Materialize) choosePair(ctx context.Context) (Outcome, error) {
 		}
 		if m.eligible(node, st) {
 			ready = append(ready, st)
+		}
+		if !m.cfg.OneOrder && len(ready) == 2 {
+			break // as before the option: no further candidate is asked, so one that is down fails nothing
 		}
 	}
 	if len(ready) < 2 {

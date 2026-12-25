@@ -154,7 +154,8 @@ owner's delegation, and the owner may override.
      The transition's choice of the pair (M1) reads it as `NodeStatus.OneOrder`, only with
      `MaterializeConfig.OneOrder`, which no daemon sets: B is then an eligible launch that has it. A
      stays the first eligible launch if another one has it; if only the first has it, it is B and the
-     second is A. If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
+     second is A. Without the option the choice ends at the second eligible launch and asks no
+     candidate behind it, as before (D2 of the review). If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
      is verified again against the launch that answers now. Default taken: only B needs the property,
      as item 1 says; A builds its own order as M in any case. Nothing carries the property from a
      launch to the transition yet: no daemon runs a transition.
@@ -199,6 +200,32 @@ owner's delegation, and the owner may override.
      saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart
      does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
      Nothing in a daemon shows it. Due when the status goes to the admin socket.
+     From the review of 4d-5, before the key sets `MaterializeConfig.OneOrder`:
+     *C1:* the choice can make a pair that cannot order. A is the first eligible launch whatever
+     it says of the one order; with a first launch without the property and two with it, the pair
+     is A without and B with, where the two others could order. Under such an A runs stay off, and
+     over a chain with phase slots an A without the key must refuse that chain.
+     *V1:* with the option a recorded pair verifies although B is no longer ready, and although
+     another launch answers for A's node; only B's launch and property are read again.
+     *D1:* by default a disk with phase slots is taken in silence whenever it holds a frame of the
+     authority that is asked for: A's disk under the old authority and under the successor, and
+     B's disk with a copy of A's journal under the old one. `phaseLook` cures that only in a build
+     that has it and sets it. So the key needs `phaseLook` on in every build that can meet such a
+     disk, and it needs something that a build before it already refuses, for an older build
+     cannot have the look.
+     Before `authorityReplaceOn` is set outside tests:
+     *R1:* the file's rule takes more than the same closure with another B: a replica less in a
+     volume, another generation or configuration of a volume, a fence less or another lineage,
+     another recovery generation, another A on a third node, A and B changing places, an epoch far
+     ahead.
+     *R2:* a power cut between the two renames leaves the old file and the kept copy. The file
+     loads as the old authority, which is right, but the same command again says that the copy is
+     there already and does nothing until the operator removes it by hand, which nothing tells
+     them. A copy with the same bytes could be taken.
+     *R3:* the command has no lock and does not look whether a daemon runs. Of two operators at
+     once both can be told that their successor is installed, and the second replaces a file that
+     is no longer the one whose hash it named. The install at the next start still decides from
+     the disks.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
    Cancel and Status first), and a closure of more than one volume in the daemon, without
    which no rename crosses volumes there.
