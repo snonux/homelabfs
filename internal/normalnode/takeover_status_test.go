@@ -13,6 +13,8 @@ import (
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
@@ -177,7 +179,7 @@ func TestStatusTellsEveryCause(t *testing.T) {
 			t.Errorf("%+v", a)
 		}
 	}
-	if len(got) != 3 || !strings.Contains(got[HeldClosed], "below floor 5") || !strings.Contains(got[HeldGates], "takeover") || !strings.Contains(got[HeldStartupFloor], "WAITING(coordination)") {
+	if len(s.Also) != 2 || len(got) != 3 || !strings.Contains(got[HeldClosed], "below floor 5") || !strings.Contains(got[HeldGates], "takeover") || !strings.Contains(got[HeldStartupFloor], "WAITING(coordination)") {
 		t.Fatalf("%+v", s)
 	}
 	if !strings.Contains(s.Needs, "successor") || !strings.Contains(s.Needs, "no restart helps") {
@@ -224,5 +226,28 @@ func TestEveryReasonSaysWhatEndsIt(t *testing.T) {
 		if got := heldReason(err); got != name {
 			t.Errorf("%v is %s, want %s", err, got, name)
 		}
+	}
+}
+
+// C55. The right of A that a node makes says of a grant with an uncertain end what a refusal can
+// name; what that is, TestNoAnswerAfterAnUncertainFrameOfA shows.
+func TestTheRightOfANamesAnUncertainGrant(t *testing.T) {
+	n := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond}).start()
+	self, a := n.Identity(), n.takeover.about
+	a.Sequencer = record.Launch{Node: self.Node, Incarnation: self.Incarnation}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rights, err := n.rightsUnder(a, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := servingRights(rights).of(fence.SequencerGate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := right.Flusher().(issuedFrontier); !ok || f.Issued != n.issuedUnder(hash) || grantsOf(right) != f.Issued {
+		t.Fatalf("%T", right.Flusher())
 	}
 }
