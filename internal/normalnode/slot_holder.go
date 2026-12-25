@@ -29,7 +29,7 @@ type slotHold struct {
 	serial uint64 // of the slot seen last, 0: none was open
 	since  time.Time
 	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
-	open   atomic.Pointer[sequencer.Holder] // the slot that was open at the last look, for ownWait
+	open   atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
 }
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
@@ -73,7 +73,7 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 func (c *closure) noteHolder() (sequencer.Holder, bool) {
 	h, open := c.machine.Holder()
 	c.hold.open.Store(nil)
-	if open {
+	if open && !c.machine.RunSlot() { // a run's slot is its service's, and no origin's (restartWait)
 		c.hold.open.Store(&h)
 	}
 	return h, open
