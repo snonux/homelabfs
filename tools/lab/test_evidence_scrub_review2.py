@@ -143,7 +143,6 @@ class Printed(unittest.TestCase):
         """F2: what is not seen is printed."""
         self.names(('arp_%s.txt' % MAC.replace(':', '_'),), (MAC.replace(':', '_'),))
 
-    @gap
     def test_an_argument_too_many(self):
         """F5: a shell pattern gives several names, and argparse prints those that it did not want."""
         self.assertNotIn(MAC, self.check('run-' + MAC))

@@ -438,6 +438,12 @@ class Status(Base):
             rc, out = self.main()
         self.assertEqual((rc, out), (2, 'REFUSED Input/output error; 1 of 1 files are cleaned already: %s\n' % scrub.AGAIN))
 
+    def test_wrong_arguments_are_not_printed(self):
+        for args in ((MAC,), ('--%s' % MAC,), ('--check=%s' % MAC,), ('--keep-from',)):
+            with self.subTest(args=args):
+                out = self.run_tool(*args, rc=2)
+                self.assertEqual((MAC in out, 'REFUSED the arguments' in out), (False, True), out)
+
     def test_a_disk_s_name_with_a_line_behind_its_number(self):
         self.assertEqual(self.scrubbed('by-id/ata-Make_%s_ by-id/ata-_ by-id/_\n' % SERIAL, rc=1), 'by-id/ata-Make_SERIAL-1_ by-id/ata-_ by-id/_\n')
 

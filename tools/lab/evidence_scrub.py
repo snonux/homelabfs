@@ -471,8 +471,14 @@ def refuse(why, done):
     return 2
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        """Without the message: it names the argument, which can hold a value."""
+        self.exit(2, 'REFUSED the arguments: one DIRECTORY, and no other options than --help says; nothing was changed\n')
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('directory', metavar='DIRECTORY')
     p.add_argument('--check', action='store_true', help='change nothing; print file, line and kind')
     p.add_argument('--keep-from', action='append', default=[], metavar='FILE', help='keep the UUIDs that FILE lists')
