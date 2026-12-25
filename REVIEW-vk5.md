@@ -3,7 +3,8 @@
 > **What:** independent review, report only, of `fa07473c` (`vk5-canary-watcher`) against `cadde787`: `canary-watch.sh`,
 > `06-watcher.md`, the heartbeat in `nfs7-serve.sh`, and the cures of E8 to E15 in `canary_eval.py`. **Read it** before the driver
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
-> then the **second look** at `d7a67067`, which has the conditions that are open: X1 to X10.
+> then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
+> which has the conditions that are open: Y1 to Y7.
 
 ## Verdict: PASS with conditions
 
@@ -234,3 +235,95 @@ Still so: a step of the clock forward by 120 s or more lets the dead-man fail a 
 - On btrfs, as root and as nobody: that file, the 28 tests of the first look, and my two files of the evaluator: green.
 - Quick set against `origin/main`: `PASS`. No conflict with `origin/main`.
 - Not run: the full suite, a FreeBSD, `canary-watch-vm.sh`, any lab host. "By reading" has no test.
+
+# Last look: `19cc6415`
+
+## Verdict: PASS with conditions
+
+**The proof itself holds.** In `nfs7-serve.sh` and `canary-watch.sh` I found no way to a signal for a process that is not this run's daemon. One tool beside
+them has a `kill` without the proof (Y1). The new danger is the other side: **the proof can fail for a moment, and the last guard does not try
+again** (Y2, Y3, Y5). A guard that gives up is also a danger for Rocky, by the full swap.
+
+| # | What | Due |
+|---|---|---|
+| Y1 | `guestgate-f3.sh kill9` sends SIGKILL without the proof | before the first run on f3 |
+| Y2 | One failed proof, and the dead-man never fails the volume, or sends SIGQUIT to a healthy daemon | before the merge |
+| Y3 | One failed reading at a start leaves a daemon that no tool can end | before the merge |
+| Y4 | A lifetime's directory that was left stops every later start | before the rehearsal |
+| Y5 | `ps` that takes 3 s or more: no proof | before the first run on f3 |
+| Y6 | `GUARD` says a volume is guarded, or needs no guard, when nobody does it | before the rehearsal |
+| Y7 | A signal during `mkdir lock` leaves a lock without a PID | before the rehearsal |
+
+Y2 and Y3 come before the merge because the proof brought them, and the NFS windows use the same tool from `main`. Each has a test marked `expectedFailure`.
+
+## X1: the proof
+
+Tried on both `proved` alone, with `ps`'s answer given. **No signal** for: a bhyve, also with the daemon's words in its arguments; the lifetime's wrapper; `jexec`
+before it is in the jail; a shell in the jail with the words in another order; a config that only begins the same; two rows of one PID; no
+row; an age or user that is no number; three seconds off. The same for a PID that is empty, 0, 1, `00000`, negative, two numbers or too long, and
+for a since file that is empty, has two lines, a sign, an exponent or 20 digits.
+
+- **The since files:** a wrong one can only prevent a signal. The jail and the command line must be right as well, and Rocky's bhyve is in no jail.
+- **The supervisor** is the one process outside a jail that gets a signal. It must be the parent of the proved daemon in the same `ps` answer, and have begun when
+  it was written down. Six ways to be another process: refused.
+- **What is left:** the milliseconds between `ps` and the signal, as you write. A shell cannot close that.
+- **Other ways to a signal:** `timeout` ends only its own descendants. `kill -0` sends nothing. Then there is Y1.
+
+**Y1.** `guestgate-f3.sh` runs on f3 on top of `nfs7-serve.sh`. Its `kill9` reads `server.pid`, asks `alive`, and sends **SIGKILL**: no start, no
+jail, no user. With a `ps` that shows the process on the host, outside any jail, it was killed. The plan names this for F1. Cure: `send KILL "$pid" "$L/server.since"`. The author's test that
+every signal follows its proof should read this file too.
+
+## What the proof brought
+
+**Y2.** The dead-man marks the lifetime as fired, and only then asks for the proof.
+- `ps` gives no answer for a second: SIGUSR1 refused, SIGQUIT refused, and the mark stays. The volume was **never** failed after that.
+- `ps` fails once: the refused SIGUSR1 is taken for a daemon that hangs. A healthy daemon got SIGQUIT, and refuse-all was started.
+
+The same holds for `sysctl`, `jls` and `id`. Cure: keep "not proved" apart from "hangs"; then no mark, no `hung`, and a new try at the next tick. Each try needs the whole proof, so X1 stays as it is.
+
+**Y3.** `server.since` is written after one reading.
+- In `stop --restart` it failed once: the new daemon was ready, but refuse-all was launched over it. `current` left the living daemon.
+- In `start`: the daemon runs without a dead-man, and `stop` refuses it for good.
+
+Cure: read up to five times, as `take_lock` does. If it still fails, do not launch anything over a living daemon.
+
+**Y5.** The time since boot is read before `ps`. If `ps` takes 5 s, the daemon seems to have begun 5 s earlier, and the proof fails: in all 12 tries of the watcher. By reading, `nfs7-serve.sh` does the same.
+This is a host that swaps, just when the canary must end. Cure: read the time before **and** after `ps`; the start must fit between the two, with
+the 2 s. That is no weaker: the jail, the user and the command line stay.
+
+## X2 to X10
+
+| # | State |
+|---|---|
+| X2 | Cured in the watcher. By reading: the dead-man alone still waits for a heartbeat of a time to come; that needs a dead watcher and a clock set back together. Accepted |
+| X3 | Cured |
+| X4 | Cured for my case; two others are wrong: Y6 |
+| X5 | Cured: `guard` is `null`, and no `FAIL` |
+| X6 | Cured |
+| X7 | Cured |
+| X8 | Both cases cured; the first cure has a rest: Y4 |
+| X9 | Cured, both forms; a third way to a lock without a PID: Y7 |
+| X10 | Cured: `-ww` at every `ps` that reads a command line |
+
+**Y4.** `mkdir life-2` passes, `mode` cannot be written, `launch` gives up, and the directory stays. With room again, every later launch wants `life-2`, finds it and gives
+up: no `start` and no refuse-all any more. Cure: remove the directory again when `mode` or `current` fails, or take the next free number. By reading:
+`printf >"$VOL/current"` empties the file before it fails; write a new file and rename it.
+
+**Y6.** Two wrong answers:
+- `watcher/ended` and `watcher/not-ended` are both there, so the end was not made: `GUARD none needed: the watcher ended the volume`.
+- No watcher, and the dead-man has held its own lock for 2000 s with a heartbeat as old: `GUARD the dead-man only`.
+
+Cure: look at `not-ended` first; a heartbeat much older than 120 s without `deadman.fired` is `nobody`. Until then the driver must read `NOTENDED` and `HEARTBEAT` too, as part 06 says for
+the second.
+
+**Y7.** SIGTERM, or SIGHUP from a lost `ssh`, during `mkdir "$VOL/lock"`: the shell runs its trap when `mkdir` is done, before `LOCKED=1`. The lock stays without a
+PID, and nobody ever removes it. The window is a few milliseconds, but it is real: my own X9 test met it by chance. It was there before
+this branch. Cure: let the trap only note the signal while the lock is made and signed, and act on it afterwards.
+
+## What ran
+
+- `vk5-review-3-tests` on top of `19cc6415`: `tools/lab/test_canary_watch_review3.py`, 15 tests, 10 marked `expectedFailure`; with the marks off each fails for the reason given
+  here. One line of my `test_canary_watch_review2.py` changed: it failed now and then because of Y7. Please take that with it. No product file changed.
+- On btrfs, as root and as nobody: that file three times each, and the 22 tests of the second look: green.
+- No conflict with `origin/main` (`9f30847e`), which the branch does not contain yet.
+- Not run, as you asked: the author's tests and the quick set. Also not run: the full suite, a FreeBSD, any lab host. "By reading" has no test.
