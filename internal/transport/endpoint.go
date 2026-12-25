@@ -303,6 +303,13 @@ func (e *Endpoint) InstallRegistry(r *cluster.Registry) error {
 	return nil
 }
 
+// RegistryRevision is that of the registry installed now, also after Close.
+func (e *Endpoint) RegistryRevision() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg.Registry.Revision()
+}
+
 // Close closes the listener and sockets and drains transport workers. It never
 // discards retained acceptance obligations, selects history, or implies abort.
 func (e *Endpoint) Close() error {

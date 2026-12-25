@@ -323,7 +323,8 @@ func (t *takeoverStart) installed() {
 // knowClosure makes the steps of this launch under the authority of its own disk. Its rights
 // admit nothing while the floor is closed or incomplete, and are not joined to any path that
 // serves: a node that is held has none. Where an authority is installed, D3 has to stop those
-// paths first, so there the door has no steps.
+// paths first, so there the door gets no steps (C38), also if a transition installed it while
+// this node was at its own install.
 func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	t := n.takeover
 	hash, err := record.NormalAuthorityHash(authority)
@@ -336,27 +337,43 @@ func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	if known {
 		return nil
 	}
+	cfg, err := n.stepsUnder(authority, hash)
+	if err != nil {
+		return err
+	}
+	err = t.door.Open(cfg, func() error { // under the lock that every install holds
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.known = (record.Hash{}); n.repl.Installed() {
+			return errServes
+		}
+		t.known = hash
+		return nil
+	})
+	if err != nil && !errors.Is(err, errServes) {
+		return fmt.Errorf("closure of this node's own disk: %w", err)
+	}
+	return nil
+}
+
+var errServes = errors.New("normalnode: an authority is installed")
+
+func (n *Node) stepsUnder(authority record.NormalAuthority, hash record.Hash) (participant.Config, error) {
 	id := n.lifetime.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	c := participant.Closure{Authority: authority, Ledger: n.ledgerFor(authority, self)}
 	for _, key := range participant.Rights(authority, hash, self) {
 		right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants})
 		if err != nil {
-			return err
+			return participant.Config{}, err
 		}
 		c.Rights = append(c.Rights, right)
 	}
-	cfg := participant.Config{Self: self, Store: t.answers, Promises: n.promises}
+	cfg := participant.Config{Self: self, Store: n.takeover.answers, Promises: n.promises, Revision: func() uint64 { return n.endpoint.RegistryRevision() }}
 	if len(c.Rights) > 0 { // else the authority gives this node nothing to close
 		cfg.Closures = []participant.Closure{c}
 	}
-	if err := t.door.Open(cfg); err != nil {
-		return fmt.Errorf("closure of this node's own disk: %w", err)
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.known = hash
-	return nil
+	return cfg, nil
 }
 
 // Held says why this node runs without an authority. It is false once one is installed, and

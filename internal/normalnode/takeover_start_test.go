@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -450,5 +451,49 @@ func TestHeldTellsTheWorstVolume(t *testing.T) {
 	g.err = nil
 	if ok, err := n.InstallAuthority(); !ok || err != nil {
 		t.Fatal(ok, err)
+	}
+}
+
+// C24. What a promise may not exceed is the registry that the node has now, also after a new one was
+// installed, and not the revision of its authority.
+func TestStepsKnowTheRegistryOfTheNode(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	own := h.cfg.Loader.(loader).cfg.Revision
+	ask := func(above uint64) error {
+		r := h.ask(n, participant.StepPromise)
+		p, err := record.DecodeTransitionPromise(r.Closes[0].Promise)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.RegistryRevision += above
+		if r.Closes[0].Promise, err = record.EncodeTransitionPromise(p); err != nil {
+			t.Fatal(err)
+		}
+		_, err = h.steps(n).Ask(t.Context(), r)
+		return err
+	}
+	if own != h.auth.RegistryRevision {
+		t.Fatalf("the registry is at %d and the authority at %d", own, h.auth.RegistryRevision)
+	}
+	var why *participant.RevisionAhead
+	if err := ask(1); !errors.As(err, &why) || why.Own != own || why.Promise != own+1 {
+		t.Fatalf("a promise above the registry: %v", err)
+	}
+	next := h.cfg.Loader.(loader)
+	next.cfg.Revision++
+	raised, err := cluster.Load(t.Context(), next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.endpoint.InstallRegistry(raised); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(2); !errors.As(err, &why) || why.Own != own+1 {
+		t.Fatalf("a promise above the raised registry: %v", err)
+	}
+	if err := ask(1); errors.As(err, &why) {
+		t.Fatalf("a promise at the raised registry: %v", err)
 	}
 }

@@ -26,10 +26,11 @@ func TestReviewT62TablesOfPart12(t *testing.T) {
 		table[row{4, reason}] = "d"
 	}
 	table[row{4, 10}] = "do"
+	table[row{4, 13}], table[row{4, 14}], table[row{2, 5}] = "d", "", "" // since slices 6b and 6c
 	_, back := stepHeader()
 	takes := func(r StepRefusal) bool { _, err := EncodeControl(NormalControl{back, r}); return err == nil }
 	for verdict := uint8(0); verdict < 6; verdict++ {
-		for reason := uint16(0); reason < 14; reason++ {
+		for reason := uint16(0); reason < 16; reason++ {
 			fields, known := table[row{verdict, reason}]
 			later := verdict >= 2 && verdict <= 4 && reason > 0 && !known
 			if got := takes(fullRefusal(verdict, reason)); got != (known || later) {

@@ -42,7 +42,7 @@ func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Open(Config{Closures: []Closure{{}}}); !errors.Is(err, ErrInvalid) {
+	if err := d.Open(Config{Closures: []Closure{{}}}, noEmergency); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("steps of nothing: %v", err)
 	}
 	if done, err := d.Shut(); err != nil {
@@ -72,7 +72,7 @@ func TestDoorShut(t *testing.T) {
 		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
 			t.Fatalf("shut twice: %v", err)
 		}
-		if err := door.Open(Config{}); !errors.Is(err, ErrAsked) || door.node != d.node {
+		if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
 			t.Fatalf("new steps behind a shut door: %v", err)
 		}
 		done(installed)
@@ -91,7 +91,7 @@ func TestDoorWhileAsked(t *testing.T) {
 	_, d, door := behindDoor(t, func() error {
 		if calls++; calls == 3 { // after the step, before its answer goes out
 			_, shut = door.Shut()
-			open = door.Open(Config{})
+			open = door.Open(Config{}, noEmergency)
 		}
 		return nil
 	})
@@ -144,12 +144,15 @@ func TestDoorInAnEmergency(t *testing.T) {
 }
 
 // The one door stays the one: this is the list of everybody who makes a door, opens or looks at
-// an answer store, uses the door of a node, or puts an authority in place. Whoever adds one has
+// an answer store, uses the door of a node, puts an authority in place, or makes a refusal, where
+// only the check of who asks may say that the right is shown. Whoever adds one has
 // to change it, and says in the review why it does not go round the emergency check, the look
 // for a stopped gate, or the shut door.
 func TestNobodyGoesRoundTheDoor(t *testing.T) {
 	const node, sim = "internal/normalnode/", "internal/replication/simtest/fence_steps.go askNode: "
 	want := []string{
+		"internal/emergency/admit/controller.go Install: Install of Authorizer",
+		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
 		node + "replication.go Install: installChanging",
@@ -165,8 +168,11 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: participant.NewDoor",
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "transition_participant.go Install: installChanging",
+		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
+		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",
 		sim + "participant.OpenStore",
+		"internal/replication/simtest/world.go authorize: Install of auth",
 	}
 	root := filepath.Join("..", "..", "..")
 	var got []string
@@ -213,7 +219,7 @@ func doorUsers(name, path string) ([]string, error) {
 		if pkg == "." {
 			return nil, fmt.Errorf("%s imports the steps without a name", name)
 		}
-		return nil, nil
+		pkg = ""
 	}
 	var users []string
 	for _, d := range f.Decls {
@@ -239,12 +245,18 @@ func doorUsers(name, path string) ([]string, error) {
 				from = x.Name
 			case *ast.SelectorExpr:
 				from = x.Sel.Name
+			case *ast.CallExpr: // such as repl.Authorizer().Install
+				if f, ok := x.Fun.(*ast.SelectorExpr); ok {
+					from = f.Sel.Name
+				}
 			}
 			switch what := s.Sel.Name; {
-			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look"}, what):
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused"}, what):
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}
+			case what == "Install" && strings.Contains(strings.ToLower(from), "auth"):
+				add("Install of " + from)
 			case !inNode:
 			case from == "door":
 				add("door." + what)
@@ -253,7 +265,7 @@ func doorUsers(name, path string) ([]string, error) {
 				add(what)
 			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
 				add("before of " + from)
-			case what == "Install" && (from == "auth" || from == "repl"):
+			case what == "Install" && from == "repl":
 				add("Install of " + from)
 			}
 			return true
@@ -277,4 +289,26 @@ func mentionsNode(fn *ast.FuncDecl) (found bool) {
 	look(fn.Recv)
 	look(fn.Type.Results)
 	return found
+}
+
+// C38. The word that lets steps in is asked under the lock of the door, and without it there are none,
+// also not those of before.
+func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
+	_, d, door := behindDoor(t, noEmergency)
+	ask, why := requestTo(t, StepGate, launch(nodeA, life1)), errors.New("an authority is installed")
+	if err := door.Open(Config{}, nil); !errors.Is(err, ErrInvalid) || door.node != d.node {
+		t.Fatalf("steps that nobody allowed: %v", err)
+	}
+	err := door.Open(Config{}, func() error {
+		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+			t.Errorf("an install may begin meanwhile: %v", err)
+		}
+		return why
+	})
+	if !errors.Is(err, why) || door.node != nil {
+		t.Fatalf("%v", err)
+	}
+	if _, err := door.Ask(t.Context(), ask); !errors.Is(err, ErrNoSteps) {
+		t.Fatalf("asked: %v", err)
+	}
 }
