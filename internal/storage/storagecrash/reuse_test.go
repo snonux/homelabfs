@@ -186,7 +186,7 @@ func (n *node) startReuse() error {
 	}
 	s, err := fsservice.New(context.Background(), n.c)
 	n.service = s
-	return err
+	return n.blame(err)
 }
 
 func randomID(t testing.TB) fsapi.UUID {
