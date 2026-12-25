@@ -1,5 +1,11 @@
 # Review of the canary's planned failures (task wk5, CN8)
 
+> **What:** two reviews of wk5, each with its verdict and conditions. Part 1: `wk5-failures` at 85ea4fe8. Part 2:
+> `wk5-cures` at 29818bdd, with `f3-carries-r2`.
+> **Read it** before the merge, the rehearsal or the canary of F1 to F3. Part 2 is the newer word where both speak.
+> **Sections:** part 1: verdict, findings, a VM that is not ours, the six places, what was run; part 2: verdict, W2 and r2,
+> a stop with no start after it, the other findings, what was run.
+
 Reviewed: `wk5-failures` at 85ea4fe8. Tests: `tools/lab/test_wk5_review_1.py` on `wk5-review-1-tests`. No host was
 contacted and no product code was changed.
 
@@ -131,3 +137,134 @@ rule must not be relaxed with it.
   two calls), which the author takes over.
 - Not shown by anyone yet: Rocky's NFS client after a real cut, `systemd-run` under SELinux, `vms.sh stop-rocky` within 120 s,
   a second `prep-net` after a boot. These are for the rehearsal.
+
+# Part 2: the cures, and f3 with a production VM (wk5-cures at 29818bdd)
+
+> **What:** the second look, at W1 to W8 and D1 and at the first half of W2 (`f3-carries-r2`, e663d5a1).
+> **Read it** before the merge of `wk5-cures`, and before any lab step on f3.
+> **Sections:** verdict; W2 and r2; the stop with no start after it; the other findings; what was run.
+
+Tests: `tools/lab/test_wk5_review_2.py` on `wk5-review-2-tests`. No host was contacted, no product code was changed.
+
+## Verdict
+
+**PASS with conditions.** W1 to W8 hold: the 28 tests of part 1 pass. No action of `tools/lab` can stop or cut a VM that
+is not ours. The new checks on f3 are right for every VM that `vm list` shows as not `Stopped`. They are blind to a VM that
+is about to start, and r2 is one that starts by itself.
+
+| # | Condition | Due |
+|---|---|---|
+| X1 | No start beside a VM that is starting, or that is stopped but starts by itself | **merge** |
+| X2 | No start of Rocky or of the lab beside a vmm context that is not ours | **merge** |
+| X7 | A word for stopping Rocky with no start after it | **merge** |
+| X8 | `AGENTS.md`: the rule for f3 and r2 stands in the list of the hard rules | **merge** |
+| X3 | A dead replication target does not lock Rocky out | before a lab step on f3 |
+| X4 | `start-lab` and `start-guest0` fail closed as `start-rocky` does | before a lab step on f3 |
+| X5 | A `Locked` Rocky is named, with status 1 | before a lab step on f3 |
+| X9 | Part 7: a restart of f3 also ends Rocky | canary |
+| X6 | A clock set forward gives no `ok: false` | canary |
+
+The four for the merge are small. Until then AGENTS.md ("no lab step on f3") is what protects r2, not the tool.
+
+## W2 and r2
+
+**What holds.** Beside r2, nothing starts for `Running`, `Bootloader`, `Locked` with any host, an unknown or empty word, other
+spelling, or a row cut short at any place. The same for VMs named `Rocky`, `rocky2`, `hfs-test3`, `freebsd2` and others like
+ours, and for two rows of `rocky`. For `start-rocky` an empty answer refuses, and so does a failure of any single reading of
+`vm list`. A start of r2 between the first and the last look is seen. The 13 GiB hold to the page, and what `sysctl` or
+`swapinfo` does not say is no zero. Half a text touches no VM. No bashism: dash runs it, shellcheck as `sh` says nothing. It did
+not run under FreeBSD's own `sh` here.
+
+**X1. A VM that is about to start reads as `Stopped`.** Two cases, both tested, and in both Rocky was started:
+- *It is starting.* This repository says it itself (`docs/spec/Fence-store.md`, step 3): after `vm start`, `vm list` says
+  `Stopped` until the loader runs. Only a process shows it (`vm start r2`, `vm _run r2`). `start-lab` and `start-guest0` start
+  as well. The memory is still free then, so the memory rule does not help.
+- *It starts by itself, later.* f3 has just booted, or r2's owner stopped it for a moment: `Stopped`, `AUTO Yes`, all memory
+  free. Rocky takes 12 GiB, then r2 starts beside it or cannot start. A cut-off run's own command (`BACK`) does this too.
+  The author's test `test_a_vm_that_is_stopped_hinders_nothing` has this very row, and expects the start.
+
+Cure: refuse when a VM that is not the lab's has `Yes` under AUTO, whatever its state; and read the processes as
+`refuse_zq3_launch` does, for `vm start`, `vm _run` and `bhyve:` of another name. The first is the rule D80 already has for
+F3, brought to f3. It keeps Rocky down as long as r2 lives there, which is what AGENTS.md says anyway.
+A gap of milliseconds between the last look and `vm start rocky` stays. Nothing in this tool can close it.
+
+**X2. A VM without a row.** `vm list` shows what its datastores hold. A bhyve started by hand, or one whose configuration was
+moved, has only a context in `/dev/vmm`. `start-guest0` asks for it and refuses; `start-rocky` and `start-lab` do not.
+
+**X3. Locked out by a replication that is dead.** Every driver waits for `repl_idle` before it stops or starts Rocky. With f2
+out, a push job that still runs ends each try with `planning-error`. The pattern `planning` matches that, so the driver waits
+600 s and refuses, each time. A run that owes Rocky's start cannot give it back; `vms.sh` typed by hand still can. Whether
+the job still runs on f3 I do not know. The same order makes a dry run of F3 wait 600 s before it says that r2 is there.
+
+**X4. Three smaller holes**, each covered by the memory rule as long as r2 really holds its 12 GiB:
+- In `vm list | awk ... ||` a failing `vm list` gives no row, and that passes as "no other VM" (`start-lab`, `start-guest0`).
+- `start-lab` looks once and then starts three guests. r2 came up after the first; the second and third were started.
+- The first line is skipped unread. If the header is missing, that line is a VM (all three actions).
+
+**X5. `Locked` after a crash of f3.** With Rocky `Locked (f3)`, `start-rocky` starts nothing, says nothing and ends with 0. A
+lab guest that is `Locked` refuses Rocky with "once that is over", but a stale lock is never over by itself: a person clears it.
+
+**Can Rocky be locked out for good?** Not by a note: no refusal leaves one. By a state, yes: r2 (wanted), swap that f3 keeps
+(the text says what to do), a stale lock (X5), the dead replication (X3).
+**Can it start below the memory rule?** No.
+
+**Who else touches a VM on f3?** Besides `vms.sh` only `guest-vm-host.sh` (starts `hfs-test1`, with its own admission, contexts
+included; stops `hfs-test0` or `1`) and `power-cut-host.sh` (cuts `hfs-test0`, proved by PID, start and program). The names are
+fixed. `guest-vm-host.sh` has the pipe of X4 and the blindness of X1. A test holds this list, so a new place shows.
+Not covered by any tool: `vm start` typed by hand. Three older documents still print it: `docs/PoC-runbook.md:79`,
+`docs/lab/NFS7-window-plan.md:571` and `docs/lab/Fence-store.md:349`.
+
+**X8. The documents.** `AGENTS.md`, `Lab-operations.md` and `Lab-replication.md` say the right thing at the top. But AGENTS.md
+also says that agents open "disruptive lab VM windows" without asking, and that this approval does not lift the rules in its
+list. Neither "no lab step on f3" nor "never stop `r2`" is in that list. Put both there.
+`Lab-operations.md` says that `vms.sh` "starts nothing beside a VM that is not `Stopped`": true for the word of `vm list` only (X1).
+
+## X7: a stop with no start after it
+
+**Yes, and with the merge.** The refusal of `stop-rocky` was my own demand in part 1. It is right for F3, where a start must
+follow. It is wrong when Rocky and r2 run side by side or f3 swaps: then a clean stop is the help. Before this branch
+`stop-rocky` would have done it, so the merge takes the way away. A person under pressure would then type `vm` commands by
+hand, and there `poweroff` is one word away.
+
+What it must be:
+1. The same `stop_vm rocky`: one clean `vm stop`, 120 s, never a kill, no second way.
+2. No question about other VMs, swap or memory, and it also tries when `vm list` gives no answer about others.
+3. It says before the stop that Rocky then stays down, and that `start-rocky` judges by its own rules later. It is no lock, so
+   I would not call it "for good"; `stop-rocky-stay-down` says it better. The name is the author's choice.
+4. It says to look at `pin-check` first, but does not refuse: with a pinned mount the clean shutdown may not end in 120 s.
+   Then it reports that and forces nothing.
+5. No driver uses it; a static test holds that. A run that is under way must not take this stop for its own: today a driver
+   treats a Rocky that somebody else stopped as "left as it is", which is right.
+6. AGENTS.md names it as the one exception to "no Rocky step on f3", for the case that r2 suffers.
+
+## The other findings
+
+| # | Holds | Remark |
+|---|---|---|
+| W1 | yes | Between the time and the signal lies one more proof, seconds at most on a slow f3; the read after the kill covers it. That read also stops F1 when a good round begins before it: "not known", the safe side (D81). If the rehearsal shows it often, compare the round's time with the kill's |
+| W3 | yes | With status 4 and `ok: false` together the last line still says NOT KNOWN; the record decides |
+| W4 | yes | |
+| W5 | yes | |
+| W6 | yes | X6 is its mirror |
+| W7 | yes | The guard held up before the cut, the time over when it sees the turn, a turn without an owner: the link was up each time and no cut was left over |
+| W8 | yes | The workload's real command line is not counted, a running `check` is |
+| D1 | in part | X9 |
+
+**X6.** f3's clock goes 130 s forward during F1. "Writes went on after 131 s" sets `FAILED_BY`, and then `clocks_same` is not
+asked any more: `ok: false`. The table of part 7 says "none" for a clock that was set. The evaluator mostly catches it, because
+the record then ends outside the journal's step.
+
+**X9.** The new row "f3 restarts after the cut" says that Rocky "runs, its mount waits". Rocky is a VM on f3: it goes down with
+it. It no longer starts by itself, may read `Locked` (X5), and the journal shows no debt, so `BACK` is refused. The row was
+missing in my part 1 too. It holds for every point of F1 to F3, not only for the cut, and needs the way back by name.
+
+`canary-fail.sh` changed, so its run on FreeBSD (`canary-fail-vm.sh`) is due once more before the rehearsal; part 7 says so.
+
+## What was run
+
+- `test_wk5_review_2.py`: 25 tests, 15 pass, 10 are open findings (`HFS_SHOW=1` shows each reason). On ext4 as root, and on
+  btrfs as uid 65534 with PIDs over 1,500,000 and bash in place of dash: the same result for each.
+- `test_wk5_review_1.py` as the author changed it: all pass. The changes keep what each test wants.
+- The quick set at 834047dd6: `RESULT PASS`, 0 skipped. No full suite.
+- Not shown: `vm list` of the real vm-bhyve while a UEFI guest starts. That it says `Stopped` is this repository's own record for
+  the lab's guests; how long it lasts for r2 is not known.
