@@ -46,7 +46,8 @@ ASCII, on one line, whatever it holds. Beside the log, `LOG.run` keeps the ident
 with the log's first line, and a log that is not shown to be this run's is `unknown` and gets no further line. The
 log is known by where it really is, whatever name or link it is given by. The workload holds a lock on the log
 itself and on `LOG.lock`: a second one is refused (exit 2) before it writes anything, also when `LOG.lock` was
-removed. **CN5 does not tidy up `LOG.lock` or `LOG.run`** and copies both with the log into the evidence.
+removed. **CN5 does not tidy up `LOG.lock` or `LOG.run`** while the run lasts, and copies `LOG.run` with the log into
+the evidence.
 
 **Starts.** `--first`: the run begins, no log may be there. `--resume`: the run goes on, and a missing log is a lost
 one. With neither, the identity file decides, which does not help if log and file are lost together: **CN5 always gives
