@@ -336,13 +336,37 @@ pin_gate() {
 # that ps failed.
 jail_processes() { ps -ww -o pid,command -J "$JAIL" 2>/dev/null || true; }
 
+# rolled_back: this run's rollback came to its end, and the run began nothing
+# after it. The names of jail and epair are every run's: what carries them now
+# is a later run's, also when no jail is up yet (third look at tk5, E5).
+rolled_back() {
+	[ -f "$JOURNAL" ] || return 1
+	grep -E ' intent (jail-apply|tester-make|self-test)$| result jail-rollback rc=0$' "$JOURNAL" | tail -n 1 | grep -q ' result jail-rollback rc=0$'
+}
+
 rollback() {
 	pin_gate
+	if rolled_back; then
+		for i in "$HEND" "$JEND" "$THEND" "$TJEND"; do
+			! on_host "$i" || refuse "interface $i is there after this run's rollback came to its end: it is another run's; left as it is"
+		done
+		if jail_up "$JAIL" || jail_up "$TJAIL"; then
+			refuse "a jail is up after this run's rollback came to its end: it is another run's; left as it is"
+		fi
+		say "this run's rollback came to its end before; nothing is left"
+		return 0
+	fi
 	owned jail-apply "$JAIL" "$HEND" "$JEND"
 	owned tester-make "$TJAIL" "$THEND" "$TJEND"
 	if ! journaled jail-apply; then
 		say "no jail was made by this run"
 		return 0
+	fi
+	# The jail's name is every run's, and the journal keeps "intent jail-apply"
+	# after this run's own rollback. A jail that is up is this run's only if its
+	# path is this run's directory (second review of tk5, D1).
+	if jail_up "$JAIL" && [ "$(jls -j "$JAIL" path 2>/dev/null)" != "$RUNDIR" ]; then
+		refuse "jail $JAIL is up with another path than $RUNDIR: it is another run's; left as it is"
 	fi
 	# A self-test that was killed leaves its server.
 	if [ -d "$RUNDIR/$SELF" ] && [ -f "$SERVE" ]; then

@@ -1,0 +1,66 @@
+PASS runs
+  power-cut-20261224-r4: rounds 1 to 12, FreeBSD binary 2e96abfa87ce
+  power-cut-20261224-r5: rounds 1 to 10, FreeBSD binary 2e96abfa87ce
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS write
+  round 1 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 616: IO: payload block checksum mismatch: block 0: block 0 of f000030 stands at the checkpoint (after 158); command 159 was the first to rewrite it
+  round 2 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 835: IO: payload block checksum mismatch: block 0: block 0 of f000053 stands at the checkpoint (after 220); command 221 was the first to rewrite it
+  round 5 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 681: IO: payload block checksum mismatch: block 0: block 0 of f000041 stands at the checkpoint (after 174); command 175 was the first to rewrite it
+  round 12 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 699: IO: payload block checksum mismatch: block 0: block 0 of f000046 stands at the checkpoint (after 180); command 181 was the first to rewrite it
+  44 samples, 16 needed
+  blocks behind the rebuilds: 4 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+PASS checkpoint
+  round 10 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 632: IO: payload block checksum mismatch: block 0: block 0 of f000050 holds what command 171 gave it (a version since the checkpoint; checkpoint after 168)
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 672: IO: payload block checksum mismatch: block 0: block 0 of f000045 holds what command 176 gave it (a version since the checkpoint; checkpoint after 173)
+  round 10 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 747: IO: payload block checksum mismatch: block 1: block 1 of f000057 holds what command 197 gave it (a version since the checkpoint; checkpoint after 194)
+  22 samples, 8 needed
+  blocks behind the rebuilds: 0 at the checkpoint, 3 at a version since the checkpoint, 0 a mix
+PASS rotation
+  22 samples, 6 needed
+PASS start
+  round 4 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 623: IO: payload block checksum mismatch: block 0
+  round 6 start: rebuilt, not reused: storage: kept store not reused: redo source sequence 683: IO: payload block checksum mismatch: block 0: block 0 of f000046 stands at the checkpoint (after 178); command 179 was the first to rewrite it
+  round 4 start: never stood at recover.serving: storage: kept store not reused: redo source sequence 1364: IO: payload block checksum mismatch: block 0
+  round 9 start: rebuilt, not reused: storage: kept store not reused: redo source sequence 1051: IO: payload block checksum mismatch: block 0: block 0 of f000071 stands at the checkpoint (after 276); command 277 was the first to rewrite it
+  18 samples, 6 needed
+  2 of 20 starts rebuilt and were not cut in their start
+  blocks behind the rebuilds: 4 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+PASS tear
+  264 samples, 96 needed
+PASS trim
+  round 10 trim: 1 blocks accepted by the redo merge rule
+  10 samples, 8 needed
+PASS pace
+  10 samples, 8 needed
+PASS pointer
+  10 samples, 8 needed
+  0 of 10 starts rebuilt and were not cut in their start
+COUNTED torn tails
+  tear4k: 0 of 88 streams end in half a frame
+  tear66k: 0 of 88 streams end in half a frame
+  tear1m: 6 of 88 streams end in half a frame
+  volumes: 0 of 140 starts were refused for half a frame
+  round 1 tear1m.0: 786432 of 1048576 bytes of a frame
+  round 3 tear1m.1: 262144 of 1048576 bytes of a frame
+  round 4 tear1m.3: 655360 of 1048576 bytes of a frame
+  round 5 tear1m.3: 786432 of 1048576 bytes of a frame
+  round 7 tear1m.1: 917504 of 1048576 bytes of a frame
+  round 9 tear1m.1: 393216 of 1048576 bytes of a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+PASS full
+  attempt 1 (power-cut-20261224-r4-full-1): opened with all 454 acknowledged commands
+  attempt 2 (power-cut-20261224-r4-full-2): opened with all 453 acknowledged commands
+  attempt 3 (power-cut-20261224-r4-full-3): opened with all 453 acknowledged commands
+  attempt 4 (power-cut-20261224-r4-full-4): opened with all 737 acknowledged commands
+  attempt 5 (power-cut-20261224-r4-full-5): opened with all 739 acknowledged commands
+  5 of 4 attempts
+COUNTED full inside a frame
+  attempt 1 (power-cut-20261224-r4-full-1): the write failed between two frames, at 803545 (try 9)
+  attempt 2 (power-cut-20261224-r4-full-2): the write failed between two frames, at 736527 (try 9)
+  attempt 3 (power-cut-20261224-r4-full-3): the write failed between two frames, at 736527 (try 9)
+  attempt 4 (power-cut-20261224-r4-full-4): the write failed between two frames, at 638976 (try 9)
+  attempt 5 (power-cut-20261224-r4-full-5): the write failed between two frames, at 720896 (try 9)
+  0 of 5 attempts with a write that failed inside a frame, at 0 different sizes
+PASS all
+  22 of 22 rounds count, 8 needed

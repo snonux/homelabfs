@@ -6,14 +6,18 @@ import (
 	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // PublishedLog is A's published history (sequencer.PublishedHistory) and the
-// Machine's Network. The Machine's publishingView records each cut before
-// the view makes it visible (R20-2), and Published records it again (a no-op
+// Machine's Network. It is RAM of one launch under one authority: no sync writes it, so a
+// power cut ends all of it, and a successor starts with an empty one and takes no old cut
+// over (docs/spec/Transactions/07-one-order-visible-cuts.md). The Machine's publishingView
+// records each cut before the view makes it visible (R20-2), the transaction service does
+// the same for the cut of a COMMITTED COMPLETE (Note), and Published records it again (a no-op
 // then) before forwarding PUBLISHED, so a reader that names the new cut as
 // AtLeast, learnt from a READ_REPLY or from PUBLISHED, is never refused as
 // invalid (the R11 duty in sequencer.ReadConfig). A conflicting certificate
@@ -45,6 +49,19 @@ func NewPublishedLog(next sequencer.Network) (*PublishedLog, error) {
 	}
 	return &PublishedLog{next: next}, nil
 }
+
+var _ fsservice.TransactionCuts = (*PublishedLog)(nil)
+
+// Note records the one cut of a transaction, that of its COMMITTED COMPLETE, before the
+// view shows it, as publishingView does for an ordinary write
+// (docs/spec/Transactions/07-one-order-visible-cuts.md, item 3). The service calls it under
+// A's stream lock, once COMPLETE is protected. The entry stays the cut alone: a transaction
+// has no result of an origin, so finish never completes it, and nothing releases or retires
+// over it. No other phase slot comes here, so the serials of the log have gaps.
+func (p *PublishedLog) Note(cut record.SelectedRef) (bool, error) { return p.noteTransaction(cut) }
+
+// TakeBack forgets a cut that Note added and that the view refused. No reply named it.
+func (p *PublishedLog) TakeBack(cut record.SelectedRef) { p.forget(cut) }
 
 // generations is what a generation has beyond the serial of its slot.
 func (p *PublishedLog) generations() uint64 {
@@ -95,7 +112,14 @@ func (p *PublishedLog) finished(e logicalview.Evidence) {
 // alone, but a names the rest: the role accepted one result for the slot, the one that
 // was published. It counts only for an acceptance of a result, and once the Machine is
 // done with the slot (open is false): until then the Machine must take its step.
+//
+// The cut of a transaction is no slot of an origin's write: an acceptance that names its
+// serial is refused, and nothing is sent. No role of A gives one today; without this an
+// entry that has the cut alone would be answered with whatever the acceptance names.
 func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance, open bool) (bool, error) {
+	if p.ofTransaction(a.Slot.Serial) {
+		return false, fmt.Errorf("normalnode: an acceptance of an ordinary write at serial %d, which is the cut of a transaction: %w", a.Slot.Serial, fsapi.Invalid)
+	}
 	if done := p.complete(a.Slot.Serial); done != nil {
 		if done.grant.ref() != a.Grant {
 			return false, nil

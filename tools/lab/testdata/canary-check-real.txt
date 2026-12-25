@@ -1,0 +1,117 @@
+##### f3 (status 0)
+== vm list
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
+freebsd    default    bhyveload  4    1G      -               No       Stopped
+iom1       default    uefi       2    2G      -               No       Stopped
+iom2       default    uefi       2    2G      -               No       Stopped
+iom3       default    uefi       2    2G      -               No       Stopped
+rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (38514)
+hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
+== vmm
+rocky
+== swap
+Device          1K-blocks     Used    Avail Capacity
+/dev/ada0p3       2097152  1955920   141232    93%
+== sysctl
+hw.physmem: 16879837184
+hw.pagesize: 4096
+vm.stats.vm.v_free_count: 113028
+vm.stats.vm.v_inactive_count: 1256437
+kstat.zfs.misc.arcstats.size: 3822820176
+kstat.zfs.misc.arcstats.c_min: 527494912
+net.inet.ip.forwarding: 0
+== daemons
+== bhyve
+38514 5960860 bhyve: rocky (bhyve)
+38536    2120 bhyve: system.pwd (bhyve)
+38538    2128 bhyve: system.grp (bhyve)
+== sockstat
+== end
+##### f3-more (status 0)
+== jails
+jails:
+== interfaces
+interfaces: re0 lo0 vm-public pflog0 vm-hfslab wg0 vm-hfsnfs tap0 tap1
+== zfs calls
+== run dirs
+/var/tmp/hfs-nfs7-nfs7-20261218-r5
+/var/tmp/hfs-nfs7-nfs7-20261223-r8
+/var/tmp/hfs-nfs7-nfs7-20261223-r9
+== keep
+nfs7-20261218-r3
+nfs7-20261218-r5
+nfs7-20261223-r8
+nfs7-20261223-r9
+== end
+##### f3-net (status 0)
+DRY RUN: nothing is changed (add --apply)
+f3 state for canary-20261225-r1 (read-only)
+rocky: (38514)
+switch hfsnfs: present
+forwarding: 0
+rocky.conf network1 keys: network1_type="virtio-net" network1_switch="hfsnfs" network1_mac="02:00:00:00:00:01" 
+rocky.conf sha256: 0000
+pf: Status: Enabled for 2 days 07:31:56           Debug: Urgent
+slots of Rocky's last bhyve start:
+  0:7:0 virtio-9p
+  0:0:0 hostbridge
+  0:31:0 lpc
+  0:4:0 nvme
+  0:5:0 virtio-net
+  0:5:1 virtio-net
+  0:6:0 fbuf
+members of vm-hfsnfs: tap1 
+##### f3-dataset (status 2)
+DRY RUN: nothing is changed (add --apply)
+FAIL a zrepl job selects the dataset with 'zroot<'
+REFUSED no dataset is made (lines above)
+##### rocky-status (status 0)
+DRY RUN: nothing is changed (add --apply)
+lo               UNKNOWN        127.0.0.1/8 ::1/128 
+enp0s5           UP             192.0.2.10/24 
+enp0s5f1         UP             
+wg0              UNKNOWN        198.51.100.10/32 2001:db8::10/64 
+enp0s5:00000000-0000-4000-8000-000000000001:802-3-ethernet:enp0s5
+lo:00000000-0000-4000-8000-000000000001:loopback:lo
+wg0:00000000-0000-4000-8000-000000000001:wireguard:wg0
+table inet hfsnfs7: absent
+nfs-utils-2.5.4-45.el9.x86_64
+RESULT NOT PINNED
+##### rocky-lan (status 0)
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+network1: enp0s5f1 (MAC 02:00:00:00:00:01)
+PASS lan-check: 192.0.2.10 on enp0s5 (02:00:00:00:00:01), named by /etc/systemd/network/10-hfs-lan.link, connection 00000000-0000-4000-8000-000000000001 bound by MAC
+##### rocky-pins (status 0)
+RESULT NOT PINNED
+##### rocky-left (status 0)
+LEFT END
+##### rocky-iormesh (status 0)
+== time
+Fri 25 Dec 01:18:11 UTC 2026
+== directories (recorded only)
+no-iormesh-directory
+== processes by command line
+no-iormesh-process
+== processes by cwd and exe
+no-process-in-an-iormesh-directory (144 processes read)
+== network namespaces
+named=0 run-netns-entries=0
+other-netns pid=787 net:[4026532235]
+== eBPF programs
+      4 cgroup_device sd_devices
+      4 cgroup_skb sd_fw_egress
+      4 cgroup_skb sd_fw_ingress
+12 programs, all systemd's
+iormesh-check: clean
+##### rocky-keep (status 0)
+== run dirs
+/var/tmp/hfs-nfs7-nfs7-20261223-r8
+/var/tmp/hfs-nfs7-nfs7-20261223-r9
+== keep
+nfs7-20261218-r3
+nfs7-20261218-r5
+nfs7-20261223-r8
+nfs7-20261223-r9
+== end

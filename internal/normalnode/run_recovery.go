@@ -1,0 +1,479 @@
+package normalnode
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// This file is what a new authority with runs begins from (r15 slice 4d-4d;
+// docs/spec/Transactions/06-one-order-joining.md). Every node with runs asks it before each
+// install of another authority, where no lock is held (Replication.installChanging). It
+// looks at the node's own disk for every epoch of the volume, whether or not the node has the
+// client path and its look (E1). A disk with data of an earlier authority is refused, as the
+// client path does, unless the sealed disks of all nodes prove the whole history: then A's
+// view, order and service, and both roles of B, begin from that.
+//
+// It only reads. What the evidence is, and that it is whole, is the word of the one who
+// hands it in (runEvidence); no daemon does that yet.
+
+// runEvidence is what was sealed of the volume before a new authority.
+type runEvidence struct {
+	// Predecessors are all authorities ever installed for the closure, oldest first, from
+	// the control root and never from a disk. None: the new authority is the first.
+	Predecessors []record.NormalAuthority
+	// Disks are those of all admitted nodes. One that is left out makes the recovery wait,
+	// unless Copies replace it (origintxn.RecoverInput).
+	Disks []sealedDisk
+	// Copies are what the memory holders that still live had sealed (KeptPartners.Seal),
+	// and what an earlier recovery kept.
+	Copies []origintxn.Equivalent
+	// Ended are the launches that are positively ended.
+	Ended []record.Launch
+	// Keep makes copies durable where the next recovery finds them. Only A asks for it,
+	// before it serves. It may be asked for the same ones again.
+	Keep func(context.Context, []origintxn.Equivalent) error
+}
+
+// sealedDisk is the journal root of one node, which refused the old authorities for good.
+type sealedDisk struct {
+	Root      segment.Backend
+	Reporter  record.Launch   // it answers for the disk
+	Lifetimes []record.Launch // every launch of the node up to now, the reporter included
+}
+
+// runStart is what a new authority begins from. Without history it is the first one.
+type runStart struct {
+	hash    record.Hash
+	history *fsservice.TransactionHistory
+	limits  storage.Limits
+	base    uint64 // sequencer.RunInputs.Base
+}
+
+// maxHistory bounds the frames that a recovery reads from one disk into RAM.
+const maxHistory = 256 << 20
+
+var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that proves what the disk holds: %w", fsapi.Unavailable)
+
+// begin finds out what authority a begins from on this node. An error refuses the install.
+func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runStart, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return nil, err
+	}
+	if s.local == a.Sequencer {
+		if err := errors.Join(s.secondErr(), s.spentErr(hash)); err != nil {
+			return nil, err // no disk helps this process
+		}
+	}
+	journals, ok := s.cfg.Journals.(*SharedJournals)
+	if !ok {
+		return nil, fmt.Errorf("normalnode: runs over journals that do not roll, and whose disk nobody can look at: %w: %w", segment.ErrLimit, fsapi.Unsupported)
+	}
+	first := &runStart{hash: hash}
+	refusal := CheckEarlierData(ctx, journals.backend, a)
+	if refusal == nil && s.local != a.Sequencer && s.local != a.OwnerPartner {
+		return first, nil // nothing, or something of a: this node took the authority before and restarted
+	}
+	found, err := s.look(ctx, journals, a)
+	if err != nil {
+		return nil, err
+	}
+	if len(found.streams[hash]) > 0 {
+		// A and B are named by their launch, so this process wrote it, and what else it
+		// knew of the authority is gone.
+		return nil, fmt.Errorf("normalnode: the disk holds data of this same authority, whose roles are gone; only a new one goes on: %w: %w", ErrEarlierData, fsapi.Stale)
+	}
+	var e runEvidence
+	if s.cfg.runs.evidence != nil {
+		if e, err = s.cfg.runs.evidence(ctx, a); err != nil {
+			return nil, recoveryRefused(refusal, fmt.Errorf("the evidence of the earlier authorities: %w", err))
+		}
+	}
+	if len(e.Predecessors) == 0 {
+		if refusal == nil && found.files == 0 {
+			return first, nil
+		}
+		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
+	}
+	h, err := s.recoverRuns(ctx, journals.limits, a, e)
+	if err != nil {
+		return nil, recoveryRefused(refusal, fmt.Errorf("the transactions of the earlier authorities: %w", err))
+	}
+	h.hash = hash
+	return h, nil
+}
+
+// recoveryRefused is a refusal of begin over data of an earlier authority (O1 of the review
+// of 4d-4d). earlier is what the look at the disk said, or nil if it found nothing of
+// another authority. The refusal is an ErrEarlierData then, as the look's is, but it does
+// not stand behind the look's text: that advises new, empty directories, which is for
+// disposable data that nobody recovers, and here the directories hold what clients were
+// answered. It says what to do instead, by the kind of why.
+func recoveryRefused(earlier, why error) error {
+	do := "Hand in what is missing or in doubt and install again: the sealed disk of every admitted node, what B sealed of its RAM, and each launch that ended"
+	switch {
+	case errors.Is(why, errUnproved):
+		do = "Hand in the evidence and install again: every earlier authority from the control root, the sealed disk of every admitted node, and what B sealed of its RAM. Only a test can hand it in yet, so until then the volume stays refused"
+	case errors.Is(why, fsapi.Unsupported):
+		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
+	case errors.Is(why, fsapi.Stale):
+		do = "The evidence contradicts the control root or itself. Hand in every authority that was ever installed, oldest first, and the disks as they are; this node does not choose between two disks"
+	}
+	keep := "Nothing was written. Do not empty or replace the directories: they hold what clients were answered"
+	if earlier == nil {
+		return fmt.Errorf("normalnode: %w. %s. %s", why, keep, do)
+	}
+	return fmt.Errorf("normalnode: %w: the disk holds data of an earlier authority, and it was not recovered: %w. %s. %s", ErrEarlierData, why, keep, do)
+}
+
+// beginRuns is roleState.begin for an install. The authority that is installed keeps what it
+// began from, as its roles stay. For another one the old roles go first, and are fenced:
+// what they still wrote behind the look would be missing in what the new one begins from. So
+// if this refuses, no authority is installed, as after every install that fails, and the
+// refusal says so (C1): without runs a refused look leaves the node as it was.
+func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*runStart, error) {
+	r.mu.Lock()
+	if r.closed || r.authority != nil && r.hash == hash {
+		r.mu.Unlock()
+		return nil, nil
+	}
+	dropped := r.dropAllLocked()
+	hooks := r.hooksLocked()
+	r.authority, r.reads, r.confirmed = nil, nil, nil
+	r.auth.Uninstall()
+	r.resetRolesLocked(record.Hash{})
+	r.mu.Unlock()
+	notify(hooks, dropped)
+	begins, err := r.roles.begin(ctx, a)
+	if err != nil {
+		return nil, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
+	}
+	return begins, nil
+}
+
+// beginning is what begin found for a. It is under the lock of the Replication.
+func (s *roleState) beginning(a record.NormalAuthority) (*runStart, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return nil, err
+	}
+	if s.begins == nil || s.begins.hash != hash {
+		return nil, fmt.Errorf("normalnode: runs without the look at this node's disk for earlier data: %w", fsapi.Unsupported)
+	}
+	return s.begins, nil
+}
+
+// look reads what this node's own disk holds beside the authorities that are recovered.
+func (s *roleState) look(ctx context.Context, journals *SharedJournals, a record.NormalAuthority) (*diskLook, error) {
+	l := &diskLook{root: journals.backend, node: s.local.Node, authorities: []record.NormalAuthority{a}}
+	return l, l.walk(ctx)
+}
+
+// recoverRuns proves the history before a, or says what is missing. A chain with ordinary
+// writes is refused until the recovery reads those too (part 5, slice 5).
+func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence) (*runStart, error) {
+	image, storageLimits, baseline, err := s.captured(ctx, e.Predecessors[0])
+	if err != nil {
+		return nil, err
+	}
+	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended}
+	highest := map[record.Hash]uint64{}
+	for _, d := range e.Disks {
+		journal, witnesses, err := d.read(ctx, limits, a, e, highest)
+		if err != nil {
+			return nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
+		}
+		in.Journals, in.Witnesses = append(in.Journals, journal), append(in.Witnesses, witnesses...)
+	}
+	for _, c := range e.Copies {
+		for _, raw := range c.Frames {
+			if err := raise(highest, raw); err != nil {
+				return nil, err
+			}
+		}
+	}
+	keep := e.Keep
+	if s.local != a.Sequencer {
+		keep = func(context.Context, []origintxn.Equivalent) error { return nil } // it serves nothing from them
+	}
+	history, err := fsservice.RecoverTransactions(ctx, fsservice.TransactionRecovery{Evidence: in, Images: []storage.Snapshot{image}, Limits: storageLimits, MaxBytes: s.cfg.Limits.WithDefaults().MaxSnapshotBytes, Retain: keep})
+	if err != nil {
+		return nil, err
+	}
+	if lost := history.Unledgered(); len(lost) > 0 {
+		return nil, fmt.Errorf("WAITING(run-evidence): nobody has the ledger of A of %d earlier authorities, so an answered transaction can be missing unseen: %w", len(lost), fsapi.Unavailable)
+	}
+	h := &runStart{history: history, limits: storageLimits}
+	for _, serial := range highest { // of any kind, resolved or not: never one too low
+		h.base += serial
+	}
+	h.base = max(h.base, history.Generation())
+	return h, nil
+}
+
+// raise notes the highest serial that a frame speaks of, for each authority.
+func raise(highest map[record.Hash]uint64, raw []byte) error {
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return err
+	}
+	if f, ok := r.Payload.(record.OriginFragment); ok {
+		return raise(highest, f.GrantBytes)
+	}
+	slot, named, err := slotOf(r.Payload)
+	if h, phase := record.PhaseGrant(r.Payload); phase {
+		slot, named = h.Slot, true
+	}
+	if named {
+		highest[slot.Authority] = max(highest[slot.Authority], slot.Serial)
+	}
+	return err
+}
+
+// read reads the whole disk: the node's own journals of all authorities, and for each
+// authority what the disk is a witness of. What cannot be read is said in the witness, and
+// the recovery waits then. What the successor wrote already is no part of the history: another
+// node can install it later than A.
+func (d sealedDisk) read(ctx context.Context, limits segment.OriginLimits, successor record.NormalAuthority, e runEvidence, highest map[record.Hash]uint64) (origintxn.Journal, []origintxn.Witness, error) {
+	journal := origintxn.Journal{Node: d.Reporter.Node}
+	l := &diskLook{root: d.Root, node: d.Reporter.Node, authorities: append(slices.Clone(e.Predecessors), successor)}
+	if err := l.walk(ctx); err != nil {
+		return journal, nil, err
+	}
+	if l.unknown != "" {
+		return journal, nil, fmt.Errorf("%s is of an authority that the control root does not name: %w", l.unknown, fsapi.Stale)
+	}
+	var witnesses []origintxn.Witness
+	for _, a := range e.Predecessors {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return journal, nil, err
+		}
+		w := origintxn.Witness{Authority: hash}
+		disk, end := survey.Disk{Reporter: d.Reporter, Lifetimes: d.Lifetimes, Unread: l.unread, Mark: l.marks[hash]}, ""
+		for _, stream := range l.streams[hash] {
+			frames, cut, err := l.frames(ctx, stream, limits)
+			if ctx.Err() != nil {
+				return journal, nil, ctx.Err()
+			}
+			if err != nil && disk.Unread == "" {
+				disk.Unread = err.Error()
+			}
+			if cut != "" {
+				end = cut
+			}
+			disk.Journals = append(disk.Journals, survey.Journal{Stream: stream, Frames: frames})
+			journal.Frames = append(journal.Frames, frames...)
+			for _, raw := range frames {
+				if err := raise(highest, raw); err != nil {
+					return journal, nil, err
+				}
+				if grantOfSequencer(a, hash, raw) {
+					w.Ledger = append(w.Ledger, raw)
+				}
+			}
+		}
+		for _, stream := range slices.SortedFunc(maps.Keys(l.copies), compareStreams) {
+			disk.Journals = append(disk.Journals, survey.Journal{Stream: stream, Frames: l.copies[stream]}) // Seal leaves out those of other authorities
+		}
+		// A cut end is a frame that was never synced, so nobody acted on it, unless a disk
+		// lost what it had synced. What the memory holder kept has every choice that A could
+		// select, so with that copy nothing is in doubt. An end that somebody set aside, or
+		// that diverged, stays in doubt.
+		if disk.Mark == "" && !slices.ContainsFunc(e.Copies, func(c origintxn.Equivalent) bool { return c.Authority == hash && c.Missing == d.Reporter.Node }) {
+			disk.Mark = end
+		}
+		report, err := survey.Seal(a, record.TransitionPromise{PredecessorAuthority: hash}, disk)
+		if err != nil {
+			return journal, nil, err
+		}
+		w.Disk = report.Disk
+		highest[hash] = max(highest[hash], report.Disk.Selected)
+		witnesses = append(witnesses, w)
+	}
+	return journal, witnesses, nil
+}
+
+// grantOfSequencer reports a grant, ordinary or of a phase, that A gave under a.
+func grantOfSequencer(a record.NormalAuthority, hash record.Hash, raw []byte) bool {
+	r, err := record.DecodeNormal(raw)
+	if err != nil || r.Creator != a.Sequencer {
+		return false
+	}
+	if g, ok := r.Payload.(record.NormalGrant); ok {
+		return g.Slot.Authority == hash
+	}
+	h, ok := record.PhaseGrant(r.Payload)
+	return ok && h.Slot.Authority == hash
+}
+
+// diskLook is one walk over a node's journal root and what it holds of the volume.
+type diskLook struct {
+	root        segment.Backend
+	node        record.UUID
+	authorities []record.NormalAuthority
+
+	files   int
+	bytes   int64
+	streams map[record.Hash][]record.OriginStream // the node's own ones with a file
+	copies  map[record.OriginStream][][]byte      // of other nodes' journals
+	marks   map[record.Hash]string                // an end of an own journal was set aside
+	unknown string                                // the first file of an own journal under none of authorities
+	unread  string                                // the first thing that was not understood
+}
+
+func (l *diskLook) walk(ctx context.Context) error {
+	l.streams, l.copies, l.marks = map[record.Hash][]record.OriginStream{}, map[record.OriginStream][][]byte{}, map[record.Hash]string{}
+	hashes := make([]record.Hash, len(l.authorities))
+	for i, a := range l.authorities {
+		var err error
+		if hashes[i], err = record.NormalAuthorityHash(a); err != nil {
+			return err
+		}
+	}
+	scan := &earlierScan{root: l.root, authority: l.authorities[0]} // for the volumes that are foreign
+	var directory func(string) error
+	directory = func(dir string) error {
+		entries, err := readEntries(ctx, l.root, dir)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			l.doubt(dir, err)
+		}
+		for _, e := range entries {
+			name := path.Join(dir, e.Name)
+			switch {
+			case scan.foreign(name):
+			case e.Info.Mode.IsDir():
+				if err := directory(name); err != nil {
+					return err
+				}
+			default:
+				l.files++
+				if err := l.file(ctx, scan, name, e.Info, hashes); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return directory(".")
+}
+
+func (l *diskLook) doubt(name string, err error) {
+	if l.unread == "" {
+		l.unread = fmt.Sprintf("%s: %v", name, err)
+	}
+}
+
+func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, info vfs.Info, hashes []record.Hash) error {
+	switch tree, rest, _ := strings.Cut(name, "/"); tree {
+	case segment.OriginSpool: // a frame that never got its name
+		return nil
+	case "origin-v3":
+		aside, below, _ := strings.Cut(rest, "/")
+		if aside = strings.TrimSuffix(aside, "-evidence"); aside != "torn" && aside != "divergent" {
+			aside, below = "", rest
+		}
+		stream, hash, ok := l.own(path.Dir(below), hashes)
+		switch {
+		case !ok && l.unknown == "":
+			l.unknown = name
+		case ok && aside != "":
+			l.marks[hash] = name + " was set aside"
+		case ok && !slices.Contains(l.streams[hash], stream):
+			l.streams[hash] = append(l.streams[hash], stream)
+		}
+	case "replica-v3":
+		if base := path.Base(name); !strings.HasPrefix(base, "s") {
+			return nil // a seal or an anchor
+		}
+		if l.bytes += info.Size; !info.Mode.IsRegular() || info.Size < 1 || info.Size > record.MaxFrame || l.bytes > maxHistory {
+			l.doubt(name, segment.ErrLimit)
+			return nil
+		}
+		raw, err := scan.read(ctx, name, info.Size)
+		var ref record.NormalRef
+		if err == nil {
+			ref, err = record.NormalReference(raw)
+		}
+		if err == nil && "replica-v3/"+strings.TrimPrefix(segment.OriginDirectory(ref.Stream), "origin-v3/") != path.Dir(name) {
+			err = segment.ErrCorrupt
+		}
+		if err != nil {
+			l.doubt(name, err)
+			return ctx.Err()
+		}
+		l.copies[ref.Stream] = append(l.copies[ref.Stream], raw) // readEntries sorts them
+	default:
+		l.doubt(name, errors.New("nobody reads this for a recovery"))
+	}
+	return nil
+}
+
+// own is the stream of the node whose directory dir is, below its tree, and its authority.
+func (l *diskLook) own(dir string, hashes []record.Hash) (stream record.OriginStream, hash record.Hash, ok bool) {
+	id, err := fsapi.ParseUUID(path.Base(dir))
+	if err != nil {
+		return stream, hash, false
+	}
+	for i, a := range l.authorities {
+		for _, v := range a.Volumes {
+			s := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: l.node, Journal: id}
+			if segment.OriginDirectory(s) == "origin-v3/"+dir {
+				return s, hashes[i], true
+			}
+		}
+	}
+	return stream, hash, false
+}
+
+// frames are all of an own journal. cut says that its last write was cut off: the frames
+// before it were durable. Opening verifies the journal and writes nothing.
+func (l *diskLook) frames(ctx context.Context, stream record.OriginStream, limits segment.OriginLimits) (out [][]byte, cut string, err error) {
+	src, err := segment.OpenRollingOriginSource(ctx, l.root, stream, limits)
+	if err != nil {
+		held, end, cutErr := segment.OpenCutOwn(ctx, l.root, stream, limits)
+		if cutErr != nil || end == nil {
+			return nil, "", fmt.Errorf("journal %s: %w", stream.Journal, errors.Join(err, cutErr))
+		}
+		src, cut = held, fmt.Sprintf("the last write of journal %s was cut off", stream.Journal)
+	}
+	cursor, err := src.Cursor(ctx, nil)
+	if err != nil {
+		return nil, cut, err
+	}
+	for {
+		raw, ref, err := cursor.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, cut, nil
+		}
+		if err == nil && ref.Sequence != uint64(len(out))+1 {
+			err = fmt.Errorf("journal %s was trimmed: %w", stream.Journal, fsapi.Unsupported)
+		}
+		if l.bytes += int64(len(raw)); err == nil && l.bytes > maxHistory {
+			err = fmt.Errorf("more than %d bytes of history: %w", maxHistory, fsapi.Unsupported)
+		}
+		if err != nil {
+			return out, cut, err
+		}
+		out = append(out, bytes.Clone(raw))
+	}
+}

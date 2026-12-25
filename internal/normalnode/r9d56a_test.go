@@ -154,7 +154,8 @@ func TestR9d56aPassingErrorIsKept(t *testing.T) {
 	c, _, ofC := written(t, 6201)
 	fragment, _ := frameOn(t, ofC, record.NormalFragmentKind)
 	disk := diskWith(t, map[string]string{path.Dir(fragment) + "/": ""})
-	n := &Node{journal: &onceBad{Backend: disk, name: "origin-v3"}}
+	// a node always has its Replication; this one has no roles, and so no runs whose install looks itself
+	n := &Node{repl: &Replication{}, journal: &onceBad{Backend: disk, name: "origin-v3"}}
 	next := successor(6201, c.authority)
 	first, second := n.refuseEarlierData(t.Context(), next), n.refuseEarlierData(t.Context(), next)
 	t.Logf("first: %v", first)
