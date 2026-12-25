@@ -12,7 +12,8 @@ Covered: plan as a dry run and applied; the handoff to the copy; every point B1
 to B13 refused at least once, each by itself; each read cut off by the driver's
 time limit ("not known", not tried again) and failed (tried three times); the
 zrepl line; other canaries' journals with and without the lock's line; that
-check and status send only reads; that prepare and cleanup refuse.
+check, status and a prepare without --apply send only reads. prepare, cleanup
+and kept: test_canary_steps.py.
 
 Nothing here assumes an order of a directory's list, or reads a list twice from
 one open directory (btrfs). About 2 minutes. Run with:
@@ -383,22 +384,28 @@ class Copy(Rig):
         self.assertEqual(self.calls(), [])
 
     def test_without_a_plan(self):
-        for action in ('check', 'status', 'prepare', 'cleanup'):
+        for action in ('check', 'status', 'prepare', 'cleanup', 'kept'):
             p = self.do(action)
             self.assertEqual(p.returncode, 2)
             self.assertIn('run plan --apply first', p.stderr)
 
-    def test_prepare_and_cleanup_are_not_written_and_send_nothing(self):
+    def test_prepare_without_apply_only_reads(self):
+        """prepare and cleanup are written (canary-steps.sh, test_canary_steps.py). Without --apply prepare is check and a list."""
         self.plan()
-        for action in ('prepare', 'cleanup'):
-            for args in ((), ('--apply',)):
-                with self.subTest(action=action, args=args):
-                    p = self.do(action, *args)
-                    self.assertEqual(p.returncode, 2)
-                    self.assertIn('REFUSED %s is not written yet' % action, p.stderr)
-        self.assertEqual(self.calls(), [])
+        p = self.do('prepare')
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY RUN prepare: nothing was changed')
+        self.assertIn('PASS check: B1 to B13 are true', p.stdout)
+        self.assertEqual(sorted({k for k, _ in self.calls()}), sorted(READS))
         self.assertFalse((self.e / 'journal').exists())
         self.assertEqual(self.lock.read_text(), 'no run yet\n')
+        self.change('f3', SWAP_NONE, '/dev/ada0p3       2097152     4096  2093056     0%')
+        p = self.do('prepare')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT DRY RUN prepare: nothing was changed')
+        p = self.do('kept')
+        self.assertEqual(p.returncode, 2)
+        self.assertFalse((self.e / 'journal').exists())
 
     def test_check_and_status_take_no_apply(self):
         self.plan()
@@ -845,6 +852,25 @@ class Check(Rig):
         self.change('f3-more', '== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-nfs7-20261223-r9\n')
         self.passes()
 
+    def test_b13_a_canary_that_a_person_closed_as_kept(self):
+        """Its directories stay on the hosts; a later canary is not refused for them, and for no other's."""
+        left = lambda: (self.change('f3-more', '== keep\n', '== keep\ncanary-20261224-r7\n'),
+                        self.answer('f3-more', (self.t / 'answers/f3-more').read_text().replace('== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-canary-20261224-r7\n')))
+        left()
+        self.refuted('B13', 'the run directory /var/tmp/hfs-nfs7-canary-20261224-r7 of a canary is left')
+        kept = ('intent dataset', 'result dataset rc=0', 'kept the volume canary was served', 'closed-kept by-hand KEPT.md=%s' % ('0' * 64), 'undone')
+        d = self.canary(self.results, lines=kept)
+        self.passes()
+        self.change('rocky-keep', '== keep\n', '== keep\ncanary-20261224-r8\n')  # another canary's
+        self.refuted('B13', 'Rocky: /var/tmp/hfs-nfs7-keep/canary-20261224-r8 of a canary is left')
+        self.good('rocky-keep')
+        for lines, points in ((kept[:-1], 'B8 B13'), (kept[:2] + ('undone',), 'B13'), (kept + ('intent dataset',), 'B8 B13')):
+            with self.subTest(lines=lines[-1]):
+                (d / 'journal').write_text(''.join('2026-12-24T10:%02d:00Z %s\n' % (i, l) for i, l in enumerate(lines)))
+                self.refuted(points, 'of a canary is left')
+        shutil.rmtree(d)  # no folder says that it was closed
+        self.refuted('B13', 'of a canary is left')
+
     def test_b13_a_run_name_is_used_once(self):
         """C6: a journal that owes nothing, or a state, says that the run was there."""
         (self.e / 'journal').write_text('2026-12-25T10:00:00Z intent dataset\n2026-12-25T10:00:01Z result dataset rc=0\n2026-12-25T11:00:00Z undone\n')
@@ -1013,7 +1039,7 @@ class Static(unittest.TestCase):
                 name = None
 
     def test_it_holds_no_changing_command(self):
-        """Tonight's part: no --apply reaches a tool, no vm, service or zfs command is in the driver's own texts."""
+        """The driver's own file: no --apply reaches a tool from it, no vm, service or zfs command is in its texts (canary-steps.sh: test_canary_steps.py)."""
         text = (HERE / 'canary-window.sh').read_text()
         code = [l for l in text.splitlines() if not l.lstrip().startswith('#')]
         for word in ('"${AF[@]}"', 'vms.sh', 'vm start', 'vm stop', 'zfs destroy "', 'zfs create "', ' rm ', 'kill ', 'doas -n /bin/sh -c'):

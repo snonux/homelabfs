@@ -1,0 +1,554 @@
+# shellcheck shell=bash
+# canary-steps.sh (task tk5, CN5): prepare, cleanup and kept of canary-window.sh,
+# which sources it. docs/design/Canary-plan/04-driver.md says what they do and
+# the defaults taken. It never ran on a host: every answer in its tests is
+# played, or comes from a model.
+#
+# Rules of every step here:
+# - The journal first: "intent NAME" is on the disk before the first call of a
+#   step, "result NAME rc=N" after it. A line that cannot be written stops.
+# - A changing call is made once. One that the time limit ended, or that ssh
+#   lost, is "not known": the journal says so, nothing more is started, and the
+#   one command that goes on is cleanup, which first looks whether it still runs.
+# - An answer counts only with its own last line.
+# - cleanup undoes only what the journal names, in reverse, by the tools' own
+#   undo (each proves by its journal that a thing is this run's) and, for files,
+#   by name and SHA-256, never by a pattern. It can be started again after a
+#   kill at any step. Nothing of f3's or Rocky's own configuration is touched,
+#   and no VM is stopped or started.
+# - prepare ends before the daemon's first start: a daemon needs a heartbeat
+#   every 30 s, and the watcher that gives it is CN7's.
+
+CVOL=canary # the one volume of a canary (VOL is the gate's)
+DS_PARENT=zroot/hfs-canary
+SNAP_S=${CANARY_SNAP_S:-660} # more than one interval of the snapshot job (10 min)
+STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY=''
+# The steps that this file writes and can undo. Any other name in the journal is
+# a later task's (smoke, watch, fail): cleanup then undoes nothing.
+KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|undo-[a-z0-9-]+)$'
+
+# The texts that run on a host. Each begins with its name and ROOT=, which is
+# empty on a host (the tests set it, as for canary-dataset.sh), and ends with a
+# mark. RUN and LIST are filled in by text_of: a run name has only plain characters.
+# shellcheck disable=SC2016 # the hosts' sh expands them
+T_HEAD='ROOT=
+sum() { sha256 -q "$1" 2>/dev/null || sha256sum "$1" | cut -d" " -f1; }
+cd "$ROOT/var/tmp" || { echo "FAILED cd /var/tmp"; exit 1; }
+'
+# shellcheck disable=SC2016
+T_STATE_F3='echo "== vms"; v=$(vm list) || v="FAILED vm list"; printf "%s\n" "$v" | sed "s/ ([0-9]*)$//"
+echo "== datasets"; zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
+echo "== listeners"; s=$(sockstat -46l) || s="FAILED sockstat"; printf "%s\n" "$s" | awk "{print \$2, \$5, \$6}" | sort -u
+echo "== interfaces"; i=$(ifconfig -l) || i="FAILED ifconfig"; printf "%s\n" $i | sort
+echo "== pf rules"; pfctl -sr || echo "FAILED pfctl"
+echo "== jails"; jls name || echo "FAILED jls"
+'
+# shellcheck disable=SC2016
+T_STATE_ROCKY='echo "== connections"; nmcli -t -f NAME,UUID connection show || echo "FAILED nmcli"
+echo "== tables"; nft list tables || echo "FAILED nft"
+echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | sort
+'
+# shellcheck disable=SC2016
+T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
+echo "== end"'
+# shellcheck disable=SC2016
+T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" || true
+echo "== end"'
+# shellcheck disable=SC2016
+T_SUMS='for f in LIST; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f $(sum "$f")"; else echo "$f absent"; fi; done
+echo "== end"'
+# shellcheck disable=SC2016
+T_VOLUME='v=hfs-nfs7-RUN/LIST
+if [ ! -e "$v" ] && [ ! -L "$v" ]; then echo "VOLUME absent"; elif [ -d "$v" ] && [ ! -L "$v" ]; then
+	n=0; for l in "$v"/life-*; do if [ -e "$l" ]; then n=$((n + 1)); fi; done
+	echo "VOLUME present lives=$n failed=$([ -e "$v/FAILED" ] && echo yes || echo no)"
+else echo "VOLUME odd"; fi
+echo "== end"'
+# shellcheck disable=SC2016
+T_FETCH='for f in LIST; do
+	if [ -f "$f" ] && [ ! -L "$f" ]; then
+		echo "== file $f $(sum "$f") $(wc -c <"$f" | tr -d " ")"; cat "$f"; echo
+	elif [ -e "$f" ] || [ -L "$f" ]; then echo "== odd $f"; else echo "== absent $f"; fi
+done
+echo "== end"'
+# The removal: "only DIR NAME,NAME" (DIR holds nothing else), "unlink FILE
+# SHA-256", "rmdir DIR". Everything is checked first, and each file again right
+# before it goes. What is gone already is passed over: a second call finishes.
+# shellcheck disable=SC2016
+T_REMOVE='checked() {
+	while read -r op p want; do
+		if [ ! -e "$p" ] && [ ! -L "$p" ]; then continue; fi
+		case $op in
+		unlink) [ -f "$p" ] && [ ! -L "$p" ] && [ "$(sum "$p")" = "$want" ] || { echo "STOP $p is not the file whose SHA-256 this run holds"; return 1; } ;;
+		rmdir) [ -d "$p" ] && [ ! -L "$p" ] || { echo "STOP $p is no directory"; return 1; } ;;
+		only) for n in $(ls -A "$p") ; do case ",$want," in *",$n,"*) ;; *) echo "STOP $p holds $n, which the list of this run does not name"; return 1 ;; esac; done ;;
+		esac
+	done
+}
+removed() {
+	while read -r op p want; do
+		if [ ! -e "$p" ] && [ ! -L "$p" ]; then continue; fi
+		case $op in
+		unlink) [ "$(sum "$p")" = "$want" ] && unlink "$p" || { echo "STOP $p was not removed"; return 1; } ;;
+		rmdir) rmdir "$p" || { echo "STOP $p was not removed"; return 1; } ;;
+		esac
+	done
+}
+checked <<EOF || exit 1
+LIST
+EOF
+removed <<EOF || exit 1
+LIST
+EOF
+echo "REMOVED ok"'
+# What comes home (T_FETCH): each file whole, with the SHA-256 that the host
+# gave. Written below DIR; DIR/sums keeps "SHA-256  NAME" of the newest copy.
+HOME_PY='
+import hashlib, os, re, sys
+data, out = open(sys.argv[1], "rb").read(), sys.argv[2]
+sums = dict(reversed(l.split("  ", 1)) for l in open(out + "/sums").read().splitlines()) if os.path.exists(out + "/sums") else {}
+at = 0
+while True:
+    end = data.index(b"\n", at)
+    line = data[at:end].decode()
+    at = end + 1
+    if line == "== end" and at == len(data):
+        break
+    m = re.fullmatch(r"== file (\S+) ([0-9a-f]{64}) (\d+)", line)
+    if not m:
+        if re.fullmatch(r"== absent \S+", line):
+            continue
+        sys.exit("not a whole answer, or a file that is no plain file: " + line[:80])
+    name, sha, size = m.group(1), m.group(2), int(m.group(3))
+    body = data[at:at + size]
+    at += size + 1
+    if len(body) != size or hashlib.sha256(body).hexdigest() != sha:
+        sys.exit(name + " changed while it was read, or came cut")
+    os.makedirs(os.path.dirname(out + "/" + name), exist_ok=True)
+    with open(out + "/" + name, "wb") as f:
+        f.write(body)
+    sums[name] = sha
+with open(out + "/sums.new", "w") as f:
+    f.write("".join("%s  %s\n" % (sums[n], n) for n in sorted(sums)))
+os.replace(out + "/sums.new", out + "/sums")'
+
+# --- calls and the journal --------------------------------------------------------------
+
+# text_of NAME BODY [LIST]: a text for a host: its name, the common head, BODY.
+text_of() {
+	local body=${2//RUN/$RUN}
+	printf '# canary-window.sh: %s\n%s%s\n' "$1" "$T_HEAD" "${body//LIST/${3-}}"
+}
+f3_text() { f3_sh "$1"; }
+rocky_text() { "${ROCKY[@]}" 'bash -s' <<<"$1"; }
+
+# jline TEXT: one line of the journal, on the disk (the window's journal).
+jline() { journal "$1" && [ -s "$E/journal" ]; }
+
+# out_of NAME: a new file for one call's answer, numbered in the order of the calls.
+out_of() {
+	mkdir -p "$STEPS" || return 1
+	printf '%s/%03d-%s' "$STEPS" "$(($(find "$STEPS" -maxdepth 1 -name '*.txt' | wc -l) + 1))" "${1// /-}"
+}
+
+# rd NAME LAST CMD...: one read (look: bounded, a lost ssh tried three times). It
+# counts with status 0, a last line that matches LAST and no line FAILED. RD is
+# its file; else RD_WHY is the reason, and 1. Never in a subshell: RD is the caller's.
+rd() {
+	local name last=$2 D
+	name=$(basename "$(out_of "$1")") D=$STEPS
+	shift 2
+	look "$name" "$@"
+	RD=$D/$name.txt
+	RD_WHY=$(got "$name") || return 1
+	if [[ $(tail -n 1 "$RD") =~ $last ]] && ! grep -q '^FAILED' "$RD"; then return 0; fi
+	RD_WHY="the read '$name' did not come to its last line, or a command in it failed ($RD): not known"
+	return 1
+}
+
+# cstep NAME LAST CMD...: one changing step. 0 done; 4 not known (NOT_KNOWN is
+# its name); else failed. The call is never made a second time here.
+cstep() {
+	local name=$1 last=$2 rc=0 f
+	shift 2
+	f=$(out_of "$name").txt || return 1
+	jline "intent $name" || { say "STOP $name: $E/journal does not take its line; the step was not begun"; return 1; }
+	"$@" >"$f" 2>&1 </dev/null || rc=$?
+	case $rc in
+	124 | 137 | 255)
+		jline "not-known $name rc=$rc limit=$CALL_S" || true
+		NOT_KNOWN=$name
+		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s, or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
+		return 4
+		;;
+	esac
+	[ "$rc" != 0 ] || [[ $(tail -n 1 "$f") =~ $last ]] || rc=90 # no last line: not done
+	jline "result $name rc=$rc" || { say "STOP $name: $E/journal does not take its result"; return 1; }
+	[ "$rc" = 0 ] || say "STOP $name (status $rc; 90 is an answer without its last line; $f)"
+	return "$rc"
+}
+
+# canary_lock: the lab's one lock, as the gate's one_lock, with the canary's
+# name. prepare takes it before it reads anything and holds it to its end (C3 of
+# the review of tk5): an earlier check counts for nothing. cleanup and kept only
+# undo or close: they go on when another run owes, or the file cannot be written.
+canary_lock() {
+	# shellcheck disable=SC2034 # note_lock's and undo_command's
+	local FRUN=$RUN LOCK_LOG=$E/journal CHECKOUT=${RESULTS%/docs/lab/results} REPO=${RESULTS%/docs/lab/results} undo='' debts
+	[ "$ACTION" = prepare ] || undo=1
+	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). prepare starts nothing"
+	take_lock
+	debts=$(owing)
+	if [ -n "$debts" ]; then
+		say "$debts"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): prepare starts nothing"
+	fi
+	# shellcheck disable=SC2119 # not its end: that is canary_end's
+	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
+}
+# canary_end: the lock's line says "owes nothing" only if the journal does.
+canary_end() {
+	# shellcheck disable=SC2034 # note_lock's
+	local FRUN=$RUN LOCK_LOG=$E/journal REPO=${RESULTS%/docs/lab/results}
+	note_lock ended || say "$LOCK does not take the end of $ACTION: owed reads this run's journal still"
+}
+
+# way_out: the one command after a stop of prepare or cleanup.
+way_out() { undo_command cleanup "$RUN" "$E"; }
+
+# --- prepare ---------------------------------------------------------------------------------
+
+# state_read NAME: what is there on both hosts, as two files in $E/NAME. cleanup
+# compares the state after it with the one before prepare.
+state_read() {
+	local h why
+	mkdir -p "$E/$1" || return 1
+	for h in f3 rocky; do
+		case $h in f3) why=$T_STATE_F3 ;; *) why=$T_STATE_ROCKY ;; esac
+		rd "$1-$h" '^== end$' "${h}_text" "$(text_of "state-$h" "$why$T_VAR_TMP")" || { say "$RD_WHY"; return 1; }
+		cp "$RD" "$E/$1/$h.txt" || return 1
+	done
+}
+
+# ds_verify NAME: the dataset tool's verify passes: the dataset is this run's, it
+# is mounted at the run directory with nothing on or below it, no job covers it
+# and it has no snapshot.
+ds_verify() {
+	rd "$1" '^PASS verify ' f3_tool canary-dataset.sh verify --run "$RUN" && return 0
+	say "$RD_WHY"
+	grep -E '^(FAIL|REFUSED) ' "$RD" | sed 's/^/canary-dataset.sh verify: /'
+	return 1
+}
+
+# sums_are HOST DIR "NAME SHA"...: the files in DIR on HOST have these hashes.
+sums_are() {
+	local host=$1 dir=$2 names='' want='' p
+	shift 2
+	for p; do names+=" $dir/${p% *}" want+="$dir/$p"$'\n'; done
+	rd "sums-$host" '^== end$' "${host}_text" "$(text_of sums "$T_SUMS" "${names# }")" || { echo "$RD_WHY"; return 1; }
+	[ "$(grep -v '^== end$' "$RD")" = "${want%$'\n'}" ] || { echo "a staged file on $host is not the reviewed one ($RD)"; return 1; }
+	echo "STAGED ok"
+}
+do_stage_f3() {
+	with_reviewed nfs7-serve.sh stage_f3 || return
+	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}"
+}
+# do_stage_rocky: the client tool into Rocky's run directory, on stdin. No
+# holder and no mount: they belong to the step that starts the daemon.
+do_stage_rocky() {
+	local dir=/var/tmp/hfs-nfs7-$RUN TEXT
+	reviewed nfs7-client.py || return
+	"${ROCKY[@]}" "umask 077; mkdir -p $dir/bin && chmod 0700 $dir && cat >$dir/bin/nfs7-client.py" < <(printf '%s' "$TEXT") || return
+	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}"
+}
+do_volume() {
+	serve volume-init --name "$CVOL" --bin-sha "${WANT[homelabfs]}" --apply || return
+	rd volume '^== end$' f3_text "$(text_of volume "$T_VOLUME" "$CVOL")" || { echo "$RD_WHY"; return 1; }
+	grep -qx 'VOLUME present lives=0 failed=no' "$RD" || { echo "the volume directory is not as volume-init leaves it ($RD)"; return 1; }
+	echo "VOLUME ok"
+}
+
+# prepare_steps: the order has a reason. The dataset is mounted before the
+# first file is written: a file staged earlier would lie under the mount, and
+# without the mount everything would go to f3's pool with no quota. After the
+# jail and after the volume the dataset is read again.
+prepare_steps() {
+	state_read before && jline "before f3=$(sha_of "$E/before/f3.txt") rocky=$(sha_of "$E/before/rocky.txt")" || return 1
+	cstep dataset '^PASS create ' f3_tool canary-dataset.sh create --run "$RUN" --apply || return
+	ds_verify verify-made || return 1
+	cstep stage-f3 '^STAGED ok$' do_stage_f3 || return
+	cstep jail '^PASS apply$' f3_tool nfs7-jail.sh apply --run "$RUN" --apply || return
+	ds_verify verify-jailed || return 1
+	cstep net '^PASS prep-net' rocky_tool nfs7-rocky.sh prep-net --run "$RUN" --apply || return
+	cstep stage-rocky '^STAGED ok$' do_stage_rocky || return
+	cstep "vol $CVOL" '^VOLUME ok$' do_volume || return
+	# The running zrepl may not have read the line that excludes the dataset
+	# (check reads the file, not the process): one interval later a snapshot
+	# would be there, and verify refuses it.
+	say "waiting $SNAP_S s: more than one interval of the snapshot job"
+	sleep "$SNAP_S"
+	ds_verify verify-settled || return 1
+	jline "settled after=$SNAP_S"
+}
+
+prepare_dry() {
+	local rc=0
+	check || rc=$?
+	say "+ would then: the state before; canary-dataset.sh create; stage homelabfs and nfs7-serve.sh on f3; nfs7-jail.sh apply; nfs7-rocky.sh prep-net; stage nfs7-client.py on Rocky; nfs7-serve.sh volume-init --name $CVOL; wait $SNAP_S s; verify"
+	say "RESULT DRY RUN prepare: nothing was changed"
+	[ "$rc" != 0 ] || rc=3
+	return "$rc"
+}
+
+canary_prepare() {
+	local rc=0
+	[ ! -s "$E/journal" ] && [ ! -e "$E/state.json" ] || die "this run has a journal already: prepare runs once. Go on with: $(way_out)"
+	[ "$APPLY" = 1 ] || { prepare_dry; return; }
+	STEPS=$E/prepare
+	canary_lock
+	if ! check; then
+		canary_end
+		say "RESULT STOP prepare: a point is not true (above); nothing was changed"
+		return 1
+	fi
+	prepare_steps || rc=$?
+	canary_end
+	case $rc in
+	0) say "RESULT PASS prepare: dataset, jail, network and the volume $CVOL are there; no daemon runs and nothing is mounted. The run owes its cleanup from now on$([ "$SNAP_S" -ge 600 ] || echo " (the wait was shortened to $SNAP_S s: not a lab run)")" ;;
+	4) say "RESULT NOT KNOWN prepare at $NOT_KNOWN: nothing more was started. The one command: $(way_out)" ;;
+	*) say "RESULT STOP prepare: nothing more was started. The one command: $(way_out)"; rc=1 ;;
+	esac
+	return "$rc"
+}
+
+# --- cleanup --------------------------------------------------------------------------------
+
+named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
+
+# nothing_runs: no call of this run, and no changing zfs command on a canary's
+# dataset, still runs on a host: a call that was cut off may go on there.
+nothing_runs() {
+	local h left
+	for h in f3 rocky; do
+		rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
+		left=$(grep -v '^== ' "$RD") || continue
+		say "a call of this run still runs on $h: $(head -n 1 <<<"$left"). Wait for its end, then cleanup again"
+		return 1
+	done
+}
+
+# may_undo: what stops a cleanup before it changes anything. 3: pinned or not known.
+may_undo() {
+	local debt unknown
+	rd pin-check '^RESULT NOT PINNED$' pins pin-check ||
+		{ say "$RD_WHY"; say "RESULT PINNED cleanup: a mount from the server is left on Rocky, or could not be ruled out. Nothing was changed; Rocky must not be stopped"; return 3; }
+	debt=$(journal_debt "$E" "$RUN")
+	if grep -Eq '^rocky (stopped|starting)$' <<<"$debt"; then
+		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. A person starts it by the run sheet (docs/Lab-operations.md), once f3 has swap 0 and 13 GiB available with Rocky down; then cleanup again"
+		return 1
+	fi
+	unknown=$(sed -n 's/^[^ ]* intent //p' "$E/journal" | grep -Ev "$KNOWN_STEPS" | sort -u | paste -sd, -)
+	[ -z "$unknown" ] || { say "RESULT STOP cleanup: the journal names steps that this cleanup cannot undo ($unknown). Nothing was changed"; return 1; }
+	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
+}
+
+# fetch HOST NAME...: the named files of HOST come home, each compared by its SHA-256.
+fetch() {
+	local host=$1 why
+	shift
+	mkdir -p "$E/home/$host" || return 1
+	rd "home-$host" '^== end$' "${host}_text" "$(text_of fetch "$T_FETCH" "$*")" || { say "$RD_WHY"; return 1; }
+	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
+}
+# home_sum HOST NAME: the SHA-256 of the copy that came home.
+home_sum() { awk -v n="$2" '$2 == n {print $1}' "$E/home/$1/sums" 2>/dev/null; }
+
+# remove HOST LINE...: T_REMOVE with these lines; a file without a hash that
+# came home is left out, so its directory stays and the step stops.
+remove() {
+	local host=$1 l list=''
+	shift
+	for l; do
+		case $l in unlink\ *\ ) continue ;; esac
+		[[ $l =~ ^[a-z]+\ [A-Za-z0-9._/,-]+(\ [A-Za-z0-9._,-]+)?$ ]] || { echo "STOP unsafe line: $l"; return 1; }
+		list+=$l$'\n'
+	done
+	"${host}_text" "$(text_of remove "$T_REMOVE" "${list%$'\n'}")"
+}
+
+F3_RUN_FILES=(bin.sha256 serve.journal watchdog.log)
+F3_KEEP_FILES=(jail.journal dataset.journal)
+f3_names() {
+	local f
+	for f in "${F3_RUN_FILES[@]}"; do echo "hfs-nfs7-$RUN/$f"; done
+	for f in "${F3_KEEP_FILES[@]}"; do echo "hfs-nfs7-keep/$RUN/$f"; done
+}
+
+# undo_volume: the volume goes only if no lifetime ever served it: then it holds
+# nothing to look at, and it is marked passed and removed by the serve tool.
+# One that was served has no verdict here (CN6): its daemon is stopped, and it
+# stays with its dataset (KEPT_WHY).
+undo_volume() {
+	rd volume '^== end$' f3_text "$(text_of volume "$T_VOLUME" "$CVOL")" || { say "$RD_WHY"; return 1; }
+	case $(head -n 1 "$RD") in
+	'VOLUME absent') return 0 ;;
+	'VOLUME present lives=0 failed=no')
+		again serve logs --name "$CVOL" >"$E/home/f3/daemon.log" && [ "$(tail -n 1 "$E/home/f3/daemon.log")" = 'LOGS END' ] || { say "the volume's logs were not fetched"; return 1; }
+		cstep undo-vol-mark '' serve mark --name "$CVOL" --passed --apply && cstep undo-vol '' serve cleanup --name "$CVOL" --pin clear --apply
+		;;
+	*)
+		KEPT_WHY="the volume $CVOL was served or is marked failed ($(head -n 1 "$RD")): it has no verdict, so it stays with its dataset"
+		again serve logs --name "$CVOL" >"$E/home/f3/daemon.log" || true
+		cstep undo-vol-stop '' serve stop --name "$CVOL" --pin clear --apply
+		;;
+	esac
+}
+
+undo_rocky() {
+	local r=hfs-nfs7-$RUN k=hfs-nfs7-keep/$RUN
+	if named net; then cstep undo-net '^PASS rollback' pins rollback --apply || return; fi
+	fetch rocky "$k/rocky.journal" || return 1
+	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin" "only $r/bin nfs7-client.py" "unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "rmdir $r/bin" "rmdir $r" \
+		"only $k rocky.journal" "unlink $k/rocky.journal $(home_sum rocky "$k/rocky.journal")" "rmdir $k"
+}
+
+# undo_f3_files: the run directory is emptied by name, once verify has shown
+# that it is the dataset's. A dataset that is gone already has nothing in it.
+undo_f3_files() {
+	local r=hfs-nfs7-$RUN f lines=()
+	fetch f3 $(f3_names) || return 1
+	for f in "${F3_RUN_FILES[@]}"; do lines+=("unlink $r/$f $(home_sum f3 "$r/$f")"); done
+	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" "only $r/bin homelabfs,nfs7-serve.sh" \
+		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "rmdir $r/bin" "${lines[@]}"
+}
+
+# destroy_ds NAME DATASET: the dataset tool's destroy. "used" falls some seconds
+# after files were removed: only for that refusal it is asked again, for a minute.
+destroy_ds() {
+	local i rc=0
+	for i in 1 2 3 4 5 6; do
+		rc=0
+		cstep "$1" '^(PASS destroy | *[^ ]+ is absent$)' f3_tool canary-dataset.sh destroy --run "$RUN" --dataset "$2" --apply || rc=$?
+		[ "$rc" != 0 ] && [ "$rc" != 4 ] && grep -q 'looks empty' "$STEPS"/*-"$1".txt && [ "$i" != 6 ] || return "$rc"
+		sleep "${CANARY_USED_S:-10}"
+	done
+}
+
+undo_f3() {
+	local k=hfs-nfs7-keep/$RUN f lines=()
+	if named jail; then cstep undo-jail '^(PASS rollback|no jail was made by this run)$' f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear --apply || return; fi
+	[ -z "$KEPT_WHY" ] || return 0
+	undo_f3_files || return
+	if named dataset; then
+		destroy_ds undo-dataset "$DS_PARENT/$RUN" || return
+		# The parent only if this run made it: its journal, as it came home, says so.
+		! grep -q ' made parent ' "$E/home/f3/$k/dataset.journal" 2>/dev/null || destroy_ds undo-parent "$DS_PARENT" || return
+	fi
+	# The keep directory last: without the dataset's journal nobody may destroy the dataset.
+	fetch f3 $(f3_names) || return 1
+	for f in "${F3_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum f3 "$k/$f")"); done
+	cstep undo-f3-keep '^REMOVED ok$' remove f3 "only $k $(IFS=,; echo "${F3_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
+}
+
+# cleanup_end RC: "undone" is written last, after a new read of both hosts was
+# compared with the state before prepare. A canary that keeps its volume gets
+# the line "kept" and stays owed until a person closes it (kept).
+cleanup_end() {
+	local diff
+	case $1 in
+	0) ;;
+	4)
+		say "RESULT NOT KNOWN cleanup at $NOT_KNOWN: nothing more was started. The one command, once that call has ended: $(way_out)"
+		return 4
+		;;
+	*)
+		say "RESULT STOP cleanup: something is left (above). The one command: $(way_out)"
+		return 1
+		;;
+	esac
+	if [ -n "$KEPT_WHY" ]; then
+		grep -q '^[^ ]* kept ' "$E/journal" || jline "kept $KEPT_WHY"
+		say "RESULT KEPT cleanup: $KEPT_WHY. Network and jail are gone; the dataset $DS_PARENT/$RUN, /var/tmp/hfs-nfs7-$RUN and /var/tmp/hfs-nfs7-keep/$RUN on f3 stay. The run is owed until a person has looked and types: $CANARY_SELF kept --run $RUN --evidence $E --apply"
+		return 1
+	fi
+	state_read after || { say "RESULT STOP cleanup: the state after was not read. The one command: $(way_out)"; return 1; }
+	diff=$(for h in f3 rocky; do diff "$E/before/$h.txt" "$E/after/$h.txt" | sed "s/^/$h: /"; done 2>&1)
+	if [ -n "$diff" ]; then
+		say "$diff"
+		printf '%s\n' "$diff" >"$E/after/diff.txt"
+		grep -q '^[^ ]* differs$' "$E/journal" || jline differs
+		say "RESULT STOP cleanup: the hosts are not as before prepare (above: < before, > after). If it is this run's, take it back and run: $(way_out). If it is not, a person closes the run with: $CANARY_SELF kept --run $RUN --evidence $E --apply"
+		return 1
+	fi
+	jline undone || { say "RESULT STOP cleanup: all is gone, but $E/journal does not take its end"; return 1; }
+	say "RESULT PASS cleanup: both hosts are as before prepare; the files of the run are in $E/home"
+}
+
+cleanup_dry() {
+	local rc=0
+	STEPS=$E/cleanup-dry
+	may_undo || rc=$?
+	say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" 2>/dev/null | sort -u | paste -sd, -)"
+	say "RESULT DRY RUN cleanup: nothing was changed"
+	[ "$rc" != 0 ] || rc=3
+	return "$rc"
+}
+
+# cleanup: from every state, any number of times. Rocky's mounts decide first.
+canary_cleanup() {
+	local rc=0
+	[ "$APPLY" = 1 ] || { cleanup_dry; return; }
+	STEPS=$E/cleanup
+	canary_lock
+	if [ ! -s "$E/journal" ]; then
+		canary_end
+		say "RESULT NOTHING TO UNDO cleanup: this run's journal has no line"
+		return 0
+	fi
+	may_undo || return
+	{ fetch f3 $(f3_names) && fetch rocky "hfs-nfs7-keep/$RUN/rocky.journal"; } || rc=1
+	if [ "$rc" = 0 ] && named "vol $CVOL"; then undo_volume || rc=$?; fi
+	[ "$rc" != 0 ] || undo_rocky || rc=$?
+	[ "$rc" != 0 ] || undo_f3 || rc=$?
+	cleanup_end "$rc" || rc=$?
+	canary_end
+	return "$rc"
+}
+
+# --- kept: the end of a canary that keeps its volume --------------------------------
+
+# kept: a person's command, after looking: for a canary whose cleanup ended
+# with KEPT (its volume stays) or found the hosts not as before prepare. It
+# removes nothing. It writes down what stays and where (KEPT.md), then
+# "closed-kept" and "undone": the run is owed no more. Its names stay refused:
+# B13 takes a run name once, and the dataset tool no dataset that is there.
+# The run's name is typed at the terminal, never given as an argument.
+canary_kept() {
+	local typed h
+	[ "$APPLY" = 1 ] || die "kept writes the end of a kept canary: it takes --apply, and removes nothing"
+	[ -t 0 ] || die "kept is a person's decision: run it at a terminal, where the run's name is typed"
+	grep -Eq '^[^ ]* (kept .*|differs)$' "$E/journal" 2>/dev/null || die "the journal has no line 'kept' or 'differs': cleanup did not end with RESULT KEPT, or with hosts that are not as before. Run cleanup first"
+	[ -n "$(journal_debt "$E" "$RUN")" ] || die "this run owes nothing: it is closed already"
+	STEPS=$E/kept
+	canary_lock
+	may_undo || return
+	for h in f3 rocky; do
+		rd "stays-$h" '^== end$' "${h}_text" "$(text_of stays "$T_VAR_TMP")" || { say "$RD_WHY"; say "RESULT STOP kept: what stays on $h was not read; nothing was written"; return 1; }
+		cp "$RD" "$E/kept/$h.txt"
+	done
+	printf 'Type the name of the run to close it as kept: ' >&2
+	IFS= read -r typed || typed=''
+	[ "$typed" = "$RUN" ] || die "the typed name is not $RUN: nothing was written"
+	{
+		printf '# Kept: %s\n\nClosed by hand on %s, after cleanup ended with:\n\n    %s\n\n' "$RUN" "$(stamp)" "$(grep -E '^[^ ]* (kept .*|differs)$' "$E/journal" | tail -n 1)"
+		printf 'Nothing was removed. What stays, until a person removes it:\n\n'
+		! grep -q '^[^ ]* kept ' "$E/journal" || printf -- '- on f3: the dataset %s (its quota still counts for B11)\n' "$DS_PARENT/$RUN"
+		for h in f3 rocky; do grep -E "^hfs-nfs7-(keep/)?$RUN\$" "$E/kept/$h.txt" | sed "s|^|- on $h: /var/tmp/|"; done
+		[ ! -s "$E/after/diff.txt" ] || { printf '\nNot as before prepare (< before, > after):\n\n'; sed 's/^/    /' "$E/after/diff.txt"; }
+		printf '\nThe name %s, its dataset and its directories are refused for every later run.\n' "$RUN"
+	} >"$E/KEPT.md" || die "$E/KEPT.md could not be written"
+	jline "closed-kept by-hand KEPT.md=$(sha_of "$E/KEPT.md")" && jline undone || { say "RESULT STOP kept: $E/journal does not take its end"; return 1; }
+	canary_end
+	say "RESULT KEPT CLOSED $RUN: nothing was removed; what stays is in $E/KEPT.md"
+}

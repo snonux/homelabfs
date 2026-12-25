@@ -6,13 +6,14 @@
 #   canary-window.sh plan    --run RUN --bin HOMELABFS --suite RECORD [--evidence DIR] [--apply]
 #   canary-window.sh check   --run RUN      read-only: the points B1 to B13
 #   canary-window.sh status  --run RUN      read-only
-#   canary-window.sh prepare --run RUN      not written yet
-#   canary-window.sh cleanup --run RUN      not written yet
+#   canary-window.sh prepare --run RUN [--apply]   dataset, jail, network, volume; no daemon
+#   canary-window.sh cleanup --run RUN [--apply]   takes back what the journal names
+#   canary-window.sh kept    --run RUN --apply     a person closes a canary that keeps something
 #
-# RUN is canary-YYYYMMDD-rN. Tonight's part (2026-12-25) changes nothing on a
-# host: plan writes the evidence directory on this machine and only with
-# --apply; check and status only read. prepare and cleanup come after the
-# reviews of rk5 and qk5: their place is kept (not_yet), and they refuse.
+# RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
+# and only with --apply; check and status only read. prepare, cleanup and kept
+# are in canary-steps.sh and change a host only with --apply; they never ran on
+# one (2026-12-25): what they do there is played in tests only.
 #
 # It sources guestgate.sh and uses its functions: the bounded remote calls, the
 # reviewed copy of every tool that is sent, the plan check, the reads of f3 and
@@ -31,8 +32,9 @@
 # - A canary's dataset is refused while a zrepl job covers it; check says the
 #   line that a person adds.
 #
-# Exit status: 0 done or PASS, 1 a point is not true, 2 refused. Without
-# --apply, plan ends with "RESULT DRY RUN plan: nothing was written" and 3.
+# Exit status: 0 done or PASS, 1 a point is not true or a STOP, 2 refused, 3 a
+# dry run (it ends with "RESULT DRY RUN ...") or cleanup with a mount left on
+# Rocky, 4 a changing call whose end is not known.
 set -uo pipefail
 
 CANARY_SELF=$(realpath "${BASH_SOURCE[0]}")
@@ -44,7 +46,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -74,7 +76,7 @@ RETRY_S=${CANARY_RETRY_S:-$RETRY_S}
 READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict of check (reads_fresh)
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
-	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh)
+	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh canary-steps.sh)
 POINTS=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
 SUITE='' RESULTS='' D=''
 declare -A VAL=() # the plan's values, read once (canary_plan_ok)
@@ -146,7 +148,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,10p' "$CANARY_SELF" >&2
+	sed -n '6,11p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -726,6 +728,17 @@ point_B12() {
 	return "$rc"
 }
 
+# closed_kept: the runs of canaries that a person closed as kept (canary-steps.sh,
+# kept): their folder's journal has "closed-kept" and owes nothing. Their
+# directories on the hosts stay, and no later run is refused for them.
+closed_kept() {
+	local kind run d
+	while IFS=$'\t' read -r kind run d; do
+		[ "$kind" = canary ] && [ "$run" != '?' ] && grep -q '^[^ ]* closed-kept ' "$d/journal" 2>/dev/null && [ -z "$(journal_debt "$d" "$run")" ] || continue
+		echo "$run"
+	done <<<"$FOLDERS"
+}
+
 # kept HOST: what a canary left in /var/tmp of HOST (the read HOST-keep, or f3's
 # f3-more): a run directory, a keep directory, the marker of a pin. Who removes
 # them: docs/design/Canary-plan/04-driver.md, "The keep directories".
@@ -736,11 +749,11 @@ kept() {
 		case $d in
 		'') ;;
 		/var/tmp/hfs-nfs7-PINNED) echo "$1: the marker of a pin, $d"; rc=1 ;;
-		/var/tmp/hfs-nfs7-canary-*) echo "$1: the run directory $d of a canary is left: its cleanup removes it, after a failed canary a person"; rc=1 ;;
+		/var/tmp/hfs-nfs7-canary-*) grep -qxF "${d#/var/tmp/hfs-nfs7-}" <<<"$CLOSED" || { echo "$1: the run directory $d of a canary is left: its cleanup removes it, after a failed canary a person (once that one is closed with 'kept', check passes over it)"; rc=1; } ;;
 		esac
 	done <<<"$(snap_section "$f" 'run dirs')"
 	while IFS= read -r d; do
-		case $d in canary-*) echo "$1: /var/tmp/hfs-nfs7-keep/$d of a canary is left: its cleanup removes it, after a failed canary a person; W0 of an NFS window refuses it too"; rc=1 ;; esac
+		case $d in canary-*) grep -qxF "$d" <<<"$CLOSED" || { echo "$1: /var/tmp/hfs-nfs7-keep/$d of a canary is left: its cleanup removes it, after a failed canary a person (once that one is closed with 'kept', check passes over it); W0 of an NFS window refuses it too"; rc=1; } ;; esac
 	done <<<"$(snap_section "$f" keep)"
 	return "$rc"
 }
@@ -786,7 +799,9 @@ b13_rocky() {
 }
 
 point_B13() {
-	local rc=0 debt
+	local rc=0 debt CLOSED
+	folders_read
+	CLOSED=$(closed_kept)
 	debt=$(debt_text "$E" "$RUN")
 	[ -z "$debt" ] || { echo "this run's own journal has steps ($debt): check is for before prepare; see status"; rc=1; }
 	# Also a journal that ends with "undone": the run was there (C6).
@@ -847,9 +862,8 @@ status() {
 	return 0
 }
 
-# not_yet ACTION: the place of prepare and cleanup. They are written after the
-# reviews of rk5 and qk5; until then the action refuses and sends nothing.
-not_yet() { die "$1 is not written yet (after the reviews of rk5 and qk5): nothing was done"; }
+# shellcheck source=canary-steps.sh
+. "$(dirname "$CANARY_SELF")/canary-steps.sh" # prepare, cleanup, kept
 
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
@@ -858,6 +872,7 @@ limits_ok() {
 	# dataset tool the limit only cuts earlier: more "not known", never a "true".
 	[[ $CALL_S =~ ^[0-9]{1,3}$ ]] && [ "$CALL_S" -ge 1 ] && [ "$CALL_S" -le 600 ] || die "CANARY_CALL_S is $CALL_S: a number from 1 to 600"
 	[[ $READS_S =~ ^[0-9]{1,3}$ ]] && [ "$READS_S" -ge 1 ] && [ "$READS_S" -le 600 ] || die "CANARY_READS_S is $READS_S: a number from 1 to 600"
+	[[ $SNAP_S =~ ^[0-9]{1,4}$ ]] && [ "$SNAP_S" -le 3600 ] || die "CANARY_SNAP_S is $SNAP_S: a number from 0 to 3600"
 }
 
 canary_main() {
@@ -874,9 +889,9 @@ canary_main() {
 		canary_plan_ok
 		"$ACTION"
 		;;
-	prepare | cleanup)
+	prepare | cleanup | kept)
 		canary_plan_ok
-		not_yet "$ACTION"
+		"canary_$ACTION" # guestgate.sh has a prepare and a cleanup of its own
 		;;
 	*) usage ;;
 	esac
