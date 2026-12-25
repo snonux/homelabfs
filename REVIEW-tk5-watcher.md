@@ -1,7 +1,8 @@
 # Review of tk5-watcher (`c82e5a74`): the driver starts, looks at and ends the daemon with its watcher
 
 > **What:** the driver's steps `watch`, `look`, `unwatch` and the seam to `canary-watch.sh`. **Part 1** reviews `c82e5a74` (F0 to F12);
-> **part 2**, at the end, reviews the cures at `c46a1ee2` (S1 to S7). **The verdict and the conditions of part 2 count now.** **When:** before the
+> **part 2** reviews the cures at `c46a1ee2` (S1 to S7); **part 3**, at the end, the cure of those at `2234b6c5` (V1, U1 to U3).
+> **The verdict and the conditions of part 3 count now**, with what part 2 still asks for the rehearsal and F12. **When:** before the
 > first `prepare --apply` and the first `watch --apply` on f3, and before the rehearsal. **Sections of each part:** verdict; conditions; findings;
 > your places; other cases; what was run.
 
@@ -114,6 +115,8 @@ The author's modules were not run again. The quick set of the tests' branch (`b4
 
 ## Verdict of part 2: PASS with conditions
 
+*Later: part 2 overlooked V1 (part 3), which was already in `c46a1ee2`. Its "yes" for F3 and its "`watch` held" were too good.*
+
 The branch may be merged, with the new hash below. The seam to the real tools now works: `watch`, `look`, `unwatch` and `cleanup` pass over both. **Two of the eight
 conditions for `watch --apply` on f3 are not met whole (F6, F9).** What is left is all in `look`. The watcher, the dead-man, `watch`, `unwatch` and `cleanup` held against every attack below.
 
@@ -212,3 +215,65 @@ not root, on btrfs, with PIDs from 1,500,000 on, and with bash in place of dash;
 passes (golangci-lint 2.15.0, no test skipped). The author's modules were not run again.
 
 **Not shown:** FreeBSD, `daemon(8)`, a real jail, the real program, f3 or Rocky. How often a `ps` on f3 gives no answer is not measured.
+
+# Part 3: the cure of S1 to S7 (`tk5-look` at `2234b6c5`)
+
+## Verdict of part 3: PASS with conditions. `watch --apply` may not run on f3 yet
+
+The branch may be merged. **All seven findings are cured as they were written**, and the cure itself opened nothing that is unsafe. But my runs found an older fault in the same file
+that hits `watch` and `look` on a slow f3: **V1. One name must change first.** With that done and the three V1 tests green, `watch --apply` may run on f3; it needs no further review if nothing else changes.
+
+| S1 | S2 | S3 | S4 | S5 | S6 | S7 |
+|---|---|---|---|---|---|---|
+| yes | yes | yes, for one missing answer; a longer one: U1 | yes | yes | yes | yes |
+
+## Conditions of part 3
+
+| Due | What |
+|---|---|
+| **Before the first `watch --apply`** | V1. The run is planned after that change, since it uses the copies its plan made |
+| **Before the rehearsal** (CN9) | U1. Until then: no `cleanup` after `RESULT DEAD` while the lines above it say `WATCHER not known` or `DEADMAN not read`; look again first |
+| With the next change of `look` | U2, U3 |
+
+## Findings of part 3
+
+Each has a test in `tools/lab/test_tk5_review_7.py`, marked `open_finding`.
+
+**V1 (high for the run). The pause between two readings is also the time limit of `status`, `heartbeat` and `fail`.** `guestgate.sh` has `LOOK_S`, 40 s, and its `serve` gives these three calls that many seconds.
+`canary-watchsteps.sh` is read after it and sets the same name, `LOOK_S=${CANARY_LOOK_S:-5}`. So on the lab each of them has **5 s**, with the `ssh` connection in it, and the text says "time limit of 180 s". It came with the cure of F6 (`b46d74866`).
+The watcher gives the same question 30 s. f3 swaps, and there it goes wrong three ways:
+
+- `watch`: a first status over 5 s stops the healthy daemon that just began. The run is lost.
+- `look --apply`: a cut read is NOT KNOWN after one reading. While f3 stays slow, **a canary that nobody guards is left, each time**, which is just when it must be ended.
+- `fail` itself is cut after 5 s, and its answer is lost.
+
+I met it by chance: with the tests' pause of 1 s, 3 of 40 runs of `watch` were stopped on a loaded machine, twice in a row. *Cure:* another name for the pause, for example `PAUSE_S`, in `canary-watchsteps.sh`. Tried in a throw-away copy:
+the three tests and the rest of the module hold, and none of the 36 repeated runs that finished was stopped. The text should also name the limit that was used (40 s).
+
+**U1 (medium). A `ps` without an answer in two readings still makes a healthy canary DEAD.** The same readings say `WATCHER not known` and `DEADMAN not read`: the driver has it in writing that `ps` does not answer, and believes `ALIVE no` all the same. It then
+names `cleanup` as the one command. Nothing is ended by `look`; a person who follows it ends a healthy run. *Cure:* `ALIVE no` beside `not known` or `not read` is unread, not soft. The same holds after a `fail` that found no daemon: its one status follows at once,
+so one silence of `ps` covers both.
+
+**U2 (low). Two different things, each missing once, add up to END IT.** A heartbeat not readable in one reading and a dead-man not seen in the next: `look` counts verdicts, not reasons. The table says "a second reading says the same". It was so before the cure.
+*Cure:* count what is missing; `GUARD nobody` may count for the watcher and for the dead-man.
+
+**U3 (low). One canary without a guard stays NOT KNOWN for ever.** The watcher wrote `ended` and was killed before its first try, the dead-man is gone, and the daemon hangs. `GUARD` says `none needed`. It needs three faults at once, and it was so before.
+*Cure:* `ENDED` with a watcher that does not run, no dead-man and no `NFSSTATUS` is END IT, twice.
+
+## Your four places
+
+| Place | Answer |
+|---|---|
+| (1) The lock for all readings | **It keeps `cleanup` and `unwatch` away, and nothing that is urgent.** Both are refused before their first call and leave no line; type them again. A second `look --apply` does not wait: it acts without the lock, and ended the volume while the first one hung. **15 s is not the upper limit:** slow calls count too, so a hanging f3 can hold it for minutes, up to the 180 s limit of one call. A call that is cut ends `look` at once. After a `kill -9` the lock stays only as long as what `look` left running: its pause, or its one call. The lock file's text stays as it was. The refusal shows the line of the old `watch`, whose process is gone; that is confusing, not wrong |
+| (2) After NOT ENDED | **Yes, it stands without a guard until somebody calls again, and that is said:** the line has `nobody guards`, `no signal was sent` and `At once again:` with the command. The same command ended it as soon as `fail` found the daemon. `cleanup` ends it too |
+| (3) END IT and DEAD in three readings | **They do not block each other for long.** end, dead, end is END IT; end, dead, dead is DEAD; only a third reading that is unread gives NOT KNOWN, with "no dead-man was read as running: look again now". The next look starts anew. For ever NOT KNOWN: V1 on a slow f3, and U3 |
+| (4) 5 s in the future | **Right.** The watcher ends the run itself if the clock goes back by 5 s or more, so `look` is not milder than it. A dead watcher is still seen with such a heartbeat. The price is that a stale one is seen up to 5 s later |
+
+`status` in `canary-window.sh`: right. It has one reading, says so, and changes nothing. But its last line can still be `RESULT DEAD ... cleanup`, with "one reading only" in the line above.
+
+## What was run for part 3
+
+`test_tk5_review_7.py` (branch `tk5-review-7-tests`, `43451298e`) as root on ext4. On btrfs, as a user that is not root, with PIDs from 1,500,000 on and bash in place of dash: this module, `test_tk5_review_6.py`, `test_canary_review_seam.py` and the author's
+`test_canary_watchsteps.py`, 110 tests. All behave as described but for one stop by V1. **Until V1 is cured these modules can fail now and then on a loaded machine.** `test_rk5_review.py` passes with the new hash. The quick set of the tests' branch passes (golangci-lint 2.15.0, no test skipped).
+
+**Not shown:** FreeBSD, the real program, f3 or Rocky; how long `status` takes there while it swaps.
