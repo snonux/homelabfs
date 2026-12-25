@@ -1,0 +1,162 @@
+package normalnode
+
+// Transactions at a node that serves (T6 slice 6f-2, task ad5;
+// docs/spec/Takeover/14-the-rights-of-a-serving-node.md, "The transaction service"). What the
+// service writes hangs on the lock that it runs under (streamLock); this file has the rest: who
+// wakes it and B's roles, what A says to B once it is stopped, and what B says of its RAM.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+)
+
+// admitAll takes all of rights until leave is called, or none. None at all asks nobody.
+func admitAll(rights []*fence.Participant) (leave func(), err error) {
+	var taken []func()
+	leave = func() {
+		for _, done := range taken {
+			done()
+		}
+	}
+	for _, r := range rights {
+		done, err := r.Admit()
+		if err != nil {
+			leave()
+			return func() {}, fmt.Errorf("%w: %w", ErrGateStopped, err)
+		}
+		taken = append(taken, done)
+	}
+	return leave, nil
+}
+
+// watchRights ends the service as soon as a takeover stops one of its rights, also if no message
+// and no call comes any more. The gate goes first, without a lock: a transaction that waits for
+// the word of a cache domain has the stream lock.
+func (r *closureRuns) watchRights() {
+	if len(r.rights) == 0 {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.unwatch = cancel
+	for _, right := range r.rights {
+		go func() {
+			select {
+			case <-right.Stopped():
+				r.gate.Close()
+				r.service.Recheck()
+			case <-ctx.Done():
+			}
+		}()
+	}
+}
+
+// stoppedWait is the restartWait of a role that still stands, whose service a takeover ended
+// while a transaction had the view, or nil. It does not wait for a step of A.
+func (s *roleState) stoppedWait(authority record.Hash) *restartWait {
+	s.mu.Lock()
+	c := s.closure
+	s.mu.Unlock()
+	if c == nil || c.hash != authority || c.runs == nil {
+		return nil
+	}
+	r := c.runs
+	id, commit, why := r.service.Left()
+	if !errors.Is(why, ErrGateStopped) {
+		return nil
+	}
+	return &restartWait{authority: authority, id: id, commit: commit}
+}
+
+// lockedOrder is orderwire.Config.Locked on A. A stopped A takes no word of B and repeats
+// nothing. That is no error, which would end the session that B copies A's stream over.
+func (c *closure) lockedOrder(ctx context.Context, step func() error) error {
+	err := c.serial.Sequence(ctx, func(context.Context) error { return step() })
+	if errors.Is(err, ErrGateStopped) {
+		return nil
+	}
+	return err
+}
+
+// memoryRight is orderwire.Config.Right on B, or nil at a node without rights.
+func (s *roleState) memoryRight(hash record.Hash) func() (func(), error) {
+	if s.cfg.rights == nil {
+		return nil
+	}
+	return func() (func(), error) { return s.order.repl.partnerRight(hash) }
+}
+
+// watchMemory ends B's roles as soon as a takeover stops their right, until the next install or
+// reset. A hears it at once and grants no run any more; else it would hear it with the next grant,
+// whose slot then stays open and holds up the writes of all.
+func (s *roleState) watchMemory(hash record.Hash, p *KeptPartner) error {
+	if s.cfg.rights == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	right, err := s.rights[hash].of(fence.PartnerMemory)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.order.unwatch = cancel
+	go func() {
+		select {
+		case <-right.Stopped():
+			_ = p.Locked(ctx, func() error { p.Stop(); return nil })
+		case <-ctx.Done():
+		}
+	}()
+	return nil
+}
+
+// unwatch ends watchMemory. The caller has s.mu.
+func (s *roleState) unwatch() {
+	if s.order.unwatch != nil {
+		s.order.unwatch()
+		s.order.unwatch = nil
+	}
+}
+
+// Holds reports whether B's roles under the authority with hash ever kept a slot, or lost what
+// they kept.
+func (k *KeptPartners) Holds(hash record.Hash) bool {
+	k.mu.Lock()
+	p := k.kept[hash]
+	k.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.Partner.Holds()
+}
+
+// partnerLedger is the ledger of a node with B's roles for runs. Their acceptances are frames of
+// this node, and they are in RAM only.
+type partnerLedger struct {
+	streamLedger
+	kept *KeptPartners
+}
+
+// Preserve implements participant.Ledger. It says that the RAM of a role that kept a slot is
+// lost: nothing here makes it durable, so no asker may count on it (C56).
+func (l partnerLedger) Preserve(ctx context.Context) ([]record.NormalRef, participant.RAM, error) {
+	refs, ram, err := l.streamLedger.Preserve(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	hash, err := record.NormalAuthorityHash(l.authority)
+	if err != nil {
+		return nil, 0, err
+	}
+	if l.kept.Holds(hash) {
+		return refs, participant.RAMLost, nil
+	}
+	return refs, ram, nil
+}

@@ -489,10 +489,14 @@ func TestReviewT66gTheWayOutOfAnUncertainGrant(t *testing.T) {
 }
 
 // Finding 56: the acceptances of B's roles for runs are frames of B itself, it sent them to A, and they
-// are in its RAM only. The ledger does not know them and says that nothing was pending. So until slice
-// 6f-2 (C56) a B with these roles gets no rights, and nobody can ask it for a D4 (C53).
-func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
-	r := newRunWorldWith(t, 8500, func(int, *RoleConfig) {})
+// are in its RAM only. Closed with slice 6f-2 (C56): D4 says that this RAM is lost, and not that nothing
+// was pending.
+func TestReviewT66gAcceptancesOfBThatD4CallsLost(t *testing.T) {
+	r := newRunWorldWith(t, 8500, func(role int, c *RoleConfig) {
+		if role == roleB {
+			withRights(c)
+		}
+	})
 	b := r.nodes[roleB]
 	if !b.r.Installed() || b.r.roles.order.end.Load() == nil {
 		t.Fatal("B has no roles for runs")
@@ -512,7 +516,8 @@ func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 	journals := b.r.roles.cfg.Journals.(*SharedJournals)
-	ledger := streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}
+	stopAndDrain(t, rightOf(t, b.r, fence.PartnerMemory))
+	ledger := partnerLedger{streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}, &b.r.roles.partners}
 	frames, ram, err := ledger.Preserve(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -527,12 +532,8 @@ func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
 			t.Fatalf("%+v has a journal", ref)
 		}
 	}
-	if ram != participant.RAMEmpty || len(frames) != 0 {
-		t.Fatalf("D4 says %d and %d frames; turn this test round", ram, len(frames))
+	if ram != participant.RAMLost || len(frames) != 0 {
+		t.Fatalf("D4 says %d and %d frames", ram, len(frames))
 	}
 	t.Logf("%d frames of B in RAM only", len(sent))
-	giveRights(b.r)
-	if err := b.r.Install(r.authority); !errors.Is(err, errRunsWithoutRights) || b.r.Installed() {
-		t.Fatalf("a B with these roles and rights: %v", err)
-	}
 }

@@ -89,9 +89,15 @@ func (b withFile) Baseline(ctx context.Context) (storage.Snapshot, storage.Limit
 
 func newDomainWorld(t *testing.T, seed uint64, d *testDomain) *runWorld {
 	t.Helper()
+	return newDomainWorldWith(t, seed, d, func(*RoleConfig) {})
+}
+
+func newDomainWorldWith(t *testing.T, seed uint64, d *testDomain, edit func(*RoleConfig)) *runWorld {
+	t.Helper()
 	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
 		c.Committed = withFile{c.Committed}
 		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: d.clean}, Barrier: d, Held: d.heldFor}}
+		edit(c)
 	})
 	r.net.open(roleA, roleB)
 	r.net.open(roleA, roleC)

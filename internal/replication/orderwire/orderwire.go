@@ -48,6 +48,10 @@ type Config struct {
 	// one of B's roles. A and B need it. No method is called with it held, except those
 	// that say so.
 	Locked func(ctx context.Context, step func() error) error
+	// Right is B's right to be the memory, which a takeover stops: B takes it before each step, and
+	// calls leave when what it answers is sent. An error stops the Partner for good. Nil: nobody
+	// is asked. It may not wait.
+	Right func() (leave func(), err error)
 	// Deliver takes a message for a phase role of this node other than B's memory.
 	Deliver func(context.Context, origintxn.Message) error
 	// Said is called on A after each word of B, so also after each READY with B: a run may
@@ -88,7 +92,7 @@ func New(c Config) (*End, error) {
 		return nil, err
 	}
 	a, b := c.Self == c.Authority.Sequencer, c.Self == c.Authority.OwnerPartner
-	if a != (c.Machine != nil) || b != (c.Partner != nil) || (a || b) != (c.Locked != nil) || c.Deliver == nil {
+	if a != (c.Machine != nil) || b != (c.Partner != nil) || (a || b) != (c.Locked != nil) || c.Deliver == nil || c.Right != nil && !b {
 		return nil, fmt.Errorf("%w: A needs its Machine, B its Partner, both a lock", ErrRole)
 	}
 	if b && (c.Partner.Known().Authority != hash || c.Partner.Known().Launch != c.Self) {
@@ -178,9 +182,27 @@ func (e *End) Control(ctx context.Context, from record.Launch, payload any, s Se
 	return fmt.Errorf("%w: %T", ErrRole, payload)
 }
 
+// enter takes B's right until leave is called. false: a takeover stopped it, and B is lost now.
+func (e *End) enter(ctx context.Context) (leave func(), ok bool) {
+	if e.c.Right == nil {
+		return func() {}, true
+	}
+	leave, err := e.c.Right()
+	if err != nil {
+		_ = e.c.Locked(ctx, func() error { e.c.Partner.Stop(); return nil })
+		return func() {}, false
+	}
+	return leave, true
+}
+
 // learn takes A's certificates and answers. What B knows already may come again, also
 // beside an open slot; a B that is lost says so.
 func (e *End) learn(ctx context.Context, p record.OrderCertificates, s Sender) error {
+	leave, ok := e.enter(ctx)
+	defer leave()
+	if !ok {
+		return e.Say(ctx, s)
+	}
 	err := e.c.Locked(ctx, func() error { return e.c.Partner.Learn(p.Certificates) })
 	if err != nil && !e.lost(ctx) {
 		return err
@@ -204,6 +226,8 @@ func (e *End) flush(ctx context.Context, s Sender, word bool) error {
 	}
 	e.order.Lock()
 	defer e.order.Unlock()
+	leave, _ := e.enter(ctx) // stopped: nothing is left to send but that B is lost
+	defer leave()
 	var out []origintxn.Message
 	var k origintxn.OrderKnown
 	if err := e.c.Locked(ctx, func() error {
@@ -389,6 +413,13 @@ func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
 // Frame takes a frame about a phase grant (Phase) that from created, and hands on the
 // message that it completes.
 func (e *End) Frame(ctx context.Context, from record.Launch, frame []byte, s Sender) error {
+	if e.c.Partner != nil {
+		leave, ok := e.enter(ctx)
+		defer leave()
+		if !ok {
+			return e.Say(ctx, s)
+		}
+	}
 	m, err := e.book.in(e.c.Self, from, frame)
 	if errors.Is(err, origintxn.ErrUnknown) && e.c.Partner != nil && e.lost(ctx) {
 		return e.Say(ctx, s) // this B was made again and never saw the grant

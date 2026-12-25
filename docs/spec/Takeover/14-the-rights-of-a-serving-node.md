@@ -234,8 +234,8 @@ If only one of the two rights is stopped the service ends all the same. A run th
 ### B's memory of transactions
 
 1. **The right is `PartnerMemory`.** B takes it before it looks at a phase frame or at certificates, and gives it back when its answer is sent.
-2. **After the stop B retains nothing, sends no acceptance and learns no certificate.** It says `Lost` to each message and at each new session. That word means that B accepts no phase any more, and [part 6 of the transactions](../Transactions/06-one-order-joining.md) says what A does then: its waiters hear `INDETERMINATE` at once, its runs are off until a new authority, and the writes of others go on.
-   So a stopped B does not end a session and does not hold A up. It does not tell A by itself: an A that waits for B has a message on its way to it.
+2. **After the stop B retains nothing, sends no acceptance and learns no certificate.** It says `Lost`: at once, to each message, and at each new session. That word means that B accepts no phase any more, and [part 6 of the transactions](../Transactions/06-one-order-joining.md) says what A does then: its waiters hear `INDETERMINATE` at once, its runs are off until a new authority, and the writes of others go on.
+   So a stopped B does not end a session and does not hold A up. **It says so by itself,** for an A that hears it only with its next grant has opened a slot that nobody ends, and then the writes of all wait for a new authority. A grant that was on its way at the stop is still such a slot.
 3. **What B retained stays,** and a recovery still gets it (`KeptPartners.Seal`). A decided COMMIT whose frames are gone with A's disk is there and nowhere else, so **a stopped B must not be started again before that,** if A's disk cannot be read.
 4. **B's ordinary memory role** (`9d5`, slice 4d-4g of the transactions) shares the order with this one, and a stop makes that order refuse each new slot of either. **Whoever builds that role takes the same right around each of its steps,** for what it holds of a slot already.
 

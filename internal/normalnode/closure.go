@@ -465,6 +465,7 @@ func (s *roleState) reset(keep record.Hash) {
 	defer s.mu.Unlock()
 	s.origin.release()
 	s.origin = nil
+	s.unwatch()
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
 		s.held = append(s.held, s.closure)
 		s.closure = nil

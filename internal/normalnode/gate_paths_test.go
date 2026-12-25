@@ -103,7 +103,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		case "alloc", "Ledger()":
 			return name == "Place" || name == "Install"
 		}
-		return slices.Contains([]string{"serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
+		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
@@ -118,6 +118,11 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"progress.go progressTable.take: old.sequence",
 			"retention_own.go ownEvidencePins: c.sequence",
 			"slot_holder.go closure.checkHolder: hold.serial",
+		},
+		"a CREATE, or a store with one writer": {
+			"client_intent.go commandOf: a.Exclusive",
+			"client_intent.go intentOf: Flags.Exclusive",
+			"roles.go StoreBaseline.Baseline: b.Exclusive",
 		},
 		"under the right": {
 			"answers.go closure.answerAgain: carrier.Data",
@@ -217,7 +222,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serving_gate.go closure.denyStopped: machine.InUse",
 			"serving_gate.go closure.denyStopped: serial.quiet",
 		},
-		"with runs, which exclude the rights": {
+		"with runs, under the right": {
 			"run_roles.go closure.drive: serial.Sequence",
 			"run_roles.go closure.sequence: serial.Sequence",
 			"run_roles.go roleState.machineWithRuns: c.machine",
@@ -225,9 +230,19 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"run_roles.go roleState.machineWithRuns: machine.HeldBy",
 			"run_roles.go roleState.machineWithRuns: machine.Last",
 			"run_roles.go roleState.machineWithRuns: machine.Stuck",
-			"run_roles.go roleState.machineWithRuns: serial.Sequence",
 			"run_roles.go roleState.reserve: serial.Sequence",
 			"run_roles.go runNetwork.Grant: PublishedLog.Grant",
+			"serving_runs.go closure.lockedOrder: serial.Sequence",
+		},
+		"beside the roles, without a right: it grants, accepts, selects and publishes nothing": { // C50
+			"catchup.go catchUpRound.flush: own.Exclusive", // checkpoints of the receiver
+			"retention.go Node.startRetention: o.Exclusive",
+			"retention.go gcTrim.run: o.Exclusive",             // the trim and its release
+			"retention_cleanup.go gcTrim.compact: o.Exclusive", // its cleaning
+			"retention_streams.go CatchUp.releaseRoom: receiver.Exclusive",
+			"retention_streams.go CatchUp.reserve: own.Exclusive",
+			"retention_streams.go CatchUp.startTrims: own.Exclusive",
+			"retention_streams.go gcTrim.runCopy: o.Exclusive", // the trim of a copy, whose release is in the own stream
 		},
 		"A's own origin, under OriginChoice": {
 			"serving_gate.go ownerStream.Place: alloc.Place",

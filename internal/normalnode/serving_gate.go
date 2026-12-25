@@ -97,6 +97,13 @@ func (s *roleState) takeGate(c *closure) error {
 		return fmt.Errorf("%w: the right of A has no count of its grants", ErrNotReady)
 	}
 	c.serial.gate, c.issued = right, issued
+	if c.runs != nil { // a transaction is A's own work, so its steps are the origin's too
+		choice, err := s.rights[c.hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		c.runs.rights = []*fence.Participant{right, choice}
+	}
 	return nil
 }
 

@@ -197,13 +197,27 @@ func TestTheRightsOfARealNode(t *testing.T) {
 	}
 }
 
-// Transactions do not hold the rights yet (C36), so the roles of A are not built with both.
+// A role with transactions is built on its rights or not at all: without the gate or the choice
+// there is no service at A, and without its own right no role at B.
 func TestNoTransactionsBesideTheRights(t *testing.T) {
-	w := newRunWorld(t, 90)
-	s := w.nodes[roleA].r.roles
-	s.cfg.rights = func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error) { return nil, nil }
-	cl := w.closure()
-	if err := s.sequencer(w.authority, cl, record.Hash{1}); !errors.Is(err, errRunsWithoutRights) || !errors.Is(err, fsapi.Unsupported) {
-		t.Fatal(err)
+	for role, kinds := range map[int][]fence.Kind{roleA: {fence.SequencerGate, fence.OriginChoice}, roleB: {fence.PartnerMemory}} {
+		for _, lacks := range kinds {
+			var given func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+			r := newRunWorldUninstalled(t, 90, func(i int, c *RoleConfig) {
+				if i != role {
+					return
+				}
+				withRunRights(c)
+				given = c.rights
+				c.rights = func(a record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
+					all, err := given(a, hash)
+					return slices.DeleteFunc(all, func(p *fence.Participant) bool { return p.Domain().Kind == lacks }), err
+				}
+			})
+			n := r.nodes[role].r
+			if err := n.Install(r.authority); !errors.Is(err, ErrNotReady) || n.Installed() || n.order.end.Load() != nil {
+				t.Fatalf("role %d without %s: %v, installed %v", role, lacks, err, n.Installed())
+			}
+		}
 	}
 }

@@ -52,6 +52,7 @@ type power struct {
 	syncs int
 	at    int
 	gone  bool
+	each  func(sync int) // before each sync, or nil
 }
 
 func (p *power) on(sync bool) error {
@@ -59,7 +60,9 @@ func (p *power) on(sync bool) error {
 	defer p.mu.Unlock()
 	if sync && !p.gone {
 		p.syncs++
-		p.gone = p.syncs == p.at
+		if p.gone = p.syncs == p.at; p.each != nil {
+			p.each(p.syncs)
+		}
 	}
 	if p.gone {
 		return errPowerGone
