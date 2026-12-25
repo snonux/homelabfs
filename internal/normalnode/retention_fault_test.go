@@ -68,9 +68,25 @@ func (f *gcFixture) wantUsable(t *testing.T, crash bool) {
 	}
 	f.src = openGCSource(t, f.disk)
 	n := f.start(t)
-	waitGC(t, n, func(o RetentionObservation) bool {
+	at := waitGC(t, n, func(o RetentionObservation) bool {
 		return o.Err == nil && f.trimmed()
 	})
+	probeDir := segment.OriginDirectory(deliveryStream(id(2)))
+	probeFiles := func() (names []string) {
+		for i := range 14 {
+			for _, n := range []string{fmt.Sprintf("s%020d.hfsn", i), fmt.Sprintf("x%020d.seal", i)} {
+				if exists(f.disk, probeDir+"/"+n) {
+					names = append(names, n[:1]+n[19:21])
+				}
+			}
+		}
+		return names
+	}
+	if exists(f.disk, probeDir+"/s00000000000000000006.hfsn") {
+		t.Logf("PROBE when the trim counted as done: crash %v, passes %d, trims %d, unlinks %d, files %v, anchors %v", crash, at.Passes, at.Trims, f.disk.unlinks.Load(), probeFiles(), f.src.Anchors())
+		later := morePasses(t, n, 3)
+		t.Logf("PROBE three passes later: passes %d, trims %d, err %v, unlinks %d, trimmed %v, files %v", later.Passes, later.Trims, later.Err, f.disk.unlinks.Load(), f.trimmed(), probeFiles())
+	}
 	f.wantReleasedGone(-1)
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
