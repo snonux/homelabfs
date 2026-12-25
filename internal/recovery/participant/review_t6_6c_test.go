@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -29,7 +30,7 @@ func TestReviewT66cTheBareRefusalTellsNothing(t *testing.T) {
 	d.node.revision = func() uint64 { return secret }
 	away := nine()
 	away.err = coord.ErrUnavailable
-	door, err := NewDoor(noEmergency, away)
+	door, err := NewDoor(noEmergency, away, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 		d, _ := startOver(t, disk, self, &etcd{}, auths...)
 		own, open := uint64(5), d.open()
 		d.node.revision = func() uint64 { return own }
-		door, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+		door, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

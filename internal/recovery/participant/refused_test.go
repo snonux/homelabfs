@@ -102,7 +102,7 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		var barred error
 		_, d, door := behindDoor(t, func() error { return barred })
 		r := requestTo(t, StepGate, launch(nodeA, life1))
-		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

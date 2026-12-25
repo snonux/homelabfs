@@ -196,6 +196,9 @@ func (n *Node) answer(ctx context.Context, r Request, may func(context.Context, 
 	if err := may(ctx, n.closures); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil { // nothing begins after the end of its ask (C67)
+		return nil, fmt.Errorf("%w: %w", errOver, err)
+	}
 	n.store.stopping(r)
 	for _, c := range r.Closes {
 		n.closures[c.Predecessor].stop() // all of them before the first effect

@@ -144,12 +144,26 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	if attempts == nil {
 		attempts = noAttempts{}
 	}
-	if t.door, err = participant.NewDoor(n.barred, attempts); err != nil {
+	if t.door, err = participant.NewDoor(n.barred, attempts, n.askTime); err != nil {
 		return err
 	}
 	n.takeover = t
 	t.reader = n.watchAttempts(attempts)
 	n.services = append(n.services, t.reader)
+	return nil
+}
+
+// EndSteps is the first thing at the end of a node. It lets no takeover step begin any more, tells
+// one that runs that its time is over, and waits for it, but no longer than the time of one ask. An
+// error, participant.ErrHangs, is a step at a disk that does not return: Close then closes nothing
+// that the step may use, and the caller ends the process as it is, which is a crash (C68).
+func (n *Node) EndSteps() error {
+	if n.takeover == nil {
+		return nil
+	}
+	if err := n.takeover.door.End(); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
 	return nil
 }
 

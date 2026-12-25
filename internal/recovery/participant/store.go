@@ -65,7 +65,7 @@ type stored struct {
 // or removed. From OpenStore to Close it holds the lock of its directory, so it
 // is the only writer.
 type Store struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // of the steps, held over the syncs of an answer
 	root    Root
 	cluster record.UUID
 	node    record.UUID
@@ -74,8 +74,12 @@ type Store struct {
 	blocked map[record.UUID]error // attempts with an unreadable file
 	damaged int                   // such files
 	failed  error
-	gates   Gates // what answers and blocked say
-	traces  map[record.UUID]*trace
+
+	// What a person is shown. It changes under mu and shown together, and shown is held over no
+	// call to the disk, so whoever has one of them may read it (C64).
+	shown  sync.Mutex
+	gates  Gates // what answers and blocked say
+	traces map[record.UUID]*trace
 }
 
 // OpenStore reads every answer. While another Store of the directory is open it

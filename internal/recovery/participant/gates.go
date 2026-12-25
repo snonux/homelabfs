@@ -71,6 +71,8 @@ func (g *Gates) stop(predecessor record.Hash, by stop) {
 func (s *Store) stopping(r Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.shown.Lock()
+	defer s.shown.Unlock()
 	for _, c := range r.Closes {
 		s.gates.stop(c.Predecessor, stop{r.Key.Attempt, false})
 		s.trace(r.Key.Attempt).stopped[c.Predecessor] = true

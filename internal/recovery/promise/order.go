@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -82,8 +83,10 @@ type decision struct {
 func (s *Store) Promise(ctx context.Context, pred record.NormalAuthority, p record.TransitionPromise, grants GrantReader) (Result, error) {
 	var allocs map[fsapi.UUID]*coord.Allocation
 	for {
-		s.mu.Lock()
-		if err := ctx.Err(); err != nil { // the caller gave up, perhaps while it waited for the lock
+		if err := ctxlock.Lock(ctx, &s.mu); err != nil { // another write can hang at the disk
+			return Result{}, fmt.Errorf("promise: nothing was decided: %w", err)
+		}
+		if err := ctx.Err(); err != nil { // the caller gave up
 			s.mu.Unlock()
 			return Result{}, fmt.Errorf("promise: nothing was decided: %w", err)
 		}

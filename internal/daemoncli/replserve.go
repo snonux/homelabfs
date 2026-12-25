@@ -326,15 +326,26 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 	return ctx.Err()
 }
 
-// run runs the accept and dial loops until ctx is canceled, then closes the
-// admin socket (if any), the node (sockets, carrier, replication,
-// lifetime), the grant client (if any) and the journal root.
+// run runs the accept and dial loops until ctx is canceled, then ends the
+// takeover steps and closes the admin socket (if any), the node (sockets,
+// carrier, replication, lifetime), the grant client (if any) and the journal
+// root. If a takeover step hangs at the disk it closes none of them and waits
+// for nobody, as the dial loop may be behind that step: the process ends with
+// the error, which is a crash (C68).
 func (s *replicationServe) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
 	wg.Go(func() { s.watch.run(ctx) })
-	s.dialLoop(ctx)
+	dialed := make(chan struct{})
+	go func() { defer close(dialed); s.dialLoop(ctx) }()
+	<-ctx.Done()
+	if err := s.node.EndSteps(); err != nil {
+		s.log.Error("takeover: a step is at a disk that does not return; this daemon ends without closing anything", "error", cutError(err))
+		cancel()
+		return err
+	}
+	<-dialed
 	cancel()
 	var err error
 	if s.admin != nil {

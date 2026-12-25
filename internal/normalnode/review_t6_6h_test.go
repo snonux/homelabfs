@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -109,10 +110,9 @@ func TestReviewT66hSomebodyAsks(t *testing.T) {
 	}
 }
 
-// Finding 62. Part 15: the status "waits for no disk". While the disk hangs in the sync of an answer the
-// whole replication-lag of a node with the key gets no reply, and it is the one command that would
-// say what is wrong. Before this slice the reply came.
-func TestReviewT66hShowsAStatusThatWaitsForTheDisk(t *testing.T) {
+// Finding 62, cured with C64 and turned round. Part 15: the status waits for no answer that is being
+// stored. While the disk hangs in its sync the status comes, and says what was stopped and is not answered.
+func TestReviewT66hTheStatusWaitsForNoAnswer(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -129,18 +129,20 @@ func TestReviewT66hShowsAStatusThatWaitsForTheDisk(t *testing.T) {
 	if n.AdminNotInstalled() == nil { // it does not wait, as before
 		t.Fatal("no status")
 	}
-	told := make(chan struct{})
-	go func() { n.AdminTakeover(); close(told) }()
+	told := make(chan *admin.Takeover, 1)
+	go func() { told <- n.AdminTakeover() }()
 	select {
-	case <-told:
-		t.Error("CURED? the status does not wait for the disk; turn this test round")
-	case <-time.After(300 * time.Millisecond):
+	case s := <-told:
+		if a := s.Attempts; len(a) != 1 || len(a[0].Answered) != 0 || len(a[0].Unanswered) != 1 {
+			t.Errorf("%+v", a)
+		}
+	case <-time.After(gcWait):
+		t.Error("the status waits for the disk")
 	}
 	close(root.let)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	<-told
 	if a := n.AdminTakeover().Attempts; len(a) != 1 || strings.Join(a[0].Answered, "") != "D3" {
 		t.Fatalf("%+v", a)
 	}
