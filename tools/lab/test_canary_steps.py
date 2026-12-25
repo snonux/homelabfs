@@ -497,6 +497,10 @@ class Reads(Steps):
         p, d = self.reads('dry-dataset', 0, r'^RESULT PASS dry-dataset: canary-dataset.sh create would run; nothing was changed')
         p, d = self.reads('dry-net', 0, r'^RESULT PASS dry-net: nfs7-jail.sh apply and nfs7-rocky.sh prep-net would run; nothing was changed')
         self.assertEqual(sorted(s[0] for s in p.steps), ['jail-dry-run', 'prep-net-dry'])
+        p, _ = self.reads('cleanup', 3, r'^RESULT DRY RUN cleanup: nothing was changed$')  # seen on the real hosts: sed said "can't read"
+        self.assertIn('no journal yet: nothing to undo\n', p.stdout)
+        self.assertNotIn('journal', p.stderr)
+        self.assertNotIn('would undo', p.stdout)
         for action in ('state', 'texts', 'dry-dataset', 'dry-net'):
             p = self.act(action, '--apply')
             self.assertEqual((p.returncode, p.steps), (2, []))

@@ -64,7 +64,9 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN " || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life " || true
+echo "== end"'
+T_DATASETS='zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
 echo "== end"'
 # shellcheck disable=SC2016
 T_SUMS='for f in LIST; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f $(sum "$f")"; else echo "$f absent"; fi; done
@@ -356,9 +358,10 @@ canary_prepare() {
 named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 
 # nothing_runs: no call of this run, and no changing zfs command on a canary's
-# dataset, still runs on a host: a call that was cut off may go on there. A
-# daemon's dead-man (nfs7-serve.sh deadman) is not counted: it ends only when
-# its daemon was stopped, and that stop is this cleanup's (D7).
+# dataset, still runs on a host: a call that was cut off may go on there. Not
+# counted: the daemon (nfs-serve --config), the shell that waits for it
+# (nfs7-life) and its dead-man (nfs7-serve.sh deadman). They end only when the
+# daemon was stopped, and that stop is this cleanup's own (D7, E2).
 nothing_runs() {
 	local h left
 	for h in f3 rocky; do
@@ -379,7 +382,7 @@ may_undo() {
 		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. A person starts it by the run sheet (docs/Lab-operations.md), once f3 has swap 0 and 13 GiB available with Rocky down; then cleanup again"
 		return 1
 	fi
-	unknown=$(sed -n 's/^[^ ]* intent //p' "$E/journal" | grep -Ev "$KNOWN_STEPS" | sort -u | paste -sd, -)
+	unknown=$(sed -n 's/^[^ ]* intent //p' "$E/journal" 2>/dev/null | grep -Ev "$KNOWN_STEPS" | sort -u | paste -sd, -)
 	[ -z "$unknown" ] || { say "RESULT STOP cleanup: the journal names steps that this cleanup cannot undo ($unknown). Nothing was changed"; return 1; }
 	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
 }
@@ -481,11 +484,13 @@ undo_f3_files() {
 
 # destroy_ds NAME DATASET: the dataset tool's destroy. "used" falls some seconds
 # after files were removed: only for that refusal it is asked again, for a minute.
+# After a destroy that was cut before its rmdir, the tool's last line of a good
+# end is "+ rmdir" of the run's directory (E4).
 destroy_ds() {
 	local i rc=0
 	for i in 1 2 3 4 5 6; do
 		rc=0
-		cstep "$1" '^(PASS destroy | *[^ ]+ is absent$)' f3_tool canary-dataset.sh destroy --run "$RUN" --dataset "$2" --apply || rc=$?
+		cstep "$1" "^(PASS destroy | *[^ ]+ is absent\$|\\+ rmdir [^ ]*/var/tmp/hfs-nfs7-$RUN\$)" f3_tool canary-dataset.sh destroy --run "$RUN" --dataset "$2" --apply || rc=$?
 		[ "$rc" != 0 ] && [ "$rc" != 4 ] && grep -q 'looks empty' "$STEPS"/*-"$1".txt && [ "$i" != 6 ] || return "$rc"
 		sleep "${CANARY_USED_S:-10}"
 	done
@@ -500,10 +505,42 @@ create_cut() {
 	grep -q ' intent create ' "$j" 2>/dev/null && ! grep -q ' result create rc=0$' "$j" && ! grep -q ' intent destroy ' "$j"
 }
 
+# create_again: the tool's create once more. If the tool itself says no (1 or
+# 2: no room now, a job covers the dataset, zfs create failed), destroy decides
+# with its own checks of mark, run and guid: it asks for less than create (E1).
+# Any other status stops. The journal comes home again: it may name more now.
+create_again() {
+	local rc=0
+	cstep undo-create '^PASS create ' f3_tool canary-dataset.sh create --run "$RUN" --apply || rc=$?
+	case $rc in
+	0) ;;
+	1 | 2) say "create once more did not pass (status $rc): destroy decides what is this run's" ;;
+	*) return "$rc" ;;
+	esac
+	# shellcheck disable=SC2046 # names without blanks, one word each
+	fetch f3 $(f3_names) || return 1
+}
+
+# made_stays: the parent or the run's dataset is there and was not before
+# prepare. Then f3's keep directory stays: its journal is the only thing that
+# can take them back (E1, the second part; the first alone lost a parent).
+made_stays() {
+	local n
+	rd datasets '^== end$' f3_text "$(text_of datasets "$T_DATASETS")" || { say "$RD_WHY"; return 0; }
+	! grep -q '^FAILED' "$RD" || { say "f3's datasets were not read ($RD)"; return 0; }
+	for n in "$DS_PARENT" "$DS_PARENT/$RUN"; do
+		grep -q "^$n[[:space:]]" "$RD" || continue
+		! sed -n '/^== datasets$/,/^== interfaces$/p' "$E/before/f3.txt" 2>/dev/null | grep -q "^$n[[:space:]]" || continue
+		say "STOP $n is on f3 and was not there before prepare: f3's keep directory stays, its journal is what can take the dataset back ($RD)"
+		return 0
+	done
+	return 1
+}
+
 undo_f3() {
 	local k=hfs-nfs7-keep/$RUN f lines=()
-	if named dataset && create_cut; then cstep undo-create '^PASS create ' f3_tool canary-dataset.sh create --run "$RUN" --apply || return; fi
-	if named jail; then cstep undo-jail '^(PASS rollback|no jail was made by this run)$' f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear --apply || return; fi
+	if named dataset && create_cut; then create_again || return; fi
+	if named jail; then cstep undo-jail "^(PASS rollback|no jail was made by this run|this run's rollback came to its end before; nothing is left)\$" f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear --apply || return; fi
 	[ -z "$KEPT_WHY" ] || return 0
 	undo_f3_files || return
 	if named dataset; then
@@ -513,6 +550,7 @@ undo_f3() {
 	fi
 	# The keep directory last: without the dataset's journal nobody may destroy the dataset.
 	fetch f3 $(f3_names) || return 1
+	! made_stays || return 1
 	for f in "${F3_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum f3 "$k/$f")"); done
 	cstep undo-f3-keep '^REMOVED ok$' remove f3 "only $k $(IFS=,; echo "${F3_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
 }
@@ -555,7 +593,11 @@ cleanup_dry() {
 	local rc=0
 	STEPS=$E/cleanup-dry
 	may_undo || rc=$?
-	say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" 2>/dev/null | sort -u | paste -sd, -)"
+	if [ -s "$E/journal" ]; then
+		say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" | sort -u | paste -sd, -)"
+	else
+		say "no journal yet: nothing to undo"
+	fi
 	say "RESULT DRY RUN cleanup: nothing was changed"
 	[ "$rc" != 0 ] || rc=3
 	return "$rc"
@@ -649,7 +691,8 @@ one() {
 # answer of this action. After D4 two reads of a quiet lab must be the same.
 canary_state() {
 	local prev h diff
-	prev=$(find "$E" -maxdepth 1 -type d -name 'state-*' | LC_ALL=C sort | tail -n 1)
+	# Only a folder with both hosts' answers: one that was cut is no earlier answer (E3).
+	prev=$(find "$E" -maxdepth 1 -type d -name 'state-*' | LC_ALL=C sort | while IFS= read -r h; do [ ! -f "$h/f3.txt" ] || [ ! -f "$h/rocky.txt" ] || echo "$h"; done | tail -n 1)
 	reads_begin state
 	state_read "${D##*/}" || { say "RESULT STOP state: a host was not read to its end ($D)"; return 1; }
 	[ -n "$prev" ] || { say "RESULT FIRST state: both hosts read into $D; run it again later to compare"; return 0; }
