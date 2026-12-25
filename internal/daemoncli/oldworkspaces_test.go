@@ -247,7 +247,7 @@ func dieAt(t *testing.T, c Config, n int, room bool) bool {
 		l.old.work.Wait()
 		err = l.close()
 	}
-	if err != nil && !errors.Is(err, oldspacetest.ErrCut) && !(cut.Off() && errors.Is(err, context.Canceled)) {
+	if err != nil && !errors.Is(err, oldspacetest.ErrCut) && (!cut.Off() || !errors.Is(err, context.Canceled)) {
 		t.Fatal(err)
 	}
 	return cut.Off()
