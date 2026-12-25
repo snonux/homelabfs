@@ -2,9 +2,12 @@ package normalnode
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -87,6 +90,68 @@ func TestLedgerNamesTheLastFrame(t *testing.T) {
 	}
 	l.wantLast(t, "its own journal", id(50), 1)
 	l.wantEmpty(t, "its own journal")
+}
+
+// trimAll removes every frame of stream, which has 4: one full instance and the frame after it.
+func trimAll(t *testing.T, disk *syncDisk, stream record.OriginStream) {
+	t.Helper()
+	dir := segment.OriginDirectory(stream)
+	names, err := journalFiles(t.Context(), disk, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := func(n uint64) record.NormalRef {
+		r, err := record.NormalReference(ownFrame(t, stream, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	basis := ref(4)
+	basis.Stream.Journal, basis.Kind = id(99), record.NormalSourceReleaseKind // a frame of a later journal
+	anchor := segment.OriginAnchor{Index: 1, First: 4, LastHash: ref(3).SHA256, Basis: segment.AnchorRelease, Ref: basis, Checkpoint: record.Hash{1}}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "s") {
+			f, err := disk.Open(t.Context(), dir+"/"+name, os.O_RDONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := make([]byte, 4096)
+			n, err := f.ReadAt(t.Context(), b, 0)
+			if err != nil && !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			anchor.PreviousSeal = sha256.Sum256(b[:n])
+			_ = f.Close()
+		}
+		if err := disk.Unlink(t.Context(), dir+"/"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := segment.EncodeOriginAnchor(anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := disk.Open(t.Context(), dir+"/"+segment.OriginAnchorName(1), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(t.Context(), raw, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Trimmed frames were there: another journal gives the last frame, or nobody can.
+func TestLedgerOverATrimmedJournal(t *testing.T) {
+	disk := newSyncDisk(t)
+	writeJournal(t, disk, earlierJournal(id(61)), 4)
+	trimAll(t, disk, earlierJournal(id(61)))
+	ledgerOn(disk).wantError(t, "all of it trimmed", errTrimmed)
+	writeJournal(t, disk, earlierJournal(id(60)), 1)
+	ledgerOn(disk).wantLast(t, "another has a frame", id(60), 1)
 }
 
 // One journal that cannot be read gives no answer, whatever the others have.
