@@ -6,6 +6,9 @@
 > that changed; Rights (ad5 6f-2); Not checked; Runs. Tests: branch
 > `r15-review-4d4g-tests`, file `internal/normalnode/review_4d4g_test.go`. No product code
 > changed. Host: `vm`.
+> **Part 2** (below, at the end): `r15-one-order-4d4g2` 6e767606 against ba69f72f, A's end,
+> the release and the seal. PASS with conditions A1, Q1, H1, P3. Tests: branch
+> `r15-review-4d4g2-tests`.
 
 ## Verdict
 
@@ -116,5 +119,118 @@ Places where B's right as memory holder must be asked, and nothing asks today:
 - `python3 tools/quickset.py origin/main` once, on c0a35208:
   `RESULT PASS quick set of c0a35208 against fda38c89, 187 s`. The last test was added
   after it and ran alone.
+- My tests under `-race`: ok. golangci-lint 2.16.0 with
+  `--max-same-issues 0 --max-issues-per-linter 0` on `internal/normalnode`: 0 issues.
+
+# Part 2: A's end, the release and the seal (6e767606)
+
+Subject: `r15-one-order-4d4g2` 6e767606 against `origin/main` ba69f72f. Tests: branch
+`r15-review-4d4g2-tests`, file `internal/normalnode/review_4d4g2_test.go`. No product code
+changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** Part 2 may go to main, off. I found no reply before B's
+`RESULT_ACCEPT`, no `RESULT_ACCEPT` without the certificate, and no seal that gives less
+than B acknowledged. One thing makes A stand still (A1).
+
+| | What | Due |
+|---|---|---|
+| A1 | A second install of the same authority on A in the middle of an own write leaves the slot open for good: the install builds a new origin, which knows nothing of it. A then grants nothing, to itself or to C, and `RestartWait` names nothing. | Before a daemon makes a write of A's own, or `runs` goes on |
+| Q1 | A seal in the middle of a release gives the slot's choice twice, and the role lets the slot go behind the seal. The rule says that a sealed B releases nothing. Nothing is missing. | With part 3, which reads what a seal gives |
+| H1 | A handed-over control message of an ended session ends the session that A's origin has now, not its own. A handed-over grant or certificate carries no session at all and is taken under the one of now. It costs one session. | Before a daemon makes a write of A's own |
+| P3 | A released slot is the choice in B's RAM and the rest on B's disk. Nothing says yet who keeps that copy on B's disk until a recovery has read it. | With part 3 |
+
+M1, R1, R2 and S1 of part 1 are met. T1 is met but for a power cut of B alone at each step.
+
+## Findings
+
+**A1.** `TestLook4d4g2ASecondInstallOnAInTheMiddleOfAnOwnWrite`: behind each of seven
+numbers of frames the old origin is gated ("role state released") with its grant, its
+write is not shown, the next own write stays a request, and a write of C is not shown
+either. Only behind the whole write A goes on. Two installs on B at each step are well, and
+so is a session that ends (the author's test). A run of A's own ends over such an install
+(4d-4b); an own write does not. No client is answered, so nothing is lost: it is
+availability, and the client of the old origin hears a doubt.
+
+**Q1.** `KeptPartner.release` notes the receipt under B's lock, then asks the disk and lets
+the role forget outside it. `TestLook4d4g2ASealInTheMiddleOfARelease` seals inside the
+question to the disk: ten frames, one twice, and the slot is gone from the role afterwards.
+
+**H1.** `SessionCarrier.handOwn` fails `ownHeader().Session`, which is the session of now
+(`TestLook4d4g2AHandedOverMessageOfAnEndedSession`). `ownData` takes its header when the
+frame is handed over, not when it was queued. The next write went through on the session
+after.
+
+## What held
+
+- **A result before the certificate or before B's word.** With certificate, result and its
+  DURABLE held back the origin has no reply and the view does not show the write. The
+  DURABLE first and the result before its certificate are refused, INVALID. In their order
+  the write is published once; all three again change nothing.
+- **A seal at each step,** alone and behind a stop of B's right as the memory: each frame
+  that B accepted as chosen or as result is in the seal, with its fragment. Behind the seal
+  B gives no acceptance on two more sessions, a write without a reply gets none, and a
+  second seal gives the same count.
+- **A stop of B's right (6f-2):** B sends nothing behind it; the seal is as above.
+- **Two installs on B at each step:** B keeps its roles, the write ends once, the next goes
+  the whole way.
+- **A frame of an ended session at a new End:** the End is read first and the session asked
+  second, under the Replication's lock. A session that is READY then was never ended by an
+  install, so the End is the one of its install. The reasoning holds.
+- **Memory:** what waits at B is eight frames and eight DURABLEs for one session; receipts
+  4096; A's queue to itself has the inbox's limit.
+- **Locks:** read, no cycle. The hand-over takes a leaf lock only; the release asks the disk
+  outside B's lock and outside the Recipient's; the seal takes B's lock, then the
+  Recipient's.
+- **Other callers.** `Partner.Seal` and `Recipient.Retained` have no caller outside B's kept
+  roles. `End.Data` adds the certificate only for a `NormalResult` that A sends to B, which
+  is A's own. `origin.Config.Evidence`, `Own` and `Newest` write nothing.
+- **An old peer:** no kind, no bit and no body changed on the wire. An old B refuses A's own
+  frames as before.
+
+## Nothing is reachable with the keys off
+
+- `RoleConfig.runs` is unexported and has no setter; `Node.startCarrier` sets
+  `CarrierConfig.Order` only with it, and `toSelf`, `phaseFrame` and the hand-over ask for
+  that first.
+- `RoleConfig.holds` can be set by a daemon (A's own release). B's use of it is behind
+  `runs`: `releaseOwn`, and `joinOrder` behind its guard.
+- Without runs the new code on shared paths is `ownClosure` (one lock and unlock for an
+  acceptance, then nil), `releaseOwn` (the same, then nothing is reported), and
+  `originReturns`, which takes M's cut as before.
+
+## The rule text against the code
+
+- Part 8 item 4, "a sealed B releases nothing": not at each moment (Q1).
+- Part 8 item 6, "a handed-over message is taken only while the session of A's origin with
+  B is READY": true. "Counts as one of that session": true for control bodies; a grant and
+  a certificate are of whatever session is there when they are taken (H1).
+- Part 8 item 6 says nothing of an install on A in the middle of an own write (A1).
+- Takeover part 14, the row for `Own` and `Newest`: both read only, and
+  `TestEveryMethodOfTheOrigin` lists them as needing no right. Agreed.
+
+## The tests that changed
+
+- My part 1 tests: three acceptances where it was two; R1 and R2 turned round and now fail
+  without the cure; the ninth DURABLE on one session is still refused. Right.
+- `TestLook4d4gTheSessionEndsBeforeAsDurable`: B's answers now wait until both ends closed
+  the session. That holds the order and not a time. Right.
+- `TestLook4d4bASecondInstallInTheMiddleOfARun`: cured in the product (`phaseFrame`), see
+  above.
+
+## Not checked
+
+- normalnode whole with `-race` and the author's quick set; the full race suite.
+- A stop of A's rights (`OriginChoice`, `SequencerGate`) at each step of an own write.
+- A power cut at each step with A's end (part 1's cuts are with A's end by hand).
+- The bound of A's frame store for its own frames and B's acceptances: read only.
+- `receiver.Holds` itself: taken as it is for A's release.
+- A grant of another authority that waits in A's queue over an install.
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on 842abaf2: `RESULT PASS quick set of 842abaf2 against ba69f72f, 192 s`.
+  A first start failed at once: golangci-lint 2.14.0 was first in the path.
 - My tests under `-race`: ok. golangci-lint 2.16.0 with
   `--max-same-issues 0 --max-issues-per-linter 0` on `internal/normalnode`: 0 issues.
