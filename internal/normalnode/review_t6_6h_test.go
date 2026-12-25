@@ -44,9 +44,11 @@ func (r *hungRoot) SyncDir(ctx context.Context, name string) error {
 	return r.Root.SyncDir(ctx, name)
 }
 
-// answersOn gives n an answer store on a disk that a test commands.
+// answersOn gives n an answer store on a disk that a test commands. The node's own reader of attempts
+// ends first, as it would read the store while it is changed here.
 func (h *heldNode) answersOn(n *Node) *hungRoot {
 	h.t.Helper()
+	alone(h.t, n)
 	disk, err := vfs.NewOS(h.t.Context(), h.t.TempDir())
 	if err != nil {
 		h.t.Fatal(err)
