@@ -20,8 +20,9 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
      cut, and one that is named is `INVALID`.
    - The entry of a transaction has the cut alone, for ever: there is no result of an origin to answer again. An
      acceptance of an ordinary write that names its serial is refused, and no `PUBLISHED` is made of it.
-   - A view that showed a transaction has published, as one that showed a write: once it is released, this
-     lifetime builds no second one.
+   - A view that showed transactions alone has published no write: once it is released, a later install of this
+     process may still begin from what `Recover` proves, as before. The refusal of a second view after a published
+     write stays for ordinary writes, which the recovery does not read yet.
 3. **The marks of a cut,** in this order, all under A's one stream lock:
    - *noted:* the log has it, the view does not show it yet. A comes here with a transaction only when `COMPLETE` is
      protected. A manifest may name the cut from here on; with runs no checkpoint is made yet (item 6), so today

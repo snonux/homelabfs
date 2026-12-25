@@ -221,10 +221,10 @@ func TestNoPublishedIsMadeOfATransactionsCut(t *testing.T) {
 		return record.SelectedRef{Slot: record.OrderedSlot{Authority: record.Hash{1}, Serial: serial}, Certificate: record.NormalRef{Sequence: serial, SHA256: record.Hash{byte(serial)}}}
 	}
 	ordinary, complete := cut(1), cut(2)
-	if added, err := log.record(ordinary); err != nil || !added {
-		t.Fatal(added, err)
+	if added, err := log.Note(complete); err != nil || !added || log.wrote() {
+		t.Fatalf("%v, %v; the cut of a transaction counts as a published write: %v", added, err, log.wrote())
 	}
-	if added, err := log.Note(complete); err != nil || !added {
+	if added, err := log.record(ordinary); err != nil || !added || !log.wrote() {
 		t.Fatal(added, err)
 	}
 	acceptance := func(c record.SelectedRef) record.MemoryAcceptance {

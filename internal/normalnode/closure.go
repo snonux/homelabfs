@@ -445,7 +445,9 @@ func (b *boundOrigin) release() {
 // claims, which only retirement against a verified durable replacement may
 // release, RC/W) is held: fenced, unreachable, its reservation still
 // counted, and retried on every later reset. It is never dropped silently. One that
-// published anything leaves gone behind, whether it closed or not.
+// published an ordinary write leaves gone behind, whether it closed or not. The cut of a
+// transaction does not: with runs the next authority begins from what the recovery proves
+// of the disks, not from an empty view (answers.wrote).
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -464,7 +466,7 @@ func (s *roleState) reset(keep record.Hash) {
 		if c.spent {
 			s.spend(c.hash)
 		}
-		if _, ok := c.published.Newest(); ok {
+		if c.published.wrote() {
 			s.gone = true
 		}
 		if !closed {

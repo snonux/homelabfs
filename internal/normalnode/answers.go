@@ -157,6 +157,21 @@ func (t *answers) noteTransaction(cut record.SelectedRef) (bool, error) {
 	return true, nil
 }
 
+// wrote reports that the log has the cut of an ordinary write. A cut of a transaction is
+// none: what a transaction did, a recovery proves from the disks (run_recovery.go), so a
+// view that showed nothing else is not one whose data a second view would start empty over
+// (errGone).
+func (t *answers) wrote() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, a := range t.serials {
+		if !a.transaction {
+			return true
+		}
+	}
+	return false
+}
+
 // ofTransaction reports that the cut at serial is that of a transaction.
 func (t *answers) ofTransaction(serial uint64) bool {
 	t.mu.Lock()
