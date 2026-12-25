@@ -361,6 +361,20 @@ func TestAnEmergencyWhileEtcdIsRead(t *testing.T) {
 	}
 }
 
+// Whoever waits no longer is told to ask again, whatever word the client of etcd has for it.
+func TestTheAskersTimeEndsWhileEtcdIsRead(t *testing.T) {
+	etcd := nine()
+	_, _, door := asked(t, etcd)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	etcd.err = context.Canceled
+	r := requestTo(t, StepGate, launch(nodeA, life1))
+	_, err := door.Ask(ctx, controller, r)
+	if got, _ := (Refused{Err: err}).Reply(askOf(r)); got.Name() != "NOT_YET(not-shown)" {
+		t.Fatalf("%s: %v", got.Name(), err)
+	}
+}
+
 // A request that no controller sends ends the session before etcd is asked, whoever sent it, and a
 // refusal has a name only if the door says that the right was shown.
 func TestInvalidBeforeEtcd(t *testing.T) {
