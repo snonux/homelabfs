@@ -82,7 +82,7 @@ func TestARestartBetweenTwoLowNodesEnds(t *testing.T) {
 		}
 	}
 	w.relaunch(true)
-	w.svc[roleB].roles.room = disks[roleB].room
+	setRoom(w.svc[roleB], disks[roleB].room)
 	w.svc[roleB].trimAll(t.Context())
 	var p gcPass
 	for n := 0; n < 400 && !w.trimmed(before); n++ {

@@ -9,6 +9,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -64,25 +65,29 @@ func (e *evidenceCluster) cut(m, peer int) {
 	}
 }
 
-// gated requires that daemon m's origin refuses every write for a while. The origin hears of the
-// end of a session a moment after the session is gone. A write in between is refused too: nothing
-// of it left the node (ErrNotSent), and the origin takes it back. Only that answer may come before
-// the gate, and the gate has to come.
+// gated requires that daemon m's origin refuses every write for a while.
+//
+// A session's end shows (SessionWith) before its hook has gated the origin (roleState.sessionClosed;
+// originReturns closes that gap before a next session can carry anything). Between the two a
+// write is refused as not sent, since there is no session to send it on: nothing leaves the
+// node and the operation is taken back. So while daemon m has no session with A, and only until
+// the gate is first seen, "not sent" is a refusal too. The gate must come, and from then on
+// every write must be refused by it for the whole time; no write is ever taken.
 func (e *evidenceCluster) gated(m int) {
 	e.t.Helper()
-	gate := time.Now().Add(30 * time.Second)
-	var since time.Time // the first answer of the gate
-	for since.IsZero() || time.Since(since) < 500*time.Millisecond {
-		err := e.link(0, m, "refused", "refused")
-		switch {
-		case errors.Is(err, origin.ErrBlocked):
-			if since.IsZero() {
-				since = time.Now()
-			}
-			time.Sleep(20 * time.Millisecond)
-		case since.IsZero() && errors.Is(err, origin.ErrNotSent) && time.Now().Before(gate):
-			time.Sleep(time.Millisecond)
-		default:
+	var err error
+	e.await(fmt.Sprintf("the gate of daemon %d", m), func() bool {
+		err = e.link(0, m, "refused", "refused")
+		if errors.Is(err, origin.ErrBlocked) {
+			return true
+		}
+		if !errors.Is(err, origin.ErrNotSent) || e.sessionOf(m, 0).Valid() {
+			e.t.Fatalf("the origin of daemon %d is not gated: %v", m, err)
+		}
+		return false
+	})
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if err := e.link(0, m, "refused", "refused"); !errors.Is(err, origin.ErrBlocked) {
 			e.t.Fatalf("the origin of daemon %d is not gated: %v", m, err)
 		}
 	}

@@ -104,7 +104,7 @@ func TestCatchUpWaitsForRoom(t *testing.T) {
 	var free atomic.Uint64
 	free.Store(1 << 40)
 	b := c.svc[roleB]
-	b.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+	setRoom(b, newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits))
 	c.openAll()
 	c.write(roleC, 2)
 	c.until("C's first frames at B", func() bool { return c.through(roleC, roleB) >= 2 })
@@ -154,7 +154,7 @@ func TestTrimPassesANodeWithoutRoom(t *testing.T) {
 			var free atomic.Uint64
 			free.Store(1 << 40)
 			node := w.svc[roleC]
-			node.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+			setRoom(node, newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits))
 			s := w.own(roleB)
 			if !c.has {
 				free.Store(c.free(node.roles.room))
