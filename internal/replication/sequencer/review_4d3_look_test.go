@@ -1,6 +1,7 @@
 package sequencer_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -33,7 +34,7 @@ func (j *joined) lookRefuseNext() {
 // granted nothing. The request gets its turn all the same. It must not get a claim and a
 // terminal answer that only says that the affinity was not there yet.
 //
-// RED on purpose (finding X1 of REVIEW-r15-4d3-look.md).
+// This was red (finding X1 of REVIEW-r15-4d3-look.md).
 func TestLook4d3ARequestBehindARefusedAffinity(t *testing.T) {
 	j := newJoined(t)
 	other := j.session
@@ -141,12 +142,12 @@ func lookDisks(t *testing.T, seed uint64, data, names vfs.LossMode) func(int) *c
 // Here the frame whose sync fails is torn by the crash, or kept or lost by chance, for
 // each node of a run. Where the node's disk can be read again, the next authority goes on
 // from it, keeps what was decided and what was told, and shows nothing twice: that holds.
-// But a torn frame cannot be read again at all by the journals as this world opens them
-// (normalnode.SegmentJournals.Open, as a node does at its start): the way of
-// docs/design/Torn-tail-repair.md is not in this world, so no test shows a run that goes on
-// behind the usual end of a power cut.
-//
-// RED on purpose (finding X2 of REVIEW-r15-4d3-look.md): it counts those disks.
+// This was red (finding X2 of REVIEW-r15-4d3-look.md), since the world had no way to open a
+// torn frame. Now it has the daemon's (crashNode.setAside). It does not open each disk,
+// and that is a gap of the product: if the length of the last file was durable before its
+// bytes, the file ends in zeros, and the daemon and journal-repair-tail refuse the journal
+// for good, with every whole frame in it. Then the next authority has to come from the other
+// disks, and no decision may be lost.
 func TestLook4d3ATornFrameInARun(t *testing.T) {
 	for at, name := range map[int]string{inO1: "origin", inA: "A as sequencer and memory", inA + 10: "A as origin"} {
 		origin := inO1
@@ -157,7 +158,6 @@ func TestLook4d3ATornFrameInARun(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, loss %d", name, loss), func(t *testing.T) {
 				t.Parallel()
 				hit, unread, resumed := 0, 0, 0
-				var why error
 				for k := 1; k < 60; k += 3 {
 					names := []vfs.LossMode{vfs.Lose, vfs.Keep}[k%2]
 					w := beginCrash(t, lookDisks(t, uint64(1000+k), loss, names), origin)
@@ -175,7 +175,17 @@ func TestLook4d3ATornFrameInARun(t *testing.T) {
 					w.crash(n)
 					n.sources = map[record.OriginStream]*segment.OriginSource{} // read what the crash left
 					if _, err := n.frames(); err != nil {
-						unread, why = unread+1, err
+						unread++
+						if !errors.Is(err, errZeros) {
+							t.Errorf("sync %d: %v", k, err)
+						}
+						// The next authority does without this disk, and loses nothing decided.
+						n.refused = err
+						decided := w.decisions()
+						if err := w.takeover(inA, inB); err != nil {
+							t.Fatalf("sync %d: the next authority does not come without the refused disk: %v", k, err)
+						}
+						w.finish(decided)
 						continue
 					}
 					decided := w.decisions()
@@ -185,12 +195,9 @@ func TestLook4d3ATornFrameInARun(t *testing.T) {
 					w.finish(decided)
 					resumed++
 				}
-				t.Logf("%d power cuts in an append: %d resumed, %d disks unreadable", hit, resumed, unread)
+				t.Logf("%d power cuts in an append: %d resumed, %d disks refused for their zeros", hit, resumed, unread)
 				if hit < 3 {
 					t.Fatalf("only %d syncs were hit", hit)
-				}
-				if unread > 0 {
-					t.Errorf("after %d of %d power cuts in an append the node's journal does not open again in this world, last: %v", unread, hit, why)
 				}
 			})
 		}

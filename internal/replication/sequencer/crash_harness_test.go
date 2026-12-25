@@ -91,6 +91,7 @@ type crashNode struct {
 	partner  *origintxn.Partner // of B
 	partners *origintxn.Partners
 	failed   []error // of its roles
+	refused  error   // why its journals do not open again: the next authority does without them
 }
 
 // crashDisk is a disk that can crash, or a real one, with a sync that can fail.
@@ -228,12 +229,22 @@ func streamUnder(a record.NormalAuthority, node, v record.UUID) record.OriginStr
 	return record.OriginStream{Cluster: a.Cluster, Volume: v, Generation: a.Volumes[0].Generation, Configuration: a.Volumes[0].Configuration, Epoch: a.Volumes[0].Epoch, Origin: node, Journal: uid(50 + node[15])}
 }
 
-// source opens the node's journal, which reads and verifies all that is on the disk.
+// crashLimits bound each journal.
+var crashLimits = segment.Limits{Segments: 512, Bytes: 8 << 20}
+
+// source opens the node's journal, which reads and verifies all that is on the disk. One
+// that a power cut left torn opens as in the daemon (setAside).
 func (n *crashNode) source(s record.OriginStream) (*segment.OriginSource, error) {
 	if src := n.sources[s]; src != nil {
 		return src, nil
 	}
-	src, _, err := normalnode.SegmentJournals{Backend: n.disk, Limits: segment.Limits{Segments: 512, Bytes: 8 << 20}}.Open(context.Background(), s)
+	journals := normalnode.SegmentJournals{Backend: n.disk, Limits: crashLimits}
+	src, _, err := journals.Open(context.Background(), s)
+	if err != nil {
+		if err = n.setAside(s, err); err == nil {
+			src, _, err = journals.Open(context.Background(), s)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -794,6 +805,9 @@ func (w *crashWorld) takeover(a, b int) error {
 	in := origintxn.RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: w.next(a, b), Baseline: sha256.Sum256([]byte("baseline")), Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended)}
 	disks, highest := map[int][][]byte{}, uint64(0)
 	for i, n := range w.nodes {
+		if n.refused != nil {
+			continue
+		}
 		frames, err := n.frames()
 		if err != nil {
 			w.t.Fatal(err)
@@ -803,6 +817,9 @@ func (w *crashWorld) takeover(a, b int) error {
 	}
 	for _, x := range w.lineage {
 		for i, n := range w.nodes {
+			if n.refused != nil {
+				continue
+			}
 			witness, last := w.witness(x, n.launch.Node, disks[i])
 			in.Witnesses = append(in.Witnesses, witness)
 			if x.RegistryRevision == w.authority.RegistryRevision {
@@ -814,7 +831,7 @@ func (w *crashWorld) takeover(a, b int) error {
 	if err != nil {
 		return err
 	}
-	w.base += highest // of any kind, resolved or not: never one too low
+	w.base = max(w.base+highest, r.Generation()) // of any kind, resolved or not: never one too low, also without A's disk
 	w.baseline = r.Baseline()
 	return w.tryInstall(in.Successor, r)
 }
