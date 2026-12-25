@@ -59,6 +59,9 @@ type activeTransaction struct {
 	redo        map[fsapi.UUID]record.Redo
 	installed   map[fsapi.UUID]bool
 	acks        []logicalview.Domain
+	// commit: the engine told the planner that COMMIT is decided, by an INSTALL of it that
+	// is protected, or by adopting it from an earlier authority. False says nothing.
+	commit bool
 }
 
 var _ origintxn.Adopter = (*transactionPlanner)(nil)
@@ -103,6 +106,7 @@ func (p *transactionPlanner) Adopt(id record.TxnID, plan origintxn.Plan, commit 
 		p.active = a
 		return nil
 	}
+	a.commit = true
 	reservation.Gate()
 	images, err := reservation.Images(p.ctx)
 	if err != nil {
@@ -125,7 +129,7 @@ func (p *transactionPlanner) Install(id record.TxnID, volume fsapi.UUID, redo re
 		p.fail(fmt.Errorf("%w: install differs from the prepared transaction", fsapi.Stale))
 		return
 	}
-	a.installed[volume] = true
+	a.installed[volume], a.commit = true, true
 }
 
 // Publish is the one visibility advance. It takes the evidence from the chain

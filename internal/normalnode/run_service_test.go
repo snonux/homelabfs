@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -206,6 +208,14 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			for name, x := range map[string]record.NormalAuthority{"the same": next, "one of a new epoch": later, "the first": r.authority} {
 				if err := a.Install(x); !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
 					t.Fatalf("%s, after the reader or the domain has gone: %v, ready %v", name, err, a.Ready())
+				} else if status := a.RestartWait(); status == nil || !strings.Contains(err.Error(), status.Error()) {
+					t.Fatalf("%s: the install says %v, and the status %v", name, err, status)
+				}
+			}
+			status := a.RestartWait()
+			for _, word := range []string{"WAITING(restart)", "transaction 1 of session " + r.session.Nonce.String(), "its COMMIT is decided", "no later install", "Start the node again", "recovers the transaction from the disks"} {
+				if status == nil || !strings.Contains(status.Error(), word) {
+					t.Fatalf("the status lacks %q: %v", word, status)
 				}
 			}
 			if err := cl.view.Close(); !errors.Is(err, fsapi.Busy) {
@@ -213,6 +223,67 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The status WAITING(restart) is for a view that a transaction keeps, and for nothing else.
+// One that was not decided when its service ended keeps the view too, and the status does
+// not call it decided. A closure that is held for its published claims alone says what it
+// said before: a retirement can give that one back.
+func TestTheStatusNamesAViewThatStaysReserved(t *testing.T) {
+	t.Run("a transaction before its decision", func(t *testing.T) {
+		var r *runWorld
+		var c *fsapi.Completion[fsapi.TransactionOutcome]
+		for through := 1; ; through++ { // B hears the first phases, and none that decides
+			r = newDomainWorld(t, 85, &testDomain{})
+			if r.nodes[roleA].r.RestartWait() != nil {
+				t.Fatal(r.nodes[roleA].r.RestartWait())
+			}
+			var heard atomic.Int64
+			r.net.lose = func(f transport.Frame) bool {
+				return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data && heard.Add(1) > int64(through)
+			}
+			c = r.rename(1, "one", "two")
+			r.closure().drive(t.Context())
+			r.net.settle()
+			_, commit, ok := r.closure().runs.service.Reserved()
+			if commit || through > 64 {
+				t.Fatalf("no step at which the transaction has the view and is not decided (%d)", through)
+			}
+			if ok {
+				break
+			}
+		}
+		a := r.nodes[roleA].r
+		next := r.authority
+		next.RegistryRevision++
+		err := a.Install(next)
+		status := a.RestartWait()
+		if !errors.Is(err, errHeld) || status == nil || !strings.Contains(err.Error(), status.Error()) {
+			t.Fatalf("the install says %v, and the status %v", err, status)
+		}
+		if !strings.Contains(status.Error(), "WAITING(restart)") || !strings.Contains(status.Error(), "was not told whether its COMMIT is decided") || strings.Contains(status.Error(), "COMMIT is decided,") {
+			t.Fatal(status)
+		}
+		if out, err := c.Wait(t.Context()); err != nil || out.State != fsapi.Indeterminate {
+			t.Fatalf("%+v, %v", out, err)
+		}
+	})
+	t.Run("published claims alone", func(t *testing.T) {
+		r := newRunWorld(t, 86)
+		r.ready()
+		a := r.nodes[roleA].r
+		next := r.authority
+		next.RegistryRevision++
+		if err := a.Install(next); !errors.Is(err, errHeld) || strings.Contains(err.Error(), "WAITING(restart)") || a.RestartWait() != nil {
+			t.Fatalf("the install says %v, and the status %v", err, a.RestartWait())
+		}
+	})
+	t.Run("without roles", func(t *testing.T) {
+		r, err := NewReplication(record.Launch{Node: sim.UUID(87, "node"), Incarnation: sim.UUID(87, "incarnation")}, nil)
+		if err != nil || r.RestartWait() != nil {
+			t.Fatal(err, r.RestartWait())
+		}
+	})
 }
 
 // The service's log is A's journal, which has every other frame of A too. Only phase frames

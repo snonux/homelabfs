@@ -360,6 +360,20 @@ func (s *TransactionService) End() {
 	s.abandon()
 }
 
+// Reserved names the transaction that has the view's reservation, or ok is false. A service
+// that ended or failed keeps it for good: nobody finishes that transaction in this process,
+// so its view never closes. commit says that its COMMIT is decided, as far as the service
+// was told (an INSTALL of it is protected, or it was adopted as one). False is no word that
+// it is not: only the disks say that.
+func (s *TransactionService) Reserved() (id record.TxnID, commit, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.planner.active; a != nil {
+		return a.id, a.commit, true
+	}
+	return record.TxnID{}, false, false
+}
+
 func (s *TransactionService) down() bool { return s.closed || s.failed != nil }
 
 func (s *TransactionService) fail(err error) {
